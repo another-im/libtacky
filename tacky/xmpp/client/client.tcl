@@ -897,6 +897,13 @@ snit::type tacky_type {
             if {[catch {$client message LogCall $chat $call $at} err]} {
                 jlog warn "a call the call tier saw was not logged: $err" -acc $acc
             }
+            # The call tier's Settled dies with it: the full client knows
+            # the call as finished too, so the archive's propose, read
+            # again on its walk, never rings or logs it twice (the r14
+            # review's M2).
+            if {[dict exists $call sid] && [dict get $call sid] ne "" && [$client has calls]} {
+                catch {$client calls NoteSettled [dict get $call sid]}
+            }
         }
     }
 
@@ -1315,6 +1322,13 @@ snit::type tacky_type {
         if {$key eq "mtproto_enabled"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client mtproto OnSetting $key $value}
+            }
+        }
+        # `room_presence_status`: the rooms hear our presence with or
+        # without our status text and idle time (muc.tcl).
+        if {$key eq "room_presence_status"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client muc OnSetting $key $value}
             }
         }
         # `software_info_public`: our XEP-0232 form published or withdrawn

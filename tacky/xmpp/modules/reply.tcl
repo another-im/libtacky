@@ -10,7 +10,7 @@
 #                                     in the unit that closes a line
 #   reply::quote quoteBody        -> {prefix len}  outgoing "> " quote + its
 #                                     codepoint length (the XEP-0428 fallback end)
-#   reply::pick_id isMuc serverId originId ownId ?roomStamps?
+#   reply::pick_id isMuc serverId originId ownId ?roomStamps? ?settled?
 #                                 -> the id a peer resolves against
 #
 # quote and strip_fallback are inverses: quote prepends the fallback span,
@@ -48,7 +48,9 @@ proc reply::parse {msgNode} {
 # A urn:tacky:spans:0 span counts only when it is a hidden link's own
 # ` (href)` (content::spans_fallback), and one naming no <body/> never: the
 # namespace marks nothing else, and any other span would hide words every
-# other client shows.
+# other client shows. Likewise a jabber:x:oob span counts only when its
+# text, trimmed, is one of the message's OOB urls (reply::oob_span, RV26
+# L21): the url a sender put in the body for a reader without OOB.
 proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
     set len [string length $body]
     set ranges {}
@@ -56,12 +58,16 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
         if {[xsearch $fb -get @for] ni $fors} continue
         set outside [dict exists $fb outside]
         set spans [expr {[xsearch $fb -get @for] eq "urn:tacky:spans:0"}]
+        set oob [expr {[xsearch $fb -get @for] eq "jabber:x:oob"}]
         set bodies [xsearch $fb body]
         if {[llength $bodies] == 0} {
             # Only a childless <fallback/> covers the whole body: one that
             # names a <subject/> alone leaves the body as it is, and a spans
             # fallback naming no <body/> hides nothing.
-            if {!$outside && !$spans && ![llength [dict get $fb children]]} { lappend ranges [list 0 $len] }
+            if {!$outside && !$spans && ![llength [dict get $fb children]]
+                    && (!$oob || [reply::oob_span $msgNode $body 0 $len])} {
+                lappend ranges [list 0 $len]
+            }
             continue
         }
         foreach b $bodies {
@@ -77,6 +83,7 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
             }
             if {$end > $len} { set end $len }
             if {$start >= $end} continue
+            if {$oob && ![reply::oob_span $msgNode $body $start $end]} continue
             if {$outside && ($start != 0 || ![reply::quote_lines [string range $body 0 [expr {$end - 1}]]])} continue
             lappend ranges [list $start $end]
         }
@@ -92,6 +99,17 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
         }
     }
     return $merged
+}
+
+# Whether the span [start, end) of `body`, trimmed, is one of the urls of
+# the message's XEP-0066 <x xmlns='jabber:x:oob'/>.
+proc reply::oob_span {msgNode body start end} {
+    set text [string trim [string range $body $start [expr {$end - 1}]]]
+    if {$text eq ""} { return 0 }
+    foreach url [xsearch $msgNode x -ns jabber:x:oob url -gather body] {
+        if {[string trim $url] eq $text} { return 1 }
+    }
+    return 0
 }
 
 # Where a reply's quote ends in `body`, given the `end` its fallback names.
@@ -198,18 +216,26 @@ proc reply::quote {quoteBody} {
 }
 
 # Reply id another client resolves against, by chat kind: a room's
-# groupchat uses the stanza-id (server_id) the room stamped, and only it
-# while the room stamps them ($roomStamps 1, or "" while its disco#info is
-# not in): the other members resolve nothing else there, so our own send
-# before the room's echo has none to give (""). A room that stamps no
-# stanza-ids it vouches for (no urn:xmpp:sid:0 or urn:xmpp:mam:2 in its
-# disco#info, $roomStamps 0; a room that keeps no archive) has none to give
-# for any message, and XEP-0461 §3 then names the message by the id its
-# sender gave it, the origin-id (as Conversations does; since 1.2.23).
-# 1:1 and a MUC PM use the origin-id, since the peer never sees our
-# archive's id, falling through to the next id when one is absent.
-proc reply::pick_id {isMuc serverId originId ownId {roomStamps 1}} {
-    if {$isMuc && ($serverId ne "" || $roomStamps ne "0")} { return $serverId }
+# groupchat uses the stanza-id (server_id) the room stamped whenever the
+# message has one: the other members resolve it first. A message the room
+# gave no stanza-id has none to give, and XEP-0461 §3 then names it by the
+# id its sender gave it, the origin-id (as Conversations does), decided per
+# message whatever the room advertises (since 1.2.24: Prosody 13 lists
+# urn:xmpp:sid:0 in a room's disco#info with archiving off but stamps
+# nothing). The fallback needs to know no stanza-id is still to come:
+# $settled 1 says the row is filed for good (one we received, or our own
+# send the server took: server_status ""), or $roomStamps 0 says the room
+# vouches for no stanza-id at all (no urn:xmpp:sid:0 or urn:xmpp:mam:2 in
+# its disco#info; since 1.2.23). Otherwise (our own send the server has
+# not taken yet, while the room stamps or its disco#info is not in) the
+# answer is "": the room's echo may still bring the stanza-id, and nothing
+# waits for it. 1:1 and a MUC PM use the origin-id, since the peer never
+# sees our archive's id, falling through to the next id when one is
+# absent.
+proc reply::pick_id {isMuc serverId originId ownId {roomStamps 1} {settled 0}} {
+    if {$isMuc && ($serverId ne "" || ($roomStamps ne "0" && !$settled))} {
+        return $serverId
+    }
     set ids [list $originId $ownId]
     if {!$isMuc} { lappend ids $serverId }
     foreach c $ids {

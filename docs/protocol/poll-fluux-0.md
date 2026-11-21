@@ -189,9 +189,11 @@ reaction goes as the reactions module sends every reaction (in the clear).
 - A close whose poll is not stored (a late joiner) is checked when a poll
   row naming the id is stored (whatever brings it: a page of the room's
   archive walked back, or the query below). Once a session per poll, the
-  chat's archive is asked for it by the `{urn:xmpp:mam:2}ids` field
-  (XEP-0313 1.1 §4.1.1) with `message-id`, `max` 1 (Fluux's §5.7 and
-  §8.1); a result that carries that id (as stanza-id, origin-id or `id`) is
+  chat's archive is asked for it by the `ids` field (XEP-0313 1.1
+  §4.1.3; `{urn:xmpp:mam:2}ids` through 1.2.25, which no archive took)
+  with `message-id`, `max` 1 (Fluux's §5.7 and §8.1), where the archive's
+  disco#info lists `urn:xmpp:mam:2#extended` (an archive without it is not
+  asked and the close stays on trust); a result that carries that id (as stanza-id, origin-id or `id`) is
   stored as a page's message is, holes on both sides, and one that carries
   none (an archive that ignored the field and answered with its newest) is
   not stored. An archive that matches the field against its own ids alone

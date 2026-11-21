@@ -206,6 +206,49 @@ namespace eval ::test::polls_int {
                     -id [dict get $j id] -choices {0}}]
         } -result {1 1 {0 1} 1 1 {0 1} 1}
 
+    # XEP-0313 §4.1.3 (PA1 #9 of the r14 audit): a message by its id is the
+    # extended query's field `ids`, asked only of an archive that lists
+    # urn:xmpp:mam:2#extended (ejabberd 26.09 does); one that does not is
+    # not asked, the query failing feature-not-implemented. Through 1.2.25
+    # the field went as {urn:xmpp:mam:2}ids, which ejabberd refused.
+    test polls-int-the-room-archive-gives-a-message-by-its-id \
+        {a query of the room's archive by a stanza-id answers that one message where the archive lists urn:xmpp:mam:2#extended, and fails feature-not-implemented without asking where it does not} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable CHAT
+            variable ROOM
+            variable TIMEOUT
+            [tacky client $ROMEO] polls send -jid $CHAT -question Coffee? -options {Yes No}
+            waitFor {[pollRow $JULIET Coffee?] ne ""
+                && [dict get [pollRow $JULIET Coffee?] server_id] ne ""} "Juliet's poll with its stanza-id"
+            [tacky client $ROMEO] message send -chat $CHAT -body "after the poll"
+            set sid [dict get [pollRow $JULIET Coffee?] server_id]
+            set dv [namespace current]::_disco
+            set $dv ""
+            [tacky client $JULIET] disco describe -jid $ROOM \
+                -command [list apply {{v d} { set $v [list ok [dict get $d features]] }} $dv] \
+                -onerror [list apply {{v e} { set $v [list error $e] }} $dv]
+            wait_var $dv $TIMEOUT
+            lassign [set $dv] how feats
+            if {$how ne "ok"} { error "the room's disco#info: $feats" }
+            set extended [expr {"urn:xmpp:mam:2#extended" in $feats}]
+            set qv [namespace current]::_byid
+            set $qv ""
+            [tacky client $JULIET] mam queryChat $CHAT -ids [list $sid] -max 1 \
+                -command [list apply {{v r} { set $v $r }} $qv]
+            wait_var $qv $TIMEOUT
+            set r [set $qv]
+            if {$extended} {
+                set got [list [dict exists $r error] \
+                    [lmap n [dict get $r messages] { xsearch $n -get @id }]]
+                expr {$got eq [list 0 [list $sid]] ? "ok" : "extended: $got"}
+            } else {
+                expr {[dict getdef $r error_condition ""] eq "feature-not-implemented"
+                    ? "ok" : "not extended: $r"}
+            }
+        } -result ok
+
     test polls-int-results-iq-asks-the-creator \
         {in a room that shows real JIDs, polls results asks the creator's client, which answers with its tally} \
         -constraints {withServer && notMongoose} \

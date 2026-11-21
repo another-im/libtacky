@@ -134,27 +134,44 @@ test roster-request-without-rosterver-sends-no-ver {a server that did not advert
         dict exists [xsearch [lindex [$::_client.conn get_written] end] query -get node] attrs ver
     } -result 0
 
-test roster-request-after-a-bind2-login-sends-ver \
-    {a session bound inside SASL2 (XEP-0386), where the server sent no post-auth features and only the pre-auth list is known, still sends the stored ver} \
+test roster-request-without-advertised-versioning-sends-no-ver-even-after-bind2 \
+    {a get asked for while the server's own features are not known (only the pre-auth list) carries no ver: RFC 6121 2.6.1's MUST NOT holds on a Bind 2 session too (PA2 L8)} \
     {*}$roster_common \
     -body {
         rp_push p1 {{-jid alice@example.com -subscription both}} -ver v42
         $::_client.conn set_features {urn:xmpp:sasl:2 urn:ietf:params:xml:ns:xmpp-sasl urn:xmpp:sm:3}
         $::_client.conn clear
         $::_client roster request
-        xsearch [lindex [$::_client.conn get_written] end] query -get @ver
-    } -result v42
+        dict exists [xsearch [lindex [$::_client.conn get_written] end] query -get node] attrs ver
+    } -result 0
 
-# Two sessions signed in with SASL2 + Bind 2, the conn's features at the
-# get being $features: the ver of each get, a push stamping v1 between them.
-proc rp_two_bind2_sessions {features} {
+# Two sessions signed in with SASL2 + Bind 2, the conn's features at Ready
+# being $features and the server's own $own (sent after Ready, "" for
+# none): the ver of each session's get, a push stamping v1 between them,
+# and how many gets went out before the server's own features.
+proc rp_gets {} {
+    lmap n [$::_client.conn get_written] {
+        expr {[dict get $n tag] eq "iq" && [xsearch $n query -get node] ne ""
+              && [dict get [xsearch $n query -get node] ns] eq "jabber:iq:roster" ? $n : [continue]}
+    }
+}
+proc rp_two_bind2_sessions {features {own ""}} {
     $::_client.conn set_link {sasl2 1 bind2 1}
     set vers {}
     foreach push {v1 ""} {
         $::_client.conn set_features $features
         $::_client.conn clear
-        $::_client roster request
-        set get [lindex [$::_client.conn get_written] end]
+        $::_client bus publish <Ready> 0
+        lappend vers [llength [rp_gets]]
+        if {$own ne ""} {
+            $::_client.conn set_features $own
+            $::_client bus publish conn:<Features> -features $own
+        } else {
+            set ::rp_wait 0
+            after 1600 {set ::rp_wait 1}
+            vwait ::rp_wait
+        }
+        set get [lindex [rp_gets] end]
         lappend vers [dict getdef [dict get [xsearch $get query -get node] attrs] ver MISSING]
         $::_client.conn feed [j iq -type result -id [xsearch $get -get @id]]
         if {$push ne ""} { rp_push p1 {{-jid alice@example.com -subscription both}} -ver $push }
@@ -162,17 +179,49 @@ proc rp_two_bind2_sessions {features} {
     return $vers
 }
 
-test roster-request-bind2-ejabberd-shape {ejabberd's shape: the pre-auth features stand for the session, rosterver among them: ver "" on the first get, the push's ver on the next session's} \
+test roster-request-bind2-ejabberd-shape {ejabberd's shape: the pre-auth features stand for the session, rosterver among them: the get goes at Ready, ver "" on the first, the push's ver on the next session's} \
     {*}$roster_common \
     -body {
-        rp_two_bind2_sessions {urn:xmpp:sm:3 urn:xmpp:carbons:2 urn:xmpp:features:pre-approval urn:xmpp:features:rosterver}
-    } -result {{} v1}
+        set f {urn:xmpp:sm:3 urn:xmpp:carbons:2 urn:xmpp:features:pre-approval urn:xmpp:features:rosterver}
+        rp_two_bind2_sessions $f $f
+    } -result {1 {} 1 v1}
 
-test roster-request-bind2-prosody-shape {Prosody's shape: the get goes at ready, before the server's own features, the conn naming only the inline list: still ver "" on the first get and the push's ver on the next session's} \
+test roster-request-bind2-prosody-shape {Prosody's shape: at Ready the conn names only the inline list, so the get waits for the server's own features; they name rosterver: ver "" on the first get and the push's ver on the next session's (PA2 L8)} \
+    {*}$roster_common \
+    -body {
+        rp_two_bind2_sessions {urn:xmpp:carbons:2 urn:xmpp:csi:0 urn:xmpp:sm:3} \
+            {urn:xmpp:features:rosterver urn:xmpp:features:pre-approval urn:xmpp:sm:3}
+    } -result {0 {} 0 v1}
+
+test roster-request-bind2-no-features-come-no-ver {a Bind 2 session whose server sends no features of its own after Ready: the get goes after the wait, with no ver, as to any server that did not advertise versioning (RFC 6121 2.6.1, PA2 L8)} \
     {*}$roster_common \
     -body {
         rp_two_bind2_sessions {urn:xmpp:carbons:2 urn:xmpp:csi:0 urn:xmpp:sm:3}
-    } -result {{} v1}
+    } -result {0 MISSING 0 MISSING}
+
+test roster-request-held-for-features-survives-an-interruption {a get held for the server's own features when the stream is interrupted is owed: the resumed stream sends it (no <Ready> comes after a resume), and a fresh one sends one get, not two (RV26 L6)} \
+    {*}$roster_common \
+    -body {
+        $::_client.conn set_link {sasl2 1 bind2 1}
+        $::_client.conn set_features {urn:xmpp:carbons:2 urn:xmpp:sm:3}
+        $::_client.conn clear
+        $::_client bus publish <Ready> 0
+        set out [llength [rp_gets]]
+        $::_client bus publish <Interrupted> "read failed"
+        $::_client.conn set_features {urn:xmpp:features:rosterver urn:xmpp:sm:3}
+        $::_client bus publish <Resumed>
+        lappend out [llength [rp_gets]]
+        $::_client bus publish <Resumed>
+        lappend out [llength [rp_gets]]
+        # Interrupted again while held, then a fresh session: one get from it.
+        $::_client.conn set_features {urn:xmpp:carbons:2 urn:xmpp:sm:3}
+        $::_client.conn clear
+        $::_client bus publish <Ready> 0
+        $::_client bus publish <Interrupted> "read failed"
+        $::_client.conn set_features {urn:xmpp:features:rosterver urn:xmpp:sm:3}
+        $::_client bus publish <Ready> 0
+        lappend out [llength [rp_gets]]
+    } -result {0 1 1 1}
 
 test roster-request-first-fetch-sends-empty-ver {with roster versioning and nothing stored, the first fetch says ver="" (2.6.2)} \
     {*}$roster_common \

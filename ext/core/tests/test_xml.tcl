@@ -149,7 +149,7 @@ check "two elements are not one" {[errname {tacky::core::xml::parse "<a xmlns='u
 check "the ARG errorcode is the one the calls before 2026-10-07 gave: {TACKY tacky::core 1 ARG}" {[catch {tacky::core::xml::parse "<open"}] && $::errorCode eq {TACKY tacky::core 1 ARG}}
 
 puts "-- the text commands (since 1.3.0, xml.c beside the fragments)"
-check "two commands in ::tacky::core::text" {[lsort [info commands ::tacky::core::text::*]] eq {::tacky::core::text::normalize ::tacky::core::text::precis}}
+check "three commands in ::tacky::core::text" {[lsort [info commands ::tacky::core::text::*]] eq {::tacky::core::text::normalize ::tacky::core::text::precis ::tacky::core::text::saslprep}}
 check "NFC composes" {[tacky::core::text::normalize nfc "e\u0301"] eq "\u00e9"}
 check "NFKC folds a ligature, NFC keeps it" {[tacky::core::text::normalize nfkc \ufb01] eq "fi" && [tacky::core::text::normalize nfc \ufb01] eq "\ufb01"}
 check "an empty string is empty" {[tacky::core::text::normalize nfc ""] eq ""}

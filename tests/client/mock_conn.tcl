@@ -17,6 +17,8 @@ snit::type mock_conn {
 
     # Connection options (stored, not used)
     option -host -default ""
+    # The stream header's xml:lang (client.tcl connect sets it).
+    option -lang -default ""
     # The TCP endpoint as the real conn takes it: "" for port and connect-host
     # is "not named", and with -url "" too the session looks the domain up.
     option -connect-host -default ""
@@ -76,6 +78,7 @@ snit::type mock_conn {
     option -onbound -default ""
     option -onautherror -default ""
     option -onresourceconflict -default ""
+    option -onreplaced -default ""
     option -ondisconnect -default ""
     option -onstanza -default ""
     option -ondebugstanza -default ""
@@ -130,13 +133,21 @@ snit::type mock_conn {
     # absent, as a conn from before they were said, until it does.
     variable mockHeard {}
     method status {args} {
-        set st [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0]
+        set st [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0 \
+            connected [dict get $mockTrust connected] \
+            encrypted [dict get $mockTrust encrypted] cert_exception [dict get $mockTrust cert_exception]]
         if {[dict size $mockLink]} { dict set st link $mockLink }
         if {[dict size $mockHeard]} { set st [dict merge $st $mockHeard] }
         return $st
     }
     method set_sm {on} { set smEnabled $on }
     method set_link {link} { set mockLink $link }
+    # What `status` says of the link's protection (client.tcl change_password).
+    # connected: whether there is a connection at all (the session's `connected`).
+    variable mockTrust {connected 1 encrypted 1 cert_exception 0}
+    method set_trust {encrypted exception {linked 1}} {
+        set mockTrust [dict create connected $linked encrypted $encrypted cert_exception $exception]
+    }
     method set_heard {ms slept} { set mockHeard [dict create last_heard_ms $ms slept $slept] }
 
     # As the real conn: when the stream became ready, 0 when it is not.
@@ -553,6 +564,21 @@ proc mockmucsub::subscribe {room {nick me}} {
     }
 }
 
+# Answer the room's `subscribers` ask with $rows ({jid J nick N events E} ...),
+# or with the error $error; 0 when it was never asked.
+proc mockmucsub::answer_subscribers {room rows {error ""}} {
+    variable State
+    if {![dict exists $State asked $room]} { return 0 }
+    set a [dict get $State asked $room]
+    dict unset State asked $room
+    if {$error ne ""} {
+        {*}[dict get $a -onerror] $error
+    } else {
+        {*}[dict get $a -command] $rows
+    }
+    return 1
+}
+
 # The OnRoomGone calls so far.
 proc mockmucsub::gone {} {
     variable State
@@ -573,6 +599,10 @@ proc mockmucsub::Answer {verb args} {
         rooms { return [dict keys $rooms] }
         OnRoomGone {
             dict lappend State gone $args
+            return
+        }
+        subscribers {
+            dict set State asked [jid norm [dict get $args -jid]] $args
             return
         }
     }

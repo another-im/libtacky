@@ -120,6 +120,13 @@ snit::type mock_bareconn {
 
     method close {} {}
 
+    # The session's status as register.tcl reads it: the link's protection,
+    # ::_mock_trust's (encrypted 1 and no exception unless a test says).
+    method status {args} {
+        if {![info exists ::_mock_trust]} { return {encrypted 1 cert_exception 0} }
+        return $::_mock_trust
+    }
+
     # -- test helpers --
 
     method inject {stanza} {
@@ -515,6 +522,27 @@ test reg-submit-sends-iq {submit sends IQ set with registration query} \
         list [xsearch $iq -get @type] [xsearch $iq query -get ns]
     } -result {set jabber:iq:register}
 
+test reg-submit-refused-over-an-unprotected-stream \
+    {a registration with a password goes over no stream that is not encrypted, or whose certificate only an exception lets through: <Error> says why, nothing is written (XEP-0077 3.3 and 11, PA2 M2)} \
+    {*}$common \
+    -body {
+        set out {}
+        foreach trust {{encrypted 0 cert_exception 0} {encrypted 1 cert_exception 1}} {
+            tacky register connect -host example.com
+            drive_to_form
+            $::_mock_conn clear
+            set ::_mock_trust $trust
+            set ::_events {}
+            tacky register submit -values {username alice password secret}
+            set ev [lsearch -inline -index 0 $::_events <Error>]
+            lappend out [llength [$::_mock_conn get_written]] \
+                [string match "Registration refused: *" [dict get [lrange $ev 1 end] -message]]
+            unset ::_mock_trust
+            tacky register cancel
+        }
+        set out
+    } -result {0 1 0 1}
+
 test reg-submit-legacy-var-not-a-tag \
     {a server-chosen field var cannot become an element in the submit} \
     {*}$common \
@@ -662,6 +690,24 @@ test reg-pow-submit-solves-and-sends {submit finds sha256(<server-jid><counter>)
             [string match "example.com*" $solution] \
             [string match "*a" [::sha2::sha256 -hex $solution]]
     } -result {set alice 9876543210 1 1}
+
+test reg-pow-refused-over-an-unprotected-stream-before-solving {a registration that cannot go over the stream is refused at the submit, before any proof of work is solved: no "Solving" <Progress>, <Error> says why, nothing is written (RV26 L5)} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow a]
+        $::_mock_conn clear
+        set ::_mock_trust {encrypted 0 cert_exception 0}
+        set ::_events {}
+        tacky register submit -values {username alice password secret}
+        set ev [lsearch -inline -index 0 $::_events <Error>]
+        set out [list [llength [lsearch -all -index 0 $::_events <Progress>]] \
+            [string match "Registration refused: *" [dict get [lrange $ev 1 end] -message]] \
+            [llength [$::_mock_conn get_written]]]
+        unset ::_mock_trust
+        set out
+    } -result {0 1 0}
 
 test reg-pow-no-field-no-solving {a form without the field submits at once, as before} \
     {*}$common \

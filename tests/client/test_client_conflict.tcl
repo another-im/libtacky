@@ -30,3 +30,16 @@ test client-resource-conflict-twice-gives-two-resources {a second conflict does 
         set second [[the_conn] cget -resource]
         list [expr {$first ne $second}] [expr {$second eq [tacky account resource -acc $acc]}]
     } -result {1 1}
+
+# A stream the server ended with <conflict/> for another that bound our
+# resource (conn's -onreplaced, the session's resource_replaced): the client
+# rerolls and persists the resource, and leaves the redial to the session.
+test client-replaced-stream-rerolls-for-the-sessions-own-redial {a stream replaced by another on our resource gives the conn a fresh, persisted resource and dials nothing itself (RV26 H1)} \
+    {*}$common -body {
+        set before [[the_conn] cget -resource]
+        set [[the_conn] info vars connected] 0
+        {*}[[the_conn] cget -onreplaced]
+        set after [[the_conn] cget -resource]
+        list [expr {$after ne $before && $after ne ""}] \
+            [expr {$after eq [tacky account resource -acc $acc]}] [conn_dialled]
+    } -result {1 1 0}

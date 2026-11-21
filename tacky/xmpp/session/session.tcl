@@ -47,7 +47,7 @@ namespace eval ::tacky::xmpp::session {
         -fast-token "" -fast-token-mechanism "" -fast-token-count ""
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
         -oauth-token "" -oauth-discover 0 -sm 1
-        -iap 0 -iap-kept "" -happy-eyeballs 1
+        -iap 0 -iap-kept "" -happy-eyeballs 1 -lang ""
     }
     variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
     # Flush sends while the stream holds less than this not yet on the wire
@@ -208,6 +208,12 @@ proc ::tacky::xmpp::session::Settings {args} {
             -tls {
                 if {$val ni {starttls direct}} { Arg "-tls must be starttls or direct" }
             }
+            -lang {
+                # A BCP 47 tag (RFC 5646's shape, loosely), or "" for none.
+                if {$val ne "" && ![regexp {^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$} $val]} {
+                    Arg "-lang must be a language tag such as en or pt-BR"
+                }
+            }
             -mode {
                 if {$val ni {client bare component}} { Arg "-mode must be client, bare or component" }
             }
@@ -277,6 +283,12 @@ proc ::tacky::xmpp::session::connect {S} {
     if {[Get $S config] eq ""} {
         return -code error -errorcode {TACKY tacky::core 1 ERROR} "connect: the session is not configured"
     }
+    # The host's own dial: whatever made the session give up by itself
+    # (passing SASL refusals in a row, sasl.tcl Refused; replaced streams,
+    # liveness.tcl Ended) is counted from nothing again.
+    Set $S auth_transient 0
+    sasl::RawUnborne $S
+    liveness::HostDial $S
     session::Dial $S
     liveness::Settle $S
     return
@@ -602,16 +614,22 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     set mode [dict get $cfg -mode]
     set resuming [expr {$mode eq "client" && [sm::Resumable $S]}]
     set ep [Get $S redirect]
-    set located ""
+    Set $S at_location 0
     if {$ep eq ""} {
         Set $S redirects 0
         set ep [dict get $cfg endpoint]
-        # XEP-0198 §5: a resume dials the server's preferred location
-        # first, once; the configured endpoint after it (sm::Location).
-        if {$resuming} { set located [sm::Location $S $ep] }
-        if {$located ne ""} { set ep $located }
+        # A resume goes first where the server's <enabled location/> said
+        # the session is held (sm.tcl Where); a dial there that ends before
+        # Ready is followed at once by one to the endpoint above (End). Not
+        # when the account names where to go (a host, an .onion, a fixed
+        # IP) or a proxy: the user's route outranks the server's word
+        # (RV26 L2).
+        if {$resuming && [sm::Location $S] ne "" && [dict get $ep kind] eq "srv"
+                && [dict get $cfg -proxy] eq ""} {
+            set ep [sm::Location $S]
+            Set $S at_location 1
+        }
     }
-    Set $S located [expr {$located ne ""}]
     Set $S redirect ""
     Set $S dialled $ep
     Set $S conn 1
@@ -636,7 +654,7 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     if {$attempt > 0} { append line ", reconnect attempt $attempt" }
     append line "; connect timeout [dict get $cfg -connect-timeout]ms"
     if {$resuming} { append line ", a resume id is held" }
-    if {$located ne ""} { append line ", at the location the server named for resuming" }
+    if {[Get $S at_location 0]} { append line ", at the location the server named for resuming" }
     # The state first: a host reads the queue in order, and the line
     # describes the state it follows.
     SetState $S connecting
@@ -676,10 +694,18 @@ proc ::tacky::xmpp::session::session::Abandon {S} {
 # `disconnected`; or, with no network, `offline` alone.
 proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink ""}} {
     if {![Exists $S] || ![Get $S conn]} return
+    # A raw SCRAM retry this dial did not carry to Ready is no verdict on
+    # the account (RV26 M1).
+    if {![Get $S ready]} { sasl::RawUnborne $S }
     if {$relink eq ""} { set relink [Get $S relink] }
-    # A dial at the server's resume location that did not get there: the
-    # configured endpoint next, at once (XEP-0198 §5, sm::Location).
-    if {[Get $S located 0] && ![Get $S ready]} { liveness::P $S redial_now 1 }
+    if {[Get $S at_location 0] && ![Get $S ready] && $kind eq "transport"} {
+        # The <enabled location/> did not take the resume: forgotten, and the
+        # usual endpoint dialled at once, the id still held.
+        Set $S at_location 0
+        sm::ForgetLocation $S
+        liveness::P $S redial_now 1
+        Log $S info "the resume at the server's <enabled/> location failed ($reason): dialling the usual endpoint"
+    }
     sm::Ended $S [Get $S ready]
     # Polite after a stream error of ours (a count too high), which must
     # reach the server, the footer behind it, before the socket goes; and
@@ -698,10 +724,24 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     Set $S serr ""
     set next [liveness::Ended $S $kind $serr]
     Set $S last_serr $serr
+    # Replaced by a stream that bound our resource (RV26 H1): the host is
+    # asked for another one before anything about the end, so whatever dial
+    # follows -- the redial below, or the host's own -- binds it.
+    if {[liveness::TakeReroll $S]} {
+        Emit $S [dict create type resource_replaced reason $reason]
+    }
     switch -- [lindex $next 0] {
         auth {
+            # Given up after being replaced again and again: the host can
+            # say "signed in elsewhere" rather than a refused sign-in.
+            set replaced 0
+            if {[llength $next] > 1} {
+                append reason "; " [lindex $next 1]
+                Set $S last_error $reason
+                set replaced [expr {$serr eq "conflict"}]
+            }
             Emit $S [dict create type auth_error reason $reason condition $condition \
-                relink [expr {$relink ? 1 : 0}]]
+                relink [expr {$relink ? 1 : 0}] replaced $replaced]
             SetState $S disconnected
             Log $S debug $ended
         }
@@ -734,7 +774,7 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
 # nothing after it but the records the host must still hear.
 proc ::tacky::xmpp::session::session::Close {S} {
     if {[Get $S conn]} {
-        sm::Goodbye $S
+        if {[Get $S ready]} { sm::Final $S }
         stream::Drop $S [Get $S opened]
         Set $S conn 0
         Set $S ready 0
@@ -990,6 +1030,9 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     Set $S resumed $resumed
     Set $S phase ready
     Set $S last_error ""
+    Set $S auth_transient 0
+    # The raw SCRAM retry, if this dial made one, was the account's way in.
+    Set $S scram_raw_trial 0
     liveness::Ready $S
     if {$jid ne "" && !$resumed} { Set $S bound_jid $jid }
     if {[llength $acked]} { sm::EmitAcked $S $acked }
@@ -1063,6 +1106,7 @@ proc ::tacky::xmpp::session::session::Status {S} {
         ready $ready \
         sm_enabled [expr {$ready && [sm::Enabled $S]}] \
         encrypted [expr {[Get $S conn] && [Get $S encrypted]}] \
+        cert_exception [expr {[Get $S conn] && [sasl::Exception $S]}] \
         resumable [sm::Resumable $S] \
         csi [expr {$ready && [csi::Offered $S]}] \
         unacked [sm::Unacked $S] \

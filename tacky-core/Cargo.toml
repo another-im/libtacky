@@ -72,6 +72,11 @@ serde = "1.0"
 # incremental reader under it (src/stream/xml.rs).
 minidom = "0.19"
 rxml = "0.14.0"
+# RFC 4013 SASLprep of a SCRAM password and username (src/ffi/saslprep.rs):
+# stringprep's RFC 3454 tables and unicode-normalization's NFKC, both pure
+# Rust, so the browser build has them too.
+stringprep = "0.1.5"
+unicode-normalization = "0.1.25"
 # The I/O thread's transports (src/stream/transport.rs) and the sans-io TLS
 # client of src/ffi/tls.rs: one rustls configuration for both. Its default
 # provider is aws-lc-rs. `ring` is in Cargo.lock only as rustls-webpki's

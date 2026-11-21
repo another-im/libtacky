@@ -193,7 +193,7 @@ snit::type tacky_chats {
         }
         lassign [$client message DeriveAddressing $chat] msgType toJid
         # The id a send has (message send), nothing saying what it is.
-        set oid [clock microseconds]
+        set oid [new_wire_id]
         set stanza [$self SharedPinStanza $chat $toJid $msgType $oid $target $action]
         $client write $stanza
         $self LoadShared $chat
@@ -562,9 +562,18 @@ snit::type tacky_chats {
     # that moves nothing is still the user reading the chat here
     # (message:<ReadHere>, which mark_own_read tells for a move): a chat
     # marked unread is so no more.
+    #
+    # A view that moves nothing still reads what this device's own move
+    # of the read point passed and left unread (after 1.2.25: a
+    # mark_own_read with no mark_displayed after it, message ReadUnmarked):
+    # the marker and the XEP-0490 item go out for the read point then.
     method Read {chatJid ts} {
         set readTs [dict get [$client message own_read -chat $chatJid] timestamp]
         if {$ts <= $readTs} {
+            if {$readTs > 0 && [$client message ReadUnmarked $chatJid]} {
+                set id [$client message messagestore idAt $chatJid $readTs]
+                if {$id ne ""} { $client message mark_displayed -chat $chatJid -id $id }
+            }
             $client bus publish message:<ReadHere> -jid $chatJid
             return
         }

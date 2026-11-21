@@ -92,6 +92,11 @@ proc ::tacky::xmpp::session::stream::ConnectDict {S} {
             if {[dict get $cfg -happy-eyeballs]} { dict set d happy_eyeballs 1 }
         }
     }
+    if {[dict get $cfg -mode] eq "client"} {
+        # The header the core writes itself (the STARTTLS preamble) names
+        # the language too (Header, RFC 6120 §4.7.4).
+        if {[dict get $cfg -lang] ne ""} { dict set d lang [dict get $cfg -lang] }
+    }
     if {[dict get $cfg -mode] eq "component"} {
         dict set d tls none
     } elseif {[dict get $cfg -allow-plain]} {
@@ -258,6 +263,11 @@ proc ::tacky::xmpp::session::stream::Header {S attrs} {
         dict set a from "[dict get $cfg -username]@[dict get $cfg -domain]"
     }
     dict set a xmlns [expr {$mode eq "component" ? "jabber:component:accept" : "jabber:client"}]
+    # RFC 6120 §4.7.4: the language the user reads, so the server's <text/>
+    # in a stream or SASL error comes in it (-lang, a BCP 47 tag; none when
+    # "", the server's default then). On every header, restarts included.
+    set lang [dict get $cfg -lang]
+    if {$lang ne "" && $mode ne "component"} { dict set a xml:lang $lang }
     return [dict merge $a $attrs]
 }
 
@@ -596,11 +606,27 @@ proc ::tacky::xmpp::session::stream::StreamError {S node} {
         session::Offending $S $condition $reason
     }
     Set $S serr $condition
-    # <conflict/> is the server closing this stream because another bound
-    # the same resource: redialled with the same resource it kicks the
-    # other, which kicks back, for ever. The host hears the condition and
-    # picks another resource, as for a refused bind.
-    session::End $S [expr {$condition eq "conflict" ? "auth" : "transport"}] $reason $condition
+    # Replaced: the server dropped this session for the stream that took
+    # its place, so its resume id is dead and the next dial binds afresh
+    # rather than spend a round trip on <failed/> (RV26 L1).
+    if {$condition eq "conflict"} { sm::Drop $S }
+    # <conflict/> is the server closing this stream because another took its
+    # place (the same resource bound elsewhere, or a server's cap on
+    # sessions kicking the oldest): a transport end like any stream error,
+    # under the backoff and the streak, and after a few within minutes the
+    # end (liveness.tcl Ended, CONFLICT_MAX). Until 2026-11-20 it was an
+    # auth end the host answered with a new resource and an instant redial,
+    # which against a cap on sessions kicked another device each time, for
+    # ever (PA2 M3). A bind refused with <conflict/> (bind.tcl) asks the
+    # host for another resource, and so does the first such end within the
+    # window (liveness.tcl Ended, session.tcl's resource_replaced, RV26 H1):
+    # the servers that kick the old stream never refuse the bind, so two
+    # devices on one resource would otherwise replace each other until the
+    # third strike. A component's conflict (the
+    # server still holding its old stream) stays the auth end it was: the
+    # component layer redials it under its own count (component.tcl Ended).
+    set kind [expr {$condition eq "conflict" && [Get $S mode] eq "component" ? "auth" : "transport"}]
+    session::End $S $kind $reason $condition
 }
 
 # The server closed its stream: RFC 7395's <close/> may name where to go.
@@ -617,6 +643,13 @@ proc ::tacky::xmpp::session::stream::OnFooter {S node} {
 }
 
 proc ::tacky::xmpp::session::stream::OnCert {S report} {
+    # A cluster node the <enabled location/> named, its certificate refused:
+    # no question for the user, the usual endpoint is dialled next (session.tcl
+    # End), as for any failed dial there (RV26 L2).
+    if {[Get $S at_location 0]} {
+        session::Log $S info "the certificate of the <enabled location/> [dict getdef $report host ""] is not trusted ([dict getdef $report reason ""]): not asking, dialling the usual endpoint"
+        return
+    }
     set ev [dict create type certificate_untrusted]
     foreach k {host reason sha256 subject issuer not_before not_after detail} {
         dict set ev $k [expr {[dict exists $report $k] ? [dict get $report $k] : ""}]

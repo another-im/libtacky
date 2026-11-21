@@ -8,6 +8,10 @@
  *                                        parsed under the stream reader's
  *                                        bounds
  *   tacky::core::xml::write NODE     -> text   the other way
+ *   tacky::core::text::saslprep STRING -> string  RFC 4013 SASLprep, as a
+ *                                        query (tacky_saslprep): a SCRAM
+ *                                        password or username before it is
+ *                                        hashed or sent (since 2026-11-20)
  *
  * and, since 1.3.0, the text preparation of tacky-core (tacky_text_*,
  * tacky_ffi.h), for names Tcl 9 cannot prepare without Unicode tables:
@@ -173,6 +177,26 @@ TextPrecisCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     return TCL_OK;
 }
 
+/* tacky::core::text::saslprep STRING -> string; ARG naming what tripped
+ * for a string SASLprep refuses. */
+static int
+SaslprepCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    uint8_t *out = NULL;
+    size_t outLen = 0;
+    const char *text;
+    Tcl_Size textLen;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "string");
+    text = Tcl_GetStringFromObj(objv[1], &textLen);
+    rc = tacky_saslprep((const uint8_t *) text, (size_t) textLen, &out, &outLen);
+    if (rc != TACKY_STREAM_OK) return xml_fail(interp, rc);
+    Tcl_SetObjResult(interp, Tcl_NewStringObj((const char *) out, (Tcl_Size) outLen));
+    tacky_xml_bytes_free(out, outLen);
+    return TCL_OK;
+}
+
 int
 tackyxml_init(Tcl_Interp *interp)
 {
@@ -185,5 +209,6 @@ tackyxml_init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::core::xml::write", XmlWriteCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::text::normalize", TextNormalizeCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::text::precis", TextPrecisCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::text::saslprep", SaslprepCmd, NULL, NULL);
     return TCL_OK;
 }

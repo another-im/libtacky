@@ -704,7 +704,8 @@ snit::type tacky_account {
         return $res
     }
 
-    # A resource the server refused as taken (<conflict/>): with a client
+    # A resource the server refused as taken (a bind's <conflict/>), or one
+    # another stream took (a stream <conflict/>, client.tcl OnReplaced): with a client
     # name, the name plus a counter ("Example (Qt) 2", then 3, ...), so
     # two desktops of one user stay apart and readable; without one, a fresh
     # tacky.<hex>. Persisted, as the first one was.

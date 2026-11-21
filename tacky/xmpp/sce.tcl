@@ -33,7 +33,8 @@
 #          time     the <time> stamp as epoch seconds, "" when there is none
 #          time_us  the same in microseconds, its fraction kept, "" for none
 #          time_exact 1 when the stamp had a fraction, 0 when whole seconds
-#          from     the from affix's bare JID, prepared (`jid norm`)
+#          from     the from affix's bare JID, prepared (`jid norm`); "" when a
+#                   1:1 envelope has none
 #          to       the to affix's bare JID, prepared; "" when there is none
 #          rpad_ok  1 (an envelope without <rpad> is refused)
 #          dropped  {ns}tag of each content child that was discarded
@@ -50,12 +51,17 @@
 #
 # Affixes (XEP-0384's SCE Profile: rpad MUST, time MAY, from SHOULD, to MUST
 # in a group chat). wrap writes all four, as QXmpp (Kaidan) does. unwrap
-# refuses an envelope without <rpad> or <from>, a <from> other than -from,
-# a <to> other than -to, a missing <to> with -groupchat 1 (a group message
-# turned into a private one, or the other way round), a <time> that is not
-# a XEP-0082 DateTime, and any affix or <content> given twice (xs:all: once
-# each; two <from>s could tell two readers two senders). A missing <to> in
-# 1:1 is accepted, since XEP-0384 does not require one there. A longer
+# refuses an envelope without <rpad>, a <from> other than -from, a <to>
+# other than -to, a missing <to> with -groupchat 1 (a group message turned
+# into a private one, or the other way round), a group chat envelope
+# without <from>, a <time> that is not a XEP-0082 DateTime, and any affix
+# or <content> given twice (xs:all: once each; two <from>s could tell two
+# readers two senders). A missing <to> or <from> in 1:1 is accepted, since
+# XEP-0384 does not require either there (from is a SHOULD) and the
+# ratchet the envelope came out of binds the sender's device to its JID
+# (PA2 L13 of 2026-11-20: a minimal OMEMO 2 sender's every message read as
+# undecryptable); in a room the <from/> stays required, as the one thing
+# tying the message to the real JID the room gave us. A longer
 # <rpad> than ours is never refused (XEP-0420). Affixes of other namespaces
 # or names are protocol extensions and are ignored. JIDs compare in their
 # prepared form (`jid compared`), bare.
@@ -290,12 +296,15 @@ proc ::tacky::xmpp::sce::unwrap {envelope args} {
     }
     if {![dict exists $seen content]} { Fail NO_CONTENT "unwrap: no <content>" }
     if {![dict exists $seen rpad]} { Fail NO_RPAD "unwrap: no <rpad> (XEP-0384 requires one)" }
-    if {![dict exists $seen from]} { Fail NO_FROM "unwrap: no <from>" }
-
-    set fromAttr [expr {[dict exists $seen from attrs jid] ? [dict get $seen from attrs jid] : ""}]
-    set from [Bare $fromAttr]
-    if {$from eq "" || [jid compared $from] ne [jid compared $wantFrom]} {
-        Fail FROM_MISMATCH "unwrap: <from jid='$fromAttr'/> is not the sender $wantFrom"
+    set from ""
+    if {[dict exists $seen from]} {
+        set fromAttr [expr {[dict exists $seen from attrs jid] ? [dict get $seen from attrs jid] : ""}]
+        set from [Bare $fromAttr]
+        if {$from eq "" || [jid compared $from] ne [jid compared $wantFrom]} {
+            Fail FROM_MISMATCH "unwrap: <from jid='$fromAttr'/> is not the sender $wantFrom"
+        }
+    } elseif {[dict get $o -groupchat]} {
+        Fail NO_FROM "unwrap: a group chat envelope without <from>"
     }
 
     set to ""
@@ -344,6 +353,7 @@ proc ::tacky::xmpp::sce::unwrap {envelope args} {
         lappend content $c
     }
     if {$to ne ""} { set to [jid norm $to] }
+    if {$from ne ""} { set from [jid norm $from] }
     return [dict create content $content time $time time_us $timeUs time_exact $exact \
-        from [jid norm $from] to $to rpad_ok 1 dropped $dropped]
+        from $from to $to rpad_ok 1 dropped $dropped]
 }

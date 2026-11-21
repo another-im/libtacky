@@ -387,6 +387,12 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- TRANSFER_COLUMNS, since 1.3.0), 0 on every row this device
         -- received or wrote itself.
         transferred_from INTEGER NOT NULL DEFAULT 0,
+        -- 1 on a reply whose body holds no compatibility quote
+        -- (REPLY_FALLBACK_COLUMNS, since 1.3.0): the range the sender
+        -- marked with XEP-0428 <fallback for='urn:xmpp:reply:0'/> was taken
+        -- out, or the reply is a send of ours, whose quote the body never
+        -- held; 0 on every other row.
+        reply_fallback INTEGER NOT NULL DEFAULT 0 CHECK (reply_fallback IN (0,1)),
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
     @MESSAGE_ID_INDEX@
@@ -684,6 +690,13 @@ set ::tacky::core::storage::MODERATION_COLUMNS {
 # adoptTransferred clears its sender_fp).
 set ::tacky::core::storage::TRANSFER_COLUMNS {
     transferred_from {INTEGER NOT NULL DEFAULT 0}
+}
+# chat_message's reply_fallback (HISTORY_SQL), added in place the same way
+# (1.3.0): whether a reply's quote was the sender's marked fallback and is
+# gone from the body (message.tcl ParseMessage), so a host strips nothing
+# of what is left.
+set ::tacky::core::storage::REPLY_FALLBACK_COLUMNS {
+    reply_fallback {INTEGER NOT NULL DEFAULT 0 CHECK (reply_fallback IN (0,1))}
 }
 set ::tacky::core::storage::WIRE_ID_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_wire_id
@@ -1724,12 +1737,13 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable MESSAGE_ID_COLUMNS; variable MESSAGE_ID_INDEX
         variable WIRE_ID_COLUMNS; variable WIRE_ID_INDEX
         variable MODERATION_COLUMNS; variable TRANSFER_COLUMNS
+        variable REPLY_FALLBACK_COLUMNS
         $db transaction immediate {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
                                    $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
                                    $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS \
-                                   $TRANSFER_COLUMNS] {
+                                   $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }

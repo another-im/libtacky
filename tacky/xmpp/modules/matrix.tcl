@@ -2285,7 +2285,7 @@ snit::type tacky_matrix {
         set loc [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
         if {$loc ne ""} { dict set row location $loc }
         $client message messagestore store [list [dict remove $row reply_evid]]
-        $client message HandleInsertion $chat [list $ts]
+        $client message HandleInsertion $chat [list $ts] 1
         if {$loc ne ""} {
             $self Enqueue $chat [$self LocationJob $ts $opts(-body) $loc $replyEvid]
         } else {
@@ -2668,7 +2668,7 @@ snit::type tacky_matrix {
         dict set row thread $opts(-thread)
         dict set row thread_parent $opts(-thread_parent)
         $client message messagestore store [list [dict remove $row reply_evid]]
-        $client message HandleInsertion $chat [list $ts]
+        $client message HandleInsertion $chat [list $ts] 1
         # Its place in the chat's queue is taken now (the job waits for its
         # content), so what is sent after it follows it on the wire.
         $self Enqueue $chat [dict create kind file oid $ts content "" reply [dict get $row reply_evid]]
@@ -2715,7 +2715,7 @@ snit::type tacky_matrix {
         dict set row sticker 1
         dict set row sticker_pack [dict getdef $sticker pack ""]
         $client message messagestore store [list [dict remove $row reply_evid]]
-        $client message HandleInsertion $chat [list $ts]
+        $client message HandleInsertion $chat [list $ts] 1
         $self Enqueue $chat [dict create kind file oid $ts content "" etype m.sticker]
         $self Fetched $chat $ts $att [dict getdef $att url ""] "" m.sticker
         return $ts
@@ -2775,7 +2775,7 @@ snit::type tacky_matrix {
         dict set row forward $header
         if {![dict size $share]} {
             $client message messagestore store [list [dict remove $row reply_evid]]
-            $client message HandleInsertion $chat [list $ts]
+            $client message HandleInsertion $chat [list $ts] 1
             $self Enqueue $chat [dict create kind message oid $ts body $text reply ""]
             return $ts
         }
@@ -2784,7 +2784,7 @@ snit::type tacky_matrix {
         dict set row server_status uploading
         dict set row attachments [list $att]
         $client message messagestore store [list [dict remove $row reply_evid]]
-        $client message HandleInsertion $chat [list $ts]
+        $client message HandleInsertion $chat [list $ts] 1
         $self Enqueue $chat [dict create kind file oid $ts content "" reply ""]
         if {$path ne "" && [file isfile $path]} {
             $self FileJob $chat $ts $att $path

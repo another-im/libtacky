@@ -171,6 +171,61 @@ test live-r17-away-only-the-first-instant-failures-are-short {while the user is 
     set waits
 } -result {5000 5000 5000 30000 30000}
 
+test live-r17-in-front-the-instant-failures-cap-grows {in front, instant failures in a row wait 5 s three times, then the cap doubles each attempt until the backoff entry is shorter: no refused port dialled every 5 s for ever (PA2 M5)} -body {
+    set S [rig::new -autoreconnect 1 -backoff {30000}]
+    tacky::xmpp::session::connect $S
+    rig::events
+    set waits {}
+    for {set i 0} {$i < 7} {incr i} {
+        drop refused
+        set w [dict get [first conn_error] retry_in_ms]
+        lappend waits $w
+        rig::advance $w
+    }
+    set waits
+} -result {5000 5000 5000 10000 20000 30000 30000}
+
+test live-r17-the-backoff-is-jittered-within-each-entry {with the real draw every wait lies between its entry and half as much again, the instant-failure cap included, and the waits of many sessions are not all one number (RFC 6120 §3.3, PA2 M5)} -body {
+    set ::tacky::xmpp::session::liveness::DrawCmd {}
+    set waits {}
+    for {set n 0} {$n < 20} {incr n} {
+        set S [ready -autoreconnect 1 -backoff {1000 4000}]
+        rig::advance 3000
+        drop
+        lappend waits [dict get [first conn_error] retry_in_ms]
+        rig::advance 4000
+        drop refused
+        lappend waits [dict get [first conn_error] retry_in_ms]
+    }
+    set bad {}
+    foreach {a b} $waits {
+        if {$a < 1000 || $a > 1500 || $b < 4000 || $b > 6000} { lappend bad $a $b }
+    }
+    list $bad [expr {[llength [lsort -unique $waits]] > 4}]
+} -cleanup {
+    set ::tacky::xmpp::session::liveness::DrawCmd ::mockstream::Draw
+} -result {{} 1}
+
+test live-r17-a-system-shutdown-spreads-the-redial {after a server's <system-shutdown/> the wait is the entry's draw and up to 20 s more, so a server's users do not all come back in the same second (RFC 6120 §3.3, PA2 M5)} -body {
+    set ::tacky::xmpp::session::liveness::DrawCmd {}
+    set waits {}
+    for {set n 0} {$n < 20} {incr n} {
+        set S [ready -autoreconnect 1 -backoff {1000}]
+        rig::advance 3000
+        rig::el "<stream:error><system-shutdown xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>"
+        lappend waits [dict get [first conn_error] retry_in_ms]
+    }
+    set ::tacky::xmpp::session::liveness::DrawCmd {apply {{max} { return $max }}}
+    set S [ready -autoreconnect 1 -backoff {1000}]
+    rig::advance 3000
+    rig::el "<stream:error><system-shutdown xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>"
+    set most [dict get [first conn_error] retry_in_ms]
+    list [lmap w $waits { expr {$w < 1000 || $w > 21500 ? $w : [continue]} }] \
+        [expr {[tcl::mathfunc::max {*}$waits] > 1500}] $most
+} -cleanup {
+    set ::tacky::xmpp::session::liveness::DrawCmd ::mockstream::Draw
+} -result {{} 1 21500}
+
 test live-r17-backoff-walks-the-schedule {each failure takes the next entry, the last repeating; Ready starts it over} -body {
     set S [ready -autoreconnect 1 -backoff {100 200 300}]
     set waits {}
@@ -752,7 +807,7 @@ test live-r18-auth-errors-are-never-retried {an authentication failure is auth_e
 
 # -- R20: close and suspend --------------------------------------------------------------
 
-test live-r20-close-says-disconnected-once {close writes an <a/> of what is durable (XEP-0198 §4) and the footer, drops what the host has not drained, says `disconnected` once, and nothing is left to wait for} -body {
+test live-r20-close-says-disconnected-once {close writes the last <a/> (XEP-0198 §4) and the footer, drops what the host has not drained, says `disconnected` once, and nothing is left to wait for} -body {
     set S [ready]
     mockstream::element [rig::h] "<message from='you@example.test/p' id='late'/>"
     tacky::xmpp::session::close $S

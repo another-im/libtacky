@@ -1122,7 +1122,7 @@ snit::type tacky_otr {
             fail_reason [expr {$ok ? "" : $reason}] \
             silent $silent]
         set result [$client message messagestore store [list $msg]]
-        $client message HandleInsertion $jid [dict get $result inserted]
+        $client message HandleInsertion $jid [dict get $result inserted] 1
         if {!$ok} {
             return -code error -errorcode $code $err
         }

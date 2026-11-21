@@ -92,6 +92,12 @@ snit::type tacky_captcha {
     # <Challenge> held meanwhile, for the host should it fail.
     variable Pending -array {}
     variable Seq 0
+    # bare room JID -> 1: a room whose join challenge went to the host (an
+    # image to read, no proof of work we could solve): bookmarks retries no
+    # join of it that then failed (HostAsked; the r14 review's L3), as a
+    # retry would put a fresh challenge before the user every few minutes.
+    # Until the room takes us, our own leave, or the stream's end.
+    variable AskedHost [dict create]
 
     typevariable NS urn:xmpp:captcha
     typevariable NS_DATA jabber:x:data
@@ -123,13 +129,36 @@ snit::type tacky_captcha {
         # A room's proof of work is solved for its join alone: the join's
         # end, whichever way, stops it.
         foreach ev {<Joined> <Left> <Destroyed> <Error> <Leaving>} {
-            $client bus subscribe $self muc:$ev [mymethod OnJoinEnded]
+            $client bus subscribe $self muc:$ev [mymethod OnJoinEnded $ev]
         }
     }
 
-    method OnJoinEnded {args} {
+    # Whether the join challenge of room $bare went to the host this stream
+    # and the room has not taken us since (AskedHost).
+    method HostAsked {bare} {
+        if {[catch {jid norm [jid bare $bare]} bare]} { return 0 }
+        dict exists $AskedHost $bare
+    }
+
+    # <Challenge> to the host, for $from's challenge ($tell): a known room's
+    # is marked (AskedHost).
+    method TellHost {from known tell} {
+        if {$known && [jid bare $from] ne [jid domain $from]} {
+            dict set AskedHost [jid norm [jid bare $from]] 1
+        }
+        $client emit captcha <Challenge> {*}$tell
+    }
+
+    method OnJoinEnded {ev args} {
         set bare [jid norm [jid bare [dict getdef $args -jid ""]]]
         if {$bare eq ""} return
+        # In the room, out of it by our own leave or gone: its mark goes. A
+        # failed join (<Error>, <Left> -failed or put out) keeps it for
+        # bookmarks to read.
+        if {$ev in {<Joined> <Destroyed> <Leaving>}
+                || ($ev eq "<Left>" && ![dict getdef $args -involuntary 0])} {
+            dict unset AskedHost $bare
+        }
         foreach id [$self Held $bare] {
             if {![dict exists $Pending($id) solve]} continue
             jlog debug "captcha from [dict get $Pending($id) from]: the join ended; its proof of work is no longer solved"
@@ -175,6 +204,7 @@ snit::type tacky_captcha {
     # A challenge belongs to the stream it came on.
     method OnDisconnect {args} {
         foreach id [array names Pending] { $self Forget $id }
+        set AskedHost [dict create]
     }
 
     # A challenge goes from the table, its proof of work no longer solved.
@@ -300,7 +330,7 @@ snit::type tacky_captcha {
         set tell [list -id $id -from $from -about $about -known $known \
             -text $text -form [dict get $Pending($id) form] -media $media]
         if {$known && [$self SolvesFor $from] && [$self StartPow $id $form $from $about $tell]} { return 1 }
-        $client emit captcha <Challenge> {*}$tell
+        $self TellHost $from $known $tell
         $self OfferPayment $id $from $stanza $captcha $values
         return 1
     }
@@ -441,7 +471,7 @@ snit::type tacky_captcha {
         dict unset Pending($id) solve
         lassign $why kind detail
         jlog warn "captcha from [dict get $Pending($id) from]: the proof of work failed ($kind $detail); the host is asked"
-        $client emit captcha <Challenge> {*}[dict get $Pending($id) tell]
+        $self TellHost [dict get $Pending($id) from] [dict get $Pending($id) known] [dict get $Pending($id) tell]
     }
 
     # The form the host answers: with a field for a person beside the proof
@@ -486,7 +516,7 @@ snit::type tacky_captcha {
         if {[dict get $challenge known]} {
             catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS}
         }
-        $client emit captcha <Challenge> {*}[dict get $challenge tell]
+        $self TellHost $from [dict get $challenge known] [dict get $challenge tell]
     }
 
     # Our own server (or our own account, which only it speaks for), or a

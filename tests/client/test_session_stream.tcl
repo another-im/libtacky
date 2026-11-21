@@ -196,6 +196,18 @@ test stream-r21-the-restart-opens-again {after <success/> the stream is opened a
     list [llength $hs] [expr {[lindex $hs 0] eq [lindex $hs 1]}]
 } -result {2 1}
 
+test stream-every-header-names-the-users-language {-lang puts xml:lang on the first header and on the restart's; none without it, and a value that is no language tag is refused (RFC 6120 §4.7.4, PA2 L1)} -body {
+    set S [rig::new -lang pt-BR]
+    rig::connect
+    set out [lmap h [mockstream::headers [rig::h]] { dict getdef $h xml:lang - }]
+    # The core's own preamble header is told too.
+    lappend out [dict getdef [mockstream::config [rig::h]] lang -]
+    set S [rig::new]
+    rig::connect
+    lappend out [lmap h [mockstream::headers [rig::h]] { dict exists $h xml:lang }] [dict exists [mockstream::config [rig::h]] lang]
+    lappend out [catch {tacky::xmpp::session::configure $S -domain example.test -lang "en'><x"} msg] $msg
+} -result {pt-BR pt-BR pt-BR {0 0} 0 1 {-lang must be a language tag such as en or pt-BR}}
+
 test stream-r21-no-mechanisms {features with neither SASL nor SASL2 before authentication end the dial} -body {
     set S [rig::new]
     rig::events
@@ -267,7 +279,7 @@ test stream-r22-bare {a bare stream is ready with no JID, hands the features ove
 
 # -- the rest of a dial ------------------------------------------------------------------------
 
-test stream-errors-end-with-their-condition {a stream error is a transport failure with its condition and text; <conflict/> is an auth error, never retried} -body {
+test stream-errors-end-with-their-condition {a stream error is a transport failure with its condition and text; <conflict/> too, retried under the backoff (RFC 6120 §4.9.3.3)} -body {
     set S [rig::new -autoreconnect 1]
     rig::connect
     rig::events
@@ -278,9 +290,126 @@ test stream-errors-end-with-their-condition {a stream error is a transport failu
     rig::connect
     rig::events
     rig::el "<stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>"
-    set e [first auth_error]
+    set e [first conn_error]
     lappend out [dict get $e reason] [dict get $e condition] [rig::st state]
-} -result {{stream error: policy-violation: slow down} policy-violation {stream error: conflict} conflict disconnected}
+} -result {{stream error: policy-violation: slow down} policy-violation {stream error: conflict} conflict waiting}
+
+test stream-a-replaced-stream-backs-off-and-the-third-within-minutes-is-the-end {a stream the server ends with <conflict/> after the bind is redialled under the backoff with the same resource, never at once; the third such end within five minutes is an auth error saying why, not retried, and the host's next connect counts from nothing (PA2 M3)} -body {
+    set S [rig::new -autoreconnect 1 -backoff {1000 2000 4000}]
+    set post "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    rig::connect $post
+    set out {}
+    for {set i 0} {$i < 3} {incr i} {
+        rig::events
+        rig::advance 10000
+        rig::el "<stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/><text xmlns='urn:ietf:params:xml:ns:xmpp-streams'>Replaced by new connection</text></stream:error>"
+        set evs [rig::notable]
+        set e [lsearch -inline -index 1 $evs conn_error]
+        if {$e ne ""} {
+            lappend out [dict get $e retry_in_ms] [rig::st state]
+            rig::wire
+            rig::advance [dict get $e retry_in_ms]
+            set h [rig::h]
+            mockstream::onsend $h ::rig::Serve
+            mockstream::opened $h
+            mockstream::header $h
+            rig::drain
+            rig::login $post
+            lappend out [rig::st ready] [string match *<resource>desk</resource>* [rig::wire]]
+        } else {
+            set e [lsearch -inline -index 1 $evs auth_error]
+            lappend out [dict get $e condition] \
+                [string match "stream error: conflict*replaced by another session 3 times*" [dict get $e reason]] [rig::st state]
+        }
+    }
+    rig::advance 60000
+    lappend out [rig::st state]
+    rig::connect $post
+    rig::events
+    rig::el "<stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>"
+    lappend out [rig::st state]
+} -result {1000 waiting 1 1 2000 waiting 1 1 conflict 1 disconnected disconnected waiting}
+
+# The dial after a conflict's conn_error E: its wait, the stream opened and
+# the server's answers behind it, up to Ready (POST the post-auth features).
+proc replaced_redial {e post} {
+    rig::wire
+    rig::advance [dict get $e retry_in_ms]
+    set h [rig::h]
+    mockstream::onsend $h ::rig::Serve
+    mockstream::opened $h
+    mockstream::header $h
+    rig::drain
+    rig::login $post
+}
+
+proc replaced_by_another {} {
+    rig::el "<stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/><text xmlns='urn:ietf:params:xml:ns:xmpp-streams'>Replaced by new connection</text></stream:error>"
+}
+
+# The types of EVS, and the first of type T among them.
+proc types_of {evs} { lmap e $evs { dict get $e type } }
+proc first_of {evs t} { lsearch -inline -index 1 $evs $t }
+
+test stream-a-replaced-stream-asks-for-another-resource-once-within-the-window {the first stream <conflict/> within five minutes asks the host for another resource before its conn_error, and the redial binds the one the host configured meanwhile; the second does not ask again, and the third ends with an auth error marked replaced (RV26 H1)} -body {
+    set opts {-autoreconnect 1 -backoff {1000 2000 4000}}
+    set S [rig::new {*}$opts]
+    set post "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    rig::connect $post
+    set out {}
+    for {set i 0} {$i < 3} {incr i} {
+        rig::events
+        rig::advance 10000
+        replaced_by_another
+        set evs [rig::notable]
+        set types [types_of $evs]
+        lappend out [expr {"resource_replaced" in $types
+                           && [lsearch $types resource_replaced] < [lsearch $types conn_error]}]
+        set e [first_of $evs conn_error]
+        if {$e ne ""} {
+            if {"resource_replaced" in $types} {
+                # The host's answer: another resource, for the redial.
+                tacky::xmpp::session::configure $S -domain example.test -host 127.0.0.1 -port 1 \
+                    -username me -password secret -resource {desk 2} {*}$opts
+            }
+            replaced_redial $e $post
+            lappend out [rig::st ready] [string match "*<resource>desk 2</resource>*" [rig::wire]]
+        } else {
+            set e [first_of $evs auth_error]
+            lappend out [dict get $e condition] [dict get $e replaced] [rig::st state]
+        }
+    }
+    set out
+} -result {1 1 1 0 1 1 0 conflict 1 disconnected}
+
+test stream-a-replaced-stream-asks-again-once-the-window-has-passed {a conflict more than five minutes after the one that asked for another resource asks again (RV26 H1)} -body {
+    set S [rig::new -autoreconnect 1 -backoff {1000} -ping-interval 0]
+    set post "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    rig::connect $post
+    set out {}
+    foreach wait {10000 310000} {
+        rig::events
+        rig::advance $wait
+        replaced_by_another
+        set evs [rig::notable]
+        lappend out [expr {"resource_replaced" in [types_of $evs]}]
+        replaced_redial [first_of $evs conn_error] $post
+    }
+    set out
+} -result {1 1}
+
+test stream-a-replaced-stream-drops-its-resume-id {a stream the server ends with <conflict/> is dead on the server: the redial binds afresh with no <resume/> to be refused (RV26 L1)} -body {
+    set S [rig::new -autoreconnect 1 -backoff {1000}]
+    rig::connect
+    set out [rig::st resumable]
+    rig::events
+    replaced_by_another
+    set e [first_of [rig::notable] conn_error]
+    lappend out [rig::st resumable]
+    replaced_redial $e ""
+    set w [rig::wire]
+    lappend out [string match *<resume* $w] [string match *urn:ietf:params:xml:ns:xmpp-bind* $w] [rig::st ready]
+} -result {1 0 0 1 1}
 
 test stream-the-server-closes {the server's footer ends the connection: stream closed by the server, and is answered with ours (RFC 6120 4.4) before the socket goes} -body {
     set S [rig::new]

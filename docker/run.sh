@@ -93,6 +93,13 @@ for a in ${LIBTACKY_RUN_ARGS-}; do run_args+=("$a"); done
 # clone's own, gitignored. Every array is expanded as ${a[@]+"${a[@]}"}:
 # macOS's bash 3.2 calls an empty one unbound under set -u (no terminal, so
 # no tty_flags; rootless docker, so no user_args).
+# The command runs with its open-file limit raised to the hard one: Docker
+# 29 (containerd 2) hands a container a soft RLIMIT_NOFILE of 1024, and
+# test_media_dtls_race.tcl's 64 pairs of libwebrtc peer connections need
+# more than that (at 1024 descriptors, past about 28 pcs, the rest never
+# leave `new`; at the hard limit all 128 connect in under a second,
+# 2026-11-20). Raised inside rather than by --ulimit, which names a number
+# the engine's own hard limit may be below.
 exec "$engine" run --rm --init ${tty_flags[@]+"${tty_flags[@]}"} \
     ${user_args[@]+"${user_args[@]}"} \
     -e HOME=/tmp \
@@ -100,4 +107,4 @@ exec "$engine" run --rm --init ${tty_flags[@]+"${tty_flags[@]}"} \
     -e CCACHE_DIR=/src/_build/.ccache \
     ${run_args[@]+"${run_args[@]}"} \
     -v "$root:/src" -w /src \
-    "$tag" "$@"
+    "$tag" sh -c 'ulimit -n "$(ulimit -Hn)" 2>/dev/null; exec "$@"' sh "$@"

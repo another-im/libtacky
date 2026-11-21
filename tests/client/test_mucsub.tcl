@@ -15,7 +15,7 @@ proc ms_stub {} {
     set ::ms_calls {}
     foreach {comp hooks} {
         message {OnSubscribedRoomMessage}
-        muc {OnSubscribedSubject OnSubscribedPresence OnSubscribedConfig}
+        muc {OnSubscribedSubject OnSubscribedPresence OnSubscribedConfig OnSubscriberChanged}
     } {
         rename ::c.$comp ::c.$comp.real
         proc ::c.$comp {args} [string map [list %C% $comp %H% $hooks] {
@@ -560,6 +560,19 @@ test mucsub-subscribers-event-emits-subscriber-changed \
         [list <SubscriberChanged> [list -jid $ROOM -user_jid bob@server.com -nick bob -subscribed 1]] \
         [list <SubscriberChanged> [list -jid $ROOM -user_jid bob@server.com -nick bob -subscribed 0]]] 1]
 
+test mucsub-subscribers-event-tells-the-room-its-people \
+    {a subscribers event is handed to the muc module, which lists subscribers among a room's people} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set ::ms_calls {}
+        c.conn feed [ms_event $ROOM subscribers [j subscribe -ns $NS -jid Bob@server.com -nick bob]]
+        c.conn feed [ms_event $ROOM subscribers [j unsubscribe -ns $NS -nick eve]]
+        update idletasks
+        set ::ms_calls
+    } -result [list [list muc OnSubscriberChanged $ROOM bob@server.com bob 1] \
+        [list muc OnSubscriberChanged $ROOM {} eve 0]]
+
 test mucsub-a-semi-anonymous-room-names-subscribers-by-nick {M25: a subscriber row or event with a nick and no jid (a semi-anonymous room) is kept with jid ""; one with neither, or a bad jid, is not} \
     {*}$ms_common \
     -body {
@@ -729,6 +742,33 @@ test mucsub-unknown-room-event-not-listed-is-dropped \
         update idletasks
         list [llength $::ms_calls] [c mucsub subscribed -jid $ROOM] [llength [ms_subscriptions_iqs]]
     } -result {0 0 0}
+
+proc ms_log {record} { lappend ::ms_log [dict get $record -text] }
+
+test mucsub-unknown-room-overflow-is-said \
+    {events of an unlisted room past UNKNOWN_HELD_MAX while the service is asked are dropped and said so, once as it starts and with their count at the answer; the held ones are read (r14 review L5)} \
+    {*}$ms_common \
+    -body {
+        set savedMax $::tacky_mucsub::UNKNOWN_HELD_MAX
+        set savedLog [jlog cget -logproc]
+        set ::ms_log {}
+        set ::tacky_mucsub::UNKNOWN_HELD_MAX 2
+        jlog configure -logproc ms_log
+        try {
+            ms_walk
+            ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is [ms_rows {}] }
+            c.conn clear
+            foreach b {one two three four} { c.conn feed [ms_event $ROOM messages [ms_groupchat $b]] }
+            update idletasks
+            ms_result [lindex [ms_subscriptions_iqs] 0] { j #as-is [ms_rows [list $::ROOM hag messages]] }
+            list [lmap call $::ms_calls { xsearch [lindex $call 3] body -get body }] \
+                [llength [lsearch -all $::ms_log "*later ones are dropped*"]] \
+                [llength [lsearch -all $::ms_log "*2 event(s) of $::ROOM past the 2 held were dropped*"]]
+        } finally {
+            set ::tacky_mucsub::UNKNOWN_HELD_MAX $savedMax
+            jlog configure -logproc $savedLog
+        }
+    } -result {{one two} 1 1}
 
 test mucsub-unknown-room-event-of-another-domain-is-dropped \
     {an event from a room of a service that is not our domain's MUC/Sub service is dropped as before, no one asked} \

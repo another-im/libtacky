@@ -116,6 +116,9 @@ snit::type tacky_messagestore {
     # (rearchivedCandidates): MongooseIM re-routes a dropped session's
     # queue when its resumption ends, 600 s by default.
     typevariable RearchiveWindowUs 900000000
+    # How many of a chat's newest call rows callLogged looks through: a ring
+    # (the archive's reach for a propose) holds a few calls at most.
+    typevariable CALL_SID_REACH 20
     # The faults met (Fault), every store's, oldest first, each a dict
     # {what W error E trace T}, FaultsMax at most (the oldest go): what a
     # harness reads and clears (TakeFaults) -- tacky_env fails the test
@@ -151,7 +154,7 @@ snit::type tacky_messagestore {
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
                 poll contact spans link_metadata quick eph_ttl eph_expires
-                moderated_by retract_reason id transferred_from}
+                moderated_by retract_reason reply_fallback id transferred_from}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -491,7 +494,8 @@ snit::type tacky_messagestore {
                             omemo_left_out, unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
                             attached_ts, attach, poll, contact, spans, link_metadata, quick,
-                            eph_ttl, eph_expires, id, wire_id)
+                            eph_ttl, eph_expires, id, wire_id, reply_fallback,
+                            retracted, moderated_by, retract_reason)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -502,7 +506,8 @@ snit::type tacky_messagestore {
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
                             $contact, $spans, $link_metadata, $quick,
-                            $eph_ttl, $eph_expires, $id, $wire_id)}
+                            $eph_ttl, $eph_expires, $id, $wire_id, $reply_fallback,
+                            $retracted, $moderated_by, $retract_reason)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -621,6 +626,18 @@ snit::type tacky_messagestore {
         }
         set mentions [dict getdef $m mentions_me ""]
         dict set row mentions_me [expr {$mentions ne "" && $mentions ? 1 : 0}]
+        # A reply whose quote is not in the body (message.tcl ParseMessage,
+        # a send of ours): 0 or 1.
+        set rf [dict getdef $m reply_fallback 0]
+        dict set row reply_fallback [expr {[string is true -strict $rf] ? 1 : 0}]
+        # An archive's tombstone stored as one (message.tcl
+        # ArchiveTombstone): retracted, with the moderator and reason the
+        # archive gave.
+        set rt [dict getdef $m retracted 0]
+        dict set row retracted [expr {[string is true -strict $rt] ? 1 : 0}]
+        foreach k {moderated_by retract_reason} {
+            dict set row $k [expr {[dict get $row retracted] ? [dict getdef $m $k ""] : ""}]
+        }
         return $row
     }
 
@@ -1029,10 +1046,10 @@ snit::type tacky_messagestore {
     # a PM client ids are not unique across senders, so the author must
     # match. In a room the room's stanza-id names a message (RefTargetTs):
     # an origin-id is the sender's to choose, so it names only a message
-    # the room gave no stanza-id (a room that keeps no archive; XEP-0461
-    # §3 then has the reply name the message's own id) and only one from
-    # the occupant the reply says it answers (RoomSenderTargetTs, since
-    # 1.2.23). An id no
+    # the room gave no stanza-id (a room that keeps no archive, whatever
+    # its disco#info lists; XEP-0461 §3 then has the reply name the
+    # message's own id) and only one from the occupant the reply says it
+    # answers (RoomSenderTargetTs, since 1.2.23). An id no
     # message carries may be a correction's (message_alias): it resolves as
     # the id of the message corrected, which an author-checked correction
     # named, by any of its ids.
@@ -1327,6 +1344,13 @@ snit::type tacky_messagestore {
                 ORDER BY +timestamp LIMIT 1}]
         }
         return $ts
+    }
+
+    # The stamp of the newest message of ours in $chatJid, "" for none.
+    method newestOwnTs {chatJid} {
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id != '' ORDER BY timestamp DESC LIMIT 1}
     }
 
     # The newest message of ours in $chatJid at or after $sinceTs whose
@@ -3265,7 +3289,7 @@ snit::type tacky_messagestore {
                    invite_id invite_state unreadable_run mentions notice location omemo_left_out
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
                    attach poll contact spans link_metadata quick eph_ttl eph_expires
-                   moderated_by retract_reason transferred_from} { dict unset d $k }
+                   moderated_by retract_reason reply_fallback transferred_from} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -3531,7 +3555,8 @@ snit::type tacky_messagestore {
                         fail_text=$fail_text, silent=$silent, attach_to=$attach_to,
                         attached_ts=$attached_ts, attach=$attach, poll=$poll,
                         contact=$contact, spans=$spans, link_metadata=$link_metadata,
-                        quick=$quick, eph_ttl=$eph_ttl, eph_expires=$eph_expires
+                        quick=$quick, eph_ttl=$eph_ttl, eph_expires=$eph_expires,
+                        reply_fallback=$reply_fallback
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
                       AND kind='message' AND unreadable='sealed'}
             }
@@ -4204,6 +4229,23 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # Whether $chatJid holds a call row for the call $sid, among its newest
+    # CALL_SID_REACH call rows (calls.tcl ObserveArchive asks it of an
+    # archived propose: a call the call tier's ledger or a run before a
+    # restart logged is not logged again; the r14 review's M2). The sid is
+    # in the row's `call` dict, not a column of its own: the chat's last
+    # call rows are read and their dicts asked.
+    method callLogged {chatJid sid} {
+        if {$sid eq ""} { return 0 }
+        set limit $CALL_SID_REACH
+        foreach call [$db eval {SELECT call FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND call != '' ORDER BY timestamp DESC LIMIT $limit}] {
+            if {![catch {dict get $call sid} s] && $s eq $sid} { return 1 }
+        }
+        return 0
+    }
+
     # Logged calls across every chat, newest first; $before "" for the newest
     # page, else the stamp to page back from.
     method callRows {limit {before ""}} {
@@ -4370,6 +4412,27 @@ snit::type tacky_messagestore {
             AND ($ownBare = '' OR NOT (from_jid = $ownBare
                  OR substr(from_jid, 1, length($ownBare) + 1) = $ownBare || '/'))
             ORDER BY timestamp DESC LIMIT 1}
+    }
+
+    # The newest $limit messages after $fromTs and at or before $toTs that
+    # are not ours (no own_id, and in a 1:1 chat not from $ownBare, our
+    # bare JID), newest first, as {timestamp raw_xml} dicts: what a send
+    # of ours or a read of this device passed (message.tcl ReadBySend,
+    # mark_displayed's look back). Since 1.3.0.
+    method inboundRowsBetween {chatJid fromTs toTs ownBare limit} {
+        set fromTs [Int $fromTs]
+        set toTs [Int $toTs]
+        set limit [Int $limit]
+        set out {}
+        $db eval {SELECT timestamp, raw_xml FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id = '' AND timestamp > $fromTs AND timestamp <= $toTs
+              AND ($ownBare = '' OR NOT (from_jid = $ownBare
+                   OR substr(from_jid, 1, length($ownBare) + 1) = $ownBare || '/'))
+            ORDER BY timestamp DESC LIMIT $limit} {
+            lappend out [dict create timestamp $timestamp raw_xml $raw_xml]
+        }
+        return $out
     }
 
     # The newest $limit messages at or before $ts that are not ours (no
@@ -4607,6 +4670,17 @@ snit::type tacky_messagestore {
     # no row changed (none pending, so nothing to tell). With $acked a row our
     # server already took (server_status '') fails too: a bounce from the
     # peer's side comes after our server's ack.
+    # The chats holding a send of ours under $ownId that a bounce may still
+    # fail: pending, or acked ('') and stamped at $since or later
+    # (message.tcl OwnBounceChat). Since 1.3.0.
+    method ownIdChats {ownId since} {
+        set since [Int $since]
+        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+            WHERE account_id=$account AND own_id != '' AND own_id=$ownId
+              AND kind='message'
+              AND (server_status='pending' OR (server_status='' AND timestamp >= $since))}
+    }
+
     method markFailed {chatJid ownId reason {acked 0} {text ""}} {
         $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason,
                 fail_text=$text
@@ -5028,6 +5102,13 @@ snit::type tacky_messagestore {
         # A silent message (docs/protocol/silent-0.md): `silent` 1, absent
         # when it was not.
         if {![string is true -strict [dict getdef $d silent 0]]} { dict unset d silent }
+        # A reply whose quote tacky took out (or never put in, ours): its
+        # body is the sender's own words alone; absent otherwise.
+        if {[string is true -strict [dict getdef $d reply_fallback 0]] && ![dict get $d retracted]} {
+            dict set d reply_fallback 1
+        } else {
+            dict unset d reply_fallback
+        }
         # urn:tacky:spans:0 (hidden links, spoilers): absent when none, and
         # on a tombstone. A caption's are the media row's.
         set sp [expr {$capRow ne "" ? [dict get $capRow spans] : [dict getdef $d spans ""]}]

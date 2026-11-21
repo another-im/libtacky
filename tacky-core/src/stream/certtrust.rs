@@ -281,6 +281,7 @@ pub struct TrustingVerifier {
     slot: RejectionSlot,
     excepted: ExceptionFlag,
     pinned: PinnedFlag,
+    xmpp_ids: bool,
 }
 
 /// `host` as TLS names it: an ASCII name as it is, a Unicode (U-label)
@@ -311,7 +312,16 @@ impl TrustingVerifier {
                 o.host = ascii;
             }
         }
-        Self { inner, overrides, slot, excepted: ExceptionFlag::default(), pinned: PinnedFlag::default() }
+        Self { inner, overrides, slot, excepted: ExceptionFlag::default(), pinned: PinnedFlag::default(), xmpp_ids: false }
+    }
+
+    /// Accept, for an XMPP client stream, the identities RFC 6120
+    /// §13.7.2.1 names beside the DNS-ID: see `xmpp_identity` below. Not
+    /// for a WebSocket's or an HTTPS fetch's certificate, which name the
+    /// URL's host.
+    pub fn with_xmpp_ids(mut self, on: bool) -> Self {
+        self.xmpp_ids = on;
+        self
     }
 
     /// Raise `flag` when a certificate is accepted by an exception (see
@@ -342,6 +352,11 @@ impl ServerCertVerifier for TrustingVerifier {
             Ok(v) => return Ok(v),
             Err(e) => e,
         };
+        if self.xmpp_ids && is_name_mismatch(&err) {
+            if let Some(v) = self.xmpp_identity(end_entity, intermediates, server_name, ocsp_response, now) {
+                return Ok(v);
+            }
+        }
         let host = server_name.to_str().into_owned();
         let digest = fingerprint(end_entity.as_ref());
         let mine = || self.overrides.iter().filter(|o| o.host.eq_ignore_ascii_case(&host));
@@ -405,6 +420,181 @@ impl ServerCertVerifier for TrustingVerifier {
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.inner.supported_verify_schemes()
     }
+}
+
+impl TrustingVerifier {
+    /// RFC 6120 §13.7.2.1 and RFC 6125 §6: an XMPP server's certificate may
+    /// name the domain as an SRV-ID (otherName SRVName `_xmpp-client.<domain>`
+    /// or `_xmpps-client.<domain>`, RFC 4985) or as an XmppAddr (otherName
+    /// id-on-xmppAddr = the domain), a hosting provider's certificate above
+    /// all, whose DNS-IDs are its own hosts. rustls checks DNS-IDs only, so
+    /// such a certificate failed with hostname_mismatch and had to be
+    /// pinned (PA2 L3). On a name mismatch, a certificate whose SAN names
+    /// the domain so is verified for one of its own DNS-IDs instead: the
+    /// chain, the validity, the usage and the revocation answer exactly as
+    /// for the domain, only the name is the other identity's. A certificate
+    /// with no DNS-ID to verify the chain against is left refused (a pin
+    /// still accepts it), and so is one under an intermediate carrying
+    /// nameConstraints: webpki applies those to the DNS-IDs alone, so a
+    /// sub-CA constrained to its own names could otherwise vouch for any
+    /// domain in an otherName (RV26 L8).
+    fn xmpp_identity(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Option<ServerCertVerified> {
+        let ServerName::DnsName(domain) = server_name else { return None };
+        let san = subject_alt_names(end_entity.as_ref())?;
+        if !san.names_xmpp_domain(domain.as_ref()) {
+            return None;
+        }
+        if intermediates.iter().any(|c| has_name_constraints(c.as_ref())) {
+            return None;
+        }
+        san.dns.iter().find_map(|dns| {
+            // A wildcard DNS-ID is verified for a name it covers.
+            let name = match dns.strip_prefix("*.") {
+                Some(rest) => format!("xmpp-identity-check.{rest}"),
+                None => dns.clone(),
+            };
+            let name = ServerName::try_from(name).ok()?;
+            self.inner.verify_server_cert(end_entity, intermediates, &name, ocsp_response, now).ok()
+        })
+    }
+}
+
+fn is_name_mismatch(e: &TlsError) -> bool {
+    matches!(
+        e,
+        TlsError::InvalidCertificate(CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. })
+    )
+}
+
+/// What a certificate's subjectAltName says, of what [`TrustingVerifier`]
+/// reads: its DNS-IDs, its SRVNames and its XmppAddrs.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SubjectAltNames {
+    dns: Vec<String>,
+    srv: Vec<String>,
+    xmpp: Vec<String>,
+}
+
+impl SubjectAltNames {
+    /// Whether an SRV-ID or an XmppAddr names `domain` (an A-label or
+    /// ASCII name, as the connection's server name is), ASCII case
+    /// ignored; an XmppAddr in a U-label compared as its A-label.
+    fn names_xmpp_domain(&self, domain: &str) -> bool {
+        let srv = self.srv.iter().any(|s| {
+            let s = s.to_ascii_lowercase();
+            ["_xmpp-client.", "_xmpps-client."]
+                .iter()
+                .any(|p| s.strip_prefix(p).is_some_and(|d| d.eq_ignore_ascii_case(domain)))
+        });
+        srv || self.xmpp.iter().any(|x| ascii_host(x).is_ok_and(|a| a.eq_ignore_ascii_case(domain)))
+    }
+}
+
+/// id-on-xmppAddr (1.3.6.1.5.5.7.8.5) and id-on-dnsSRV (1.3.6.1.5.5.7.8.7).
+const OID_XMPP_ADDR: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x08, 0x05];
+const OID_DNS_SRV: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x08, 0x07];
+/// id-ce-subjectAltName (2.5.29.17).
+const OID_SAN: &[u8] = &[0x55, 0x1d, 0x11];
+
+/// id-ce-nameConstraints (2.5.29.30).
+const OID_NAME_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x1e];
+
+/// The Extensions of a certificate's TBSCertificate (RFC 5280 §4.1), the
+/// SEQUENCE's contents, by the DER walk below; `None` when it has none or
+/// it could not be read.
+fn extensions(der: &[u8]) -> Option<&[u8]> {
+    let (cert, _) = der_expect(der, 0x30)?;
+    let (tbs, _) = der_expect(cert, 0x30)?;
+    let mut r = tbs;
+    if let Some((0xa0, _, rest)) = der_next(r) {
+        r = rest;
+    }
+    // serialNumber, signature, issuer, validity, subject, subjectPublicKeyInfo.
+    for want in [0x02, 0x30, 0x30, 0x30, 0x30, 0x30] {
+        r = der_expect(r, want)?.1;
+    }
+    // issuerUniqueID [1], subjectUniqueID [2], then extensions [3].
+    let mut exts = None;
+    while let Some((tag, content, rest)) = der_next(r) {
+        if tag == 0xa3 {
+            exts = Some(der_expect(content, 0x30)?.0);
+        }
+        r = rest;
+    }
+    exts
+}
+
+/// Whether a certificate carries a nameConstraints extension (RFC 5280
+/// §4.2.1.10); one whose extensions cannot be read (or that has none, an
+/// old v1 certificate) counts as carrying it.
+fn has_name_constraints(der: &[u8]) -> bool {
+    let Some(mut exts) = extensions(der) else { return true };
+    while let Some((tag, ext, rest)) = der_next(exts) {
+        exts = rest;
+        if tag != 0x30 {
+            return true;
+        }
+        match der_expect(ext, 0x06) {
+            Some((oid, _)) if oid == OID_NAME_CONSTRAINTS => return true,
+            Some(_) => {}
+            None => return true,
+        }
+    }
+    false
+}
+
+/// The subjectAltName extension of a certificate's TBSCertificate (RFC
+/// 5280 §4.2.1.6), by the DER walk below; `None` when the certificate has
+/// none or it could not be read. The rest of the certificate has been
+/// read by webpki already, which refused only its name.
+fn subject_alt_names(der: &[u8]) -> Option<SubjectAltNames> {
+    let mut exts = extensions(der)?;
+    while let Some((0x30, ext, rest)) = der_next(exts) {
+        exts = rest;
+        let (oid, mut e) = der_expect(ext, 0x06)?;
+        if oid != OID_SAN {
+            continue;
+        }
+        if let Some((0x01, _, more)) = der_next(e) {
+            e = more; // critical
+        }
+        let (value, _) = der_expect(e, 0x04)?;
+        let (mut names, _) = der_expect(value, 0x30)?;
+        let mut out = SubjectAltNames::default();
+        while let Some((tag, content, rest)) = der_next(names) {
+            names = rest;
+            match tag {
+                // dNSName [2] IA5String
+                0x82 => out.dns.push(String::from_utf8_lossy(content).into_owned()),
+                // otherName [0] { type-id OID, value [0] EXPLICIT ANY }
+                0xa0 => {
+                    let Some((type_id, v)) = der_expect(content, 0x06) else { continue };
+                    let Some((inner, _)) = der_expect(v, 0xa0) else { continue };
+                    let Some((vtag, text, _)) = der_next(inner) else { continue };
+                    // UTF8String or IA5String.
+                    if vtag != 0x0c && vtag != 0x16 {
+                        continue;
+                    }
+                    let Ok(text) = std::str::from_utf8(text) else { continue };
+                    if type_id == OID_XMPP_ADDR {
+                        out.xmpp.push(text.to_owned());
+                    } else if type_id == OID_DNS_SRV {
+                        out.srv.push(text.to_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        return Some(out);
+    }
+    None
 }
 
 fn reason_of(e: &TlsError, self_signed: bool) -> &'static str {
@@ -756,6 +946,141 @@ mod tests {
         let (v, slot) = verifier(None, vec![pin("München.example", &c.der)]);
         at(&v, &c.der, "münchen.example").unwrap();
         assert!(slot.peek().is_none());
+    }
+
+    /// A DER TLV, short or long form length.
+    fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        let n = content.len();
+        if n < 0x80 {
+            out.push(n as u8);
+        } else {
+            out.extend([0x82, (n >> 8) as u8, n as u8]);
+        }
+        out.extend_from_slice(content);
+        out
+    }
+
+    /// A subjectAltName of `dns` DNS-IDs, otherNames {oid, tag, text}.
+    fn san(dns: &[&str], other: &[(&[u8], u8, &str)]) -> rcgen::CustomExtension {
+        let mut names = Vec::new();
+        for d in dns {
+            names.extend(der(0x82, d.as_bytes()));
+        }
+        for (oid, tag, text) in other {
+            let mut on = der(0x06, oid);
+            on.extend(der(0xa0, &der(*tag, text.as_bytes())));
+            names.extend(der(0xa0, &on));
+        }
+        rcgen::CustomExtension::from_oid_content(&[2, 5, 29, 17], der(0x30, &names))
+    }
+
+    /// RFC 6120 §13.7.2.1 / RFC 6125 §6 (PA2 L3): a CA-verified leaf whose
+    /// DNS-IDs are the provider's own and which names the account's domain
+    /// as an SRV-ID (IA5String) or an XmppAddr (UTF8String) is the domain's
+    /// on an XMPP stream; not on an HTTPS or WebSocket connection, not for
+    /// another domain, and not when the chain itself does not verify.
+    #[test]
+    fn an_xmpp_stream_accepts_the_domain_named_as_an_srv_id_or_an_xmpp_addr() {
+        let ext = |other: &[(&[u8], u8, &str)]| {
+            let e = san(&["xmpp.provider.example"], other);
+            move |p: &mut rcgen::CertificateParams| p.custom_extensions.push(e)
+        };
+        let at = |v: &TrustingVerifier, der: &[u8], host: &str| {
+            let name = server_name(host).unwrap();
+            v.verify_server_cert(&CertificateDer::from(der.to_vec()), &[], &name, &[], UnixTime::now()).map(|_| ())
+        };
+        let (ca, srv) = ca_and_leaf(&[], ext(&[(OID_DNS_SRV, 0x16, "_xmpp-client.chat.example")]));
+        let (ca2, srvs) = ca_and_leaf(&[], ext(&[(OID_DNS_SRV, 0x16, "_XMPPS-client.Chat.Example")]));
+        let (ca3, addr) = ca_and_leaf(&[], ext(&[(OID_XMPP_ADDR, 0x0c, "chat.example")]));
+        let xmpp = |root: &[u8]| {
+            let (v, slot) = verifier(Some(root), vec![]);
+            (v.with_xmpp_ids(true), slot)
+        };
+        let (v, slot) = xmpp(&ca);
+        at(&v, &srv.der, "chat.example").unwrap();
+        assert!(slot.peek().is_none());
+        // The provider's own name is still its own.
+        at(&v, &srv.der, "xmpp.provider.example").unwrap();
+        // Another domain is a mismatch, reported as one.
+        assert!(at(&v, &srv.der, "other.example").is_err());
+        assert_eq!(slot.take().unwrap().reason, "hostname_mismatch");
+        at(&xmpp(&ca2).0, &srvs.der, "chat.example").unwrap();
+        at(&xmpp(&ca3).0, &addr.der, "chat.example").unwrap();
+        // Not on a connection that is not an XMPP stream's.
+        let (plain, _) = verifier(Some(&ca), vec![]);
+        assert!(at(&plain, &srv.der, "chat.example").is_err());
+        // An SRV-ID for another service is no XMPP client identity.
+        let (ca4, smtp) = ca_and_leaf(&[], ext(&[(OID_DNS_SRV, 0x16, "_submission.chat.example")]));
+        assert!(at(&xmpp(&ca4).0, &smtp.der, "chat.example").is_err());
+        // The chain still has to verify: a self-signed one naming the SRV-ID is refused.
+        let e = san(&["xmpp.provider.example"], &[(OID_DNS_SRV, 0x16, "_xmpp-client.chat.example")]);
+        let selfs = self_signed(&[], move |p| p.custom_extensions.push(e));
+        let (v, slot) = xmpp(&ca);
+        assert!(at(&v, &selfs.der, "chat.example").is_err());
+        assert_eq!(slot.take().unwrap().reason, "self_signed");
+        // What the walk reads.
+        let names = subject_alt_names(&srv.der).unwrap();
+        assert_eq!(names.dns, vec!["xmpp.provider.example".to_owned()]);
+        assert_eq!(names.srv, vec!["_xmpp-client.chat.example".to_owned()]);
+        assert!(subject_alt_names(b"\x30\x00").is_none());
+    }
+
+    /// RV26 L8: webpki applies an intermediate's nameConstraints to the
+    /// DNS-IDs, never to an otherName, so a sub-CA constrained to its own
+    /// names could issue a leaf naming another domain as an SRV-ID beside a
+    /// DNS-ID it may issue. A chain with a name-constrained intermediate is
+    /// not taken on an SRV-ID or XmppAddr; the same chain without the
+    /// constraint is.
+    #[test]
+    fn an_srv_id_under_a_name_constrained_intermediate_is_not_the_domain() {
+        let chain = |constrained: bool| {
+            let mut root = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            root.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+            root.distinguished_name.push(rcgen::DnType::CommonName, "Test Root");
+            let root_key = rcgen::KeyPair::generate().unwrap();
+            let root_cert = root.self_signed(&root_key).unwrap();
+            let root_issuer = rcgen::Issuer::new(root, root_key);
+            let mut inter = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            inter.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+            inter.distinguished_name.push(rcgen::DnType::CommonName, "Provider Sub-CA");
+            if constrained {
+                inter.name_constraints = Some(rcgen::NameConstraints {
+                    permitted_subtrees: vec![rcgen::GeneralSubtree::DnsName("provider.example".into())],
+                    excluded_subtrees: vec![],
+                });
+            }
+            let inter_key = rcgen::KeyPair::generate().unwrap();
+            let inter_cert = inter.signed_by(&inter_key, &root_issuer).unwrap();
+            let inter_issuer = rcgen::Issuer::new(inter, inter_key);
+            let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            p.distinguished_name.push(rcgen::DnType::CommonName, "xmpp.provider.example");
+            p.custom_extensions
+                .push(san(&["xmpp.provider.example"], &[(OID_DNS_SRV, 0x16, "_xmpp-client.victim.example")]));
+            let k = rcgen::KeyPair::generate().unwrap();
+            let leaf = p.signed_by(&k, &inter_issuer).unwrap();
+            (root_cert.der().to_vec(), inter_cert.der().to_vec(), leaf.der().to_vec())
+        };
+        let at = |root: &[u8], inter: &[u8], leaf: &[u8], host: &str| {
+            let (v, _) = verifier(Some(root), vec![]);
+            let v = v.with_xmpp_ids(true);
+            let name = server_name(host).unwrap();
+            v.verify_server_cert(
+                &CertificateDer::from(leaf.to_vec()),
+                &[CertificateDer::from(inter.to_vec())],
+                &name,
+                &[],
+                UnixTime::now(),
+            )
+            .map(|_| ())
+        };
+        let (root, inter, leaf) = chain(false);
+        at(&root, &inter, &leaf, "victim.example").unwrap();
+        let (root, inter, leaf) = chain(true);
+        assert!(has_name_constraints(&inter));
+        // The provider's own name, inside the constraint, is still its own.
+        at(&root, &inter, &leaf, "xmpp.provider.example").unwrap();
+        assert!(at(&root, &inter, &leaf, "victim.example").is_err());
     }
 
     #[test]

@@ -82,7 +82,7 @@ namespace eval ::test::p2p_int {
         catch {tacky unlisten p2p_int}
         server_tacky_destroy
         catch {tacky setting set -key file_direct_fallback -value ""}
-        foreach f {p2p-plain.bin p2p-jet.bin p2p-big.bin p2p-big2.bin p2p-relay.bin p2p-twin.bin} { file delete -force [file join [temporaryDirectory] $f] }
+        foreach f {p2p-apart.bin p2p-plain.bin p2p-jet.bin p2p-big.bin p2p-big2.bin p2p-relay.bin p2p-twin.bin} { file delete -force [file join [temporaryDirectory] $f] }
     }
 
     proc file_of {name n} {
@@ -290,6 +290,63 @@ namespace eval ::test::p2p_int {
                 same=[expr {[$jc file read -url [dict get $jatt url]] eq [read_file $path]}] \
                 sender=[string range [dict get [lindex [dict get $rrow attachments] 0] url] 0 3]
         } -result {rows=1 enc=omemo at-rest=1 same=1 sender=p2p:}
+
+    # The url of the upload (https://, or aesgcm:// for one encrypted) $acc's chat $chat holds for romeo's message
+    # $oid (its row, or the receiver's with that origin-id), or "".
+    proc uploaded {acc chat oid} {
+        foreach row [rows $acc $chat] {
+            if {[dict get $row origin_id] ne $oid && [dict get $row own_id] ne $oid} continue
+            set url [dict getdef [lindex [dict getdef $row attachments {}] 0] url ""]
+            if {[regexp {^(https?|aesgcm)://} $url]} { return $url }
+        }
+        return ""
+    }
+
+    # The r14 review's M1: offer_timeout is each installation's own. With
+    # romeo's longer than juliet's plus its slack, juliet's offer runs out
+    # first; before 1.2.24 her expiry declined the session and romeo,
+    # taking that for her no, never uploaded: the file was lost. Each
+    # side's seam stands in for its installation's setting (one process
+    # here): romeo waits two minutes, juliet's offer lasts three seconds.
+    test p2p-int-receiver-expiry-first-goes-by-upload \
+        {the receiver's offer runs out before the sender's wait (the two offer_timeouts apart): the receiver's row says expired and the file reaches it through the server's upload} \
+        -constraints withServer \
+        -setup {
+            ::test::p2p_int::setup 0
+            ::test::p2p_int::capture
+            set ::tacky_jinglefile::OFFER_WAIT_MS 120000
+            set ::tacky_jinglefile::OFFER_TTL_MS 3000
+            # The upload's PUT trusts the rig's CA (as test_file does).
+            tacky setting set -key tls_ca_file -value [server_tls_ca]
+        } -cleanup {
+            set ::tacky_jinglefile::OFFER_WAIT_MS ""
+            set ::tacky_jinglefile::OFFER_TTL_MS ""
+            catch {tacky setting set -key tls_ca_file -value ""}
+            ::test::p2p_int::cleanup
+        } -body {
+            set rc [tacky client $ROMEO]
+            set jc [tacky client $JULIET]
+            set ::test::p2p_int::_needed {}
+            tacky listen -tag p2p_int message <UploadNeeded> {apply {{ev} { lappend ::test::p2p_int::_needed $ev }}}
+            # In-band: the case is the offer's clock, not the transport.
+            $rc jinglefile set_transports -transports {ibb}
+            set path [file_of p2p-apart.bin 20000]
+            waitUntil {[$rc message p2p_target -chat $JULIET -size 20000] ne ""}
+            set ts [$rc message send_file -chat $JULIET -path $path]
+            set oid [dict get [$rc message messagestore rowAt $JULIET $ts] own_id]
+            waitUntil {[offered $JULIET] ne ""} 60000
+            # Nobody taps: juliet's offer expires, and romeo uploads.
+            waitUntil {[dict getdef [last_update $JULIET] -state ""] eq "failed"} 30000
+            set ju [last_update $JULIET]
+            catch {waitUntil {[uploaded $ROMEO $JULIET $oid] ne "" && [uploaded $JULIET $ROMEO $oid] ne ""} 60000}
+            catch {waitUntil {[dict get [$rc message messagestore rowAt $JULIET $ts] server_status] ni {pending uploading}} 20000}
+            set rrow [$rc message messagestore rowAt $JULIET $ts]
+            list juliet=[dict get $ju -error] \
+                sent=[expr {[dict get $rrow server_status] ni {pending uploading failed}}]/[dict get $rrow fail_reason] \
+                sender-url=[regexp {^(https?|aesgcm)://} [dict getdef [lindex [dict get $rrow attachments] 0] url ""]] \
+                upload-needed=[llength $::test::p2p_int::_needed] \
+                same-url=[expr {[uploaded $JULIET $ROMEO $oid] ne "" && [string equal [uploaded $ROMEO $JULIET $oid] [uploaded $JULIET $ROMEO $oid]]}]
+        } -result {juliet=expired sent=1/ sender-url=1 upload-needed=0 same-url=1}
 
     # Lane DF of r14 (the user, 2026-11-18): juliet has a second device,
     # away, beside the one she is at. Romeo's direct file goes to the one

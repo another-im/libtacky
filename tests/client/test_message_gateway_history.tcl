@@ -391,6 +391,9 @@ test gwhistory-open-during-catchup-waits-for-it \
         gw_store [list [gw_row [gw_ts 10] server_id s10 origin_id tg-111-10]]
         $::_client conn configure -bound-jid $acc/res
         $::_client conn fire_ready 0
+        # A fresh session forgets the last one's presences: the gateway's
+        # comes again on it.
+        gw_online
         gw_history
         set during [llength [gw_iqs $peer]]
         # The catch-up's own archive page brings the contact's next message;

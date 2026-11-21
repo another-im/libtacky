@@ -208,6 +208,33 @@ namespace eval ::test::mucsub_int {
             expr {!![call mucsub supported -acc $JULIET -jid $ROOM]}
         } -result 1
 
+    # $who as $acc's `muc people` lists them in the room, or "".
+    proc person {acc who} {
+        variable ROOM
+        foreach p [dict get [[tacky client $acc] muc people -jid $ROOM] people] {
+            if {[dict get $p jid] eq $who} { return $p }
+        }
+        return ""
+    }
+
+    test mucsub-int-people-list-a-subscriber-not-in-the-room \
+        {the room's owner, back in the room, lists a subscriber who never joined among its people: absent, subscribed, by real JID and nick} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            subscribe
+            awaitEvent muc <Left> -acc $ROMEO -jid $ROOM {
+                [tacky client $ROMEO] muc leave -jid $ROOM
+            }
+            joinRoom $ROMEO romeo
+            pollUntil {[person $::test::mucsub_int::ROMEO $::test::mucsub_int::JULIET] ne ""}
+            set p [person $ROMEO $JULIET]
+            list [dict get $p present] [dict get $p subscribed] [dict get $p nick] \
+                [dict get $p group] [dict get $p affiliation]
+        } -result {0 1 juliet absent none}
+
     test mucsub-int-message-reaches-subscriber-without-join \
         {a subscriber that never joined gets the room's message in its room chat} \
         {*}$common \

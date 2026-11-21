@@ -1027,6 +1027,140 @@ test oauth-failure-saying-nothing-against-the-token-keeps-it {temporary-auth-fai
     lappend out [dict get [lindex $ev 0] condition] [dict get [lindex $ev 1] reason]
 } -result {auth_error 0 oauth-tok auth_error 0 oauth-tok auth_error 0 oauth-tok auth_error 0 oauth-tok oauth_token_rejected credentials-expired PLAIN invalid_token {authentication failed: undefined-condition}}
 
+# -- SASLprep (RFC 5802 §2.2, RFC 4013) -----------------------------------------
+
+test saslprep-the-rfc-4013-examples {tacky::core::text::saslprep prepares as RFC 4013 §3 says: the soft hyphen dropped, U+00AA to a, U+2168 to IX, U+0007 refused; a no-break space is a space, a ligature and a decomposed letter NFKC; printable ASCII unchanged (PA2 M1)} -body {
+    set out {}
+    foreach in [list "I\u00ADX" user USER "\u00AA" "\u2168" "pass\u00A0word" "\uFB01x" "e\u0301" "p@ss w0rd!~"] {
+        lappend out [tacky::core::text::saslprep $in]
+    }
+    lappend out [catch {tacky::core::text::saslprep "\u0007"} msg] [lindex $::errorCode 3] [string match *U+0007* $msg]
+} -result [list IX user USER a IX {pass word} fix "\u00E9" {p@ss w0rd!~} 1 ARG 1]
+
+test sasl-peer-scram-hashes-the-saslprepped-password {against a peer that stored the prepared password ("pass word" for "pass\u00A0word", "IX" for "I\u00ADX"): SCRAM signs in at the first try, on both paths; an ASCII password is hashed as it is (RFC 5802 §2.2, PA2 M1)} -body {
+    set out {}
+    foreach {mine theirs sasl2} [list "pass\u00A0word" "pass word" 0 "I\u00ADX" IX 1 "s3cret pw" "s3cret pw" 0] {
+        arig::new -password $mine
+        set p [peer -password $theirs -offer-sasl2 $sasl2]
+        linked $p
+        lappend out [until {[st ready]}] [llength [lsearch -all -index 0 [$p events] [expr {$sasl2 ? "sasl2" : "auth"}]]]
+        cut
+    }
+    set out
+} -cleanup {
+    cut
+} -result {1 1 1 1 1 1}
+
+test sasl-peer-scram-tries-the-raw-password-once-for-an-account-from-before {against a peer that stored the password unprepared ("I\u00ADX" as it is): the prepared one is refused, the raw bytes are tried once on the same stream and sign in, and the session's next dial uses them at once; a password refused both ways is the auth error after two tries (PA2 M1)} -body {
+    arig::new -password "I\u00ADX"
+    set p [peer -password "I\u00ADX"]
+    linked $p
+    set out [list [until {[st ready]}] [llength [lsearch -all -index 0 [$p events] auth]]]
+    cut
+    $p destroy
+    set p [peer -password "I\u00ADX"]
+    linked $p
+    lappend out [until {[st ready]}] [llength [lsearch -all -index 0 [$p events] auth]]
+    cut
+    arig::new -password "I\u00ADX"
+    set p [peer -password "wrong"]
+    linked $p
+    set e [wait auth_error]
+    lappend out [dict get $e condition] [llength [lsearch -all -index 0 [$p events] auth]]
+} -cleanup {
+    cut
+} -result {1 2 1 1 not-authorized 2}
+
+test sasl-peer-scram-a-refused-raw-retry-is-not-kept {a raw retry refused as well leaves nothing behind: the host's next dial, to a peer that stored the prepared password, signs in with it at the first try, where the raw bytes stuck for the life of the session (RV26 M1)} -body {
+    arig::new -password "I\u00ADX"
+    set p [peer -password "wrong"]
+    linked $p
+    set e [wait auth_error]
+    set out [list [dict get $e condition] [llength [lsearch -all -index 0 [$p events] auth]]]
+    cut
+    $p destroy
+    set p [peer -password IX]
+    linked $p
+    lappend out [until {[st ready]}] [llength [lsearch -all -index 0 [$p events] auth]]
+} -cleanup {
+    cut
+} -result {not-authorized 2 1 1}
+
+# The redial the backoff started, opened and up to its pre-auth features.
+proc redialled {ms features} {
+    mockstream::advance $ms
+    arig::drain
+    set h [arig::h]
+    mockstream::opened $h [arig::link]
+    mockstream::header $h
+    arig::drain
+    mockstream::take $h
+    feats $features
+}
+
+test sasl-a-passing-refusal-is-retried-under-the-backoff {temporary-auth-failure, aborted and malformed-request say nothing against the password: under -autoreconnect a conn_error naming the condition and a redial after the backoff, on both paths; the fourth in a row is the auth error, and a sign-in that gets through starts the count over (RFC 6120 §6.5.12, PA2 M4)} -body {
+    set out {}
+    foreach {cond f ns} [list temporary-auth-failure [mechs PLAIN] $NS_SASL \
+            aborted [mechs PLAIN] $NS_SASL \
+            malformed-request "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism></authentication>" $NS_SASL2] {
+        arig::new -autoreconnect 1 -backoff {100}
+        arig::open
+        feats $f
+        el [failure $ns $cond]
+        set e [lindex [of [notable] conn_error] 0]
+        lappend out [dict get $e condition] [dict get $e retry_in_ms] [st state]
+    }
+    # Three in a row are retried, the fourth is final.
+    arig::new -autoreconnect 1 -backoff {100}
+    arig::open
+    feats [mechs PLAIN]
+    el [failure $NS_SASL temporary-auth-failure]
+    for {set i 0} {$i < 3} {incr i} {
+        redialled 100 [mechs PLAIN]
+        el [failure $NS_SASL temporary-auth-failure]
+    }
+    set ev [notable]
+    lappend out [lmap e $ev {dict get $e type}] [auth_reason $ev] [st state]
+    mockstream::advance 1000
+    lappend out [st state]
+    # Credentials that are wrong are final at once, retries or not.
+    arig::new -autoreconnect 1 -backoff {100}
+    arig::open
+    feats [mechs PLAIN]
+    el [failure $NS_SASL not-authorized]
+    lappend out [types] [st state]
+    # Without -autoreconnect nothing retries: the auth end it always was.
+    arig::new
+    arig::open
+    feats [mechs PLAIN]
+    el [failure $NS_SASL temporary-auth-failure]
+    lappend out [types]
+} -result {temporary-auth-failure 100 waiting aborted 100 waiting malformed-request 100 waiting {conn_error conn_error conn_error auth_error} {authentication failed: temporary-auth-failure (4 times in a row)} disconnected disconnected auth_error disconnected auth_error}
+
+test sasl-a-sign-in-that-gets-through-starts-the-passing-refusals-over {two temporary-auth-failures, a sign-in, and three more are all retried: the count is of refusals in a row (PA2 M4)} -body {
+    arig::new -autoreconnect 1 -backoff {100}
+    arig::open
+    feats [mechs PLAIN]
+    el [failure $NS_SASL temporary-auth-failure]
+    redialled 100 [mechs PLAIN]
+    el [failure $NS_SASL temporary-auth-failure]
+    redialled 100 [mechs PLAIN]
+    el "<success xmlns='$NS_SASL'/>"
+    mockstream::header [arig::h] {id s2}
+    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    set id [attr [lindex [of [out] iq] 0] id]
+    el "<iq type='result' id='$id'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>me@example.test/desk</jid></bind></iq>"
+    set r [st ready]
+    notable
+    mockstream::element [arig::h] "<stream:error><system-shutdown xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>"
+    arig::drain
+    for {set i 0} {$i < 3} {incr i} {
+        redialled 100 [mechs PLAIN]
+        el [failure $NS_SASL temporary-auth-failure]
+    }
+    lappend r [lmap e [notable] {dict get $e type}]
+} -result {1 {conn_error conn_error conn_error conn_error}}
+
 test oauth-discovery-refused-in-the-clear {a discovery dial is refused on an unencrypted stream, on both paths (sasl2_stream.rs a_discovery_dial_is_refused_on_an_unencrypted_stream)} -body {
     set out {}
     foreach sasl2 {1 0} {

@@ -306,6 +306,23 @@ test callstate-ledger-survives-a-lock \
             [llength [callstate_logged bob@example.com peer@example.com]]
     } -result {full {{missed tk-l1}} 1 1}
 
+test callstate-ledger-carries-the-settled-sids \
+    {a call the call tier finished is settled in the full client it is promoted to, so the archive's propose read again on its walk never rings or logs it twice (r14 review M2)} \
+    {*}$callstate_env -body {
+        set ::callstate_fake call
+        set bob [callstate_account bob@example.com]
+        $bob conn feed [callstate_jmi bob@example.com propose tk-l9 peer@example.com/phone]
+        $bob calls reject -sid tk-l9
+        set ::callstate_fake unlocked
+        t PromoteClients
+        set full [t client bob@example.com]
+        set settled 0
+        foreach v [$full.calls info vars] {
+            if {[string match *::Settled $v]} { set settled [dict exists [set $v] tk-l9] }
+        }
+        list [$full tier] $settled [callstate_logged bob@example.com peer@example.com]
+    } -result {full 1 {{declined tk-l9}}}
+
 test callstate-ledger-is-per-account \
     {a record goes to its own account's history and nobody else's} \
     {*}$callstate_env -body {
@@ -1651,6 +1668,63 @@ test keep-lock-and-unlock-again-and-again-keeps-one-stream \
             [expr {[$f conn get_connects] - $connects}] [$f conn get_closed] \
             [keep_words [$f conn get_written]]
     } -result {full kept 0 0 {}}
+
+# A tier switch builds a client whose modules register their features
+# anew (the call tier fewer of them): that is no change of ours to tell, so
+# neither the lock nor the unlock writes a presence, to contacts or rooms,
+# once the turn's idle callbacks have run (the rig's test_tier_keep, RL30;
+# the feature-change resend of XEP-0115 6.1 since 1.3.0 said one at the
+# lock and two at the unlock). A feature toggled on the unlocked client
+# still goes out once, with the ver as it then is.
+test keep-a-tier-switch-says-no-presence \
+    {close_main and the unlock, their idle callbacks run, write no presence at all: the call tier's features and the full client's own again are no change to tell} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        update idletasks
+        $a conn clear
+        t storage close_main
+        update idletasks
+        set c [t client alice@example.com]
+        set callTier [$c tier]
+        set lock [keep_words [$c conn get_written]]
+        $c conn clear
+        t storage unlock -mainKey $K2
+        update idletasks
+        set f [t client alice@example.com]
+        set fullTier [$f tier]
+        set unlock [keep_words [$f conn get_written]]
+        $f conn clear
+        for {set i 0} {$i < 2} {incr i} {
+            t storage close_main
+            update idletasks
+            t storage unlock -mainKey $K2
+            update idletasks
+        }
+        set f [t client alice@example.com]
+        list $callTier $lock $fullTier $unlock [keep_words [$f conn get_written]]
+    } -result {call {} full {} {}}
+
+test keep-a-feature-toggled-after-the-unlock-says-our-caps-once \
+    {on the unlocked client a feature added and one removed in one turn send our presence once, with the then current ver} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        update idletasks
+        t storage close_main
+        update idletasks
+        t storage unlock -mainKey $K2
+        update idletasks
+        set f [t client alice@example.com]
+        set ver0 [dict get [$f caps own] ver]
+        $f conn clear
+        $f caps addFeature urn:example:toggled
+        $f caps addFeature urn:example:also
+        update idletasks
+        set caps [keep_caps [$f conn get_written]]
+        set ver1 [dict get [$f caps own] ver]
+        list [keep_words [$f conn get_written]] [expr {$caps eq [list $ver1]}] [expr {$ver1 ne $ver0}]
+    } -result {presence// 1 1}
 
 test keep-an-account-removed-between-closes-the-handed-stream \
     {a stream handed over that no client takes (the account gone meanwhile) is closed, not leaked} \

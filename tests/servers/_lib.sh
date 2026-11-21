@@ -175,6 +175,9 @@ USERS=(
   # test_mls.tcl: the member of htdev's MLS room (htdev owns it; a third
   # device of htdev joins late).
   "mlsb:mlsbpass"
+  # test_pins_sync.tcl: an account pinning messages on two devices, its contact.
+  "pinsync:pinsyncpass"
+  "pinpeer:pinpeerpass"
   # test_pep_access.tcl: a PEP node's owner, its contact, a stranger.
   "pepa:pepapass"
   "pepb:pepbpass"

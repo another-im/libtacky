@@ -2944,23 +2944,45 @@ snit::type tacky_file {
     }
 
     method OnDiscoItems {stanza} {
-        # No answer (the IQ's own deadline, a refusal): nothing is known
-        # about the server, so nothing is kept for the session -- a timeout
-        # read as "no items" used to fail every upload "no upload service"
-        # until the next reconnect. The waiters hear "" and say why.
+        # No answer (the IQ's own deadline, a refusal): the domain itself
+        # is still asked (RV26 L11: an upload service on the VirtualHost
+        # needs no item), but what is not found is not kept for the session
+        # -- a timeout read as "no items" used to fail every upload "no
+        # upload service" until the next reconnect. The waiters hear "" and
+        # say why (OnDomainInfo).
         if {[xsearch $stanza -get @type] eq "error"} {
             set ProbeError [dict get [stanza_error $stanza] condition]
-            set waiters $ServiceWaiters
-            set ServiceWaiters {}
-            foreach cmd $waiters { {*}$cmd "" }
+            set domain [jid norm [jid domain [$client cget -jid]]]
+            $client iq request -type get -to $domain \
+                -payload [j query -ns $DISCO_INFO] \
+                -command [mymethod IfProbe $ProbeGen OnDomainInfo $domain]
             return
         }
-        set items {}
+        # The account's domain is probed first: Prosody's
+        # mod_http_file_share (and other servers' upload modules) may sit on
+        # the VirtualHost itself, which no disco#items lists (PA2 M7 of
+        # 2026-11-20; Conversations, Gajim and Fluux read it too).
+        set domain [jid domain [$client cget -jid]]
+        set items [list [jid norm $domain]]
         xsearch $stanza query item -script it {
             set ij [xsearch $it -get @jid]
-            if {$ij ne ""} { lappend items $ij }
+            if {$ij ne "" && [jid norm $ij] ni $items} { lappend items $ij }
         }
         $self ProbeNext $items
+    }
+
+    # The domain's disco#info after a disco#items that failed: its upload
+    # service resolves the probe; none leaves nothing kept and the waiters
+    # hearing "" (ProbeError says why).
+    method OnDomainInfo {domain stanza} {
+        $self Consider $domain $stanza
+        if {$Candidate ne ""} {
+            $self ServiceResolved $Candidate $CandidateMax
+            return
+        }
+        set waiters $ServiceWaiters
+        set ServiceWaiters {}
+        foreach cmd $waiters { {*}$cmd "" }
     }
 
     # Probe the components one at a time, all of them: the first with the
@@ -2984,6 +3006,13 @@ snit::type tacky_file {
     # its items like any component (since 1.2.11; a gateway may advertise
     # uploads on its users' JIDs alone, not its domain, but another may not).
     method OnDiscoInfo {jidProbed rest stanza} {
+        $self Consider $jidProbed $stanza
+        $self ProbeNext $rest
+    }
+
+    # What $jidProbed's disco#info $stanza makes of it: the transient
+    # service (Candidate) or the personal one (StorageJid), or nothing.
+    method Consider {jidProbed stanza} {
         if {[llength [xsearch $stanza query feature @var $NS]] > 0
                 && "gateway" ni [xsearch $stanza query identity -gather @category]} {
             set max [$self ReadMaxFileSize $stanza]
@@ -2997,7 +3026,6 @@ snit::type tacky_file {
                 set CandidateMax $max
             }
         }
-        $self ProbeNext $rest
     }
 
     # XEP-0363 §3: the limit is the max-file-size of the XEP-0128 form
@@ -3534,11 +3562,11 @@ proc hash_file_digest {algo path} {
 # --- XEP-0300 hashes -------------------------------------------------------
 #
 # The functions this build computes, by their text names: the MUST and
-# SHOULD ones of XEP-0300 §4 (tacky::crypto::digest; BLAKE2b-256 and -512
-# since 1.3.0), sha-256 first, the one every peer speaks and the one we
-# send, alone: a second function would be a second pass over every file
-# for peers that all read sha-256. A peer's hash in any other function is
-# one we cannot check, never one we trust.
+# SHOULD ones of XEP-0414 §5 (which XEP-0300 §4 defers to) that
+# tacky::crypto::digest has, sha-256 first, the one every peer speaks and
+# the one we send; since 1.3.0 BLAKE2b-256 and -512 too (before, a share
+# hashed only in those was kept unverified). A peer's hash in any other
+# function is one we cannot check, never one we trust.
 proc hash_algos {} {
     if {[llength [info commands ::tacky::crypto::digest]]} {
         return {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512}

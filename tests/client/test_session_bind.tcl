@@ -25,13 +25,18 @@ set NS_CSI urn:xmpp:csi:0
 # Through PLAIN and the restart to the post-auth features, which offer bind
 # and SM; the bind iq the session wrote.
 proc to_bind {args} {
+    set post "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/><sm xmlns='urn:xmpp:sm:3'/>"
+    if {[dict exists $args -post]} {
+        set post [dict get $args -post]
+        dict unset args -post
+    }
     arig::new {*}$args
     arig::open
     feats "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>PLAIN</mechanism></mechanisms>"
     out
     el "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>"
     mockstream::header [arig::h] {id s2}
-    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/><sm xmlns='urn:xmpp:sm:3'/>"
+    feats $post
     return [lindex [out] 0]
 }
 
@@ -56,6 +61,33 @@ test bind-only-its-own-iq-answers-it {an iq other than the answer to the bind is
     el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/r</jid></bind></iq>"
     list [llength $w1] [shape [out]] [types]
 } -result {0 enable {}}
+
+test bind-a-session-listed-without-optional-is-established-after-the-bind {post-auth features listing RFC 3921's <session/> without <optional/>: the session iq follows the bind's answer, and <enable/> and Ready follow its result; listed with <optional/>, or not at all, no session iq (PA2 L2)} -body {
+    set NS_SESSION urn:ietf:params:xml:ns:xmpp-session
+    set iq [to_bind -post "<bind xmlns='$NS_BIND'/><session xmlns='$NS_SESSION'/><sm xmlns='urn:xmpp:sm:3'/>"]
+    el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/desk</jid></bind></iq>"
+    set w [out]
+    set sess [lindex $w 0]
+    set r [list [shape $w] [attr $sess type] [expr {[child $sess session $NS_SESSION] ne ""}] [st ready]]
+    el "<iq type='result' id='[attr $sess id]'/>"
+    lappend r [shape [out]]
+    el "<enabled xmlns='urn:xmpp:sm:3' id='s' resume='true'/>"
+    lappend r [st ready]
+    set iq [to_bind -post "<bind xmlns='$NS_BIND'/><session xmlns='$NS_SESSION'><optional/></session><sm xmlns='urn:xmpp:sm:3'/>"]
+    el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/desk</jid></bind></iq>"
+    lappend r [shape [out]]
+} -result {iq set 1 0 enable 1 enable}
+
+test bind-a-refused-session-iq-goes-on {a session iq the server answers with an error is no end: RFC 6120 dropped the step and a redial would be refused the same way under the backoff for ever, so the session goes on to <enable/> and Ready as after a result (RV26 L3)} -body {
+    set NS_SESSION urn:ietf:params:xml:ns:xmpp-session
+    set iq [to_bind -post "<bind xmlns='$NS_BIND'/><session xmlns='$NS_SESSION'/><sm xmlns='urn:xmpp:sm:3'/>"]
+    el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/desk</jid></bind></iq>"
+    set sess [lindex [out] 0]
+    el "<iq type='error' id='[attr $sess id]'><error type='cancel'><not-allowed xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
+    set r [list [shape [out]] [llength [of [notable] disconnected]]]
+    el "<enabled xmlns='urn:xmpp:sm:3' id='s' resume='true'/>"
+    lappend r [st ready]
+} -result {enable 0 1}
 
 test bind-stanzas-before-sm-enabled-reach-the-host {a message and an iq routed to the bound JID after the bind's answer and before <enabled/> are held and handed to the host once ready, uncounted (the review's A-L1)} -body {
     set iq [to_bind]
@@ -130,17 +162,15 @@ test bind-peer-case-difference-is-fine {against the peer binding Me@Example.TEST
     cut
 } -result {1 me@example.test/desk}
 
-test bind-conflict-stream-error-is-an-auth-error {a <conflict/> stream error is the server closing this stream for another that bound the resource: an auth error naming it, never retried; any other stream error is a conn_error with its condition, retried (runner.rs a_conflict_stream_error_is_not_retried_and_names_its_condition)} -body {
+test bind-conflict-stream-error-is-retried-under-the-backoff {a <conflict/> stream error is the server closing this stream for another that took its place: a conn_error naming it, retried under the backoff (PA2 M3: no instant reroll that kicks another device); any other stream error is a conn_error with its condition, retried} -body {
     arig::new -autoreconnect 1 -backoff {20}
     set p [peer]
     linked $p
     until {[st ready]}
     events
     $p send-xml "<stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>"
-    set e [wait auth_error]
+    set e [wait conn_error]
     set r [list [dict get $e condition] [string match *conflict* [dict get $e reason]]]
-    mockstream::advance 5000
-    arig::drain
     lappend r [st state]
     cut
     $p destroy
@@ -154,7 +184,7 @@ test bind-conflict-stream-error-is-an-auth-error {a <conflict/> stream error is 
     lappend r [dict get $e condition] [st state]
 } -cleanup {
     cut
-} -result {conflict 1 disconnected policy-violation waiting}
+} -result {conflict 1 waiting policy-violation waiting}
 
 test bind-no-bind-offered-ends {post-auth features offering neither a resume nor <bind/> end the stream: no usable features} -body {
     arig::new

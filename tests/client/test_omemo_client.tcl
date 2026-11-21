@@ -492,9 +492,14 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
             c conn feed [::test::omemoclient::carbon sent $inner]
             ::test::omemoclient::settleClient
             set row [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+            # The phone's resource is its device's, as last seen.
+            set own [lsearch -inline -index 1 [lmap t [c omemo trust_list -jid $::test::omemoclient::JBARE] {
+                list x [dict get $t device] [dict getdef $t resource ""] [expr {[dict getdef $t resource_seen 0] > 0}]
+            }] 777]
             list [dict get $r status] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] \
-                [dict get $row encryption] [expr {[dict get $row own_id] ne "" || [jid bare [dict get $row from_jid]] eq $::test::omemoclient::JBARE}]
-        } -result {ok {{sent from the phone}} omemo 1}
+                [dict get $row encryption] [expr {[dict get $row own_id] ne "" || [jid bare [dict get $row from_jid]] eq $::test::omemoclient::JBARE}] \
+                [lrange $own 2 end]
+        } -result {ok {{sent from the phone}} omemo 1 {phone 1}}
 }
 unset ::p
 
@@ -974,6 +979,32 @@ test omemo-client-sticker-rides-inside-the-v2-envelope {a sticker sent to an OME
         {{urn:xmpp:sfs:0 1 {}} {urn:xmpp:stickers:0 1 {}}} 0 0 0 0 0 1 1 omemo 😺 \
         https://ebala.net/sticker.webp {{sticker.webp 1 1}} 😺]
 
+test omemo-client-uploaded-file-marks-its-aesgcm-body-as-the-shares-fallback {an uploaded file sent under OMEMO 2 has its XEP-0447 share inside the envelope and, beside the aesgcm:// body, one XEP-0428 fallback for urn:xmpp:sfs:0 naming the whole body, nothing of it beside the ciphertext (XEP-0447 §3)} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c omemo set_enabled -jid $ROMEO -value 1
+        catch {c omemo encrypt_message $ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        catch {c omemo encrypt_message $ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        c conn clear
+        set url "aesgcm://up.example/x/out.png#[string repeat ab 12][string repeat cd 32]"
+        c message send_file -chat $ROMEO -url $url -name out.png -size 10 -mime image/png
+        ::test::omemoclient::settleClient
+        set s ""
+        foreach w [c conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $ROMEO} { set s $w }
+        }
+        set content [::test::omemoclient::v2Content $s]
+        list [expr {[xsearch $content body -get body] eq $url}] \
+            [llength [xsearch $content file-sharing -ns urn:xmpp:sfs:0]] \
+            [lmap f [xsearch $content fallback -ns urn:xmpp:fallback:0] {
+                list [xsearch $f -get @for] [llength [xsearch $f body]] [xsearch $f body -get @start]}] \
+            [llength [xsearch $s fallback]] [llength [xsearch $s file-sharing]]
+    } -result {1 1 {{urn:xmpp:sfs:0 1 {}}} 0 0}
+
 # The peer signals of $node (a stanza, or an envelope's <content/>): chat
 # state, receipt request and markable, by tag.
 proc ::test::omemoclient::signals {node} {
@@ -1366,6 +1397,7 @@ test omemo-client-placeholder-row-has-no-omemo-version {a message that did not o
         c conn feed [j message -from $::test::omemoclient::ROMEO/garden -to $::test::omemoclient::JFULL \
                 -type chat -id ph1 {
             j #as-is $enc
+            j body -body $::xmpp::client::omemo::FALLBACK_BODY
         }]
         ::test::omemoclient::settleClient
         set row [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0]
@@ -2579,6 +2611,116 @@ test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 
         set rows [::test::omemoclient::romeoRows]
         list [llength $rows] [dict keys [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0] reactions]]
     } -result {1 👍}
+
+# ---- a sealed signal this device cannot open is no message (the user's
+# report of 2026-11-19) -------------------------------------------------------
+#
+# A reinstalled device is on nobody's list yet: our other devices' sealed
+# receipts and markers, and a peer's, are keyed for every device but it. Each
+# came back as "[OMEMO] Message not encrypted for this device", a row of our
+# own after every message romeo sent (the sent carbon) and a day's run of
+# "could not be decrypted" in the catch-up. A stanza with no <body/> beside
+# its ciphertext is no message, read or not; one with the fallback body is
+# the placeholder it always was.
+
+# An OMEMO 2 stanza from $from to $to whose <encrypted/> (from device $dev)
+# keys another device of ours (31337) and not this one; $body 1 puts the
+# fallback body beside it, as every message has; $payload 0 leaves the
+# payload out (a key transport, a heartbeat).
+proc ::test::omemoclient::notForThis {from to dev {body 0} {sid ""} {payload 1}} {
+    variable JBARE
+    j message -from $from -to $to -type chat -id nft[incr ::test::omemoclient::seq] {
+        j origin-id -ns urn:xmpp:sid:0 -id nft$::test::omemoclient::seq
+        j encrypted -ns urn:xmpp:omemo:2 {
+            j header -sid $dev { j keys -jid $JBARE { j key -rid 31337 -body AAAA } }
+            if {$payload} { j payload -body AAAA }
+        }
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        if {$body} { j body -body $::xmpp::client::omemo::FALLBACK_BODY }
+        if {$sid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $JBARE }
+    }
+}
+
+# The rows of romeo's chat as {unreadable from-us}, and the <DecryptFailed>
+# told.
+proc ::test::omemoclient::nftSeen {} {
+    list [lmap r [::test::omemoclient::romeoRows] {
+        list [dict get $r unreadable] [expr {[jid bare [dict get $r from_jid]] eq $::test::omemoclient::JBARE}]
+    }] [llength [lsearch -all -index 1 $::_emitted <DecryptFailed>]]
+}
+
+test omemo-client-bodiless-not-for-us-live-is-no-row {a peer's sealed signal keyed for our other devices alone, live, is no row and no <DecryptFailed>; the same with the fallback body is the not_for_us placeholder} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set ::_emitted {}
+        set R $::test::omemoclient::ROMEO
+        c conn feed [::test::omemoclient::notForThis $R/garden $::test::omemoclient::JFULL 4242 0 s-a]
+        ::test::omemoclient::settleClient
+        set out [list [::test::omemoclient::nftSeen]]
+        c conn feed [::test::omemoclient::notForThis $R/garden $::test::omemoclient::JFULL 4242 1 s-b]
+        ::test::omemoclient::settleClient
+        lappend out [::test::omemoclient::nftSeen]
+    } -result {{{} 0} {{{not_for_us 0}} 1}}
+
+test omemo-client-bodiless-not-for-us-received-carbon-is-no-row {a received carbon of romeo's sealed signal to our other device, not keyed for this one, is no row} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set ::_emitted {}
+        set inner [::test::omemoclient::notForThis $::test::omemoclient::ROMEO/garden \
+            $::test::omemoclient::JBARE/phone 4242]
+        c conn feed [::test::omemoclient::carbon received $inner]
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::nftSeen
+    } -result {{} 0}
+
+test omemo-client-bodiless-not-for-us-sent-carbon-is-no-row {a sent carbon of our other device's sealed receipt to romeo, not keyed for this (reinstalled) device, is no row of ours; our other device's message with its fallback body is the placeholder still (the user's report of 2026-11-19)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set ::_emitted {}
+        set J $::test::omemoclient::JBARE
+        set R $::test::omemoclient::ROMEO
+        c conn feed [::test::omemoclient::carbon sent \
+            [::test::omemoclient::notForThis $J/phone $R/garden 777]]
+        c conn feed [::test::omemoclient::carbon sent \
+            [::test::omemoclient::notForThis $J/phone $R/garden 777 0 "" 0]]
+        ::test::omemoclient::settleClient
+        set out [list [::test::omemoclient::nftSeen]]
+        c conn feed [::test::omemoclient::carbon sent \
+            [::test::omemoclient::notForThis $J/phone $R/garden 777 1]]
+        ::test::omemoclient::settleClient
+        lappend out [::test::omemoclient::nftSeen]
+    } -result {{{} 0} {{{not_for_us 1}} 1}}
+
+test omemo-client-bodiless-not-for-us-archived-is-no-run {in the catch-up, romeo's and our other device's sealed signals not keyed for this device, and a payload-less element, are dropped and counted in no run; a message with its fallback body is the run's one} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set J $::test::omemoclient::JBARE
+        set R $::test::omemoclient::ROMEO
+        set stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set out {}
+        foreach m [list \
+                [::test::omemoclient::notForThis $R/garden $J 4242 0 a1] \
+                [::test::omemoclient::notForThis $J/phone $R/garden 777 0 a2] \
+                [::test::omemoclient::notForThis $J/phone $R/garden 777 0 a3 0] \
+                [::test::omemoclient::notForThis $R/garden $J 4242 1 a4]] {
+            set rn [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp $stamp
+                    j #as-is $m
+                }
+            }]
+            set r [c message ParseResultNode $rn $R]
+            lappend out [dict get $r verdict]
+            if {[dict get $r verdict] eq "unreadable" && ![dict get $r seen]} {
+                c message AbsorbRun $R $r
+            }
+        }
+        c message FlushRuns
+        lappend out [lmap m [::test::omemoclient::romeoRows] {
+            if {[dict get $m unreadable] eq ""} continue
+            list [dict get $m unreadable] [dict getdef [dict get $m unreadable_run] not_for_us 0]
+        }]
+    } -result {drop drop drop unreadable {{run 1}}}
 
 # ---- a retraction whose keys are not there yet (AUDIT 2026-11-09 IA-1) --------
 

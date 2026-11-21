@@ -441,6 +441,27 @@ test muc-readers-gateway-room-held-until-its-disco \
         }
     } -result {{} {{tg-200@telegram.example.com groupchat 4712 1}}}
 
+test muc-readers-not-in-the-room-held-until-joined \
+    {a private room read while we are not its occupant (followed over MUC/Sub, or the join lost) gets no groupchat displayed; the read is marked once the room takes us (r14 review L4)} \
+    {*}$readers_env -body {
+        rd_join $::PRIVATE
+        rd_incoming alice occ-a "one" s1
+        # Out of the room, as a ghost is: the room's unavailable for us.
+        c.conn feed [j presence -type unavailable -from $::ROOM/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation member
+                j status -code 110
+                j status -code 333
+            }
+        }]
+        set in [c muc is_joined -jid $::ROOM]
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
+        set before [rd_sent_displayed]
+        c.conn clear
+        rd_join $::PRIVATE
+        list $in $before [lmap d [rd_sent_displayed] { lindex $d 2 }]
+    } -result {0 {} s1}
+
 test muc-readers-own-reflected-marker-ignored \
     {our marker reflected by the room makes no reader and reads nothing of ours} \
     {*}$readers_env -body {

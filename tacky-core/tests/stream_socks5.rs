@@ -162,6 +162,9 @@ fn through_a_proxy_nothing_is_looked_up_around_it() {
     let Event::Closed(code, reason) = closed else { unreachable!() };
     assert_eq!(code, ClosedCode::Resolve, "{reason}");
     assert!(reason.contains("socks5"), "{reason}");
+    // The error says the server must be named (PA2 L4): the lookup that
+    // would find it stays skipped.
+    assert!(reason.contains("SRV records are not looked up") && reason.contains("example.invalid:5222"), "{reason}");
     assert_eq!(*asked.lock().unwrap(), vec!["example.invalid:5222".to_owned()]);
     assert_eq!(lookups.load(Ordering::SeqCst), 0, "an SRV lookup went around the proxy");
     assert!(hm.accept().is_err(), "host-meta was fetched around the proxy");
@@ -209,4 +212,6 @@ fn a_dead_proxy_fails_the_dial_and_nothing_is_dialled_directly() {
     let Event::Closed(code, reason) = closed else { panic!("opened around a dead proxy: {seen:?}") };
     assert_eq!(code, ClosedCode::Refused, "{reason}");
     assert!(reason.contains("socks5"), "{reason}");
+    // A named server through a proxy needs no hint about SRV.
+    assert!(!reason.contains("SRV"), "{reason}");
 }

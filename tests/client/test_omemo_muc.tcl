@@ -1708,6 +1708,7 @@ test omemo-muc-v2-envelope-without-to-is-refused {a :2 room message whose envelo
         set r [$h encrypt v2 [list $::t::JBARE] [encoding convertto utf-8 $pt]]
         c conn feed [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id gx {
             j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j body -body $::xmpp::client::omemo::FALLBACK_BODY
             j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
         }]
         ::t::settle
@@ -1728,6 +1729,7 @@ test omemo-muc-v2-archived-envelope-without-to-is-told {an archived :2 room mess
         set r [$h encrypt v2 [list $::t::JBARE] [encoding convertto utf-8 $pt]]
         set out [c omemo decryptForwarded [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id gy {
             j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j body -body $::xmpp::client::omemo::FALLBACK_BODY
             j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
         }] [clock microseconds]]
         set e [lindex [::t::events <DecryptFailed>] end]

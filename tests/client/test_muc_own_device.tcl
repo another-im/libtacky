@@ -116,25 +116,41 @@ test mod-stranger-under-our-old-nick-is-not-ours \
         mod_row "new, hello"
     } -result {0 1 1}
 
-test mod-before-the-rooms-answer-our-self-presence-vouches \
-    {the room's disco#info not in yet: the occupant id on our self-presence vouches for the room's ids, so the join's history from our other device under another nick is ours} \
+# XEP-0421 §7: an id counts only once the room's disco#info announced the
+# feature (the protocol audit of 2026-11-19, PA1 #10; before, our own
+# self-presence's id stood in for the answer).
+test mod-before-the-rooms-answer-no-occupant-id-is-ours \
+    {the room's disco#info not in yet: an occupant id on our self-presence does not vouch, so a message from another nick carrying ours is not ours by it; once the room answers with the feature, the next one is} \
     {*}$mod_common -body {
         mod_join old occ-me none
         mod_message new occ-me m1 "from the desktop" 1
-        set mine [mod_row "from the desktop"]
-        mod_message stranger occ-other m2 "from someone" 1
-        list $mine [lindex [mod_row "from someone"] 0] \
+        set before [list [lindex [mod_row "from the desktop"] 0] [$::_client muc my_occupant_id -jid $::ROOM]]
+        mod_info_answer $::FEATURES
+        mod_message new occ-me m2 "from the desktop again"
+        list $before [lindex [mod_row "from the desktop again"] 0] \
             [$::_client muc my_occupant_id -jid $::ROOM]
-    } -result {{1 0 0} 0 occ-me}
+    } -result {{0 {}} 1 occ-me}
 
-test mod-after-a-failed-answer-our-self-presence-vouches \
-    {the room's disco#info answered an error: our self-presence's occupant id still vouches, and a live message from our other device under another nick is ours} \
+test mod-after-a-failed-answer-the-room-is-asked-again \
+    {the room's disco#info answered an error: nothing vouches until it is asked again and answers with the feature, and then our other device's message under another nick is ours} \
     {*}$mod_common -body {
-        mod_join old occ-me error
-        mod_presence new 0 occ-me
-        mod_message new occ-me m1 "after the error"
-        mod_row "after the error"
-    } -result {1 0 0}
+        set saved $::tacky_muc::InfoRetryMs
+        set ::tacky_muc::InfoRetryMs {20 20}
+        try {
+            mod_join old occ-me error
+            mod_presence new 0 occ-me
+            mod_message new occ-me m1 "after the error"
+            set before [lindex [mod_row "after the error"] 0]
+            set ::waited 0
+            after 60 {set ::waited 1}
+            vwait ::waited
+            mod_info_answer $::FEATURES
+            mod_message new occ-me m2 "after the answer"
+            list $before [lindex [mod_row "after the answer"] 0]
+        } finally {
+            set ::tacky_muc::InfoRetryMs $saved
+        }
+    } -result {0 1}
 
 test mod-a-room-that-says-it-stamps-no-ids-is-not-vouched-by-our-presence \
     {a room whose answer lists no occupant ids is believed over an id on our presence: a message from another nick carrying ours is not ours by it} \

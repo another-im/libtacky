@@ -62,6 +62,21 @@ proc pl_occupant {nick occ {real ""} {self 0}} {
     }]
 }
 
+# Answer the disco#info questions to $::ROOM written since the last clear
+# (mam asks the archive for urn:xmpp:mam:2#extended before a query by id).
+proc pl_room_disco {{features {urn:xmpp:mam:2 urn:xmpp:mam:2#extended}}} {
+    foreach st [pl_written iq] {
+        if {[xsearch $st -get @to] ne $::ROOM
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        $::_client conn feed [j iq -type result -from $::ROOM -id [xsearch $st -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                foreach f $features { j feature -var $f }
+            }
+        }]
+    }
+}
+
 # The room's reflection of the last message we wrote to it, with stanza-id $sid.
 proc pl_reflect {sid} {
     foreach st [pl_written] {
@@ -451,18 +466,19 @@ test polls-close-of-an-encrypted-poll-must-be-encrypted \
 # --- deferred verification by the archive (§5.7) -------------------------------
 
 test polls-close-of-a-poll-not-stored-waits-and-asks-the-archive \
-    {a <poll-closed/> whose poll is not stored is shown on trust (a closed poll, not verified) and the room's archive is asked for the poll by the {urn:xmpp:mam:2}ids field; when the archive brings it the close is checked and closes it} \
+    {a <poll-closed/> whose poll is not stored is shown on trust (a closed poll, not verified) and the room's archive, listing urn:xmpp:mam:2#extended, is asked for the poll by the ids field; when the archive brings it the close is checked and closes it} \
     {*}$common -body {
         pl_join
         $::_client conn clear
         pl_room_close alice occ-a f1 c1
+        pl_room_disco
         set c [dict get [pl_last $CHAT] content poll]
         set q ""
         foreach st [pl_written iq] {
             if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set q $st }
         }
         set field [lindex [lmap f [xsearch $q query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
-            expr {[xsearch $f -get @var] eq "{urn:xmpp:mam:2}ids" ? [xsearch $f value -get body] : [continue]}
+            expr {[xsearch $f -get @var] eq "ids" ? [xsearch $f value -get body] : [continue]}
         }] 0]
         set qid [xsearch $q query -ns urn:xmpp:mam:2 -get @queryid]
         $::_client conn feed [j message -from $ROOM {
@@ -494,6 +510,7 @@ test polls-close-checked-when-the-archive-brings-a-wrong-poll \
         pl_join
         $::_client conn clear
         pl_room_close alice occ-a f1 c1
+        pl_room_disco
         foreach st [pl_written iq] {
             if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set q $st }
         }
@@ -523,6 +540,21 @@ test polls-close-checked-when-the-archive-brings-a-wrong-poll \
             [dict get [dict get $p poll] closed] \
             [dict get [lindex [pl_rows $CHAT] end] content type]
     } -result {1 f1 0 text}
+
+test polls-close-of-a-poll-not-stored-asks-no-archive-without-the-extended-query \
+    {an archive whose disco#info lacks urn:xmpp:mam:2#extended is not asked for the poll by id (it would refuse the field or answer its tail): the close stays shown on trust} \
+    {*}$common -body {
+        pl_join
+        $::_client conn clear
+        pl_room_close alice occ-a f1 c1
+        pl_room_disco {urn:xmpp:mam:2}
+        set c [dict get [pl_last $CHAT] content poll]
+        set queries 0
+        foreach st [pl_written iq] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { incr queries }
+        }
+        list $queries [dict get $c closed] [dict get $c verified]
+    } -result {0 1 0}
 
 # --- the results IQ (§6) --------------------------------------------------------
 
@@ -667,12 +699,14 @@ test polls-feature-is-fluux-only \
 
 # --- quiet while syncing --------------------------------------------------------
 
-# The MAM queries asking for a poll by id ({urn:xmpp:mam:2}ids) written so far.
+# The MAM queries asking for a poll by id (the ids field) written so far,
+# the room's disco#info (urn:xmpp:mam:2#extended) answered first.
 proc pl_id_fetches {} {
+    pl_room_disco
     set n 0
     foreach st [pl_written iq] {
         foreach f [xsearch $st query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
-            if {[xsearch $f -get @var] eq "{urn:xmpp:mam:2}ids"} { incr n }
+            if {[xsearch $f -get @var] eq "ids"} { incr n }
         }
     }
     return $n

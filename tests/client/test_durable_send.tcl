@@ -431,7 +431,7 @@ test ds-disconnect-clears-pending-retry {OnDisconnect clears PendingRetry} \
 
 # -- own_id matches timestamp -----------------------------------------------
 
-test ds-own-id-equals-timestamp {own_id is same as timestamp} \
+test ds-own-id-is-a-uuid-not-the-timestamp {own_id is a random UUID, not the row's timestamp (XEP-0359: unpredictable, no information)} \
     {*}$ds_msg_common \
     -body {
         ds_muc_join room@muc.example.com me
@@ -439,8 +439,9 @@ test ds-own-id-equals-timestamp {own_id is same as timestamp} \
             -body "test"
         set msgs [dict get [c message messagestore get latest room@muc.example.com?join] messages]
         set msg [lindex $msgs 0]
-        expr {[dict get $msg own_id] == [dict get $msg timestamp]}
-    } -result {1}
+        list [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} [dict get $msg own_id]] \
+            [expr {[dict get $msg own_id] ne [dict get $msg timestamp]}]
+    } -result {1 1}
 
 # -- a message past the server's stanza limit (XEP-0478) ------------------------
 #

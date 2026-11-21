@@ -138,6 +138,7 @@ pub struct Cfg {
     pub overrides: Vec<(String, String, i64, String)>,
     pub discover_websocket: bool,
     pub step_timeout_ms: u32,
+    pub lang: String,
 }
 
 impl Cfg {
@@ -154,6 +155,7 @@ impl Cfg {
             overrides: Vec::new(),
             discover_websocket: false,
             step_timeout_ms: 0,
+            lang: String::new(),
         }
     }
 
@@ -222,6 +224,7 @@ impl Client {
             proxy_username: tacky_str_t::EMPTY,
             proxy_password: tacky_str_t::EMPTY,
             happy_eyeballs: 0,
+            lang: tacky_str_t::of(&c.lang),
         };
         // SAFETY: a live handle and a config readable for the call.
         unsafe { tacky_stream_connect(self.s, &cfg) }

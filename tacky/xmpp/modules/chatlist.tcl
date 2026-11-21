@@ -239,15 +239,22 @@ snit::type tacky_chatlist {
     variable Backend ""
     variable TagsList ""
 
-    # bare JID -> the callable and the presence last put in an entry, to
-    # tell a presence change that moved one of them from the many that
-    # did not.
-    variable Callable -array {}
-    # bare JID -> {otr_capable mtproto_direct_capable} as its row last
-    # said them: a caps answer that moves either re-emits the row
-    # (OnPresenceChanged), though the show and callable stay.
-    variable Offers -array {}
-    variable Shown -array {}
+    # bare JID -> the presence states anybody may hold for its row, to
+    # tell a presence change that moved one from the many that did not:
+    # each state {callable {show idle_since} {otr_capable
+    # mtproto_direct_capable}} (a caps answer that moves an offer re-emits
+    # the row though the show and callable stay). An <Item> said makes it
+    # that one state (Said); a row built and handed elsewhere -- a `chatlist
+    # get` answer, which a host may read for its tray or its unread count
+    # and not apply to its rows, a pin's or a tag's check -- only adds its
+    # state (Built). A presence change is skipped only while one state is
+    # held and it is the change's; before, a build overwrote the state, so
+    # a change coalesced under a flood (presencemod Changed) and built into
+    # a row read meanwhile was never said, and the host's row stayed
+    # offline while `presence get` said online.
+    variable Told -array {}
+    # The state of a row with no presence: not callable, no dot, no offer.
+    typevariable NoPresence {0 {{} 0} {0 0}}
 
     destructor {
         catch {$Backend tags detach $TagsList}
@@ -845,7 +852,6 @@ snit::type tacky_chatlist {
         # has no device, and a MUC PM has a nick where the device would be.
         set direct [expr {![dict get $entry groupchat] && [jid resource $chatJid] eq ""}]
         dict set entry callable [expr {$direct ? [$self Callable $chatJid] : 0}]
-        if {$direct} { set Callable($chatJid) [dict get $entry callable] }
         # A gateway's user whose caps or gateway carry MTProto secret chats
         # (mtproto.tcl Capable): a front end offers to start one.
         dict set entry mtproto_capable [expr {$direct && [string first @ $chatJid] >= 0
@@ -871,10 +877,6 @@ snit::type tacky_chatlist {
         # their devices or their disco#info gave, kept in the store).
         dict set entry bot [expr {$contact
             && ![catch {$client caps bot $chatJid} c] && $c}]
-        if {$direct} {
-            set Offers($chatJid) [list [dict get $entry otr_capable] \
-                [dict get $entry mtproto_direct_capable]]
-        }
         # The show of the best resource, for the same bare JIDs a call
         # would reach; a room's occupants and a PM's nick have no dot.
         # Beside it the contact's XEP-0319 idle time, which a front end
@@ -887,9 +889,7 @@ snit::type tacky_chatlist {
         set line ""
         if {$direct} { catch {set line [$client status line $chatJid]} }
         dict set entry status $line
-        if {$direct} {
-            set Shown($chatJid) [list [dict get $entry presence] [dict get $entry idle_since]]
-        }
+        if {$direct} { $self Built $chatJid [$self StateOf $entry] }
         # The mute policy (notify.tcl, expiry applied) and the draft
         # (chatsync.tcl), both synced across the account's devices
         # (docs/protocol/mute-0.md, drafts-0.md): muted 0|1, muted_until
@@ -1166,7 +1166,10 @@ snit::type tacky_chatlist {
         # chat to add, nor one to remove.
         set bare [jid bare $opts(-jid)]
         set entry [$self EntryFor $bare]
-        if {$entry ne ""} { $client emit chatlist <Item> -jid $bare -item $entry }
+        if {$entry ne ""} {
+            $self Said $bare $entry
+            $client emit chatlist <Item> -jid $bare -item $entry
+        }
     }
 
     method OnBookmarkChanged {args} {
@@ -1299,38 +1302,53 @@ snit::type tacky_chatlist {
         array set opts $args
         if {$opts(-action) eq "clear"} {
             # Every resource went with the session; only the chats that
-            # were callable or had a dot have anything new to say.
+            # were callable, had a dot or offered a secret chat in a state
+            # anybody may hold have anything new to say.
             set were {}
-            foreach {bare v} [array get Callable] { if {$v} { lappend were $bare } }
-            foreach {bare shown} [array get Shown] {
-                if {$shown ne [list "" 0] && $bare ni $were} { lappend were $bare }
+            foreach {bare states} [array get Told] {
+                foreach st $states {
+                    if {$st ne $NoPresence} { lappend were $bare; break }
+                }
             }
-            foreach {bare o} [array get Offers] {
-                if {"1" in $o && $bare ni $were} { lappend were $bare }
-            }
-            array unset Callable *
-            array unset Shown *
-            array unset Offers *
-            foreach bare $were { $self EmitIfChat $bare }
+            array unset Told *
+            foreach bare [lsort $were] { $self EmitIfChat $bare }
             return
         }
         if {$opts(-jid) eq ""} return
         set bare $opts(-jid)
-        set was [expr {[info exists Callable($bare)] ? $Callable($bare) : 0}]
-        set shown [list "" 0]
-        if {[info exists Shown($bare)]} { set shown $Shown($bare) }
-        set now [list [$self ShowOf $bare] [$client presence idle -jid $bare]]
-        set callable [$self Callable $bare]
-        set offers [$self OffersOf $bare]
-        set offered [expr {[info exists Offers($bare)] ? $Offers($bare) : {0 0}}]
-        if {$callable == $was && $now eq $shown && $offers eq $offered} return
+        set told [expr {[info exists Told($bare)] ? $Told($bare) : [list $NoPresence]}]
+        set now [list [$self Callable $bare] \
+            [list [$self ShowOf $bare] [$client presence idle -jid $bare]] \
+            [$self OffersOf $bare]]
+        if {$told eq [list $now]} return
         # Kept for a JID that turns out to be no chat as well, so a
         # stranger's next presence with the same show is not looked up
-        # again; a row built for it later (MakeEntry) writes its own.
-        set Callable($bare) $callable
-        set Shown($bare) $now
-        set Offers($bare) $offers
+        # again; a chat's <Item> (Said) writes its own.
+        set Told($bare) [list $now]
         $self EmitIfChat $bare
+    }
+
+    # A direct row's presence state, as Told keeps it.
+    method StateOf {entry} {
+        list [dict get $entry callable] \
+            [list [dict get $entry presence] [dict get $entry idle_since]] \
+            [list [dict get $entry otr_capable] [dict get $entry mtproto_direct_capable]]
+    }
+
+    # A row built: whoever it was handed to may hold its state from now on.
+    method Built {chatJid state} {
+        if {![info exists Told($chatJid)]} {
+            set Told($chatJid) [list $state]
+        } elseif {$state ni $Told($chatJid)} {
+            lappend Told($chatJid) $state
+        }
+    }
+
+    # A row said as <Item>: the host holds its state and no other.
+    method Said {chatJid entry} {
+        if {[dict get $entry source] in {secret mtproto} || [dict get $entry groupchat]
+                || [jid resource $chatJid] ne ""} return
+        set Told($chatJid) [list [$self StateOf $entry]]
     }
 
     # A contact turned out a bot, or a person after all (caps.tcl): their
@@ -1366,6 +1384,7 @@ snit::type tacky_chatlist {
     method EmitIfChat {chatJid} {
         set entry [$self EntryFor $chatJid]
         if {$entry ne ""} {
+            $self Said $chatJid $entry
             $client emit chatlist <Item> -jid $chatJid -item $entry
         }
     }
@@ -1375,6 +1394,7 @@ snit::type tacky_chatlist {
         if {$entry eq ""} {
             $client emit chatlist <Remove> -jid $chatJid
         } else {
+            $self Said $chatJid $entry
             $client emit chatlist <Item> -jid $chatJid -item $entry
         }
     }

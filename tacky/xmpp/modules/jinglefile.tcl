@@ -205,7 +205,8 @@ snit::type tacky_jinglefile {
     # (OfferWaitMs, ArmOfferWait) and ends the session `timeout`; the
     # receiver holds its offer OFFER_SLACK_MS longer (OfferTtlMs), so the
     # sender's terminate ends it first and an older sender's silence ends
-    # it all the same. Each, set here (ms), stands in for the setting: the
+    # it all the same. A receiver whose own setting runs out first ends
+    # it `timeout` too (OnOfferExpired), so the sender still uploads. Each, set here (ms), stands in for the setting: the
     # suites' seam.
     typevariable OFFER_TTL_MS       ""
     typevariable OFFER_WAIT_MS      ""
@@ -1246,11 +1247,18 @@ snit::type tacky_jinglefile {
         catch {$client message MarkP2pThumb -chat $chat -timestamp $ts -thumb $uri}
     }
 
+    # The offer ran out here first. offer_timeout is each installation's
+    # own, so the sender may still be waiting (its timeout longer than
+    # ours plus the slack): the session ends `timeout`, as the sender's
+    # own clock would end it, never `decline`, so the sender sends the
+    # file through the server (HandleSessionTerminate: `timeout` in state
+    # `offering` falls back) and our row says `expired` (r14 review M1:
+    # since 1.2.21 a decline here lost the file).
     method OnOfferExpired {sid} {
         if {![dict exists $Sessions $sid]} return
         if {[dict get $Sessions $sid state] ne "offered"} return
-        jlog inform "direct transfer $sid: offer unanswered, declined"
-        $self decline -sid $sid
+        dict set Sessions $sid offer_timer ""
+        $self Fail $sid expired timeout 0
     }
 
     # accept -sid SID (through `file accept -id`): stand the transport up.

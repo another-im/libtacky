@@ -305,8 +305,8 @@ test jinglefile-second-offer-for-a-sid-is-a-conflict \
 
 # ---- the offer's clock ------------------------------------------------------------
 
-test jinglefile-unanswered-offer-is-declined \
-    {an offer the user never answers is declined when its time runs out} \
+test jinglefile-unanswered-offer-expires \
+    {an offer the user never answers expires when its time runs out: ended timeout, so the sender uploads} \
     {*}$::fjt::common -body {
     set ::tacky_jinglefile::OFFER_TTL_MS 20
     set ::tacky_tap_offers 0
@@ -316,7 +316,7 @@ test jinglefile-unanswered-offer-is-declined \
     set term [lindex [::fjt::jingles d session-terminate] 0]
     list $waited $gone [xsearch $term -get @sid] [xsearch $term reason * -get tag] \
         [::fjt::last_update d]
-} -result {offered 1 ft-wait decline {failed declined}}
+} -result {offered 1 ft-wait timeout {failed expired}}
 
 test jinglefile-answered-offer-is-not-expired \
     {an offer declined before its time is not declined a second time when the clock runs out} \
@@ -613,6 +613,30 @@ test jinglefile-unanswered-offer-expires-on-both-sides-and-uploads \
         [dict get $drow fail_reason] [dict get [lindex [dict get $drow attachments] 0] p2p_state] \
         [::fjt::last_update d] [dict get $crow server_status]
 } -result {offered 1 timeout expired expired {failed expired} uploading}
+
+test jinglefile-receiver-expiry-first-still-uploads \
+    {the two installations' offer_timeout apart, the receiver's offer runs out first: it ends the session timeout, not decline, and the sender sends the file through the server (r14 review M1)} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_IBB]
+    # The sender waits long (its own setting, 300 s say), the receiver's
+    # offer runs out early (its setting, 60 s + slack).
+    set ::tacky_jinglefile::OFFER_WAIT_MS 5000
+    set ::tacky_jinglefile::OFFER_TTL_MS 60
+    set ::tacky_tap_offers 0
+    set path [::fjt::write_file apart.txt 1024]
+    set ts [c message send_file -chat $::fjt::RBARE -path $path]
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    set offered [dict get [::fjt::session d $sid] state]
+    set gone [::fjt::until {[llength [::fjt::sids c]] == 0 && [llength [::fjt::sids d]] == 0} 2000]
+    set term [lindex [::fjt::jingles d session-terminate] 0]
+    set drow [lindex [d message messagestore rows $::fjt::JBARE] 0]
+    set crow [lindex [c message messagestore rows $::fjt::RBARE] 0]
+    list $offered $gone [xsearch $term reason * -get tag] \
+        [dict get [lindex [dict get $drow attachments] 0] p2p_state] \
+        [::fjt::last_update d] [dict get $crow server_status]
+} -result {offered 1 timeout expired {failed expired} uploading}
 
 # The user's ruling of 2026-11-18 (libtacky #41): one offer timeout for a
 # call's ring and a direct file's offer, the installation setting

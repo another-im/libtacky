@@ -171,19 +171,19 @@ test invite-a-held-invite-does-not-ring \
     } -result {{{inv6 {} tk-j6 pending Call}} {} 0}
 
 test invite-the-jingle-jid-is-who-initiates \
-    {an invite whose <jingle/> names another full JID: accept repeats the jid, the session-initiate from the inviter itself is unknown-session, and the named JID's is taken} \
+    {an invite whose <jingle/> names another full JID: accept repeats the jid, the session-initiate from the inviter itself is refused service-unavailable (as any initiate we will not ring, since 1.3.0), and the named JID's is taken} \
     {*}$inv_env -body {
         c.conn feed [inv_invite inv7 tk-j7 peer@example.com/mixer]
         c.calls accept -sid tk-j7
         set answers [inv_answers]
         c.conn feed [inv_initiate tk-j7 0]
-        set e [xsearch [calls_last_iq] error * -ns urn:xmpp:jingle:errors:1 -get tag]
+        set e [xsearch [calls_last_iq] error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]
         c.conn clear
         set ::INV_PEER peer@example.com/mixer
         c.conn feed [inv_initiate tk-j7 0]
         set ::INV_PEER peer@example.com/phone
         list $answers $e [inv_ack si1]
-    } -result {{{accept inv7 tk-j7 peer@example.com/mixer}} unknown-session result}
+    } -result {{{accept inv7 tk-j7 peer@example.com/mixer}} service-unavailable result}
 
 test invite-one-call-at-a-time \
     {with a call ringing, a second invite is stored but does not ring} \

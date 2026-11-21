@@ -318,3 +318,78 @@ namespace eval ::test::StreamErrorReplay {
             [expr {$n == 0 || ([string match "*invalid-from*" [lindex $connErrors 0]] && $refused eq "invalid-from")}]
     } -result {1 1 1 connected 0 1}
 }
+
+# Two devices of one account on one resource (one -client-name, the app's
+# "another.im (Js)" everywhere): the server binds the second and ends the
+# first's stream with <conflict/>, which asks for another resource once
+# (conn -onreplaced, as client.tcl's OnReplaced answers it) and redials
+# with it; the two must end online side by side, not replace each other
+# until one gives up (RV26 H1). On a server that binds inside SASL2 (both
+# rigs) the resource is the server's, the Bind 2 tag plus a part of its own
+# from the device's XEP-0388 user-agent id, so the devices are apart from
+# the start; on one with RFC 6120's bind alone the reroll is what does it.
+namespace eval ::test::OneResource {
+    variable HOST "example.local"
+
+    proc reset {} {
+        variable readies {d1 0 d2 0}
+        variable replaced {d1 0 d2 0}
+        variable authErrors {}
+        variable connErrors {}
+    }
+    proc onReady {who args} { variable readies; dict incr readies $who }
+    proc onReplaced {who} {
+        variable replaced
+        dict incr replaced $who
+        $who configure -resource "Rig (Js) [expr {[dict get $replaced $who] + 1}]"
+    }
+    proc onEmit {who module event args} {
+        variable authErrors
+        variable connErrors
+        switch -- $module/$event {
+            conn/<AuthError> { lappend authErrors $who [dict get $args -message] }
+            conn/<ConnError> { lappend connErrors $who [dict get $args -message] }
+        }
+    }
+    proc pause {ms} {
+        after $ms [list set [namespace current]::tick 1]
+        vwait [namespace current]::tick
+    }
+    # A device's XEP-0388 user-agent id (a UUID v4, as account.tcl makes one).
+    proc uuid {} {
+        set h ""
+        for {set i 0} {$i < 16} {incr i} { append h [format %02x [expr {int(rand() * 256)}]] }
+        return "[string range $h 0 7]-[string range $h 8 11]-4[string range $h 13 15]-a[string range $h 17 19]-[string range $h 20 31]"
+    }
+
+    test two-devices-on-one-resource-both-stay-online {two devices of one account that ask for one resource both end online on distinct full JIDs, neither given up as replaced (RV26 H1)} -constraints withServer -setup {
+        reset
+        foreach who {d1 d2} {
+            conn $who {*}[server_args] -host $HOST -username test -password testpass \
+                -resource "Rig (Js)" -software "Rig (Js)" -user-agent-id [uuid] \
+                -autoreconnect 1 -backoff {1000 2000 4000} \
+                -onready [namespace code [list onReady $who]] \
+                -onreplaced [namespace code [list onReplaced $who]] \
+                -emit [namespace code [list onEmit $who]]
+        }
+    } -cleanup {
+        foreach who {d1 d2} {
+            catch {$who close}
+            catch {$who destroy}
+        }
+    } -body {
+        variable readies
+        variable authErrors
+        variable connErrors
+        d1 connect
+        for {set i 0} {$i < 100 && [dict get $readies d1] < 1} {incr i} { pause 100 }
+        d2 connect
+        for {set i 0} {$i < 100 && [dict get $readies d2] < 1} {incr i} { pause 100 }
+        # Long enough for a ping-pong to show: each redial is under 4 s.
+        pause 10000
+        set j1 [d1 cget -bound-jid]
+        set j2 [d2 cget -bound-jid]
+        list [d1 state] [d2 state] [expr {$j1 ne "" && $j2 ne "" && $j1 ne $j2}] \
+            [expr {[jid bare $j1] eq [jid bare $j2]}] $authErrors [expr {[llength $connErrors] <= 2}]
+    } -result {connected connected 1 1 {} 1}
+}

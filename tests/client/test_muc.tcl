@@ -843,7 +843,7 @@ test muc-presence-extension-keeps-show-and-status {a module's extension rides ou
         c muc SetPresenceExtension room@muc.example.com urn:example:ext {}
         list $with $later [muc_presence_parts [muc_last_presence]] \
             [xsearch [muc_last_presence] -get @to]
-    } -result {{away lunch 1 thing} {dnd busy 1 thing} {dnd busy 0 {}} room@muc.example.com/me}
+    } -result {{away lunch 1 thing} {dnd busy 1 thing} {dnd busy 1 {}} room@muc.example.com/me}
 
 test muc-nick-change-keeps-extension {a nick change carries the extension and the status} \
     {*}$muc_common \
@@ -864,6 +864,200 @@ test muc-presence-extension-needs-the-room {an extension for a room we are not i
             [list [j thing -ns urn:example:ext]]
         llength [c.conn get_written]
     } -result 0
+
+# -- Our presence in the rooms (the protocol audit of 2026-11-19: PA1 #1,
+# PA2 M9, L10, L16) ----------------------------------------------------------
+
+# Our presences to $room written so far, each as {to show status caps photo
+# idle muc}: caps 1 when it has XEP-0115's <c/>, photo the XEP-0153 update
+# (none, not-ready or the hash), idle 1 with a XEP-0319 <idle/>, muc 1 for a
+# join.
+proc muc_own_room_presences {room} {
+    set out {}
+    foreach st [c.conn get_written] {
+        set to [xsearch $st -get @to]
+        if {[dict get $st tag] ne "presence" || $to eq "" || [jid bare $to] ne $room} continue
+        if {[xsearch $st -get @type] ne ""} continue
+        set photo none
+        if {[xsearch $st x -ns vcard-temp:x:update] ne ""} {
+            set photo not-ready
+            if {[xsearch $st x -ns vcard-temp:x:update photo] ne ""} {
+                set photo [xsearch $st x -ns vcard-temp:x:update photo -get body]
+            }
+        }
+        lappend out [list [xsearch $st -get @to] [xsearch $st show -get body] \
+            [xsearch $st status -get body] \
+            [expr {[xsearch $st c -ns http://jabber.org/protocol/caps -get @ver] ne ""}] \
+            $photo [expr {[xsearch $st idle -ns urn:xmpp:idle:1] ne ""}] \
+            [expr {[xsearch $st x -ns http://jabber.org/protocol/muc] ne ""}]]
+    }
+    return $out
+}
+
+test muc-join-presence-carries-our-presence \
+    {the join's presence carries our show, status, caps and XEP-0153 update beside the muc <x/>} \
+    {*}$muc_common \
+    -body {
+        c presence set -show dnd -status "in a meeting"
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick me
+        muc_own_room_presences room@muc.example.com
+    } -result {{room@muc.example.com/me dnd {in a meeting} 1 not-ready 0 1}}
+
+test muc-our-presence-change-reaches-every-joined-room-once \
+    {on a live stream a change of our presence goes to each room we are in, once for the changes of one turn, and to a room still joining once it is in} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        muc_join a@muc.example.com me
+        muc_join b@muc.example.com me
+        c muc join -jid c@muc.example.com -nick me
+        muc_info_answer c@muc.example.com $::muc_features
+        c.conn clear
+        c presence set -show away -status brb
+        c presence set_idle -since [clock microseconds]
+        update idletasks
+        set out [list [muc_own_room_presences a@muc.example.com] \
+            [muc_own_room_presences b@muc.example.com] [muc_own_room_presences c@muc.example.com]]
+        c.conn feed [muc_presence from c@muc.example.com/me self 1]
+        lappend out [muc_own_room_presences c@muc.example.com]
+    } -result {{{a@muc.example.com/me away brb 1 not-ready 1 0}} {{b@muc.example.com/me away brb 1 not-ready 1 0}} {} {{c@muc.example.com/me away brb 1 not-ready 1 0}}}
+
+test muc-our-presence-unchanged-sends-a-room-nothing \
+    {a <Own> that leaves what the room has as it was writes nothing to the room, and a room that is in with our presence as it stands gets no second one} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        c presence set -show away
+        muc_join room@muc.example.com me
+        update idletasks
+        c.conn clear
+        c presence set -show away
+        update idletasks
+        muc_own_room_presences room@muc.example.com
+    } -result {}
+
+test muc-our-presence-while-the-link-is-down-goes-at-the-resume \
+    {a change while the link is down is not written to the rooms then, and goes once the stream resumes} \
+    {*}$muc_common \
+    -body {
+        c.conn configure -bound-jid user@test.example.com/res
+        c.conn fire_state connected
+        muc_join room@muc.example.com me
+        c.conn fire_state waiting
+        c.conn clear
+        c presence set -show xa
+        update idletasks
+        set down [muc_own_room_presences room@muc.example.com]
+        c.conn fire_ready 1
+        update idletasks
+        list $down [lmap p [muc_own_room_presences room@muc.example.com] { lindex $p 1 }]
+    } -result {{} xa}
+
+test muc-our-photo-hash-reaches-the-rooms \
+    {once our vCard photo is known the rooms we are in get its XEP-0153 hash, and the next join carries it} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        muc_join room@muc.example.com me
+        c.conn clear
+        c presence ownPhoto 0123456789abcdef0123456789abcdef01234567
+        update idletasks
+        set out [lmap p [muc_own_room_presences room@muc.example.com] { lindex $p 4 }]
+        c.conn clear
+        c muc join -jid other@muc.example.com -nick me
+        lappend out [lmap p [muc_own_room_presences other@muc.example.com] { lindex $p 4 }]
+    } -result {0123456789abcdef0123456789abcdef01234567 0123456789abcdef0123456789abcdef01234567}
+
+test muc-a-feature-change-reaches-the-rooms-with-the-new-ver \
+    {a change of our own disco features sends the rooms we are in our presence with the new caps ver} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        muc_join room@muc.example.com me
+        update idletasks
+        c.conn clear
+        c caps addFeature urn:example:new
+        update idletasks
+        set ps {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq "room@muc.example.com/me"} {
+                lappend ps [xsearch $st c -ns http://jabber.org/protocol/caps -get @ver]
+            }
+        }
+        expr {$ps eq [list [dict get [c caps own] ver]]}
+    } -result 1
+
+test muc-a-rooms-own-status-outlives-our-presence-changes \
+    {a show and status `muc status` set for one room stay on it when our presence changes, which still brings the room the new idle time} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        muc_join room@muc.example.com me
+        c muc status -jid room@muc.example.com -show chat -status "ask me"
+        c.conn clear
+        set saved $::tacky_muc::OwnIdleMs
+        set ::tacky_muc::OwnIdleMs 20
+        try {
+            c presence set -show away -status gone
+            c presence set_idle -since [clock microseconds]
+            update idletasks
+            after 60 {set ::muc_idle_waited 1}
+            vwait ::muc_idle_waited
+        } finally {
+            set ::tacky_muc::OwnIdleMs $saved
+        }
+        muc_own_room_presences room@muc.example.com
+    } -result {{room@muc.example.com/me chat {ask me} 1 not-ready 1 0}}
+
+test muc-status-with-no-arguments-follows-our-presence-again     {`muc status` with neither show nor status drops the room's own: the room gets our presence as it stands, and follows its changes again} \
+    {*}$muc_common \
+    -body {
+        c.conn fire_state connected
+        c presence set -show away -status gone
+        muc_join room@muc.example.com me
+        c muc status -jid room@muc.example.com -show chat -status "ask me"
+        c.conn clear
+        c muc status -jid room@muc.example.com
+        set out [muc_own_room_presences room@muc.example.com]
+        c.conn clear
+        c presence set -show dnd -status busy
+        update idletasks
+        lappend out {*}[muc_own_room_presences room@muc.example.com]
+    } -result {{room@muc.example.com/me away gone 1 not-ready 0 0} {room@muc.example.com/me dnd busy 1 not-ready 0 0}}
+
+test muc-an-idle-change-alone-waits-and-a-switch-back-sends-nothing     {a change of our XEP-0319 idle time alone reaches the rooms only after OwnIdleMs, so idle and back within it writes the rooms nothing; one that stays goes once; a show change goes at once} \
+    {*}$muc_common \
+    -body {
+        set saved $::tacky_muc::OwnIdleMs
+        set ::tacky_muc::OwnIdleMs 40
+        try {
+            c.conn fire_state connected
+            muc_join a@muc.example.com me
+            muc_join b@muc.example.com me
+            update idletasks
+            c.conn clear
+            c presence set_idle -since [clock microseconds]
+            update idletasks
+            set out [llength [muc_own_room_presences a@muc.example.com]]
+            c presence set_idle -since 0
+            update idletasks
+            after 100 {set ::muc_idle_waited 1}
+            vwait ::muc_idle_waited
+            lappend out [llength [muc_own_room_presences a@muc.example.com]]
+            c presence set_idle -since [clock microseconds]
+            update idletasks
+            after 100 {set ::muc_idle_waited 1}
+            vwait ::muc_idle_waited
+            lappend out [muc_own_room_presences a@muc.example.com] [muc_own_room_presences b@muc.example.com]
+            c.conn clear
+            c presence set -show away
+            update idletasks
+            lappend out [muc_own_room_presences a@muc.example.com]
+        } finally {
+            set ::tacky_muc::OwnIdleMs $saved
+        }
+    } -result {0 0 {{a@muc.example.com/me {} {} 1 not-ready 1 0}} {{b@muc.example.com/me {} {} 1 not-ready 1 0}} {{a@muc.example.com/me away {} 1 not-ready 1 0}}}
 
 test muc-raw-presence-on-the-bus {every available occupant presence reaches the bus raw, its real JID recorded first} \
     {*}$muc_common \
@@ -4516,6 +4710,114 @@ test muc-archived-reply-still-names-the-stanza-id \
             [dict getdef [lindex [muc_msgs] end] reply_to_ts ""]
     } -result {S-ALICE {}}
 
+# A room may list urn:xmpp:sid:0 and stamp nothing: Prosody 13's room with
+# archiving off (mod_muc_mam lists the feature whatever the room's
+# setting). The fallback is per message (since 1.2.24): a row filed with no
+# stanza-id, received or our own the room reflected, is named by its
+# sender's id; our own send the server has not taken yet waits for nothing
+# and still names nothing, as its echo may bring the stanza-id.
+set muc_stampless {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+
+proc muc_stampless_room {} {
+    muc_join room@muc.example.com me -occupant occ-me -features $::muc_stampless
+    c.conn feed [muc_presence from room@muc.example.com/alice self 0]
+    c.conn feed [j message -type groupchat -id A-WIRE -from room@muc.example.com/alice {
+        j origin-id -ns urn:xmpp:sid:0 -id A-ORIG
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+        j body -body "hello room"
+    }]
+    dict get [lindex [muc_msgs] 0] timestamp
+}
+
+test muc-stampless-reply-names-the-origin-id \
+    {in a room that lists urn:xmpp:sid:0 but stamped no stanza-id on the message a reply names its origin-id and quotes it} \
+    {*}$muc_common \
+    -body {
+        set ts [muc_stampless_room]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "hi alice" -reply_to_ts $ts
+        set out [lindex [c.conn get_written] end]
+        set r [lindex [xsearch $out reply -ns urn:xmpp:reply:0] 0]
+        list [dict get [lindex [muc_msgs] 0] server_id] \
+            [xsearch $r -get @id] [xsearch $r -get @to] [xsearch $out body -get body] \
+            [expr {[dict get [lindex [muc_msgs] end] reply_to_ts] == $ts}]
+    } -result [list {} A-ORIG room@muc.example.com/alice "> hello room\nhi alice" 1]
+
+test muc-stampless-reply-to-our-reflected-names-its-origin-id \
+    {in such a room a reply to our own message the room reflected with no stanza-id names our origin-id} \
+    {*}$muc_common \
+    -body {
+        muc_stampless_room
+        c message send -chat room@muc.example.com?join -body "mine"
+        set oid [dict get [lindex [muc_msgs] end] own_id]
+        c.conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+            j body -body "mine"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        }]
+        set row [lindex [muc_msgs] end]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "and more" \
+            -reply_to_ts [dict get $row timestamp]
+        set out [lindex [c.conn get_written] end]
+        list [dict get $row server_status] [dict get $row server_id] \
+            [expr {[xsearch $out reply -ns urn:xmpp:reply:0 -get @id] eq $oid}] \
+            [xsearch $out reply -ns urn:xmpp:reply:0 -get @to] [xsearch $out body -get body]
+    } -result [list {} {} 1 room@muc.example.com/me "> mine\nand more"]
+
+test muc-stampless-reply-before-the-echo-names-nothing \
+    {in such a room a reply to our own send the server has not taken yet still goes out with no pointer} \
+    {*}$muc_common \
+    -body {
+        muc_stampless_room
+        c message send -chat room@muc.example.com?join -body "mine"
+        set row [lindex [muc_msgs] end]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "and more" \
+            -reply_to_ts [dict get $row timestamp]
+        set out [lindex [c.conn get_written] end]
+        list [dict get $row server_status] \
+            [llength [xsearch $out reply -ns urn:xmpp:reply:0]] [xsearch $out body -get body]
+    } -result {pending 0 {and more}}
+
+test muc-stampless-received-reply-resolves-by-the-senders-id \
+    {in such a room a reply naming a message's origin-id draws its quote, from that occupant only} \
+    {*}$muc_common \
+    -body {
+        set ts [muc_stampless_room]
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0]
+        foreach {id to} {B1 room@muc.example.com/alice B2 room@muc.example.com/bob} {
+            c.conn feed [j message -type groupchat -id $id -from room@muc.example.com/bob {
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                j reply -ns urn:xmpp:reply:0 -to $to -id A-ORIG
+                j body -body "answer $id"
+            }]
+        }
+        lmap m [lrange [muc_msgs] 1 end] {
+            list [dict get $m content body] \
+                [expr {[dict getdef $m reply_to_ts ""] eq $ts}] [dict getdef $m reply_body ""]
+        }
+    } -result {{{answer B1} 1 {hello room}} {{answer B2} 0 {}}}
+
+test muc-archived-reply-to-a-stamped-row-ignores-the-settled-rule \
+    {in a room that keeps an archive a reply to our own reflected message names the room's stanza-id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c message send -chat room@muc.example.com?join -body "mine"
+        set oid [dict get [lindex [muc_msgs] end] own_id]
+        c.conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+            j body -body "mine"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -id S-MINE -by room@muc.example.com
+        }]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "and more" \
+            -reply_to_ts [dict get [lindex [muc_msgs] end] timestamp]
+        xsearch [lindex [c.conn get_written] end] reply -ns urn:xmpp:reply:0 -get @id
+    } -result S-MINE
+
 test muc-moderate-before-the-echo-fails \
     {moderating our own room message before its echo fails, saying so, and sends nothing} \
     {*}$muc_common \
@@ -5406,7 +5708,7 @@ test muc-occupant-id-untrusted-in-a-room-without-0421 \
     } -result {{} {} {}}
 
 test muc-occupant-id-untrusted-before-the-room-answers \
-    {while the room's disco#info is not in, an occupant-id is not taken until our own self-presence carries one, which only the room can have put there} \
+    {while the room's disco#info is not in, no occupant-id is taken, not even once our own self-presence carries one (XEP-0421 §7); the room's answer listing the feature makes them count} \
     {*}$muc_common \
     -body {
         c muc join -jid room@muc.example.com -nick me
@@ -5414,9 +5716,12 @@ test muc-occupant-id-untrusted-before-the-room-answers \
         set before [list [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
             [c muc my_occupant_id -jid room@muc.example.com]]
         c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
-        list $before [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+        set in [list [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+            [c muc my_occupant_id -jid room@muc.example.com]]
+        muc_info_answer room@muc.example.com $::muc_features
+        list $before $in [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
             [c muc my_occupant_id -jid room@muc.example.com]
-    } -result {{{} {}} occ-bob occ-me}
+    } -result {{{} {}} {{} {}} occ-bob occ-me}
 
 test muc-occupant-id-untrusted-before-the-room-answers-without-one-on-our-presence \
     {while the room's disco#info is not in and our self-presence carries no occupant-id, none is taken} \
@@ -5504,8 +5809,8 @@ test muc-occupant-ids-shown-once-the-room-vouches \
         list [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
     } -result {{bob occ-bob me {}} {}}
 
-test muc-occupant-ids-shown-once-our-self-presence-vouches \
-    {occupants heard before our self-presence are told again, with their ids, when its occupant-id vouches for the room's before the room has answered} \
+test muc-occupant-ids-shown-once-the-room-answers-after-our-self-presence \
+    {an occupant-id on our self-presence does not vouch for the room's; occupants are told again with their ids once the room's answer does} \
     {*}$muc_common \
     -body {
         c muc join -jid room@muc.example.com -nick me
@@ -5515,8 +5820,11 @@ test muc-occupant-ids-shown-once-our-self-presence-vouches \
             lappend ::got [dict get $ev -nick] [dict get $ev -occupant occupant_id]
         }}}
         c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
-        list [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
-    } -result {{bob occ-bob me occ-me} occ-me}
+        set atSelf [lsort -stride 2 $::got]
+        set ::got {}
+        muc_info_answer room@muc.example.com $::muc_features
+        list $atSelf [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
+    } -result {{bob {} me {}} {bob occ-bob me occ-me} occ-me}
 
 test muc-unavailable-occupant-id-withheld-in-a-room-without-0421 \
     {an <Unavailable>'s occupant carries no occupant-id where the room does not vouch} \
@@ -5804,14 +6112,15 @@ test muc-members-refused-uses-presence {all three refused: the members are those
         muc_members
     } -result {presence {romeo@montague.lit member}}
 
-test muc-members-public-room-not-asked {a room that is not private is not asked its lists, and keeps no members} \
+test muc-members-public-room-not-asked {a room that is not private is not asked its lists, and keeps no members as its readers (people still lists a member seen leaving)} \
     {*}$muc_common -body {
         c.conn clear
         muc_join room@muc.example.com me
         muc_occupant_in romeo romeo@montague.lit/garden member
         muc_occupant_out romeo romeo@montague.lit/garden member
-        list [muc_admin_asked] [muc_members]
-    } -result {{} {none {}}}
+        update idletasks
+        list [muc_admin_asked] [c muc MemberList room@muc.example.com] [muc_members]
+    } -result {{} {list none members {}} {none {romeo@montague.lit member}}}
 
 test muc-members-presence-adds {an occupant the room makes a member is a member} \
     {*}$muc_common -body {
@@ -6735,6 +7044,75 @@ test muc-mucsub-room-vouches-for-occupant-ids-once-asked \
         list $before [c muc TrustsOccupantId room@muc.example.com]
     } -result {0 1}
 
+# RV26 M6: the disco#info is asked again with growing waits while we stay.
+test muc-room-info-is-asked-again-with-backoff-while-we-stay \
+    {a room whose disco#info keeps failing is asked again at least four times, each wait longer than the one before} \
+    {*}$muc_common \
+    -body {
+        set saved $::tacky_muc::InfoRetryMs
+        # The default waits, a thousand times shorter.
+        set ::tacky_muc::InfoRetryMs [lmap ms $saved { expr {max(1, $ms / 1000)} }]
+        try {
+            set grows [expr {[llength $saved] >= 4 && [lsort -integer $saved] eq $saved
+                && [llength [lsort -unique $saved]] == [llength $saved]}]
+            c muc join -jid room@muc.example.com -nick me
+            c.conn feed [muc_presence from room@muc.example.com/me self 1]
+            set asked 0
+            set last ""
+            for {set i 0} {$i < 8} {incr i} {
+                set q [muc_info_query room@muc.example.com]
+                if {$q ne $last} {
+                    incr asked
+                    set last $q
+                    c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $q -get @id] {
+                        j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                    }]
+                }
+                set ::waited 0
+                after 400 {set ::waited 1}
+                vwait ::waited
+            }
+            list $grows [expr {$asked >= 5}]
+        } finally {
+            set ::tacky_muc::InfoRetryMs $saved
+        }
+    } -result {1 1}
+
+# PA1 #10 (the protocol audit of 2026-11-19): XEP-0421 §7, an id is ignored
+# until the room's disco#info announces the feature.
+test muc-occupant-ids-wait-for-the-rooms-disco-info \
+    {a room whose disco#info answered an error does not vouch for occupant ids, not even on our self-presence's; it is asked again, and its answer that lists the feature makes it vouch} \
+    {*}$muc_common \
+    -body {
+        set saved $::tacky_muc::InfoRetryMs
+        set ::tacky_muc::InfoRetryMs {20 20}
+        try {
+            c muc join -jid room@muc.example.com -nick me
+            set q [muc_info_query room@muc.example.com]
+            c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $q -get @id] {
+                j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
+            set before [c muc TrustsOccupantId room@muc.example.com]
+            set ::waited 0
+            after 60 {set ::waited 1}
+            vwait ::waited
+            set again [expr {[muc_info_query room@muc.example.com] ne $q}]
+            muc_info_answer room@muc.example.com $::muc_features
+            list $before $again [c muc TrustsOccupantId room@muc.example.com]
+        } finally {
+            set ::tacky_muc::InfoRetryMs $saved
+        }
+    } -result {0 1 1}
+
+test muc-occupant-ids-of-a-room-without-the-feature-are-never-trusted \
+    {a room whose disco#info lists no urn:xmpp:occupant-id:0 does not vouch, whatever our self-presence carries} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me -features {http://jabber.org/protocol/muc}
+        c muc TrustsOccupantId room@muc.example.com
+    } -result 0
+
 # -- People (tacky a937890) ---------------------------------------------------
 
 set muc_people_env [tacky_env -mock conn -capture-emit 1 -backend-client {
@@ -6774,7 +7152,7 @@ test muc-people-ordered-by-group-then-nick {people come moderators first, then p
         list [muc_people_rows] [dict get $p groups]
     } -result {{{nick:zed zed moderator} {nick:Bob Bob participant} {nick:carl carl participant} {nick:me me participant} {nick:alice alice visitor} {nick:quiet quiet other}} {moderator 1 participant 3 visitor 1 other 1}}
 
-test muc-people-key-is-the-real-jid-across-a-nick-change {a person's key is their real bare JID, kept across a nick change; a second nick of one JID, and one with none, go by nick} \
+test muc-people-key-is-the-real-jid-across-a-nick-change {a person's key is their real bare JID, kept across a nick change; a second nick of one JID is the same person, in also} \
     {*}$muc_people_env -body {
         muc_join room@muc.example.com me
         muc_people_occupant romeo participant romeo@montague.lit/garden
@@ -6788,8 +7166,8 @@ test muc-people-key-is-the-real-jid-across-a-nick-change {a person's key is thei
         muc_people_occupant romeo2 participant romeo@montague.lit/garden
         muc_people_occupant shadow participant romeo@montague.lit/phone
         set p [lindex [dict get [c muc people -jid room@muc.example.com] people] 1]
-        list $before [muc_people_rows] [dict get $p jid] [dict get $p occupant] [dict get $p present]
-    } -result {{{nick:me me participant} {romeo@montague.lit romeo participant}} {{nick:me me participant} {romeo@montague.lit romeo2 participant} {nick:shadow shadow participant}} romeo@montague.lit room@muc.example.com/romeo2 1}
+        list $before [muc_people_rows] [dict get $p jid] [dict get $p occupant] [dict get $p present] [dict get $p also]
+    } -result {{{nick:me me participant} {romeo@montague.lit romeo participant}} {{nick:me me participant} {romeo@montague.lit romeo2 participant}} romeo@montague.lit room@muc.example.com/romeo2 1 shadow}
 
 test muc-people-carry-the-occupant-and-its-caps {a present person is the occupant, with what we may do to them; we may do nothing to ourselves} \
     {*}$muc_people_env -body {
@@ -6886,6 +7264,406 @@ test muc-people-hidden-room-says-nothing {a hidden room has no people and no <Pe
         update idletasks
         list [muc_people_changed] [dict get [c muc people -jid call@muc.example.com] list]
     } -result {{} none}
+
+# -- The absent: subscribers, affiliation lists, leavers, senders (1.3.0) ----
+
+set muc_people_sub_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -bound-jid user@test.example.com/res \
+  -extra-setup {mockmucsub::install; mockmucsub::subscribe room@muc.example.com me} \
+  -extra-cleanup {mockmucsub::uninstall}]
+
+# A room on ejabberd: MUC/Sub, occupant ids, semi-anonymous.
+set muc_ejabberd_features [list {*}$::muc_features urn:xmpp:mucsub:0]
+
+# {key nick group present} of each person of room@muc.example.com, in order.
+proc muc_people_all {args} {
+    lmap p [dict get [c muc people -jid room@muc.example.com {*}$args] people] {
+        list [dict get $p key] [dict get $p nick] [dict get $p group] [dict get $p present]
+    }
+}
+
+proc muc_people_entry {key args} {
+    foreach p [dict get [c muc people -jid room@muc.example.com {*}$args] people] {
+        if {[dict get $p key] eq $key} { return $p }
+    }
+    return ""
+}
+
+proc muc_people_leave {nick {codes {}} {affil none} {real ""}} {
+    c.conn feed [muc_presence from room@muc.example.com/$nick self 0 type unavailable \
+        role none affiliation $affil jid $real codes $codes]
+}
+
+test muc-people-lists-subscribers-not-in-the-room {in a room we are subscribed to, its subscribers who are not in it are absent people, by nick where the room names them so, never ourselves or someone here} \
+    {*}$muc_people_sub_env -body {
+        muc_join room@muc.example.com me -features $::muc_ejabberd_features
+        muc_people_occupant alice participant
+        update idletasks
+        set asked [mockmucsub::answer_subscribers room@muc.example.com {
+            {jid "" nick bob events {messages}}
+            {jid "" nick alice events {messages}}
+            {jid "" nick me events {messages}}
+            {jid "" nick Carol events {messages}}
+        }]
+        update idletasks
+        set bob [muc_people_entry nick:bob]
+        list $asked [muc_people_all] [dict get $bob subscribed] [dict get $bob jid] \
+            [dict get $bob affiliation] [lsort -unique [muc_people_changed]]
+    } -result {1 {{nick:alice alice participant 1} {nick:me me participant 1} {nick:bob bob absent 0} {nick:Carol Carol absent 0}} 1 {} none room@muc.example.com}
+
+test muc-people-subscribers-asked-only-where-readable {the subscriber list is asked of a MUC/Sub room we are subscribed to, not of one we are not subscribed to and do not moderate} \
+    {*}$muc_people_sub_env -body {
+        mockmucsub::subscribe room@muc.example.com ""
+        muc_join room@muc.example.com me -features $::muc_ejabberd_features
+        update idletasks
+        set plain [mockmucsub::answer_subscribers room@muc.example.com {}]
+        mockmucsub::subscribe other@muc.example.com me
+        muc_join other@muc.example.com me -features $::muc_ejabberd_features
+        update idletasks
+        list $plain [mockmucsub::answer_subscribers other@muc.example.com {}]
+    } -result {0 1}
+
+test muc-people-subscriber-node-keeps-the-list {the room's subscribers node adds a subscriber to the absent and takes one away} \
+    {*}$muc_people_sub_env -body {
+        # Non-anonymous: the node names subscribers by real JID to anyone.
+        muc_join room@muc.example.com me -features [list {*}$::muc_ejabberd_features muc_nonanonymous]
+        update idletasks
+        mockmucsub::answer_subscribers room@muc.example.com {}
+        c muc OnSubscriberChanged room@muc.example.com dave@example.com dave 1
+        set in [muc_people_all]
+        c muc OnSubscriberChanged room@muc.example.com dave@example.com dave 0
+        list $in [muc_people_all]
+    } -result {{{nick:me me participant 1} {dave@example.com dave absent 0}} {{nick:me me participant 1}}}
+
+test muc-people-affiliation-lists-asked-by-an-owner {an owner of an open room is shown its absent members from the affiliation lists; a plain member of a semi-anonymous room asks none} \
+    {*}$muc_people_env -body {
+        c.conn clear
+        muc_join room@muc.example.com me
+        update idletasks
+        set member [llength [lmap st [c.conn get_written] {
+            if {[xsearch $st query -ns http://jabber.org/protocol/muc#admin] eq ""} continue
+            set st
+        }]]
+        muc_join own@muc.example.com me -affiliation owner -role moderator
+        update idletasks
+        foreach {affil script} {
+            owner {}
+            admin { j item -jid tybalt@capulet.lit -affiliation admin -nick Tybalt }
+            member { j item -jid benvolio@montague.lit -affiliation member }
+        } {
+            foreach st [c.conn get_written] {
+                if {[xsearch $st -get @to] eq "own@muc.example.com"
+                        && [xsearch $st query -ns http://jabber.org/protocol/muc#admin item -get @affiliation] eq $affil} {
+                    set q $st
+                }
+            }
+            c.conn feed [j iq -type result -from own@muc.example.com -id [xsearch $q -get @id] \
+                [list j query -ns http://jabber.org/protocol/muc#admin $script]]
+        }
+        update idletasks
+        set p [dict get [c muc people -jid own@muc.example.com] people]
+        list $member [lmap x $p { list [dict get $x key] [dict get $x nick] [dict get $x affiliation] [dict get $x group] }]
+    } -result {0 {{nick:me me owner moderator} {benvolio@montague.lit {} member absent} {tybalt@capulet.lit Tybalt admin absent}}}
+
+test muc-people-a-leave-waits-its-grace {someone who leaves is still present, and nothing is told, until the grace is over; a member is absent then, anyone else gone} \
+    {*}$muc_people_env -body {
+        c muc SetPeopleTimes 60 60000
+        # Non-anonymous: the room shows us juliet's real JID.
+        muc_join room@muc.example.com me -features [list {*}$::muc_features muc_nonanonymous]
+        muc_people_occupant romeo participant
+        c.conn feed [muc_presence from room@muc.example.com/juliet self 0 \
+            role participant affiliation member jid juliet@capulet.lit/balcony]
+        update idletasks
+        set ::_emitted {}
+        muc_people_leave romeo
+        muc_people_leave juliet {} member juliet@capulet.lit/balcony
+        update idletasks
+        set during [list [muc_people_all] [muc_people_changed]]
+        after 120 { set ::muc_grace_over 1 }
+        vwait ::muc_grace_over
+        update idletasks
+        list $during [muc_people_all] [lsort -unique [muc_people_changed]]
+    } -result {{{{juliet@capulet.lit juliet participant 1} {nick:me me participant 1} {nick:romeo romeo participant 1}} {}} {{nick:me me participant 1} {juliet@capulet.lit juliet absent 0}} room@muc.example.com}
+
+test muc-people-a-flap-is-no-change {an occupant who leaves and is back within the grace changes nothing} \
+    {*}$muc_people_env -body {
+        c muc SetPeopleTimes 60 60000
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant
+        update idletasks
+        set ::_emitted {}
+        muc_people_leave romeo
+        update idletasks
+        set gone [muc_people_changed]
+        muc_people_occupant romeo participant
+        after 120 { set ::muc_grace_over 1 }
+        vwait ::muc_grace_over
+        update idletasks
+        list $gone [muc_people_all] [llength [muc_people_changed]]
+    } -result {{} {{nick:me me participant 1} {nick:romeo romeo participant 1}} 1}
+
+test muc-people-a-kick-is-told-at-once {a kick, ban or nick change is no plain leave: no grace} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant
+        update idletasks
+        set ::_emitted {}
+        muc_people_leave romeo 307
+        update idletasks
+        list [muc_people_all] [muc_people_changed]
+    } -result {{{nick:me me participant 1}} room@muc.example.com}
+
+test muc-people-a-lost-stay-keeps-its-occupants {after a fresh stream puts us out of a room, those who were in it are listed as present until we are in again} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant
+        muc_people_occupant juliet participant
+        c muc OnFreshStream
+        update idletasks
+        set out [list [c muc is_joined -jid room@muc.example.com] [muc_people_all]]
+        muc_join room@muc.example.com me
+        muc_people_occupant juliet participant
+        update idletasks
+        list $out [muc_people_all]
+    } -result {{0 {{nick:juliet juliet participant 1} {nick:romeo romeo participant 1}}} {{nick:juliet juliet participant 1} {nick:me me participant 1}}}
+
+test muc-people-our-own-leave-keeps-no-one {a room we left ourselves lists no one who was in it} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant
+        c muc leave -jid room@muc.example.com
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 type unavailable]
+        update idletasks
+        dict get [c muc people -jid room@muc.example.com] people
+    } -result {}
+
+# A groupchat message of $nick in room@muc.example.com, with occupant id $occ.
+proc muc_people_said {nick occ body id} {
+    c.conn feed [j message -type groupchat -from room@muc.example.com/$nick -id $id {
+        j body -body $body
+        if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
+        j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-$id
+    }]
+}
+
+test muc-people-senders-where-no-list-is-read {a room with no list we may read lists its recent senders from the archive, each once, with the occupant id the room vouches for, never ourselves or someone here} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -occupant OME
+        muc_people_occupant alice participant
+        muc_people_said bob OB "hello" m1
+        muc_people_said bob OB "again" m2
+        muc_people_said alice OA "hi" m3
+        muc_people_said me OME "mine" m4
+        muc_people_said zoe "" "hey" m5
+        update idletasks
+        set bob [muc_people_entry occ:OB]
+        list [muc_people_all] [dict get $bob nick] [dict get $bob sender] [dict get $bob occupant_id]
+    } -result {{{nick:alice alice participant 1} {occ:OME me participant 1} {occ:OB bob absent 0} {nick:zoe zoe absent 0}} bob 1 OB}
+
+test muc-people-senders-are-read-again-only-when-a-row-is-stored \
+    {the recent senders are read once and kept until a row is stored in the room's chat (RV26 L14): a row gone behind the store's back is still a sender until the next message, which brings the archive's senders afresh} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -occupant OME
+        muc_people_said bob OB "hello" m1
+        update idletasks
+        set first [muc_people_all]
+        [[c store] db] eval {DELETE FROM chat_message WHERE chat_jid = 'room@muc.example.com?join'}
+        set kept [muc_people_all]
+        muc_people_said zoe "" "hey" m2
+        update idletasks
+        list $first $kept [muc_people_all]
+    } -result {{{occ:OME me participant 1} {occ:OB bob absent 0}} {{occ:OME me participant 1} {occ:OB bob absent 0}} {{occ:OME me participant 1} {nick:zoe zoe absent 0}}}
+
+test muc-people-senders-on-ask {`senders` adds the recent senders even where a list was read; without it a room whose subscribers are known lists them alone} \
+    {*}$muc_people_sub_env -body {
+        muc_join room@muc.example.com me -features $::muc_ejabberd_features
+        update idletasks
+        mockmucsub::answer_subscribers room@muc.example.com {{jid "" nick bob events {messages}}}
+        muc_people_said zoe "" "hey" m1
+        update idletasks
+        list [muc_people_all] [muc_people_all -senders 1]
+    } -result {{{nick:me me participant 1} {nick:bob bob absent 0}} {{nick:me me participant 1} {nick:bob bob absent 0} {nick:zoe zoe absent 0}}}
+
+test muc-people-senders-ids-only-where-vouched {a room that does not vouch for occupant ids gives its senders by nick alone} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -features {http://jabber.org/protocol/muc urn:xmpp:sid:0}
+        muc_people_said bob OB "hello" m1
+        update idletasks
+        set bob [muc_people_entry nick:bob]
+        list [muc_people_all] [dict get $bob occupant_id]
+    } -result {{{nick:me me participant 1} {nick:bob bob absent 0}} {}}
+
+test muc-people-absent-keep-their-hats-and-id {a member seen leaving keeps the nick, occupant id and hats they had, kept in the account's store} \
+    {*}$muc_people_env -body {
+        c muc SetPeopleTimes 0 60000
+        muc_join room@muc.example.com me -features [list {*}$::muc_features urn:xmpp:hats:0]
+        c.conn feed [j presence -from room@muc.example.com/romeo {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id OR
+            j hats -ns urn:xmpp:hats:0 { j hat -uri urn:h:host -title Host -hue 120 }
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+        }]
+        c.conn feed [j presence -from room@muc.example.com/romeo -type unavailable {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id OR
+            j x -ns http://jabber.org/protocol/muc#user { j item -role none -affiliation member }
+        }]
+        update idletasks
+        set r [muc_people_entry occ:OR]
+        set stored [[c store] module_get_text [c account_id] muc_people room@muc.example.com]
+        list [dict get $r nick] [dict get $r occupant_id] [dict get $r affiliation] \
+            [dict get $r hats] [dict exists $stored occ:OR]
+    } -result {romeo OR member {{uri urn:h:host title Host hue 120}} 1}
+
+test muc-people-one-person-by-occupant-id {two occupants with one occupant id the room vouches for are one person, the other nick in also} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence from room@muc.example.com/romeo self 0 role participant affiliation none occupant OR]
+        c.conn feed [muc_presence from room@muc.example.com/romeo-phone self 0 role participant affiliation none occupant OR]
+        set r [muc_people_entry occ:OR]
+        list [muc_people_all] [dict get $r also]
+    } -result {{{nick:me me participant 1} {occ:OR romeo participant 1}} romeo-phone}
+
+# RV26 M5: what the absent roster keeps, and when it goes.
+proc muc_people_stored {room} {
+    [c store] module_get_text [c account_id] muc_people $room
+}
+
+test muc-people-real-jids-go-when-we-lose-admin \
+    {in a semi-anonymous room, the real JIDs the affiliation lists gave us as its owner go from the absent, in memory and in the store, once we are a plain member: one with a nick stays by nick, one with nothing else goes} \
+    {*}$muc_people_env -body {
+        muc_join own@muc.example.com me -affiliation owner -role moderator
+        c muc AbsentPut own@muc.example.com {jid tybalt@capulet.lit nick Tybalt affiliation admin}
+        c muc AbsentPut own@muc.example.com {jid benvolio@montague.lit affiliation member}
+        update idletasks
+        set before [lmap x [dict get [c muc people -jid own@muc.example.com] people] { dict get $x key }]
+        c.conn feed [muc_presence from own@muc.example.com/me self 1 role participant affiliation member]
+        set after [lmap x [dict get [c muc people -jid own@muc.example.com] people] {
+            list [dict get $x key] [dict get $x jid] }]
+        update idletasks
+        set stored [muc_people_stored own@muc.example.com]
+        list $before $after [string match *@* $stored] [dict keys $stored]
+    } -result {{nick:me benvolio@montague.lit tybalt@capulet.lit} {{nick:me {}} {nick:Tybalt {}}} 0 nick:Tybalt}
+
+test muc-people-real-jids-stay-in-a-non-anonymous-room \
+    {a non-anonymous room shows everyone the real JIDs, so a member there keeps the JIDs its absent were learnt by} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -features [list {*}$::muc_features muc_nonanonymous]
+        c muc AbsentPut room@muc.example.com {jid tybalt@capulet.lit nick Tybalt affiliation admin}
+        lmap x [dict get [c muc people -jid room@muc.example.com] people] { dict get $x key }
+    } -result {nick:me tybalt@capulet.lit}
+
+test muc-people-real-jids-go-when-the-lists-are-refused \
+    {an owner whose three affiliation lists the semi-anonymous room refuses keeps no real JID of its absent} \
+    {*}$muc_people_env -body {
+        muc_join own@muc.example.com me -affiliation owner -role moderator
+        c muc AbsentPut own@muc.example.com {jid tybalt@capulet.lit nick Tybalt affiliation admin}
+        c.conn clear
+        update idletasks
+        foreach st [c.conn get_written] {
+            if {[xsearch $st -get @to] ne "own@muc.example.com"
+                    || [xsearch $st query -ns http://jabber.org/protocol/muc#admin] eq ""} continue
+            c.conn feed [j iq -type error -from own@muc.example.com -id [xsearch $st -get @id] {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        dict keys [c muc AbsentOf own@muc.example.com]
+    } -result nick:Tybalt
+
+test muc-people-forgotten-when-the-room-is-destroyed-or-unbookmarked \
+    {a destroyed room's absent leave memory and the store, and so do those of a room whose bookmark is removed with it left} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_join other@muc.example.com me
+        foreach r {room@muc.example.com other@muc.example.com} {
+            c muc AbsentPut $r {jid tybalt@capulet.lit nick Tybalt affiliation member}
+        }
+        update idletasks
+        set before [list [dict size [muc_people_stored room@muc.example.com]] \
+            [dict size [muc_people_stored other@muc.example.com]]]
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j destroy
+                j status -code 110
+            }
+        }]
+        c bookmarks remove -jid other@muc.example.com
+        update idletasks
+        list $before [muc_people_stored room@muc.example.com] [dict size [c muc AbsentOf room@muc.example.com]] \
+            [muc_people_stored other@muc.example.com] [dict size [c muc AbsentOf other@muc.example.com]]
+    } -result {{1 1} {} 0 {} 0}
+
+test muc-people-an-absent-member-under-a-hidden-nick-is-the-one-here \
+    {an absent member known by real JID whose nick is that of someone here whose JID the room hides is that person, listed once} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        c muc AbsentPut room@muc.example.com {jid alice@example.com nick Alice affiliation member}
+        muc_people_occupant Alice participant
+        lmap x [dict get [c muc people -jid room@muc.example.com] people] {
+            list [dict get $x nick] [dict get $x present]
+        }
+    } -result {{Alice 1} {me 1}}
+
+test muc-people-a-failing-unavailable-emit-silences-nothing \
+    {an <Unavailable> whose emit fails during a leave's grace leaves <PeopleChanged> working for the next presence (RV26 L12)} \
+    {*}$muc_people_env -body {
+        c muc SetPeopleTimes 60000 60000
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant
+        update idletasks
+        # The host's emit fails on it (a field the wire cannot convert).
+        rename ::tacky ::muc_l12_tacky
+        proc ::tacky {sub args} {
+            if {$sub eq "emit" && [lindex $args 1] eq "<Unavailable>"} { error "cannot convert" }
+            tailcall ::muc_l12_tacky $sub {*}$args
+        }
+        try {
+            catch {muc_people_leave romeo}
+        } finally {
+            rename ::tacky ""
+            rename ::muc_l12_tacky ::tacky
+        }
+        update idletasks
+        set ::_emitted {}
+        muc_people_occupant juliet participant
+        update idletasks
+        muc_people_changed
+    } -result room@muc.example.com
+
+# RV18 M6: one known by nick alone ages out.
+test muc-people-someone-known-by-nick-alone-ages-out \
+    {an absent entry with neither real JID nor occupant id not seen for 30 days is dropped, from the store too; one seen since, and one with a JID or an id however old, stay} \
+    {*}$muc_people_env -body {
+        set old [expr {[clock seconds] - 31 * 86400}]
+        set stored [dict create \
+            nick:ghost [dict create jid "" nick ghost occupant_id "" affiliation member subscribed 0 hats {} seen $old] \
+            nick:fresh [dict create jid "" nick fresh occupant_id "" affiliation member subscribed 0 hats {} seen [clock seconds]] \
+            nick:legacy [dict create jid "" nick legacy occupant_id "" affiliation member subscribed 0 hats {}] \
+            occ:O1 [dict create jid "" nick idd occupant_id O1 affiliation member subscribed 0 hats {} seen $old] \
+            tybalt@capulet.lit [dict create jid tybalt@capulet.lit nick Tybalt occupant_id "" affiliation member subscribed 0 hats {} seen $old]]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text \
+            [c account_id] muc_people room@muc.example.com $stored]]
+        muc_join room@muc.example.com me -features [list {*}$::muc_features muc_nonanonymous]
+        set keys [lsort [lmap x [dict get [c muc people -jid room@muc.example.com] people] { dict get $x key }]]
+        update idletasks
+        list $keys [lsort [dict keys [muc_people_stored room@muc.example.com]]]
+    } -result {{nick:fresh nick:legacy nick:me occ:O1 tybalt@capulet.lit} {nick:fresh nick:legacy occ:O1 tybalt@capulet.lit}}
+
+test muc-people-a-leave-is-a-sighting \
+    {a member known by nick alone seen leaving again is seen then: the age counts from the last leave} \
+    {*}$muc_people_env -body {
+        c muc SetPeopleTimes 0 60000
+        set stored [dict create nick:ghost [dict create jid "" nick ghost occupant_id "" \
+            affiliation member subscribed 0 hats {} seen [expr {[clock seconds] - 29 * 86400}]]]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text \
+            [c account_id] muc_people room@muc.example.com $stored]]
+        muc_join room@muc.example.com me
+        muc_people_occupant ghost participant
+        muc_people_leave ghost {} member
+        update idletasks
+        expr {[clock seconds] - [dict get [muc_people_stored room@muc.example.com] nick:ghost seen] < 60}
+    } -result 1
 
 # -- person: who sent a message, as one of the room's people ----------------
 

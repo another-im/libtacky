@@ -975,6 +975,7 @@ namespace eval ::tacky::core::wire {
         muc/create_invite_link {expires int reusable bool}
         muc/direct_invite {continue bool}
         muc/join {history dict}
+        muc/people {senders bool}
         muc/set_config {form dict}
         muc/set_registration {form dict}
         mucsub/subscribe {events list}

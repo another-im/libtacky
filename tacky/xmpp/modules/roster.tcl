@@ -191,6 +191,14 @@ if 0 {
 
 snit::type tacky_roster {
     variable client
+    # The timer of a get held for the server's own features (OnReady), "".
+    variable FeaturesWait ""
+    # 1 when an interruption cut that wait short: the get is owed to the
+    # resumed stream, which no <Ready> announces (RV26 L6).
+    variable Owed 0
+    # How long a get at Ready waits for the server's own post-auth features
+    # when they may still be coming (PostAuthFeaturesUnknown).
+    typevariable FEATURES_WAIT_MS 1500
 
     option -client -readonly yes
 
@@ -199,14 +207,68 @@ snit::type tacky_roster {
         set client $options(-client)
         $client iq handler set jabber:iq:roster [mymethod OnPush]
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self conn:<Features> [mymethod OnFeatures]
+        $client bus subscribe $self <Disconnect> [mymethod Forget]
+        $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
     }
 
     destructor {
+        catch {after cancel $FeaturesWait}
         catch {$client bus unsubscribe $self}
     }
 
+    # The roster get of a new session. RFC 6121 §2.6.1: `ver` MUST NOT go to
+    # a server that did not advertise roster versioning. A session bound
+    # inside SASL2 (XEP-0386 Bind 2) is ready before the server's own
+    # post-authentication features, which Prosody sends right behind the
+    # <success/> and ejabberd after the bind (ejabberd also lists rosterver
+    # before authentication, which the session carries: StreamHas knows at
+    # once). Where it cannot know yet, the get waits for those features, up
+    # to FEATURES_WAIT_MS, and then goes with `ver` when they name
+    # versioning: a get sent at once without it fetched, cleared and
+    # re-announced the whole roster on every Prosody login, and one with it
+    # went to a server that may not version (until 2026-11-20, PA2 L8).
     method OnReady {args} {
+        $self StopWaiting
+        set Owed 0
+        if {[$self StreamHas urn:xmpp:features:rosterver] || ![$self PostAuthFeaturesUnknown]} {
+            $self request
+            return
+        }
+        set FeaturesWait [after $FEATURES_WAIT_MS [mymethod FeaturesCame]]
+    }
+
+    method OnFeatures {args} {
+        if {$FeaturesWait ne ""} { $self FeaturesCame }
+    }
+
+    method FeaturesCame {} {
+        $self StopWaiting
         $self request
+    }
+
+    method OnInterrupted {args} {
+        if {$FeaturesWait ne ""} { set Owed 1 }
+        $self StopWaiting
+    }
+
+    method OnResumed {args} {
+        if {!$Owed} return
+        set Owed 0
+        $self request
+    }
+
+    method Forget {args} {
+        set Owed 0
+        $self StopWaiting
+    }
+
+    method StopWaiting {args} {
+        if {$FeaturesWait ne ""} {
+            after cancel $FeaturesWait
+            set FeaturesWait ""
+        }
     }
 
     # The account's store and storage id, where the roster lives as typed rows.
@@ -286,13 +348,8 @@ snit::type tacky_roster {
     # Request roster from server. RFC 6121 2.6.1: `ver` goes only to a
     # server that advertised roster versioning, and it is "" when nothing
     # is stored yet (2.6.2), which asks for the whole roster and a version.
-    #
-    # A session bound inside SASL2 (XEP-0386 Bind 2) is ready before the
-    # server's own post-authentication features, which Prosody sends right
-    # behind the <success/> and ejabberd after the bind, often after this
-    # get. There whether the server versions is unknown, and `ver` is sent
-    # anyway, as a server that does not version ignores it; otherwise
-    # every login fetched, cleared and re-announced the whole roster.
+    # The get at a new session's Ready waits for the server's own features
+    # when they may still be coming (OnReady).
     #
     # XEP-0405: with the account's server a MIX-PAM one (mix.tcl
     # RosterAnnotate) the get carries <annotate/>, and the server marks
@@ -301,8 +358,7 @@ snit::type tacky_roster {
     # the whole roster whatever is stored, so the marks come.
     method request {args} {
         set verAttr {}
-        if {([$self StreamHas urn:xmpp:features:rosterver]
-                || [$self PostAuthFeaturesUnknown])} {
+        if {[$self StreamHas urn:xmpp:features:rosterver]} {
             dict set verAttr -ver [expr {[string is true -strict [dict getdef $args -full 0]]
                 ? "" : [[$self S] roster_version [$self A]]}]
         }
@@ -528,16 +584,31 @@ snit::type tacky_roster {
     }
 
     # The subscribe stanza, with what the other side's request card shows:
-    # our nick (XEP-0172) and a line of text, when given. -preauth adds the
-    # XEP-0379 token.
+    # our nick (XEP-0172 §4.1: a subscription request SHOULD carry it) and
+    # a line of text, when given. -nick left empty is our own nick, the
+    # published one, else our vCard's NICKNAME (PA2 M8 of
+    # 2026-11-20: the request showed a bare address in Conversations, Gajim
+    # and Dino, which cannot read our PEP nick before approving). Only a
+    # subscribe carries it, never a broadcast presence (§4.4 MUST NOT).
+    # -preauth adds the XEP-0379 token.
     method SubscribeStanza {jid args} {
         array set opts {-nick "" -status "" -preauth ""}
         array set opts $args
+        if {$opts(-nick) eq ""} { set opts(-nick) [$self OwnNick] }
         j presence -type subscribe -to $jid {
             if {$opts(-status) ne ""} { j status -body $opts(-status) }
             if {$opts(-nick) ne ""} { j nick -ns http://jabber.org/protocol/nick -body $opts(-nick) }
             if {$opts(-preauth) ne ""} { j preauth -ns urn:xmpp:pars:0 -token $opts(-preauth) }
         }
+    }
+
+    # The nick we go by: our published PEP nick, else our vCard NICKNAME,
+    # else "".
+    method OwnNick {} {
+        set own [jid norm [jid bare [$client cget -jid]]]
+        if {[catch {$client nick get -jid $own} nick]} { set nick "" }
+        if {[string trim $nick] eq "" && [catch {$client vcard nick} nick]} { set nick "" }
+        string trim $nick
     }
 
     method subscribe {args} {

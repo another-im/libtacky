@@ -425,6 +425,12 @@ snit::type tacky_calls {
     # caller gave up), for its propose found in a page read after this one
     # (ObserveArchive).
     variable ArchivedEnds [dict create]
+    # sid -> {msg from age child at}: an archived propose a forward walk's
+    # page left open, waiting for the next page (ObserveArchive's $more),
+    # and the timer that rings them if it does not come.
+    variable HeldProposes [dict create]
+    variable HeldTimer ""
+    typevariable HELD_PROPOSE_MS 3000
 
     constructor args {
         $self configurelist $args
@@ -2978,7 +2984,14 @@ snit::type tacky_calls {
     # as by the live one (OnMessage). A call this device finished (Settled)
     # or holds is never rung again. The stranger and room rules are the
     # live propose's (HandleJmiPropose).
-    method ObserveArchive {results} {
+    #
+    # $more is 1 for a forward walk's page that is not its last: a propose
+    # nothing in it ends is held (HeldProposes) until the next page, whose
+    # ends are read first, or HELD_PROPOSE_MS, then rings for what is left
+    # of the ring (the r14 review's L1: a propose at a page's foot with our
+    # other device's proceed at the next page's head flashed the call
+    # screen and a <ringing/> to the caller).
+    method ObserveArchive {results {more 0}} {
         set myJid [$client cget -jid]
         if {$myJid eq ""} return
         set myBare [jid bare $myJid]
@@ -3031,7 +3044,14 @@ snit::type tacky_calls {
                     break
                 }
                 set end ""
-                if {$own && $action in {proceed accept reject}} {
+                if {$own && $action in {proceed accept reject}
+                        && [jid norm $from] eq [jid norm $myJid]} {
+                    # This device's own answer, from before a restart or
+                    # a call tier's rebuild (this module never saw it):
+                    # the call is ours, not another device's, and its row,
+                    # if any, is written (the r14 review's M2).
+                    set end [list self ""]
+                } elseif {$own && $action in {proceed accept reject}} {
                     set end [list other_device ""]
                 } elseif {!$own && $action eq "finish"} {
                     set end [list other_device ""]
@@ -3049,9 +3069,38 @@ snit::type tacky_calls {
                 break
             }
         }
-        foreach p $proposes {
+        # The proposes an earlier page held (L1) are judged now, with
+        # this page's ends in ArchivedEnds, aged by the wait.
+        if {$HeldTimer ne ""} {
+            after cancel $HeldTimer
+            set HeldTimer ""
+        }
+        set held {}
+        dict for {sid h} $HeldProposes {
+            lassign $h msg from age child at
+            set age [expr {$age + max(0, $now - $at)}]
+            if {$age > $reach} continue
+            lappend held [list $sid $msg $from $age $child]
+        }
+        set HeldProposes [dict create]
+        foreach p [concat $held $proposes] {
             lassign $p sid msg from age child
             if {[dict exists $Calls $sid] || [dict exists $Settled $sid]} continue
+            # A call the history holds a row of already: the call tier's
+            # (its ledger, written at the promotion) or this device's
+            # before a restart. Never rung or logged again.
+            if {[$client has message]
+                    && ![catch {$client message CallLogged $from $sid} logged] && $logged} {
+                $self NoteSettled $sid
+                continue
+            }
+            if {[dict exists $ArchivedEnds $sid]
+                    && [dict get $ArchivedEnds $sid outcome] eq "self"} {
+                jlog inform "call $sid from [jid bare $from]: answered here before, not ringing"
+                dict unset ArchivedEnds $sid
+                $self NoteSettled $sid
+                continue
+            }
             if {[dict exists $ArchivedEnds $sid]} {
                 if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $msg]} continue
                 set bare [jid bare $from]
@@ -3070,6 +3119,13 @@ snit::type tacky_calls {
                 $self Finish $sid [dict get $end outcome] [dict get $end reason]
                 continue
             }
+            # A forward walk's page with more to come: the end may sit at
+            # the top of the next page (the r14 review's L1). The ring
+            # waits for that page, or HELD_PROPOSE_MS, whichever first.
+            if {$more} {
+                dict set HeldProposes $sid [list $msg $from $age $child $now]
+                continue
+            }
             jlog inform "call $sid from [jid bare $from]: a propose [expr {$age / 1000000}] s old in the archive rings"
             $self HandleJmiPropose $msg $sid $from
             if {[dict exists $Calls $sid] && [dict get $Calls $sid state] eq "ringing"} {
@@ -3078,6 +3134,9 @@ snit::type tacky_calls {
                 if {$reach > $horizon} { set age [expr {max(0, $age - $StaleSkewAllowanceUs)}] }
                 $self ArmRingTimer $sid [expr {max(0, $ringMs - $age / 1000)}]
             }
+        }
+        if {[dict size $HeldProposes]} {
+            set HeldTimer [after $HELD_PROPOSE_MS [mymethod ObserveArchive {} 0]]
         }
     }
 
@@ -3912,16 +3971,23 @@ snit::type tacky_calls {
         # JMI is mandatory: a session-initiate must be preceded by our
         # own <proceed>. Otherwise the user never agreed to ring and
         # we reject the IQ — the call never existed locally.
-        # A sender that isn't our peer gets the same answer as an unknown
-        # sid, so a guessed sid can't be confirmed.
+        # The refusal is service-unavailable (XEP-0166 §6.3.2's immediate
+        # error for a session we will not take, as jinglefile answers), not
+        # unknown-session, which says the sid was a session once (§8): a
+        # plain-Jingle caller (Psi, Pidgin, older Gajim, a gateway) read
+        # "session does not exist" for a fresh sid (PA2 M10 of 2026-11-20).
+        # A group call's leg (<muji room/>) groupcall refuses stays
+        # unknown-session, as its peers expect (the file header). A sender
+        # that isn't our peer gets the same answer as a sid we never saw,
+        # so a guessed sid can't be confirmed.
         if {![$self PeerMatches $sid $from]} {
             # Crossing initiates (XEP-0166 §7.2.16, no session yet): an
             # initiate of ours in flight to the same resource and this one
             # with the higher sid, i;octet, loses to ours. The lower one
             # would win by the XEP, but a session nobody here agreed to
-            # ring is still not one (JMI above), so it is unknown-session
-            # like any other -- unless it is a group call's leg, which
-            # groupcall admits, refuses or holds (OpenGroupLeg).
+            # ring is still not one (JMI above), so it is refused like any
+            # other -- unless it is a group call's leg, which groupcall
+            # admits, refuses or holds (OpenGroupLeg).
             if {[$self CrossesOurInitiate $sid $from]} {
                 $self IqError $stanza tie-break
                 return
@@ -3930,7 +3996,8 @@ snit::type tacky_calls {
                 held   { return }
                 opened {}
                 default {
-                    $self IqError $stanza unknown-session
+                    set muji [llength [xsearch $jingle muji -ns urn:xmpp:jingle:muji:0]]
+                    $self IqError $stanza [expr {$muji ? "unknown-session" : "service-unavailable"}]
                     return
                 }
             }

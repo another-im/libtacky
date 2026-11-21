@@ -98,8 +98,11 @@ proc mocksession::Cmd {c args} {
         }
         close     { dict set S($h) live 0 }
         status    {
-            return [dict create state ? connected 0 ready 0 sm_enabled 0 resumable 0 \
-                unacked 0 pending 0 durable_h 0 attempt [dict get $S($h) attempt] last_error ""]
+            # connected: a connect not closed since, as the session's own
+            # (a link attached) is near enough for what the modules read.
+            return [dict create state ? connected [dict get $S($h) live] ready 0 sm_enabled 0 resumable 0 \
+                unacked 0 pending 0 durable_h 0 attempt [dict get $S($h) attempt] last_error "" \
+                encrypted [dict getdef $S($h) encrypted 1] cert_exception [dict getdef $S($h) cert_exception 0]]
         }
         destroy   {
             # Kept for a test that asks what a conn did on its way out.
@@ -109,6 +112,14 @@ proc mocksession::Cmd {c args} {
         }
     }
     return
+}
+
+# What `status` says of the link's protection: encrypted (default 1) and a
+# certificate accepted only by an exception (default 0).
+proc mocksession::trust {h encrypted exception} {
+    variable S
+    dict set S($h) encrypted $encrypted
+    dict set S($h) cert_exception $exception
 }
 
 # The calls the most recently destroyed handle had seen.

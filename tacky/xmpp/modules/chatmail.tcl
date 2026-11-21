@@ -1292,7 +1292,7 @@ snit::type tacky_chatmail {
         set loc [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
         if {$loc ne ""} { dict set row location $loc }
         $client message messagestore store [list $row]
-        $client message HandleInsertion $chat [list [dict get $row timestamp]]
+        $client message HandleInsertion $chat [list [dict get $row timestamp]] 1
         set job [dict create kind message chat $chat msgid $msgid text $opts(-body) \
             reply [dict get $row reply_id] quote "" files {} location $loc]
         if {[dict get $row reply_id] ne ""} {
@@ -1319,7 +1319,7 @@ snit::type tacky_chatmail {
         dict set row attachments [list [dict create url "" path $opts(-path) name $name mime $mime \
             size [file size $opts(-path)] type [expr {[string match image/* $mime] ? "image" : "file"}]]]
         $client message messagestore store [list $row]
-        $client message HandleInsertion $chat [list [dict get $row timestamp]]
+        $client message HandleInsertion $chat [list [dict get $row timestamp]] 1
         set fh [open $opts(-path) rb]
         try { set data [read $fh] } finally { close $fh }
         set voice [expr {$opts(-kind) eq "voice"}]
@@ -1343,7 +1343,7 @@ snit::type tacky_chatmail {
         dict set row sticker 1
         dict set row sticker_pack [dict getdef $sticker pack ""]
         $client message messagestore store [list $row]
-        $client message HandleInsertion $chat [list [dict get $row timestamp]]
+        $client message HandleInsertion $chat [list [dict get $row timestamp]] 1
         set job [dict create kind message chat $chat msgid $msgid text "" reply [dict get $row reply_id] \
             quote "" location "" sticker 1 files {}]
         $self StickerBytes $job $att 0

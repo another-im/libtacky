@@ -125,6 +125,18 @@ test file-hash-algos {the build computes sha-256, sha-512, sha3-256, sha3-512, b
     hash_algos
 } -result {sha-256 sha-512 sha3-256 sha3-512 blake2b-256 blake2b-512}
 
+# XEP-0414's BLAKE2b (PA1 #17 of r14): RFC 7693 Appendix A's BLAKE2b-512 of
+# "abc", BLAKE2b-256 of it as the reference code gives it.
+test file-hash-check-takes-a-share-hashed-only-in-blake2b \
+    {a share hashed in blake2b-256 or blake2b-512 alone is checked: the right digest is ok, a wrong one a mismatch} -body {
+    set b512 [binary encode base64 [binary decode hex \
+        ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923]]
+    set b256 [binary encode base64 [binary decode hex \
+        bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319]]
+    list [hash_check [list [list blake2b-512 $b512]] abc] [hash_check [list [list blake2b-256 $b256]] abc] \
+        [hash_check [list [list blake2b-256 $b256]] abd] [string length [hash_digest blake2b-256 ""]]
+} -result {ok ok mismatch 32}
+
 test file-hash-check-matches-every-function {a peer's hashes are checked in every function we compute} -body {
     set bytes "the file"
     set good {}
@@ -506,8 +518,84 @@ test file-discover-answer-from-before-a-drop-is-dropped \
     $::_client conn feed [j iq -type result -id $id2 -from $domain {
         j query -ns http://jabber.org/protocol/disco#items {}
     }]
+    # The domain's own disco#info (probed first) answers without uploads.
+    set info [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $info -get @id] -from $domain {
+        j query -ns http://jabber.org/protocol/disco#info {}
+    }]
     list $reasked [expr {$id2 ne $id}] $joined $::_svc
 } -result {1 1 0 {old: new:}}
+
+test file-discover-asks-the-account-domain-first \
+    {the account's domain is probed for the upload feature before the disco#items it listed, and once only when it lists itself: an upload service on the VirtualHost itself (Prosody's mod_http_file_share) is found} \
+    {*}$file_env -body {
+    set ::_svc NONE
+    $::_client conn clear
+    $::_client file DiscoverService [list apply {{s} {set ::_svc $s}}]
+    $::_client file OnDiscoItems [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#items {
+            j item -jid muc.test.example.com
+            j item -jid test.example.com
+        }
+    }]
+    set first [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $first -get @id] -from test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category server -type im
+            j feature -var urn:xmpp:http:upload:0
+        }
+    }]
+    set second [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $second -get @id] -from muc.test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j feature -var http://jabber.org/protocol/muc
+        }
+    }]
+    list [xsearch $first -get @to] [xsearch $first query -get ns] [xsearch $second -get @to] \
+        [llength [$::_client conn get_written]] $::_svc
+} -result {test.example.com http://jabber.org/protocol/disco#info muc.test.example.com 3 test.example.com}
+
+# RV26 L11: a disco#items the server refuses or never answers still leaves
+# the domain itself to ask (Prosody's mod_http_file_share on the
+# VirtualHost); what is not found then is not kept, as before.
+proc file_items_error {} {
+    set items [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type error -id [xsearch $items -get @id] -from test.example.com {
+        j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+test file-discover-items-error-still-asks-the-domain \
+    {a refused disco#items still asks the account's domain, whose upload service is found} \
+    {*}$file_env -body {
+    set ::_svc NONE
+    $::_client conn clear
+    $::_client file DiscoverService [list apply {{s} {set ::_svc $s}}]
+    file_items_error
+    set info [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $info -get @id] -from test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j feature -var urn:xmpp:http:upload:0
+        }
+    }]
+    list [xsearch $info -get @to] [xsearch $info query -get ns] $::_svc
+} -result {test.example.com http://jabber.org/protocol/disco#info test.example.com}
+
+test file-discover-items-error-without-a-domain-service-is-not-kept \
+    {a refused disco#items and a domain without uploads answer "" and keep nothing: the next upload asks again} \
+    {*}$file_env -body {
+    set ::_svc {}
+    $::_client conn clear
+    $::_client file DiscoverService [list apply {{s} {lappend ::_svc first:$s}}]
+    file_items_error
+    set info [lindex [$::_client conn get_written] end]
+    $::_client conn feed [j iq -type result -id [xsearch $info -get @id] -from test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {}
+    }]
+    set before [llength [$::_client conn get_written]]
+    $::_client file DiscoverService [list apply {{s} {lappend ::_svc second:$s}}]
+    list $::_svc [expr {[llength [$::_client conn get_written]] - $before}]
+} -result {first: 1}
 
 # --- two slot services --------------------------------------------------
 
@@ -2594,6 +2682,10 @@ test file-slot-without-a-service-errors {no upload component reaches -onerror} \
     $::_client file OnDiscoItems [j iq -type result {
         j query -ns http://jabber.org/protocol/disco#items {}
     }]
+    # The domain itself, probed first, has no upload feature either.
+    $::_client file OnDiscoInfo test.example.com {} [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#info { j identity -category server -type im }
+    }]
     set ::_why NONE
     $::_client file slot -name a.png -size 10 \
         -command [list apply {{d} {set ::_why WRONG}}] \
@@ -3445,6 +3537,8 @@ test aescbc-parse-wants-96-hex-digits {aescbc_parse reads a 16-byte iv and a 32-
 proc kaidan_cbc_share {plain key iv32 {sha ""}} {
     set url https://upload.example.net:5281/file_share/01a1c0f3/5tguSQyso9
     if {$sha eq ""} { set sha [binary encode base64 [hash_digest sha-256 $plain]] }
+    # Of this plaintext, as Kaidan's was of its own: checked since 1.3.0.
+    set blake [binary encode base64 [hash_digest blake2b-256 $plain]]
     set ct [::tacky::crypto::aes_cbc_encrypt $key [string range $iv32 0 15] $plain]
     set m [j message -from vm-kaidan@example.net/QXmpp~Eth -to user@test.example.com -type chat {
         j body -body $url
@@ -3456,7 +3550,7 @@ proc kaidan_cbc_share {plain key iv32 {sha ""}} {
             j file -ns urn:xmpp:file:metadata:0 {
                 j date
                 j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $sha
-                j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body [binary encode base64 [hash_digest blake2b-256 $plain]]
+                j hash -ns urn:xmpp:hashes:2 -algo blake2b-256 -body $blake
                 j height -body 240
                 j media-type -body image/png
                 j name -body pic-193013-kaidan.png
@@ -3625,7 +3719,7 @@ test sfs-parse-bodyless-share-is-a-message {a share with no body is stored, not 
 
 # Sending: the plaintext share carries XEP-0447 beside OOB and SIMS, says the
 # body is its fallback, and reads back as the same attachment.
-test sfs-outgoing-share-carries-file-sharing {a plaintext share goes out as OOB, SIMS and XEP-0447, with the body as fallback} \
+test sfs-outgoing-share-carries-file-sharing {a plaintext share goes out as OOB, SIMS and XEP-0447, with the body as the fallback of both the OOB and the share} \
     {*}$file_env -body {
         set url https://up.example/GET/pic.png
         set share [dict create url $url path "" type image name pic.png size 1234 \
@@ -3640,10 +3734,10 @@ test sfs-outgoing-share-carries-file-sharing {a plaintext share goes out as OOB,
             [xsearch $fs sources url-data -get @target] \
             [string match cid:* [xsearch $fs file thumbnail -ns urn:xmpp:thumbs:1 -get @uri]] \
             [llength [xsearch $s data -ns urn:xmpp:bob]] \
-            [xsearch $s fallback -ns urn:xmpp:fallback:0 -get @for] \
+            [lsort [xsearch $s fallback -ns urn:xmpp:fallback:0 -gather @for]] \
             [llength [xsearch $s x -ns jabber:x:oob]] \
             [dict get $back url] [dict get $back size] [dict get $back thumb]
-    } -result [list inline pic.png 1234 image/png https://up.example/GET/pic.png 1 1 urn:xmpp:sfs:0 1 \
+    } -result [list inline pic.png 1234 image/png https://up.example/GET/pic.png 1 1 {jabber:x:oob urn:xmpp:sfs:0} 1 \
         https://up.example/GET/pic.png 1234 $thumb_uri]
 
 test sfs-outgoing-document-is-an-attachment {a file that is not drawn in place is disposition attachment, and a share with no thumbnail names none} \

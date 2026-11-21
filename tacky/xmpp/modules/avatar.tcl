@@ -59,6 +59,9 @@ snit::type tacky_avatar {
     # few kilobytes to a few hundred; anything past this is refused rather
     # than decoded and stored.
     typevariable MaxBytes 1048576
+    # The renditions besides the picked one a metadata item's other <info/>s
+    # may name that are kept to try (NextRendition).
+    typevariable MaxAlternates 4
 
     # The largest image we publish ourselves: 72 KiB, which keeps its data
     # item's stanza (base64, a third larger) under 100 KiB, as modern XMPP
@@ -111,6 +114,16 @@ snit::type tacky_avatar {
     # contact's publish twice, to our bare and our full JID -- asks nothing
     # more, so an image is fetched once per (jid, hash).
     variable DataAsked {}
+    # jid -> the other renditions of its current metadata in the data node,
+    # each {hash type bytes width height}, tried in order when the picked
+    # one is not there (NextRendition).
+    variable Alternates {}
+    # How many items our own data node was found to keep (OnDataKept), ""
+    # while unknown: a server forcing fewer than our renditions (ejabberd's
+    # force_node_config, max_items 1, which takes the configuration we ask
+    # and keeps its own) has the next publishes of the session send the PNG
+    # alone.
+    variable DataKeeps ""
 
     option -client -readonly yes
 
@@ -196,6 +209,7 @@ snit::type tacky_avatar {
         set VCardAsked [dict create]
         set VCardInFlight {}
         set DataAsked {}
+        set DataKeeps ""
         set UrlQueue {}
         $self CancelVCardRetries
         set ServerConvertsVCard 0
@@ -311,12 +325,23 @@ snit::type tacky_avatar {
             }
         }
         set png [lindex $renditions 0]
+        if {[string is entier -strict $DataKeeps] && $DataKeeps < [llength $renditions]} {
+            jlog inform "avatar publish: the data node keeps $DataKeeps item(s); the PNG alone goes out"
+            set renditions [list $png]
+        }
 
         # Always chain: data IQs -> wait for each result -> metadata IQ.
         # Publishing metadata before the server confirms data storage
         # causes races on ejabberd/MongooseIM where subscribers try to
         # fetch data that isn't committed yet.
-        set publishCtx [list acc $acc renditions $renditions png $png]
+        #
+        # The data items go out the PNG last: a node that keeps fewer items
+        # than we publish (ejabberd's PEP default is max_items 1, and a
+        # server may refuse the max_items we ask for below) evicts the
+        # oldest, and the one every reader of the metadata wants is the one
+        # left. The <info/>s keep the PNG first.
+        set publishCtx [list acc $acc renditions $renditions png $png \
+            order [lreverse $renditions]]
         $client emit avatar <Progress> -acc $acc -message "Uploading avatar data..."
         $self PublishData $publishCtx 0 $opts(-tag) $opts(-command) $opts(-onerror)
     }
@@ -345,13 +370,24 @@ snit::type tacky_avatar {
         return $attrs
     }
 
-    # Data item $i of the renditions, id = its SHA-1, base64 without breaks.
+    # Data item $i of the renditions in publish order, id = its SHA-1,
+    # base64 without breaks. Several renditions ask the node to keep as many
+    # items (pubsub#max_items, beside the access model): ejabberd's PEP
+    # nodes keep one by default, and the second item evicted the PNG the
+    # metadata names (PA2 H1 of 2026-11-20). A node already configured
+    # otherwise answers precondition-not-met, which pubsub's publishItem
+    # recovers by configuring it.
     method PublishData {publishCtx i tag command onerror} {
-        set r [lindex [dict get $publishCtx renditions] $i]
+        set order [dict get $publishCtx order]
+        set r [lindex $order $i]
+        set fields [$self AccessFields]
+        if {[llength $order] > 1} {
+            lappend fields pubsub#max_items [llength $order]
+        }
         set base64Data [binary encode base64 -maxlen 0 [dict get $r data]]
         $client pubsub publishItem urn:xmpp:avatar:data [j item -id [dict get $r hash] {
             j data -ns urn:xmpp:avatar:data -body $base64Data
-        }] [$self AccessFields] [mymethod OnDataPublished $publishCtx $i $tag $command $onerror]
+        }] $fields [mymethod OnDataPublished $publishCtx $i $tag $command $onerror]
     }
 
     method OnDataPublished {publishCtx i tag command onerror stanza} {
@@ -362,10 +398,50 @@ snit::type tacky_avatar {
             return
         }
         set renditions [dict get $publishCtx renditions]
-        if {$i + 1 < [llength $renditions]} {
+        if {$i + 1 < [llength [dict get $publishCtx order]]} {
             $self PublishData $publishCtx [expr {$i + 1}] $tag $command $onerror
             return
         }
+        # Several renditions: whether the node kept them all is read back
+        # from its configuration, since a server may take the max_items we
+        # asked and keep its own (ejabberd's force_node_config); the PNG,
+        # published last, is what such a node holds, and the metadata then
+        # names it alone.
+        if {[llength $renditions] > 1} {
+            $client iq request -type get \
+                -payload [j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                    j configure -node urn:xmpp:avatar:data
+                }] -command [mymethod OnDataKept $publishCtx $tag $command $onerror]
+            return
+        }
+        $self PublishMetadata $publishCtx $tag $command $onerror
+    }
+
+    # The data node's configuration after a publish of several renditions:
+    # a max_items under their count leaves the PNG alone in the node (and
+    # in the metadata), and is remembered for the session. No form, or no
+    # number in it, changes nothing.
+    method OnDataKept {publishCtx tag command onerror stanza} {
+        set kept ""
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach f [xsearch $stanza pubsub configure x field] {
+                if {[xsearch $f -get @var] eq "pubsub#max_items"} {
+                    set kept [string trim [xsearch $f value -get body]]
+                }
+            }
+        }
+        set renditions [dict get $publishCtx renditions]
+        if {[string is entier -strict $kept] && $kept < [llength $renditions]} {
+            jlog inform "avatar publish: the data node keeps $kept item(s), not\
+                [llength $renditions]; the metadata names the PNG alone"
+            set DataKeeps $kept
+            dict set publishCtx renditions [list [dict get $publishCtx png]]
+        }
+        $self PublishMetadata $publishCtx $tag $command $onerror
+    }
+
+    method PublishMetadata {publishCtx tag command onerror} {
+        set renditions [dict get $publishCtx renditions]
         set acc [dict get $publishCtx acc]
         $client emit avatar <Progress> -acc $acc -message "Updating metadata..."
         # The metadata item id is the PNG's SHA-1 (XEP-0084 §4.2).
@@ -448,6 +524,7 @@ snit::type tacky_avatar {
     # Drop a JID's avatar and tell the frontend, but only if there was one:
     # a JID with no cached avatar has nothing to update.
     method Forget {jid} {
+        dict unset Alternates $jid
         lassign [$self CachedRow $jid] old
         set had [expr {$old ne ""}]
         [$client store] commit [list [::tacky::core::storage::op_module_delete [$client account_id] \
@@ -558,6 +635,21 @@ snit::type tacky_avatar {
             return
         }
 
+        # The other renditions in the data node, in their order: a fetch of
+        # the picked one the node no longer holds (an ejabberd PEP node
+        # keeping one item evicts all but the newest) takes the next. At
+        # most MaxAlternates of them: each costs an ask by id (RV26 L10).
+        set others {}
+        foreach i $infos {
+            if {[llength $others] >= $MaxAlternates} break
+            if {$i eq $info} continue
+            set alt [AltInfo $i]
+            if {$alt eq "" || [dict get $alt hash] eq $hash} continue
+            if {[dict get $alt hash] in [lmap a $others { dict get $a hash }]} continue
+            lappend others $alt
+        }
+        dict set Alternates $from $others
+
         # Upsert metadata; a url says where the bytes are when they are not
         # in the data node (XEP-0084 §4.2.1).
         $self PutMeta $from $hash $type_ $bytes $width $height pubsub $url
@@ -590,6 +682,30 @@ snit::type tacky_avatar {
         # Nothing fetchable (a url that is not https): the first, which
         # names the avatar and fetches nothing.
         return [lindex $infos 0]
+    }
+
+    # An <info/> naming an item of the data node, as {hash type bytes width
+    # height}: "" for one with a url, an id that is not a SHA-1 or a size
+    # over MaxBytes.
+    proc AltInfo {info} {
+        lassign [xsearch $info -get {@id @type @bytes @width @height @url}] \
+            hash type_ bytes width height url
+        set hash [string tolower $hash]
+        if {$url ne "" || ![regexp {^[0-9a-f]{40}$} $hash]} { return "" }
+        foreach v {bytes width height} {
+            if {![regexp {^[0-9]{1,9}$} [set $v]]} { set $v "" }
+        }
+        if {$bytes ne "" && $bytes > $MaxBytes} { return "" }
+        dict create hash $hash type $type_ bytes $bytes width $width height $height
+    }
+
+    # The rendition of $jid's current metadata whose id is $hash, other than
+    # the picked one, or "".
+    method Alternate {jid hash} {
+        foreach a [dict getdef $Alternates $jid {}] {
+            if {[dict get $a hash] eq $hash} { return $a }
+        }
+        return ""
     }
 
     # Membership, not a count: the frontend collapses every tracker of a JID
@@ -963,11 +1079,13 @@ snit::type tacky_avatar {
         dict unset DataAsked [list $jid $hash]
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
+            if {$byId} { $self NextRendition $jid $hash }
             return
         }
 
         set base64Data [xsearch $stanza pubsub items item data -get body]
         if {$base64Data eq ""} {
+            if {$byId} { $self NextRendition $jid $hash }
             return
         }
 
@@ -976,19 +1094,60 @@ snit::type tacky_avatar {
 
         # The bytes are stored under the hash the metadata announced, and one
         # stored copy serves every JID announcing that hash: bytes that are
-        # not that image would replace it for all of them.
-        if {[::sha1::sha1 -hex $rawData] ne $hash} {
+        # not that image would replace it for all of them. Bytes that are
+        # another rendition the metadata lists are that rendition's.
+        set got [::sha1::sha1 -hex $rawData]
+        if {$got ne $hash} {
+            if {!$byId && [$self Alternate $jid $got] ne ""} {
+                $self TakeRendition $jid $got $rawData
+                return
+            }
             if {!$byId} {
                 $self FetchDataById $jid $hash
                 return
             }
             jlog error "Dropping avatar data from '$jid': not the image $hash" \
                 -stanza $stanza
+            $self NextRendition $jid $hash
             return
         }
 
+        if {[$self Alternate $jid $hash] ne ""} {
+            $self TakeRendition $jid $hash $rawData
+            return
+        }
         $self PutData $hash $rawData
 
+        $client emit avatar <Update> -jid $jid -hash $hash
+    }
+
+    # The data node does not hold rendition $hash of $jid's avatar (item
+    # not found, or an answer without it): the next rendition the metadata
+    # lists, by its id, until none is left (PA2 H1 of 2026-11-20: an
+    # ejabberd PEP node keeping one item held the JPEG and not the PNG the
+    # metadata names, and the avatar was never shown).
+    method NextRendition {jid hash} {
+        set others [dict getdef $Alternates $jid {}]
+        set at [lsearch -exact [lmap a $others { dict get $a hash }] $hash]
+        set next [lindex $others [expr {$at + 1}]]
+        if {$next eq ""} return
+        set h [dict get $next hash]
+        if {[$self HasBytes $h]} {
+            $self TakeRendition $jid $h ""
+            return
+        }
+        jlog inform "avatar: $jid's data node lacks $hash; trying its [dict get $next type] rendition"
+        $self FetchDataById $jid $h
+    }
+
+    # Rendition $hash of $jid's current metadata, its bytes $rawData ("" when
+    # they are stored already), becomes $jid's avatar.
+    method TakeRendition {jid hash rawData} {
+        set a [$self Alternate $jid $hash]
+        if {$a eq ""} return
+        if {$rawData ne ""} { $self PutData $hash $rawData }
+        $self PutMeta $jid $hash [dict get $a type] [dict get $a bytes] \
+            [dict get $a width] [dict get $a height] pubsub
         $client emit avatar <Update> -jid $jid -hash $hash
     }
 

@@ -2877,6 +2877,60 @@ test message-room-walk-confirms-a-send-pending-at-close \
             status [dict get [msg_row {own_id oid-room}] server_status]
     } -result {start 2024-06-01T09:30:00Z after 0 early 0 sent 0 status {}}
 
+# PA1 #12 of the r14 audit: an origin-id is its sender's to choose.
+test message-room-walk-leaves-a-pending-send-another-occupants-copy-names \
+    {another occupant's archived message carrying the origin-id of a send of ours pending at close does not confirm it: the row stays pending, keeps no stanza-id of theirs, and theirs is a row of its own} \
+    {*}$msg_common \
+    -body {
+        msg_room_pending_then_newer oid-room-x
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T12:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
+        msg_archive_answer $iq [list \
+            [mam_result id r-theirs from room@conf.example.com/mallory type groupchat \
+                origin_id oid-room-x body "to room" stamp 2024-06-01T12:00:02Z] \
+            [mam_result id r-newer from room@conf.example.com/bob type groupchat \
+                body "newer" stamp 2024-06-01T12:01:00Z]]
+        set mine [msg_row {own_id oid-room-x}]
+        set theirs [msg_row {server_id r-theirs}]
+        list [dict get $mine server_status] [dict get $mine server_id] \
+            [dict get $theirs own_id] [dict get $theirs from_jid]
+    } -result {pending {} {} room@conf.example.com/mallory}
+
+# RV26 L18: a copy under the nick the send went out under is ours, though we
+# hold another nick now and the room vouches for no ids.
+test message-room-walk-confirms-a-pending-send-under-the-nick-it-went-with \
+    {a room send pending at close, sent as "old", is confirmed by its archived copy from room/old once we are "me" there, and not sent again} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid room@conf.example.com -value 0
+        msg_store [list [msg_msg chat_jid room@conf.example.com?join body "to room" \
+            from_jid room@conf.example.com/old own_id oid-old server_status pending encryption "" \
+            timestamp $::pending_sent]]
+        msg_store [list [msg_msg chat_jid room@conf.example.com?join body "newer" \
+            from_jid room@conf.example.com/bob server_id r-newer \
+            timestamp [expr {$::pending_sent + 60000000}]]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T12:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
+        msg_archive_answer $iq [list \
+            [mam_result id r-old from room@conf.example.com/old type groupchat \
+                origin_id oid-old body "to room" stamp 2024-06-01T12:00:02Z] \
+            [mam_result id r-newer from room@conf.example.com/bob type groupchat \
+                body "newer" stamp 2024-06-01T12:01:00Z]]
+        set mine [msg_row {own_id oid-old}]
+        list [dict get $mine server_status] [dict get $mine server_id] \
+            [msg_sent_to room@conf.example.com "to room"]
+    } -result {{} r-old 0}
+
 test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
     {a room's peek whose rows the server stamped an hour behind our clock, below a pending send's walk start, still leaves the walk to read from that start: the two clocks say nothing of order} \
     {*}$msg_common \
@@ -2968,7 +3022,7 @@ test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
             msg_room_pending_then_newer oid-room-probe
             msg_muc_join room@conf.example.com me
             msg_archive_answer [mam_iq_to room@conf.example.com] [list \
-                [mam_result id r-x from room@conf.example.com/bob type groupchat \
+                [mam_result id r-x from room@conf.example.com/me type groupchat \
                     origin_id o-x body "two" stamp 2024-06-01T12:01:30Z]]
         } finally {
             trace remove execution ::tacky_messagestore::Snit_methodrowByOwnId enter $probe
@@ -3433,6 +3487,79 @@ test message-oob-empty-body-is-attachment \
             [llength [dict get $m content attachments]]
     } -result {media {} 1}
 
+# XEP-0428 for XEP-0066 (PA1 #3 of r14): Fluux sends a captioned file as
+# body "caption\nurl" with the url's range marked as the OOB's fallback.
+test message-oob-fallback-leaves-the-caption-without-the-url \
+    {a body whose url range is marked as the OOB's XEP-0428 fallback keeps only the caption, a fallback naming no range leaves no caption, and the mark means nothing without an OOB attachment} \
+    {*}$msg_common -body {
+        set url https://up.example/IMG.jpg
+        $::_client conn feed [j message -type chat -id of1 -from alice@example.com/phone {
+            j body -body "look\n$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 5 -end 31 }
+        }]
+        $::_client conn feed [j message -type chat -id of2 -from alice@example.com/phone {
+            j body -body "$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
+        }]
+        $::_client conn feed [j message -type chat -id of3 -from alice@example.com/phone {
+            j body -body "see $url"
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 4 -end 30 }
+        }]
+        lmap m [msg_store_latest alice@example.com] {
+            set c [dict get $m content]
+            list [dict get $c type] [expr {[dict exists $c caption] ? [dict get $c caption] : [dict get $c body]}]
+        }
+    } -result [list {media look} {media {}} [list text "see https://up.example/IMG.jpg"]]
+
+# Until the fix of RV26 L21 any range marked for the OOB went, whatever it
+# covered: caption words every other client shows.
+test message-oob-fallback-hides-only-the-url \
+    {an OOB fallback range hides the body only where its text, trimmed, is the OOB's url: one over the caption's words, a range off by the url's last letters, and a fallback with no child over a captioned body hide nothing} \
+    {*}$msg_common -body {
+        set url https://up.example/IMG.jpg
+        $::_client conn feed [j message -type chat -id og1 -from alice@example.com/phone {
+            j body -body "look\n$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 0 -end 4 }
+        }]
+        $::_client conn feed [j message -type chat -id og2 -from alice@example.com/phone {
+            j body -body "look\n$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 5 -end 28 }
+        }]
+        $::_client conn feed [j message -type chat -id og3 -from alice@example.com/phone {
+            j body -body "look\n$url"
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob
+        }]
+        $::_client conn feed [j message -type chat -id og4 -from alice@example.com/phone {
+            j body -body "look\n $url "
+            j x -ns jabber:x:oob { j url -body $url }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body -start 5 }
+        }]
+        lmap m [msg_store_latest alice@example.com] {
+            set c [dict get $m content]
+            expr {[dict exists $c caption] ? [dict get $c caption] : [dict get $c body]}
+        }
+    } -result [list "look\nhttps://up.example/IMG.jpg" "look\nhttps://up.example/IMG.jpg" "look\nhttps://up.example/IMG.jpg" look]
+
+test message-oob-send-marks-the-url-body-as-its-fallback \
+    {a file sent in the clear marks its url body as the fallback of the OOB as of the XEP-0447 share (XEP-0428), and reads back with no caption} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send_file -acc $acc -chat alice@example.com -url https://x.example/a.png \
+            -name a.png -size 1 -mime image/png
+        set st [lindex [$::_client conn get_written] end]
+        set m [$::_client message ParseMessage [dict replace $st attrs \
+                [dict replace [dict get $st attrs] from alice@example.com/phone]] \
+            -chat_jid alice@example.com -timestamp 5000000 -server_id ""]
+        list [lsort [lmap f [xsearch $st fallback -ns urn:xmpp:fallback:0] {
+                list [xsearch $f -get @for] [llength [xsearch $f body]] [xsearch $f body -get @start]}]] \
+            [xsearch $st body -get body] [dict get $m body]
+    } -result {{{jabber:x:oob 1 {}} {urn:xmpp:sfs:0 1 {}}} https://x.example/a.png {}}
+
 # Incoming read receipts / chat markers advance remote_status (XEP-0184/0333).
 test message-marker-received-marks-delivered \
     {a XEP-0184 receipt from the peer advances the sent message to delivered} \
@@ -3575,11 +3702,15 @@ test message-peer-marker-leaves-watermark \
             [expr {[msg_own_read alice@example.com] == $before}]
     } -result {read 1}
 
-test message-own-carbon-marks-read \
-    {a message we sent from another device catches this one up} \
+# XEP-0490 §5.1 (PA1 #2 of the r14 audit): an outgoing message, by carbon or
+# the archive, SHOULD NOT mark the chat displayed. Through 1.2.25 it did.
+test message-own-carbon-leaves-the-chat-unread \
+    {a message we sent from another device (a sent carbon) leaves what was unread above it unread here, and moves no read point} \
     {*}$msg_common -body {
         $::_client conn feed [j message -type chat -id m1 \
             -from alice@example.com/phone { j body -body hi }]
+        set ::evs {}
+        tacky listen message <OwnRead> {apply {{ev} { lappend ::evs [dict get $ev -jid] }}}
         $::_client conn feed [j message -type chat -from $::acc {
             j sent -ns urn:xmpp:carbons:2 {
                 j forwarded -ns urn:xmpp:forward:0 {
@@ -3588,8 +3719,26 @@ test message-own-carbon-marks-read \
                 }
             }
         }]
-        $::_client message messagestore unreadCount alice@example.com
-    } -result 0
+        list [$::_client message messagestore unreadCount alice@example.com] \
+            [msg_own_read alice@example.com] $::evs
+    } -result {1 0 {}}
+
+test message-own-room-echo-from-another-device-leaves-the-room-unread \
+    {a room's copy of a message another device of ours sent (our nick, no send of ours pending) leaves the room's unread messages unread} \
+    {*}$msg_common -body {
+        msg_muc_join room@conf.example.com me
+        $::_client conn feed [j message -type groupchat -id r1 -from room@conf.example.com/bob {
+            j body -body "hi all"
+            j stanza-id -ns urn:xmpp:sid:0 -id s-r1 -by room@conf.example.com
+        }]
+        $::_client conn feed [j message -type groupchat -id r2 -from room@conf.example.com/me {
+            j body -body "from my phone"
+            j stanza-id -ns urn:xmpp:sid:0 -id s-r2 -by room@conf.example.com
+        }]
+        list [llength [msg_store_latest room@conf.example.com?join]] \
+            [$::_client message messagestore unreadCount room@conf.example.com?join] \
+            [msg_own_read room@conf.example.com?join]
+    } -result {2 1 0}
 
 test message-send-marks-read \
     {writing in a chat clears what was unread above} \
@@ -3599,6 +3748,28 @@ test message-send-marks-read \
         tacky message send -acc $acc -chat alice@example.com -body "reply"
         $::_client message messagestore unreadCount alice@example.com
     } -result 0
+
+# PA1 #16 of the r14 audit: XEP-0359 §2.1, §3; XEP-0424 §5.2.
+test message-send-ids-are-random-uuids-not-the-send-time \
+    {a send's id and origin-id are one random UUID (version 4), not the row's timestamp, and two sends get two} \
+    {*}$msg_common -body {
+        msg_ready
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn clear
+        set ts1 [tacky message send -acc $acc -chat alice@example.com -body "one"]
+        tacky message send -acc $acc -chat alice@example.com -body "two"
+        set out {}
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] ne "message" || [xsearch $st body] eq ""} continue
+            set id [xsearch $st -get @id]
+            lappend out [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} $id] \
+                [expr {[xsearch $st origin-id -ns urn:xmpp:sid:0 -get @id] eq $id}]
+            lappend ids $id
+        }
+        set row [msg_row [list timestamp $ts1]]
+        list $out [expr {[lindex $ids 0] ne [lindex $ids 1]}] \
+            [expr {[dict get $row own_id] eq [lindex $ids 0] && [dict get $row own_id] ne $ts1}]
+    } -result {{1 1 1 1} 1 1}
 
 test message-send-then-receive-earlier-ts {incoming with earlier timestamp inserts before sent} \
     {*}$msg_common \
@@ -6907,6 +7078,90 @@ proc msg_written_marker_count {element ns} {
     return $n
 }
 
+# PA1 #6 of the r14 audit: a reply (a notification's Reply sends with
+# `message send`) reads the message it answers, as mark_displayed would.
+test message-send-past-a-received-message-sends-its-displayed-marker \
+    {a send that moves the read point past a contact's markable message sends the XEP-0333 displayed for it, once} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "reply"
+        set first [msg_written_marker displayed urn:xmpp:chat-markers:0]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "and more"
+        list $first [msg_written_marker_count displayed urn:xmpp:chat-markers:0]
+    } -result {m1 0}
+
+test message-send-with-nothing-received-above-sends-no-marker \
+    {a send whose read point move passes no message of the contact's sends no displayed marker} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        tacky message mark_own_read -acc $acc -chat alice@example.com \
+            -id [row_id $acc alice@example.com [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com \
+            -id [row_id $acc alice@example.com [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "reply"
+        msg_written_marker_count displayed urn:xmpp:chat-markers:0
+    } -result 0
+
+test message-send-past-a-received-message-publishes-the-read-point \
+    {a send that moves the read point past a received message with a stanza-id publishes it as our XEP-0490 read point} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id sid-m1 -by $::acc
+        }]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "reply"
+        set out {}
+        foreach st [$::_client conn get_written] {
+            set item [xsearch $st pubsub -ns http://jabber.org/protocol/pubsub \
+                publish @node urn:xmpp:mds:displayed:0 item]
+            if {$item ne ""} {
+                lappend out [xsearch [lindex $item 0] -get @id] \
+                    [xsearch [lindex $item 0] displayed stanza-id -get @id]
+            }
+        }
+        set out
+    } -result {alice@example.com sid-m1}
+
+test message-view-of-our-own-newest-marks-the-contacts-message-above-it \
+    {reading a chat up to our own newest message (one another device sent) marks the newest received markable message above it} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id m2 -from $::acc/other \
+                        -to alice@example.com { j body -body "from my phone" }
+                }
+            }
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] end] timestamp]
+        $::_client conn clear
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts]
+        list [msg_written_marker displayed urn:xmpp:chat-markers:0] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {m1 0}
+
 test message-autoreceipt-request \
     {incoming <request> triggers a XEP-0184 received echoing the message id} \
     {*}$msg_common \
@@ -7291,6 +7546,38 @@ test message-outgoing-groupchat-no-markers \
         list [llength [xsearch $s request -ns urn:xmpp:receipts]] \
              [llength [xsearch $s markable -ns urn:xmpp:chat-markers:0]]
     } -result {0 1}
+
+# PA1 #14 of the r14 audit: a room's private chat is one device, a full JID,
+# asked for receipts and markers only where its caps say it takes them.
+test message-outgoing-private-chat-asks-only-what-the-occupants-caps-list \
+    {a message to a room occupant asks for a receipt and markers only as the occupant's resolved caps list them, and for both while its caps are unknown} \
+    {*}$msg_common \
+    -body {
+        set ver markers-only-ver
+        $::_client caps Store $ver [dict create node x identities \
+            [list [dict create name X category client type pc]] \
+            features "urn:xmpp:chat-markers:0 http://jabber.org/protocol/muc"]
+        msg_muc_join room@conf.example.com me
+        $::_client conn feed [j presence -from room@conf.example.com/bob {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node x -ver $ver
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+            }
+        }]
+        $::_client conn feed [j presence -from room@conf.example.com/carol {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+            }
+        }]
+        set out {}
+        foreach nick {bob carol nobody} {
+            set s [$::_client message BuildMessageStanza wire \
+                room@conf.example.com/$nick body oid-$nick chat room@conf.example.com/$nick ""]
+            lappend out $nick [llength [xsearch $s request -ns urn:xmpp:receipts]] \
+                [llength [xsearch $s markable -ns urn:xmpp:chat-markers:0]]
+        }
+        set out
+    } -result {bob 0 1 carol 1 1 nobody 1 1}
 
 # =============================================================================
 # Reactions (XEP-0444)
@@ -8011,6 +8298,159 @@ test message-patch-by-the-id-attribute-keeps-the-author-rule \
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m content body] [dict get $m retracted]
     } -result {theirs 0}
+
+# Archive tombstones (PA1 #5 of r14): an archive keeps a retracted or
+# moderated message as a tombstone under its archive id (Prosody, the
+# planned ejabberd patch). The row with that id reads retracted; with no
+# such row the tombstone is stored as one.
+proc msg_mam_ingest {chat results} {
+    lassign [$::_client message IngestMamBatch $chat [dict create messages $results]] parsed toStore
+    if {[llength $toStore]} { $::_client message messagestore store $toStore }
+}
+
+test message-archive-tombstone-retracts-the-one-to-one-row-with-its-id \
+    {a XEP-0424 tombstone in our archive retracts the 1:1 row holding its archive id; one from another author naming that id does not retract the row, which loses the id to the tombstone's own (RV26 L20)} \
+    {*}$msg_common -body {
+        msg_mam_ingest alice@example.com [list \
+            [mam_result id a1 from alice@example.com/phone body "first" stamp 2024-01-01T00:00:00Z] \
+            [mam_result id a2 from alice@example.com/phone body "second" stamp 2024-01-01T00:01:00Z]]
+        msg_mam_ingest alice@example.com [list \
+            [mam_result_with a1 2024-01-01T00:00:00Z [j message -type chat -from alice@example.com/phone -to $acc {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]] \
+            [mam_result_with a2 2024-01-01T00:01:00Z [j message -type chat -from $acc/res -to alice@example.com {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]]]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m server_id] [dict get $m retracted] [dict getdef $m moderated_by ""]
+        }
+    } -result {{a1 1 {}} {{} 0 {}} {a2 1 {}}}
+
+# Until the fix of RV26 L19 the tombstone of our own 1:1 message whose
+# row never got the archive's id was filed as a row of its own, which the
+# store dropped as a duplicate of ours by own_id: the message stood.
+test message-archive-tombstone-of-our-row-without-its-archive-id-retracts-it \
+    {a XEP-0424 tombstone in our archive for a message of ours whose row has no archive id retracts that row, found by our id; one naming a row of ours that holds another archive id does not} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp 1704067100000000 from_jid $acc own_id o-1 origin_id o-1 body "mine"] \
+            [msg_msg timestamp 1704067150000000 from_jid $acc own_id o-2 origin_id o-2 server_id k2 body "kept"]]
+        msg_mam_ingest alice@example.com [list \
+            [mam_result_with t1 2024-01-01T00:00:00Z [j message -type chat -from $acc/res -to alice@example.com -id o-1 {
+                j origin-id -ns urn:xmpp:sid:0 -id o-1
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]] \
+            [mam_result_with t2 2024-01-01T00:01:00Z [j message -type chat -from $acc/res -to alice@example.com -id o-2 {
+                j origin-id -ns urn:xmpp:sid:0 -id o-2
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]]]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m own_id] [dict get $m retracted]
+        }
+    } -result {{o-1 1} {o-2 0}}
+
+# Until the fix of RV26 L20 a tombstone whose archive id a 1:1 row of
+# another author held (taken from a live copy that named it) was dropped as
+# that row's duplicate, before the id was taken off it as any other archive
+# copy takes it: the row kept the id and the tombstone was lost.
+test message-archive-tombstone-takes-its-id-off-anothers-row-first \
+    {a tombstone of ours in our archive whose id a row of alice's holds: the id leaves her row, which stands, and our message is retracted} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp 1704067100000000 from_jid alice@example.com server_id f1 origin_id x-1 body "hers"] \
+            [msg_msg timestamp 1704067150000000 from_jid $acc own_id o-3 origin_id o-3 body "mine"]]
+        msg_mam_ingest alice@example.com [list \
+            [mam_result_with f1 2024-01-01T00:00:00Z [j message -type chat -from $acc/res -to alice@example.com -id o-3 {
+                j origin-id -ns urn:xmpp:sid:0 -id o-3
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]]]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m origin_id] [dict get $m server_id] [dict get $m retracted]
+        }
+    } -result {{x-1 {} 0} {o-3 {} 1}}
+
+# The moderator and the reason are the room's word (RV26 M10): its
+# archived moderation broadcast, from the bare room JID, names them; the
+# tombstone in the message's place keeps the author's room/nick as its from,
+# which an occupant can write too, so it leaves the row retracted and no more.
+test message-archive-tombstone-of-a-room-retracts-and-the-rooms-broadcast-names-the-moderator \
+    {a room archive's XEP-0425 tombstone, and the legacy moderate:0 one, retract the row with their archive id and name nobody; the room's archived broadcast after them names who moderated and why; one whose message is not stored is stored as a tombstone at its place} \
+    {*}$msg_common -body {
+        set room room@muc.example.com?join
+        msg_mam_ingest $room [list \
+            [mam_result_with r1 2024-01-01T00:00:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j body -body "spam one" }]] \
+            [mam_result_with r2 2024-01-01T00:01:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j body -body "spam two" }]]]
+        msg_mam_ingest $room [list \
+            [mam_result_with r1 2024-01-01T00:00:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z {
+                    j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                    j reason -body "spam"
+                }
+            }]] \
+            [mam_result_with r2 2024-01-01T00:01:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod {
+                    j retracted -ns urn:xmpp:message-retract:0 -stamp 2024-01-02T00:00:00Z
+                    j reason -body "old form"
+                }
+            }]] \
+            [mam_result_with r3 2024-01-01T00:02:00Z [j message -type groupchat -from room@muc.example.com/bob {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z {
+                    j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                }
+            }]]]
+        set rows [lmap m [$::_client message messagestore rows $room] {
+            if {[dict get $m kind] ne "message"} continue
+            list [dict get $m server_id] [dict get $m from_jid] [dict get $m retracted] \
+                [dict get $m moderated_by] [dict get $m retract_reason]
+        }]
+        # The room's broadcasts, as Prosody archives them (muc-message-is-historic).
+        msg_mam_ingest $room [list \
+            [mam_result_with r4 2024-01-02T00:00:00Z [j message -type groupchat -from room@muc.example.com -id b1 {
+                j retract -ns urn:xmpp:message-retract:1 -id r1 {
+                    j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                    j reason -body "spam"
+                }
+            }]] \
+            [mam_result_with r5 2024-01-02T00:00:01Z [j message -type groupchat -from room@muc.example.com -id b2 {
+                j apply-to -ns urn:xmpp:fasten:0 -id r2 {
+                    j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod {
+                        j retract -ns urn:xmpp:message-retract:0
+                        j reason -body "old form"
+                    }
+                }
+            }]]]
+        list $rows [lmap m [$::_client message messagestore rows $room] {
+            if {[dict get $m kind] ne "message"} continue
+            list [dict get $m server_id] [dict get $m moderated_by] [dict get $m retract_reason]
+        }]
+    } -result {{{r1 room@muc.example.com/alice 1 {} {}} {r2 room@muc.example.com/alice 1 {} {}} {r3 room@muc.example.com/bob 1 {} {}}} {{r1 room@muc.example.com/mod spam} {r2 room@muc.example.com/mod {old form}} {r3 {} {}}}}
+
+test message-archive-copy-of-an-occupants-message-names-no-moderator \
+    {an occupant's archived message carrying a XEP-0425 tombstone of its own makes no moderator: with a body it is the message it says, without one a retracted row naming nobody} \
+    {*}$msg_common -body {
+        set room room@muc.example.com?join
+        msg_mam_ingest $room [list \
+            [mam_result_with m1 2024-01-01T00:00:00Z [j message -type groupchat -from room@muc.example.com/eve {
+                j body -body "hello all"
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z {
+                    j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/owner
+                    j reason -body "eve is right"
+                }
+            }]] \
+            [mam_result_with m2 2024-01-01T00:01:00Z [j message -type groupchat -from room@muc.example.com/eve {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/owner {
+                    j retracted -ns urn:xmpp:message-retract:0 -stamp 2024-01-02T00:00:00Z
+                    j reason -body "said the owner"
+                }
+            }]]]
+        lmap m [$::_client message messagestore rows $room] {
+            if {[dict get $m kind] ne "message"} continue
+            list [dict get $m server_id] [dict get $m retracted] [dict get $m body] \
+                [dict get $m moderated_by] [dict get $m retract_reason]
+        }
+    } -result {{m1 0 {hello all} {} {}} {m2 1 {} {} {}}}
 
 # A XEP-0461 reply naming such a message by its id attribute finds it too,
 # live and when the reply is stored before its target (the quote is read
@@ -9024,6 +9464,47 @@ test message-late-bounce-of-an-old-acked-send-changes-nothing \
         list [dict get [msg_row {own_id oid-old}] server_status] $::st
     } -result {{} {}}
 
+# PA1 #13 of the r14 audit: a bounce from our own JID is a bounce too.
+test message-bounce-from-our-own-jid-fails-a-note-to-self \
+    {an error echo from our own bare JID fails the note to self it names, with its condition} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid $acc body "note" \
+            from_jid $acc own_id oid-self server_status pending timestamp [clock microseconds]]]
+        $::_client conn feed [j message -type error -from $acc -to $acc/res -id oid-self {
+            j body -body "note"
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        set r [msg_row {own_id oid-self}]
+        list [dict get $r server_status] [dict get $r fail_reason] \
+            [$::_client message messagestore count $acc]
+    } -result {failed not-acceptable 1}
+
+test message-bounce-with-no-from-fails-the-one-send-of-ours-under-its-id \
+    {an error with no from (our server's) fails the pending send of ours with that id in whatever chat it is; an id of no send of ours fails nothing} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
+            from_jid $acc own_id oid-nf server_status pending timestamp [clock microseconds]]]
+        msg_store [list [msg_msg chat_jid bob@example.com body "yo" \
+            from_jid $acc own_id oid-other server_status pending timestamp [expr {[clock microseconds] + 1}]]]
+        foreach id {oid-nf oid-unknown} {
+            $::_client conn feed [j message -type error -to $acc/res -id $id {
+                j error -type cancel {
+                    j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                }
+            }]
+        }
+        update idletasks
+        list [dict get [msg_row {own_id oid-nf}] server_status] \
+            [dict get [msg_row {own_id oid-other}] server_status] \
+            [$::_client message messagestore count alice@example.com message] \
+            [$::_client message messagestore count $acc message]
+    } -result {failed pending 1 0}
+
 # libtacky #20: a bounce of a message the peer still got. The receipt or
 # marker that names the row clears its failure; a read walk passes a row
 # that never left; a bounce after the peer's receipt fails nothing.
@@ -9615,17 +10096,19 @@ test message-mds-fetched-on-ready {a fresh session asks the node and applies wha
     } -result {1 5600000}
 
 
-test message-catchup-own-row-advances-own-read {a message of ours in the archive moves the read point to it: what came before it is read, what follows is not} \
+# XEP-0490 §5.1 (PA1 #2 of the r14 audit); through 1.2.25 the read point
+# moved to the archived message of ours.
+test message-catchup-own-row-moves-no-read-point {a message of ours in the archive, from whatever device, moves no read point: what came before it stays unread} \
     {*}$msg_emit_common \
     -body {
         msg_catchup [dict create complete 1 messages [list \
             [mam_result id ca1 from alice@example.com to $acc stamp 2024-01-01T00:00:00Z body one] \
-            [mam_result id co1 from $acc to alice@example.com stamp 2024-01-01T00:00:10Z body mine] \
+            [mam_result id co1 from $acc to alice@example.com stamp 2024-01-01T00:00:10Z body mine origin_id m-co1] \
             [mam_result id ca2 from alice@example.com to $acc stamp 2024-01-01T00:00:20Z body two]]]
         list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
             [$::_client message messagestore unreadCount alice@example.com] \
             [lmap e [msg_emitted message <OwnRead>] { msg_without_id $e }]
-    } -result {1704067210000000 1 {{-jid alice@example.com -timestamp 1704067210000000}}}
+    } -result {0 2 {}}
 
 test message-catchup-own-row-never-moves-the-read-point-back {paging back through old history of ours leaves a later read point where it is} \
     {*}$msg_emit_common \
@@ -9636,6 +10119,74 @@ test message-catchup-own-row-never-moves-the-read-point-back {paging back throug
             [mam_result id co2 from $acc to alice@example.com stamp 2024-01-01T00:00:10Z body old-mine]]]
         dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
     } -result 1704067300000000
+
+# A chat with no read point and no XEP-0490 item would show its whole
+# history unread after a fresh install (RV26 M11): the newest message of
+# ours in the catch-up seeds the read point once the node's answer is in.
+proc msg_mds_ready {} {
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+    foreach s [$::_client conn get_written] {
+        if {[xsearch $s pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} { set fetch $s }
+    }
+    xsearch $fetch -get @id
+}
+proc msg_mds_page {} {
+    msg_catchup [dict create complete 1 messages [list \
+        [mam_result id ca1 from alice@example.com to $::acc stamp 2024-01-01T00:00:00Z body one] \
+        [mam_result id co1 from $::acc to alice@example.com stamp 2024-01-01T00:00:10Z body mine origin_id m-co1] \
+        [mam_result id ca2 from alice@example.com to $::acc stamp 2024-01-01T00:00:20Z body two]]]
+}
+
+test message-catchup-own-row-reads-a-chat-the-node-has-no-item-for \
+    {no XEP-0490 node at all and no read point: once the node's item-not-found is in, the newest message of ours in the catch-up is the read point, and what came before it is read} \
+    {*}$msg_emit_common \
+    -body {
+        set id [msg_mds_ready]
+        msg_mds_page
+        set before [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
+        $::_client conn feed [j iq -type error -id $id {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list $before [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {0 1704067210000000 1}
+
+test message-catchup-own-row-leaves-a-chat-with-an-item-to-it \
+    {the node holds an item for the chat: the read point is the item's message, not the newer one of ours} \
+    {*}$msg_emit_common \
+    -body {
+        set id [msg_mds_ready]
+        $::_client conn feed [j iq -type result -id $id {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id alice@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $acc -id ca1
+                        }
+                    }
+                }
+            }
+        }]
+        msg_mds_page
+        list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {1704067200000000 1}
+
+test message-catchup-own-row-leaves-a-stored-read-point \
+    {a chat with a read point of its own keeps it though the node has no item: the archived message of ours moves nothing} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 1704067100000000 server_id sx0]]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1704067100000000]
+        set id [msg_mds_ready]
+        $::_client conn feed [j iq -type result -id $id {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        msg_mds_page
+        list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {1704067100000000 2}
 
 test message-mds-item-for-a-row-not-yet-held-waits-for-the-archive {a displayed item read at <Ready> names a message the catch-up has yet to land; the read point moves when the row arrives} \
     {*}$msg_emit_common \
@@ -11305,7 +11856,7 @@ test message-ids-that-read-as-numbers-are-kept-as-sent {a message id or an origi
         lmap m [msg_store_latest bob@example.com] { dict get $m origin_id }
     } -result {70262E937439 1E5 0x10}
 
-test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope alone: nothing of it beside the ciphertext} \
+test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope with its XEP-0428 fallback (since 1.3.0): nothing of it beside the ciphertext} \
     {*}$msg_common -body {
         set share [dict create url $legacy_note_url path "" type file name note.ogg \
             size 1234 mime audio/ogg kind voice duration 3200 thumb "" thumb_width 0 thumb_height 0]
@@ -11317,7 +11868,7 @@ test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelo
         list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
              [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
              [lmap n $extra {dict get $n tag}]
-    } -result {0 0 {file-sharing active request markable}}
+    } -result {0 0 {file-sharing fallback active request markable}}
 
 # ---- the forward walk's end against a server that never says complete (M2) --
 

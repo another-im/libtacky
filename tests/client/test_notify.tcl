@@ -576,14 +576,14 @@ proc notify_incoming_bob {body {id b1}} {
         -from bob@example.com/phone { j body -body $body }]
 }
 
-test notify-grace-after-sent-carbon {a reply written on another device silences what follows} \
+test notify-grace-after-sent-carbon {a reply written on another device silences what follows, and reads nothing here (XEP-0490 §5.1: that device's own item does)} \
     {*}$notify_common -body {
         notify_incoming "first"
         set ::alerts {}
         notify_sent_elsewhere alice@example.com "my reply"
         notify_incoming "second" m2
         list [notify_jids] [$::_client message messagestore unreadCount alice@example.com]
-    } -result {{} 1}
+    } -result {{} 2}
 
 test notify-grace-any-chat {the grace period covers every chat of the account} \
     {*}$notify_common -body {

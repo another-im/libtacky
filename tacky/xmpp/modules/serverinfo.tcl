@@ -378,22 +378,10 @@ snit::type tacky_serverinfo {
             expected_end [dict get $stamps expected_end] messages $messages]
     }
 
-    # The user's language as a BCP 47 tag: the installation's `language`
-    # setting, else the locale the environment names; "" when neither says.
+    # The user's language as a BCP 47 tag (client.tcl Language).
     method Language {} {
-        set lang ""
-        catch {set lang [[$client cget -owner] setting get -key language]}
-        if {$lang eq ""} {
-            foreach var {LC_ALL LC_MESSAGES LANG} {
-                if {[info exists ::env($var)] && $::env($var) ne ""} {
-                    set lang $::env($var)
-                    break
-                }
-            }
-            set lang [lindex [split $lang .@] 0]
-            if {$lang in {C POSIX}} { set lang "" }
-        }
-        return [string map {_ -} $lang]
+        if {[catch {$client Language} lang]} { return "" }
+        return $lang
     }
 
     # The text for $lang among {tag text ...}: the tag itself (any case),

@@ -460,6 +460,17 @@ snit::type tacky_message {
     # was last told we displayed (RoomDisplayed), so none is marked twice
     # and no marker goes back behind it.
     variable RoomMarked {}
+    # After 1.2.25 (PA1 #6 of the r14 audit), chat -> the read point it had
+    # before this device moved it (mark_own_read, a send of ours:
+    # ReadBySend) and no mark_displayed has read since: the 1:1 marker then
+    # names the newest received markable message past it, not only the one
+    # at the read point, which may be our own. Memory only, taken by the
+    # next mark_displayed.
+    variable LocalReadFrom {}
+    # After 1.2.25, 1:1 chat -> the stamp of the newest message this
+    # process sent a displayed marker for, so a look back does not mark it
+    # again. Memory only.
+    variable Marked1 {}
     # Since 1.2.22, room -> {chat JID, read stamp}, while a read waits for the room's
     # disco#info to say whether it gets markers (RoomMarkersAllowed).
     variable RoomHeld {}
@@ -467,6 +478,13 @@ snit::type tacky_message {
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
     variable MdsKnown 0
+    # Since 1.3.0 (RV26 M11): 1 once this stream's fetch of the node was
+    # answered: its items, or no node (item-not-found and the like); and
+    # chat -> the stamp of the newest message of ours a catch-up page holds
+    # in a chat with no read point, waiting for that answer
+    # (SeedReadPoints). Memory only, both reset at <Ready>.
+    variable MdsAnswered 0
+    variable SeedOwn {}
     # Every item the node's reads brought, applied or not, keyed as
     # callinbox read_points keys one ({jid norm} of the item's id): what
     # readPointsKnown hands the call tier beside MdsPublished, so an item
@@ -624,8 +642,9 @@ snit::type tacky_message {
         # retractions (XEP-0424), fallback spans (XEP-0428), styling
         # (XEP-0393), replies (XEP-0461), OOB and SIMS shares (XEP-0066,
         # XEP-0385), mentions (XEP-0372, and XEP-0513's explicit ones with
-        # their room-wide #channel group; its #associations is not claimed,
-        # since of its roles and affiliations only the roles are read),
+        # their room-wide #channel group; since 1.3.0, 0.1.1's
+        # #associations, every role and affiliation of which is read, and
+        # #hats),
         # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
         # since 1.1.5 captions (XEP-0367) and contact cards
         # (urn:tacky:contact:0; polls.tcl says its own); since 1.1.7
@@ -635,6 +654,7 @@ snit::type tacky_message {
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
+                         urn:xmpp:mentions:0#associations urn:xmpp:mentions:0#hats
                          urn:tacky:silent:0 urn:xmpp:message-attaching:1
                          urn:tacky:contact:0 urn:xmpp:tmp:quick-response
                          urn:xmpp:eme:0} {
@@ -734,6 +754,8 @@ snit::type tacky_message {
         set MdsPublished {}
         set MdsSeen {}
         set MdsKnown 0
+        set MdsAnswered 0
+        set SeedOwn {}
         $client iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:mds:displayed:0
@@ -1249,9 +1271,11 @@ snit::type tacky_message {
     # An account walk's page to the call module (calls ObserveArchive): a
     # call that came while this device was off the stream, ended or still
     # ringing.
-    method ArchivedCalls {mamResult} {
+    # $more: a forward walk's page with more pages to come (calls holds a
+    # propose it leaves open for the next page's ends).
+    method ArchivedCalls {mamResult {more 0}} {
         if {![$client has calls]} return
-        if {[catch {$client calls ObserveArchive [dict get $mamResult messages]} err]} {
+        if {[catch {$client calls ObserveArchive [dict get $mamResult messages] $more} err]} {
             jlog warn "catch-up: the page's calls not read: $err"
         }
     }
@@ -2052,7 +2076,8 @@ snit::type tacky_message {
         }
 
         set AccountArchive 1
-        $self ArchivedCalls $mamResult
+        $self ArchivedCalls $mamResult [expr {$mode eq "forward"
+            && ![dict get $mamResult complete] && [dict getdef $mamResult last ""] ne ""}]
         # A forward walk decides on the next page from the <fin/> alone and
         # asks for it now, ahead of processing this one (AheadAcc).
         set ahead 0
@@ -2833,8 +2858,6 @@ snit::type tacky_message {
         # Per-chat min/max input timestamps.
         set perChatMin [dict create]
         set perChatMax [dict create]
-        # Per 1:1 chat, the newest message of ours the page held.
-        set perChatOwnMax [dict create]
         # The subscribed rooms' chats the page brought messages for
         # (MUC/Sub): told their tail, never swept or bracketed, as below.
         set roomCopies [dict create]
@@ -2855,7 +2878,7 @@ snit::type tacky_message {
                 # the holes around it stay for pagination to ask again.
                 set chatJid ""
                 set gathered [list $seenSids $archiveFloor $archiveTop $perChatMin \
-                    $perChatMax $perChatOwnMax $roomCopies $carriedNicks $perChatCount $peerRows]
+                    $perChatMax $roomCopies $carriedNicks $perChatCount $peerRows]
                 # One savepoint a result (messagestore transaction nests):
                 # a result that fails to be filed is a bug in the filing,
                 # and takes back its own writes only, logged (messagestore
@@ -3022,10 +3045,6 @@ snit::type tacky_message {
                                 dict set perChatMax $chatJid $msgTs
                             }
                         }
-                        if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
-                            || $msgTs > [dict get $perChatOwnMax $chatJid])} {
-                            dict set perChatOwnMax $chatJid $msgTs
-                        }
 
                         switch $verdict {
                             confirmed {
@@ -3097,7 +3116,7 @@ snit::type tacky_message {
                 if {$code == 2} { return -options $opts $err }
                 if {$code == 1} {
                     lassign $gathered seenSids archiveFloor archiveTop perChatMin \
-                        perChatMax perChatOwnMax roomCopies carriedNicks perChatCount peerRows
+                        perChatMax roomCopies carriedNicks perChatCount peerRows
                     if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
                     $messagestore Fault "archive result $sid" $err $opts
                     $self FaultPlaceholder $resultNode $chatJid
@@ -3125,16 +3144,25 @@ snit::type tacky_message {
                 $messagestore hole removeBetween $jid $sweepFrom $sweepTo
             }
 
-            # A message of ours in the archive -- sent from this device or any
-            # other -- means we had read the chat up to it, so the read point
-            # moves there. Forward only (mark_own_read), so paging back through
-            # old history never moves it back; only a page that reaches past
-            # it does anything. Then the displayed items kept from <Ready> get
-            # their chance, now that the rows they name may be here.
-            dict for {jid ts} $perChatOwnMax {
-                $self AdvanceOwnRead $jid $ts
-            }
+            # A message of ours in the archive moves no read point (XEP-0490
+            # §5.1: an outgoing message, by carbon or the archive, SHOULD NOT
+            # mark the chat displayed; through 1.2.25 any of ours did, from
+            # whatever device, so a bot or a web tab on the account read
+            # every chat it wrote in). A send of this device moved it when
+            # it was made (ReadBySend), another device's moves it by its
+            # XEP-0490 item or displayed marker: the displayed items kept
+            # from <Ready> get their chance now, the rows they name may be
+            # here.
             $self ResolvePendingMds
+            # A chat with no read point at all, for which the node holds no
+            # item (a fresh device, a chat only older clients read): the
+            # newest message of ours seeds it (SeedReadPoints, RV26 M11).
+            dict for {jid _} [expr {$replay ? {} : $perChatMax}] {
+                if {[dict get [$messagestore ownRead $jid] read_ts] != 0} continue
+                set own [$messagestore newestOwnTs $jid]
+                if {$own ne ""} { dict set SeedOwn $jid $own }
+            }
+            $self SeedReadPoints
         }
         } finally {
             $self PageMemo 0
@@ -3285,8 +3313,20 @@ snit::type tacky_message {
         # only within BounceWindowUs of the send: every recipient knows our
         # id, and a bounce of theirs much later must not fail a message
         # long delivered.
-        if {[xsearch $stanza -get @type] eq "error" && !$isOwn} {
+        #
+        # From our own JID too (after 1.2.25, PA1 #13 of the r14 audit): a
+        # note to self the server refused comes back from our bare JID, and
+        # a bounce with no `from` at all is our server's (RFC 6120 §8.1.2.1;
+        # the session fills it with our bare JID). Its chat is the one
+        # holding a send of ours under that id: the self chat, else the one
+        # chat a pending or just acked send of ours with that id is in. The
+        # id is ours, minted at random, and the from is our server's
+        # stamp, which no peer can forge.
+        if {[xsearch $stanza -get @type] eq "error"} {
             set id [xsearch $stanza -get @id]
+            if {$isOwn && $id ne ""} {
+                set chatJid [$self OwnBounceChat $chatJid $id]
+            }
             if {$id ne ""} {
                 set serr [stanza_error $stanza]
                 set condition [dict get $serr condition]
@@ -3374,6 +3414,18 @@ snit::type tacky_message {
     # a phantom 1:1 chat with room@muc beside the real room@muc/nick one.
     # A PM is known by the muc#user <x/> the room adds to it (XEP-0045
     # §7.5) or by the peer's bare JID being a room we know.
+    # The chat of a bounce from our own JID (OnMessage): $selfChat when a
+    # send of ours with that id is there, else the one chat where a send
+    # of ours with that id waits or was acked within BounceWindowUs, else
+    # $selfChat again (a reaction or a correction to ourselves has no row
+    # under its id), which fails nothing that is not there.
+    method OwnBounceChat {selfChat id} {
+        if {[$messagestore rowByOwnId $selfChat $id] ne ""} { return $selfChat }
+        set chats [$messagestore ownIdChats $id \
+            [expr {[clock microseconds] - $BounceWindowUs}]]
+        expr {[llength $chats] == 1 ? [lindex $chats 0] : $selfChat}
+    }
+
     method PeerChat {peer stanza} {
         set bare [jid norm [jid bare $peer]]
         set nick [jid resource $peer]
@@ -3770,14 +3822,14 @@ snit::type tacky_message {
         if {[IsRoomChatJid $opts(-chat)]} {
             regsub {\?join$} $opts(-chat) {} roomJid
             if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return
-            $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
+            $client write [j message -to $roomJid -type groupchat -id [new_wire_id] {
                 j $state -ns http://jabber.org/protocol/chatstates
                 j no-store -ns urn:xmpp:hints
             }]
             return
         }
         if {[$self ChatStatesSupported $opts(-chat)] ne "1"} return
-        $client write [j message -to $opts(-chat) -type chat -id [clock microseconds] {
+        $client write [j message -to $opts(-chat) -type chat -id [new_wire_id] {
             j $state -ns http://jabber.org/protocol/chatstates
             j no-store -ns urn:xmpp:hints
         }]
@@ -3810,7 +3862,7 @@ snit::type tacky_message {
     # as the clear form has.
     method SendMarker {toJid element nss refId {chatJid ""}} {
         set content [lmap ns $nss { j $element -ns $ns -id $refId }]
-        set write [list WriteMarker $toJid $element $content [clock microseconds]]
+        set write [list WriteMarker $toJid $element $content [new_wire_id]]
         if {$chatJid eq ""} {
             $self {*}$write ""
             return
@@ -5045,7 +5097,7 @@ snit::type tacky_message {
             -timestamp [clock microseconds] -server_id "" -own_id $id -origin_id $id]
         if {$msg eq ""} return
         set result [$messagestore store [list $msg]]
-        $self HandleInsertion $chatJid [dict get $result inserted]
+        $self HandleInsertion $chatJid [dict get $result inserted] 1
     }
 
     # Membership, as an invite's state reads it: bookmarked with autojoin.
@@ -5249,6 +5301,13 @@ snit::type tacky_message {
     # whose content is {type call state direction duration_ms video sid
     # reason}, with the chat's own <New> and <Tail>.
     #   log_call -chat $bareJid -call {state ended direction out duration_ms 12000 video 0 sid S reason ""}
+    # Whether the chat of $peer already holds a call row for $sid (calls.tcl
+    # ObserveArchive: no second row for a call the call tier's ledger, or a
+    # run before a restart, logged).
+    method CallLogged {peer sid} {
+        $messagestore callLogged [jid norm [jid bare $peer]] $sid
+    }
+
     method log_call {args} {
         array set opts {-chat "" -call {}}
         array set opts $args
@@ -5350,16 +5409,19 @@ snit::type tacky_message {
         $self EmitTail $chatJid
     }
 
-    method HandleInsertion {chatJid inserted} {
+    # $ownSend 1: the row is a send of this device's (a forward, our own
+    # call invite, a send of a secret or encrypted Matrix chat), which reads
+    # the chat (ReadBySend). A carbon or a room's
+    # echo of another device's send is not (XEP-0490 §5.1, PA1 #2 of the
+    # r14 audit): that device's own XEP-0490 item moves the read point here.
+    method HandleInsertion {chatJid inserted {ownSend 0}} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         # A caption folded as it was stored (FoldCaption): its media row
         # was told already.
         if {$dbMsg eq ""} return
-        # A carbon or MUC echo of our own send from another device: we were
-        # reading there. Archive pages take the same view in CatchupPage.
-        if {[dict get $dbMsg is_outgoing]} {
-            $self AdvanceOwnRead $chatJid [dict get $dbMsg timestamp]
+        if {$ownSend && [dict get $dbMsg is_outgoing]} {
+            $self ReadBySend $chatJid [dict get $dbMsg timestamp]
         }
         # An XEP-0490 item that named this message before it got here (a
         # sibling read it first, or a server with no archive to walk).
@@ -5382,9 +5444,35 @@ snit::type tacky_message {
     }
 
     method AdvanceOwnRead {chatJid ts} {
-        if {![$messagestore markOwnRead $chatJid $ts]} return
+        if {![$messagestore markOwnRead $chatJid $ts]} { return 0 }
         $client emit message <OwnRead> -jid $chatJid -timestamp $ts
+        return 1
     }
+
+    # A send of this device at $ts: writing here means we have read what
+    # was above, so the read point moves to it, and where that passes
+    # messages of the other side (a reply from a notification, PA1 #6 of
+    # the r14 audit) they are read as mark_displayed reads them: the
+    # XEP-0333 displayed for the newest received markable one, by the same
+    # rules (the setting, a 1:1 peer that sees our presence, a room that
+    # takes our markers), and the XEP-0490 item for our other devices. A
+    # secret chat's read point moves alone, as before.
+    method ReadBySend {chatJid ts} {
+        set before [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {![$self AdvanceOwnRead $chatJid $ts]} return
+        if {[$self PrivateChat $chatJid] ne ""} return
+        set own [expr {[IsMucChatJid $chatJid] ? "" : [jid bare [$client cget -jid]]}]
+        if {![llength [$messagestore inboundRowsBetween $chatJid $before $ts $own 1]]} return
+        if {![dict exists $LocalReadFrom $chatJid]} { dict set LocalReadFrom $chatJid $before }
+        # By its id (1.3.0: no -timestamp); a stamp with no row reads nothing.
+        set id [$messagestore idAt $chatJid $ts]
+        if {$id ne ""} { $self mark_displayed -chat $chatJid -id $id }
+    }
+
+    # Whether this device moved the read point of $chatJid (mark_own_read)
+    # past messages no mark_displayed has read since (chats.tcl Read, which
+    # then reads them though its view moves nothing).
+    method ReadUnmarked {chatJid} { dict exists $LocalReadFrom $chatJid }
 
     # own_id -> held for sends handed to the session and not yet settled:
     # held 1 when the session keeps the stanza for ack or replay (a stream
@@ -5535,6 +5623,29 @@ snit::type tacky_message {
         return [list chat $chatJid \
             [jid bare [$client cget -jid]] \
             [jid resource [$client cget -jid]]]
+    }
+
+    # {receipt markers}: whether a message to $chatJid asks for an XEP-0184
+    # receipt and XEP-0333 markers. A bare JID's contact is asked both, as
+    # any of its devices may answer. A full JID -- a room's private chat
+    # (room@service/nick), or one resource -- is asked each only where its
+    # caps list the feature, or while they are unknown (no caps, a ver not
+    # resolved): XEP-0184 §5.2 and XEP-0333 §3 have the sender find out
+    # first and ask nothing of an entity without it.
+    method SignalsAsked {chatJid} {
+        set res [jid resource $chatJid]
+        if {$res eq ""} { return {1 1} }
+        set bare [jid bare $chatJid]
+        set feats unknown
+        if {[$self IsKnownRoom $bare]} {
+            if {[catch {$client muc OccupantFeatures $bare $res} feats]} { set feats unknown }
+        } elseif {![catch {$client presence resources -jid $bare} rs] && [dict exists $rs $res]} {
+            set info [dict get $rs $res client]
+            if {$info ne ""} { set feats [list known [dict get $info features]] }
+        }
+        if {[lindex $feats 0] ne "known"} { return {1 1} }
+        set f [lindex $feats 1]
+        list [expr {"urn:xmpp:receipts" in $f}] [expr {"urn:xmpp:chat-markers:0" in $f}]
     }
 
     # What `extra` may not bring into BuildMessageStanza (the old stack's
@@ -5728,8 +5839,13 @@ snit::type tacky_message {
             lappend signals [j active -ns http://jabber.org/protocol/chatstates]
         }
         if {$msgType eq "chat"} {
-            lappend signals [j request -ns urn:xmpp:receipts] \
-                [j markable -ns urn:xmpp:chat-markers:0]
+            # To a full JID (a room's private chat) only what the partner's
+            # caps list, or both while they are unknown (XEP-0184 §5.2:
+            # SHOULD NOT request a receipt from an entity known not to
+            # support it; PA1 #14 of the r14 audit).
+            lassign [$self SignalsAsked $chatJid] askReceipt askMarkers
+            if {$askReceipt} { lappend signals [j request -ns urn:xmpp:receipts] }
+            if {$askMarkers} { lappend signals [j markable -ns urn:xmpp:chat-markers:0] }
         } elseif {$msgType eq "groupchat"} {
             lappend signals [j markable -ns urn:xmpp:chat-markers:0]
         }
@@ -5760,7 +5876,18 @@ snit::type tacky_message {
             # the share shows its file row alone, not the words beside it
             # (since 1.2.21; before, every device of the peer's but the
             # one the session went to showed both, lane DF of r14).
-            if {[dict size $share] > 0 && [dict getdef $share p2p 0]} {
+            # An uploaded file's body inside is its aesgcm:// url, the
+            # share's stand-in too: XEP-0447 §3 has the fallback marked
+            # whenever there is one (since 1.3.0; before, for a direct
+            # file alone, and a reader honouring XEP-0428 might show the
+            # url, its key with it, as a caption). Once: a sticker's
+            # content brings its own (StickerFallbackWire).
+            set shareFile [expr {[llength [lmap n $inside {
+                if {[dict get $n tag] ne "file-sharing"} continue; set n }]] > 0}]
+            set marked [expr {[llength [lmap n $extra {
+                if {[dict get $n tag] ne "fallback" || [xsearch $n -get @for] ne "urn:xmpp:sfs:0"} continue
+                set n }]] > 0}]
+            if {[dict size $share] > 0 && ([dict getdef $share p2p 0] || $shareFile) && !$marked} {
                 lappend inside [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]
             }
             # XEP-0466's timer is content too (its section 5: in the wrapper
@@ -5901,6 +6028,12 @@ snit::type tacky_message {
             # encrypted body's, and a cleartext copy would give it away.
             if {$oobUrl ne "" && !$encWire} {
                 j x -ns jabber:x:oob { j url -body $oobUrl }
+                # XEP-0428: a body that is the url stands in for the OOB
+                # (since 1.3.0), as for the XEP-0447 share below. Not an
+                # aesgcm:// one's, which file_never_plain sends as it is.
+                if {!$nobody && $body eq $oobUrl && ![is_media_key_url $oobUrl]} {
+                    j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
+                }
             }
             # The content nodes the caller brought (`extra`); on an OMEMO
             # wire they went inside the envelope above.
@@ -6402,7 +6535,7 @@ snit::type tacky_message {
             [CheckMentions $opts(-body) $opts(-mentions)]]
 
         set ts [clock microseconds]
-        set oid $ts
+        set oid [new_wire_id]
 
         lassign [$self DeriveAddressing $opts(-chat)] \
             msgType toJid fromJid fromRes
@@ -6601,6 +6734,7 @@ snit::type tacky_message {
             origin_id $oid \
             reply_id $replyId \
             reply_to $replyTo \
+            reply_fallback [expr {$replyId ne ""}] \
             thread $thread \
             thread_parent $threadParent \
             raw_xml [expr {$stanza eq "" ? "" \
@@ -6649,8 +6783,8 @@ snit::type tacky_message {
             # chat's other devices learn it through the drafts node's retraction.
             catch {$client chatsync clearDraft $opts(-chat)}
         }
-        # Writing here means we have read what was above.
-        $self AdvanceOwnRead $opts(-chat) $newTs
+        # Writing here means we have read what was above (ReadBySend).
+        $self ReadBySend $opts(-chat) $newTs
 
         if {$stanza eq "" && $status eq "pending"} {
             $self Hold $opts(-chat) $oid $newTs
@@ -6701,7 +6835,7 @@ snit::type tacky_message {
         if {$row eq ""} { return [list "" "" "" ""] }
         set replyId [reply::pick_id [IsRoomChatJid $chatJid] \
             [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id] \
-            [$self RoomStampsIds $chatJid]]
+            [$self RoomStampsIds $chatJid] [expr {[dict get $row server_status] eq ""}]]
         set quote [dict get $row body]
         lassign [ReplyMedia $row [$messagestore captionText $chatJid $row]] kind words
         if {$kind ne ""} { set quote $words }
@@ -6712,7 +6846,10 @@ snit::type tacky_message {
     # Whether a room's stanza-ids name its messages, for reply::pick_id:
     # 1 for a chat that is no room, SidTrust's 1, 0 or "" for one. A room
     # that vouches for none (a room keeping no archive) is answered by the
-    # message's own id instead (since 1.2.23).
+    # message's own id instead (since 1.2.23), and so is any room's message
+    # that was filed with none (the row settled, server_status "": since
+    # 1.2.24, for Prosody's rooms with archiving off, which list
+    # urn:xmpp:sid:0 all the same).
     method RoomStampsIds {chatJid} {
         if {![IsRoomChatJid $chatJid]} { return 1 }
         regsub {\?join$} $chatJid {} room
@@ -6878,7 +7015,8 @@ snit::type tacky_message {
         # A scheduled file is uploaded, never sent directly: nobody may be
         # there to take it when it goes.
         set target [expr {$at ne "" ? "" : [$self P2pTarget $chatJid $opts(-path)]}]
-        set oid [clock microseconds]
+        set sentAt [clock microseconds]
+        set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         set att [ShareAttachment -path $opts(-path) -name $opts(-name) \
@@ -6908,12 +7046,12 @@ snit::type tacky_message {
             lassign [$self BuildReplyTarget $chatJid $opts(-reply_to_ts)] replyId replyTo
         }
         set msg [dict create \
-            timestamp $oid chat_jid $chatJid \
+            timestamp $sentAt chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             encryption $encMode \
             attachments [ShareAttachments $att ""] \
-            reply_id $replyId reply_to $replyTo attach $attach \
+            reply_id $replyId reply_to $replyTo reply_fallback [expr {$replyId ne ""}] attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
         # Scheduled: the upload and the submit are schedule.tcl's; a caption
@@ -6932,7 +7070,7 @@ snit::type tacky_message {
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
-        $self AdvanceOwnRead $chatJid $ts
+        $self ReadBySend $chatJid $ts
         if {$caption ne ""} { catch {$client chatsync clearDraft $chatJid} }
         if {$opts(-url) ne ""} {
             # Steps 1 and 2 were the caller's; this is step 3 reached at once,
@@ -7128,11 +7266,12 @@ snit::type tacky_message {
             if {$h ne ""} { dict set att sha256 $h }
             lappend atts $att
         }
-        set oid [clock microseconds]
+        set sentAt [clock microseconds]
+        set oid [new_wire_id]
         if {$at ne ""} {
             # Scheduled: the one-message form (AlbumWire), the caption its body.
             set msg [dict create \
-                timestamp $oid chat_jid $chatJid \
+                timestamp $sentAt chat_jid $chatJid \
                 from_jid $fromJid from_resource $fromRes \
                 body $caption server_id "" own_id $oid origin_id $oid raw_xml "" \
                 encryption $encMode attachments $atts \
@@ -7169,7 +7308,7 @@ snit::type tacky_message {
         set attach [dict create state wait form album caption $caption \
             reply_ts $replyTs silent $silent mentions $mentions]
         set msg [dict create \
-            timestamp $oid chat_jid $chatJid \
+            timestamp $sentAt chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             reply_id $replyId reply_to $replyTo \
@@ -7181,7 +7320,7 @@ snit::type tacky_message {
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
-        $self AdvanceOwnRead $chatJid $ts
+        $self ReadBySend $chatJid $ts
         catch {$client chatsync clearDraft $chatJid}
         $self AlbumNext $chatJid $oid $ts
         return $ts
@@ -7474,6 +7613,9 @@ snit::type tacky_message {
         set stanza [j message -to $toJid -type $msgType -id $id {
             j body -body $url
             j x -ns jabber:x:oob { j url -body $url }
+            if {![is_media_key_url $url]} {
+                j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
+            }
             j attach-to -ns urn:xmpp:message-attaching:1 -id [dict get $src ref]
             j sources -ns urn:xmpp:sfs:0 -id [dict get $src sfs_id] {
                 j url-data -ns http://jabber.org/protocol/url-data -target $url
@@ -8690,6 +8832,8 @@ snit::type tacky_message {
                 && [dict getdef $info fetched 0]} {
             $self OnMucRoomInfo -jid $room -info $info
         }
+        # A read held while we were not in the room (RoomDisplayed).
+        if {![catch {jid norm [jid bare $roomJid]} room]} { $self ReleaseRoomMarker $room }
         $self DoMucCatchup ${roomJid}?join
     }
 
@@ -9361,6 +9505,8 @@ snit::type tacky_message {
     tackymethod mark_displayed {args} {
         set args [$self RowArgs $args]
         array set opts $args
+        set readFrom [dict getdef $LocalReadFrom $opts(-chat) ""]
+        dict unset LocalReadFrom $opts(-chat)
         set private [$self PrivateChat $opts(-chat)]
         if {$private eq "mtproto"} { return [$client mtproto Displayed $opts(-chat) $opts(-timestamp)] }
         if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
@@ -9375,6 +9521,24 @@ snit::type tacky_message {
             $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
             return
+        }
+        # Read up to a message of ours that this device's read passed
+        # received ones to (a send of ours, a view whose newest is ours):
+        # the newest received markable message past where the read point
+        # was is the one marked (XEP-0333 §4.2: the most recent received
+        # message), as a room's marker looks back (RoomDisplayed), unless
+        # this process marked it already (Marked1).
+        if {[dict get $row own_id] ne "" && $readFrom ne ""} {
+            set own [expr {[IsMucChatJid $opts(-chat)] ? "" : [jid bare [$client cget -jid]]}]
+            foreach r [$messagestore inboundRowsBetween $opts(-chat) $readFrom \
+                    $opts(-timestamp) $own $RoomMarkLookback] {
+                if {![RowMarkable $r]} continue
+                set at [dict get $r timestamp]
+                if {$at > [dict getdef $Marked1 $opts(-chat) 0]} {
+                    set row [$messagestore rowAt $opts(-chat) $at]
+                }
+                break
+            }
         }
         # XEP-0333 §4: a 1:1 marker names the message by its 'id' attribute
         # as it came, which is the origin-id only when the sender made them
@@ -9392,6 +9556,8 @@ snit::type tacky_message {
         if {$markId ne "" && [dict get $row own_id] eq "" && [RowMarkable $row]
                 && [$self MarkersEnabled] && [$self SeesOurPresence $opts(-chat)]} {
             $self SendMarker $opts(-chat) displayed urn:xmpp:chat-markers:0 $markId $opts(-chat)
+            set at [dict get $row timestamp]
+            if {$at > [dict getdef $Marked1 $opts(-chat) 0]} { dict set Marked1 $opts(-chat) $at }
         }
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
@@ -9431,7 +9597,13 @@ snit::type tacky_message {
         regsub {\?join$} $chatJid {} roomJid
         if {[catch {jid norm $roomJid} roomJid]} return
         set allowed [$self RoomMarkersAllowed $roomJid]
-        if {$allowed eq ""} {
+        # Only as an occupant (the r14 review's L4): a room followed over
+        # MUC/Sub alone, or one whose join is lost (a ghost), would take a
+        # non-occupant's groupchat (ejabberd broadcasts a subscriber's) or
+        # bounce it (Prosody). The read is held, as for a room not known
+        # yet, until we are in (OnMucJoined).
+        if {$allowed eq "" || ($allowed
+                && ([catch {$client muc is_joined -jid $roomJid} in] || !$in))} {
             if {[dict exists $RoomHeld $roomJid]} {
                 set ts [expr {max($ts, [lindex [dict get $RoomHeld $roomJid] 1])}]
             }
@@ -9457,7 +9629,7 @@ snit::type tacky_message {
             if {$lastId eq $serverId || $at <= $lastAt} return
         }
         dict set RoomMarked $chatJid [list $serverId $at]
-        $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
+        $client write [j message -to $roomJid -type groupchat -id [new_wire_id] {
             j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
             j store -ns urn:xmpp:hints
         }]
@@ -9491,9 +9663,9 @@ snit::type tacky_message {
         expr {[dict get $p members_only] && [dict get $p non_anonymous]}
     }
 
-    # The room's disco#info answered: a read held for it (RoomDisplayed)
-    # is marked now if the room gets markers, at the read point it has
-    # reached by then.
+    # The room's disco#info answered, or the room took us: a read held for
+    # it (RoomDisplayed) is marked now if the room gets markers and we are
+    # in it, at the read point it has reached by then.
     method ReleaseRoomMarker {roomJid} {
         if {![dict exists $RoomHeld $roomJid]} return
         lassign [dict get $RoomHeld $roomJid] chatJid ts
@@ -9710,9 +9882,43 @@ snit::type tacky_message {
 
     # The answer to OnReady's fetch of the whole node.
     method OnMdsItems {stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} return
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # No node yet (none of our devices ever published one), or no
+            # PEP to hold one: the node names no chat. A timeout says
+            # nothing.
+            foreach cond {item-not-found feature-not-implemented service-unavailable} {
+                if {[xsearch $stanza error $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""} {
+                    set MdsAnswered 1
+                    $self SeedReadPoints
+                    break
+                }
+            }
+            return
+        }
         $self ApplyMdsItems [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
         set MdsKnown 1
+        set MdsAnswered 1
+        $self SeedReadPoints
+    }
+
+    # XEP-0490 §5.1 has a message of ours move no read point; but a chat
+    # the node holds no item for, and that has no read point here either,
+    # would then show its whole history unread (RV26 M11: a fresh device,
+    # a chat only clients without XEP-0490 read). Once the node's answer
+    # is in, each such chat a catch-up page brought a message of ours in
+    # (SeedOwn) is read up to that message, as through 1.2.25. A chat with
+    # an item, resolved or still waiting for its row, or with a read point
+    # since, is left to them.
+    method SeedReadPoints {} {
+        if {!$MdsAnswered} return
+        dict for {chatJid ts} $SeedOwn {
+            if {[dict exists $MdsPublished $chatJid] || [dict exists $MdsPending $chatJid]} continue
+            regsub {\?join$} $chatJid {} item
+            if {![catch {jid norm $item} item] && [dict exists $MdsSeen $item]} continue
+            if {[dict get [$messagestore ownRead $chatJid] read_ts] != 0} continue
+            $self AdvanceOwnRead $chatJid $ts
+        }
+        set SeedOwn {}
     }
 
     # What this client knows of the node, for the account's call-tier
@@ -9910,7 +10116,11 @@ snit::type tacky_message {
     tackymethod mark_own_read {args} {
         set args [$self RowArgs $args]
         array set opts $args
-        $self AdvanceOwnRead $opts(-chat) $opts(-timestamp)
+        set before [dict get [$messagestore ownRead $opts(-chat)] read_ts]
+        if {[$self AdvanceOwnRead $opts(-chat) $opts(-timestamp)]
+                && ![dict exists $LocalReadFrom $opts(-chat)]} {
+            dict set LocalReadFrom $opts(-chat) $before
+        }
         $client bus publish message:<ReadHere> -jid $opts(-chat)
     }
 
@@ -10076,7 +10286,7 @@ snit::type tacky_message {
             if {[dict getdef $a id ""] eq $opts(-id)} { set found 1; break }
         }
         if {!$found} { error "select_action: the message offers no action \"$opts(-id)\"" }
-        $client write [j message -to $chatJid -type chat -id [clock microseconds] {
+        $client write [j message -to $chatJid -type chat -id [new_wire_id] {
             j action-selected -ns urn:xmpp:tmp:quick-response -id $opts(-id)
         }]
         return
@@ -10155,7 +10365,7 @@ snit::type tacky_message {
                 "The message has no id to edit it by"
         }
         set newBody [XmlText $opts(-body)]
-        set oid [clock microseconds]
+        set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         # A correction is the whole message again (XEP-0308), its thread with it.
@@ -10329,7 +10539,8 @@ snit::type tacky_message {
         if {$intoMatrix} {
             return [$client matrix Forward $target $header $origBody $share]
         }
-        set oid [clock microseconds]
+        set sentAt [clock microseconds]
+        set oid [new_wire_id]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $target $msgType]
 
@@ -10357,7 +10568,7 @@ snit::type tacky_message {
             # The same optimistic row send_file leaves while its bytes go up:
             # `uploading`, the url empty, the local path for the view to draw.
             set att [dict replace $share url ""]
-            set msg [dict create timestamp $oid chat_jid $target \
+            set msg [dict create timestamp $sentAt chat_jid $target \
                 from_jid $fromJid from_resource $fromRes \
                 body $origBody server_id "" own_id $oid origin_id $oid raw_xml "" \
                 encryption "" attachments [ShareAttachments $att ""] \
@@ -10365,7 +10576,7 @@ snit::type tacky_message {
             $self FlushHeld $target
             set inserted [dict get [$messagestore store [list $msg]] inserted]
             set ts [lindex $inserted 0]
-            $self HandleInsertion $target $inserted
+            $self HandleInsertion $target $inserted 1
             # Later sends to the chat wait for it (Held), as it would for
             # an earlier one held: it goes when its file is up.
             $self Hold $target $oid $ts
@@ -10401,7 +10612,7 @@ snit::type tacky_message {
         # it waits for it: forwards of several leave in their order, and a
         # comment after them after them (issue 13).
         $self FlushHeld $target
-        set behind [$self HeldBefore $target $oid]
+        set behind [$self HeldBefore $target $sentAt $oid]
         try {
             if {!$behind} {
                 set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
@@ -10416,7 +10627,7 @@ snit::type tacky_message {
             set status failed
             set failReason encrypt
         }
-        set msg [dict create timestamp $oid chat_jid $target \
+        set msg [dict create timestamp $sentAt chat_jid $target \
             from_jid $fromJid from_resource $fromRes \
             body $origBody server_id "" own_id $oid origin_id $oid \
             raw_xml [expr {$stanza eq "" ? "" \
@@ -10430,7 +10641,7 @@ snit::type tacky_message {
             dict set msg attachments [list $share]
         }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
-        $self HandleInsertion $target $inserted
+        $self HandleInsertion $target $inserted 1
         if {$stanza eq "" && $status eq "pending"} {
             $self Hold $target $oid [lindex $inserted 0]
         }
@@ -10849,7 +11060,7 @@ snit::type tacky_message {
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        set rid [clock microseconds]
+        set rid [new_wire_id]
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$form eq "sealed"} { j #as-is $enc }
@@ -11319,8 +11530,9 @@ snit::type tacky_message {
     # origin/own (reply::pick_id). "" if unresolved, and in a room for our
     # own send before its echo, so a reaction to it is not sent (react,
     # SetReactions) and moderation fails. A reply (BuildReplyTarget) falls
-    # back to the origin-id in a room that vouches for no stanza-id. Shared by reactions, replies, and moderation;
-    # corrections/retractions use CorrectionAnchorId.
+    # back to the origin-id for a room's message that has no stanza-id once
+    # it is filed, or in a room that vouches for none. Shared by reactions,
+    # replies, and moderation; corrections/retractions use CorrectionAnchorId.
     method ReferenceId {chatJid targetTs} {
         set row [$self MessageRowAt $chatJid $targetTs]
         if {$row eq ""} { return "" }
@@ -11397,7 +11609,7 @@ snit::type tacky_message {
     # (held while it cannot say yet, SendSignal), the origin-id, the
     # XEP-0380 marker and <store/> beside it.
     method SendReactions {toJid msgType targetId emojis} {
-        set rid [clock microseconds]
+        set rid [new_wire_id]
         set node [j reactions -ns urn:xmpp:reactions:0 -id $targetId {
             foreach e $emojis { j reaction -body $e }
         }]
@@ -11989,7 +12201,7 @@ snit::type tacky_message {
     }
 
     # Messages one archive query fetched by id (polls.tcl FetchPoll, the
-    # {urn:xmpp:mam:2}ids field), stored as a page's are, an island with
+    # XEP-0313 `ids` field), stored as a page's are, an island with
     # holes on both sides; a result carrying none of $ids (an archive that
     # ignored the field and answered with its newest) is not stored.
     method StoreFetched {chatJid results ids} {
@@ -12594,6 +12806,21 @@ snit::type tacky_message {
         # sealed placeholder's copy, which is read to open it in order; and
         # not a subscribed room's copy, keyed by the room's id inside it.
         set known ""
+        # An archive's tombstone (XEP-0424/0425, ArchiveTombstone) stands
+        # where the message was: the row with its archive id is retracted.
+        # Only the archive this chat is paged against says so (the room's
+        # for a room, ours for a 1:1 or a PM), never a MUC/Sub copy in ours
+        # nor a contact's (gwhistory).
+        set tomb [expr {$roomCopy || $gateway || $serverId eq "" ? "" : [ArchiveTombstone $msgNode]}]
+        # A room's tombstone keeps nothing the message said (RV26 M10): a
+        # copy with a body is an occupant's message, whatever it carries.
+        if {$tomb ne "" && [IsRoomChatJid $chatJid] && [xsearch $msgNode body -get body] ne ""} {
+            set tomb ""
+        }
+        if {$tomb ne ""} {
+            set v [$self TombstoneOnRow $chatJid $msgNode $serverId $ts $tsClock $tomb]
+            if {$v ne ""} { return $v }
+        }
         if {!$roomCopy && $serverId ne ""} {
             set known [$messagestore knownArchiveId $chatJid $serverId]
             # A 1:1 row holding the archive's id that is another message
@@ -12675,12 +12902,105 @@ snit::type tacky_message {
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
+        # A tombstone of a message never stored here: a row of its own, a
+        # tombstone already, where history would otherwise have a gap
+        # (unless an id of it names a row after all: adoptArchiveId above).
+        if {$tomb ne ""} {
+            set v [$self TombstoneOnRow $chatJid $msgNode $serverId $ts $tsClock $tomb]
+            if {$v ne ""} { return $v }
+            set v [$self TombstoneOnOwnRow $chatJid $serverId $ts $tsClock $tomb $ids]
+            if {$v ne ""} { return $v }
+            return [$self TombstoneRow $chatJid $msgNode $ts $ids $tomb]
+        }
         # A 1:1 or PM message of ours: its archive id goes onto our row if
         # the row has none (messagestore reconcile). A room's rows keep
         # theirs from the room's echo.
         set archivedOwn [expr {!$roomCopy && ![IsRoomChatJid $chatJid]
             && [lindex $ids 1] ne ""}]
         return [$self Classify $chatJid $msgNode $ts $ids $tsClock $archivedOwn]
+    }
+
+    # An archive tombstone ($tomb, ArchiveTombstone) for the row of $chatJid
+    # holding archive id $serverId: that row retracted, by the moderator
+    # and for the reason the room's archive gives (the retraction stamped
+    # when the tombstone says, else at $ts), and the result a duplicate of
+    # it, as the message's own copy would have been. "" when no row holds
+    # the id. In a 1:1 or a PM our own archive is the server's word, for a
+    # row of the tombstone's author alone: one holding the id from a copy
+    # of another's that named it (a forged stanza-id) is not this message.
+    # A row that reads retracted already is left as it is.
+    method TombstoneOnRow {chatJid msgNode serverId ts tsClock tomb} {
+        set known [$messagestore knownArchiveId $chatJid $serverId]
+        if {$known eq ""} { return "" }
+        set dup [dict create verdict duplicate timestamp $ts \
+            stored_ts [dict get $known timestamp] clock $tsClock sid_filled 0 sealed 0]
+        if {![IsRoomChatJid $chatJid]} {
+            set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
+            if {[SidHolderDiffers "" [dict get $known from_jid] $fromJid ""]} {
+                if {[IsMucChatJid $chatJid]} {
+                    jlog warn "MAM: $chatJid's tombstone '$serverId' from $fromJid names\
+                        another's row; not applied"
+                    return $dup
+                }
+                # A 1:1 row of another author took the archive's id from a
+                # live copy that named it (a forged element): the id leaves
+                # it, as the walk takes it off for any other copy, and the
+                # tombstone is the message's whose id it is (RV26 L20).
+                jlog warn "MAM: $chatJid's row from [dict get $known from_jid] had\
+                    the archive's id '$serverId' of a tombstone from $fromJid; taken off it"
+                $messagestore demote $chatJid $serverId
+                return ""
+            }
+        }
+        set row [$messagestore rowAt $chatJid [dict get $known timestamp]]
+        if {$row eq "" || [dict get $row retracted]} { return $dup }
+        set at [dict get $tomb stamp]
+        set at [expr {$at eq "" ? $ts : [$self FromServerClock $at]}]
+        lassign [TombstoneModeration $chatJid $msgNode $tomb] by reason
+        $self ApplyRetractVerdict $chatJid [dict create timestamp $at \
+            target_id $serverId target_ts [dict get $known timestamp] \
+            moderated_by $by reason $reason]
+        return $dup
+    }
+
+    # An archive tombstone of a 1:1 message of ours whose row never got the
+    # archive's id (its echo or ack lost): the row is found by our own id
+    # (ExtractEnvelopeIds names one only for a stanza from our bare JID),
+    # among our rows alone, and only one holding no other archive id
+    # (RV26 L19). Filed as a row of its own it was the store's duplicate of
+    # ours, and the message stood. "" when there is none.
+    method TombstoneOnOwnRow {chatJid serverId ts tsClock tomb ids} {
+        if {[IsMucChatJid $chatJid]} { return "" }
+        set ownId [lindex $ids 1]
+        if {$ownId eq ""} { return "" }
+        set rowTs [$messagestore ownTargetTs $chatJid $ownId]
+        if {$rowTs eq ""} { return "" }
+        set row [$messagestore rowAt $chatJid $rowTs]
+        if {$row eq "" || [dict get $row server_id] ni [list "" $serverId]} { return "" }
+        set dup [dict create verdict duplicate timestamp $ts \
+            stored_ts $rowTs clock $tsClock sid_filled 0 sealed 0]
+        if {[dict get $row retracted]} { return $dup }
+        set at [dict get $tomb stamp]
+        set at [expr {$at eq "" ? $ts : [$self FromServerClock $at]}]
+        $self ApplyRetractVerdict $chatJid [dict create timestamp $at \
+            target_id $ownId target_ts $rowTs moderated_by "" reason ""]
+        return $dup
+    }
+
+    # The `new` verdict for an archive tombstone whose message is not
+    # stored: a row of the author's with the archive's ids, retracted, the
+    # room's moderator and reason on it, and nothing it said.
+    method TombstoneRow {chatJid msgNode ts ids tomb} {
+        lassign $ids serverId ownId originId
+        lassign [TombstoneModeration $chatJid $msgNode $tomb] by reason
+        set rawFrom [xsearch $msgNode -get @from]
+        set msg [dict create timestamp $ts chat_jid $chatJid \
+            from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
+            from_resource [SplitFromResource $chatJid $rawFrom] \
+            body "" server_id $serverId own_id $ownId origin_id $originId \
+            occupant_id [$self OccupantIdOf $msgNode] server_status "" \
+            retracted 1 moderated_by $by retract_reason $reason]
+        return [dict create verdict new timestamp $ts msg $msg]
     }
 
     # A 1:1 message the server archived twice: MongooseIM re-routes what a
@@ -12759,18 +13079,53 @@ snit::type tacky_message {
         return $id
     }
 
+    # Whether a room's copy of a message ($chatJid room?join; its reflection
+    # or its archive's) is ours: from the room, under our own nick, or our
+    # own occupant id where the room vouches for one ($occ, the copy's).
+    # Another occupant's copy carrying our origin-id (a hostile room) must
+    # not give our row its ids, which SameAuthor would then let correct or
+    # retract it (the audit of 2026-10-26 #29).
+    method RoomCopyOfOurs {chatJid msgNode occ} {
+        if {![IsRoomChatJid $chatJid]
+                || [catch {jid bare [xsearch $msgNode -get @from]} fb]} { return 0 }
+        regsub {\?join$} $chatJid {} roomBare
+        if {[jid norm $fb] ne [jid norm $roomBare]} { return 0 }
+        set nick [jid resource [xsearch $msgNode -get @from]]
+        set myNick [expr {[catch {$self MyNickFor $roomBare} n] ? "" : $n}]
+        set myOcc [expr {[catch {$self MyOccupantIdFor $roomBare} o] ? "" : $o}]
+        set byOcc [expr {$myOcc ne "" && $occ ne "" && $occ eq $myOcc}]
+        # A channel's nick is the sender's to write; its participant id
+        # (the from's resource) is the channel's (XEP-0369).
+        if {[$self MixChannel $roomBare]} { return $byOcc }
+        expr {($myNick ne "" && $nick eq $myNick) || $byOcc}
+    }
+
     # The own_id of the send of ours still pending in $chatJid that the
     # stanza's origin-id, or else its id, names; "" when it names none.
+    # Only a copy that is ours (RoomCopyOfOurs: our nick, or our occupant
+    # id): an origin-id is its sender's to choose (XEP-0359 §6), and
+    # another occupant's archived message under the same id must not
+    # confirm our row with their stanza-id and occupant id (PA1 #12 of the
+    # r14 audit). A copy under the nick the pending row went out under is
+    # ours too, though we hold another nick now and the room has not
+    # vouched for its ids yet (RV26 L18: else it was filed as a second row
+    # and RetrySend sent the message again).
     method PendingOwnIdOf {chatJid msgNode} {
         # A room with no send of ours pending, as nearly every one is at
         # nearly every result of its walk, is answered without the two
         # row reads below.
         if {![$messagestore hasPendingIn $chatJid]} { return "" }
+        set ours [$self RoomCopyOfOurs $chatJid $msgNode [$self OccupantIdOf $msgNode]]
+        if {!$ours && ![IsRoomChatJid $chatJid]} { return "" }
+        set nick [jid resource [xsearch $msgNode -get @from]]
         foreach id [list [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
                 [xsearch $msgNode -get @id]] {
             if {$id eq ""} continue
             set row [$messagestore rowByOwnId $chatJid $id]
-            if {$row ne "" && [dict get $row server_status] eq "pending"} { return $id }
+            if {$row eq "" || [dict get $row server_status] ne "pending"} continue
+            if {$ours || ($nick ne "" && [jid resource [dict get $row from_jid]] eq $nick)} {
+                return $id
+            }
         }
         return ""
     }
@@ -12933,28 +13288,7 @@ snit::type tacky_message {
         set occ [$self OccupantIdOf $msgNode]
         # A copy from the room itself (its reflection, its archive) may give
         # an acked send of ours the room's stanza-id (messagestore reconcile).
-        set fromRoom 0
-        if {[IsRoomChatJid $chatJid] && ![catch {jid bare [xsearch $msgNode -get @from]} fb]} {
-            regsub {\?join$} $chatJid {} roomBare
-            if {[jid norm $fb] eq [jid norm $roomBare]} {
-                # ... and under our own nick, or our own occupant id where the
-                # room vouches for one: another occupant's copy carrying our
-                # origin-id (a hostile room) must not give our acked row its
-                # ids, which SameAuthor would then let correct or retract it
-                # (the audit of 2026-10-26 #29).
-                set nick [jid resource [xsearch $msgNode -get @from]]
-                set myNick [expr {[catch {$self MyNickFor $roomBare} n] ? "" : $n}]
-                set myOcc [expr {[catch {$self MyOccupantIdFor $roomBare} o] ? "" : $o}]
-                set byOcc [expr {$myOcc ne "" && $occ ne "" && $occ eq $myOcc}]
-                if {[$self MixChannel $roomBare]} {
-                    # A channel's nick is the sender's to write; its
-                    # participant id (the from's resource) is the channel's.
-                    set fromRoom $byOcc
-                } else {
-                    set fromRoom [expr {($myNick ne "" && $nick eq $myNick) || $byOcc}]
-                }
-            }
-        }
+        set fromRoom [$self RoomCopyOfOurs $chatJid $msgNode $occ]
         set v [$messagestore reconcile $chatJid $serverId $ownId $originId $ts $occ $archivedOwn $fromRoom]
         switch [dict get $v verdict] {
             confirmed {
@@ -14172,11 +14506,24 @@ snit::type tacky_message {
         # (not in a room's chat, where nothing answers them yet).
         set quick [expr {[IsRoomChatJid $chatJid] ? "" : [ParseQuick $msgNode]}]
         if {$quick ne ""} { lappend fallbackFors urn:xmpp:tmp:quick-response }
+        # XEP-0428 for XEP-0066: the url a sender put in the body for a
+        # reader without OOB (Fluux: "caption\nurl", the url's range
+        # marked) is not caption text where the OOB is the attachment we
+        # show (since 1.3.0; before, the caption read "caption\nurl").
+        set oobFallback [HasOobAttachment $msgNode]
+        if {$oobFallback} { lappend fallbackFors jabber:x:oob }
         set fbRanges {}
         set quoteOnly 0
+        # Whether the reply's quote the sender marked is what goes from the
+        # body (Message.reply_fallback, since 1.3.0): a host then strips no
+        # leading quote lines of its own from what is left.
+        set replyFallback 0
         if {[llength $fallbackFors] > 0} {
             set fbRanges [reply::fallback_ranges $msgNode $body $fallbackFors]
             set stripped [reply::strip_ranges $body $fbRanges]
+            if {$replyId ne "" && [llength [reply::fallback_ranges $msgNode $body urn:xmpp:reply:0]]} {
+                set replyFallback 1
+            }
             if {$quick ne "" && [llength $fbRanges]} {
                 # The words above the buttons, without the blank line
                 # between them; none at all is a message of buttons alone.
@@ -14189,6 +14536,7 @@ snit::type tacky_message {
                 # quote, and that is so: no message, whatever the <body/>.
                 if {[reply::fallback_explicit $msgNode]} {
                     set fbRanges {}
+                    set replyFallback 0
                 } else {
                     set body $stripped
                     set quoteOnly 1
@@ -14196,6 +14544,9 @@ snit::type tacky_message {
             } else {
                 set body $stripped
             }
+            # The caption is what is left above the url, without the line
+            # break before it (trimmed at the end alone, so no offset moves).
+            if {$oobFallback && [llength $fbRanges]} { set body [string trimright $body] }
         }
         # XEP-0372 and XEP-0513 mentions, moved from the body as sent onto
         # the body kept.
@@ -14454,6 +14805,7 @@ snit::type tacky_message {
             notice     $notice \
             call       $serviceCall \
             quick      $quick \
+            reply_fallback $replyFallback \
             {*}[ParsedJinglepub $msgNode]
     }
 
@@ -14703,8 +15055,9 @@ snit::type tacky_message {
     # Does this room message name us? A XEP-0372 mention of our occupant
     # (xmpp:room@service/ournick) or of our account; a XEP-0513 one of our
     # occupant id (only where the room vouches for ids: my_occupant_id is ""
-    # elsewhere), of our bare JID, of everyone in the room or of a role we
-    # hold; or our nick in the text, caseless and as a whole word: not
+    # elsewhere), of our bare JID, of everyone in the room, of a role or
+    # (0.1.1, since 1.3.0) an affiliation we hold or a hat we wear; or our
+    # nick in the text, caseless and as a whole word: not
     # inside a longer one, however the nick starts or ends -- a nick of
     # punctuation or ending in it ("[bot]", "a.") is found as much as a word
     # is. A mention marked <noping/> is the sender's wish that we not be
@@ -14723,12 +15076,14 @@ snit::type tacky_message {
         set me [list $myBare [jid norm $room]/$nick]
         if {[catch {$self MyOccupantIdFor $room} myOcc]} { set myOcc "" }
         set myRole ""
+        set myAff ""
+        set myHats ""
         set quiet 0
         set mayGroup ""
         foreach m $mentions {
             set kind [dict getdef $m kind user]
             set named 0
-            if {$kind in {everyone role}} {
+            if {$kind in {everyone role affiliation hat}} {
                 if {$mayGroup eq ""} { set mayGroup [$self MayMentionGroups $room $senderNick] }
                 if {!$mayGroup} continue
             }
@@ -14740,6 +15095,22 @@ snit::type tacky_message {
                 }
                 set named [expr {$myRole ne "" && [dict getdef $m role ""] eq $myRole
                                  && ![dict getdef $m noping 0]}]
+            } elseif {$kind eq "affiliation"} {
+                # XEP-0513 0.1.1 #owners, #admins, #members, #none: our
+                # affiliation as the room last told it.
+                if {$myAff eq "" && [catch {$client muc my_affiliation -jid $room} myAff]} {
+                    set myAff ""
+                }
+                set named [expr {$myAff ne "" && [dict getdef $m affiliation ""] eq $myAff}]
+            } elseif {$kind eq "hat"} {
+                # #hats: a hat the room shows us wearing (XEP-0317).
+                if {$myHats eq ""} {
+                    set myHats [list]
+                    if {![catch {$client muc occupant -jid $room -nick $nick} occ] && $occ ne ""} {
+                        set myHats [lmap h [dict getdef $occ hats {}] { dict getdef $h uri "" }]
+                    }
+                }
+                set named [expr {[dict getdef $m hat ""] in $myHats}]
             } else {
                 set occ [dict getdef $m occupant_id ""]
                 set mjid [dict getdef $m jid ""]
@@ -14784,8 +15155,9 @@ snit::type tacky_message {
         expr {$myOcc ne "" && [dict get $row occupant_id] eq $myOcc}
     }
 
-    # Whether $senderNick may alert the whole room or a role in it with a
-    # XEP-0513 #channel or role mention: a moderator, or an admin or owner
+    # Whether $senderNick may alert the whole room or a group in it with a
+    # XEP-0513 group mention (#channel, a role, and since 1.3.0 an
+    # affiliation or a hat): a moderator, or an admin or owner
     # of the room, as our MUC state knows the occupant now. XEP-0513 §3.6
     # has the room set who may ("Receiving entities SHOULD ignore a given
     # mention if the sender does not have at least the minimum role
@@ -14881,11 +15253,16 @@ snit::type tacky_message {
                 # A person's JID in a room that vouches: their occupant id.
                 set real [dict get $m jid]
                 dict unset m jid
+                set occ ""
                 if {![catch {$client muc NickOfMention $room "" $real} nick] && $nick ne ""
-                        && ![catch {$client muc MentionIds $room $nick} ids]
-                        && [lindex $ids 0] ne ""} {
-                    dict set m occupant_id [lindex $ids 0]
+                        && ![catch {$client muc MentionIds $room $nick} ids]} {
+                    set occ [lindex $ids 0]
                 }
+                # Someone not here: the id the room last gave them (since 1.3.0).
+                if {$occ eq "" && [catch {$client muc KnownOccupantId $room $real} occ]} {
+                    set occ ""
+                }
+                if {$occ ne ""} { dict set m occupant_id $occ }
             }
             if {[dict exists $m occupant_id] || [dict exists $m jid]} {
                 dict set m kind user
@@ -15033,26 +15410,54 @@ proc ParseMentions {msgNode wireBody fbRanges} {
 
 # The XEP-0513 <mention/>s of a message (urn:xmpp:mentions:0), as Mention
 # dicts indexing the body we keep (begin, end, uri "", kind, and jid,
-# occupant_id or role, noping and active where set), their offsets moved
-# past the fallback spans as ParseMentions moves a reference's. Offsets are
-# a hint: a mention without them gets begin 0 and end 0, and one whose span
-# is not a range of the body or falls in a stripped span is left out. A
-# person is named by occupantid, else by jid (a room's room@service/nick
-# goes to uri: it is an occupant, not a person's JID); a group only in a
-# room ($room, "" outside one), and only those of the room itself:
-# #channel (kind everyone) and the roles #moderators, #participants and
-# #visitors (kind role); a group with a uri naming anything but this room,
-# and the affiliations, hats, spaces and servers, are left out. More than
-# 64 is a message mentioning everyone it can, and none of them are read.
+# occupant_id, role, affiliation or hat, noping and active where set),
+# their offsets moved past the fallback spans as ParseMentions moves a
+# reference's. Two forms are read:
+#   0.1.1 (since 1.3.0, what we send): XEP-0394 markup, <markup
+#     xmlns='urn:xmpp:markup:0'><span start end><mention type target
+#     active/></span></markup>, the span the mention's (several mentions
+#     may share one). `type` is urn:xmpp:mentions:0# and #occupant (target
+#     the occupant id: kind user), #channel (kind everyone), #moderators,
+#     #participants, #visitors (kind role), #owners, #admins, #members,
+#     #none (kind affiliation) or #hats (target the hat's uri: kind hat);
+#     a target where its type names none, none where it needs one, or a
+#     type of another name is no mention. active='true' (or '1') is active.
+#   0.1.0: <mention begin end occupantid|jid|mentions> under the message,
+#     its offsets a hint (begin 0 and end 0 without them), <noping/> and
+#     <active/> children; a person by occupantid, else by jid (a room's
+#     room@service/nick goes to uri: it is an occupant, not a person's
+#     JID); a group by `mentions`, its uri naming this room or nothing.
+# A group is read only in a room ($room, "" outside one). One whose span is
+# not a range of the body or falls in a stripped span is left out. A 0.1.0
+# mention naming what a 0.1.1 one over the same span names is that one
+# (a sender of both forms). More than 64 of either form is a message
+# mentioning everyone it can, and none of them are read.
 proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
-    set els [xsearch $msgNode mention -ns urn:xmpp:mentions:0]
-    if {[llength $els] > 64} { return {} }
     set len [string length $wireBody]
+    # {el start end form}: 0.1.1's spans first (what a reader of both
+    # forms would find first), then 0.1.0's.
+    set items {}
+    set markup [lindex [xsearch $msgNode markup -ns urn:xmpp:markup:0] 0]
+    if {$markup ne ""} {
+        foreach span [xsearch $markup span] {
+            set start [content::markup_attr $span start]
+            set end [content::markup_attr $span end]
+            foreach el [xsearch $span mention -ns urn:xmpp:mentions:0] {
+                lappend items [list $el $start $end 1]
+            }
+        }
+    }
+    foreach el [xsearch $msgNode mention -ns urn:xmpp:mentions:0] {
+        lappend items [list $el [xsearch $el -get @begin] [xsearch $el -get @end] 0]
+    }
+    set n11 [llength [lsearch -all -index 3 $items 1]]
+    if {$n11 > 64 || [llength $items] - $n11 > 64} { return {} }
     set out {}
-    foreach el $els {
-        set b [xsearch $el -get @begin]
-        set e [xsearch $el -get @end]
-        if {$b eq "" && $e eq ""} {
+    # MentionSameKey -> index in $out of a 0.1.1 mention.
+    set seen [dict create]
+    foreach item $items {
+        lassign $item el b e v11
+        if {!$v11 && $b eq "" && $e eq ""} {
             set nb 0
             set ne 0
         } else {
@@ -15064,6 +15469,16 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
             incr ne
         }
         set m [dict create begin $nb end $ne uri ""]
+        if {$v11} {
+            set m [MentionOfType $m [xsearch $el -get @type] [xsearch $el -get @target] $room]
+            if {$m eq ""} continue
+            if {[string tolower [xsearch $el -get @active]] in {true 1}} { dict set m active 1 }
+            if {[dict get $m kind] in {user everyone role}} {
+                dict set seen [MentionSameKey $m] [llength $out]
+            }
+            lappend out $m
+            continue
+        }
         set group [xsearch $el -get @mentions]
         if {$group ne ""} {
             if {$room eq "" || ![regexp {^urn:xmpp:mentions:0#([a-z]+)$} $group -> what]} continue
@@ -15094,9 +15509,64 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
         }
         if {[llength [xsearch $el noping -ns urn:xmpp:mentions:0]] > 0} { dict set m noping 1 }
         if {[llength [xsearch $el active -ns urn:xmpp:mentions:0]] > 0} { dict set m active 1 }
+        # A sender of both forms (MentionNodes, during the move to 0.1.1)
+        # says one mention twice: 0.1.0's over the span a 0.1.1 one already
+        # names the same way is that one, its modifiers added.
+        set key [MentionSameKey $m]
+        if {[dict exists $seen $key]} {
+            set i [dict get $seen $key]
+            set kept [lindex $out $i]
+            foreach f {noping active} {
+                if {[dict exists $m $f]} { dict set kept $f 1 }
+            }
+            lset out $i $kept
+            continue
+        }
         lappend out $m
     }
     return $out
+}
+
+# What makes two parsed <mention/>s one (ParseExplicitMentions): the span
+# and whom or which group it names.
+proc MentionSameKey {m} {
+    list [dict get $m begin] [dict get $m end] [dict getdef $m kind ""] \
+        [dict getdef $m role ""] [dict getdef $m occupant_id ""]
+}
+
+# A XEP-0513 0.1.1 mention's `type` and `target` onto the Mention dict $m,
+# or "" for none (ParseExplicitMentions): §4's rule that the target is
+# there exactly where the type names one, and groups only in a room.
+proc MentionOfType {m type target room} {
+    if {![regexp {^urn:xmpp:mentions:0#([a-z]+)$} $type -> what]} { return "" }
+    set roles {moderators moderator participants participant visitors visitor}
+    set affs {owners owner admins admin members member none none}
+    if {$what eq "occupant"} {
+        if {$target eq ""} { return "" }
+        dict set m kind user
+        dict set m occupant_id [string range $target 0 255]
+        return $m
+    }
+    if {$room eq ""} { return "" }
+    if {$what eq "hats"} {
+        if {$target eq ""} { return "" }
+        dict set m kind hat
+        dict set m hat [string range $target 0 1023]
+        return $m
+    }
+    if {$target ne ""} { return "" }
+    if {$what eq "channel"} {
+        dict set m kind everyone
+    } elseif {[dict exists $roles $what]} {
+        dict set m kind role
+        dict set m role [dict get $roles $what]
+    } elseif {[dict exists $affs $what]} {
+        dict set m kind affiliation
+        dict set m affiliation [dict get $affs $what]
+    } else {
+        return ""
+    }
+    return $m
 }
 
 # A mention's uri has two forms. The row, the host's -mentions and every
@@ -15325,34 +15795,63 @@ proc CheckMentions {body mentions} {
 
 # The nodes of the mentions a row keeps, their offsets moved $shift code
 # points on (the reply quote the wire body starts with): a person's XEP-0372
-# <reference type='mention'/> and, when ResolveMentions found who it names,
-# its XEP-0513 <mention/> by occupantid or jid; a group's <mention/> alone,
-# #channel or the role's, with no span when it marks none.
+# <reference type='mention'/>; XEP-0513 0.1.0's <mention/> under the message
+# as libtacky up to 1.2.25 sent it (begin and end where it marks a span; a
+# person by occupantid, else by bare jid, a group by mentions='...#channel'
+# or the role's group), which mod_apush, the Matrix gateway and readers of
+# 0.1.0 take; and, during the move to XEP-0513 0.1.1 (since 1.3.0), beside
+# it the 0.1.1 <mention/> in one XEP-0394 <markup/>, a <span/> per range
+# marked: #occupant with the id, #channel, or the role's group. 0.1.1 names
+# a person by occupant id alone and cannot say a group that marks no span,
+# so those go as 0.1.0's alone. A reader of both takes the two as one
+# mention (ParseExplicitMentions).
 proc MentionNodes {mentions shift} {
     set out {}
+    # span key {begin end} -> the 0.1.1 <mention/>s over it, in order.
+    set spans [dict create]
     foreach m $mentions {
         set b [dict get $m begin]
         set e [dict get $m end]
-        set span [expr {$e > $b
-            ? [list -begin [expr {$b + $shift}] -end [expr {$e + $shift}]] : {}}]
+        set hasSpan [expr {$e > $b}]
+        set span [expr {$hasSpan ? [list -begin [expr {$b + $shift}] -end [expr {$e + $shift}]] : {}}]
         set kind [dict getdef $m kind ""]
         if {$kind in {"" user}} {
             lappend out [j reference -ns urn:xmpp:reference:0 -type mention \
                 {*}$span -uri [MentionUriWire [dict get $m uri]]]
         }
+        set what {}
         switch -- $kind {
             user {
                 if {[dict getdef $m occupant_id ""] ne ""} {
                     set who [list -occupantid [dict get $m occupant_id]]
+                    set what [list -type urn:xmpp:mentions:0#occupant -target [dict get $m occupant_id]]
                 } elseif {[dict getdef $m jid ""] ne ""} {
                     set who [list -jid [dict get $m jid]]
                 } else continue
             }
-            everyone { set who {-mentions urn:xmpp:mentions:0#channel} }
-            role     { set who [list -mentions urn:xmpp:mentions:0#[dict get $m role]s] }
+            everyone {
+                set who {-mentions urn:xmpp:mentions:0#channel}
+                set what {-type urn:xmpp:mentions:0#channel}
+            }
+            role {
+                set who [list -mentions urn:xmpp:mentions:0#[dict get $m role]s]
+                set what [list -type urn:xmpp:mentions:0#[dict get $m role]s]
+            }
             default  continue
         }
         lappend out [j mention -ns urn:xmpp:mentions:0 {*}$span {*}$who]
+        if {$hasSpan && $what ne {}} {
+            dict lappend spans [list [expr {$b + $shift}] [expr {$e + $shift}]] \
+                [j mention -ns urn:xmpp:mentions:0 {*}$what]
+        }
+    }
+    if {[dict size $spans]} {
+        set spanNodes [lmap key [dict keys $spans] {
+            lassign $key sb se
+            set els [dict get $spans $key]
+            j span -start $sb -end $se { foreach el $els { j #as-is $el } }
+        }]
+        lappend out [j markup -ns urn:xmpp:markup:0 { foreach n $spanNodes { j #as-is $n } }]
     }
     return $out
 }
@@ -16046,6 +16545,71 @@ proc ExtractAttachments {msgNode body} {
     return $atts
 }
 
+# The tombstone an archive keeps in a retracted message's place, as
+# {by B reason R stamp S} (S microseconds, "" when it gives none), or "":
+# XEP-0424's <retracted xmlns='urn:xmpp:message-retract:1' stamp/>, with
+# XEP-0425's <moderated by xmlns='urn:xmpp:message-moderate:1'/> and
+# <reason/> inside for a room's moderation, and the legacy <moderated
+# xmlns='urn:xmpp:message-moderate:0' by><retracted
+# xmlns='urn:xmpp:message-retract:0'/><reason/></moderated>. The moderator
+# and reason are a room's word alone (TombstoneModeration); a moderator
+# that is no JID is none.
+proc ArchiveTombstone {msgNode} {
+    set by ""
+    set reason ""
+    set ret [lindex [xsearch $msgNode retracted -ns urn:xmpp:message-retract:1] 0]
+    if {$ret ne ""} {
+        set by [xsearch $ret moderated -ns urn:xmpp:message-moderate:1 -get @by]
+        set reason [xsearch $ret reason -get body]
+        set stamp [xsearch $ret -get @stamp]
+    } else {
+        set mod [lindex [xsearch $msgNode moderated -ns urn:xmpp:message-moderate:0] 0]
+        if {$mod eq ""} { return "" }
+        set old [lindex [xsearch $mod retracted -ns urn:xmpp:message-retract:0] 0]
+        if {$old eq ""} { return "" }
+        set by [xsearch $mod -get @by]
+        set reason [xsearch $mod reason -get body]
+        set stamp [xsearch $old -get @stamp]
+    }
+    if {$by ne "" && ![jid valid $by]} { set by "" }
+    set us [expr {$stamp eq "" ? "" : [ParseTimestamp $stamp]}]
+    dict create by [string range $by 0 3071] reason [string range $reason 0 1023] stamp $us
+}
+
+# {moderated_by reason} a tombstone leaves on the row: a room's word alone,
+# as a live moderation's (ParseRetraction). A tombstone in a message's place
+# keeps its author's room/nick as its from (Prosody's), which an occupant can
+# send as well, so its moderator and reason are nobody's (RV26 M10): the
+# room's archived broadcast of the moderation, from the bare room JID, names
+# them on the row (ApplyRetractVerdict fills a retracted row that names
+# none). Only a tombstone from the bare room JID, moderated by one of the
+# room's own occupants, names them itself. Nobody moderates a 1:1 or a PM.
+proc TombstoneModeration {chatJid msgNode tomb} {
+    if {![IsRoomChatJid $chatJid]} { return {"" ""} }
+    set room [jid norm [regsub {\?join$} $chatJid {}]]
+    set from [xsearch $msgNode -get @from]
+    set by [dict get $tomb by]
+    if {![jid valid $from] || [jid resource $from] ne "" || [jid norm $from] ne $room
+            || $by eq "" || [jid norm [jid bare $by]] ne $room} {
+        return {"" ""}
+    }
+    list $by [dict get $tomb reason]
+}
+
+# Whether a message carries an XEP-0066 <x/> url ExtractAttachments takes
+# as an attachment (a remote url that is no XEP-0483 meeting's link): the
+# message whose body a <fallback for='jabber:x:oob'/> may mark.
+proc HasOobAttachment {msgNode} {
+    set urls [xsearch $msgNode x -ns jabber:x:oob url -gather body]
+    if {![llength $urls]} { return 0 }
+    set meetingUris [xsearch $msgNode invite -ns urn:xmpp:call-invites:0 \
+        external -ns urn:xmpp:call-invites:0 -gather @uri]
+    foreach url $urls {
+        if {[string trim $url] ni $meetingUris && [is_remote_attachment_url $url]} { return 1 }
+    }
+    return 0
+}
+
 # XEP-0447 Stateless File Sharing: a <file-sharing/> carrying XEP-0446
 # metadata and the <sources/> it can be had from -- a plain
 # <url-data target=.../> (XEP-0103), or under XEP-0448 an <encrypted/> with
@@ -16657,6 +17221,30 @@ proc AnimationNode {} {
 proc ValidSha256 {h} {
     if {$h eq "" || ![regexp {^[A-Za-z0-9+/]{43}=$} $h]} { return 0 }
     return 1
+}
+
+# A fresh id for a stanza we send, its @id and its XEP-0359 origin-id: a
+# random UUID (RFC 9562 version 4), as XEP-0359 §2.1 recommends, which says
+# nothing of when it was sent and cannot be guessed (XEP-0359 §3, XEP-0424
+# §5.2: globally unique). Through 1.2.25 it was the send's
+# `clock microseconds`, the row's key as well; the key is still that, the
+# id no longer. rand() stands in where the CSPRNG is missing (an id is no
+# secret, but such ids can be guessed): said once in the log (RV26 L22).
+proc new_wire_id {} {
+    if {[catch {::tacky::omemo::random 16} r] || [string length $r] != 16} {
+        if {![info exists ::tacky_message_weak_ids]} {
+            set ::tacky_message_weak_ids 1
+            jlog warn "message: no CSPRNG (::tacky::omemo::random): stanza ids come from rand() and can be guessed"
+        }
+        set r ""
+        for {set i 0} {$i < 16} {incr i} {
+            append r [binary format c [expr {int(rand() * 256)}]]
+        }
+    }
+    binary scan $r H* hex
+    set hex [string replace $hex 12 12 4]
+    set hex [string replace $hex 16 16 [string index 89ab [expr {"0x[string index $hex 16]" & 3}]]]
+    return [string range $hex 0 7]-[string range $hex 8 11]-[string range $hex 12 15]-[string range $hex 16 19]-[string range $hex 20 31]
 }
 
 # A fresh XEP-0447 file-sharing id.

@@ -44,6 +44,9 @@ namespace eval ::test::moodgeo_int {
         }]
         foreach a [list $JULIET $OTHER] { server_befriend $ROMEO $a }
         wait_expected $seen
+        # romeo's session must hold each contact's caps for his mood and
+        # location to reach them by +notify (helpers.tcl).
+        foreach a [list $JULIET $OTHER] { server_resend_presence $ROMEO $a }
         # Our own PEP features, which the location's privacy gate reads.
         set deadline [expr {[clock milliseconds] + 5000}]
         while {[[tacky client $ROMEO] pubsub ownFeature \

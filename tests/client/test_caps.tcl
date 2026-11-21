@@ -374,6 +374,116 @@ test caps-non-sha1-ver-is-not-asked {a ver under a hash this client cannot check
     c.conn get_written
 } -result {}
 
+# PA2 L9 (the protocol audit of 2026-11-19): XEP-0115 §5.4 step 2.
+test caps-unknown-hash-asks-the-full-jid-itself {a contact's <c/> under a hash we do not do has its full JID asked its own disco#info, with no node, and the answer is that resource's client and makes it callable} {*}$caps_common -body {
+    c roster StoreItem [j item -jid friend@example.com -subscription both]
+    c.conn clear
+    c.conn feed [j presence -from friend@example.com/phone {
+        j c -ns http://jabber.org/protocol/caps -hash sha-256 \
+            -node http://example.com -ver dGhpcyBpcyBub3Qgc2hhLTE=
+    }]
+    set req [lindex [c.conn get_written] end]
+    set asked [list [xsearch $req -get @to] [xsearch $req query -ns http://jabber.org/protocol/disco#info -get @node]]
+    set before [c presence resources -jid friend@example.com]
+    c.conn feed [j iq -type result -from friend@example.com/phone -id [xsearch $req -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category client -type phone -name Phone
+            foreach f {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio
+                    urn:xmpp:jingle:transports:ice-udp:1 urn:xmpp:jingle-message:0} {
+                j feature -var $f
+            }
+        }
+    }]
+    set client [dict get [c presence resources -jid friend@example.com] phone client]
+    list $asked [dict get $before phone client] [dict get $client name] [dict get $client type] \
+        [c.caps callable friend@example.com] [c.caps discoFor dGhpcyBpcyBub3Qgc2hhLTE=]
+} -result {{friend@example.com/phone {}} {} Phone phone 1 {}}
+
+test caps-unknown-hash-answer-is-asked-once-and-forgotten-with-the-resource {the same ver again asks nothing, another ver asks again, and an unavailable drops what the resource said} {*}$caps_common -body {
+    c roster StoreItem [j item -jid friend@example.com -subscription both]
+    set out {}
+    foreach ver {AAAA AAAA BBBB} {
+        c.conn clear
+        c.conn feed [j presence -from friend@example.com/phone {
+            j c -ns http://jabber.org/protocol/caps -hash sha-256 -node http://example.com -ver $ver
+        }]
+        set req [lindex [c.conn get_written] end]
+        lappend out [llength [c.conn get_written]]
+        if {$req ne ""} {
+            c.conn feed [j iq -type result -from friend@example.com/phone -id [xsearch $req -get @id] {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category client -type pc -name PC
+                }
+            }]
+        }
+    }
+    lappend out [dict get [c presence resources -jid friend@example.com] phone client name]
+    c.conn feed [j presence -type unavailable -from friend@example.com/phone]
+    c.conn feed [j presence -from friend@example.com/phone {
+        j c -ns http://jabber.org/protocol/caps -hash sha-256 -node http://example.com -ver BBBB
+    }]
+    lappend out [dict get [c presence resources -jid friend@example.com] phone client]
+} -result {1 0 1 PC {}}
+
+test caps-unknown-hash-of-a-stranger-or-occupant-asks-nothing {a stranger's or a room occupant's <c/> under a hash we do not do asks no disco#info} {*}$caps_common -body {
+    c.conn clear
+    c.conn feed [j presence -from stranger@example.com/x {
+        j c -ns http://jabber.org/protocol/caps -hash sha-256 -node http://example.com -ver AAAA
+    }]
+    c.conn feed [j presence -from room@conference.example.com/nick {
+        j c -ns http://jabber.org/protocol/caps -hash sha-256 -node http://example.com -ver AAAA
+        j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation none }
+    }]
+    c.conn get_written
+} -result {}
+
+# RV26 L13: a sha-1 ver is base64, never "jid:...", the key JidOnly queries go under.
+test caps-a-ver-naming-a-jid-is-refused \
+    {a contact's sha-1 <c ver='jid:...'/> naming another's full JID asks nothing, and that JID's own <c/> under a hash we do not do is still asked at once} {*}$caps_common -body {
+    c roster StoreItem [j item -jid friend@example.com -subscription both]
+    c roster StoreItem [j item -jid victim@example.com -subscription both]
+    c.conn clear
+    c.conn feed [j presence -from friend@example.com/phone {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 \
+            -node http://example.com -ver jid:victim@example.com/pc
+    }]
+    set first [llength [c.conn get_written]]
+    c.conn feed [j presence -from victim@example.com/pc {
+        j c -ns http://jabber.org/protocol/caps -hash sha-256 -node http://example.com -ver AAAA
+    }]
+    list $first [lmap st [c.conn get_written] { xsearch $st -get @to }]
+} -result {0 victim@example.com/pc}
+
+# PA2 L10: XEP-0115 §6.1.
+proc caps_own_vers {} {
+    lmap st [c.conn get_written] {
+        if {[dict get $st tag] ne "presence" || [xsearch $st -get @to] ne ""} continue
+        xsearch $st c -ns http://jabber.org/protocol/caps -get @ver
+    }
+}
+
+test caps-a-feature-change-sends-our-presence-once {on a live stream features added in one turn send our presence again once, with the new ver; nothing while the link is down, and at the resume after} {*}$caps_common -body {
+    c.conn configure -bound-jid user@test.example.com/res
+    c.conn fire_ready 0
+    update idletasks
+    set ver0 [c.caps own]
+    c.conn clear
+    c.caps addFeature urn:example:one
+    c.caps addFeature urn:example:two
+    update idletasks
+    set live [caps_own_vers]
+    set ver1 [dict get [c.caps own] ver]
+    c.conn fire_state waiting
+    c.conn clear
+    c.caps removeFeature urn:example:two
+    update idletasks
+    set down [caps_own_vers]
+    c.conn fire_ready 1
+    update idletasks
+    list [expr {$live eq [list $ver1]}] [expr {$ver1 ne [dict get $ver0 ver]}] $down \
+        [expr {[caps_own_vers] eq [list [dict get [c.caps own] ver]]}]
+} -result {1 1 {} 1}
+
 test caps-cache-is-bounded {past MaxCached verification strings the oldest are evicted rather than the cache growing} {*}$caps_common -body {
     set ::tacky_caps::MaxCached 3
     try {

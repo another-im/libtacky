@@ -119,6 +119,69 @@ test sm-r11-resume-offers-the-durable-count {a resume offers the h the host made
 # A burst handled and never made durable (its commit failed and was rolled
 # back) is redelivered after the resume; the first durable on the resumed
 # stream acks only what was handled again (the audit of 2026-10-26 #6).
+test sm-a-resume-goes-first-to-the-enabled-location {an <enabled location/> is where the resume dials first, STARTTLS kept and the domain unchanged; a resume there keeps it; a dial there that fails before Ready is followed at once by one to the usual endpoint, the id still offered; an unusable location is ignored (XEP-0198 §3, PA2 L6)} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100} -host ""]
+    set ::rig::Server(location) node2.example.test:5299
+    rig::connect
+    rig::events
+    set where {apply {{} {
+        set c [mockstream::config [rig::h]]
+        list [dict getdef $c host srv] [dict getdef $c port -] [dict get $c domain]
+    }}}
+    drop
+    rig::advance 100
+    set out [list [{*}$where]]
+    rig::open
+    rig::login
+    lappend out [string match *<resume* [rig::wire]] [rig::st ready]
+    rig::events
+    drop
+    rig::advance 100
+    lappend out [{*}$where]
+    # The location refuses the connection: at once to the usual endpoint.
+    mockstream::closed [rig::h] refused "connection refused"
+    rig::drain
+    lappend out [{*}$where] [rig::st resumable]
+    rig::open
+    rig::login
+    lappend out [string match *<resume* [rig::wire]]
+    # A location that is no host is not followed.
+    set S [rig::new -autoreconnect 1 -backoff {100} -host ""]
+    set ::rig::Server(location) "not a host!"
+    rig::connect
+    drop
+    rig::advance 100
+    lappend out [{*}$where]
+} -result {{node2.example.test 5299 example.test} 1 1 {node2.example.test 5299 example.test} {srv - example.test} 1 1 {srv - example.test}}
+
+test sm-the-enabled-location-gives-way-to-a-named-host-or-proxy {an account that names its host, or a proxy, resumes where it always dials, not at the <enabled location/>; and a certificate refused at the location asks nothing of the host, the usual endpoint following at once (RV26 L2)} -body {
+    set where {apply {{} {
+        set c [mockstream::config [rig::h]]
+        list [dict getdef $c host srv] [dict getdef $c port -]
+    }}}
+    set out {}
+    foreach opts {{} {-proxy socks5://127.0.0.1:9050}} {
+        set S [rig::new -autoreconnect 1 -backoff {100} {*}$opts]
+        set ::rig::Server(location) node2.example.test:5299
+        rig::connect
+        rig::events
+        drop
+        rig::advance 100
+        lappend out [{*}$where]
+    }
+    set S [rig::new -autoreconnect 1 -backoff {100} -host ""]
+    set ::rig::Server(location) node2.example.test:5299
+    rig::connect
+    rig::events
+    drop
+    rig::advance 100
+    lappend out [lindex [{*}$where] 0]
+    mockstream::cert [rig::h] {host node2.example.test reason untrusted sha256 ab}
+    mockstream::closed [rig::h] tls "certificate refused"
+    set types [rig::types]
+    lappend out [expr {"certificate_untrusted" in $types}] [lindex [{*}$where] 0] [rig::st resumable]
+} -result {{127.0.0.1 1} {127.0.0.1 1} node2.example.test 0 srv 1}
+
 test sm-r11-a-resume-forgets-what-was-handled-and-not-durable {handled 3 with 1 durable, then a resume: the server sends 2 and 3 again; once 2 is handled and durable the <a/> says 2, not 3} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     in a; in b; in c
@@ -774,6 +837,28 @@ test sm-r14-close-drops-the-id-and-keeps-the-queue {close forgets the id and kee
     lappend out [string match *<resume* $w] [string match *id='m1'* $w]
 } -result {0 1 0 1}
 
+test sm-a-close-says-the-last-durable-count-before-the-footer {a graceful close with stream management on writes one last <a/> with what the host made durable, a stanza handled but not stored left out (XEP-0198 §4); without stream management nothing (PA2 L5)} -body {
+    set S [ready]
+    in a; in b; in c
+    rig::events
+    tacky::xmpp::session::handled $S 3
+    tacky::xmpp::session::durable $S
+    rig::wire
+    in d
+    tacky::xmpp::session::handled $S 4
+    tacky::xmpp::session::close $S
+    set out [list [rig::wire]]
+    set S [rig::new]
+    set ::rig::Server(enabled) 0
+    rig::connect
+    in a
+    tacky::xmpp::session::handled $S 1
+    tacky::xmpp::session::durable $S
+    rig::wire
+    tacky::xmpp::session::close $S
+    lappend out [string match *<a* [rig::wire]]
+} -result {{<a xmlns='urn:xmpp:sm:3' h='3'/></stream:stream>} 0}
+
 test sm-r14-the-enable-refused-runs-without {an <enable/> the server refuses leaves the stream ready without stream management} -body {
     set S [rig::new]
     set ::rig::Server(enabled) 0
@@ -1371,39 +1456,6 @@ proc reopen {} {
     rig::drain
     rig::login
 }
-
-test sm-location-a-resume-dials-the-servers-location-first {§5: the <enabled location/> of the id held is where the resume dial goes (STARTTLS kept, its port named), and after the resume the next drop goes there again} -body {
-    set S [rig::new -autoreconnect 1 -backoff {100}]
-    set ::rig::Server(location) {[2001:db8::7]:5223}
-    rig::connect
-    rig::events; rig::wire
-    set first [dialled]
-    drop
-    rig::advance 100
-    set second [dialled]
-    reopen
-    set w [rig::wire]
-    set r [rig::st ready]
-    drop
-    rig::advance 100
-    list $first $second [string match *<resume* $w] $r [dialled]
-} -result {{127.0.0.1 1 0} {2001:db8::7 5223 0} 1 1 {2001:db8::7 5223 0}}
-
-test sm-location-a-failed-dial-there-falls-back-at-once {§5: "if reconnection to that location fails, the standard XMPP connection algorithm applies": the next dial, at once and still offering the id, goes to the configured endpoint} -body {
-    set S [rig::new -autoreconnect 1 -backoff {100 20000}]
-    set ::rig::Server(location) other.example.test
-    rig::connect
-    rig::events; rig::wire
-    drop
-    rig::advance 100
-    set at [dialled]
-    mockstream::closed [rig::h] eof "connection refused"
-    rig::drain
-    rig::advance 1
-    set back [dialled]
-    reopen
-    list $at $back [string match *<resume* [rig::wire]] [rig::st ready]
-} -result {{other.example.test 5222 0} {127.0.0.1 1 0} 1 1}
 
 test sm-location-a-fresh-session-forgets-it {a refused resume binds afresh: the location of the old id goes with it, and the new <enabled/> naming none leaves the configured endpoint} -body {
     set S [rig::new -autoreconnect 1 -backoff {100}]

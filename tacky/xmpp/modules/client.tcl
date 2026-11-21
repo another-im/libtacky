@@ -333,7 +333,30 @@ snit::type tacky_client {
             $self TakeOver
             return
         }
+        catch {$conn configure -lang [$self Language]}
         $conn connect
+    }
+
+    # The user's language as a BCP 47 tag: the installation's `language`
+    # setting, else the locale the environment names; "" when neither says
+    # or what they say is no tag. The stream header's xml:lang (conn -lang)
+    # and serverinfo's choice among an operator's texts.
+    method Language {} {
+        set lang ""
+        catch {set lang [$options(-owner) setting get -key language]}
+        if {$lang eq ""} {
+            foreach var {LC_ALL LC_MESSAGES LANG} {
+                if {[info exists ::env($var)] && $::env($var) ne ""} {
+                    set lang $::env($var)
+                    break
+                }
+            }
+            set lang [lindex [split $lang .@] 0]
+            if {$lang in {C POSIX}} { set lang "" }
+        }
+        set lang [string map {_ -} $lang]
+        if {![regexp {^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$} $lang]} { return "" }
+        return $lang
     }
 
     # -- the stream across a tier switch ---------------------------------------
@@ -367,7 +390,7 @@ snit::type tacky_client {
 
     # The conn callbacks a client sets (the constructor's list).
     typevariable CONN_CALLBACKS {-emit -onbound -onready -onautherror
-        -onresourceconflict -ondisconnect -oninterrupted -onclosed
+        -onresourceconflict -onreplaced -ondisconnect -oninterrupted -onclosed
         -onsuspended -onfasttoken -onfasttokenrejected -onfasttokenused
         -onoauthtokenrejected -oncertificate -onstanza -oniapkept}
     # At most this many presences in the ledger; the oldest go first.
@@ -558,6 +581,10 @@ snit::type tacky_client {
         $self CallInboxReplay
     }
 
+    # Our caps elements on the stream (WireCaps): caps.tcl's resend says
+    # nothing when they are its own already.
+    method wireCaps {} { return $WireCaps }
+
     # Our own available broadcast presence, written now; its caps are the
     # wire's from here.
     method WritePresence {stanza} {
@@ -732,6 +759,7 @@ snit::type tacky_client {
             -onready [mymethod OnReady] \
             -onautherror [mymethod OnAuthError] \
             -onresourceconflict [mymethod OnResourceConflict] \
+            -onreplaced [mymethod OnReplaced] \
             -ondisconnect [mymethod OnDisconnect] \
             -oninterrupted [mymethod OnInterrupted] \
             -onclosed [mymethod OnClosed] \
@@ -1330,6 +1358,17 @@ snit::type tacky_client {
         $conn connect
     }
 
+    # The server ended our stream for another that bound the same resource
+    # (a second device with this -client-name, or a restored backup): a new
+    # resource, persisted, for the redial the session makes by itself under
+    # its backoff, so the two stop replacing each other (RV26 H1).
+    method OnReplaced {} {
+        if {[llength $Unregistering] || $Removed} return
+        set acc [jid bare $options(-jid)]
+        set new [$options(-owner) account reroll_resource -acc $acc]
+        $conn configure -resource $new
+    }
+
     # XEP-0077 password change. A server that answers with a form (3.3) is
     # sent it filled, once: the username, -old_password (the stored password
     # when it is not given) and the new one (tacky_register FillPasswordForm).
@@ -1337,6 +1376,10 @@ snit::type tacky_client {
         array set opts {-command "" -onerror "" -old_password ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $self account change_password $opts(-command) $opts(-onerror)]
+        set why [::tacky_register::PasswordRefusal [$conn status]]
+        if {$why ne ""} {
+            error "The password is not changed: $why"
+        }
 
         set payload [j query -ns jabber:iq:register {
             j username -body [$conn cget -username]
@@ -1950,7 +1993,9 @@ snit::type tacky_client {
         # A call that came while no client of ours was on the stream, read
         # before the page is sealed (calls ObserveArchive): ended there, it
         # ends here; still ringing, it rings.
-        if {[catch {$calls ObserveArchive $results} err]} {
+        set more [expr {![dict get $result complete] && $last ne "" && [llength $results]
+            && $page < $CALL_WALK_PAGES}]
+        if {[catch {$calls ObserveArchive $results $more} err]} {
             jlog warn "call tier: the archive page's calls not read: $err" -obj $self
         }
         if {[llength $results]} {

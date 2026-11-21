@@ -98,6 +98,9 @@ pub struct Config {
     /// once the whole group failed. Off: one target at a time, each one's
     /// own addresses still raced (RFC 8305).
     pub happy_eyeballs: bool,
+    /// A BCP 47 tag, xml:lang on the header the core writes itself (the
+    /// STARTTLS preamble's; RFC 6120 §4.7.4); "" none.
+    pub lang: String,
     /// A SOCKS5 proxy every candidate is dialled through, named to it and
     /// never resolved here. Through one, [`Endpoint::Srv`] looks nothing
     /// up -- neither SRV nor XEP-0156's host-meta, both of which would ask
@@ -124,6 +127,7 @@ impl Config {
             discover_websocket: false,
             step_timeout: STEP_TIMEOUT,
             happy_eyeballs: false,
+            lang: String::new(),
             proxy: None,
             srv_lookup: None,
             host_meta_at: None,
@@ -1070,7 +1074,24 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
             Err(e) => ctx.log(LogLevel::Debug, format!("XEP-0156: {e}")),
         }
     }
-    Err(walk.end(domain))
+    let mut f = walk.end(domain);
+    if cfg.endpoint == Endpoint::Srv && cfg.proxy.is_some() {
+        // The lookup stays skipped (a DNS query outside the proxy says
+        // which server this user talks to), so a domain that delegates by
+        // SRV is unreachable this way: the error says what to do about it
+        // (RFC 6120 §3.2.1, PA2 L4).
+        f.reason = proxied_srv_hint(&f.reason, domain);
+    }
+    Err(f)
+}
+
+/// A failed proxied dial of `<domain>:5222` (no SRV lookup through a
+/// proxy): the reason, and that the server must be named to be reached.
+fn proxied_srv_hint(reason: &str, domain: &str) -> String {
+    format!(
+        "{reason}; through a proxy the domain's SRV records are not looked up, so a server that is not \
+         at {domain}:5222 must be named in the account's server (host and port) setting"
+    )
 }
 
 /// What the candidates of a walk said, for the CLOSED that ends it: the
@@ -1216,8 +1237,13 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
     let deadline = Instant::now() + timeout;
     bound(t, Some(timeout));
     let to = escape(&cfg.domain).map_err(|e| Fail::new(ClosedCode::Io, e))?;
+    let lang = if cfg.lang.is_empty() {
+        String::new()
+    } else {
+        format!(" xml:lang='{}'", escape(&cfg.lang).map_err(|e| Fail::new(ClosedCode::Io, e))?)
+    };
     let header = format!(
-        "<?xml version='1.0'?><stream:stream to='{to}' version='1.0' xmlns='{NS_CLIENT}' xmlns:stream='{NS_STREAM}'>"
+        "<?xml version='1.0'?><stream:stream to='{to}'{lang} version='1.0' xmlns='{NS_CLIENT}' xmlns:stream='{NS_STREAM}'>"
     );
     t.write_all(header.as_bytes()).map_err(io)?;
     ctx.trace(TraceDir::Out, header);
@@ -1355,6 +1381,12 @@ fn serve(ctx: &Ctx) {
     let mut buf: Vec<u8> = Vec::with_capacity(16 * 1024);
     // The WebSocket sweep stopped at the cap with frames left in tungstenite.
     let mut held = false;
+    // The last bytes read, for a polite close: the server's footer may have
+    // come before the host's close reached this thread (both at once, a
+    // server ending the stream as the host does), and been read here as
+    // input; the wait for it then starts from what is already here rather
+    // than waiting out the grace for a footer that came (2026-11-20).
+    let mut tail: Vec<u8> = Vec::new();
     loop {
         // 1. The host's orders.
         let (ops, stalled) = {
@@ -1389,7 +1421,7 @@ fn serve(ctx: &Ctx) {
                         };
                         if write_counted(ctx, &mut t, f).is_ok() {
                             let deadline = lock(&ctx.inner.shared).close_by.unwrap_or_else(|| Instant::now() + CLOSE_GRACE);
-                            await_footer(ctx, &mut t, framing, deadline);
+                            await_footer(ctx, &mut t, framing, deadline, std::mem::take(&mut tail));
                         }
                     }
                     // RFC 8446 §6.1: the TLS ends with close_notify, not a
@@ -1498,6 +1530,10 @@ fn serve(ctx: &Ctx) {
             let mut g = lock(&ctx.inner.shared);
             g.bytes_in += buf.len() as u64;
             drop(g);
+            tail.extend_from_slice(&buf);
+            if tail.len() > TAIL_KEEP {
+                tail.drain(..tail.len() - TAIL_KEEP);
+            }
             items.push(Item::Bytes(std::mem::take(&mut buf)));
         }
         let ended = end.is_some() || ended_by_server;
@@ -1541,20 +1577,25 @@ fn fail(ctx: &Ctx, t: &Transport, code: ClosedCode, reason: String) {
     }
 }
 
+/// How much of the input the I/O thread keeps for [`await_footer`]: room
+/// for the longest footer, the framed `<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>`,
+/// with what may follow it in the same read.
+const TAIL_KEEP: usize = 128;
+
 /// After our footer: the server's, its hang-up, `deadline` (the polite
 /// close's call plus [`CLOSE_GRACE`]) or the sooner end the host set
 /// ([`Stream::finish`], looked at every [`HURRY_LOOK`]), whichever comes
 /// first (the runner's `await_footer`). What the server sends meanwhile is
 /// read and dropped, so the socket ends with nothing unread (a reset).
-fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instant) {
-    let footer: &[u8] = match framing {
-        Framing::Open => b"</stream:stream>",
-        Framing::Framed => b"<close",
-    };
+/// `seen` is the tail of what the thread read before the close (at most
+/// [`TAIL_KEEP`] bytes): a footer already in it ends the wait at once.
+fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instant, mut seen: Vec<u8>) {
+    if holds_footer(&seen, framing) {
+        return;
+    }
     // What was read, searched for the footer: only its last bytes are kept
     // between reads (a footer split across two still matches), so a server
     // that floods during the grace costs a bounded buffer and no rescan.
-    let mut seen: Vec<u8> = Vec::new();
     let mut buf = Vec::new();
     loop {
         let by = match lock(&ctx.inner.shared).finish_by {
@@ -1570,10 +1611,10 @@ fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instan
             Ok(0) => return,
             Ok(_) => {
                 seen.extend_from_slice(&buf);
-                if seen.windows(footer.len()).any(|w| w == footer) {
+                if holds_footer(&seen, framing) {
                     return;
                 }
-                let keep = footer.len() - 1;
+                let keep = TAIL_KEEP;
                 if seen.len() > keep {
                     seen.drain(..seen.len() - keep);
                 }
@@ -1584,9 +1625,59 @@ fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instan
     }
 }
 
+/// Whether `seen` holds the server's footer: `</stream:stream>` on a TCP
+/// stream; on a WebSocket a `<close` element whose start tag names the
+/// framing namespace (RFC 7395), so another namespace's `<close/>` (XEP-0047's IBB
+/// close inside an iq) does not end the wait for the real one (RV26 L7).
+/// A start tag cut off by the end of `seen` does not match yet; the caller
+/// keeps [`TAIL_KEEP`] bytes, more than such a tag.
+fn holds_footer(seen: &[u8], framing: Framing) -> bool {
+    match framing {
+        Framing::Open => {
+            let footer: &[u8] = b"</stream:stream>";
+            seen.windows(footer.len()).any(|w| w == footer)
+        }
+        Framing::Framed => {
+            let open: &[u8] = b"<close";
+            (0..seen.len().saturating_sub(open.len() - 1)).any(|i| {
+                if &seen[i..i + open.len()] != open {
+                    return false;
+                }
+                let rest = &seen[i + open.len()..];
+                if !matches!(rest.first(), Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')) {
+                    return false;
+                }
+                match rest.iter().position(|&b| b == b'>') {
+                    Some(end) => {
+                        let ns = NS_FRAMING.as_bytes();
+                        rest[..end].windows(ns.len()).any(|w| w == ns)
+                    }
+                    None => false,
+                }
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_framing_close_is_a_websocket_footer() {
+        let ibb = b"<iq type='set'><close xmlns='http://jabber.org/protocol/ibb' sid='s'/></iq>";
+        assert!(!holds_footer(ibb, Framing::Framed));
+        assert!(holds_footer(b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Framed));
+        assert!(holds_footer(b"x<close\n xmlns=\"urn:ietf:params:xml:ns:xmpp-framing\"/>", Framing::Framed));
+        let mut both = ibb.to_vec();
+        both.extend_from_slice(b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>");
+        assert!(holds_footer(&both, Framing::Framed));
+        // Cut off before its namespace: not yet.
+        assert!(!holds_footer(b"<close xmlns='urn:ietf:par", Framing::Framed));
+        assert!(!holds_footer(b"<closed xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Framed));
+        assert!(holds_footer(b"<a/></stream:stream>", Framing::Open));
+        assert!(!holds_footer(b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Open));
+    }
 
     /// The restart's premise: a header right behind `<success/>` in one
     /// read is still there after the reader restarts.

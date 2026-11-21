@@ -75,11 +75,16 @@
 #       messages, the whole list each time, as the mute list (sealed under
 #       PTE, in clear without an OMEMO identity):
 #       <pins xmlns='urn:tacky:pins:0'>
-#         <chat jid='J'><message id='ID' at='RFC3339'/>...</chat>...
+#         <chat jid='J'><message id='ID' at='RFC3339'><also id='ID2'/>...</message>...</chat>...
 #       </pins>
 #     ID is the message's server stanza-id, else its origin-id, else the
 #     id we sent it under: what every device of the account can find it
-#     by (messagestore resolveTargetTs). `at` is when it was pinned; the
+#     by (messagestore resolveTargetTs); since 1.3.0 the message's other
+#     ids ride as <also/> (optional, at most four, none in a room), for a
+#     device that holds it under one of those alone. A pin whose message is
+#     not stored here is kept, told again when the message is stored, and
+#     asked of the chat's archive by its id once a sync settles
+#     (FetchUnresolved, FetchAround). `at` is when it was pinned; the
 #     list is in pinning order. Pins are this account's own (the user,
 #     2026-10-05: "Implement 'pinned messages' at least for myself using
 #     existing chatstate sync"): nothing is told to the chat's peer.
@@ -170,8 +175,19 @@ snit::type tacky_chatsync {
     variable Mutes {}
     # chat_jid -> {text T ts TS} (TS: microseconds)
     variable Drafts {}
-    # chat_jid -> [{id ID at SECS}...], in pinning order (NS_PINS)
+    # chat_jid -> [{id ID at SECS ?also {ID...}?}...], in pinning order
+    # (NS_PINS); `also` the message's other ids where the pinning device
+    # knew more than one (PinIds).
     variable Pins {}
+    # chat_jid\nid -> 1: the pins asked of the chat's archive by id this
+    # session (FetchUnresolved), at most MaxFetch.
+    variable Fetched -array {}
+    # chat_jid -> 1: the chats with an unresolved pin to ask the archive
+    # for once the chat's sync settles (message:<Settled>).
+    variable HeldFetch {}
+    typevariable MaxFetch 64
+    # The most `also` ids a pin keeps (RV26 L16): a row has three ids.
+    typevariable MaxAlso 4
     # node (mute, pins) -> the stamp of the list here (microseconds): the
     # last one sealed here or applied from the node; 0 for none yet. A list
     # on the node is applied only when newer (StatePayloadIn).
@@ -274,6 +290,11 @@ snit::type tacky_chatsync {
         $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
         $client bus subscribe $self omemo:<SelfReady> [mymethod OnSelfReady]
         $client bus subscribe $self <Settling> [mymethod OnSettling]
+        # A pin's message stored after the pin (live, a catch-up's or a
+        # history page, the archive asked by id) tells the chat's pins
+        # again; one still missing once a sync settles is asked for.
+        $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
+        $client bus subscribe $self message:<Settled> [mymethod OnSettled]
         # pte_seal seals their items again for an own device that joins.
         $client pte_seal resealable $NS_MUTE 1
         $client pte_seal resealable $NS_PINS 1
@@ -433,26 +454,85 @@ snit::type tacky_chatsync {
 
     # -- pinned messages -------------------------------------------------
 
-    # The id a message of the chat is pinned by: what every device of the
-    # account can find it by (the server's stanza-id first).
-    method PinId {jid ts} {
+    # The ids a message of the chat is pinned by: what every device of the
+    # account can find it by, the server's stanza-id first, then its
+    # origin-id and the id we sent it under. Another device may hold the
+    # message under some of them only (a 1:1 message sent there has no
+    # stanza-id there, the carbon here does), so a pin carries them all
+    # (the first as `id`, the others as `also`). In a room a message is
+    # named by the room's stanza-id alone, else (our own send the room has
+    # not given one yet) by our own id: an origin-id is the occupant's to
+    # choose, so one beside it would let an occupant's message stand for
+    # the pinned one on a device that lacks it (RV26 L15).
+    method RowIds {jid ts} {
         set row [$client message messagestore rowAt $jid $ts]
         if {$row eq ""} {
             return -code error -errorcode {CHATSYNC NO_MESSAGE} "no message at $ts in $jid"
         }
-        foreach k {server_id origin_id own_id} {
-            if {[dict get $row $k] ne ""} { return [dict get $row $k] }
+        if {[IsRoomKey $jid]} {
+            foreach k {server_id own_id} {
+                set id [dict get $row $k]
+                if {$id ne ""} { return [list $id] }
+            }
+            return {}
         }
-        return -code error -errorcode {CHATSYNC NO_ID} "the message at $ts in $jid has no id to pin it by"
+        set ids {}
+        foreach k {server_id origin_id own_id} {
+            set id [dict get $row $k]
+            if {$id ne "" && $id ni $ids} { lappend ids $id }
+        }
+        return $ids
+    }
+
+    method PinId {jid ts} {
+        set ids [$self RowIds $jid $ts]
+        if {![llength $ids]} {
+            return -code error -errorcode {CHATSYNC NO_ID} "the message at $ts in $jid has no id to pin it by"
+        }
+        lindex $ids 0
+    }
+
+    # Every id pin $p of chat $jid names its message by: in a room its
+    # `id` alone (RowIds).
+    proc PinIds {jid p} {
+        if {[IsRoomKey $jid]} { return [list [dict get $p id]] }
+        list [dict get $p id] {*}[dict getdef $p also {}]
+    }
+
+    # The stamp of the message pin $p names here, by any of its ids, or "".
+    # In a room by the room's stanza-id, or our own id on a send of ours
+    # (messagestore refTargetTs, ownTargetTs), never by an occupant's
+    # origin-id (RV26 L15).
+    method PinTs {jid p} {
+        foreach id [PinIds $jid $p] {
+            if {[IsRoomKey $jid]} {
+                set ts [$client message messagestore refTargetTs $jid $id]
+                if {$ts eq ""} { set ts [$client message messagestore ownTargetTs $jid $id] }
+            } else {
+                set ts [$client message messagestore resolveTargetTs $jid $id]
+            }
+            if {$ts ne ""} { return $ts }
+        }
+        return ""
     }
 
     tackymethod pin_message {args} {
         set args [$client message RowArgs $args 1 -id -timestamp -jid]
         set jid [dict get $args -jid]
-        set id [$self PinId $jid [dict get $args -timestamp]]
+        set ts [dict get $args -timestamp]
+        set ids [$self RowIds $jid $ts]
+        if {![llength $ids]} {
+            return -code error -errorcode {CHATSYNC NO_ID} "the message at $ts in $jid has no id to pin it by"
+        }
         set list [dict getdef $Pins $jid {}]
-        foreach p $list { if {[dict get $p id] eq $id} { return [$self pinned_messages -jid $jid] } }
-        lappend list [dict create id $id at [clock seconds]]
+        foreach p $list {
+            foreach id [PinIds $jid $p] {
+                if {$id in $ids} { return [$self pinned_messages -jid $jid] }
+            }
+        }
+        set p [dict create id [lindex $ids 0] at [clock seconds]]
+        if {[llength $ids] > 1} { dict set p also [lrange $ids 1 $MaxAlso] }
+        lappend list $p
         dict set Pins $jid $list
         $self PinsChanged [list $jid] 1
         return [$self pinned_messages -jid $jid]
@@ -464,17 +544,13 @@ snit::type tacky_chatsync {
         set ts [dict get $args -timestamp]
         # Every id the message goes by: a pin from another device may name
         # it by one this device would not have chosen.
-        set row [$client message messagestore rowAt $jid $ts]
         set ids {}
-        if {$row ne ""} {
-            foreach k {server_id origin_id own_id} {
-                if {[dict get $row $k] ne ""} { lappend ids [dict get $row $k] }
-            }
-        }
+        catch {set ids [$self RowIds $jid $ts]}
         set before [dict getdef $Pins $jid {}]
         set after [lmap p $before {
-            if {[dict get $p id] in $ids
-                    || [$client message messagestore resolveTargetTs $jid [dict get $p id]] eq $ts} continue
+            set hit 0
+            foreach id [PinIds $jid $p] { if {$id in $ids} { set hit 1; break } }
+            if {$hit || [$self PinTs $jid $p] eq $ts} continue
             set p
         }]
         if {[llength $after] != [llength $before]} {
@@ -488,12 +564,134 @@ snit::type tacky_chatsync {
         set jid [dict get $args -jid]
         set out {}
         foreach p [dict getdef $Pins $jid {}] {
-            set ts [$client message messagestore resolveTargetTs $jid [dict get $p id]]
+            set ts [$self PinTs $jid $p]
             lappend out [dict create id [dict get $p id] at [dict get $p at] \
                 timestamp [expr {$ts eq "" ? 0 : $ts}] \
                 message_id [expr {$ts eq "" ? "" : [$client message messagestore idAt $jid $ts]}]]
         }
         return $out
+    }
+
+    # Rows stored in a chat with pins: when one carries an id a pin names,
+    # the chat's pins are told again (their stamps were 0 for it). A pin
+    # from another device names a message this one may not have yet.
+    method OnInserted {args} {
+        set jid [dict get $args -jid]
+        if {![dict exists $Pins $jid]} return
+        set want {}
+        foreach p [dict get $Pins $jid] { lappend want {*}[PinIds $jid $p] }
+        foreach ts [dict get $args -timestamps] {
+            set row [$client message messagestore rowFacts $jid $ts]
+            if {$row eq "" || [dict get $row kind] ne "message"} continue
+            foreach k {server_id origin_id own_id wire_id} {
+                set id [dict get $row $k]
+                if {$id ne "" && $id in $want} {
+                    $client emit chats <PinnedMessages> -jid $jid -pins [$self pinned_messages -jid $jid]
+                    return
+                }
+            }
+        }
+    }
+
+    # The pins of $jids whose message is not stored here are asked of the
+    # chat's archive by id (XEP-0313's ids field, as polls FetchPoll asks
+    # a poll), once a session each; what comes is stored as a fetched
+    # island (message StoreFetched), which OnInserted tells. A chat still
+    # syncing waits for its settle, which may bring the message anyway.
+    # One query per pin, by its `id` alone, one message: that is the
+    # stanza-id where the pinning device had one (RowIds), while an
+    # origin-id or an own id is never one of the archive's, and ejabberd
+    # answers item-not-found for a whole query naming one (mod_mam_sql
+    # counts the ids it holds against those asked); an archive that has
+    # not the one asked fails that pin's query alone (RV26 H3). A room we
+    # are neither in nor have bookmarked is not asked: its service would
+    # learn our JID and the ids (RV26 L16).
+    method FetchUnresolved {jids} {
+        foreach jid $jids {
+            if {![dict exists $Pins $jid] || [$self Secret $jid]} continue
+            if {[IsRoomKey $jid] && ![$self RoomOfOurs $jid]} continue
+            if {![catch {$client message Quiet $jid} q] && $q} {
+                dict set HeldFetch $jid 1
+                continue
+            }
+            foreach p [dict get $Pins $jid] {
+                if {[array size Fetched] >= $MaxFetch} return
+                set id [dict get $p id]
+                if {[info exists Fetched($jid\n$id)] || [$self PinTs $jid $p] ne ""} continue
+                set Fetched($jid\n$id) 1
+                if {[catch {$client mam queryChat $jid -ids [list $id] -max 1 \
+                        -command [mymethod OnPinFetched $jid $id]} err]} {
+                    jlog debug "chatsync $jid: no archive query for pinned $id: $err"
+                }
+            }
+        }
+    }
+
+    # Whether room $key (room@service?join) is one we are in, joining, or
+    # have bookmarked.
+    method RoomOfOurs {key} {
+        regsub {\?join$} $key {} room
+        set room [jid norm $room]
+        if {![catch {$client muc IsKnown $room} in] && $in} { return 1 }
+        expr {![catch {$client bookmarks Row $room} bm] && $bm ne ""}
+    }
+
+    method OnPinFetched {jid id result} {
+        if {[dict exists $result error]} {
+            if {[dict getdef $result error_condition {}] eq "feature-not-implemented"} {
+                $self FetchAround $jid $id
+                return
+            }
+            jlog debug "chatsync $jid: the archive did not give pinned $id: [dict getdef $result error_condition {}]"
+            return
+        }
+        $client message StoreFetched $jid [dict get $result messages] [list $id]
+    }
+
+    # An archive that takes no ids field (one listing no
+    # urn:xmpp:mam:2#extended: ejabberd through 26.09) is paged to the
+    # pinned message instead (XEP-0313 §4.3: the archive's ids are its RSM
+    # ids): the one after it, then the one before that, which is it; with
+    # nothing after it, the newest. Only a result under the pinned id is
+    # kept (an occupant's or a peer's own ids never stand for it).
+    method FetchAround {jid id} {
+        if {[catch {$client mam queryChat $jid -after $id -max 1 \
+                -command [mymethod OnAfterPinned $jid $id]} err]} {
+            jlog debug "chatsync $jid: no archive query after pinned $id: $err"
+        }
+    }
+
+    method OnAfterPinned {jid id result} {
+        if {[dict exists $result error]} {
+            jlog debug "chatsync $jid: the archive has nothing after pinned $id: [dict getdef $result error_condition {}]"
+            return
+        }
+        set next [lindex [dict get $result messages] 0]
+        set before [expr {$next eq "" ? "" : [xsearch $next -get @id]}]
+        if {$next ne "" && ($before eq "" || $before eq $id)} return
+        if {[catch {$client mam queryChat $jid -before $before -max 1 \
+                -command [mymethod OnPinnedPage $jid $id]} err]} {
+            jlog debug "chatsync $jid: no archive query before $before: $err"
+        }
+    }
+
+    method OnPinnedPage {jid id result} {
+        if {[dict exists $result error]} {
+            jlog debug "chatsync $jid: the archive did not give pinned $id: [dict getdef $result error_condition {}]"
+            return
+        }
+        set keep [lmap r [dict get $result messages] {
+            if {[xsearch $r -get @id] ne $id} continue
+            set r
+        }]
+        if {[llength $keep]} { $client message StoreFetched $jid $keep [list $id] }
+    }
+
+    # A sync settled: the chats it held are asked for what is still missing.
+    method OnSettled {args} {
+        set held [dict keys $HeldFetch]
+        set HeldFetch {}
+        $self FetchUnresolved $held
     }
 
     # Kept, published when the change is ours (held while the list on the
@@ -518,7 +716,14 @@ snit::type tacky_chatsync {
                 if {[$self Secret $jid]} continue
                 j chat -jid $jid {
                     foreach p $list {
-                        j message -id [dict get $p id] -at [EpochToRfc3339 [dict get $p at]]
+                        set also [expr {[IsRoomKey $jid] ? {} : [dict getdef $p also {}]}]
+                        if {[llength $also]} {
+                            j message -id [dict get $p id] -at [EpochToRfc3339 [dict get $p at]] {
+                                foreach id $also { j also -id $id }
+                            }
+                        } else {
+                            j message -id [dict get $p id] -at [EpochToRfc3339 [dict get $p at]]
+                        }
                     }
                 }
             }
@@ -577,6 +782,9 @@ snit::type tacky_chatsync {
     # here meanwhile goes up once it is known (ApplyPinsItem put it back
     # over a list it applied).
     method PinsState {state {signer ""}} {
+        # Pins may name messages not stored here (yet): another device's,
+        # or ones kept from before this session.
+        $self FetchUnresolved [dict keys $Pins]
         set state [$self UnreadableSigner $NS_PINS $state $signer]
         dict set NodeState $NS_PINS $state
         if {$state ne "known" || ![llength $HeldPins]} return
@@ -620,7 +828,18 @@ snit::type tacky_chatsync {
                     if {$id eq ""} continue
                     set at 0
                     catch {set at [Rfc3339ToEpoch [xsearch $m -get @at]]}
-                    lappend list [dict create id $id at $at]
+                    set p [dict create id $id at $at]
+                    # At most MaxAlso, and none in a room (RowIds, RV26 L15, L16).
+                    set also {}
+                    if {![IsRoomKey $jid]} {
+                        xsearch $m also -script a {
+                            set aid [xsearch $a -get @id]
+                            if {$aid ne "" && $aid ne $id && $aid ni $also
+                                    && [llength $also] < $MaxAlso} { lappend also $aid }
+                        }
+                    }
+                    if {[llength $also]} { dict set p also $also }
+                    lappend list $p
                 }
                 if {[llength $list]} { dict set remote $jid $list }
             }
@@ -1817,6 +2036,10 @@ snit::type tacky_chatsync {
         }
         catch {$client message messagestore setNotifyPolicy $jid 0 1}
         if {[$client has chats]} { catch {$client chats ForgetShared $jid} }
+    }
+
+    proc IsRoomKey {jid} {
+        regexp {\?join$} $jid
     }
 
     proc IsChatJid {id} {

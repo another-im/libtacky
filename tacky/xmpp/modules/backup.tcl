@@ -203,6 +203,7 @@ namespace eval ::tacky_backup {
         invite_state sticker sticker_pack sticker_pack_uri
         attach_to attached_ts poll contact spans notice location silent
         quick link_metadata eph_ttl eph_expires wire_id moderated_by retract_reason
+        reply_fallback
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -530,6 +531,10 @@ proc ::tacky_backup::RowExtension {row} {
     # And a notice (an OMEMO session's, a gateway's service message), a
     # shared place, and the silent mark (since 1.1.5 in the document).
     if {[dict get $row silent] ne "" && [dict get $row silent] != 0} { dict set attrs silent 1 }
+    # A reply whose quote is not in the body (since 1.3.0).
+    if {[dict get $row reply_fallback] ne "" && [dict get $row reply_fallback] != 0} {
+        dict set attrs reply-fallback 1
+    }
     foreach col {poll contact spans notice location} {
         if {[dict get $row $col] ne ""} {
             lappend children [Node $col $NS_AIM {} [dict get $row $col]]
@@ -2150,6 +2155,7 @@ proc ::tacky_backup::EmptyRow {} {
     dict set row sticker 0
     dict set row attached_ts 0
     dict set row silent 0
+    dict set row reply_fallback 0
     dict set row eph_ttl 0
     dict set row eph_expires 0
     return $row
@@ -2235,14 +2241,16 @@ proc ::tacky_backup::InsertRow {row} {
             forward, thread, thread_parent, media, mentions, invite, invite_room,
             invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri,
             attach_to, attached_ts, poll, contact, spans, notice, location, silent,
-            quick, link_metadata, eph_ttl, eph_expires, wire_id, moderated_by, retract_reason, id)
+            quick, link_metadata, eph_ttl, eph_expires, wire_id, moderated_by, retract_reason,
+            reply_fallback, id)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
             $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri,
             $attach_to, $attached_ts, $poll, $contact, $spans, $notice, $location, $silent,
-            $quick, $link_metadata, $eph_ttl, $eph_expires, $wire_id, $moderated_by, $retract_reason, $id)}
+            $quick, $link_metadata, $eph_ttl, $eph_expires, $wire_id, $moderated_by, $retract_reason,
+            $reply_fallback, $id)}
     }
 }
 
@@ -2316,6 +2324,7 @@ proc ::tacky_backup::RowFromResult {result me} {
         set fwd [Child $ext $NS_AIM forward]
         dict set row forward [expr {$fwd eq "" ? "" : [Text $fwd]}]
         dict set row silent [expr {[Attr $ext silent] eq "1" ? 1 : 0}]
+        dict set row reply_fallback [expr {[Attr $ext reply-fallback] eq "1" ? 1 : 0}]
         foreach col {mentions invite poll contact spans notice location} {
             set el [Child $ext $NS_AIM $col]
             dict set row $col [expr {$el eq "" ? "" : [Text $el]}]

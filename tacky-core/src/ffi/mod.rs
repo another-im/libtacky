@@ -80,6 +80,10 @@ pub mod net;
 /// cbindgen:ignore
 #[cfg(any(feature = "net", all(feature = "browser", target_os = "emscripten")))]
 pub mod stream;
+/// RFC 4013 SASLprep (`tacky_saslprep`), declared in tacky_core.h.
+///
+/// cbindgen:ignore
+pub mod saslprep;
 pub mod text;
 /// The fragment API of tacky_core.h (`tacky_xml_*`), declared there.
 ///

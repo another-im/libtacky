@@ -138,6 +138,27 @@ snit::type tacky_bookmarks {
         item-not-found gone jid-malformed not-acceptable not-allowed
         bad-request feature-not-implemented}
 
+    # A gateway's room (its service a gateway, XEP-0100: identity category
+    # gateway, roster IfGateway) is no room on a MUC service: it is the
+    # user's group on the other network, and the gateway answers for it by
+    # the user's link there. Unlinked, or linked again and its groups not
+    # loaded yet, it said item-not-found of a group the user is in, and the
+    # room read as deleted for good until the app was restarted (libtacky
+    # #51). So an autojoin of a gateway's room refused for good -- any
+    # JoinRetryFinal condition -- is noted (GatewayFailed: room ->
+    # condition), and one refused item-not-found or gone is joined again
+    # after GatewayRetryMs (30 s, 2 min, 10 min; then no more until the
+    # gateway is back); every noted room of a gateway is joined again at
+    # once when the gateway comes back: its presence available after it
+    # was not (presence <Changed>), or a registration with it completed
+    # (search <Linked>). A room's own <destroy/> clears its autojoin
+    # (OnMucDestroyed) and so is never joined again; a MUC service's rooms
+    # keep JoinRetryFinal as it is.
+    variable GatewayFailed {}
+    # gateway domain -> 1 while its presence is available (GatewayPresence)
+    variable GatewayOnline {}
+    typevariable GatewayRetryMs {30000 120000 600000}
+
     # Fields `item` accepts from a caller. jid is excluded: it is the key and
     # is canonicalized separately, so a caller's raw ?join form must not
     # overwrite it.
@@ -159,6 +180,8 @@ snit::type tacky_bookmarks {
         $client bus subscribe $self muc:<Destroyed> [mymethod OnMucDestroyed]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
+        $client bus subscribe $self presence:<Changed> [mymethod GatewayPresence]
+        $client bus subscribe $self search:<Linked> [mymethod GatewayLinked]
     }
 
     destructor {
@@ -751,15 +774,29 @@ snit::type tacky_bookmarks {
     # what refused it may pass: an error typed wait, or any condition but
     # the room's decisions (JoinRetryFinal; not-authorized too when it
     # refused the bookmark's password, or the room says it wants one: its
-    # disco#info's muc_passwordprotected).
+    # disco#info's muc_passwordprotected). Nor a join whose CAPTCHA was the
+    # user's to answer (captcha HostAsked).
     method RetryJoinLater {jid condition stanza} {
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
         set row [$self Row $jid]
         if {$row eq "" || ![dict get $row autojoin]} return
+        # A join whose CAPTCHA went to the user (an image, no proof of work
+        # we solve), unanswered or answered wrong: asked again, it would put
+        # a fresh challenge before the user at every step of the wait. The
+        # user's own join is the next (the r14 review's L3).
+        if {![catch {$client captcha HostAsked $jid} asked] && $asked} {
+            jlog inform "$jid: the join failed ($condition) on a CAPTCHA the user was asked; not joined again"
+            return
+        }
         set type ""
         if {$stanza ne ""} { set type [xsearch $stanza error -get @type] }
         if {$type ne "wait"} {
-            if {$condition in $JoinRetryFinal} return
+            if {$condition in $JoinRetryFinal} {
+                # Unless the room is a gateway's (GatewayFailed).
+                catch {$client roster IfGateway [jid domain $jid] \
+                    [mymethod GatewayJoinFailed $jid $condition] {}}
+                return
+            }
             if {$condition eq "not-authorized" && ([dict get $row password] ne ""
                     || [$self WantsPassword $jid])} return
         }
@@ -769,6 +806,75 @@ snit::type tacky_bookmarks {
         jlog inform "$jid: the join failed ($condition); joining again in [expr {$wait / 1000}] s"
         dict set JoinRetry $jid [dict create n [expr {$n + 1}] \
             timer [after $wait [mymethod RetryJoinNow $jid]]]
+    }
+
+    # A gateway's room refused for good (RetryJoinLater): noted for the
+    # gateway's return, and joined again after GatewayRetryMs when it was
+    # item-not-found or gone. Not when the bookmark has turned autojoin
+    # off meanwhile, or the room took us in the meantime.
+    method GatewayJoinFailed {jid condition} {
+        set row [$self Row $jid]
+        if {$row eq "" || ![dict get $row autojoin] || [$self InOrJoining $jid]} return
+        dict set GatewayFailed $jid $condition
+        if {$condition ni {item-not-found gone}} {
+            jlog inform "$jid: the gateway refused the join ($condition); joined again when the gateway is back"
+            return
+        }
+        set n [dict getdef $JoinRetry $jid n 0]
+        after cancel [dict getdef $JoinRetry $jid timer ""]
+        if {$n >= [llength $GatewayRetryMs]} {
+            dict set JoinRetry $jid [dict create n $n timer ""]
+            jlog inform "$jid: the gateway still says $condition; joined again when the gateway is back"
+            return
+        }
+        set wait [lindex $GatewayRetryMs $n]
+        jlog inform "$jid: the gateway said $condition (its groups loading, or the link gone); joining again in [expr {$wait / 1000}] s"
+        dict set JoinRetry $jid [dict create n [expr {$n + 1}] \
+            timer [after $wait [mymethod RetryJoinNow $jid]]]
+    }
+
+    # presence <Changed>: a gateway's presence available after it was not
+    # (a link again, the gateway back from a restart) joins its rooms
+    # noted in GatewayFailed at once. Every service's state is kept, so the
+    # first word of a gateway that went away is seen as its return; a
+    # disconnect (-action clear) forgets them all.
+    method GatewayPresence {args} {
+        if {![dict exists $args -jid]} {
+            set GatewayOnline {}
+            return
+        }
+        set gw [dict get $args -jid]
+        if {[catch {jid norm [jid bare $gw]} gw] || [jid username $gw] ne ""} return
+        set on [expr {![catch {$client presence is_online -jid $gw} on] && $on}]
+        set was [dict exists $GatewayOnline $gw]
+        if {!$on} {
+            dict unset GatewayOnline $gw
+            return
+        }
+        dict set GatewayOnline $gw 1
+        if {!$was} { $self GatewayBack $gw "its presence is available" }
+    }
+
+    # search <Linked>: a registration with gateway -jid completed.
+    method GatewayLinked {args} {
+        set gw [dict getdef $args -jid ""]
+        if {$gw eq "" || [catch {jid norm [jid bare $gw]} gw]} return
+        $self GatewayBack $gw "registered with it"
+    }
+
+    # Every room of gateway GW noted as refused (GatewayFailed) joined
+    # again now, each with its retries started over.
+    method GatewayBack {gw why} {
+        set rooms {}
+        dict for {jid condition} $GatewayFailed {
+            if {[jid domain $jid] eq $gw} { lappend rooms $jid }
+        }
+        if {![llength $rooms]} return
+        jlog inform "gateway $gw: $why; joining its [llength $rooms] refused rooms again"
+        foreach jid $rooms {
+            $self ForgetJoinRetry $jid
+            $self AutojoinOne $jid
+        }
     }
 
     method WantsPassword {jid} {
@@ -787,6 +893,7 @@ snit::type tacky_bookmarks {
 
     method ForgetJoinRetry {jid} {
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        dict unset GatewayFailed $jid
         if {![dict exists $JoinRetry $jid]} return
         after cancel [dict get $JoinRetry $jid timer]
         dict unset JoinRetry $jid
@@ -795,6 +902,7 @@ snit::type tacky_bookmarks {
     method CancelJoinRetries {} {
         dict for {jid r} $JoinRetry { after cancel [dict get $r timer] }
         set JoinRetry {}
+        set GatewayFailed {}
     }
 
 
@@ -959,6 +1067,8 @@ snit::type tacky_bookmarks {
         if {$doLeave && [$self InOrJoining $jid]} {
             $client muc leave -jid $jid
         }
+        # Left and unbookmarked, the room's people go too (RV26 M5).
+        if {$doLeave} { catch {$client muc ForgetPeople $jid} }
 
         $self Delete $jid
         $client emit bookmarks <Changed> -action remove -jid $jid

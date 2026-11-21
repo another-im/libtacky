@@ -669,6 +669,57 @@ namespace eval ::test::omemo2_int {
         {*}[with botV2 omemo2] -body {
             ::test::omemo2_int::carbonCase $::test::omemo2_int::V2 v2 "INFO:carbon v2"
         } -result {sent v2 keyed_for_second 1 second_has_copy_outgoing 1 second_reads_answer read}
+
+    # The other way round (r14, 2026-11-19): the device added last writes,
+    # and the one that was there first reads its carbon -- and its own next
+    # send, a sealed receipt or a message, is keyed for the new one. A
+    # first device whose list of ours missed the new one (a lost +notify,
+    # a publish of ours that crossed the new one's) is put right by the new
+    # device's first message (XEP-0384 §6).
+    test omemo2-int-new-device-writes-and-the-first-reads \
+        {a message from our newly added device reads on the device that was there before it, and that device's next send is keyed for the new one} \
+        {*}[with botV2 omemo2] -body {
+            set peer $::test::omemo2_int::V2
+            set c [tacky client $::test::omemo2_int::ME]
+            set c2 [::test::omemo2_int::secondDevice]
+            set dev2 [$c2 omemo device_id]
+            ::test::omemo2_int::prepare $peer
+            set body "INFO:from the new device"
+            ::tacky2 message send -acc $::test::omemo2_int::ME -chat $peer -body $body
+            set read [expr {[::test::omemo2_int::waitFor {
+                [::test::omemo2_int::rowWithBody $c $peer $body] ne ""}] ? "read" : "none"}]
+            set mark [::test::omemo2_int::consoleMark]
+            set back "INFO:from the first device"
+            ::test::omemo2_int::awaitText $peer $back {
+                tacky message send -acc $::test::omemo2_int::ME -chat $peer -body $back
+            }
+            set sent [lindex [::test::omemo2_int::stanzas $mark out $peer] 0]
+            list first_reads $read keyed_for_new [regexp "rid=\['\"\]$dev2\['\"\]" $sent]
+        } -result {first_reads read keyed_for_new 1}
+
+    # Which resource each of our devices last sent from (r14 SF2, since
+    # 1.3.0): a host's own sessions list pairs a session with its OMEMO
+    # key by it, every another.im install labelling itself alike. The
+    # second device writes; the first, reading its carbon, names the
+    # second's bound resource in its row of our list.
+    test omemo2-int-own-device-resource \
+        {a message from our second device names, on the first, the resource the second is bound to} \
+        {*}[with botV2 omemo2] -body {
+            set peer $::test::omemo2_int::V2
+            set me $::test::omemo2_int::ME
+            set c [tacky client $me]
+            set c2 [::test::omemo2_int::secondDevice]
+            set dev2 [$c2 omemo device_id]
+            ::test::omemo2_int::prepare $peer
+            set body "INFO:which resource"
+            ::tacky2 message send -acc $me -chat $peer -body $body
+            ::test::omemo2_int::waitFor {[::test::omemo2_int::rowWithBody $c $peer $body] ne ""}
+            set row [lsearch -inline -index 1 [lmap r [$c omemo trust_list -jid $me] {
+                list x [dict get $r device] [dict getdef $r resource ""] [dict getdef $r resource_seen 0]
+            }] $dev2]
+            set want [jid resource [$c2 cget -jid]]
+            list known [expr {$want ne "" && [lindex $row 2] eq $want}] dated [expr {[lindex $row 3] > 0}]
+        } -result {known 1 dated 1}
 }
 
 

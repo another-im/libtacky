@@ -113,6 +113,9 @@
 #                            does not fetch it again (WarmBundles); dropped
 #                            when a bundle of it is taken, when it leaves
 #                            its list, and REFUSED_RECHECK_S after
+#   resource/<dev>           {resource R at SECS}: the resource our own
+#                            device <dev> was last seen sending from, and
+#                            when (NoteResource); display only
 #   pending/<jid>/<dev>      untrusted: the user's refusal of a device whose
 #                            key is not in yet, made the device row's trust
 #                            when its key first arrives, by whatever path
@@ -391,6 +394,23 @@ namespace eval ::xmpp::client::omemo {
     # session already answered is never affected: only an exchange that was
     # never completed.
     variable OWN_KEX_SILENT_DAYS 7
+    # Any device, ours or a peer's, that has been keyed UNHEARD_MESSAGES of
+    # our messages over UNHEARD_DAYS or more without a word from it (no
+    # message, no answer to a key exchange, no heartbeat: a device that reads
+    # sends one every 53 messages, XEP-0384 §6) gets no more keys until it is
+    # heard from (UnheardStale): a dead install would otherwise be written to
+    # for good, and every key to it is a message whose forward secrecy hangs
+    # on a device nobody holds. Gajim stops at 300 unacknowledged messages,
+    # Smack at 400; the days keep a phone that is off for weeks reading what
+    # it comes back to. A peer none of whose usable devices is left keeps
+    # them all: the rule never makes a send fail.
+    variable UNHEARD_MESSAGES 300
+    variable UNHEARD_DAYS 30
+    # Seconds a message from a device its sender's list does not name may be
+    # dated before that list was read and still have the list asked for again
+    # (AskIfUnlisted): an archived message from a device that has left its
+    # list since does not.
+    variable UNLISTED_SLACK_S 300
     # last_active moves only by this much: it is a "last used" time, and a
     # chat must not rewrite the device's row with every message.
     variable ACTIVE_STEP 3600
@@ -1150,6 +1170,9 @@ snit::type tacky_omemo {
     # {jid device profile} -> {reason R at SECS}: the refusals kept in the
     # store (refused/ rows), read with the device rows.
     variable RefusedKept {}
+    # device -> {resource R at SECS}: our own other devices' last resource
+    # (NoteResource, the resource/ rows), read with the device rows.
+    variable OwnResources {}
     variable SkippedPrekeys {}
     # {jid device profile} -> 1 once a key went to the device since the last
     # key exchange read from it, which that exchange waits for (Unwrap's
@@ -1297,6 +1320,25 @@ snit::type tacky_omemo {
     # first seen unanswered (Wrap; OwnKexSilent), stored as OWN_MODULE
     # kex_open; "-" until read.
     variable OwnKexOpen -
+    # Profile -> counted up at each list of ours applied that is not one of
+    # our publishes in flight, and profile -> the sorted lists we published
+    # and the server has not acknowledged yet (OwnInFlight): a publish's ack
+    # records what it sent as our list only when no other list came since
+    # it went out (OnDevicelistPublished).
+    variable OwnListSeq {}
+    variable OwnInFlight {}
+    # {jid profile} -> when the list was last applied (clock seconds), and
+    # {jid device profile} -> 1: a message from a device that list does not
+    # name had the list asked for again this connection (AskIfUnlisted).
+    variable ListAt {}
+    variable UnlistedAsked {}
+    # "jid device" -> {n N since S}: the messages keyed for that device since
+    # it was last heard from, and when the first of them was (NoteWritten,
+    # UnheardStale), stored as MODULE unheard; "-" until read. The `after
+    # idle` of its store, and the devices told left out this connection.
+    variable Unheard -
+    variable UnheardToken ""
+    variable UnheardTold {}
     # How long this device was away before this connection (NoteWatching), -1
     # when unknown.
     variable AwayFor -1
@@ -1379,6 +1421,7 @@ snit::type tacky_omemo {
         $self AtmAdvertise 1
         $client bus subscribe $self <Ready>        [mymethod OnReady]
         $client bus subscribe $self <Disconnect>   [mymethod OnDisconnect]
+        $client bus subscribe $self <Resumed>      [mymethod OnResumed]
         $client bus subscribe $self <RolledBack>   [mymethod OnRolledBack]
         $client bus subscribe $self mam:<QueryEnd> [mymethod OnMamQueryEnd]
         $client bus subscribe $self message:<CatchupStarted> [mymethod OnCatchupStarted]
@@ -1425,6 +1468,10 @@ snit::type tacky_omemo {
         after cancel $DecisionRetryToken
         after cancel $DecisionCompactToken
         after cancel $PullHoldToken
+        if {$UnheardToken ne ""} {
+            after cancel $UnheardToken
+            $self StoreUnheard
+        }
         foreach t $AtmTimers { after cancel $t }
         $self DropRetries ListRetries
         $self CancelOwnGone
@@ -1640,6 +1687,13 @@ snit::type tacky_omemo {
             if {[catch {dict get $v at}]} continue
             dict set RefusedKept [list $jid $dev $p] $v
         }
+        set OwnResources {}
+        foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE resource/] {
+            if {![regexp {^resource/([0-9]+)$} $key -> dev]} continue
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {dict get $v resource}] || [catch {dict get $v at}]} continue
+            dict set OwnResources $dev $v
+        }
         set PendingTrust {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE pending/] {
             if {![regexp {^pending/(.+)/([0-9]+)$} $key -> jid dev]} continue
@@ -1726,6 +1780,7 @@ snit::type tacky_omemo {
             if {![string match device/* $key] && ![string match pending/* $key]} { lappend gone $key }
         }
         $self DeleteRows $::xmpp::client::omemo::MODULE $gone
+        set Unheard {}
         set Keys [tacky::omemo::ratchet store new]
         set Device $dev
         set Rotated [clock seconds]
@@ -1932,13 +1987,28 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists ListRefused Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                Rooms Bundles LegacyTold DownDomains DownVotes} {
+                Rooms Bundles LegacyTold DownDomains DownVotes OwnInFlight ListAt UnlistedAsked UnheardTold} {
             set $v [dict create]
         }
         set BundleQueue {}
         set LabelFixed 0
         set mamHadOmemo 0
         set PostponedRepublish 0
+    }
+
+    # A stream resumed (XEP-0198): nothing of this connection is dropped, but
+    # our own lists are read again. A +notify of them lost while the link was
+    # down (a resume the server answered after its queue overflowed, a
+    # notification it never queued) was the only word of a device we added
+    # meanwhile, and a desktop resumed across days of sleeps kept a list
+    # that named none of our new installs, every message it sent unreadable
+    # on them (r14, 2026-11-19). Monal reads its own list after every
+    # catch-up, a resumed one's included.
+    method OnResumed {args} {
+        if {!$Connected || $Keys eq "" || $AwaitingNewDevice} return
+        foreach p $::xmpp::client::omemo::PROFILES {
+            $self FetchDevicelist $accountJid $p
+        }
     }
 
     # Whether a reply stamped $gen is from a connection before this one, which
@@ -2291,7 +2361,15 @@ snit::type tacky_omemo {
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
         dict set Lists $key $devices
+        dict set ListAt $key [clock seconds]
         dict unset ListRefused $key
+        if {$jid eq $accountJid} {
+            # The +notify of a publish of ours still in flight is that
+            # publish, not a list that came after it.
+            set sorted [lsort -integer $devices]
+            set flying [dict getdef $OwnInFlight $p {}]
+            if {$sorted ni $flying} { dict incr OwnListSeq $p }
+        }
         $self SettleProvisional $jid $p $devices
         $self PromptListed $jid $devices
         if {$changed} {
@@ -2475,8 +2553,9 @@ snit::type tacky_omemo {
         }]
         set labels [expr {[prof $p labels] ? [$self ListLabels $devices] : {}}]
         set item [deviceListToNode $p $devices $labels]
+        dict lappend OwnInFlight $p [lsort -integer $devices]
         $self Publish [devicesNode $p] current $item 0 \
-            [mymethod OnDevicelistPublished $p $devices $labels]
+            [mymethod OnDevicelistPublished $p $devices $labels [dict getdef $OwnListSeq $p 0]]
     }
 
     # The labels our :2 list goes out with: every other device's as published,
@@ -2549,10 +2628,28 @@ snit::type tacky_omemo {
         return $label
     }
 
-    # Recorded only on the ack, so a publish that failed is made again at the
-    # next +notify or connect.
-    method OnDevicelistPublished {p devices labels stanza} {
+    # A publish of our $p list answered. Recorded only on the ack, so a
+    # publish that failed is made again at the next +notify or connect; and
+    # only when no other list of ours came since it went out ($seq,
+    # OwnListSeq): one another device of ours published meanwhile (a new
+    # install adding itself) may be newer than ours on the server, or older
+    # and overwritten by ours, and which it is the ack does not say, so the
+    # list is read again. Before r14 (2026-11-19) the ack wrote what we sent
+    # over it, and a device whose publish crossed a new install's kept a
+    # list without that install until its next fresh connect, with no key
+    # for it in anything it sent.
+    method OnDevicelistPublished {p devices labels seq stanza} {
+        set sorted [lsort -integer $devices]
+        set flying [dict getdef $OwnInFlight $p {}]
+        set at [lsearch -exact $flying $sorted]
+        if {$at >= 0} { dict set OwnInFlight $p [lreplace $flying $at $at] }
         if {[xsearch $stanza -get @type] ne "error"} {
+            if {[dict getdef $OwnListSeq $p 0] != $seq} {
+                jlog debug "OMEMO own $p device list changed while our publish was out;\
+                    reading it again"
+                $self FetchDevicelist $accountJid $p
+                return
+            }
             dict set Lists [list $accountJid $p] $devices
             if {[prof $p labels]} { dict set Labels $accountJid $labels }
             return
@@ -2972,6 +3069,11 @@ snit::type tacky_omemo {
         }
     }
 
+    # The list a prune goes out on is read from the server first: one built
+    # from the list as this connection last heard it put back what that
+    # missed, and a device added since (a new install) was taken off with
+    # the pruned one, every peer then leaving it out until it put itself
+    # back (r14, 2026-11-19).
     method FlushOwnPrunes {} {
         set OwnPruneToken ""
         if {$Keys eq ""} return
@@ -2984,16 +3086,30 @@ snit::type tacky_omemo {
                 dict set ListHeld $p 1
                 continue
             }
-            set devices [lmap d [dict get $Lists $key] {
-                if {$d in $pruned} continue
-                set d
-            }]
-            if {$devices eq [dict get $Lists $key]} continue
-            # Our republish with this device may still be in flight.
-            set own $Device
-            if {$own ni $devices && !$Retired} { lappend devices $own }
-            $self PublishDevicelist $p $devices
+            if {![llength [lmap d [dict get $Lists $key] { if {$d ni $pruned} continue; set d }]]} continue
+            $self FetchDevicelist $accountJid $p [mymethod PublishPrunes]
         }
+    }
+
+    # Our $p list as just read ($known), less this connection's prunes; a
+    # list that cannot be read is left as it is.
+    method PublishPrunes {jid p devices known {final 0}} {
+        if {!$known || $Keys eq ""} return
+        set key [list $accountJid $p]
+        if {![dict exists $Lists $key]} return
+        if {[dict exists $ListHeld $p]} {
+            dict set ListHeld $p 1
+            return
+        }
+        set pruned [dict getdef $OwnPruned $p {}]
+        set out [lmap d [dict get $Lists $key] {
+            if {$d in $pruned} continue
+            set d
+        }]
+        if {$out eq [dict get $Lists $key]} return
+        # Our republish with this device may still be in flight.
+        if {$Device ni $out && !$Retired} { lappend out $Device }
+        $self PublishDevicelist $p $out
     }
 
     # Our other device $dev was just written a key under $p, as a key
@@ -3045,6 +3161,116 @@ snit::type tacky_omemo {
         jlog debug "OMEMO our device $dev ($p): its key exchange open since\
             [clock format $since -format %Y-%m-%d -gmt 1], nothing heard; no key for it"
         return 1
+    }
+
+    # ---- devices that never answer (UNHEARD_MESSAGES, UNHEARD_DAYS) ----
+
+    method UnheardRead {} {
+        if {$Unheard ne "-"} { return $Unheard }
+        if {[catch {$self Text $::xmpp::client::omemo::MODULE unheard} v]
+                || [catch {dict size $v}]} {
+            set v {}
+        }
+        set Unheard [dict filter $v script {k e} {
+            expr {[llength $k] == 2 && ![catch {dict size $e}]
+                && [string is wide -strict [dict getdef $e n ""]]
+                && [string is wide -strict [dict getdef $e since ""]]}
+        }]
+        return $Unheard
+    }
+
+    method StoreUnheardSoon {} {
+        if {$UnheardToken ne ""} return
+        set UnheardToken [after idle [mymethod StoreUnheard]]
+    }
+
+    method StoreUnheard {} {
+        set UnheardToken ""
+        if {$Unheard eq "-"} return
+        catch {$self PutText $::xmpp::client::omemo::MODULE unheard $Unheard}
+    }
+
+    # A key for $jid's device $dev went into a message of ours.
+    method NoteWritten {jid dev} {
+        set u [$self UnheardRead]
+        set k [list $jid $dev]
+        if {[dict exists $u $k]} {
+            dict set u $k n [expr {[dict get $u $k n] + 1}]
+        } else {
+            dict set u $k [dict create n 1 since [clock seconds]]
+        }
+        set Unheard $u
+        $self StoreUnheardSoon
+    }
+
+    # $jid's device $dev was heard from (a message of its own read here, an
+    # answer, a heartbeat), or forgotten: its count starts over.
+    method NoteHeard {jid dev} {
+        set u [$self UnheardRead]
+        set k [list $jid $dev]
+        if {![dict exists $u $k]} return
+        dict unset u $k
+        set Unheard $u
+        dict unset UnheardTold $k
+        $self StoreUnheardSoon
+    }
+
+    # Whether $jid's device $dev has been keyed UNHEARD_MESSAGES of our
+    # messages over UNHEARD_DAYS with no word from it.
+    method UnheardStale {jid dev} {
+        set u [$self UnheardRead]
+        set k [list $jid $dev]
+        if {![dict exists $u $k]} { return 0 }
+        set e [dict get $u $k]
+        expr {[dict get $e n] >= $::xmpp::client::omemo::UNHEARD_MESSAGES
+            && [clock seconds] - [dict get $e since] >= $::xmpp::client::omemo::UNHEARD_DAYS * 86400}
+    }
+
+    # The devices of $jid among $devs that a send leaves out as unheard
+    # (UnheardStale). A peer keeps them all when no other usable device of
+    # its is left, so the rule never makes a send fail; our own account has
+    # this device besides. Each is told once a connection.
+    method UnheardOf {jid devs verified} {
+        set out {}
+        foreach dev $devs {
+            if {$jid eq $accountJid && $dev == $Device} continue
+            if {[$self UnheardStale $jid $dev]} { lappend out $dev }
+        }
+        if {![llength $out]} { return {} }
+        if {$jid ne $accountJid} {
+            set kept 0
+            foreach dev $devs {
+                if {$dev ni $out && [$self Usable $jid $dev $verified]} { set kept 1; break }
+            }
+            if {!$kept} { return {} }
+        }
+        foreach dev $out {
+            set k [list $jid $dev]
+            if {[dict exists $UnheardTold $k]} continue
+            dict set UnheardTold $k 1
+            set e [dict get [$self UnheardRead] $k]
+            jlog inform "OMEMO $jid/$dev left out of our sends: [dict get $e n] of our\
+                messages since [clock format [dict get $e since] -format %Y-%m-%d -gmt 1]\
+                and nothing heard from it; back once it is"
+        }
+        return $out
+    }
+
+    # XEP-0384 §6: a message from a device that is not on its sender's list
+    # has the list read again, once a connection per device, unless it was
+    # sent before the list was read (an archived message from a device that
+    # has left the list since). A list of ours that missed a device we added
+    # elsewhere is put right by that device's first message here.
+    method AskIfUnlisted {jid dev p when} {
+        set key [list $jid $p]
+        if {![dict exists $Lists $key] || $dev in [dict get $Lists $key]} return
+        set k [list $jid $dev $p]
+        if {[dict exists $UnlistedAsked $k]} return
+        if {$when > 0 && [dict exists $ListAt $key]
+                && $when < [dict get $ListAt $key] - $::xmpp::client::omemo::UNLISTED_SLACK_S} return
+        dict set UnlistedAsked $k 1
+        jlog debug "OMEMO $jid/$dev ($p) wrote to us and is not on the list we hold; reading it again"
+        $self FetchDevicelist $jid $p
     }
 
     # Our other devices on our $p list that went OWN_IDLE_DAYS without a sign
@@ -3586,6 +3812,7 @@ snit::type tacky_omemo {
                 set order [concat [lmap q $ps { if {$q ni $used} continue; set q }] \
                     [lmap q $ps { if {$q in $used} continue; set q }]]
             }
+            set unheard [$self UnheardOf $jid $devs $verified]
             foreach dev $devs {
                 if {$jid eq $accountJid && $dev == $Device} continue
                 # The best profile it is listed under; past :2 to 0.3 only for
@@ -3627,6 +3854,7 @@ snit::type tacky_omemo {
                 }
                 if {![$self Usable $jid $dev $verified]} continue
                 if {$jid eq $accountJid && [$self OwnKexSilent $dev $p]} continue
+                if {$dev in $unheard} continue
                 set sess [$self Session $jid $dev $p]
                 set slot [list $jid $dev $p]
                 if {$sess eq ""} {
@@ -3743,6 +3971,7 @@ snit::type tacky_omemo {
             if {$jid eq $accountJid && $dev != $Device} {
                 $self NoteOwnKex $dev $p [dict get $w prekey]
             }
+            if {$jid ne $accountJid || $dev != $Device} { $self NoteWritten $jid $dev }
             lappend keys [dict create device $dev kex [dict get $w prekey] \
                 jid [expr {[prof $p byJid] ? $jid : ""}] data [dict get $w bytes]]
             lappend saves [list session $jid $dev $p]
@@ -3797,6 +4026,30 @@ snit::type tacky_omemo {
     # What a read moved goes back (Unwrap): a key exchange's store and
     # session from $kept, a plain message's chain from $sessBefore, which is
     # all a plain message has ($kept is a key exchange's alone).
+    # Whether identity key $key (pinOf) is pinned for a device of a bare
+    # JID other than $jid.
+    method KeyPinnedElsewhere {jid key} {
+        dict for {j devs} $Devs {
+            if {$j eq $jid} continue
+            dict for {dev row} $devs {
+                if {[dict getdef $row key ""] eq $key} { return 1 }
+            }
+        }
+        return 0
+    }
+
+    # Whether the SCE envelope $bytes carries a <from/> affix; 1 when it
+    # does not parse (OpenEnvelope refuses it then).
+    proc EnvelopeNamesSender {bytes} {
+        if {[catch {::tacky::xmpp::sce::parse $bytes} env]} { return 1 }
+        foreach c [dict get $env children] {
+            if {[dict get $c tag] eq "from" && [dict get $c ns] in [list "" $::tacky::xmpp::sce::NS]} {
+                return 1
+            }
+        }
+        return 0
+    }
+
     method UndoMove {jid dev p kept sessBefore} {
         if {$kept ne ""} {
             lassign $kept storeBytes sessBytes
@@ -4076,6 +4329,23 @@ snit::type tacky_omemo {
         } else {
             dict set d plaintext $pt
         }
+        # XEP-0384's <from/> affix is a SHOULD, and an envelope without it
+        # opens (sce unwrap); but then nothing the ratchet vouches for names
+        # the sender, and a key exchange that makes a session where there
+        # was none could be another's sent on under this JID (an unknown
+        # key-share: a server replays alice's first exchange to us as
+        # mallory's, and alice's text reads as mallory's). One whose
+        # identity key is pinned under another bare JID is refused, and
+        # nothing it moved stays (RV26 M2); a message under a session there
+        # is, or a key exchange with <from/>, is read as before.
+        if {$kex && [lindex $kept 1] eq "" && $p eq "v2" && !$relayed
+                && [dict get $d status] eq "ok" && ![dict getdef $d is_key_transport 0]
+                && [$self KeyPinnedElsewhere $jid $key]
+                && ![EnvelopeNamesSender [dict get $d plaintext]]} {
+            $self UndoMove $jid $dev $p $kept $sessBefore
+            jlog warn "OMEMO v2 from $jid/$dev: a key exchange without <from/> under an identity key pinned for another JID; refused"
+            return [dict replace $d status unattributed sender_fingerprint $key]
+        }
         if {[dict get $d status] eq "ok"} { set row [$self Active $row $when] }
         if {$row ne [$self Row $jid $dev]} {
             dict set Devs $jid $dev $row
@@ -4105,6 +4375,10 @@ snit::type tacky_omemo {
         if {$rowBefore eq ""} { $self NewRowMade $jid $dev }
         # The device has been heard: a heal's run of resends starts over.
         dict unset HealResends [list $jid $dev $p]
+        if {[dict get $d status] eq "ok"} {
+            $self NoteHeard $jid $dev
+            if {!$relayed} { $self AskIfUnlisted $jid $dev $p $when }
+        }
         if {$provisional} {
             dict set Provisional $jid $dev $p
             $self FetchDevicelist $jid $p
@@ -4166,7 +4440,62 @@ snit::type tacky_omemo {
             $self Save [list session $jid $dev $q]
         }
         if {$p in {"" legacy}} { dict unset LegacyPending [list $jid $dev] }
-        if {$p eq ""} { $self PutRow $jid $dev "" }
+        if {$p eq ""} {
+            $self PutRow $jid $dev ""
+            $self NoteHeard $jid $dev
+            if {$jid eq $accountJid && [dict exists $OwnResources $dev]} {
+                dict unset OwnResources $dev
+                catch {$self DeleteRows $::xmpp::client::omemo::MODULE [list resource/$dev]}
+            }
+        }
+    }
+
+    # A message of ours from $from (a full JID of our account) under the
+    # OMEMO device $sid, sent at $when (0 for now): a sent carbon, a copy
+    # from another resource, the archive's. The device's resource as last
+    # seen, so a host can tell which session is which device. Display only,
+    # never a trust input: any resource of ours may put any sid in a header,
+    # so it is noted only once the message opened under that device's
+    # session (DispatchDecrypt, decryptForwarded) and only for a device on
+    # one of our own lists, never one a stanza made up (RV26 L9).
+    # The newest sighting wins (an older archived copy moves nothing); the
+    # row is written when the resource changes or the time by ACTIVE_STEP.
+    method NoteResource {from sid when} {
+        if {[catch {jid resource $from} res] || $res eq "" || ![isDeviceId $sid]} return
+        set sid [expr {$sid + 0}]
+        if {$sid == $Device} return
+        set listed 0
+        foreach p {legacy v2} {
+            if {$sid in [dict getdef $Lists [list $accountJid $p] {}]} { set listed 1 }
+        }
+        if {!$listed} return
+        set now [clock seconds]
+        if {$when <= 0 || $when > $now} { set when $now }
+        set old [dict getdef $OwnResources $sid {}]
+        if {$old ne ""} {
+            set at [dict get $old at]
+            if {$when < $at} return
+            if {[dict get $old resource] eq $res
+                    && $when - $at < $::xmpp::client::omemo::ACTIVE_STEP} return
+        }
+        set v [dict create resource $res at $when]
+        dict set OwnResources $sid $v
+        if {[catch {$self PutText $::xmpp::client::omemo::MODULE resource/$sid $v} err]} {
+            jlog warn "OMEMO: device $sid's resource not stored: $err"
+        }
+    }
+
+    # The resource fields of our own device $dev (trust_list, own_devices):
+    # this device's bound resource now, another's as last seen.
+    method ResourceOf {dev} {
+        if {$Keys ne "" && $dev == $Device} {
+            set res ""
+            catch {set res [jid resource [$client cget -jid]]}
+            return [list resource $res resource_seen [expr {$res eq "" ? 0 : [clock seconds]}]]
+        }
+        set v [dict getdef $OwnResources $dev {}]
+        if {$v eq ""} { return [list resource "" resource_seen 0] }
+        list resource [dict get $v resource] resource_seen [dict get $v at]
     }
 
     # Sign $bytes as this device (XEP-0384's Sig(IK, data)), for chatsync.
@@ -5109,6 +5438,10 @@ snit::type tacky_omemo {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
             set r [Malformed $encNode]
         }
+        if {$peerJid eq $accountJid && !$relayed && [dict getdef $r status ""] eq "ok"} {
+            $self NoteResource [xsearch $stanza -get @from] [dict get $r dev] [$self SentAt $peerJid $stanza]
+        }
+        set r [$self Unshown $stanza $r $peerJid]
         set kind [dict get $r kind]
         if {$kind in {keytransport duplicate dropped}} {
             jlog debug "OMEMO $kind from $peerJid/[dict get $r dev]"
@@ -5136,8 +5469,32 @@ snit::type tacky_omemo {
     # A live message that does not open: told, and its placeholder to the
     # chat.
     method Failure {stanza r jid {room ""}} {
+        set r [$self Unshown $stanza $r $jid]
+        if {[dict get $r kind] ne "decrypt_error"} return
         $self TellFailed $r $jid $room
         $client message OnMessage [$self PlainOf $stanza $r]
+    }
+
+    # A decrypt_error ($r) for a stanza with no <body/> beside its
+    # ciphertext is no message this device missed: what is sealed with no
+    # body is a peer signal (a receipt, a marker, a reaction, a retraction:
+    # message.tcl SendSignal, WriteRetraction) or another message-less
+    # element, and every message, ours and every OMEMO client's, carries
+    # XEP-0384's fallback body. Such a failure is `dropped`: no placeholder
+    # row, no day's run, no <DecryptFailed>, whether it came live, as a
+    # carbon (ours or a peer's) or from the archive. A reinstalled device
+    # met one per message it received: our other devices' sealed receipts,
+    # not yet keyed for it, came back as carbons and were stored as our own
+    # "[OMEMO] Message not encrypted for this device" (the user's report of
+    # 2026-11-19). `untrusted` stays: it tells a changed identity key once
+    # (Outcome), whatever carried it. The session repair a failure asks for
+    # was queued by DoDecrypt already.
+    method Unshown {stanza r {jid ""}} {
+        if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] eq "untrusted"} { return $r }
+        if {[llength [xsearch $stanza body]]} { return $r }
+        jlog debug "OMEMO $jid/[dict get $r dev]: [dict get $r reason] on a stanza with no body\
+            (a sealed signal); no placeholder"
+        return [dict replace $r kind dropped body ""]
     }
 
     # <DecryptFailed> for a decrypt_error, under $jid, with the room for a
@@ -5151,6 +5508,7 @@ snit::type tacky_omemo {
     # The plaintext message (SynthesisePlain) a decrypt result stands for:
     # bodyless for one with nothing to show.
     method PlainOf {stanza r} {
+        set r [$self Unshown $stanza $r]
         set kind [dict get $r kind]
         if {$kind in {keytransport duplicate dropped own}} {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
@@ -5364,6 +5722,7 @@ snit::type tacky_omemo {
                 return [Result dropped "" $fp $p $dev]
             }
             no_session { return [Failed crypto $fp $p $dev] }
+            unattributed { return [Failed sce $fp $p $dev] }
             not_for_us - unlisted - no_key - payload - crypto { return [Failed $status $fp $p $dev] }
         }
         return {}
@@ -5580,6 +5939,7 @@ snit::type tacky_omemo {
             if {$room eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+            set r [$self Unshown $msgNode $r $room]
             $self TellRefused $r [dict get $r sender] $room
             return [$self PlainOf $msgNode $r]
         }
@@ -5611,6 +5971,10 @@ snit::type tacky_omemo {
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+        if {$peerJid eq $accountJid && $room eq "" && [dict getdef $r status ""] eq "ok"} {
+            $self NoteResource $from $sid $when
+        }
+        set r [$self Unshown $msgNode $r $peerJid]
         $self TellRefused $r $peerJid
         # XEP-0450: a trust message the archive kept (one sent while we were
         # away) is read as a live one is, once per stanza (AtmOnce).
@@ -6227,6 +6591,7 @@ snit::type tacky_omemo {
             jlog warn "OMEMO: malformed <encrypted/> in $room; a placeholder in its place" -stanza $stanza
             set r [dict replace [Malformed $encNode] sender ""]
         }
+        set r [$self Unshown $stanza $r $room]
         set kind [dict get $r kind]
         set sender [dict get $r sender]
         if {$kind in {keytransport duplicate dropped}} {
@@ -6623,13 +6988,16 @@ snit::type tacky_omemo {
     # names it, under 0.3 none, as 0.3 clients write it. A store hint when
     # $stored, so it reaches a device that is offline through its archive:
     # a heal's re-key and the answer to a key exchange, which the sender
-    # repeats on every message until it reads one. A heartbeat alone
-    # (XEP-0384 6: so the sender takes a ratchet step) is not stored: a
-    # device offline takes the same step from our next message, and every
-    # stored heartbeat is a row each of our devices reads again at every
-    # catch-up (OMEMO 0.3's blanket "SHOULD include a <store/> hint"; OMEMO
-    # 2 asks nothing of the kind).
+    # repeats on every message until it reads one. A 0.3 heartbeat carries
+    # one too, as OMEMO 0.3 asks ("SHOULD include a <store/> hint", PA2 L15
+    # of 2026-11-20: an offline peer device missed it and took its ratchet
+    # step only from our next message). An OMEMO 2 heartbeat alone (XEP-0384
+    # 6: so the sender takes a ratchet step) is not stored: OMEMO 2 asks
+    # nothing of the kind, a device offline takes the same step from our
+    # next message, and every stored heartbeat is a row each of our devices
+    # reads again at every catch-up.
     method SendEmpty {jid p enc {stored 1}} {
+        if {$p eq "legacy"} { set stored 1 }
         $client write [j message -to $jid -type chat {
             j #as-is [encToNode $enc]
             if {$p eq "v2"} {
@@ -6716,7 +7084,8 @@ snit::type tacky_omemo {
                 label       $label \
                 fingerprint [$self OwnDeviceFingerprint $inv $dev $own] \
                 trust       [dict getdef $known $dev trust ""] \
-                last_active [dict getdef $known $dev last_active 0]]
+                last_active [dict getdef $known $dev last_active 0] \
+                {*}[$self ResourceOf $dev]]
         }
         return $rows
     }
@@ -7244,7 +7613,8 @@ snit::type tacky_omemo {
 
     # trust_list -jid J: an OmemoTrust per device known for the peer
     # (Devices): {jid device trust pending active fingerprint new_fingerprint
-    # label profiles downgrade first_seen last_active verified}. pending is the trust
+    # label profiles downgrade first_seen last_active verified}, and for our own
+    # devices {resource resource_seen} (ResourceOf). pending is the trust
     # chosen for a device whose key is not in yet (untrusted), "" for none;
     # new_fingerprint is the key a device claims since its key changed
     # (KeyChanged), profiles what it speaks that we do (listed now, or
@@ -7263,7 +7633,8 @@ snit::type tacky_omemo {
             return $out
         }
         lmap row [$self Devices $jid] {
-            dict create jid $jid \
+            set extra [expr {$jid eq $accountJid ? [$self ResourceOf [dict get $row device]] : {}}]
+            dict create {*}$extra jid $jid \
                 device          [dict get $row device] \
                 trust           [dict get $row trust] \
                 pending         [dict get $row pending] \

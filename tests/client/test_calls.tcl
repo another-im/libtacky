@@ -477,15 +477,15 @@ test calls-ringing-binds-to-peer {only the called account's resources may report
     } -result [list 1 {<Ringing> -sid SID}]
 
 test calls-session-initiate-hides-unknown-sid \
-    {a guessed sid and a wrong sender get the same answer} \
+    {an initiate with no JMI proceed of ours (a plain-Jingle call) is refused service-unavailable, not unknown-session, and a wrong sender for a live sid gets the same answer, so a guessed sid is never confirmed} \
     {*}$calls_env -body {
         calls_accepted tk-in8 $::PEER
         c.conn feed [calls_session_iq session-initiate tk-nosuch $::PEER]
         set unknown [calls_jingle_error [calls_last_written]]
         c.conn feed [calls_session_iq session-initiate tk-in8 stranger@example.com/x]
         set stranger [calls_jingle_error [calls_last_written]]
-        list $unknown $stranger
-    } -result {{item-not-found unknown-session} {item-not-found unknown-session}}
+        list $unknown $stranger [dict exists [calls_state] tk-nosuch]
+    } -result {{service-unavailable {}} {service-unavailable {}} 0}
 
 # -- IQ ordering --
 
@@ -1275,6 +1275,72 @@ test calls-archive-propose-forgives-the-skew-until-the-offset-is-in {with no ser
         after 50 {set ::calls_sk6 1}; vwait ::calls_sk6
         dict get [calls_state] tk-sk6 state
     } -result ringing
+
+# The r14 review's M2: a calls module rebuilt (a call tier promoted full,
+# an app restarted) has no Settled of its own, and the archive's propose
+# with its end, read again, logged the call a second time.
+test calls-archive-a-call-with-a-row-is-not-logged-again {a call the history already holds a row of (the call tier's ledger, a run before a restart): the archive's propose and our other device's proceed log no second row and end nothing} \
+    {*}$calls_env -body {
+        c message log_call -chat peer@example.com -call [dict create state declined \
+            direction in duration_ms 0 video 0 sid tk-m2a reason ""]
+        set before [llength [calls_events]]
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-m2a $::PEER] 8] \
+            [calls_archived [calls_jmi_out proceed tk-m2a user@test.example.com/desktop $::PEER] 5]]
+        list [lrange [calls_events] $before end] [llength [c.conn get_written]] \
+            [dict exists [calls_state] tk-m2a] [calls_logged peer@example.com]
+    } -result {{} 0 0 {{declined in 0 0 tk-m2a}}}
+
+test calls-archive-our-own-device-s-end-is-not-another-device-s {the archive's reject from this device's own full JID (a decline here before a restart) is this device's: no "other device" row, no ring} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-m2b $::PEER] 8] \
+            [calls_archived [calls_jmi_out reject tk-m2b user@test.example.com/res $::PEER] 5]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out proceed tk-m2c user@test.example.com/res $::PEER] 3]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-m2c $::PEER] 6]]
+        list [calls_events] [llength [c.conn get_written]] [dict keys [calls_state]] \
+            [calls_logged peer@example.com]
+    } -result {{} 0 {} {}}
+
+# The r14 review's L1: a forward walk's propose at the foot of one page,
+# our other device's proceed at the head of the next.
+test calls-archive-a-propose-at-a-page-s-foot-waits-for-the-next-page {a forward walk's page with more to come leaves its open propose unrung: the next page's proceed ends it as other_device, no <Incoming>, no <ringing/>} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-l1a $::PEER] 6]] 1
+        set between [list [calls_events] [llength [c.conn get_written]] [dict exists [calls_state] tk-l1a]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out proceed tk-l1a user@test.example.com/desktop $::PEER] 5]]
+        list $between [calls_events] [llength [c.conn get_written]] [calls_logged peer@example.com]
+    } -result {{{} 0 0} {{<Ended> -sid tk-l1a -outcome other_device -direction in -duration_ms 0 -video 0}} 0 {{other_device in 0 0 tk-l1a}}}
+
+test calls-archive-a-held-propose-rings-when-no-page-follows {a propose held for a next page that never comes rings after HELD_PROPOSE_MS, for what is left of the ring} \
+    {*}$calls_env -body {
+        set saved $::tacky_calls::HELD_PROPOSE_MS
+        set ::tacky_calls::HELD_PROPOSE_MS 30
+        try {
+            c message OnServerTime [dict create offset_ms 0]
+            c.conn clear
+            c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-l1b $::PEER] 3]] 1
+            set before [dict exists [calls_state] tk-l1b]
+            after 100 {set ::calls_l1b 1}; vwait ::calls_l1b
+            list $before [calls_jmi_sent [calls_last_written]] [lindex [calls_events] end 0] \
+                [dict get [calls_state] tk-l1b state]
+        } finally { set ::tacky_calls::HELD_PROPOSE_MS $saved }
+    } -result {0 {ringing tk-l1b} <Incoming> ringing}
+
+test calls-forward-walk-page-with-more-holds-its-proposes {the message module's forward walk tells calls a page has more to come; the last page does not} \
+    {*}$calls_env -body {
+        c message ArchivedCalls [dict create messages [list \
+            [calls_archived [calls_propose_to_bare tk-l1c $::PEER] 6]]] 1
+        set held [dict exists [calls_state] tk-l1c]
+        c message ArchivedCalls [dict create messages {}] 0
+        list $held [dict get [calls_state] tk-l1c state]
+    } -result {0 ringing}
 
 test calls-account-walk-page-reaches-the-calls {the message module's account walk hands each page to calls: a call answered elsewhere ends as other_device} \
     {*}$calls_env -body {

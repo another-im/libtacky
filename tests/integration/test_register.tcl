@@ -160,6 +160,23 @@ namespace eval ::test::register_int {
         vwait ::_settle
     }
 
+    test register-int-a-password-saslprep-changes-signs-in-with-scram \
+        {an account registered with a password SASLprep maps (a no-break space, a soft hyphen, a decomposed letter) signs in over SCRAM: the prepared form where the server stored it, the raw bytes once where it did not (RFC 5802 2.2, PA2 M1)} \
+        -constraints {withServer notMongoose notOpenfire} \
+        -setup { server_tacky; record } \
+        -cleanup { ::test::register_int::cleanup } \
+        -body {
+            variable TIMEOUT
+            set pass "pass\u00A0wo\u00ADrd-e\u0301"
+            set jid [registered $pass]
+            tacky account add -acc $jid -password $pass
+            tacky account enable -acc $jid
+            wait_events [list [list conn <State> -acc $jid -state connected]] $TIMEOUT
+            set mech [dict get [[tacky client $jid] conn status] link sasl_mechanism]
+            catch {tacky account disable -acc $jid}
+            string match SCRAM-* $mech
+        } -result 1
+
     test register-int-unregister-answers-and-never-redials \
         {XEP-0077 3.2 on ejabberd: account unregister of a signed-in account answers success (ejabberd's result comes from the session's full JID, then <conflict/> "User removed"), the account is disabled and dials no more, and the server no longer takes its password} \
         -constraints {withServer notMongoose notOpenfire} \

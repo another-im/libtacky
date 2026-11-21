@@ -77,6 +77,8 @@ pub struct tacky_stream_config_t {
     pub proxy_password: tacky_str_t,
     /// SRV: 1 for XEP-0495 Happy Eyeballs over each priority group.
     pub happy_eyeballs: c_int,
+    /// xml:lang on the header the core writes itself; "" none.
+    pub lang: tacky_str_t,
 }
 
 /// `tacky_stream_link_t`.
@@ -330,10 +332,16 @@ unsafe fn config_of(c: &tacky_stream_config_t) -> Result<Config, String> {
     let mut cfg = Config::new(domain, endpoint, tls);
     // SAFETY: per contract.
     let trust = unsafe { trust_of(c) }?;
+    // SAFETY: per contract.
+    let lang = unsafe { c.lang.as_str("lang") }?;
     #[cfg(not(target_os = "emscripten"))]
     {
         cfg.trust = trust;
+        lang.clone_into(&mut cfg.lang);
     }
+    // The browser's stream writes no header of its own.
+    #[cfg(target_os = "emscripten")]
+    let _ = lang;
     #[cfg(target_os = "emscripten")]
     let () = trust;
     cfg.discover_websocket = c.discover_websocket != 0;
@@ -830,7 +838,9 @@ mod tests {
         assert_eq!(offset_of!(tacky_stream_config_t, proxy_username), 136);
         assert_eq!(offset_of!(tacky_stream_config_t, proxy_password), 152);
         // happy_eyeballs (int, padded) after the login, since 1.2.0.
-        assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, happy_eyeballs)), (176, 168));
+        assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, happy_eyeballs)), (192, 168));
+        // lang after it, since 1.3.0.
+        assert_eq!(offset_of!(tacky_stream_config_t, lang), 176);
         // Five strings, then the port and five flags packed into the next
         // eight bytes, then the report.
         assert_eq!(offset_of!(tacky_stream_link_t, port), 5 * size_of::<tacky_str_t>());
@@ -949,6 +959,7 @@ mod tests {
             proxy_username: tacky_str_t::of("u"),
             proxy_password: tacky_str_t::of("p"),
             happy_eyeballs: 0,
+            lang: tacky_str_t::EMPTY,
         };
         // SAFETY: a config readable for the call.
         let cfg = unsafe { config_of(&c) }.unwrap();

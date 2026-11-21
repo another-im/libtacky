@@ -54,6 +54,28 @@ fn starttls_required_speaks_the_preamble_as_trace_and_hands_over_the_secured_str
     echoed(&c, "m1");
 }
 
+/// RFC 6120 §4.7.4 (PA2 L1): the preamble's header names the user's
+/// language when the config does, and nothing when it is "".
+#[test]
+fn the_starttls_preamble_names_the_configured_language() {
+    for (lang, want) in [("uk", Some(" xml:lang='uk'")), ("", None)] {
+        let r = relay::spawn(RelayConfig::echo(Mode::StartTls));
+        let c = Client::new();
+        let mut cfg = Cfg::relay(&r, Mode::StartTls, TLS_REQUIRED);
+        cfg.lang = lang.into();
+        assert_eq!(c.connect(&cfg), OK);
+        let (_, before) = c.until(|e| matches!(e, Ev::Open(_)));
+        let header = before
+            .iter()
+            .find_map(|e| if let Ev::Trace(1, t) = e { t.contains("<stream:stream").then(|| t.clone()) } else { None })
+            .expect("the preamble's header");
+        match want {
+            Some(w) => assert!(header.contains(w), "{header}"),
+            None => assert!(!header.contains("xml:lang"), "{header}"),
+        }
+    }
+}
+
 #[test]
 fn direct_tls_speaks_tls_from_the_first_byte() {
     let (_r, c, link) = echo(Mode::Direct, TLS_REQUIRED);

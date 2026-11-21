@@ -182,11 +182,17 @@ test sce-unwrap-refuses-what-is-not-an-envelope {another root, the old sce:0 nam
         [sce_code { ::tacky::xmpp::sce::unwrap [sce_bytes "<envelope><content/></envelope>"] -from $R -to $J }]
 } -result {NOT_ENVELOPE NOT_ENVELOPE MALFORMED}
 
-test sce-unwrap-refuses-missing-required-parts {content, rpad and from are required} -body {
+test sce-unwrap-refuses-missing-required-parts {content and rpad are required, and from in a group chat} -body {
     list [sce_code { ::tacky::xmpp::sce::unwrap [sce_env content -] -from $R -to $J }] \
         [sce_code { ::tacky::xmpp::sce::unwrap [sce_env rpad -] -from $R -to $J }] \
-        [sce_code { ::tacky::xmpp::sce::unwrap [sce_env from -] -from $R -to $J }]
+        [sce_code { ::tacky::xmpp::sce::unwrap [sce_env from - to $ROOM] -from $R -to $ROOM -groupchat 1 }]
 } -result {NO_CONTENT NO_RPAD NO_FROM}
+
+test sce-unwrap-accepts-a-1to1-envelope-without-from {XEP-0384's from affix is a SHOULD: a 1:1 envelope without one opens, its from "", its content read; a present wrong one is still refused} -body {
+    set r [::tacky::xmpp::sce::unwrap [sce_env from -] -from $R -to $J]
+    list [dict get $r from] [sce_tags [dict get $r content]] \
+        [sce_code { ::tacky::xmpp::sce::unwrap [sce_env from mallory@evil.lit] -from $R -to $J }]
+} -result {{} {{jabber:client}body} FROM_MISMATCH}
 
 test sce-unwrap-accepts-an-empty-or-long-rpad {an empty rpad is still one; a longer one than ours is never refused} -body {
     list [dict get [::tacky::xmpp::sce::unwrap [sce_env rpad ""] -from $R -to $J] rpad_ok] \
