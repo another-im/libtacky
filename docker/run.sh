@@ -100,10 +100,18 @@ for a in ${LIBTACKY_RUN_ARGS-}; do run_args+=("$a"); done
 # leave `new`; at the hard limit all 128 connect in under a second,
 # 2026-11-20). Raised inside rather than by --ulimit, which names a number
 # the engine's own hard limit may be below.
+# What the release packages say they were built from (release.mk's
+# RELEASE_COMMIT and RELEASE_DESCRIBE): git in the container cannot see a
+# worktree's git directory, so it is asked here. A value already in the
+# environment wins.
+: "${LIBTACKY_COMMIT:=$(git -C "$root" rev-parse HEAD 2>/dev/null || true)}"
+: "${LIBTACKY_DESCRIBE:=$(git -C "$root" describe --tags --long --always --dirty 2>/dev/null || true)}"
+
 exec "$engine" run --rm --init ${tty_flags[@]+"${tty_flags[@]}"} \
     ${user_args[@]+"${user_args[@]}"} \
     -e HOME=/tmp \
     -e LIBTACKY_IN_CONTAINER=1 \
+    -e LIBTACKY_COMMIT="$LIBTACKY_COMMIT" -e LIBTACKY_DESCRIBE="$LIBTACKY_DESCRIBE" \
     -e CCACHE_DIR=/src/_build/.ccache \
     ${run_args[@]+"${run_args[@]}"} \
     -v "$root:/src" -w /src \

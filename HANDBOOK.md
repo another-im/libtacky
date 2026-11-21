@@ -130,6 +130,7 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [Supported features](#supported-features)
 - [Building and testing](#building-and-testing)
   - [Building](#building)
+  - [Packaging](#packaging)
   - [Testing](#testing)
 - [Debugging](#debugging)
   - [The log](#the-log)
@@ -7975,13 +7976,59 @@ Other platforms:
 | `make -f platforms/ios.mk libtacky-ios` | `dist/ios/AnotherTacky.xcframework` (needs a Mac) |
 | `make webrtc-android` | the webrtc backend for Android |
 | `make webrtc-macos` | the webrtc backend for macOS (needs a Mac) |
-| `make release` | the release archives and `SHA256SUMS` |
+| `make release` | the release packages and `SHA256SUMS` (below) |
 
 An Apple host (macOS or iOS) links the archive with zlib and the
 CoreFoundation and SystemConfiguration frameworks (since 1.2.11: the SRV
 lookup reads the resolver configuration from SystemConfiguration). The iOS
 package's `Package.swift` names them; a macOS host adds
 `-lz -framework CoreFoundation -framework SystemConfiguration` itself.
+
+## Packaging
+
+A front-end can build against libtacky built apart, by version, instead
+of building this tree itself. `make release` writes, under `dist/release/`,
+`libtacky-<version>-linux-x86_64/` and its `.tar.zst`: an install prefix
+with `include/tacky/tacky.h` (and the Rust core's two headers),
+`lib/libtacky.a` (the release profile), `lib/libtacky/libtackymedia_webrtc.so`
+(the media library a host ships or finds there), `lib/pkgconfig/libtacky.pc`,
+`lib/cmake/libtacky/` (`find_package(libtacky)`, target `tacky::tacky`) and
+`share/libtacky/`: `manifest.json`, the schema, the script tree `tcl/`, the
+browser backend `wasm/` (when emcc is there; `WASM=0` leaves it out) and
+`SHA256SUMS`. Beside it `libtacky-<version>-wasm.tar.zst`, the browser
+backend alone, and `tackyd-json-<version>-linux-x86_64`. `make
+release-android` and `make release-windows` package what `android-lib`
+with `webrtc-android`, or `docker-windows`, left in `dist/`.
+
+`manifest.json` says what the tree is: `version` (LibraryVersion),
+`commit`, `platform`, `abi` (`TACKY_ABI_VERSION` in `tacky.h`), `wire`
+(the schema's version), the build switches (`MEDIA_BACKEND`, `WITH_*`, the
+protocols) and where each part lies. `libtacky.pc` carries the same as
+variables (`pkg-config --variable=manifest libtacky`). A front-end pins
+version, abi and wire.
+
+A distribution package installs the same tree:
+
+    make HOST=1 release-build
+    make HOST=1 PREFIX=/usr LIBDIR=/usr/lib64 DESTDIR="$pkgdir" install
+
+`PREFIX` defaults to `/usr/local`, `LIBDIR` to `$(PREFIX)/lib`.
+
+Every download is pinned and checked: the Tcl and tcllib tarballs,
+LibreSSL, SQLCipher, the crates of each `Cargo.lock`, and on a webrtc build
+the libwebrtc prebuilt, Chromium's clang and the libc++ sources. `make
+fetch` makes them all ahead of the build, and `OFFLINE=1` then builds with
+no network. `make vendor` packs them as `libtacky-<version>-vendor.tar.zst`;
+unpacked over a source tree, `make HOST=1 OFFLINE=1
+CARGO_HOME=$PWD/_build/cargo release-build` needs no network
+(`VENDOR_WEBRTC=0` leaves the webrtc part out). The browser backend needs
+emsdk, which is a toolchain, not a download.
+
+A release attaches the packages to its forge page, from the host, once the
+page exists:
+
+    make release vendor
+    tools/release/upload.sh --prune v<version>
 
 ## Testing
 

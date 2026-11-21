@@ -11,6 +11,27 @@ Host-visible
   `<Joined>`, `<Left>`, `<PermissionsChanged>` and `<ChannelsChanged>`;
   ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
   join_by_link` joins a known MUC2 room natively.
+- `TACKY_ABI_VERSION` in `tacky.h` (1): the version of the C ABI and its
+  framing, apart from the wire API's (the schema's `version`) and the
+  release's (LibraryVersion).
+
+Build
+- `make release` writes versioned, relocatable packages:
+  `libtacky-<version>-linux-x86_64/` and `.tar.zst` (an install prefix:
+  `include/tacky/`, `lib/libtacky.a` with the release profile,
+  `lib/libtacky/libtackymedia_webrtc.so`, `lib/pkgconfig/libtacky.pc`,
+  `lib/cmake/libtacky/`, `share/libtacky/` with `manifest.json` (version,
+  commit, abi, wire, the build switches), the schema, the script tree, the
+  browser backend and `SHA256SUMS`), `libtacky-<version>-wasm.tar.zst`,
+  `tackyd-json-<version>-linux-x86_64`; named by LibraryVersion, no
+  longer `git describe`. `release-android` and `release-windows` package
+  those platforms' archives the same way (docs/building.md, "Packaging").
+- `make install` (`PREFIX`, `LIBDIR`, `DESTDIR`) installs the same tree for
+  a distribution package; `make release-build` builds what it needs.
+- `make fetch` makes every download ahead of the build, `OFFLINE=1` builds
+  without the network, and `make vendor` packs the downloads as
+  `libtacky-<version>-vendor.tar.zst` for an offline build from a tag.
+- `tools/release/upload.sh` attaches the packages to a tag's forge page.
 
 ## 1.3.0-beta4 — 2026-11-21
 

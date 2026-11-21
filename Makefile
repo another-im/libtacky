@@ -137,6 +137,24 @@ ifeq ($(filter -j%,$(MAKEFLAGS)),)
 MAKEFLAGS += -j$(JOBS)
 endif
 
+# `make install PREFIX=/usr` (release.mk): PREFIX is also tcl.mk's name for
+# the Tcl it builds under BUILDDIR, which a command-line value would move to
+# /usr. A PREFIX given on the command line is the install's, INSTALL_PREFIX,
+# and is kept from tcl.mk and from every make below this one.
+# DESTDIR likewise: the sub-builds' own `make install` steps (LibreSSL's,
+# the media stage's) read it, and would install their trees under it.
+ifeq ($(origin PREFIX),command line)
+INSTALL_PREFIX := $(PREFIX)
+override PREFIX = $(BUILDDIR)/local
+MAKEOVERRIDES := $(filter-out PREFIX=%,$(MAKEOVERRIDES)) INSTALL_PREFIX=$(INSTALL_PREFIX)
+endif
+ifneq ($(filter command line environment,$(origin DESTDIR)),)
+INSTALL_DESTDIR := $(DESTDIR)
+override DESTDIR :=
+unexport DESTDIR
+MAKEOVERRIDES := $(filter-out DESTDIR=%,$(MAKEOVERRIDES)) INSTALL_DESTDIR=$(INSTALL_DESTDIR)
+endif
+
 # The interpreter, the image and the archive merge (tcl.mk, this tree's own
 # since 2026-09-29; another-zippy before). It defines BUILDDIR, PREFIX,
 # DEPSDIR, TCLSH, the `lib` target and $(tclimage).
@@ -416,7 +434,7 @@ test: floor-test test-tackyd
 
 ## help: list targets
 help:
-	@grep -hE '^## ' $(firstword $(MAKEFILE_LIST)) $(TACKY_DIR)/deps.mk | sed 's/^## /  /'
+	@grep -hE '^## ' $(firstword $(MAKEFILE_LIST)) $(TACKY_DIR)/deps.mk $(TACKY_DIR)/release.mk | sed 's/^## /  /'
 
 ## coverage-all: the whole-tree coverage run (coverage.mk: every language counted
 ##   from every suite, REPORT.md under COV_DIR); coverage.mk's own header has the

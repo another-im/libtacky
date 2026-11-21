@@ -269,6 +269,11 @@ floor-distclean: floor-clean
 # 2026-09-29 review, M5). CARGO_LOCKED= for the one run that means to
 # update it.
 CARGO_LOCKED  ?= --locked
+# OFFLINE=1 (release.mk: after `make fetch`, or over a vendor tarball): no
+# cargo call reaches the network; the crates come from CARGO_HOME.
+ifeq ($(OFFLINE),1)
+export CARGO_NET_OFFLINE := true
+endif
 # cargo-in: $(call cargo-in,DIR) -> --manifest-path DIR/Cargo.toml plus
 # --locked, for one crate's own cargo calls.
 cargo-in       = --manifest-path $(1)/Cargo.toml $(CARGO_LOCKED)
