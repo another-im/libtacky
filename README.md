@@ -259,5 +259,7 @@ set h [tacky::xmpp::component new -domain gateway.example.org -secret $secret \
 tacky::xmpp::component connect $h
 ```
 
-`examples/component/echo.tcl` is a complete component. The handbook,
+`examples/component/echo.tcl` is a complete component;
+`tacky::xmpp::mucservice` makes one a multi-user chat service over a
+backend of the host's (tacky/xmpp/mucservice/README.md). The handbook,
 [HANDBOOK.md](HANDBOOK.md), documents every method, event and Tcl command.
