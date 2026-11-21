@@ -199,7 +199,10 @@ COV_EMBED_DIR   := $(COV_DIR)/embed
 COV_SQLITE3_DIR := $(COV_DIR)/ext/sqlite3
 COV_TACKY_FLAGS ?=
 COV_EMBED_MAKE = $(MAKE) -C $(TACKY_DIR) -f Makefile $(COV_TACKY_FLAGS) COV_DIR=$(COV_DIR)
-COV_EMBED_VARS = EMBED_CFLAGS=--coverage 'CXX=$(CXX) --coverage' STRIP=0 \
+# EMBED_CFLAGS on the command line replaces the Makefile's, so the protocol
+# flags it adds (PROTO_EMBED_CFLAGS: -DTACKY_WITH_MATRIXRTC, -DTACKY_WITHOUT_<P>)
+# are named again, or the measured shim reports another protocol set.
+COV_EMBED_VARS = EMBED_CFLAGS='--coverage $(PROTO_EMBED_CFLAGS)' 'CXX=$(CXX) --coverage' STRIP=0 \
     EMBED_HOST_HOOKS=$(COV_EMBED_DIR)/embed_host_hooks EMBED_HOST_HOOKS_OBJ=$(COV_EMBED_DIR)/embed_host_hooks.o \
     EMBED_HOST_HOOKS_SHIM=$(COV_EMBED_DIR)/tacky.o TACKYD_OBJ=$(COV_EMBED_DIR)/tackyd.o TACKYD=$(COV_EMBED_DIR)/tackyd-json
 
