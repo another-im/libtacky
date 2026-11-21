@@ -247,6 +247,21 @@ test mucservice-moderation-is-a-moderators-and-tombstones-the-message {a moderat
         [xsearch $r reason -get body] [dict get [lindex [tacky::xmpp::mucservice::mem archive $::M $R1] 0] kind]
 } -result [list {auth forbidden} {iq message message} 1 r1@muc.example.test/Boss 1 spam tombstone]
 
+test mucservice-moderation-tells-the-backend-the-author {with -context 1 the backend's moderate hears the message's author (from the recent messages, else its own author answer), and refuses in its words a moderator's moderation of a member who outranks it} {*}$common -body {
+    up -context 1
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    enter $OWNER Boss
+    enter $JULIET Juliet
+    iq set $OWNER $R1 "<query xmlns='http://jabber.org/protocol/muc#admin'><item nick='Juliet' role='moderator'/></query>"
+    set so [sid [lindex [say $OWNER mine o1] 0]]
+    set sj [sid [lindex [say $JULIET hers j1] 0]]
+    set e [lindex [iq set $JULIET $R1 "<moderate xmlns='urn:xmpp:message-moderate:1' id='$so'><retract xmlns='urn:xmpp:message-retract:1'/></moderate>"] 0]
+    tacky::xmpp::mucservice::RSet [list $::H $R1] recent {}
+    set ok [iq set $OWNER $R1 "<moderate xmlns='urn:xmpp:message-moderate:1' id='$sj'><retract xmlns='urn:xmpp:message-retract:1'/></moderate>"]
+    list [condition $e] [xsearch $e error text -get body] [attr [lindex $ok 0] type] \
+        [lmap c [tacky::xmpp::mucservice::mem calls $::M moderate] { dict get [lindex $c end] author }]
+} -result {{auth forbidden} {That member outranks you.} result {owner@example.test juliet@example.test}}
+
 test mucservice-a-retraction-from-outside-is-the-rooms {notify retracted with -moderator sends the room's XEP-0425 retraction; with -mid the author's own XEP-0424 retraction from its occupant JID} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem remote $::M $R1 tg:9 {nick Ann jid 9@remote.example}

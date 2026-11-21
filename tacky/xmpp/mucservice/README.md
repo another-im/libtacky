@@ -157,8 +157,10 @@ backend's own for it).
 
 CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
 `room`, `{purpose admin|mav from FULLJID affiliation A}` for
-`affiliations`, and `{from FULLJID}` for `post`, `invite`, `moderate` and
-`author`: why the
+`affiliations`, and `{from FULLJID}` for `post`, `invite` and `author`, and
+`{from FULLJID author MID}` for `moderate` (MID the message's author as
+the recent messages or `author` say, "" unknown: the backend judges the
+moderator against it and refuses in its words): why the
 room is asked, and the resource that asked (empty for `refresh`, the
 service's own look after a configuration change).
 

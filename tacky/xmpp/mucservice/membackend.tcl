@@ -34,7 +34,9 @@
 #
 # Every room's archive takes the kinds message, correct, retract, subject
 # and reaction; a moderated message is replaced by its tombstone (the
-# room's XEP-0425 retraction) and the moderation archived beside it.
+# room's XEP-0425 retraction) and the moderation archived beside it; a
+# moderation of a message whose author (CONTEXT, -context 1) has a higher
+# affiliation than the moderator is forbidden.
 
 package require tacky::xmpp
 package require tacky::crypto
@@ -484,6 +486,13 @@ proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason {ctx {}}
     # a moderator: an owner's or admin's affiliation, or the role given
     if {[G $r [list members $actor affiliation]] ni {owner admin} && [G $r [list roles $actor]] ne "moderator"} {
         Fail forbidden "Only a moderator may moderate."
+    }
+    # the author (CONTEXT, -context 1) may outrank the moderator
+    set author [G $ctx author]
+    set rank {owner 4 admin 3 member 2}
+    if {$author ne "" && $author ne $actor
+            && [dict getdef $rank [G $r [list members $author affiliation]] 1] > [dict getdef $rank [G $r [list members $actor affiliation]] 1]} {
+        Fail forbidden "That member outranks you."
     }
     set all [dict get $r archive]
     set i [Index $all $id]

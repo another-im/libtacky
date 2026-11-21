@@ -34,6 +34,9 @@ Security
   by sender and client id, so a member that reuses another's message id
   (or archive id) no longer blocks that member's corrections nor passes
   the room's check for its own retraction of them.
+- mucservice: a `-context 1` backend's `moderate` hears the message's
+  author (CONTEXT `author`), so it can refuse a moderator's moderation
+  of a member who outranks it.
 
 ## 1.3.0-beta4 — 2026-11-21
 

@@ -558,11 +558,24 @@ proc ::tacky::xmpp::mucservice::Moderating {H room viewer req} {
             # (a right it gives outside presence)
             set mid [dict get [Standing $H $k $from] mid]
         }
-        set r [V $H moderate $room $mid $id $reason {*}[Cx $H from $from]]
+        # the author, for the backend to judge the moderator against
+        set r [V $H moderate $room $mid $id $reason {*}[Cx $H from $from author [AuthorMid $H $k $id $from]]]
         tacky::xmpp::component reply $H $req
         Tombstone $H $k $id $mid $reason [Getd $r id]
     }
     Tidy $k
+}
+
+# The mid that wrote archive id ID, "" unknown: from the recent messages,
+# else the backend's `author` (asked only for a -context 1 backend, which
+# hears it).
+proc ::tacky::xmpp::mucservice::AuthorMid {H k id from} {
+    set r [RGet $k [list recent [list s $id]]]
+    if {$r ne ""} { return [dict get $r mid] }
+    if {![Opt $H -context]} { return "" }
+    set a [Call $H author [RoomOf $k] $id {*}[Cx $H from $from]]
+    if {![dict get $a ok]} { return "" }
+    return [AnswerKey [dict get $a value] mid]
 }
 
 # The room's XEP-0425 retraction of ID (by moderator MID, "" the room), to
