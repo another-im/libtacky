@@ -22,7 +22,9 @@ that reads this namespace shows as pinned. Beside the account's own pins
 
 ## 2. Version history
 
-New in v1.2.3.
+New in v1.2.3. Since v1.3.0 the marker has no body: 1.2.x sent the
+fallback "pinned a message" (XEP-0428), which clients that do not read
+this namespace showed as a message. Readers take both forms.
 
 ## 3. Wire format
 
@@ -32,8 +34,6 @@ A message to the chat (type `chat` or `groupchat`):
 <message to='council@rooms.example.org' type='groupchat' id='pin-1730000000000000'>
   <origin-id xmlns='urn:xmpp:sid:0' id='pin-1730000000000000'/>
   <pin xmlns='urn:tacky:pin:0' id='1729511234567890' action='pin'/>
-  <fallback xmlns='urn:xmpp:fallback:0' for='urn:tacky:pin:0'><body/></fallback>
-  <body>pinned a message</body>
   <store xmlns='urn:xmpp:hints'/>
 </message>
 ```
@@ -44,20 +44,24 @@ A message to the chat (type `chat` or `groupchat`):
   finds a room's message by its stanza-id alone: an origin-id is the
   occupant's to choose.
 - `action`: `pin` or `unpin`.
-- The body is a fallback for other clients (`unpinned a message` for an
-  unpin), marked whole by XEP-0428.
+- No body, as a XEP-0444 reaction has none: a client that does not read
+  the namespace shows nothing. `<store/>` keeps the marker in the archive
+  and offline storage, where a device that was away reads it. A 1.2.x
+  sender's body (`pinned a message`, `unpinned a message`, marked whole
+  by XEP-0428) is never shown here.
 - The message's own id is an ordinary send id: nothing outside an
   envelope says it is a pin.
 - Nothing else is read. A later version may add an optional `by`, for a
   marker the room itself sends on a moderator's behalf.
 
-Under OMEMO the marker goes as the chat's messages do: inside the
-OMEMO 2 (XEP-0420) envelope with the fallback text, nothing of it beside
-the ciphertext; under OMEMO 0.3, which has no envelope, `<pin/>` stands in
-the clear beside the ciphertext and shows the pinned message's id and
-the action. A reader takes an outer `<pin/>` only beside a 0.3
-ciphertext; a 0.3 message carrying one that this device cannot open is
-dropped, not shown as unreadable.
+Under OMEMO the marker goes inside the OMEMO 2 (XEP-0420) envelope, the
+envelope holding `<pin/>` alone; beside the ciphertext stand only the
+XEP-0380 hint, the origin-id and `<store/>`. Where the chat reaches a
+device on OMEMO 0.3 alone, which has no envelope, the marker goes in the
+clear: the pinned message's id and the action, what 1.2.x's 0.3 form
+showed beside its ciphertext as well. A reader still takes an outer
+`<pin/>` beside a 0.3 ciphertext (1.2.x senders); a 0.3 message carrying
+one that this device cannot open is dropped, not shown as unreadable.
 
 ## 4. Processing
 
@@ -69,8 +73,8 @@ and refused while the stream is down. The new state applies here at once,
 stamped by our clock until the server's copy (a room's echo, the archive)
 gives its stamp; an error bounce of the marker puts the state back.
 
-Receiving: a message carrying `<pin/>` is never stored as a message, its
-fallback body included. It is accepted when it is:
+Receiving: a message carrying `<pin/>` is never stored as a message, a
+1.2.x sender's fallback body included. It is accepted when it is:
 
 - from one of our own devices (a carbon, the archive, a room's echo); a
   room's marker from history is ours only by the occupant id the room
@@ -107,13 +111,17 @@ The rules are each client's: a peer or occupant not allowed can send a
 marker, and other clients that read it may show it. A room's history
 counts a marker only for an admin or owner now, so a moderator who lost
 the role cannot pin from the archive, and neither can whoever held a nick
-before. Under OMEMO 0.3 the server sees which message was pinned and
-whether it was pinned or unpinned, and can add a marker to a 0.3 message,
-which then reads as a pin by its sender (the same power as dropping it).
+before. Where a 0.3 device is reached the server sees which message was pinned
+and whether it was pinned or unpinned, and can forge a clear marker from
+a sender allowed to pin (as it can a clear message there).
 Room history counts only senders known by occupant id, so a sender's own
 `muc#user` item or a reused nick proves nothing.
 
 ## 7. Interoperability
 
-Other clients show the fallback body. Clients reading this namespace
+Other clients show nothing: there is no body, and no XEP covers message
+pins (Conversations, Dino, Fluux, Kaidan ignore the element). A 1.2.x
+reader takes the bodiless form in a 1:1 chat; in a room it drops a
+bodiless groupchat message live and reads the marker from the room's
+archive. Clients reading this namespace
 advertise `urn:tacky:pin:0`.

@@ -161,7 +161,6 @@ snit::type tacky_chats {
     # puts the entry back (SharedPinBounced).
     variable SharedOut {}
     typevariable NS_PIN urn:tacky:pin:0
-    typevariable PIN_FALLBACK {pin "pinned a message" unpin "unpinned a message"}
     # Per chat at most this many pins and kept unpins (S2).
     typevariable SHARED_MAX_PINS 50
     typevariable SHARED_MAX_UNPINS 200
@@ -255,38 +254,42 @@ snit::type tacky_chats {
         }
     }
 
-    # The marker message: in the clear, or under OMEMO as the chat's sends
-    # go -- inside the OMEMO 2 envelope, beside a 0.3 ciphertext (which has
-    # no envelope: the pinned message's id and the action are all it shows).
+    # The marker message, with no body (since 1.3.0): a client that does not
+    # read the namespace shows nothing for it, as for a XEP-0444 reaction,
+    # where 1.2.3 to 1.2.x sent "pinned a message" as a XEP-0428 fallback
+    # that Conversations, Dino or a gateway's network showed as a message of
+    # its own (the user, 2026-11-21: "no visible junk for other clients").
+    # <store/> keeps it in the archive and offline, where a device that was
+    # away reads it. In the clear, or under OMEMO 2 inside the envelope
+    # (omemo encrypt_bodiless: nothing beside the ciphertext but what the
+    # server needs). Where the chat reaches a device on OMEMO 0.3 alone, which
+    # has no envelope to read it from, the marker goes in the clear as it is:
+    # 1.2.3's 0.3 form stood beside the ciphertext and so showed the server
+    # the same (the pinned message's id and the action), and a ciphertext
+    # of nothing would read as an empty message at some 0.3 readers.
     method SharedPinStanza {chat toJid msgType oid target action} {
-        set body [dict get $PIN_FALLBACK $action]
         set pin [j pin -ns $NS_PIN -id $target -action $action]
-        set fb [j fallback -ns urn:xmpp:fallback:0 -for $NS_PIN { j body }]
+        set clear [j message -to $toJid -type $msgType -id $oid {
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j #as-is $pin
+            j store -ns urn:xmpp:hints
+        }]
         if {[$client message OutgoingEncMode $chat $msgType] ne "omemo"} {
-            return [j message -to $toJid -type $msgType -id $oid {
-                j origin-id -ns urn:xmpp:sid:0 -id $oid
-                j #as-is $pin
-                j #as-is $fb
-                j body -body $body
-                j store -ns urn:xmpp:hints
-            }]
+            return $clear
         }
         try {
-            set enc [$client omemo encrypt_message $chat $body [list $pin $fb]]
+            set enc [$client omemo encrypt_bodiless $chat [list $pin]]
         } trap TACKY_OMEMO_NOT_READY {} {
             return -code error -errorcode {CHATS NOT_READY} \
                 "the chat's encryption is not ready yet: try again in a moment"
         } trap TACKY_OMEMO_TERMINAL {emsg} {
             return -code error -errorcode {CHATS ENCRYPT} $emsg
         }
-        set profiles [lmap n $enc {::xmpp::client::omemo::profileOf $n}]
+        if {$enc eq ""} { return $clear }
         j message -to $toJid -type $msgType -id $oid {
             j origin-id -ns urn:xmpp:sid:0 -id $oid
-            foreach n $enc { j #as-is $n }
-            if {"legacy" in $profiles} { j #as-is $pin }
-            j body -body $::xmpp::client::omemo::FALLBACK_BODY
-            j encryption -ns urn:xmpp:eme:0 -namespace \
-                [::xmpp::client::omemo::ns [expr {"v2" in $profiles ? "v2" : "legacy"}]]
+            j #as-is $enc
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
             j store -ns urn:xmpp:hints
         }
     }

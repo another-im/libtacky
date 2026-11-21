@@ -274,6 +274,60 @@ namespace eval ::test::sharedpins_int {
             if {$none ne ""} { return [list "history counted in a room without occupant ids" $none] }
             list pinned [pins $C $chat]
         } -result {pinned {{owner 0}}}
+
+    # Since 1.3.0 the marker has no body (pin-0.md section 3): the peer's
+    # store gets no row for it, and a device that was away reads it from
+    # the archive. The account's own pins (urn:tacky:pins:0, PEP) are
+    # private: nothing of them reaches the peer.
+    test sharedpins-int-1to1-two-kinds-and-a-reconnect \
+        {spina pins two of spinb's messages for both and two for herself: spinb, signed out meanwhile, reads the two shared from the archive on signing in again, none of spina's own, no row for any marker, and the markers have no body} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable TIMEOUT
+            set ids {}
+            foreach k {1 2 3 4} {
+                said $B $A $A $B [set body "two kinds $k [clock microseconds]"]
+                lappend ids [dict get [row $A $B $body] id]
+            }
+            lassign $ids s1 o2 s3 o4
+            set n [rows $B $A]
+            tacky account disable -acc $B
+            settle 1500
+            # spina's wire (the XML console), for the markers' shape.
+            set ::test::sharedpins_int::out {}
+            tacky account xml_console -acc $A -enabled 1
+            set ctag [tacky listen account <XmlConsole> -acc $A {apply {{ev} {
+                set x [dict get $ev -xml]
+                if {[dict get $ev -dir] eq "out" && [string match {<message*} [string trimleft $x]]
+                        && [string match {*urn:tacky:pin:0*} $x]} {
+                    lappend ::test::sharedpins_int::out $x
+                }
+            }}}]
+            try {
+                tacky chats pin_shared -acc $A -jid $B -id $s1
+                tacky chats pin_message -acc $A -jid $B -id $o2
+                tacky chats pin_shared -acc $A -jid $B -id $s3
+                tacky chats pin_message -acc $A -jid $B -id $o4
+                waitUntil {[llength $::test::sharedpins_int::out] >= 2}
+                settle 500
+            } finally {
+                tacky unlisten $ctag
+                tacky account xml_console -acc $A -enabled 0
+            }
+            set shape [lmap x $::test::sharedpins_int::out {
+                list [regexp {<body[ />]} $x] [string match *urn:xmpp:fallback:0* $x] \
+                    [string match *urn:xmpp:hints* $x]
+            }]
+            set atA [list [llength [tacky chats shared_pins -acc $A -jid $B]] \
+                [llength [tacky chats pinned_messages -acc $A -jid $B]]]
+            tacky account enable -acc $B
+            wait_events [list [list message <CatchupDone> -acc $B -jid ""]] [expr {3 * $TIMEOUT}]
+            waitUntil {[llength [pins $B $A]] == 2} [expr {2 * $TIMEOUT}]
+            settle 1500
+            list $shape $atA [pins $B $A] [llength [tacky chats pinned_messages -acc $B -jid $A]] \
+                [expr {[rows $B $A] == $n}]
+        } -result {{{0 0 1} {0 0 1}} {2 2} {{spina@example.local 0} {spina@example.local 0}} 0 1}
 }
 
 cleanupTests

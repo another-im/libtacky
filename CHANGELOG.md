@@ -32,6 +32,27 @@ Tests
   our own `send_file -caption`, a received album, and an OMEMO file whose
   sealed caption goes inside the envelope (test_caption, test_message).
 
+Protocol
+- Shared pins (urn:tacky:pin:0) go without a body since 1.3.0: 1.2.x
+  sent the fallback "pinned a message" (XEP-0428), which Conversations,
+  Dino and other clients that do not read the namespace showed as a
+  message. Now a client without it shows nothing, as for a XEP-0444
+  reaction; <store/> keeps the marker in the archive and offline. Under
+  OMEMO 2 the envelope holds the <pin/> alone (omemo encrypt_bodiless);
+  where the chat reaches a device on OMEMO 0.3 alone the marker goes in
+  the clear (the message id and the action, which 1.2.x's 0.3 form
+  showed beside its ciphertext too). A room's bodiless marker is taken
+  live (muc.tcl's bodiless filter lets it through); 1.2.x readers take a
+  1:1 one live and a room's from the archive. The 1.2.x form is still
+  read. docs/protocol/pin-0.md, `chats pin_shared` docs.
+
+Tests
+- test_shared_pins: the bodiless marker sent in the clear, under OMEMO 2
+  and in the clear for a 0.3 device; received live and from the archive,
+  1:1 and in a room, beside 1.2.x's form; the rig's
+  sharedpins-int-1to1-two-kinds-and-a-reconnect (two pins for both and
+  two for me: the peer, signed out meanwhile, reads the two shared from
+  the archive, none of the own, no row, no body on the wire).
 - Calls across releases (tests/servers/crossversion.sh): another
   release's checkout runs a call peer (tests/servers/crossversion/peer.tcl
   in its own image, on its own library) and this tree's

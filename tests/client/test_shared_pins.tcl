@@ -1,7 +1,8 @@
 # Tests for shared pins, "pin for everyone" (urn:tacky:pin:0, chats.tcl,
-# docs/protocol/pin-0.md; the user, 2026-11-08): the marker sent in the
-# clear and under OMEMO (inside the OMEMO 2 envelope, beside a 0.3
-# ciphertext), who may pin (a 1:1 peer with a mutual subscription, our own
+# docs/protocol/pin-0.md; the user, 2026-11-08): the marker sent bodiless
+# (since 1.3.0) in the clear and under OMEMO (inside the OMEMO 2 envelope,
+# in the clear where a 0.3 device is reached), 1.2.x's form with its
+# fallback body still read, who may pin (a 1:1 peer with a mutual subscription, our own
 # devices, a room's moderator live, an admin or owner now from history),
 # unpin by the other party, the newest marker deciding, a marker seen twice
 # changing nothing, a target not stored here, and the fallback body never a
@@ -48,14 +49,18 @@ proc sp_store {chat oid {ts 1000000} {sid ""}} {
         origin_id $oid server_id $sid own_id ""]]
     return $ts
 }
-# A live marker from $from (type chat), naming $target.
-proc sp_marker {from target action {id ""} {type chat}} {
+# A live marker from $from (type chat), naming $target: bodiless as 1.3.0
+# sends it, or with $old as 1.2.3 to 1.2.x did (the fallback body
+# "pinned a message" marked by XEP-0428).
+proc sp_marker {from target action {id ""} {type chat} {old 0}} {
     if {$id eq ""} { set id m[incr ::spSeq] }
     $::_client conn feed [j message -type $type -id $id -from $from -to user@test.example.com/res {
         j origin-id -ns urn:xmpp:sid:0 -id $id
         j pin -ns $::NS_PIN -id $target -action $action
-        j fallback -ns urn:xmpp:fallback:0 -for $::NS_PIN { j body }
-        j body -body "pinned a message"
+        if {$old} {
+            j fallback -ns urn:xmpp:fallback:0 -for $::NS_PIN { j body }
+            j body -body "pinned a message"
+        }
         j store -ns urn:xmpp:hints
     }]
     update
@@ -79,18 +84,19 @@ proc sp_sent_carbon {to target action id} {
 # --- 1:1 -------------------------------------------------------------------
 
 test sharedpin-send-in-the-clear \
-    {pin_shared to a mutual contact sends a chat message with <pin id=origin-id action=pin/>, its fallback, a body and <store/>, and answers the pin as ours} \
+    {pin_shared to a mutual contact sends a chat message with <pin id=origin-id action=pin/> and <store/>, no body and no fallback (since 1.3.0: nothing for a client that does not read the namespace to show), and answers the pin as ours} \
     {*}$sp_env -body {
         sp_store alice@example.com o1
         set pins [tacky chats pin_shared -acc $acc -jid alice@example.com -id [$::_client message messagestore idAt alice@example.com 1000000]]
         set m [lindex [sp_written] end]
         list [xsearch $m -get @to] [xsearch $m -get @type] \
             [xsearch $m pin -ns $NS_PIN -get @id] [xsearch $m pin -ns $NS_PIN -get @action] \
-            [xsearch $m fallback -ns urn:xmpp:fallback:0 -get @for] [xsearch $m body -get body] \
+            [llength [xsearch $m fallback -ns urn:xmpp:fallback:0]] [llength [xsearch $m body]] \
             [llength [xsearch $m store -ns urn:xmpp:hints]] \
+            [expr {[xsearch $m origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $m -get @id]}] \
             [lmap p $pins { list [dict get $p id] [dict get $p by] [dict get $p own] [dict get $p timestamp] }] \
             $::spEvents [llength [sp_rows alice@example.com]]
-    } -result {alice@example.com chat o1 pin urn:tacky:pin:0 {pinned a message} 1 {{o1 user@test.example.com 1 1000000}} {{alice@example.com o1}} 1}
+    } -result {alice@example.com chat o1 pin 0 0 1 1 {{o1 user@test.example.com 1 1000000}} {{alice@example.com o1}} 1}
 
 test sharedpin-send-refused-without-mutual-subscription \
     {pin_shared to a contact whose subscription is not both is refused and sends nothing} \
@@ -110,12 +116,28 @@ test sharedpin-send-unknown-message \
     } -result {1 1 0}
 
 test sharedpin-mutual-peer-accepted-fallback-not-a-row \
-    {a mutual contact's marker pins the message, by their bare JID, and its fallback body is no row} \
+    {a mutual contact's marker in 1.2.x's form pins the message, by their bare JID, and its fallback body is no row} \
     {*}$sp_env -body {
         sp_store alice@example.com o1
-        sp_marker alice@example.com/phone o1 pin
+        sp_marker alice@example.com/phone o1 pin "" chat 1
         list [sp_pins alice@example.com] [llength [sp_rows alice@example.com]] $::spEvents
     } -result {{{o1 alice@example.com 0}} 1 {{alice@example.com o1}}}
+
+test sharedpin-mutual-peer-bodiless-accepted \
+    {a mutual contact's bodiless marker (1.3.0's form) pins the message live, and its archive copy read later changes nothing and is no row} \
+    {*}$sp_env -body {
+        sp_store alice@example.com o1
+        sp_marker alice@example.com/phone o1 pin b1
+        set node [j message -type chat -id b1 -from alice@example.com/phone -to $acc {
+            j origin-id -ns urn:xmpp:sid:0 -id b1
+            j pin -ns $NS_PIN -id o1 -action pin
+            j store -ns urn:xmpp:hints
+        }]
+        dict set node archived 1
+        set r [$::_client message ParsePatch alice@example.com $node 7000000 [list "" "" b1]]
+        $::_client message ApplyPatchVerdict alice@example.com $r 1
+        list [dict get $r verdict] [sp_pins alice@example.com] [llength [sp_rows alice@example.com]] $::spEvents
+    } -result {sharedpin {{o1 alice@example.com 0}} 1 {{alice@example.com o1}}}
 
 test sharedpin-non-mutual-peer-dropped \
     {a marker from a contact without a mutual subscription is dropped: no pin, no row, no event} \
@@ -192,15 +214,17 @@ test sharedpin-kept-across-a-reload \
 
 # --- OMEMO -------------------------------------------------------------------
 
-# pin_shared with the ratchet stood in for under profile $p: what encrypt
-# was handed ({plaintext extra}) and the stanza written.
+# pin_shared with the ratchet stood in for: encrypt_bodiless answers an
+# OMEMO 2 element ($p v2) or "" (a device on 0.3 alone is reached, $p
+# legacy). What it was handed and the stanza written.
 proc sp_under_omemo {p} {
     set ::_enc_seen {}
     set ::_enc_profile $p
-    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
-        set ::_enc_seen [list $plaintext $extra]
-        return [list [j encrypted -ns [::xmpp::client::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
+    rename ::tacky_omemo::Snit_methodencrypt_bodiless ::tacky_omemo::Snit_methodencrypt_bodiless.real
+    proc ::tacky_omemo::Snit_methodencrypt_bodiless {type selfns win self chatJid content {ownLegacyOk 0}} {
+        set ::_enc_seen [list $content]
+        if {$::_enc_profile ne "v2"} { return "" }
+        return [j encrypted -ns [::xmpp::client::omemo::ns v2] { j payload -body ZmFrZQ== }]
     }
     try {
         $::_client omemo set_enabled -jid alice@example.com -value 1
@@ -209,28 +233,30 @@ proc sp_under_omemo {p} {
         tacky chats pin_shared -acc $::acc -jid alice@example.com -id [$::_client message messagestore idAt alice@example.com 1000000]
         return [list {*}$::_enc_seen [lindex [sp_written] end]]
     } finally {
-        rename ::tacky_omemo::Snit_methodencrypt_message {}
-        rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+        rename ::tacky_omemo::Snit_methodencrypt_bodiless {}
+        rename ::tacky_omemo::Snit_methodencrypt_bodiless.real ::tacky_omemo::Snit_methodencrypt_bodiless
     }
 }
 
 test sharedpin-omemo-2-inside-the-envelope \
-    {under OMEMO 2 the marker and its fallback ride inside the envelope with the fallback text; nothing of it beside the ciphertext} -constraints omemoBuilt \
+    {under OMEMO 2 the marker alone rides inside the envelope, no body there or beside it; beside the ciphertext only the eme hint, origin-id and <store/>} -constraints omemoBuilt \
     {*}$sp_env -body {
-        lassign [sp_under_omemo v2] plain extra stanza
-        list $plain [lmap n $extra { dict get $n tag }] [xsearch [lindex $extra 0] -get @id] \
-            [llength [xsearch $stanza pin -ns $NS_PIN]] [llength [xsearch $stanza encrypted]] \
-            [xsearch $stanza encryption -ns urn:xmpp:eme:0 -get @namespace]
-    } -result {{pinned a message} {pin fallback} o1 0 1 urn:xmpp:omemo:2}
+        lassign [sp_under_omemo v2] content stanza
+        list [lmap n $content { dict get $n tag }] [xsearch [lindex $content 0] -get @id] \
+            [llength [xsearch $stanza pin -ns $NS_PIN]] [llength [xsearch $stanza body]] \
+            [llength [xsearch $stanza encrypted]] \
+            [xsearch $stanza encryption -ns urn:xmpp:eme:0 -get @namespace] \
+            [llength [xsearch $stanza store -ns urn:xmpp:hints]]
+    } -result {pin o1 0 0 1 urn:xmpp:omemo:2 1}
 
-test sharedpin-omemo-legacy-marker-beside \
-    {under OMEMO 0.3 the marker goes in the clear beside the ciphertext (the message id alone), the text encrypted} -constraints omemoBuilt \
+test sharedpin-omemo-legacy-in-the-clear \
+    {where the chat reaches a device on OMEMO 0.3 alone the marker goes in the clear, bodiless: what 1.2.x's 0.3 form showed beside its ciphertext, and no ciphertext of a fallback text} -constraints omemoBuilt \
     {*}$sp_env -body {
-        lassign [sp_under_omemo legacy] plain extra stanza
-        list $plain [xsearch $stanza pin -ns $NS_PIN -get @id] \
-            [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
-            [string match "*OMEMO*" [xsearch $stanza body -get body]]
-    } -result {{pinned a message} o1 0 1}
+        lassign [sp_under_omemo legacy] content stanza
+        list [xsearch $stanza pin -ns $NS_PIN -get @id] [llength [xsearch $stanza encrypted]] \
+            [llength [xsearch $stanza body]] [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
+            [llength [xsearch $stanza store -ns urn:xmpp:hints]]
+    } -result {o1 0 0 0 1}
 
 test sharedpin-omemo-reader-keeps-it-beside-0.3-only \
     {a decrypting reader keeps an outer <pin/> beside a 0.3 ciphertext and drops one beside an OMEMO 2 one} \
@@ -272,12 +298,15 @@ proc sp_join {myRole myAffil occupants} {
     update
     $::_client conn clear
 }
-proc sp_room_marker_node {nick occ target action id {history 0}} {
+# A room's marker: bodiless as 1.3.0 sends it, or with $old 1.2.x's
+# fallback body.
+proc sp_room_marker_node {nick occ target action id {history 0} {old 0}} {
     set n [j message -type groupchat -id $id -from $::ROOM/$nick {
         j origin-id -ns urn:xmpp:sid:0 -id $id
         j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
         j pin -ns $::NS_PIN -id $target -action $action
-        j body -body "pinned a message"
+        if {$old} { j body -body "pinned a message" }
+        j store -ns urn:xmpp:hints
         j stanza-id -ns urn:xmpp:sid:0 -id s-$id -by $::ROOM
     }]
     if {$history} { dict set n archived 1 }
@@ -291,10 +320,19 @@ proc sp_room_apply {node} {
 }
 
 test sharedpin-room-moderator-live-accepted \
-    {in a room a moderator's live marker pins, by nick, and is no row} \
+    {in a room a moderator's live bodiless marker (1.3.0's form) reaches chats past the room's bodiless filter and pins, by nick, and is no row} \
     {*}$sp_env -body {
         sp_join participant member {bob moderator member bob-occ}
         $::_client conn feed [sp_room_marker_node bob bob-occ s1 pin g1]
+        update
+        list [sp_pins $RCHAT] [llength [sp_rows $RCHAT]]
+    } -result {{{s1 bob 0}} 0}
+
+test sharedpin-room-moderator-live-old-form \
+    {in a room a moderator's live marker in 1.2.x's form (its fallback body) still pins, and its body is no row} \
+    {*}$sp_env -body {
+        sp_join participant member {bob moderator member bob-occ}
+        $::_client conn feed [sp_room_marker_node bob bob-occ s1 pin g1 0 1]
         update
         list [sp_pins $RCHAT] [llength [sp_rows $RCHAT]]
     } -result {{{s1 bob 0}} 0}

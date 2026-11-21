@@ -5103,8 +5103,15 @@ snit::type tacky_muc {
                 [xsearch $stanza displayed -ns urn:xmpp:chat-markers:0]] > 0}]
             # An MLS message of the room (mls.tcl): a commit has no body.
             set hasMls [expr {[llength [xsearch $stanza mls -ns urn:tacky:mls:0]] > 0}]
+            # Since 1.3.0, an occupant's shared pin marker (urn:tacky:pin:0,
+            # chats.tcl), which has no body since then (pin-0.md): Classify
+            # gives it to chats or drops it. Before 1.3.0 it went with its
+            # fallback body, and a reader of 1.2.x drops the bodiless one
+            # live here (it takes it from the room's archive).
+            set hasPin [expr {$nick ne "" && [llength \
+                [xsearch $stanza pin -ns urn:tacky:pin:0]] > 0}]
             if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall
-                    || $hasContent || $hasMarker || $hasMls} {
+                    || $hasContent || $hasMarker || $hasMls || $hasPin} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
                 return 1
             }
