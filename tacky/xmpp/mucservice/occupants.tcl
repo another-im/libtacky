@@ -128,13 +128,13 @@ proc ::tacky::xmpp::mucservice::Broadcast {H k mid args} {
 
 # A presence error for the join or nick change NODE (XEP-0045 7.2: <x muc/>,
 # the id echoed, the error by the room).
-proc ::tacky::xmpp::mucservice::PresenceError {H node cond {text ""} {type ""}} {
+proc ::tacky::xmpp::mucservice::PresenceError {H node cond {text ""} {type ""} {uri ""}} {
     variable NS_MUC
     variable JOIN_TYPES
     if {$type eq ""} { set type [dict getdef $JOIN_TYPES $cond [TypeOf $cond]] }
     set attrs [list -type error -to [Attr $node from] -from [Attr $node to]]
     if {[Attr $node id] ne ""} { lappend attrs -id [Attr $node id] }
-    set e [ErrorNode $cond $type $text [jid bare [Attr $node to]]]
+    set e [ErrorNode $cond $type $text [jid bare [Attr $node to]] $uri]
     Send $H [j presence {*}$attrs {
         j x -ns $NS_MUC
         j #as-is $e
@@ -147,8 +147,8 @@ proc ::tacky::xmpp::mucservice::PresenceGuard {H node script} {
     set code [catch {uplevel 1 $script} msg opts]
     if {$code != 1} return
     if {[::tacky::xmpp::fail::is $opts]} {
-        lassign [::tacky::xmpp::fail::args $opts] cond type text
-        PresenceError $H $node $cond $text $type
+        lassign [FailArgs $opts] cond type text app uri
+        PresenceError $H $node $cond $text $type $uri
         return
     }
     return -options $opts $msg

@@ -71,6 +71,13 @@ proc ::tacky::xmpp::mucservice::DiscoInfoing {H req room node} {
         lassign [RoomInfo $H $k $info] identity features forms
         tacky::xmpp::component reply $H $req [j query -ns $NS_DISCO_INFO {
             j identity -category conference -type text {*}[expr {$identity ne "" ? [list -name $identity] : {}}]
+            # the backend's own beside it (a room that is a pubsub service too)
+            foreach i [Getd $info identities] {
+                if {[Getd $i category] eq "" || [Getd $i type] eq ""} continue
+                set iattrs [list -category [dict get $i category] -type [dict get $i type]]
+                if {[Getd $i name] ne ""} { lappend iattrs -name [dict get $i name] }
+                j identity {*}$iattrs
+            }
             foreach f $features { j feature -var $f }
             foreach x $forms { j #as-is $x }
         }]

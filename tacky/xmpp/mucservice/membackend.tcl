@@ -20,8 +20,9 @@
 #   tacky::xmpp::mucservice::mem calls M ?METHOD? -> {{METHOD ARG ..} ..}, the calls made
 #   tacky::xmpp::mucservice::mem errors M -> the Tcl errors its methods raised
 #       (answered internal-server-error with no text)
-#   tacky::xmpp::mucservice::mem refuse M METHOD ?CONDITION? ?TEXT?
-#       every METHOD call refused so from now on ("" condition: answered again)
+#   tacky::xmpp::mucservice::mem refuse M METHOD ?CONDITION? ?TEXT? ?URI?
+#       every METHOD call refused so from now on ("" condition: answered again);
+#       URI the new address of a gone or redirect, TEXT then its <text/>
 #   tacky::xmpp::mucservice::mem delay M METHOD MS   answer METHOD after MS ms
 #
 # Every room's archive takes the kinds message, correct, retract, subject
@@ -43,8 +44,8 @@ namespace eval ::tacky::xmpp::mucservice::mem {
     variable ARCHIVED {message correct retract subject reaction}
 }
 
-proc ::tacky::xmpp::mucservice::mem::Fail {cond {text ""}} {
-    return -code error -errorcode [list TACKY XMPP FAIL $cond "" $text ""] [expr {$text eq "" ? $cond : $text}]
+proc ::tacky::xmpp::mucservice::mem::Fail {cond {text ""} {uri ""}} {
+    return -code error -errorcode [list TACKY XMPP FAIL $cond "" $text "" $uri] [expr {$text eq "" ? $cond : $text}]
 }
 
 proc ::tacky::xmpp::mucservice::mem::G {d key {default ""}} {
@@ -138,13 +139,13 @@ proc ::tacky::xmpp::mucservice::mem::ErrorsCmd {m} {
     dict get $M($m) errors
 }
 
-proc ::tacky::xmpp::mucservice::mem::RefuseCmd {m method {cond ""} {text ""}} {
+proc ::tacky::xmpp::mucservice::mem::RefuseCmd {m method {cond ""} {text ""} {uri ""}} {
     variable M
     Check $m
     if {$cond eq ""} {
         dict unset M($m) refuse $method
     } else {
-        dict set M($m) refuse $method [list $cond $text]
+        dict set M($m) refuse $method [list $cond $text $uri]
     }
 }
 
@@ -175,8 +176,9 @@ proc ::tacky::xmpp::mucservice::mem::Async {m method args} {
     if {$code == 0} {
         set r [dict create ok 1 value $v]
     } elseif {[lrange [dict get $opts -errorcode] 0 2] eq {TACKY XMPP FAIL}} {
-        lassign [lrange [dict get $opts -errorcode] 3 5] c t x
+        lassign [lrange [dict get $opts -errorcode] 3 7] c t x - u
         set r [dict create ok 0 condition $c type $t text $x]
+        if {$u ne ""} { dict set r uri $u }
     } else {
         # the reason stays here: nothing of it goes on the wire
         set r [dict create ok 0 condition internal-server-error type cancel text ""]
@@ -487,6 +489,8 @@ proc ::tacky::xmpp::mucservice::mem::M_rooms {m viewer} {
 }
 
 proc ::tacky::xmpp::mucservice::mem::M_left {m room full mid} { return }
+
+proc ::tacky::xmpp::mucservice::mem::M_reflected {m room stanza live mentions} { return }
 
 namespace eval ::tacky::xmpp::mucservice::mem [list namespace ensemble create \
     -command ::tacky::xmpp::mucservice::mem -map {

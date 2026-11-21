@@ -43,7 +43,11 @@ for muc#admin, muc#owner, `urn:xmpp:mam:2`, `urn:xmpp:ping`, `vcard-temp`,
 `urn:xmpp:message-moderate:1`, disco#info and disco#items. Whatever the
 host registered there *before* serve keeps getting every stanza that is
 not to a room (a gateway's 1:1 contacts, the component's own disco at D,
-ad-hoc command nodes, an occupant's vCard), and `unserve` puts it all back.
+ad-hoc command nodes, an occupant's vCard, a room's disco#info or #items
+with a node the service does not own such as a pubsub node), and `unserve`
+puts it all back. An iq namespace the service does not route (a room's
+`jabber:iq:register`, pubsub) never reaches it: the component dispatches it
+to the host's handler as before.
 Register your own handlers first, then serve. A room is a `local@D` that
 `{*}MATCH ROOMJID` accepts (default: every `local@D`); D's own disco#info
 stays the component's (serve adds `conference/text` and the MUC feature),
@@ -103,13 +107,32 @@ left out: affiliation none, the role from the affiliation, hats a list of
 | `set_avatar ROOM ACTOR TYPE DATA` | anything | an owner's vCard set |
 | `rooms VIEWER` | `{{jid J name N} ..}` | disco#items of the service |
 | `left ROOM FULLJID MID` | ignored | a session left or vanished |
+| `reflected ROOM STANZA LIVE MENTIONS` | ignored, not waited for | after every groupchat the service reflected: STANZA as it went out (from room/nick, the room's stanza-id, occupant-id and nick; no `to`), LIVE the full JIDs that got it, MENTIONS what the service read in it (below); for the backend's own fan-out (MUC/Sub, XEP-0452), which the service does not do |
 
 ROOMINFO keys (all optional): `name description subject subject_nick lang`,
 `public membersonly moderated changesubject allowinvites` (booleans),
 `anonymity semi|non`, `allowpm anyone|participants|moderators|none`,
 `maxhistory`, `avatar_hash`, `contacts` (JIDs), `occupants_count`,
+`identities` (extra disco identities beside conference/text, `{{category C
+type T ?name N?} ..}`: a room that is also a pubsub service),
 `features` (extra disco features), `roominfo` (extra roominfo fields, var →
 values), `forms` (extra disco forms, form dicts).
+
+A refusal of `gone` or `redirect` names the new address: `{ok 0 condition
+gone uri URI ?text TEXT?}` puts URI as the condition element's own text
+(`<gone>xmpp:new@D?join</gone>`, RFC 6120 8.3.3.5 and 8.3.3.14) and TEXT
+as a `<text/>`; without `uri`, `text` is the address and no `<text/>` is
+sent. A synchronous backend raises `tacky::xmpp::component fail gone -text
+URI` for the same.
+
+MENTIONS of `reflected`: one dict per target, from XEP-0513 0.1.1 (XEP-0394
+markup spans of `<mention type target/>`), 0.1.0 (`<mention occupantid|jid|
+mentions/>`) and XEP-0372 references of type mention, merged when they name
+the same: `{kind user mid M occupant_id O}` (mid when the service knows the
+member: an occupant, a room/nick, a bare JID), `{kind everyone}` (#channel),
+`{kind role role R}`, `{kind affiliation affiliation A}`, `{kind hat hat URI}`,
+each with `active 1` or `noping 1` when the message says so. More than 64
+mentions read as none.
 
 QUERY keys: `max`, `last` (1: the last page), `start`/`end` (Unix seconds),
 `before`/`after` (RSM ids), `before_id`/`after_id`/`ids` (XEP-0313
@@ -125,12 +148,12 @@ stanza-id from `id` and the delay from `stamp`.
 
 | EVENT | ARGs and options | what the sessions get |
 |---|---|---|
-| `occupant_changed` | MID INFO (member dict, or "" gone) `-codes -actor -reason` | its presence (a new one first), or its unavailable with the codes (307, 301, 321, 322, 333), its sessions out |
+| `occupant_changed` | MID INFO (member dict, or "" gone) `-codes -actor -reason` | its presence (a new one first), or its unavailable with the codes (307, 301, 321, 322, 333), its sessions out; for a member with no session (active elsewhere) the service shows it as an occupant until the notify with "" |
 | `affiliation_changed` | JID AFF `-actor -reason` | 301 for outcast, 321 out of a members-only room, else its presence again |
 | `config_changed` | `-codes {104}` | the status message; the room's info fetched again |
 | `destroyed` | `-alternate -reason` | one unavailable with `<destroy/>` each |
 | `message` | MID STANZA `-id ARCHIVE-ID -nick -stamp` | the stanza from room/<nick> with the room's identity (the author shown first) |
-| `nick_changed` | MID NICK | 303 then the new presence |
+| `nick_changed` | MID NICK | 303 then the new presence (per room: a backend whose nicks span several rooms notifies each of them) |
 | `subject_changed` | TEXT `-nick` | the subject message |
 | `retracted` | ID `-moderator MID` or `-mid MID`, `-reason` | XEP-0425 retraction by the room, or the author's XEP-0424 |
 

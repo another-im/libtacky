@@ -58,8 +58,8 @@ proc ::tacky::xmpp::mucservice::MessageGuard {H node script} {
     set code [catch {uplevel 1 $script} msg opts]
     if {$code != 1} return
     if {[::tacky::xmpp::fail::is $opts]} {
-        lassign [::tacky::xmpp::fail::args $opts] cond type text
-        Bounce $H $node $cond $text $type
+        lassign [FailArgs $opts] cond type text app uri
+        Bounce $H $node $cond $text $type $uri
         return
     }
     return -options $opts $msg
@@ -201,10 +201,165 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
         RSet $k [list info subject] [xsearch $node subject -get body]
         RSet $k [list info subject_nick] [dict get $who nick]
     }
-    foreach to [Sessions $k] {
+    set live [Sessions $k]
+    foreach to $live {
         dict set out attrs to $to
         Send $H $out
     }
+    # The backend hears what went out, to whom, and whom it mentions (its
+    # MUC/Sub fan-out, XEP-0452 marking); the answer is not waited for.
+    dict unset out attrs to
+    Tell $H reflected $room $out $live [Mentions $H $k $node]
+}
+
+# {*}BACKEND METHOD ARG.. with a callback that drops the answer: a
+# notification to the backend, not waited for.
+proc ::tacky::xmpp::mucservice::Tell {H method args} {
+    variable Svc
+    if {![Live $H]} return
+    if {[catch {{*}[dict get $Svc($H) backend] $method {*}$args ::tacky::xmpp::mucservice::Ignore} err]} {
+        Log $H warn "backend $method failed: $err"
+    }
+}
+proc ::tacky::xmpp::mucservice::Ignore {args} {}
+
+# The mentions of groupchat NODE in room K, as the service reads them:
+# XEP-0513 0.1.1 (XEP-0394 markup spans of <mention type target/>), 0.1.0
+# (<mention occupantid|jid|mentions/>) and XEP-0372 references of type
+# mention. Each a dict {kind user|everyone|role|affiliation|hat} with, as
+# they apply, mid (an occupant or member the service resolved), occupant_id,
+# role, affiliation, hat, active 1, noping 1; one per target. More than 64
+# is a message mentioning everyone it can, and none are read.
+proc ::tacky::xmpp::mucservice::Mentions {H k node} {
+    variable NS_MENTIONS
+    variable NS_MARKUP
+    variable NS_REFERENCE
+    set room [RoomOf $k]
+    set items {}
+    foreach mk [xsearch $node markup -ns $NS_MARKUP] {
+        foreach span [xsearch $mk span] {
+            foreach el [xsearch $span mention -ns $NS_MENTIONS] { lappend items [list 11 $el] }
+        }
+    }
+    foreach el [xsearch $node mention -ns $NS_MENTIONS] { lappend items [list 10 $el] }
+    foreach el [xsearch $node reference -ns $NS_REFERENCE] {
+        if {[Attr $el type] eq "mention"} { lappend items [list 372 $el] }
+    }
+    if {[llength $items] > 64} { return {} }
+    # occupant id -> mid of the room's occupants
+    set byOid [dict create]
+    foreach mid [dict keys [RGet $k occ]] { dict set byOid [OccupantId $H $room $mid] $mid }
+    set out {}
+    set seen [dict create]
+    foreach item $items {
+        lassign $item form el
+        set m ""
+        switch -- $form {
+            11 {
+                if {![regexp {^urn:xmpp:mentions:0#([a-z]+)$} [Attr $el type] -> what]} continue
+                set m [MentionGroup $what [Attr $el target]]
+                if {[string tolower [Attr $el active]] in {true 1}} { dict set m active 1 }
+            }
+            10 {
+                if {[Attr $el mentions] ne ""} {
+                    if {![regexp {^urn:xmpp:mentions:0#([a-z]+)$} [Attr $el mentions] -> what]} continue
+                    set m [MentionGroup $what ""]
+                } elseif {[Attr $el occupantid] ne ""} {
+                    set m [dict create kind user occupant_id [Attr $el occupantid]]
+                } elseif {[Attr $el jid] ne ""} {
+                    set m [MentionJid $k [Attr $el jid]]
+                }
+                if {$m ne ""} {
+                    if {[llength [xsearch $el active]]} { dict set m active 1 }
+                    if {[llength [xsearch $el noping]]} { dict set m noping 1 }
+                }
+            }
+            372 {
+                set uri [Attr $el uri]
+                if {![regexp {^xmpp:([^?]+)} $uri -> j]} continue
+                set m [MentionJid $k [UriUnescape $j]]
+            }
+        }
+        if {$m eq "" || [Getd $m kind] eq ""} continue
+        if {[Getd $m kind] eq "user"} {
+            if {[Getd $m mid] eq "" && [dict exists $byOid [Getd $m occupant_id]]} {
+                dict set m mid [dict get $byOid [dict get $m occupant_id]]
+            }
+            if {[Getd $m occupant_id] eq "" && [Getd $m mid] ne ""} {
+                dict set m occupant_id [OccupantId $H $room [dict get $m mid]]
+            }
+            if {[Getd $m occupant_id] eq ""} continue
+        }
+        set key [list [dict get $m kind] [Getd $m occupant_id] [Getd $m role] [Getd $m affiliation] [Getd $m hat]]
+        if {[dict exists $seen $key]} {
+            # one per target: the flags of every form kept
+            set i [dict get $seen $key]
+            lset out $i [dict merge [lindex $out $i] $m]
+            continue
+        }
+        dict set seen $key [llength $out]
+        lappend out $m
+    }
+    return $out
+}
+
+# A group mention's dict by its type's name (XEP-0513 0.1.1), "" for none.
+proc ::tacky::xmpp::mucservice::MentionGroup {what target} {
+    switch -- $what {
+        occupant {
+            if {$target eq ""} { return "" }
+            return [dict create kind user occupant_id $target]
+        }
+        channel { return [dict create kind everyone] }
+        moderators { return [dict create kind role role moderator] }
+        participants { return [dict create kind role role participant] }
+        visitors { return [dict create kind role role visitor] }
+        owners - owner { return [dict create kind affiliation affiliation owner] }
+        admins - admin { return [dict create kind affiliation affiliation admin] }
+        members - member { return [dict create kind affiliation affiliation member] }
+        none { return [dict create kind affiliation affiliation none] }
+        hats {
+            if {$target eq ""} { return "" }
+            return [dict create kind hat hat $target]
+        }
+    }
+    return ""
+}
+
+# A mention of JID: an occupant JID of this room by its nick, a person by
+# their bare JID (the mid of an XMPP member).
+proc ::tacky::xmpp::mucservice::MentionJid {k j} {
+    if {![jid valid $j]} { return "" }
+    set room [RoomOf $k]
+    if {[Bare $j] eq $room} {
+        set nick [jid resource $j]
+        if {$nick eq ""} { return "" }
+        set mid [RGet $k [list nicks [Fold $nick]]]
+        if {$mid eq ""} { return "" }
+        return [dict create kind user mid $mid]
+    }
+    set b [Bare $j]
+    if {$b eq ""} { return "" }
+    dict create kind user mid $b
+}
+
+# %XX escapes of an xmpp: URI's path undone (RFC 5122).
+proc ::tacky::xmpp::mucservice::UriUnescape {s} {
+    set bytes [encoding convertto utf-8 $s]
+    set out ""
+    set n [string length $bytes]
+    for {set i 0} {$i < $n} {incr i} {
+        set c [string index $bytes $i]
+        set hex [string range $bytes [expr {$i + 1}] [expr {$i + 2}]]
+        if {$c eq "%" && [string length $hex] == 2 && [string is xdigit -strict $hex]} {
+            append out [binary format H2 $hex]
+            incr i 2
+        } else {
+            append out $c
+        }
+    }
+    if {[catch {encoding convertfrom -profile strict utf-8 $out} text]} { return $s }
+    return $text
 }
 
 # A message to room/nick: a private message (XEP-0045 7.5), when the
