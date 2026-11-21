@@ -1,6 +1,24 @@
 # Changes
 
-## Unreleased
+## 1.3.0-beta4 — 2026-11-21
+
+The 1.3 line's fourth beta: our namespaces move to
+`https://ns.another.im/`, `tacky::xmpp::mucservice` serves XEP-0045 rooms
+from a component over a backend, and `tacky::xmpp::component::lease` lets
+one component instance of several hold the connection.
+
+Breaking
+- Every namespace of ours moved from `urn:tacky:*` to
+  `https://ns.another.im/*` (`urn:tacky:A:B:n` is
+  `https://ns.another.im/A/B/n`, a `#fragment` stays): disco features,
+  elements, PEP nodes and ad-hoc nodes alike (table in
+  docs/protocol/README.md). A hard switch with no dual read: no
+  compatibility with 1.2 peers, and private PEP state a 1.2 device wrote
+  (drafts, pins, mutes, OMEMO lists) is not read. Scheduled messages
+  and push need an updated anotherim-server (mod_schedule, mod_apush,
+  mod_client_access) and apushd that speak the new names
+  (`https://ns.another.im/schedule/0`, `.../push/register/0`,
+  `.../push-hint/0`).
 
 Host-visible
 - Module `muc2` (tacky/xmpp/modules/muc2.tcl): the client of a MUC2
@@ -11,91 +29,55 @@ Host-visible
   `<Joined>`, `<Left>`, `<PermissionsChanged>` and `<ChannelsChanged>`;
   ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
   join_by_link` joins a known MUC2 room natively.
-- Every namespace of ours moved from `urn:tacky:*` (an unregistered URN
-  namespace) to `https://ns.another.im/*`: `urn:tacky:A:B:n` is
-  `https://ns.another.im/A/B/n`, a `#fragment` stays, and every disco
-  feature, element, PEP node and ad-hoc node of ours changed with it
-  (table in docs/protocol/README.md). A hard switch, with no dual read:
-  no compatibility with 1.2 peers, nor with their private PEP state:
-  drafts, pins, mutes, OMEMO lists written by a 1.2 device are not read.
 - `tacky::xmpp::mucservice` (tacky/xmpp/mucservice/README.md): a
   component's XEP-0045 rooms over a backend the host writes (a command
   prefix answering through a callback; `mucservice sync` wraps a
-  synchronous one). The service answers joins (occupants, self-presence
-  with 110/100/210 and the id echoed, history, the subject always) and
-  their errors with XEP-0045's types, several sessions per nick, ghosts,
-  nick changes, groupchat reflection with the room's stanza-id, occupant
-  id and nick (the client's stripped), corrections and retractions
-  checked by occupant id, private messages, invites, the XEP-0410
-  self-ping, disco, muc#admin and muc#owner with the hierarchy,
-  104/172/173, destroy, XEP-0425 moderation, XEP-0463, the XEP-0486
-  vCard and a MAM v2 archive with RSM and the extended fields; a loading
-  state answered wait; `-scope user` for a gateway's per-account rooms.
-  `tacky::xmpp::mucservice::mem` is an in-memory backend.
-- mucservice for a backend's own protocol beside the MUC face: a room's
-  ROOMINFO may add disco `identities`; a disco node the service does not
-  own, and every namespace it does not route (jabber:iq:register), stay the
-  handlers' the host had before `serve`; after every reflected groupchat
-  the backend's `reflected ROOM STANZA LIVE MENTIONS` gets the stanza as
-  sent, the sessions that got it and the mentions the service read
-  (XEP-0513 0.1.1 and 0.1.0, XEP-0372), for its own MUC/Sub or XEP-0452
-  delivery; `gone` and `redirect` carry the new address as the condition
-  element's text (RFC 6120 8.3.3.5, 8.3.3.14), a `<text/>` only beside it.
-- mucservice, what a native service and a gateway asked for: `serve
-  -context 1` tells `room` why it is asked (join, disco, admin, mam ...)
-  and who asked, and `post`, `invite` and `moderate` the sender's full
-  JID; `joined` after a join's burst and `bounced` for an error to a room
-  (not waited for); a room/nick mention no occupant holds passed on by
-  nick; XEP-0425 from a member with no session left to the backend's
-  verdict; ROOMINFO `items occupants` lists a room's occupants in
-  disco#items; `invite` may answer `{relay 0}` or `{to JID}`; `reset H`
-  for a lost stream, and `unserve` ending the tasks under way.
-- mucservice for a gateway's per-account rooms: `-judge backend` (the
-  backend's verdict and words for speaking, PMs, invites, moderation and
-  muc#admin), `configure H` after `serve`, `state loading -hold-joins MS`
-  (joins wait for the rooms), `forget -viewer` and `sessions`; post may
-  answer `{pending TOKEN}` (notify `posted` later), author `{defer 1}`,
-  affiliations `{items .. extra NODES}`, set_affiliation `{status TEXT}`,
-  invite `{delivered 1}`; notify `message` keeps the backend's `<nick/>`
-  and, with no MID, is the room's own; removals carry `-status`; MAM
-  full-text search (XEP-0431) is the backend's `text`; the domain's
-  disco#items keep the host's own items; the room vCard carries `url` and
-  `vcard` nodes.
-- A component may run as one of several instances for one domain:
-  `tacky::xmpp::component new -standby 1` says `standby` until the host
-  connects it and goes back to standby when closed, and the new package
-  `tacky::xmpp::component::lease` (component/lease.tcl) decides which
-  instance holds the connection, over a lock file or a SQLite row taken by
-  compare-and-set (`<Acquired>` connects the handle, `<Lost>` closes it at
-  once; a holder late by half the lease's ttl gives it up). ejabberd shares
-  a domain's traffic between every stream connected for it, so the standby
-  must not be connected.
-- `tacky::xmpp::component warming H 1|0` (and `new -warming 1`): while a new
-  instance loads its state, requests are answered `wait`
-  resource-constraint (unless their handler is `handle ... -while-warming
-  1` or the namespace is passed), presences dropped or, under
-  `-warming-presence refuse`, refused as a MUC join's passing error, and
-  messages held up to `-warming-hold`, delivered once warming ends.
+  synchronous one). Joins with their status codes, history and subject,
+  several sessions per nick, nick changes, groupchat reflection with the
+  room's stanza-id and occupant id, corrections and retractions checked
+  by occupant id, private messages, invites, the XEP-0410 self-ping,
+  disco, muc#admin and muc#owner, destroy, XEP-0425 moderation,
+  XEP-0463, the XEP-0486 vCard and a MAM v2 archive; `-scope user` for a
+  gateway's per-account rooms. `tacky::xmpp::mucservice::mem` is an
+  in-memory backend.
+- For a backend's own protocol beside the MUC face: extra disco
+  `identities`, foreign disco nodes and namespaces left to the host's
+  handlers, a `reflected ROOM STANZA LIVE MENTIONS` hook after every
+  groupchat (mentions read per XEP-0513 and XEP-0372), and `gone` /
+  `redirect` carrying the new address (RFC 6120).
+- mucservice for native services and gateways: `serve -context 1` tells
+  the backend why a room is asked and who asked; `joined` and `bounced`
+  notifies; `-judge backend` leaves speaking, PMs, invites, moderation and
+  muc#admin to the backend's verdict; `configure`, `reset` for a lost
+  stream, `unserve`; `state loading -hold-joins MS`; deferred and pending
+  posts; disco#items of a room's occupants; MAM full-text search
+  (XEP-0431) by the backend; the room vCard's `url`.
+- `tacky::xmpp::component new -standby 1` and the new package
+  `tacky::xmpp::component::lease`: of several instances for one domain
+  only the lease holder (a lock file or a SQLite row taken by
+  compare-and-set) is connected; `<Acquired>` connects, `<Lost>` closes
+  at once, a holder late by half the ttl lets go. ejabberd shares a
+  domain's traffic between every stream connected for it.
+- `tacky::xmpp::component warming H 1|0` (`new -warming 1`): while an
+  instance loads its state, requests get `wait` resource-constraint,
+  presences are dropped or refused, messages are held and delivered
+  when warming ends.
 
 Fixes
-- mucservice: `-max-occupants` counts every occupant shown without a
-  session (moderators too) and evicts non-moderators; a muc#admin role
-  item naming its occupant by `jid` alone finds it.
-- mucservice: the unavailable with `<destroy/>` carries 110 to the
-  receiver's own occupant (XEP-0045 10.9); `<history seconds/>` or
-  `since` without `maxstanzas` replays that time's messages up to
-  `-history-max` instead of the default count (none under
-  `-history-default 0`).
+- mucservice: `-max-occupants` counts occupants without a session and
+  evicts non-moderators; a muc#admin role item by `jid` alone finds its
+  occupant; a destroy's unavailable carries 110 to the receiver's own
+  occupant (XEP-0045 10.9); `<history seconds/>` or `since` without
+  `maxstanzas` replays that time's messages up to `-history-max`.
 
 Tests
 - test_mucservice, test_mucservice_admin, test_mucservice_hooks and
-  test_mucservice_backend: the service over fakepeer and the memory
-  backend.
-test_component_warming.tcl and test_component_lease.tcl (the file and
-  SQLite backends on a fake clock, two holders racing, the handle closed
-  before `<Lost>` arrives); integration/test_component_lease.tcl: two
-  instances of the rig's component, without a lease (ejabberd shares the
-  traffic) and under one (the standby takes over after a release).
+  test_mucservice_backend (fakepeer and the memory backend),
+  test_component_warming, test_component_lease (file and SQLite backends
+  on a fake clock, racing holders);
+  integration test_mucservice and test_component_lease (without a lease
+  ejabberd shares the traffic and Prosody refuses the second stream;
+  under one the standby takes over after a release).
 
 ## 1.3.0-beta3 — 2026-11-21
 
@@ -129,7 +111,7 @@ Host-visible
   words.
 
 Protocol
-- Shared pins (urn:tacky:pin:0) go without a body: 1.2.x sent the
+- Shared pins (https://ns.another.im/pin/0) go without a body: 1.2.x sent the
   fallback "pinned a message" (XEP-0428), which clients that do not read
   the namespace showed as a message. Now they show nothing, as for a
   XEP-0444 reaction; <store/> keeps the marker in the archive and
@@ -243,14 +225,14 @@ Matrix (through a gateway)
   Matrix E2EE and MatrixRTC.
 
 MLS rooms (experimental, `WITH_MLS=1`)
-- `urn:tacky:mls:0` (docs/protocol/mls-0.md) over OpenMLS 0.9
+- `https://ns.another.im/mls/0` (docs/protocol/mls-0.md) over OpenMLS 0.9
   (tacky-mls, ext/mls): rooms encrypted for their members' devices,
   welcomes held per sender, key packages renewed, archive messages from
   a leaf not pinned yet sealed until its key comes; wipes retract our
   MLS devices.
 
 Delta Chat and OpenPGP (`WITH_OPENPGP`)
-- Module `chatmail` (urn:tacky:mail:0, the domain's mail gateway:
+- Module `chatmail` (https://ns.another.im/mail/0, the domain's mail gateway:
   SecureJoin, groups, invites) and module `ox` (XEP-0373 key, XEP-0374
   `<signcrypt/>`), over rPGP in tacky-crypto (`tacky::crypto::openpgp`,
   `-format auto|v1|v2`); `tacky::xmpp::chatmail` and `chatmail::ox` for
@@ -260,9 +242,9 @@ Rooms, channels and more
 - XEP-0369 MIX channels (`mix`, MIX-PAM roster annotation); XEP-0503
   spaces; XEP-0463 MUC/Sub without a join; members-only rooms tell who
   joined or left the member list.
-- Chat styles synced and sealed (urn:tacky:chatstyle:0, `chats
+- Chat styles synced and sealed (https://ns.another.im/chatstyle/0, `chats
   set_style`); history transfer and history relay between our own
-  devices (urn:tacky:history-transfer:0, urn:tacky:history-relay:0).
+  devices (https://ns.another.im/history-transfer/0, https://ns.another.im/history-relay/0).
 - Microblog (community feeds, geoloc, XHTML, galleries, paging, kept
   posts) and stories (XEP-0501 node type, views shared by our devices);
   XEP-0482 Jingle invites, XEP-0483 meetings, XEP-0518 payments (incl.
@@ -645,7 +627,7 @@ Host-visible
   apart from the App Servers of ours its server lists, so a host tells
   "no XEP-0357" from "no App Server".
 - `push set_public_target -serviceJid -node -module ?-tag?` registers
-  with a public App Server (its command urn:tacky:push:register:0) and
+  with a public App Server (its command https://ns.another.im/push/register/0) and
   declares the target with the secret it answers; its enable carries
   pushModule, the secret and apushTag only, never the mute lists. A
   refused command names its condition; `remove_target` withdraws it.
@@ -1261,7 +1243,7 @@ Files
 OMEMO
 - Taking back the verification of a device (Verified, then trusted
   blind) reaches the account's other devices: published on
-  urn:tacky:omemo-trust:0 as `undecided` with `blind='1'`; a reader keeps a
+  https://ns.another.im/omemo-trust/0 as `undecided` with `blind='1'`; a reader keeps a
   trusted device trusted blind and its verification dropped, and never
   upgrades from it (an older reader takes it as a plain undecided). A
   decision equal to the kept one is published again when the row's level
@@ -1296,7 +1278,7 @@ Host-visible
   real count), and re-emits the row. The mark goes when the chat is read
   here, when our read point moves past the moment of the mark (another
   device's included), or by `on` false. Synced between the account's
-  devices sealed on a private node, urn:tacky:chatunread:0
+  devices sealed on a private node, https://ns.another.im/chatunread/0
   (docs/protocol/chatunread-0.md); a secret chat's mark stays on the
   device.
 - New setting `retract_hint` (`0` or `1`, unset is `1`): in a chat on
@@ -1334,7 +1316,7 @@ OMEMO
   version the wire used (it said 0.3's for OMEMO 2).
 - Receipts, chat markers and reactions in a 1:1 OMEMO 2 chat are sealed
   only where both our server and the peer's name
-  `urn:tacky:push:sealed-signals:0` (no server does yet); otherwise they
+  `https://ns.another.im/push/sealed-signals/0` (no server does yet); otherwise they
   stay in the clear as before.
 
 ## 1.2.3 — 2026-11-08
@@ -1343,7 +1325,7 @@ Built on 1.2.2 (203bcc86), with the same toolchain. A patch of the 1.2
 line: pinned chats re-arranged and shared pins, "pin for everyone".
 
 Host-visible
-- Shared pins, "pin for everyone" (urn:tacky:pin:0, docs/protocol/pin-0.md):
+- Shared pins, "pin for everyone" (https://ns.another.im/pin/0, docs/protocol/pin-0.md):
   `chats pin_shared`, `unpin_shared`, `shared_pins` and `chats <SharedPins>`
   (type `SharedPin`). In a 1:1 chat either party pins while the
   subscription is mutual, in a room a moderator, admin or owner; anyone
@@ -1357,7 +1339,7 @@ Host-visible
   another 1-based place of the pin list (as ChatEntry.pinned counts), the
   others shifting; a place out of range is clamped to the first or the
   foot. Every pinned row is re-emitted with its place and the new order is
-  synced on urn:tacky:chatpins:0 as a pin is; a move to the same place
+  synced on https://ns.another.im/chatpins/0 as a pin is; a move to the same place
   changes nothing. Fails on a chat with no row and on one not pinned.
 - A secret chat's pin keeps its place among the others through another
   device's list (it went to the foot before), and a pin, unpin or move
@@ -1528,9 +1510,9 @@ sections below):
 - Connection: XEP-0495 Happy Eyeballs (`happy_eyeballs`), XEP-0509 IAP
   (`iap`), Caps 2.0, far fewer requests at a connect.
 - Matrix end-to-end encryption through a gateway that speaks
-  `urn:tacky:matrix-e2e:0` (tacky-olm, vodozemac 0.11.2), experimental and
+  `https://ns.another.im/matrix-e2e/0` (tacky-olm, vodozemac 0.11.2), experimental and
   off unless a host sets `matrix_e2e_enabled`; the gateway ships in 1.3.
-- Polls are ProcessOne's `urn:fluux:poll:0`; `urn:tacky:poll:0` and 1.1.x
+- Polls are ProcessOne's `urn:fluux:poll:0`; `https://ns.another.im/poll/0` and 1.1.x
   votes are gone.
 - XEP-0232 software information (`software_info_public`, off by default).
 - The stranger rule: someone this account wrote to or asked to subscribe
@@ -1737,7 +1719,7 @@ OMEMO
   2026-11-07: the phone, started cold after the desktop verified a
   contact's new device). `omemo pull -event <NewDevice>` at a start
   answered from the store before the session's read of the account's
-  trust list (urn:tacky:omemo-trust:0) brought that decision; a pull
+  trust list (https://ns.another.im/omemo-trust/0) brought that decision; a pull
   while that read is out now waits for it (20 s at most), and a device
   whose key comes in after our other device's decision about it is
   decided at once rather than told and then decided.
@@ -2295,12 +2277,12 @@ Catch-up
   The pass that seals them again for a new device of ours took
   ejabberd's item-not-found (its `<text/>` written first) for a failure,
   never kept the devices it covered, and so ran at every start, 0.5 to
-  5 s after `<Ready>`: 20 gets of urn:tacky nodes and 142 KB of answers
+  5 s after `<Ready>`: 20 gets of our PEP nodes and 142 KB of answers
   per start with a 47 KB trust list, now 9 and 71 KB. The archive's peek
   was, and stays, written ahead of all of them.
 
 Matrix
-- `urn:tacky:matrix-secrets:0` and `urn:tacky:matrix-verified:0` are read
+- `https://ns.another.im/matrix-secrets/0` and `https://ns.another.im/matrix-verified/0` are read
   only when the account speaks Matrix: a gateway registered with or found
   to speak the protocol, or Matrix keys kept. An account without one asks
   nothing of nodes it never had; one that finds a gateway reads them then.
@@ -2478,7 +2460,7 @@ Chat list
   a room PM or a secret chat.
 - A room row says whether the room is a broadcast channel:
   `ChatEntry.channel` is 1 when the room's disco#info carries the
-  `urn:tacky:room:1` form with `kind` channel. A plain room, a group, a
+  `https://ns.another.im/room/1` form with `kind` channel. A plain room, a group, a
   supergroup and a forum are not channels.
 - Both are kept in the account's store, so they hold across restarts
   before any answer comes; a later answer that says otherwise changes them,
@@ -2495,7 +2477,7 @@ Tags
 
 Wire
 - A room's disco#info is read for the gateway's second XEP-0128 form,
-  FORM_TYPE `urn:tacky:room:1`; only its `kind` is kept, for joined and
+  FORM_TYPE `https://ns.another.im/room/1`; only its `kind` is kept, for joined and
   subscribed (MUC/Sub) rooms alike.
 - The synced tags list carries `<bot/>` and `<channel/>` beside `<kind/>`.
 
@@ -2588,22 +2570,22 @@ Built with Rust 1.99.1 (the crates' rust-version 1.91), emsdk 6.0.13 for the
 wasm build, Tcl 9.0 and SQLCipher 4.14.0.
 
 Secret chats
-- OTR stanzas carry `urn:tacky:push-hint:0` `<no-push kind='otr'/>`, so no
+- OTR stanzas carry `https://ns.another.im/push-hint/0` `<no-push kind='otr'/>`, so no
   push service learns when a secret chat talks; OtrState gains `smp` and
   `smp_question`, ChatEntry `otr_fingerprint_changed`.
 - MTProto secret chats directly between two XMPP devices, experimental
-  (`urn:tacky:mtproto-direct:0`): `mtproto start` on an ordinary contact,
+  (`https://ns.another.im/mtproto-direct/0`): `mtproto start` on an ordinary contact,
   `mtproto devices`, `mtproto verify`; ChatEntry `mtproto_direct`,
   `mtproto_direct_capable`, `mtproto_device`, `mtproto_verified`.
 - A direct MTProto chat carries files, stickers and GIFs (AES-256-IGE
   ciphertext on the sender's XEP-0363 service, the media sealed as
   Telegram's apps do); its row is MOSTLY.
 - Signal E2E through a gateway: the design and the module's API stubs; the
-  session layer is not in this release (`urn:tacky:signal-e2e:0`,
+  session layer is not in this release (`https://ns.another.im/signal-e2e/0`,
   docs/protocol/signal-e2e-0.md; WIP).
 - docs/proposals/relayed-e2e.md: the structural split of the relayed
   end-to-end layers assessed, not started.
-- OTR is announced: `urn:tacky:otr:0` in disco#info and caps while
+- OTR is announced: `https://ns.another.im/otr/0` in disco#info and caps while
   otr_enabled is on (docs/protocol/otr-0.md). ChatEntry `otr_capable` (a
   device online announces it) and `otr_tagged` (a message of theirs carried
   OTR's v3 whitespace tag, remembered); `otr start` with a bare JID asks a
@@ -2647,7 +2629,7 @@ OMEMO and media
 - Feature table: XEP-0384, XEP-0420, XEP-0454, XEP-0128 and XEP-0453 MOSTLY;
   XEP-0232 new (WIP); XEP-0448 stays WIP.
 
-Matrix (through a gateway that speaks `urn:tacky:matrix-e2e:0`)
+Matrix (through a gateway that speaks `https://ns.another.im/matrix-e2e/0`)
 - End-to-end encryption on the device: the crate `tacky-olm` (vodozemac's
   Olm, Megolm, SAS and Ed25519 behind a C ABI) bound as `tacky::olm`, the
   protocol package `tacky::xmpp::matrix` and the module `matrix`: DMs and
@@ -2732,13 +2714,13 @@ Connection and trust
 Polls
 - ProcessOne's polls (`urn:fluux:poll:0`, Fluux Messenger's proto-XEP,
   docs/protocol/poll-fluux-0.md) are libtacky's poll protocol and
-  `urn:tacky:poll:0` is gone: `polls send`, `vote` (the voter's XEP-0444
+  `https://ns.another.im/poll/0` is gone: `polls send`, `vote` (the voter's XEP-0444
   reactions on the poll), `close` (`<poll-closed/>` with the tally, checked
   against its poll on receipt), `results` (the `<poll-results/>` IQ);
   Poll gains `allow_multiple`, `hide_results`, `deadline`, `verified` and
   options with counts and voters. Rooms, and 1:1 chats as an extension;
   1.1.x votes are not carried over (see Review). The poll protocol's
-  votes and closes no longer carry `urn:tacky:push-hint:0`.
+  votes and closes no longer carry `https://ns.another.im/push-hint/0`.
 
 Accounts
 - The installation-wide offline mode is gone: the `offline` setting is no

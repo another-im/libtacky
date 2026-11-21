@@ -101,7 +101,12 @@ All private PEP nodes of the account, sealed to its own devices.
 
 `https://ns.another.im/test/*` names exist only inside test suites and have no spec.
 
-## Renamed from urn:tacky:* on 2026-11-21
+## Renamed from urn:tacky:* on 2026-11-21 (the old names are deprecated)
+
+**`urn:tacky:*` is deprecated.** Nothing of ours sends or reads it since
+v1.3.0-beta4; the server side (apushd, the ejabberd modules) still accepts
+the old names beside the new ones for the clients that have not moved, and
+drops them in one of the next releases (the user's ruling, 2026-11-21).
 
 `urn:tacky` is not a registered URN namespace, so from v1.3.0-beta4 every
 name of ours is a URI under a domain we hold: `urn:tacky:A:B:n` became
