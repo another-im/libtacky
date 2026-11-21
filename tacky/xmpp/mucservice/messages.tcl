@@ -166,10 +166,15 @@ proc ::tacky::xmpp::mucservice::Sender {H k from} {
         affiliation [dict get $e affiliation] joined 0
 }
 
-# The occupant-id that wrote message ID of the room, "" unknown, or
-# {defer} when the backend leaves the check to its post.
-proc ::tacky::xmpp::mucservice::AuthorOf {H k id {from ""}} {
-    set r [RGet $k [list recent $id]]
+# The occupant-id that wrote message ID of the room, as MID (the sender)
+# asks: the author of the room's archive id ID, else MID's own when MID
+# sent a message with the client id ID, else the backend's word; "" unknown,
+# or {defer} when the backend leaves the check to its post. A client id is
+# the sender's to choose, so it only ever names the sender's own messages.
+proc ::tacky::xmpp::mucservice::AuthorOf {H k id mid {from ""}} {
+    set r [RGet $k [list recent [list s $id]]]
+    if {$r ne ""} { return [dict get $r oid] }
+    set r [RGet $k [list recent [list c $mid $id]]]
     if {$r ne ""} { return [dict get $r oid] }
     set a [Call $H author [RoomOf $k] $id {*}[Cx $H from $from]]
     if {![dict get $a ok] || [dict get $a value] eq ""} { return "" }
@@ -180,11 +185,15 @@ proc ::tacky::xmpp::mucservice::AuthorOf {H k id {from ""}} {
     return ""
 }
 
-proc ::tacky::xmpp::mucservice::Recent {k id mid oid} {
+# Message ID of MID (occupant id OID) remembered: SIDE s for the room's
+# archive id, c for a client's id (kept under its sender: two members may
+# use one).
+proc ::tacky::xmpp::mucservice::Recent {k side id mid oid} {
     variable RECENT_MAX
     if {$id eq ""} return
-    RUnset $k [list recent $id]
-    RSet $k [list recent $id] [dict create mid $mid oid $oid]
+    set key [expr {$side eq "s" ? [list s $id] : [list c $mid $id]}]
+    RUnset $k [list recent $key]
+    RSet $k [list recent $key] [dict create mid $mid oid $oid]
     set r [RGet $k recent]
     if {[dict size $r] > $RECENT_MAX} {
         RSet $k recent [dict remove $r {*}[lrange [dict keys $r] 0 [expr {$RECENT_MAX / 10}]]]
@@ -221,7 +230,7 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
                 ? [xsearch $node replace -ns $NS_CORRECT -get @id]
                 : [xsearch $node retract -ns $NS_RETRACT -get @id]}]
             if {$target eq ""} { Fail bad-request -text "Name the message." }
-            set author [AuthorOf $H $k $target $from]
+            set author [AuthorOf $H $k $target $mid $from]
             if {$author eq ""} { Fail item-not-found -text "No such message in this room." }
             if {$author ne "{defer}" && $author ne $oid} { Fail forbidden -text "That message is not yours." }
         }
@@ -252,10 +261,10 @@ proc ::tacky::xmpp::mucservice::Reflect {H k out node mid oid kind nick sid} {
     set room [RoomOf $k]
     if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
     if {$kind in {message correct}} {
-        Recent $k [Attr $node id] $mid $oid
-        Recent $k $sid $mid $oid
+        Recent $k c [Attr $node id] $mid $oid
+        Recent $k s $sid $mid $oid
         set origin [xsearch $node origin-id -ns $NS_SID -get @id]
-        if {$origin ne ""} { Recent $k $origin $mid $oid }
+        if {$origin ne ""} { Recent $k c $origin $mid $oid }
     }
     if {$kind eq "subject"} {
         RSet $k [list info subject] [xsearch $node subject -get body]
@@ -581,11 +590,18 @@ proc ::tacky::xmpp::mucservice::Tombstone {H k id mid reason {arch ""}} {
         j body -body "This message was retracted by a moderator."
         if {$arch ne ""} { j stanza-id -ns $NS_SID -by $room -id $arch }
     }]
-    RUnset $k [list recent $id]
+    RecentForget $k $id
     foreach to [Sessions $k] {
         dict set m attrs to $to
         Send $H $m
     }
+}
+
+# Message ID (an archive or a client id) no longer remembered.
+proc ::tacky::xmpp::mucservice::RecentForget {k id} {
+    set r [RGet $k recent]
+    if {$r eq ""} return
+    RSet $k recent [dict filter $r script {key v} { expr {[lindex $key end] ne $id} }]
 }
 
 # -- notifies -------------------------------------------------------------------------
@@ -647,8 +663,8 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
     if {[string is entier -strict $stamp] && [clock seconds] - $stamp > 30} {
         dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
     }
-    Recent $k [Attr $stanza id] $mid $oid
-    Recent $k $sid $mid $oid
+    Recent $k c [Attr $stanza id] $mid $oid
+    Recent $k s $sid $mid $oid
     foreach to [Sessions $k] {
         dict set out attrs to $to
         Send $H $out
@@ -707,7 +723,7 @@ proc ::tacky::xmpp::mucservice::Retracted {H k id opts} {
         j fallback -ns $NS_FALLBACK -for $NS_RETRACT
         j body -body "This message was retracted."
     }]
-    RUnset $k [list recent $id]
+    RecentForget $k $id
     foreach to [Sessions $k] {
         dict set m attrs to $to
         Send $H $m

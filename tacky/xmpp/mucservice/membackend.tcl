@@ -375,14 +375,25 @@ proc ::tacky::xmpp::mucservice::mem::M_post {m room mid kind stanza {ctx {}}} {
     dict create id $id
 }
 
+# The author of archive id ID, else of the latest message whose client id
+# (or origin-id) is ID, the asker's own first when CONTEXT names it.
 proc ::tacky::xmpp::mucservice::mem::M_author {m room id {ctx {}}} {
     set r [R $m $room]
-    foreach a [lreverse [dict get $r archive]] {
-        if {[dict get $a id] eq $id || [dict get $a cid] eq $id} { return [dict create mid [dict get $a mid]] }
-        foreach c [G [dict get $a stanza] children] {
-            if {[dict get $c tag] eq "origin-id" && [G $c {attrs id}] eq $id} { return [dict create mid [dict get $a mid]] }
-        }
+    foreach a [dict get $r archive] {
+        if {[dict get $a id] eq $id} { return [dict create mid [dict get $a mid]] }
     }
+    set asker [Bare [G $ctx from]]
+    set any ""
+    foreach a [lreverse [dict get $r archive]] {
+        set hit [expr {[dict get $a cid] eq $id}]
+        foreach c [G [dict get $a stanza] children] {
+            if {[dict get $c tag] eq "origin-id" && [G $c {attrs id}] eq $id} { set hit 1 }
+        }
+        if {!$hit} continue
+        if {$asker eq "" || [dict get $a mid] eq $asker} { return [dict create mid [dict get $a mid]] }
+        if {$any eq ""} { set any [dict get $a mid] }
+    }
+    if {$any ne ""} { return [dict create mid $any] }
     if {[G $r {info author_defer} 0]} { return {defer 1} }
     return {}
 }

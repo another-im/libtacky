@@ -330,6 +330,24 @@ test mucservice-a-retraction-is-checked-by-occupant-id-even-after-a-restart {an 
     list [llength $own] [condition [lindex $other 0]] [llength [tacky::xmpp::mucservice::mem calls $::M author]]
 } -result {2 {auth forbidden} 2}
 
+test mucservice-a-client-id-names-only-its-senders-messages {a member that sends a message under another's client id or the room's archive id of another's message takes neither: the author still corrects its own message by its id, the other may not retract the archive id, and with the cache forgotten the backend (told who asks) says the same} {*}$common -body {
+    up -context 1
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set sj [sid [lindex [say $JULIET original a1] 0]]
+    say $ROMEO copy a1
+    say $ROMEO copy2 $sj
+    set own [say $JULIET fixed a2 "<replace xmlns='urn:xmpp:message-correct:0' id='a1'/>"]
+    set rx "<retract xmlns='urn:xmpp:message-retract:1' id='$sj'/>"
+    xml "<message type='groupchat' from='$ROMEO' to='$R1' id='x1'>$rx</message>"
+    set other [gather]
+    tacky::xmpp::mucservice::RSet [list $::H $R1] recent {}
+    set own2 [say $JULIET fixed2 a3 "<replace xmlns='urn:xmpp:message-correct:0' id='a1'/>"]
+    xml "<message type='groupchat' from='$ROMEO' to='$R1' id='x2'>$rx</message>"
+    set other2 [gather]
+    list [llength $own] [condition [lindex $other 0]] [llength $own2] [condition [lindex $other2 0]]
+} -result {2 {auth forbidden} 2 {auth forbidden}}
+
 test mucservice-a-body-beside-a-retract-needs-the-right-to-speak {a visitor's groupchat with a body and a <retract/> of its own message is a message, refused as a visitor's; a participant's is reflected as a message without the <retract/>; a retraction whose body is XEP-0424's fallback is reflected with the room's own fallback words} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem room $::M $R1 {moderated 1}

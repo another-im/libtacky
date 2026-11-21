@@ -30,6 +30,10 @@ Security
   that needs the right to speak (its `<retract/>` dropped), where a
   visitor or a muted member spoke through it as a retraction; a
   retraction's XEP-0424 fallback body is the room's own words.
+- mucservice: the authors of recent messages are kept by archive id and
+  by sender and client id, so a member that reuses another's message id
+  (or archive id) no longer blocks that member's corrections nor passes
+  the room's check for its own retraction of them.
 
 ## 1.3.0-beta4 — 2026-11-21
 

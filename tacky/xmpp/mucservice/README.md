@@ -127,7 +127,7 @@ rule decides: a moderator, or anyone in a non-anonymous room).
 | `affiliations ROOM VIEWER ?CONTEXT?` | `{{jid affiliation nick reason} ..}`, or `{items LIST extra NODES}` (NODES go in the muc#admin result beside the items) | muc#admin lists, XEP-0463 |
 | `history ROOM VIEWER QUERY` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
 | `post ROOM MID KIND STANZA ?CONTEXT?` | `{id ARCHIVE-ID}` (`""`: not archived), `{pending TOKEN}` (answered later by notify `posted`), or a refusal | every reflected stanza: KIND message, correct, retract, subject, reaction, marker, chatstate, pm |
-| `author ROOM ID ?CONTEXT?` | `{mid M}` or `{occupant_id O}`, `{}` unknown, `{defer 1}` (no check: `post` judges) | correction and retraction checks after the service forgot |
+| `author ROOM ID ?CONTEXT?` | `{mid M}` or `{occupant_id O}`, `{}` unknown, `{defer 1}` (no check: `post` judges) | correction and retraction checks after the service forgot; ID is an archive id or a client's id (which several members may have used: answer the asker's, CONTEXT `from`, when it is one of them) |
 | `set_affiliation ROOM ACTOR JID AFF REASON` | anything; `{status TEXT}` is the removal's `<status/>` (a ban's end) | muc#admin |
 | `set_role ROOM ACTOR MID ROLE REASON` | anything | muc#admin (none = kick) |
 | `set_nick ROOM MID NICK` | `{nick N}` | nick changes (not-acceptable: nicks are fixed) |
@@ -255,7 +255,9 @@ history → the subject (always, even empty) → live traffic.
   for='urn:xmpp:message-retract:1'/>`), which the room replaces with its
   own words.
 - Corrections and XEP-0424 retractions must be the author's (occupant id,
-  from the recent messages or the backend's `author`).
+  from the recent messages or the backend's `author`). The room's archive
+  id names its author; a client's id names only the sender's own
+  messages, since any member may pick the same id.
 - muc#admin: role changes need a moderator, moderator grants an admin, and
   nobody below an admin's or owner's affiliation touches their role;
   affiliation changes need an admin, and owner/admin changes an owner.
