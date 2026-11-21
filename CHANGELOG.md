@@ -1,5 +1,27 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- `tacky::xmpp::mucservice` (tacky/xmpp/mucservice/README.md): a
+  component's XEP-0045 rooms over a backend the host writes (a command
+  prefix answering through a callback; `mucservice sync` wraps a
+  synchronous one). The service answers joins (occupants, self-presence
+  with 110/100/210 and the id echoed, history, the subject always) and
+  their errors with XEP-0045's types, several sessions per nick, ghosts,
+  nick changes, groupchat reflection with the room's stanza-id, occupant
+  id and nick (the client's stripped), corrections and retractions
+  checked by occupant id, private messages, invites, the XEP-0410
+  self-ping, disco, muc#admin and muc#owner with the hierarchy,
+  104/172/173, destroy, XEP-0425 moderation, XEP-0463, the XEP-0486
+  vCard and a MAM v2 archive with RSM and the extended fields; a loading
+  state answered wait; `-scope user` for a gateway's per-account rooms.
+  `tacky::xmpp::mucservice::mem` is an in-memory backend.
+
+Tests
+- test_mucservice and test_mucservice_admin: the service over fakepeer
+  and the memory backend.
+
 ## 1.3.0-beta2 — 2026-11-21
 
 The 1.3 line's second beta: room management for members not in the
