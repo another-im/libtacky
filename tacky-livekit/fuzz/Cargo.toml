@@ -1,5 +1,5 @@
-# tacky-matrixrtc's fuzz targets (fuzz.mk, `make fuzz-matrixrtc_signal` and
-# `make fuzz-matrixrtc_frame`; not part of the gate).
+# tacky-livekit's fuzz targets (fuzz.mk, `make fuzz-livekit_signal` and
+# `make fuzz-livekit_frame`; not part of the gate).
 #
 # A staticlib whose `tacky_fuzz_<target>` functions take libFuzzer's input;
 # tools/fuzz/shim.c names one of them as LLVMFuzzerTestOneInput and clang's
@@ -10,7 +10,7 @@
 [workspace]
 
 [package]
-name = "tacky-matrixrtc-fuzz"
+name = "tacky-livekit-fuzz"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -20,7 +20,7 @@ path = "src/lib.rs"
 crate-type = ["staticlib"]
 
 [dependencies]
-tacky-matrixrtc = { path = ".." }
+tacky-livekit = { path = ".." }
 
 # Optimised, with every check a debug build makes: an overflow is a
 # finding. A panic aborts, which libFuzzer reports as the crash it is.

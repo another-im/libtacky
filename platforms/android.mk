@@ -107,7 +107,7 @@ TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
-TACKY_MATRIXRTC_DIR := $(TACKY_DIR)/tacky-matrixrtc
+TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
 TACKY_MLS_DIR      := $(TACKY_DIR)/tacky-mls
 
 LIBRESSL_VER    ?= 4.4.0
@@ -154,8 +154,8 @@ A_OLM := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_olm.a
 # workspaces of their own, always release, in the same target tree.
 A_OTR := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_otr.a
 A_MTPROTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_mtproto.a
-# MatrixRTC's media side (tacky-matrixrtc, over tacky-crypto), the same way.
-A_MATRIXRTC := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_matrixrtc.a
+# The LiveKit client (tacky-livekit, over tacky-crypto), the same way.
+A_LIVEKIT := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_livekit.a
 # MLS for rooms (tacky-mls, over OpenMLS and RustCrypto, pure Rust), only
 # with WITH_MLS=1 (protocols.mk), the same way.
 A_MLS := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_mls.a
@@ -283,9 +283,9 @@ $(A_MLS): $(wildcard $(TACKY_MLS_DIR)/src/*.rs) $(TACKY_MLS_DIR)/Cargo.toml $(TA
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_MLS_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
-$(A_MATRIXRTC): $(wildcard $(TACKY_MATRIXRTC_DIR)/src/*.rs $(TACKY_MATRIXRTC_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_MATRIXRTC_DIR)/Cargo.toml $(TACKY_MATRIXRTC_DIR)/Cargo.lock
+$(A_LIVEKIT): $(wildcard $(TACKY_LIVEKIT_DIR)/src/*.rs $(TACKY_LIVEKIT_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_LIVEKIT_DIR)/Cargo.toml $(TACKY_LIVEKIT_DIR)/Cargo.lock
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
-	    --manifest-path $(TACKY_MATRIXRTC_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
+	    --manifest-path $(TACKY_LIVEKIT_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's android-lib, handed everything above.
@@ -313,10 +313,10 @@ libtacky-android: android-deps
 	    ANDROID_OLM_A=$(A_OLM) \
 	    ANDROID_OTR_A=$(A_OTR) \
 	    ANDROID_MTPROTO_A=$(A_MTPROTO) \
-	    ANDROID_MATRIXRTC_A=$(A_MATRIXRTC) \
+	    ANDROID_LIVEKIT_A=$(A_LIVEKIT) \
 	    ANDROID_MLS_A=$(A_MLS) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
-	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_MATRIXRTC=$(WITH_MATRIXRTC) WITH_MLS=$(WITH_MLS) \
+	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) WITH_MLS=$(WITH_MLS) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)

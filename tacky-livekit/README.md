@@ -1,11 +1,15 @@
-# tacky-matrixrtc
+# tacky-livekit
 
-MatrixRTC's media side for a native client, as one Rust crate with a C ABI
-and no I/O. A Matrix call (MatrixRTC, MSC4143) runs its media through a
-LiveKit SFU: each member opens a WebSocket for signalling and two
-PeerConnections, and encrypts every encoded frame with a key of its own that
-it gives the other members' devices over Olm. This crate is the part of that
-which is binary, hot or rule-heavy:
+A LiveKit client for a native device, as one Rust crate with a C ABI and no
+I/O. A call on a LiveKit SFU -- a Matrix call (MatrixRTC, MSC4143), a MUC2
+voice channel -- runs its media through it: each participant opens a
+WebSocket for signalling and two PeerConnections, and may encrypt every
+encoded frame with a key of its own that it gives the others (MatrixRTC:
+over Olm). This crate is the part of that which is binary, hot or
+rule-heavy. It was split out of tacky-matrixrtc in 1.3.0: MatrixRTC has no
+native code beyond it (its Matrix side, the membership, the token, the keys
+over Olm, is the library's Tcl), and a MUC2 voice channel uses it with no
+Matrix at all.
 
 - **LiveKit's signalling**, protocol 17: the protobuf a client needs, written
   and read without a schema compiler, and a state machine that takes the
@@ -19,8 +23,8 @@ which is binary, hot or rule-heavy:
   a key, whom to send it to, when to start using it.
 
 It opens no socket, reads no clock and starts no thread. The caller passes
-the time, carries every byte, sends the keys over Olm, and owns the Matrix
-events (membership, focus, tokens).
+the time, carries every byte, sends the keys, and owns the membership and
+the token (Matrix's events and focus, or a MUC2 channel's IQs).
 
 ## Layout
 
@@ -34,23 +38,23 @@ events (membership, focus, tokens).
 | `src/e2ee/mod.rs` | `Cryptor`: our ring and each participant's, the ratchet window, failure tolerance, the SFU's frames, tracks bound to participants |
 | `src/keys.rs` | `Policy`: the outbound key rules as actions over a clock the caller passes |
 | `src/record.rs` | the self-describing records events and actions cross the C ABI as |
-| `src/ffi.rs`, `include/tacky_matrixrtc.h` | the C ABI: session, cryptor and policy handles, status codes, every result into a caller's buffer |
-| `src/transform.rs` | `tacky_matrixrtc_frame_transform`, with the signature of tacky-media's frame transform hook (ABI 1.6) |
+| `src/ffi.rs`, `include/tacky_livekit.h` | the C ABI: session, cryptor and policy handles, status codes, every result into a caller's buffer |
+| `src/transform.rs` | `tacky_livekit_frame_transform`, with the signature of tacky-media's frame transform hook (ABI 1.6) |
 | `tests/vectors.rs`, `tests/vectors/` | LiveKit's own frames: `gen-livekit-e2ee.mjs` runs livekit-client 2.23.0's worker under Node and wrote `livekit-e2ee.json` |
 | `tests/session.rs` | the state machine against a scripted server |
 | `tests/ffi.rs` | the C ABI as C calls it, the transform as a media engine calls it, the header held to the source and compiled |
-| `fuzz/` | `matrixrtc_signal` and `matrixrtc_frame` (the repository's `fuzz.mk`) |
+| `fuzz/` | `livekit_signal` and `livekit_frame` (the repository's `fuzz.mk`) |
 
 ## The frame transform
 
 The media engine calls one function per encoded frame, native to native:
 
 ```c
-int tacky_matrixrtc_frame_transform(void *ctx, int direction, const char *track, tacky_media_frame *f);
+int tacky_livekit_frame_transform(void *ctx, int direction, const char *track, tacky_media_frame *f);
 ```
 
-`ctx` comes from `tacky_matrixrtc_cryptor_transform_ctx` and holds the
-cryptor until `tacky_matrixrtc_transform_ctx_release`. Frames we send are
+`ctx` comes from `tacky_livekit_cryptor_transform_ctx` and holds the
+cryptor until `tacky_livekit_transform_ctx_release`. Frames we send are
 encrypted under our current key; frames we receive are decrypted under the
 keys of the participant their track was bound to. The struct and the
 function type are repeated in the header from tacky-media's, so neither
@@ -70,7 +74,8 @@ library includes the other's. Codecs: Opus 1, VP8 2, VP9 3, H.264 4, AV1 5
 ## Building and testing
 
 `cargo test` here, or `make test-rust` from the repository's root. The
-library is `libtacky_matrixrtc.a`, built by `deps.mk`; the Tcl binding is
-`ext/matrixrtc`.
+library is `libtacky_livekit.a`, built by `deps.mk`; the Tcl binding is
+`ext/livekit` (the package `tacky::livekit`, and `tacky::matrixrtc` over it
+for the MatrixRTC module).
 
 Licence: GPL-3.0-or-later, like the rest of the repository.

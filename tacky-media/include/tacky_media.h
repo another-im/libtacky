@@ -755,7 +755,7 @@ typedef enum { TACKY_MEDIA_FRAME_SEND = 0, TACKY_MEDIA_FRAME_RECV = 1 } tacky_me
 #define TACKY_MEDIA_FRAME_SLACK 64
 /* The frame and the transform's type are guarded by
  * TACKY_MEDIA_FRAME_TRANSFORM_ABI: a frame cipher's header that repeats them
- * (tacky_matrixrtc.h) uses the same guard, so both headers meet in one
+ * (tacky_livekit.h) uses the same guard, so both headers meet in one
  * translation unit. */
 #ifndef TACKY_MEDIA_FRAME_TRANSFORM_ABI
 #define TACKY_MEDIA_FRAME_TRANSFORM_ABI 1

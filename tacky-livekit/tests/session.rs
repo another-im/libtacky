@@ -4,10 +4,10 @@
 //! held to protoc's in src/livekit/proto.rs's tests.
 #![allow(clippy::indexing_slicing)]
 
-use tacky_matrixrtc::Error;
-use tacky_matrixrtc::livekit::proto::*;
-use tacky_matrixrtc::livekit::{Event, Options, Session, SessionState, TrackKind, connect_url};
-use tacky_matrixrtc::record::Value;
+use tacky_livekit::Error;
+use tacky_livekit::livekit::proto::*;
+use tacky_livekit::livekit::{Event, Options, Session, SessionState, TrackKind, connect_url};
+use tacky_livekit::record::Value;
 
 fn sent(s: &mut Session) -> Vec<SignalRequest> {
     std::iter::from_fn(|| s.next_frame()).map(|f| SignalRequest::decode(&f).unwrap().unwrap()).collect()

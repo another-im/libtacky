@@ -13,7 +13,7 @@
 #![allow(clippy::indexing_slicing)]
 
 use serde_json::Value as Json;
-use tacky_matrixrtc::e2ee::{Codec, Cryptor, Options, Outcome, frame};
+use tacky_livekit::e2ee::{Codec, Cryptor, Options, Outcome, frame};
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2).unwrap(), 16).unwrap()).collect()

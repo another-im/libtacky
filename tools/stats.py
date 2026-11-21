@@ -254,11 +254,12 @@ COMPONENTS = [
     ('http', {
         'Tcl': '`tacky/http`: HTTP/1.1 client for uploads and downloads',
     }, ('tacky/http/',)),
-    ('matrixrtc', {
-        'C': "`ext/matrixrtc`: the `tacky::matrixrtc` binding of MatrixRTC's media side",
-        'Rust': "`tacky-matrixrtc`: LiveKit's signalling, its frame end-to-end encryption and the "
-                'MatrixRTC key policy, without I/O, with a C ABI',
-    }, ('ext/matrixrtc/', 'tacky-matrixrtc/')),
+    ('livekit', {
+        'C': "`ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and "
+             "`tacky::matrixrtc` over it)",
+        'Rust': "`tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the "
+                'outbound key policy, without I/O, with a C ABI',
+    }, ('ext/livekit/', 'tacky-livekit/')),
     ('media', {
         'Tcl': '`tacky/media`: the call media contract and its backends',
         'C': '`ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, '
@@ -522,7 +523,7 @@ FAMILIES = [
     ('Rust: tacky-olm', re.compile(r'^tacky-olm/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-otr', re.compile(r'^tacky-otr/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-mtproto', re.compile(r'^tacky-mtproto/.*\.rs$'), RUST_CASE),
-    ('Rust: tacky-matrixrtc', re.compile(r'^tacky-matrixrtc/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-livekit', re.compile(r'^tacky-livekit/.*\.rs$'), RUST_CASE),
     ('Tcl extensions (ext/*)',
      re.compile(r'^ext/[^/]+/tests/.*\.tcl$'),
      TCL_CASE),
@@ -575,7 +576,7 @@ CRATES = [  # (name, path prefix relative to ROOT)
     ('tacky-olm', 'tacky-olm/src/'),
     ('tacky-otr', 'tacky-otr/src/'),
     ('tacky-mtproto', 'tacky-mtproto/src/'),
-    ('tacky-matrixrtc', 'tacky-matrixrtc/src/'),
+    ('tacky-livekit', 'tacky-livekit/src/'),
 ]
 
 

@@ -1,48 +1,58 @@
 /*
- * matrixrtc.c - the `tackymatrixrtc` Tcl 9 extension, the package
- * `tacky::matrixrtc`: MatrixRTC's media side of tacky-matrixrtc through its
- * C ABI (tacky_matrixrtc.h): LiveKit's signalling as a state machine, the
- * frame cryptor with every participant's keys, and the key policy.
+ * livekit.c - the `tackylivekit` Tcl 9 extension, the package
+ * `tacky::livekit`: the LiveKit client of tacky-livekit through its C ABI
+ * (tacky_livekit.h): LiveKit's signalling as a state machine, the frame
+ * cryptor with every participant's keys, and the key policy. What a call
+ * on a LiveKit SFU needs natively, whoever hands out its token: MatrixRTC
+ * (matrixrtc.tcl) and a MUC2 voice channel (muc2voice.tcl).
  *
- *   tacky::matrixrtc session new ?-protocol 17? ?-sdk S? ?-version V? ?-auto-subscribe B? -> SESSION
- *   tacky::matrixrtc session connect_url SESSION BASE JWT ?-reconnect B? ?-sid S? -> URL
- *   tacky::matrixrtc session feed SESSION BYTES ?NOW_MS?       -> {EVENT ...}
- *   tacky::matrixrtc session events SESSION                    -> {EVENT ...}
- *   tacky::matrixrtc session out SESSION                       -> {BYTES ...}
- *   tacky::matrixrtc session add_track SESSION -cid CID -kind audio|video ?-name N?
+ * It also carries the package `tacky::matrixrtc` (Tackymatrixrtc_Init),
+ * the same commands under ::tacky::matrixrtc for the MatrixRTC module,
+ * which a build with WITH_MATRIXRTC=1 alone registers: embed/extensions.h
+ * calls Tackymatrixrtc_Init, deps.mk's _build/ext/matrixrtc/pkgIndex.tcl
+ * the internal ::tacky::livekit::Matrixrtc (Tcl loads one file under one
+ * prefix per interpreter). MatrixRTC has no native code of its own beyond
+ * this client, its Matrix side being Tcl.
+ *
+ *   tacky::livekit session new ?-protocol 17? ?-sdk S? ?-version V? ?-auto-subscribe B? -> SESSION
+ *   tacky::livekit session connect_url SESSION BASE JWT ?-reconnect B? ?-sid S? -> URL
+ *   tacky::livekit session feed SESSION BYTES ?NOW_MS?       -> {EVENT ...}
+ *   tacky::livekit session events SESSION                    -> {EVENT ...}
+ *   tacky::livekit session out SESSION                       -> {BYTES ...}
+ *   tacky::livekit session add_track SESSION -cid CID -kind audio|video ?-name N?
  *       ?-source S? ?-width N? ?-height N? ?-muted B? ?-stereo B? ?-disable-dtx B? ?-encrypted B?
- *   tacky::matrixrtc session offer SESSION SDP                           -> ID
- *   tacky::matrixrtc session answer SESSION SDP
- *   tacky::matrixrtc session trickle SESSION publisher|subscriber|0|1 CANDIDATE ?-final?
- *   tacky::matrixrtc session mute SESSION SID B
- *   tacky::matrixrtc session subscribe SESSION SIDS B
- *   tacky::matrixrtc session track_settings SESSION SID ?-disabled B? ?-quality N?
+ *   tacky::livekit session offer SESSION SDP                           -> ID
+ *   tacky::livekit session answer SESSION SDP
+ *   tacky::livekit session trickle SESSION publisher|subscriber|0|1 CANDIDATE ?-final?
+ *   tacky::livekit session mute SESSION SID B
+ *   tacky::livekit session subscribe SESSION SIDS B
+ *   tacky::livekit session track_settings SESSION SID ?-disabled B? ?-quality N?
  *       ?-width N? ?-height N?
- *   tacky::matrixrtc session leave | sync_state SESSION
- *   tacky::matrixrtc session tick SESSION NOW_MS               -> {EVENT ...}
- *   tacky::matrixrtc session state SESSION    -> idle|connecting|joined|resuming|closed
- *   tacky::matrixrtc session free SESSION
- *   tacky::matrixrtc cryptor new ?-keyring-size N? ?-key-size BITS? ?-ratchet-window N?
+ *   tacky::livekit session leave | sync_state SESSION
+ *   tacky::livekit session tick SESSION NOW_MS               -> {EVENT ...}
+ *   tacky::livekit session state SESSION    -> idle|connecting|joined|resuming|closed
+ *   tacky::livekit session free SESSION
+ *   tacky::livekit cryptor new ?-keyring-size N? ?-key-size BITS? ?-ratchet-window N?
  *       ?-failure-tolerance N? ?-salt BYTES?                             -> CRYPTOR
- *   tacky::matrixrtc cryptor set_key CRYPTOR PARTICIPANT INDEX MATERIAL
- *   tacky::matrixrtc cryptor use CRYPTOR INDEX
- *   tacky::matrixrtc cryptor ratchet CRYPTOR PARTICIPANT INDEX         -> BYTES
- *   tacky::matrixrtc cryptor drop CRYPTOR PARTICIPANT
- *   tacky::matrixrtc cryptor bind_track CRYPTOR TRACK PARTICIPANT
- *   tacky::matrixrtc cryptor unbind_track CRYPTOR TRACK
- *   tacky::matrixrtc cryptor sif_trailer CRYPTOR BYTES
- *   tacky::matrixrtc cryptor encrypt CRYPTOR CODEC KEYFRAME SSRC RTP_TS BYTES -> BYTES
- *   tacky::matrixrtc cryptor decrypt CRYPTOR PARTICIPANT CODEC KEYFRAME BYTES -> BYTES
- *   tacky::matrixrtc cryptor events CRYPTOR                    -> {EVENT ...}
- *   tacky::matrixrtc cryptor transform CRYPTOR                 -> {FN CTX}
- *   tacky::matrixrtc cryptor release CTX
- *   tacky::matrixrtc cryptor free CRYPTOR
- *   tacky::matrixrtc policy new ?NOW_MS? ?-grace-ms N? ?-use-delay-ms N? ?-participant-limit N? -> POLICY
- *   tacky::matrixrtc policy membership POLICY NOW_MS MEMBERS   -> {ACTION ...}
- *   tacky::matrixrtc policy tick POLICY NOW_MS                 -> {ACTION ...}
- *   tacky::matrixrtc policy actions POLICY                     -> {ACTION ...}
- *   tacky::matrixrtc policy current_index POLICY                       -> N
- *   tacky::matrixrtc policy free POLICY
+ *   tacky::livekit cryptor set_key CRYPTOR PARTICIPANT INDEX MATERIAL
+ *   tacky::livekit cryptor use CRYPTOR INDEX
+ *   tacky::livekit cryptor ratchet CRYPTOR PARTICIPANT INDEX         -> BYTES
+ *   tacky::livekit cryptor drop CRYPTOR PARTICIPANT
+ *   tacky::livekit cryptor bind_track CRYPTOR TRACK PARTICIPANT
+ *   tacky::livekit cryptor unbind_track CRYPTOR TRACK
+ *   tacky::livekit cryptor sif_trailer CRYPTOR BYTES
+ *   tacky::livekit cryptor encrypt CRYPTOR CODEC KEYFRAME SSRC RTP_TS BYTES -> BYTES
+ *   tacky::livekit cryptor decrypt CRYPTOR PARTICIPANT CODEC KEYFRAME BYTES -> BYTES
+ *   tacky::livekit cryptor events CRYPTOR                    -> {EVENT ...}
+ *   tacky::livekit cryptor transform CRYPTOR                 -> {FN CTX}
+ *   tacky::livekit cryptor release CTX
+ *   tacky::livekit cryptor free CRYPTOR
+ *   tacky::livekit policy new ?NOW_MS? ?-grace-ms N? ?-use-delay-ms N? ?-participant-limit N? -> POLICY
+ *   tacky::livekit policy membership POLICY NOW_MS MEMBERS   -> {ACTION ...}
+ *   tacky::livekit policy tick POLICY NOW_MS                 -> {ACTION ...}
+ *   tacky::livekit policy actions POLICY                     -> {ACTION ...}
+ *   tacky::livekit policy current_index POLICY                       -> N
+ *   tacky::livekit policy free POLICY
  *
  * BYTES are byte arrays; everything else is text. PARTICIPANT "" is our own
  * key ring. CODEC is opus, vp8, vp9, h264, av1, h265 or its number; a track
@@ -50,15 +60,15 @@
  * its number. feed and tick return the events they caused (and `events`
  * whatever is left), membership and tick the actions. EVENT
  * and ACTION are dicts, the library's records converted (README.md lists
- * their keys). The handles are mrtcsessionN, mrtccryptorN and mrtcpolicyN,
+ * their keys). The handles are lksessionN, lkcryptorN and lkpolicyN,
  * freed by their `free` or with the interpreter; a transform context is
  * the cryptor's own reference, released by `cryptor release`.
  *
- * Errors raise with -errorcode {TACKY tacky::matrixrtc STATUS MATRIXRTC
- * NAME}, the ABI's negative status and its TACKY_MATRIXRTC_E_* name without
+ * Errors raise with -errorcode {TACKY tacky::livekit STATUS LIVEKIT
+ * NAME}, the ABI's negative status and its TACKY_LIVEKIT_E_* name without
  * the prefix (RANDOM, ENCODING, CRYPTO, STATE, NULL, LENGTH, INTERNAL,
  * ARGUMENT, UNSUPPORTED; OTHER for a status this file does not know), and
- * {TACKY tacky::matrixrtc 1 ARG} for an argument the glue refuses before
+ * {TACKY tacky::livekit 1 ARG} for an argument the glue refuses before
  * the ABI sees it.
  *
  * In the browser build (platforms/wasm.mk) it also carries
@@ -72,24 +82,24 @@
 #include <string.h>
 
 #include "../common.h"
-#include "tacky_matrixrtc.h"
+#include "tacky_livekit.h"
 
-#define PKG "tacky::matrixrtc"
+#define PKG "tacky::livekit"
 #define PKG_VERSION "0.1"
 
 static const char *
 code_name(int rc)
 {
     switch (rc) {
-    case TACKY_MATRIXRTC_E_RANDOM:      return "RANDOM";
-    case TACKY_MATRIXRTC_E_ENCODING:    return "ENCODING";
-    case TACKY_MATRIXRTC_E_CRYPTO:      return "CRYPTO";
-    case TACKY_MATRIXRTC_E_STATE:       return "STATE";
-    case TACKY_MATRIXRTC_E_NULL:        return "NULL";
-    case TACKY_MATRIXRTC_E_LENGTH:      return "LENGTH";
-    case TACKY_MATRIXRTC_E_INTERNAL:    return "INTERNAL";
-    case TACKY_MATRIXRTC_E_ARGUMENT:    return "ARGUMENT";
-    case TACKY_MATRIXRTC_E_UNSUPPORTED: return "UNSUPPORTED";
+    case TACKY_LIVEKIT_E_RANDOM:      return "RANDOM";
+    case TACKY_LIVEKIT_E_ENCODING:    return "ENCODING";
+    case TACKY_LIVEKIT_E_CRYPTO:      return "CRYPTO";
+    case TACKY_LIVEKIT_E_STATE:       return "STATE";
+    case TACKY_LIVEKIT_E_NULL:        return "NULL";
+    case TACKY_LIVEKIT_E_LENGTH:      return "LENGTH";
+    case TACKY_LIVEKIT_E_INTERNAL:    return "INTERNAL";
+    case TACKY_LIVEKIT_E_ARGUMENT:    return "ARGUMENT";
+    case TACKY_LIVEKIT_E_UNSUPPORTED: return "UNSUPPORTED";
     default:                            return "OTHER";
     }
 }
@@ -98,20 +108,20 @@ static const char *
 code_text(int rc)
 {
     switch (rc) {
-    case TACKY_MATRIXRTC_E_RANDOM:      return "the operating system gave no random bytes";
-    case TACKY_MATRIXRTC_E_ENCODING:    return "not the bytes or text it claims to be";
-    case TACKY_MATRIXRTC_E_CRYPTO:      return "the frame did not decrypt";
-    case TACKY_MATRIXRTC_E_STATE:       return "the state does not allow it";
-    case TACKY_MATRIXRTC_E_NULL:        return "a NULL where MatrixRTC wanted a pointer";
-    case TACKY_MATRIXRTC_E_LENGTH:      return "a result larger than its buffer";
-    case TACKY_MATRIXRTC_E_INTERNAL:    return "an internal failure of MatrixRTC";
-    case TACKY_MATRIXRTC_E_ARGUMENT:    return "a parameter out of range";
-    case TACKY_MATRIXRTC_E_UNSUPPORTED: return "a codec the frame encryption does not support";
+    case TACKY_LIVEKIT_E_RANDOM:      return "the operating system gave no random bytes";
+    case TACKY_LIVEKIT_E_ENCODING:    return "not the bytes or text it claims to be";
+    case TACKY_LIVEKIT_E_CRYPTO:      return "the frame did not decrypt";
+    case TACKY_LIVEKIT_E_STATE:       return "the state does not allow it";
+    case TACKY_LIVEKIT_E_NULL:        return "a NULL where LiveKit wanted a pointer";
+    case TACKY_LIVEKIT_E_LENGTH:      return "a result larger than its buffer";
+    case TACKY_LIVEKIT_E_INTERNAL:    return "an internal failure of the LiveKit client";
+    case TACKY_LIVEKIT_E_ARGUMENT:    return "a parameter out of range";
+    case TACKY_LIVEKIT_E_UNSUPPORTED: return "a codec the frame encryption does not support";
     default:                            return "a status the binding does not know";
     }
 }
 
-/* Raise the ABI's status as {TACKY tacky::matrixrtc STATUS MATRIXRTC NAME}. */
+/* Raise the ABI's status as {TACKY tacky::livekit STATUS LIVEKIT NAME}. */
 static int
 fail(Tcl_Interp *interp, Tcl_Obj *const objv[], int rc)
 {
@@ -119,14 +129,14 @@ fail(Tcl_Interp *interp, Tcl_Obj *const objv[], int rc)
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("TACKY", -1));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj(PKG, -1));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewIntObj(rc));
-    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("MATRIXRTC", -1));
+    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("LIVEKIT", -1));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj(code_name(rc), -1));
     Tcl_SetObjErrorCode(interp, ec);
     Tcl_SetObjResult(interp, Tcl_ObjPrintf("%s: %s", Tcl_GetString(objv[0]), code_text(rc)));
     return TCL_ERROR;
 }
 
-/* An argument refused before the ABI sees it: {TACKY tacky::matrixrtc 1 ARG}. */
+/* An argument refused before the ABI sees it: {TACKY tacky::livekit 1 ARG}. */
 static int
 bad_arg(Tcl_Interp *interp, Tcl_Obj *msg)
 {
@@ -137,18 +147,18 @@ bad_arg(Tcl_Interp *interp, Tcl_Obj *msg)
 
 /* ---- handles ------------------------------------------------------------- */
 
-static void session_close(void *p) { tacky_matrixrtc_session_free((tacky_matrixrtc_session_t *) p); }
-static void cryptor_close(void *p) { tacky_matrixrtc_cryptor_free((tacky_matrixrtc_cryptor_t *) p); }
-static void policy_close(void *p)  { tacky_matrixrtc_policy_free((tacky_matrixrtc_policy_t *) p); }
+static void session_close(void *p) { tacky_livekit_session_free((tacky_livekit_session_t *) p); }
+static void cryptor_close(void *p) { tacky_livekit_cryptor_free((tacky_livekit_cryptor_t *) p); }
+static void policy_close(void *p)  { tacky_livekit_policy_free((tacky_livekit_policy_t *) p); }
 
 typedef struct {
     const char *assoc, *prefix, *what;
     atcl_closer *closer;
 } kind_t;
 
-static const kind_t SESSION = {PKG "_session", "mrtcsession", "session", session_close};
-static const kind_t CRYPTOR = {PKG "_cryptor", "mrtccryptor", "cryptor", cryptor_close};
-static const kind_t POLICY  = {PKG "_policy",  "mrtcpolicy",  "policy",  policy_close};
+static const kind_t SESSION = {PKG "_session", "lksession", "session", session_close};
+static const kind_t CRYPTOR = {PKG "_cryptor", "lkcryptor", "cryptor", cryptor_close};
+static const kind_t POLICY  = {PKG "_policy",  "lkpolicy",  "policy",  policy_close};
 
 static atcl_handles *
 table(Tcl_Interp *interp, const kind_t *k)
@@ -218,7 +228,7 @@ drop_obj(Tcl_Obj *o)
     Tcl_DecrRefCount(o);
 }
 
-/* A record of the ABI (tacky_matrixrtc.h, "Records") as a Tcl value, or NULL
+/* A record of the ABI (tacky_livekit.h, "Records") as a Tcl value, or NULL
  * when the bytes are no record (never from a working library). */
 static Tcl_Obj *
 record_value(const uint8_t **p, const uint8_t *end, int depth)
@@ -295,7 +305,7 @@ drain(Tcl_Interp *interp, Tcl_Obj *const objv[], void *h, next_fn *next, int byt
     for (;;) {
         size_t len = 0;
         int rc = next(h, buf, room, &len);
-        if (rc == TACKY_MATRIXRTC_E_LENGTH && len > room) {
+        if (rc == TACKY_LIVEKIT_E_LENGTH && len > room) {
             room = len;
             buf = (uint8_t *) Tcl_Realloc(buf, room);
             continue;
@@ -304,7 +314,7 @@ drain(Tcl_Interp *interp, Tcl_Obj *const objv[], void *h, next_fn *next, int byt
         if (rc != 1) {
             Tcl_Free(buf);
             drop_obj(list);
-            return fail(interp, objv, rc < 0 ? rc : TACKY_MATRIXRTC_E_INTERNAL);
+            return fail(interp, objv, rc < 0 ? rc : TACKY_LIVEKIT_E_INTERNAL);
         }
         if (bytes) {
             Tcl_ListObjAppendElement(NULL, list, atcl_new_bytes(buf, len));
@@ -315,7 +325,7 @@ drain(Tcl_Interp *interp, Tcl_Obj *const objv[], void *h, next_fn *next, int byt
                 if (v) drop_obj(v);
                 Tcl_Free(buf);
                 drop_obj(list);
-                return fail(interp, objv, TACKY_MATRIXRTC_E_ENCODING);
+                return fail(interp, objv, TACKY_LIVEKIT_E_ENCODING);
             }
             Tcl_ListObjAppendElement(NULL, list, v);
         }
@@ -380,7 +390,7 @@ SessionNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
 {
     static const char *const names[] = {"-sdk", "-version", "-auto-subscribe", "-protocol", NULL};
     Tcl_Obj *v[4] = {NULL, NULL, NULL, NULL};
-    tacky_matrixrtc_session_t *s = NULL;
+    tacky_livekit_session_t *s = NULL;
     long long protocol;
     int auto_sub = 1, rc;
     (void) cd;
@@ -388,7 +398,7 @@ SessionNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     if (v[2] && bool_arg(interp, v[2], &auto_sub) != TCL_OK) return TCL_ERROR;
     /* The protocol is the library's (17); naming another is an error. */
     if (v[3] && int_arg(interp, v[3], 17, 17, "protocol", &protocol) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_new(v[0] ? Tcl_GetString(v[0]) : NULL, v[1] ? Tcl_GetString(v[1]) : NULL,
+    rc = tacky_livekit_session_new(v[0] ? Tcl_GetString(v[0]) : NULL, v[1] ? Tcl_GetString(v[1]) : NULL,
                                      auto_sub, &s);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(table(interp, &SESSION), s));
@@ -409,7 +419,7 @@ SessionConnectUrlCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const
      * resumes under the sid its own JoinResponse gave it. */
     static const char *const names[] = {"-reconnect", "-sid", NULL};
     Tcl_Obj *v[2] = {NULL, NULL};
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     char buf[2048];
     char *out = buf;
     size_t len = 0;
@@ -419,11 +429,11 @@ SessionConnectUrlCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const
     if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
     if (options(interp, objc, objv, 4, names, 0, v) != TCL_OK) return TCL_ERROR;
     if (v[0] && bool_arg(interp, v[0], &resume) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_connect_url(s, Tcl_GetString(objv[2]), Tcl_GetString(objv[3]), resume,
+    rc = tacky_livekit_session_connect_url(s, Tcl_GetString(objv[2]), Tcl_GetString(objv[3]), resume,
                                              out, sizeof buf, &len);
-    if (rc == TACKY_MATRIXRTC_E_LENGTH && len > sizeof buf) {
+    if (rc == TACKY_LIVEKIT_E_LENGTH && len > sizeof buf) {
         out = (char *) Tcl_Alloc(len);
-        rc = tacky_matrixrtc_session_connect_url(s, Tcl_GetString(objv[2]), Tcl_GetString(objv[3]), resume,
+        rc = tacky_livekit_session_connect_url(s, Tcl_GetString(objv[2]), Tcl_GetString(objv[3]), resume,
                                                  out, len, &len);
     }
     if (rc == 0) Tcl_SetObjResult(interp, atcl_new_text(out, len));
@@ -434,7 +444,7 @@ SessionConnectUrlCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const
 static int
 SessionFeedCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     const unsigned char *data;
     Tcl_Size len;
     Tcl_WideInt now;
@@ -448,7 +458,7 @@ SessionFeedCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     } else {
         now = (Tcl_WideInt) clock_ms();
     }
-    rc = tacky_matrixrtc_session_feed(s, data, (size_t) len, (int64_t) now);
+    rc = tacky_livekit_session_feed(s, data, (size_t) len, (int64_t) now);
     if (rc != 0) return fail(interp, objv, rc);
     return drain(interp, objv, s, session_next_event, 0);
 }
@@ -456,13 +466,13 @@ SessionFeedCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
 static int
 session_next_event(void *h, uint8_t *out, size_t cap, size_t *len)
 {
-    return tacky_matrixrtc_session_next_event((tacky_matrixrtc_session_t *) h, out, cap, len);
+    return tacky_livekit_session_next_event((tacky_livekit_session_t *) h, out, cap, len);
 }
 
 static int
 session_next_frame(void *h, uint8_t *out, size_t cap, size_t *len)
 {
-    return tacky_matrixrtc_session_next_frame((tacky_matrixrtc_session_t *) h, out, cap, len);
+    return tacky_livekit_session_next_frame((tacky_livekit_session_t *) h, out, cap, len);
 }
 
 static int
@@ -494,7 +504,7 @@ SessionAddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     static const char *const names[] = {"-source", "-width", "-height", "-muted", "-stereo", "-disable-dtx",
                                         "-encrypted", "-cid", "-kind", "-name", NULL};
     Tcl_Obj *v[10] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     long long source = 0, width = 0, height = 0;
     int kind, src, muted = 0, stereo = 0, dtx = 0, encrypted = 1, rc;
     (void) cd;
@@ -524,7 +534,7 @@ SessionAddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
         || (v[6] && bool_arg(interp, v[6], &encrypted) != TCL_OK)) {
         return TCL_ERROR;
     }
-    rc = tacky_matrixrtc_session_add_track(s, Tcl_GetString(v[7]), Tcl_GetString(v[9] ? v[9] : v[7]), kind, (int) source,
+    rc = tacky_livekit_session_add_track(s, Tcl_GetString(v[7]), Tcl_GetString(v[9] ? v[9] : v[7]), kind, (int) source,
                                            (uint32_t) width, (uint32_t) height, muted, stereo, dtx, encrypted);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
@@ -532,13 +542,13 @@ SessionAddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
 static int
 SessionOfferCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     uint32_t id = 0;
     int rc;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "session sdp");
     if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_offer(s, Tcl_GetString(objv[2]), &id);
+    rc = tacky_livekit_session_offer(s, Tcl_GetString(objv[2]), &id);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) id));
     return TCL_OK;
@@ -547,12 +557,12 @@ SessionOfferCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv
 static int
 SessionAnswerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     int rc;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "session sdp");
     if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_answer(s, Tcl_GetString(objv[2]));
+    rc = tacky_livekit_session_answer(s, Tcl_GetString(objv[2]));
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
@@ -562,7 +572,7 @@ SessionTrickleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     static const char *const targets[] = {"publisher", "subscriber", NULL};
     static const char *const names[] = {"-final", NULL};
     Tcl_Obj *v[1] = {NULL};
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     int target, rc;
     (void) cd;
     if (objc < 4) return atcl_wrong_args(interp, 1, objv, "session publisher|subscriber candidate ?-final?");
@@ -573,27 +583,27 @@ SessionTrickleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
                                              Tcl_GetString(objv[2])));
     }
     if (options(interp, objc, objv, 4, names, 1u, v) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_trickle(s, target, Tcl_GetString(objv[3]), v[0] != NULL);
+    rc = tacky_livekit_session_trickle(s, target, Tcl_GetString(objv[3]), v[0] != NULL);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
 static int
 SessionMuteCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     int muted, rc;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "session sid muted");
     if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
     if (bool_arg(interp, objv[3], &muted) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_mute(s, Tcl_GetString(objv[2]), muted);
+    rc = tacky_livekit_session_mute(s, Tcl_GetString(objv[2]), muted);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
 static int
 SessionSubscribeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     const char **sids;
     Tcl_Size n;
     int sub, rc;
@@ -602,7 +612,7 @@ SessionSubscribeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
     if (bool_arg(interp, objv[3], &sub) != TCL_OK) return TCL_ERROR;
     if (string_list(interp, objv[2], &sids, &n) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_subscribe(s, sids, (size_t) n, sub);
+    rc = tacky_livekit_session_subscribe(s, sids, (size_t) n, sub);
     Tcl_Free((char *) sids);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
@@ -612,7 +622,7 @@ SessionTrackSettingsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *co
 {
     static const char *const names[] = {"-disabled", "-quality", "-width", "-height", NULL};
     Tcl_Obj *v[4] = {NULL, NULL, NULL, NULL};
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     long long quality = 2, width = 0, height = 0;
     int disabled = 0, rc;
     (void) cd;
@@ -625,15 +635,15 @@ SessionTrackSettingsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *co
         || (v[3] && int_arg(interp, v[3], 0, UINT32_MAX, "height", &height) != TCL_OK)) {
         return TCL_ERROR;
     }
-    rc = tacky_matrixrtc_session_track_settings(s, Tcl_GetString(objv[2]), disabled, (int) quality,
+    rc = tacky_livekit_session_track_settings(s, Tcl_GetString(objv[2]), disabled, (int) quality,
                                                 (uint32_t) width, (uint32_t) height);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
 static int
-session_simple(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], int (*fn)(tacky_matrixrtc_session_t *))
+session_simple(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], int (*fn)(tacky_livekit_session_t *))
 {
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     int rc;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "session");
     if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
@@ -645,27 +655,27 @@ static int
 SessionLeaveCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     (void) cd;
-    return session_simple(interp, objc, objv, tacky_matrixrtc_session_leave);
+    return session_simple(interp, objc, objv, tacky_livekit_session_leave);
 }
 
 static int
 SessionSyncStateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     (void) cd;
-    return session_simple(interp, objc, objv, tacky_matrixrtc_session_sync_state);
+    return session_simple(interp, objc, objv, tacky_livekit_session_sync_state);
 }
 
 static int
 SessionTickCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     Tcl_WideInt now;
     int rc;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "session now_ms");
     if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
     if (Tcl_GetWideIntFromObj(interp, objv[2], &now) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_tick(s, (int64_t) now);
+    rc = tacky_livekit_session_tick(s, (int64_t) now);
     if (rc != 0) return fail(interp, objv, rc);
     return drain(interp, objv, s, session_next_event, 0);
 }
@@ -674,13 +684,13 @@ static int
 SessionStateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     static const char *const states[] = {"idle", "connecting", "joined", "resuming", "closed"};
-    tacky_matrixrtc_session_t *s;
+    tacky_livekit_session_t *s;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "session");
     if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_session_state(s);
-    if (rc < 0 || rc > 4) return fail(interp, objv, rc < 0 ? rc : TACKY_MATRIXRTC_E_INTERNAL);
+    rc = tacky_livekit_session_state(s);
+    if (rc < 0 || rc > 4) return fail(interp, objv, rc < 0 ? rc : TACKY_LIVEKIT_E_INTERNAL);
     Tcl_SetObjResult(interp, Tcl_NewStringObj(states[rc], -1));
     return TCL_OK;
 }
@@ -693,7 +703,7 @@ CryptorNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     static const char *const names[] = {"-keyring-size", "-key-size", "-ratchet-window", "-failure-tolerance",
                                         "-salt", NULL};
     Tcl_Obj *v[5] = {NULL, NULL, NULL, NULL, NULL};
-    tacky_matrixrtc_cryptor_t *c = NULL;
+    tacky_livekit_cryptor_t *c = NULL;
     long long ring = 256, key = 128, window = 8, tolerance = 10;
     const unsigned char *salt = NULL;
     Tcl_Size salt_len = 0;
@@ -707,7 +717,7 @@ CryptorNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
         || (v[4] && (salt = atcl_bytes(interp, v[4], &salt_len)) == NULL)) {
         return TCL_ERROR;
     }
-    rc = tacky_matrixrtc_cryptor_new((size_t) ring, (size_t) key, (uint32_t) window, (int) tolerance, salt,
+    rc = tacky_livekit_cryptor_new((size_t) ring, (size_t) key, (uint32_t) window, (int) tolerance, salt,
                                      (size_t) salt_len, &c);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(table(interp, &CRYPTOR), c));
@@ -732,7 +742,7 @@ participant(Tcl_Obj *o)
 static int
 CryptorSetKeyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_cryptor_t *c;
+    tacky_livekit_cryptor_t *c;
     long long index;
     const unsigned char *m;
     Tcl_Size len;
@@ -742,28 +752,28 @@ CryptorSetKeyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
     if (int_arg(interp, objv[3], 0, 255, "index", &index) != TCL_OK) return TCL_ERROR;
     if ((m = atcl_bytes(interp, objv[4], &len)) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_cryptor_set_key(c, participant(objv[2]), (uint8_t) index, m, (size_t) len);
+    rc = tacky_livekit_cryptor_set_key(c, participant(objv[2]), (uint8_t) index, m, (size_t) len);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
 static int
 CryptorUseKeyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_cryptor_t *c;
+    tacky_livekit_cryptor_t *c;
     long long index;
     int rc;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "cryptor index");
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
     if (int_arg(interp, objv[2], 0, 255, "index", &index) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_cryptor_use_key(c, (uint8_t) index);
+    rc = tacky_livekit_cryptor_use_key(c, (uint8_t) index);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
 static int
 CryptorRatchetCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_cryptor_t *c;
+    tacky_livekit_cryptor_t *c;
     long long index;
     uint8_t out[32];
     size_t len = 0;
@@ -772,7 +782,7 @@ CryptorRatchetCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "cryptor participant index");
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
     if (int_arg(interp, objv[3], 0, 255, "index", &index) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_cryptor_ratchet(c, participant(objv[2]), (uint8_t) index, out, sizeof out, &len);
+    rc = tacky_livekit_cryptor_ratchet(c, participant(objv[2]), (uint8_t) index, out, sizeof out, &len);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_new_bytes(out, len));
     memset(out, 0, sizeof out);
@@ -782,43 +792,43 @@ CryptorRatchetCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
 static int
 CryptorRemoveCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_cryptor_t *c;
+    tacky_livekit_cryptor_t *c;
     int rc;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "cryptor participant");
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_cryptor_remove_participant(c, Tcl_GetString(objv[2]));
+    rc = tacky_livekit_cryptor_remove_participant(c, Tcl_GetString(objv[2]));
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
 static int
 CryptorBindTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_cryptor_t *c;
+    tacky_livekit_cryptor_t *c;
     int rc;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "cryptor track participant");
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_cryptor_bind_track(c, Tcl_GetString(objv[2]), Tcl_GetString(objv[3]));
+    rc = tacky_livekit_cryptor_bind_track(c, Tcl_GetString(objv[2]), Tcl_GetString(objv[3]));
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
 static int
 CryptorUnbindTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_cryptor_t *c;
+    tacky_livekit_cryptor_t *c;
     int rc;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "cryptor track");
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_cryptor_unbind_track(c, Tcl_GetString(objv[2]));
+    rc = tacky_livekit_cryptor_unbind_track(c, Tcl_GetString(objv[2]));
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
 static int
 CryptorSifTrailerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_cryptor_t *c;
+    tacky_livekit_cryptor_t *c;
     const unsigned char *t;
     Tcl_Size len;
     int rc;
@@ -826,7 +836,7 @@ CryptorSifTrailerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "cryptor bytes");
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
     if ((t = atcl_bytes(interp, objv[2], &len)) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_cryptor_set_sif_trailer(c, t, (size_t) len);
+    rc = tacky_livekit_cryptor_set_sif_trailer(c, t, (size_t) len);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
@@ -839,18 +849,18 @@ frame_result(Tcl_Interp *interp, Tcl_Obj *const objv[], size_t in_len,
     size_t room = in_len + 64, len = 0;
     uint8_t *out = (uint8_t *) Tcl_Alloc(room);
     int rc = call(ctx, out, room, &len);
-    if (rc == TACKY_MATRIXRTC_E_LENGTH && len > room) {
+    if (rc == TACKY_LIVEKIT_E_LENGTH && len > room) {
         room = len;
         out = (uint8_t *) Tcl_Realloc(out, room);
         rc = call(ctx, out, room, &len);
     }
-    if (rc == 0 || rc == TACKY_MATRIXRTC_PASS) Tcl_SetObjResult(interp, atcl_new_bytes(out, len));
+    if (rc == 0 || rc == TACKY_LIVEKIT_PASS) Tcl_SetObjResult(interp, atcl_new_bytes(out, len));
     Tcl_Free(out);
-    return rc == 0 || rc == TACKY_MATRIXRTC_PASS ? TCL_OK : fail(interp, objv, rc);
+    return rc == 0 || rc == TACKY_LIVEKIT_PASS ? TCL_OK : fail(interp, objv, rc);
 }
 
 typedef struct {
-    tacky_matrixrtc_cryptor_t *c;
+    tacky_livekit_cryptor_t *c;
     const char *participant;
     int codec, keyframe;
     uint32_t ssrc, ts;
@@ -862,7 +872,7 @@ static int
 encrypt_call(void *ctx, uint8_t *out, size_t cap, size_t *len)
 {
     frame_args *a = (frame_args *) ctx;
-    return tacky_matrixrtc_cryptor_encrypt(a->c, a->codec, a->keyframe, a->ssrc, a->ts, a->data, a->len, out, cap,
+    return tacky_livekit_cryptor_encrypt(a->c, a->codec, a->keyframe, a->ssrc, a->ts, a->data, a->len, out, cap,
                                            len);
 }
 
@@ -870,7 +880,7 @@ static int
 decrypt_call(void *ctx, uint8_t *out, size_t cap, size_t *len)
 {
     frame_args *a = (frame_args *) ctx;
-    return tacky_matrixrtc_cryptor_decrypt(a->c, a->participant, a->codec, a->keyframe, a->data, a->len, out, cap,
+    return tacky_livekit_cryptor_decrypt(a->c, a->participant, a->codec, a->keyframe, a->data, a->len, out, cap,
                                            len);
 }
 
@@ -917,7 +927,7 @@ CryptorDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
 static int
 cryptor_next_event(void *h, uint8_t *out, size_t cap, size_t *len)
 {
-    return tacky_matrixrtc_cryptor_next_event((tacky_matrixrtc_cryptor_t *) h, out, cap, len);
+    return tacky_livekit_cryptor_next_event((tacky_livekit_cryptor_t *) h, out, cap, len);
 }
 
 static int
@@ -935,14 +945,14 @@ CryptorEventsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
 static int
 CryptorTransformCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_cryptor_t *c;
-    tacky_media_frame_transform_fn fn = tacky_matrixrtc_frame_transform;
+    tacky_livekit_cryptor_t *c;
+    tacky_media_frame_transform_fn fn = tacky_livekit_frame_transform;
     void *ctx;
     Tcl_Obj *r;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "cryptor");
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
-    if ((ctx = tacky_matrixrtc_cryptor_transform_ctx(c)) == NULL) return fail(interp, objv, TACKY_MATRIXRTC_E_INTERNAL);
+    if ((ctx = tacky_livekit_cryptor_transform_ctx(c)) == NULL) return fail(interp, objv, TACKY_LIVEKIT_E_INTERNAL);
     r = Tcl_NewListObj(0, NULL);
     Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj((Tcl_WideInt) (uintptr_t) fn));
     Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj((Tcl_WideInt) (uintptr_t) ctx));
@@ -1001,7 +1011,7 @@ CryptorReleaseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "ctx");
     if (Tcl_GetWideIntFromObj(interp, objv[1], &ctx) != TCL_OK) return TCL_ERROR;
     if (ctx == 0) return bad_arg(interp, Tcl_NewStringObj("no transform context: 0", -1));
-    tacky_matrixrtc_transform_ctx_release((void *) (uintptr_t) ctx);
+    tacky_livekit_transform_ctx_release((void *) (uintptr_t) ctx);
     return TCL_OK;
 }
 
@@ -1014,7 +1024,7 @@ PolicyNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     static const char *const names[] = {"-grace-ms", "-use-delay-ms", "-participant-limit", NULL};
     Tcl_Obj *v[3] = {NULL, NULL, NULL};
-    tacky_matrixrtc_policy_t *p = NULL;
+    tacky_livekit_policy_t *p = NULL;
     long long grace = 10000, delay = 5000, limit = 0;
     Tcl_WideInt now;
     Tcl_Size first = 1;
@@ -1029,7 +1039,7 @@ PolicyNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         || (v[2] && int_arg(interp, v[2], 0, 1 << 20, "participant-limit", &limit) != TCL_OK)) {
         return TCL_ERROR;
     }
-    rc = tacky_matrixrtc_policy_new((int64_t) grace, (int64_t) delay, (size_t) limit, &p);
+    rc = tacky_livekit_policy_new((int64_t) grace, (int64_t) delay, (size_t) limit, &p);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(table(interp, &POLICY), p));
     return TCL_OK;
@@ -1045,7 +1055,7 @@ PolicyFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
 static int
 PolicyMembershipCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_policy_t *p;
+    tacky_livekit_policy_t *p;
     Tcl_WideInt now;
     const char **members;
     Tcl_Size n;
@@ -1055,7 +1065,7 @@ PolicyMembershipCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     if ((p = handle_arg(interp, &POLICY, objv[1])) == NULL) return TCL_ERROR;
     if (Tcl_GetWideIntFromObj(interp, objv[2], &now) != TCL_OK) return TCL_ERROR;
     if (string_list(interp, objv[3], &members, &n) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_policy_membership(p, (int64_t) now, members, (size_t) n);
+    rc = tacky_livekit_policy_membership(p, (int64_t) now, members, (size_t) n);
     Tcl_Free((char *) members);
     if (rc != 0) return fail(interp, objv, rc);
     return drain(interp, objv, p, policy_next_action, 0);
@@ -1064,14 +1074,14 @@ PolicyMembershipCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
 static int
 PolicyTickCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_policy_t *p;
+    tacky_livekit_policy_t *p;
     Tcl_WideInt now;
     int rc;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "policy now_ms");
     if ((p = handle_arg(interp, &POLICY, objv[1])) == NULL) return TCL_ERROR;
     if (Tcl_GetWideIntFromObj(interp, objv[2], &now) != TCL_OK) return TCL_ERROR;
-    rc = tacky_matrixrtc_policy_tick(p, (int64_t) now);
+    rc = tacky_livekit_policy_tick(p, (int64_t) now);
     if (rc != 0) return fail(interp, objv, rc);
     return drain(interp, objv, p, policy_next_action, 0);
 }
@@ -1079,7 +1089,7 @@ PolicyTickCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
 static int
 policy_next_action(void *h, uint8_t *out, size_t cap, size_t *len)
 {
-    return tacky_matrixrtc_policy_next_action((tacky_matrixrtc_policy_t *) h, out, cap, len);
+    return tacky_livekit_policy_next_action((tacky_livekit_policy_t *) h, out, cap, len);
 }
 
 static int
@@ -1095,12 +1105,12 @@ PolicyActionsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
 static int
 PolicyCurrentIndexCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_matrixrtc_policy_t *p;
+    tacky_livekit_policy_t *p;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "policy");
     if ((p = handle_arg(interp, &POLICY, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_matrixrtc_policy_current_index(p);
+    rc = tacky_livekit_policy_current_index(p);
     if (rc < 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, Tcl_NewIntObj(rc));
     return TCL_OK;
@@ -1108,55 +1118,81 @@ PolicyCurrentIndexCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *cons
 
 /* ---- init ---------------------------------------------------------------- */
 
-#ifndef TACKYMATRIXRTC_EXPORT
+/* The package tacky::matrixrtc: tacky::livekit's ensembles again as
+ * ::tacky::matrixrtc::session, cryptor and policy, and its own ensemble. */
+static int
+provide_matrixrtc(Tcl_Interp *interp)
+{
+    if (Tcl_EvalEx(interp,
+            "namespace eval ::tacky::matrixrtc {"
+            " foreach e {session cryptor policy} {"
+            "  interp alias {} ::tacky::matrixrtc::$e {} ::tacky::livekit::$e };"
+            " unset e;"
+            " namespace export session cryptor policy;"
+            " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    return Tcl_PkgProvide(interp, "tacky::matrixrtc", PKG_VERSION);
+}
+
+static int
+MatrixrtcCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    (void) cd;
+    if (objc != 1) return atcl_wrong_args(interp, 1, objv, "");
+    return provide_matrixrtc(interp);
+}
+
+
+#ifndef TACKYLIVEKIT_EXPORT
 #if defined(_WIN32)
-#define TACKYMATRIXRTC_EXPORT __declspec(dllexport)
+#define TACKYLIVEKIT_EXPORT __declspec(dllexport)
 #else
-#define TACKYMATRIXRTC_EXPORT __attribute__((visibility("default")))
+#define TACKYLIVEKIT_EXPORT __attribute__((visibility("default")))
 #endif
 #endif
 
-TACKYMATRIXRTC_EXPORT int
-Tackymatrixrtc_Init(Tcl_Interp *interp)
+TACKYLIVEKIT_EXPORT int
+Tackylivekit_Init(Tcl_Interp *interp)
 {
     static const struct { const char *name; Tcl_ObjCmdProc2 *proc; } commands[] = {
-        {"::tacky::matrixrtc::session::new",            SessionNewCmd},
-        {"::tacky::matrixrtc::session::free",           SessionFreeCmd},
-        {"::tacky::matrixrtc::session::connect_url",    SessionConnectUrlCmd},
-        {"::tacky::matrixrtc::session::feed",           SessionFeedCmd},
-        {"::tacky::matrixrtc::session::events",         SessionEventsCmd},
-        {"::tacky::matrixrtc::session::out",            SessionOutCmd},
-        {"::tacky::matrixrtc::session::add_track",      SessionAddTrackCmd},
-        {"::tacky::matrixrtc::session::offer",          SessionOfferCmd},
-        {"::tacky::matrixrtc::session::answer",         SessionAnswerCmd},
-        {"::tacky::matrixrtc::session::trickle",        SessionTrickleCmd},
-        {"::tacky::matrixrtc::session::mute",           SessionMuteCmd},
-        {"::tacky::matrixrtc::session::subscribe",      SessionSubscribeCmd},
-        {"::tacky::matrixrtc::session::track_settings", SessionTrackSettingsCmd},
-        {"::tacky::matrixrtc::session::leave",          SessionLeaveCmd},
-        {"::tacky::matrixrtc::session::sync_state",     SessionSyncStateCmd},
-        {"::tacky::matrixrtc::session::tick",           SessionTickCmd},
-        {"::tacky::matrixrtc::session::state",          SessionStateCmd},
-        {"::tacky::matrixrtc::cryptor::new",            CryptorNewCmd},
-        {"::tacky::matrixrtc::cryptor::free",           CryptorFreeCmd},
-        {"::tacky::matrixrtc::cryptor::set_key",        CryptorSetKeyCmd},
-        {"::tacky::matrixrtc::cryptor::use",            CryptorUseKeyCmd},
-        {"::tacky::matrixrtc::cryptor::ratchet",        CryptorRatchetCmd},
-        {"::tacky::matrixrtc::cryptor::drop",           CryptorRemoveCmd},
-        {"::tacky::matrixrtc::cryptor::bind_track",     CryptorBindTrackCmd},
-        {"::tacky::matrixrtc::cryptor::unbind_track",   CryptorUnbindTrackCmd},
-        {"::tacky::matrixrtc::cryptor::sif_trailer",    CryptorSifTrailerCmd},
-        {"::tacky::matrixrtc::cryptor::encrypt",        CryptorEncryptCmd},
-        {"::tacky::matrixrtc::cryptor::decrypt",        CryptorDecryptCmd},
-        {"::tacky::matrixrtc::cryptor::events",         CryptorEventsCmd},
-        {"::tacky::matrixrtc::cryptor::transform",      CryptorTransformCmd},
-        {"::tacky::matrixrtc::cryptor::release",        CryptorReleaseCmd},
-        {"::tacky::matrixrtc::policy::new",             PolicyNewCmd},
-        {"::tacky::matrixrtc::policy::free",            PolicyFreeCmd},
-        {"::tacky::matrixrtc::policy::membership",      PolicyMembershipCmd},
-        {"::tacky::matrixrtc::policy::tick",            PolicyTickCmd},
-        {"::tacky::matrixrtc::policy::actions",         PolicyActionsCmd},
-        {"::tacky::matrixrtc::policy::current_index",   PolicyCurrentIndexCmd},
+        {"::tacky::livekit::session::new",            SessionNewCmd},
+        {"::tacky::livekit::session::free",           SessionFreeCmd},
+        {"::tacky::livekit::session::connect_url",    SessionConnectUrlCmd},
+        {"::tacky::livekit::session::feed",           SessionFeedCmd},
+        {"::tacky::livekit::session::events",         SessionEventsCmd},
+        {"::tacky::livekit::session::out",            SessionOutCmd},
+        {"::tacky::livekit::session::add_track",      SessionAddTrackCmd},
+        {"::tacky::livekit::session::offer",          SessionOfferCmd},
+        {"::tacky::livekit::session::answer",         SessionAnswerCmd},
+        {"::tacky::livekit::session::trickle",        SessionTrickleCmd},
+        {"::tacky::livekit::session::mute",           SessionMuteCmd},
+        {"::tacky::livekit::session::subscribe",      SessionSubscribeCmd},
+        {"::tacky::livekit::session::track_settings", SessionTrackSettingsCmd},
+        {"::tacky::livekit::session::leave",          SessionLeaveCmd},
+        {"::tacky::livekit::session::sync_state",     SessionSyncStateCmd},
+        {"::tacky::livekit::session::tick",           SessionTickCmd},
+        {"::tacky::livekit::session::state",          SessionStateCmd},
+        {"::tacky::livekit::cryptor::new",            CryptorNewCmd},
+        {"::tacky::livekit::cryptor::free",           CryptorFreeCmd},
+        {"::tacky::livekit::cryptor::set_key",        CryptorSetKeyCmd},
+        {"::tacky::livekit::cryptor::use",            CryptorUseKeyCmd},
+        {"::tacky::livekit::cryptor::ratchet",        CryptorRatchetCmd},
+        {"::tacky::livekit::cryptor::drop",           CryptorRemoveCmd},
+        {"::tacky::livekit::cryptor::bind_track",     CryptorBindTrackCmd},
+        {"::tacky::livekit::cryptor::unbind_track",   CryptorUnbindTrackCmd},
+        {"::tacky::livekit::cryptor::sif_trailer",    CryptorSifTrailerCmd},
+        {"::tacky::livekit::cryptor::encrypt",        CryptorEncryptCmd},
+        {"::tacky::livekit::cryptor::decrypt",        CryptorDecryptCmd},
+        {"::tacky::livekit::cryptor::events",         CryptorEventsCmd},
+        {"::tacky::livekit::cryptor::transform",      CryptorTransformCmd},
+        {"::tacky::livekit::cryptor::release",        CryptorReleaseCmd},
+        {"::tacky::livekit::policy::new",             PolicyNewCmd},
+        {"::tacky::livekit::policy::free",            PolicyFreeCmd},
+        {"::tacky::livekit::policy::membership",      PolicyMembershipCmd},
+        {"::tacky::livekit::policy::tick",            PolicyTickCmd},
+        {"::tacky::livekit::policy::actions",         PolicyActionsCmd},
+        {"::tacky::livekit::policy::current_index",   PolicyCurrentIndexCmd},
     };
     size_t i;
     TACKY_INIT_STUBS(interp, "9.0");
@@ -1164,7 +1200,7 @@ Tackymatrixrtc_Init(Tcl_Interp *interp)
         Tcl_CreateObjCommand2(interp, commands[i].name, commands[i].proc, NULL, NULL);
     }
     if (Tcl_EvalEx(interp,
-            "namespace eval ::tacky::matrixrtc {"
+            "namespace eval ::tacky::livekit {"
             " foreach e {session cryptor policy} {"
             "  namespace eval $e {namespace export *; namespace ensemble create} };"
             " unset e;"
@@ -1172,5 +1208,22 @@ Tackymatrixrtc_Init(Tcl_Interp *interp)
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }
+    /* Internal: what _build/ext/matrixrtc/pkgIndex.tcl calls, Tcl's `load`
+     * refusing one file under a second prefix in one interpreter. */
+    Tcl_CreateObjCommand2(interp, "::tacky::livekit::Matrixrtc", MatrixrtcCmd, NULL, NULL);
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
+}
+
+/* The package tacky::matrixrtc: tacky::livekit's commands again as
+ * ::tacky::matrixrtc::session, cryptor and policy and its ensemble, for
+ * the MatrixRTC module (and tacky::livekit itself if not yet here). */
+TACKYLIVEKIT_EXPORT int
+Tackymatrixrtc_Init(Tcl_Interp *interp)
+{
+    TACKY_INIT_STUBS(interp, "9.0");
+    if (Tcl_PkgPresentEx(interp, PKG, PKG_VERSION, 0, NULL) == NULL) {
+        Tcl_ResetResult(interp);
+        if (Tackylivekit_Init(interp) != TCL_OK) return TCL_ERROR;
+    }
+    return provide_matrixrtc(interp);
 }

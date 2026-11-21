@@ -20,7 +20,7 @@ MAKE=${MAKE:-make}
 # each case names what it depends on.
 unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
     MEDIA_BACKEND MEDIA_BACKENDS TACKY_MEDIA_DIR TACKY_MEDIA_BUILD TACKY_MEDIA_DL \
-    WITH_OMEMO WITH_OLM WITH_OTR WITH_MTPROTO WITH_MATRIXRTC
+    WITH_OMEMO WITH_OLM WITH_OTR WITH_MTPROTO WITH_LIVEKIT WITH_MATRIXRTC
 
 # The pinned SQLCipher release, read from deps.mk, so a bump cannot leave a
 # case naming a tarball no rule makes (which fails for another reason and
@@ -317,6 +317,15 @@ test_matrixrtc_without_olm_is_a_configure_error() {
     out=$($MAKE -s -f deps.mk WITH_OLM=0 config 2>&1) || { echo "WITH_OLM=0 alone failed: $out"; return 1; }
 }
 
+test_matrixrtc_without_livekit_is_a_configure_error() {
+    out=$($MAKE -s -f deps.mk WITH_LIVEKIT=0 WITH_MATRIXRTC=1 config 2>&1) && {
+        echo "WITH_MATRIXRTC=1 WITH_LIVEKIT=0 configured"; return 1; }
+    case $out in *'WITH_MATRIXRTC=1 needs WITH_LIVEKIT=1'*) ;; *) echo "failed, but not on the dependency: $out"; return 1 ;; esac
+    # LiveKit off alone takes MatrixRTC with it, quietly.
+    out=$($MAKE -s -f deps.mk WITH_LIVEKIT=0 config 2>&1) || { echo "WITH_LIVEKIT=0 alone failed: $out"; return 1; }
+    case $out in *'matrixrtc       off  (WITH_MATRIXRTC=0)'*) ;; *) echo "WITH_LIVEKIT=0 left MatrixRTC on: $out"; return 1 ;; esac
+}
+
 test_a_protocol_knob_takes_only_0_or_1() {
     out=$($MAKE -s -f deps.mk WITH_OTR=no config 2>&1) && { echo "WITH_OTR=no configured"; return 1; }
     case $out in *'WITH_OTR=no: 1 builds the protocol, 0 leaves it out'*) ;; *) echo "failed otherwise: $out"; return 1 ;; esac
@@ -338,32 +347,42 @@ test_a_protocol_left_out_is_not_linked_or_initialised() {
         echo "the archive still merges OTR or Olm: $libs"; return 1 ;; esac
     case $libs in *libtackyomemo.a*libtacky_omemo.a*) ;; *) echo "OMEMO is not merged: $libs"; return 1 ;; esac
     flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
-    [ "$flags" = "-DTACKY_WITHOUT_OLM -DTACKY_WITHOUT_OTR" ] || { echo "the shim's flags: $flags"; return 1; }
+    [ "$flags" = "-DTACKY_WITHOUT_OLM -DTACKY_WITHOUT_OTR -DTACKY_WITH_LIVEKIT" ] || { echo "the shim's flags: $flags"; return 1; }
     floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
     case $floor in *' otr '*|*' olm '*) echo "floor builds a binding left out: $floor"; return 1 ;; esac
 }
 
-test_matrixrtc_is_on_with_its_crate_and_off_on_its_own() {
-    ver=$(sed -n 's/^version *= *"\(.*\)"/\1/p' tacky-matrixrtc/Cargo.toml | head -1)
+test_livekit_is_on_with_its_crate_and_matrixrtc_off_on_its_own() {
+    ver=$(sed -n 's/^version *= *"\(.*\)"/\1/p' tacky-livekit/Cargo.toml | head -1)
     out=$($MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
-    case $out in *"matrixrtc       on   tacky-matrixrtc $ver"*) ;; *) echo "config does not say matrixrtc on $ver: $out"; return 1 ;; esac
+    case $out in *"livekit         on   tacky-livekit $ver"*) ;; *) echo "config does not say livekit on $ver: $out"; return 1 ;; esac
+    case $out in *"matrixrtc       on   over tacky-livekit $ver"*) ;; *) echo "config does not say matrixrtc on over livekit: $out"; return 1 ;; esac
     out=$($MAKE -s -f deps.mk WITH_MATRIXRTC=0 config 2>&1) || { echo "config failed: $out"; return 1; }
     case $out in *'matrixrtc       off  (WITH_MATRIXRTC=0)'*) ;; *) echo "WITH_MATRIXRTC=0: $out"; return 1 ;; esac
     case $out in *'olm             on   tacky-olm'*) ;; *) echo "WITH_MATRIXRTC=0 took Olm: $out"; return 1 ;; esac
+    case $out in *"livekit         on   tacky-livekit"*) ;; *) echo "WITH_MATRIXRTC=0 took LiveKit: $out"; return 1 ;; esac
     db=$(database)
     libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
-    case $libs in *libtackymatrixrtc.a*libtacky_matrixrtc.a*) ;; *) echo "MatrixRTC is not merged: $libs"; return 1 ;; esac
+    case $libs in *libtackylivekit.a*libtacky_livekit.a*) ;; *) echo "LiveKit is not merged: $libs"; return 1 ;; esac
+    case $libs in *matrixrtc*) echo "an archive of MatrixRTC's own is merged: $libs"; return 1 ;; esac
     flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
-    [ "$flags" = "-DTACKY_WITH_MATRIXRTC" ] || { echo "the shim's flags by default: $flags"; return 1; }
+    [ "$flags" = "-DTACKY_WITH_LIVEKIT -DTACKY_WITH_MATRIXRTC" ] || { echo "the shim's flags by default: $flags"; return 1; }
+    floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
+    case $floor in *' livekit '*) ;; *) echo "floor does not build the LiveKit binding: $floor"; return 1 ;; esac
     db=$(database WITH_MATRIXRTC=0)
     libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
-    case $libs in *matrixrtc*) echo "the archive still merges MatrixRTC: $libs"; return 1 ;; esac
+    case $libs in *libtackylivekit.a*libtacky_livekit.a*) ;; *) echo "WITH_MATRIXRTC=0 dropped LiveKit: $libs"; return 1 ;; esac
     flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
-    [ -z "$flags" ] || { echo "the shim's flags without MatrixRTC: $flags"; return 1; }
+    [ "$flags" = "-DTACKY_WITH_LIVEKIT" ] || { echo "the shim's flags without MatrixRTC: $flags"; return 1; }
+    db=$(database WITH_LIVEKIT=0)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *livekit*) echo "the archive still merges LiveKit: $libs"; return 1 ;; esac
+    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
+    [ -z "$flags" ] || { echo "the shim's flags without LiveKit: $flags"; return 1; }
     floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
-    case $floor in *matrixrtc*) echo "floor builds MatrixRTC's binding: $floor"; return 1 ;; esac
+    case $floor in *livekit*) echo "floor builds LiveKit's binding: $floor"; return 1 ;; esac
     fuzz=$(printf '%s\n' "$db" | sed -n 's/^FUZZ_RUST_TARGETS := //p')
-    case $fuzz in *matrixrtc*) echo "a MatrixRTC fuzz target is left: $fuzz"; return 1 ;; esac
+    case $fuzz in *livekit*) echo "a LiveKit fuzz target is left: $fuzz"; return 1 ;; esac
     return 0
 }
 

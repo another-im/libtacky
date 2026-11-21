@@ -1,4 +1,4 @@
-// gen-livekit-e2ee.mjs -- known-answer vectors for tacky-matrixrtc's frame
+// gen-livekit-e2ee.mjs -- known-answer vectors for tacky-livekit's frame
 // cryptor, made by LiveKit's own E2EE worker (the npm package livekit-client,
 // dist/livekit-client.e2ee.worker.mjs: the FrameCryptor and
 // ParticipantKeyHandler of client-sdk-js src/e2ee/worker/) under Node.

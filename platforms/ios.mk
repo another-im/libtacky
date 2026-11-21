@@ -98,7 +98,7 @@ TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
-TACKY_MATRIXRTC_DIR := $(TACKY_DIR)/tacky-matrixrtc
+TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -144,7 +144,9 @@ omemo_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_omemo.a
 olm_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_olm.a
 otr_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_otr.a
 mtproto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_mtproto.a
-matrixrtc_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_matrixrtc.a
+livekit_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_livekit.a
+# MatrixRTC has no crate of its own (tacky-livekit's binding carries it).
+matrixrtc_of =
 # The protocol crates a slice links: those the build carries (protocols.mk).
 protocols_of = $(foreach p,$(PROTOCOLS),$(call $(p)_of,$(1)))
 
@@ -279,11 +281,11 @@ $(call mtproto_of,$(1)): $(TACKY_MTPROTO_SRCS)
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
 	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_MTPROTO_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
 
-# MatrixRTC's media side for the slice: pure Rust as well.
-$(call matrixrtc_of,$(1)): $(TACKY_MATRIXRTC_SRCS)
+# The LiveKit client for the slice: pure Rust as well.
+$(call livekit_of,$(1)): $(TACKY_LIVEKIT_SRCS)
 	env CARGO_TARGET_DIR=$(I_OUT)/target \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
-	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_MATRIXRTC_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_LIVEKIT_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
 
 # libtacky's archive for the slice. FORCE: this file cannot see the Tcl
 # scripts, the shim or the interpreter that go into it, so it always asks ios-lib, whose
@@ -299,9 +301,9 @@ $(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_
 	    IOS_OLM_A=$(call olm_of,$(1)) \
 	    IOS_OTR_A=$(call otr_of,$(1)) \
 	    IOS_MTPROTO_A=$(call mtproto_of,$(1)) \
-	    IOS_MATRIXRTC_A=$(call matrixrtc_of,$(1)) \
+	    IOS_LIVEKIT_A=$(call livekit_of,$(1)) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
-	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
+	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH)
 endef
@@ -318,7 +320,7 @@ TACKY_OTR_SRCS := $(wildcard $(TACKY_OTR_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto
                 $(TACKY_OTR_DIR)/Cargo.toml $(TACKY_OTR_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 TACKY_MTPROTO_SRCS := $(wildcard $(TACKY_MTPROTO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                 $(TACKY_MTPROTO_DIR)/Cargo.toml $(TACKY_MTPROTO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
-TACKY_MATRIXRTC_SRCS := $(wildcard $(TACKY_MATRIXRTC_DIR)/src/*.rs $(TACKY_MATRIXRTC_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_MATRIXRTC_DIR)/Cargo.toml $(TACKY_MATRIXRTC_DIR)/Cargo.lock
+TACKY_LIVEKIT_SRCS := $(wildcard $(TACKY_LIVEKIT_DIR)/src/*.rs $(TACKY_LIVEKIT_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_LIVEKIT_DIR)/Cargo.toml $(TACKY_LIVEKIT_DIR)/Cargo.lock
 
 $(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))
 

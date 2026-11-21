@@ -1,12 +1,14 @@
-# MatrixRTC's media side for a device that joins Matrix calls: LiveKit's
-# signalling (protocol 17) as a state machine that takes and gives bytes,
-# LiveKit's frame encryption (the format of client-sdk-js's e2ee worker,
-# which Element Call uses) with its key ring, and the outbound key policy of
-# matrix-js-sdk's RTCEncryptionManager. Sans-I/O: no socket, no clock, no
-# thread; the caller hands in every WebSocket frame and the time, and sends
-# what comes out. Nothing of Matrix's events or of the key transport is
-# here -- membership JSON, to-device keys, Olm and the timers are the
-# caller's.
+# A LiveKit client for a device that joins calls on a LiveKit SFU (a Matrix
+# call, MatrixRTC; a MUC2 voice channel): LiveKit's signalling (protocol 17)
+# as a state machine that takes and gives bytes, LiveKit's frame encryption
+# (the format of client-sdk-js's e2ee worker, which Element Call uses) with
+# its key ring, and the outbound key policy of matrix-js-sdk's
+# RTCEncryptionManager. Sans-I/O: no socket, no clock, no thread; the caller
+# hands in every WebSocket frame and the time, and sends what comes out.
+# Nothing of the token's protocol or of the key transport is here --
+# membership, to-device keys, Olm, IQs and the timers are the caller's.
+# Split out of tacky-matrixrtc in 1.3.0, whose Matrix side is the
+# library's Tcl.
 #
 # Its own workspace root, like every crate here: deps.mk builds it by its
 # own manifest into the shared CARGO_TARGET_DIR, always in release (a debug
@@ -14,8 +16,8 @@
 [workspace]
 
 [package]
-name = "tacky-matrixrtc"
-description = "MatrixRTC media for native clients: LiveKit signalling (protocol 17), LiveKit frame end-to-end encryption and the MatrixRTC key policy, sans-I/O, with a C ABI"
+name = "tacky-livekit"
+description = "A LiveKit client for native devices: LiveKit signalling (protocol 17), LiveKit frame end-to-end encryption and an outbound key policy, sans-I/O, with a C ABI"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
@@ -26,7 +28,7 @@ repository = "https://dev.another.im/another-im/libtacky"
 crate-type = ["rlib", "staticlib"]
 
 # `capi`: the C ABI (src/ffi.rs, src/transform.rs), every `#[no_mangle]`
-# function of this crate. On by default, for libtacky_matrixrtc.a and the
+# function of this crate. On by default, for libtacky_livekit.a and the
 # crate's own tests; off where another crate of ours would depend on this
 # one (none does today), as tacky-crypto's Cargo.toml explains.
 [features]

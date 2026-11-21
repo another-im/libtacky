@@ -60,7 +60,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	$(if $(PROTO_OLM),$(call cov-rust-crate,$(TACKY_OLM_DIR),))
 	$(if $(PROTO_OTR),$(call cov-rust-crate,$(TACKY_OTR_DIR),))
 	$(if $(PROTO_MTPROTO),$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),))
-	$(if $(PROTO_MATRIXRTC),$(call cov-rust-crate,$(TACKY_MATRIXRTC_DIR),))
+	$(if $(PROTO_LIVEKIT),$(call cov-rust-crate,$(TACKY_LIVEKIT_DIR),))
 	RUSTFLAGS='-C instrument-coverage' \
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
@@ -73,10 +73,10 @@ coverage-all-build: $(LIBRESSL_LIB)
 
 # A protocol binding's suite and its fault half against the instrumented
 # tree (only the protocols built: protocols.mk); olm's reads libolm's vectors,
-# matrixrtc's the crate's.
+# livekit's the crate's.
 cov-proto-suite = $(TCLSH9) $(abspath $(EXT_SRC))/$(1)/tests/test_$(1).tcl $(COV_DIR)/ext/$(1) \
     $(if $(filter olm,$(1)),$(abspath $(TACKY_DIR))/tests/client/fixtures/matrix) \
-    $(if $(filter matrixrtc,$(1)),$(abspath $(TACKY_MATRIXRTC_DIR))/tests/vectors) && \
+    $(if $(filter livekit,$(1)),$(abspath $(TACKY_LIVEKIT_DIR))/tests/vectors) && \
     $(FAULT_RUN) $(abspath $(EXT_SRC))/$(1)/tests/test_$(1)_faults.tcl $(COV_DIR)/ext/$(1)
 
 # The extension suites and Tacky's, all against the instrumented tree.
@@ -200,7 +200,7 @@ COV_SQLITE3_DIR := $(COV_DIR)/ext/sqlite3
 COV_TACKY_FLAGS ?=
 COV_EMBED_MAKE = $(MAKE) -C $(TACKY_DIR) -f Makefile $(COV_TACKY_FLAGS) COV_DIR=$(COV_DIR)
 # EMBED_CFLAGS on the command line replaces the Makefile's, so the protocol
-# flags it adds (PROTO_EMBED_CFLAGS: -DTACKY_WITH_MATRIXRTC, -DTACKY_WITHOUT_<P>)
+# flags it adds (PROTO_EMBED_CFLAGS: -DTACKY_WITH_LIVEKIT, -DTACKY_WITH_MATRIXRTC, -DTACKY_WITHOUT_<P>)
 # are named again, or the measured shim reports another protocol set.
 COV_EMBED_VARS = EMBED_CFLAGS='--coverage $(PROTO_EMBED_CFLAGS)' 'CXX=$(CXX) --coverage' STRIP=0 \
     EMBED_HOST_HOOKS=$(COV_EMBED_DIR)/embed_host_hooks EMBED_HOST_HOOKS_OBJ=$(COV_EMBED_DIR)/embed_host_hooks.o \

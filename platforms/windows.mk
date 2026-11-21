@@ -128,7 +128,7 @@ TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
-TACKY_MATRIXRTC_DIR := $(TACKY_DIR)/tacky-matrixrtc
+TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -175,15 +175,15 @@ W_OLM := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_olm.a
 # path), workspaces of their own, always release, in the same target tree.
 W_OTR := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_otr.a
 W_MTPROTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_mtproto.a
-# MatrixRTC's media side (tacky-matrixrtc, over tacky-crypto), the same way.
-W_MATRIXRTC := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_matrixrtc.a
+# The LiveKit client (tacky-livekit, over tacky-crypto), the same way.
+W_LIVEKIT := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_livekit.a
 
 # A protocol's crate only when the build carries it (protocols.mk).
 WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) \
                     $(foreach p,$(PROTOCOLS),$(W_$(call proto-upper,$(p))))
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
-        libressl-win rust-ffi-win omemo-win olm-win otr-win mtproto-win matrixrtc-win libtacky-win
+        libressl-win rust-ffi-win omemo-win olm-win otr-win mtproto-win livekit-win libtacky-win
 .DEFAULT_GOAL := help
 # A recipe that fails halfway must not leave its target behind as if it had
 # not.
@@ -195,7 +195,7 @@ help:
 	@echo "  windows-deps        LibreSSL and the Rust archives"
 	@echo "  verify-windows      list every archive with its size and object format"
 	@echo "  libressl-win        one component at a time: also rust-ffi-win,"
-	@echo "  omemo-win         omemo-win, olm-win, otr-win, mtproto-win, matrixrtc-win"
+	@echo "  omemo-win         omemo-win, olm-win, otr-win, mtproto-win, livekit-win"
 	@echo "  libtacky-win        windows-deps, then libtacky's win-lib -> dist/libtacky-win.a"
 	@echo "  clean-windows       drop $(WIN_OUT)"
 	@echo
@@ -368,14 +368,14 @@ $(W_MTPROTO): $(wildcard $(TACKY_MTPROTO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_MTPROTO_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
-# MatrixRTC's media side: tacky-matrixrtc over tacky-crypto, pure Rust.
-matrixrtc-win: $(W_MATRIXRTC)
+# The LiveKit client: tacky-livekit over tacky-crypto, pure Rust.
+livekit-win: $(W_LIVEKIT)
 
-$(W_MATRIXRTC): $(wildcard $(TACKY_MATRIXRTC_DIR)/src/*.rs $(TACKY_MATRIXRTC_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_MATRIXRTC_DIR)/Cargo.toml $(TACKY_MATRIXRTC_DIR)/Cargo.lock | check-mingw
+$(W_LIVEKIT): $(wildcard $(TACKY_LIVEKIT_DIR)/src/*.rs $(TACKY_LIVEKIT_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_LIVEKIT_DIR)/Cargo.toml $(TACKY_LIVEKIT_DIR)/Cargo.lock | check-mingw
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
-	    --manifest-path $(TACKY_MATRIXRTC_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
+	    --manifest-path $(TACKY_LIVEKIT_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's win-lib, handed everything above under
@@ -417,9 +417,9 @@ libtacky-win: windows-deps
 	    WIN_OLM_A=$(W_OLM) \
 	    WIN_OTR_A=$(W_OTR) \
 	    WIN_MTPROTO_A=$(W_MTPROTO) \
-	    WIN_MATRIXRTC_A=$(W_MATRIXRTC) \
+	    WIN_LIVEKIT_A=$(W_LIVEKIT) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
-	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
+	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 

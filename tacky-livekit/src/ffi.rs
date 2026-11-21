@@ -1,4 +1,4 @@
-//! The C ABI, declared in include/tacky_matrixrtc.h; the header is where
+//! The C ABI, declared in include/tacky_livekit.h; the header is where
 //! each function's contract is written down, and the comments here say only
 //! how the Rust keeps it.
 //!
@@ -21,34 +21,34 @@ use crate::keys::{Params, Policy};
 use crate::livekit::{Options, Session, SessionState, TrackKind};
 
 /// A frame passed through unchanged (an empty frame).
-pub const TACKY_MATRIXRTC_PASS: c_int = 1;
+pub const TACKY_LIVEKIT_PASS: c_int = 1;
 /// The operating system gave no random bytes.
-pub const TACKY_MATRIXRTC_E_RANDOM: c_int = -1;
+pub const TACKY_LIVEKIT_E_RANDOM: c_int = -1;
 /// Bytes or text that are not what they claim to be.
-pub const TACKY_MATRIXRTC_E_ENCODING: c_int = -2;
+pub const TACKY_LIVEKIT_E_ENCODING: c_int = -2;
 /// A frame did not decrypt.
-pub const TACKY_MATRIXRTC_E_CRYPTO: c_int = -3;
+pub const TACKY_LIVEKIT_E_CRYPTO: c_int = -3;
 /// The state does not allow the call.
-pub const TACKY_MATRIXRTC_E_STATE: c_int = -4;
+pub const TACKY_LIVEKIT_E_STATE: c_int = -4;
 /// A NULL pointer where something was expected.
-pub const TACKY_MATRIXRTC_E_NULL: c_int = -5;
+pub const TACKY_LIVEKIT_E_NULL: c_int = -5;
 /// An output buffer too small for the result.
-pub const TACKY_MATRIXRTC_E_LENGTH: c_int = -6;
+pub const TACKY_LIVEKIT_E_LENGTH: c_int = -6;
 /// A panic was caught at the boundary.
-pub const TACKY_MATRIXRTC_E_INTERNAL: c_int = -7;
+pub const TACKY_LIVEKIT_E_INTERNAL: c_int = -7;
 /// A parameter out of range.
-pub const TACKY_MATRIXRTC_E_ARGUMENT: c_int = -8;
+pub const TACKY_LIVEKIT_E_ARGUMENT: c_int = -8;
 /// A codec the frame encryption does not support.
-pub const TACKY_MATRIXRTC_E_UNSUPPORTED: c_int = -9;
+pub const TACKY_LIVEKIT_E_UNSUPPORTED: c_int = -9;
 
 pub(crate) fn code(e: Error) -> c_int {
     match e {
-        Error::Random => TACKY_MATRIXRTC_E_RANDOM,
-        Error::Encoding => TACKY_MATRIXRTC_E_ENCODING,
-        Error::Crypto => TACKY_MATRIXRTC_E_CRYPTO,
-        Error::State => TACKY_MATRIXRTC_E_STATE,
-        Error::Argument => TACKY_MATRIXRTC_E_ARGUMENT,
-        Error::Unsupported => TACKY_MATRIXRTC_E_UNSUPPORTED,
+        Error::Random => TACKY_LIVEKIT_E_RANDOM,
+        Error::Encoding => TACKY_LIVEKIT_E_ENCODING,
+        Error::Crypto => TACKY_LIVEKIT_E_CRYPTO,
+        Error::State => TACKY_LIVEKIT_E_STATE,
+        Error::Argument => TACKY_LIVEKIT_E_ARGUMENT,
+        Error::Unsupported => TACKY_LIVEKIT_E_UNSUPPORTED,
     }
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn code(e: Error) -> c_int {
 /// panic would interrupt a state no caller can observe half-written: the
 /// handles' fields are each written whole.
 fn run(f: impl FnOnce() -> Result<c_int, c_int>) -> c_int {
-    catch_unwind(AssertUnwindSafe(f)).map_or(TACKY_MATRIXRTC_E_INTERNAL, |r| r.unwrap_or_else(|c| c))
+    catch_unwind(AssertUnwindSafe(f)).map_or(TACKY_LIVEKIT_E_INTERNAL, |r| r.unwrap_or_else(|c| c))
 }
 
 fn ok(r: Result<(), Error>) -> Result<c_int, c_int> {
@@ -67,7 +67,7 @@ fn ok(r: Result<(), Error>) -> Result<c_int, c_int> {
 /// A non-null `ptr` must point to a live `T` for the call.
 unsafe fn get_mut<'a, T>(ptr: *mut T) -> Result<&'a mut T, c_int> {
     // SAFETY: by this function's contract.
-    unsafe { ptr.as_mut() }.ok_or(TACKY_MATRIXRTC_E_NULL)
+    unsafe { ptr.as_mut() }.ok_or(TACKY_LIVEKIT_E_NULL)
 }
 
 /// `len` bytes at `ptr`; NULL is the empty slice when `len` is 0.
@@ -77,7 +77,7 @@ unsafe fn get_mut<'a, T>(ptr: *mut T) -> Result<&'a mut T, c_int> {
 unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
     match (ptr.is_null(), len) {
         (_, 0) => Ok(&[]),
-        (true, _) => Err(TACKY_MATRIXRTC_E_NULL),
+        (true, _) => Err(TACKY_LIVEKIT_E_NULL),
         // SAFETY: non-null and readable for `len` bytes by this function's contract.
         (false, _) => Ok(unsafe { slice::from_raw_parts(ptr, len) }),
     }
@@ -89,10 +89,10 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
 /// A non-null `ptr` must be a NUL-terminated string for the call.
 unsafe fn text<'a>(ptr: *const c_char) -> Result<&'a str, c_int> {
     if ptr.is_null() {
-        return Err(TACKY_MATRIXRTC_E_NULL);
+        return Err(TACKY_LIVEKIT_E_NULL);
     }
     // SAFETY: non-null and NUL-terminated by this function's contract.
-    unsafe { CStr::from_ptr(ptr) }.to_str().map_err(|_| TACKY_MATRIXRTC_E_ENCODING)
+    unsafe { CStr::from_ptr(ptr) }.to_str().map_err(|_| TACKY_LIVEKIT_E_ENCODING)
 }
 
 /// [`text`], NULL being `None`.
@@ -113,7 +113,7 @@ unsafe fn texts<'a>(ptr: *mut *const c_char, n: usize) -> Result<Vec<&'a str>, c
         return Ok(Vec::new());
     }
     if ptr.is_null() {
-        return Err(TACKY_MATRIXRTC_E_NULL);
+        return Err(TACKY_LIVEKIT_E_NULL);
     }
     // SAFETY: `n` pointers at `ptr` by this function's contract.
     let ptrs = unsafe { slice::from_raw_parts(ptr, n) };
@@ -132,13 +132,13 @@ pub(crate) unsafe fn deliver(data: &[u8], out: *mut u8, out_cap: usize, out_len:
     let out_len = unsafe { get_mut(out_len) }?;
     *out_len = data.len();
     if data.len() > out_cap {
-        return Err(TACKY_MATRIXRTC_E_LENGTH);
+        return Err(TACKY_LIVEKIT_E_LENGTH);
     }
     if data.is_empty() {
         return Ok(());
     }
     if out.is_null() {
-        return Err(TACKY_MATRIXRTC_E_NULL);
+        return Err(TACKY_LIVEKIT_E_NULL);
     }
     // SAFETY: `out` holds `out_cap` >= `data.len()` writable bytes, not
     // overlapping `data` (the header forbids it).
@@ -174,7 +174,7 @@ unsafe fn next_record(
 
 // ---- the session ----------------------------------------------------------
 
-/// A session handle (`tacky_matrixrtc_session_t`).
+/// A session handle (`tacky_livekit_session_t`).
 #[derive(Debug)]
 pub struct SessionHandle {
     session: Session,
@@ -184,14 +184,14 @@ pub struct SessionHandle {
 
 /// The header's name for [`SessionHandle`].
 #[allow(non_camel_case_types)]
-pub type tacky_matrixrtc_session = SessionHandle;
+pub type tacky_livekit_session = SessionHandle;
 
 /// A new session.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_new`.
+/// As the header states for `tacky_livekit_session_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_new(
+pub unsafe extern "C" fn tacky_livekit_session_new(
     sdk: *const c_char,
     version: *const c_char,
     auto_subscribe: c_int,
@@ -214,11 +214,11 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_new(
 /// Frees a session; NULL is ignored.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_free`.
+/// As the header states for `tacky_livekit_session_free`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_free(s: *mut SessionHandle) {
+pub unsafe extern "C" fn tacky_livekit_session_free(s: *mut SessionHandle) {
     if !s.is_null() {
-        // SAFETY: a handle from tacky_matrixrtc_session_new, freed once.
+        // SAFETY: a handle from tacky_livekit_session_new, freed once.
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(s) })));
     }
 }
@@ -226,9 +226,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_free(s: *mut SessionHandle) {
 /// The URL to open the WebSocket at.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_connect_url`.
+/// As the header states for `tacky_livekit_session_connect_url`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_connect_url(
+pub unsafe extern "C" fn tacky_livekit_session_connect_url(
     s: *mut SessionHandle,
     base: *const c_char,
     jwt: *const c_char,
@@ -249,7 +249,7 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_connect_url(
         )
         .map_err(code)?;
         if resume != 0 && h.session.sid().is_empty() {
-            return Err(TACKY_MATRIXRTC_E_STATE);
+            return Err(TACKY_LIVEKIT_E_STATE);
         }
         // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
         unsafe { deliver(url.as_bytes(), out.cast(), out_cap, out_len) }?;
@@ -267,9 +267,9 @@ fn options_of(s: &Session) -> Options {
 /// Takes one WebSocket frame from the server.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_feed`.
+/// As the header states for `tacky_livekit_session_feed`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_feed(
+pub unsafe extern "C" fn tacky_livekit_session_feed(
     s: *mut SessionHandle,
     data: *const u8,
     len: usize,
@@ -285,9 +285,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_feed(
 /// The next event, as a record.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_next_event`.
+/// As the header states for `tacky_livekit_session_next_event`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_next_event(
+pub unsafe extern "C" fn tacky_livekit_session_next_event(
     s: *mut SessionHandle,
     out: *mut u8,
     out_cap: usize,
@@ -305,9 +305,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_next_event(
 /// The next frame to send.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_next_frame`.
+/// As the header states for `tacky_livekit_session_next_frame`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_next_frame(
+pub unsafe extern "C" fn tacky_livekit_session_next_frame(
     s: *mut SessionHandle,
     out: *mut u8,
     out_cap: usize,
@@ -325,9 +325,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_next_frame(
 /// Announces a track to publish.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_add_track`.
+/// As the header states for `tacky_livekit_session_add_track`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_add_track(
+pub unsafe extern "C" fn tacky_livekit_session_add_track(
     s: *mut SessionHandle,
     cid: *const c_char,
     name: *const c_char,
@@ -362,9 +362,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_add_track(
 /// Our publisher offer.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_offer`.
+/// As the header states for `tacky_livekit_session_offer`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_offer(s: *mut SessionHandle, sdp: *const c_char, id: *mut u32) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_session_offer(s: *mut SessionHandle, sdp: *const c_char, id: *mut u32) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle, a string and a writable id.
         let (h, sdp, id) = unsafe { (get_mut(s)?, text(sdp)?, get_mut(id)?) };
@@ -376,9 +376,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_offer(s: *mut SessionHandle, sd
 /// Our subscriber answer.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_answer`.
+/// As the header states for `tacky_livekit_session_answer`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_answer(s: *mut SessionHandle, sdp: *const c_char) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_session_answer(s: *mut SessionHandle, sdp: *const c_char) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle and a string.
         let (h, sdp) = unsafe { (get_mut(s)?, text(sdp)?) };
@@ -389,9 +389,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_answer(s: *mut SessionHandle, s
 /// A local candidate.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_trickle`.
+/// As the header states for `tacky_livekit_session_trickle`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_trickle(
+pub unsafe extern "C" fn tacky_livekit_session_trickle(
     s: *mut SessionHandle,
     subscriber: c_int,
     candidate: *const c_char,
@@ -407,9 +407,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_trickle(
 /// Mutes or unmutes one of our tracks.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_mute`.
+/// As the header states for `tacky_livekit_session_mute`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_mute(s: *mut SessionHandle, sid: *const c_char, muted: c_int) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_session_mute(s: *mut SessionHandle, sid: *const c_char, muted: c_int) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle and a string.
         let (h, sid) = unsafe { (get_mut(s)?, text(sid)?) };
@@ -420,9 +420,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_mute(s: *mut SessionHandle, sid
 /// Subscribes to tracks or unsubscribes.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_subscribe`.
+/// As the header states for `tacky_livekit_session_subscribe`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_subscribe(
+pub unsafe extern "C" fn tacky_livekit_session_subscribe(
     s: *mut SessionHandle,
     sids: *mut *const c_char,
     n: usize,
@@ -438,9 +438,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_subscribe(
 /// What we want of a subscribed track.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_track_settings`.
+/// As the header states for `tacky_livekit_session_track_settings`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_track_settings(
+pub unsafe extern "C" fn tacky_livekit_session_track_settings(
     s: *mut SessionHandle,
     sid: *const c_char,
     disabled: c_int,
@@ -458,9 +458,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_track_settings(
 /// We leave.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_leave`.
+/// As the header states for `tacky_livekit_session_leave`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_leave(s: *mut SessionHandle) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_session_leave(s: *mut SessionHandle) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle.
         ok(unsafe { get_mut(s) }?.session.leave())
@@ -470,9 +470,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_leave(s: *mut SessionHandle) ->
 /// Our state after a resume.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_sync_state`.
+/// As the header states for `tacky_livekit_session_sync_state`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_sync_state(s: *mut SessionHandle) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_session_sync_state(s: *mut SessionHandle) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle.
         ok(unsafe { get_mut(s) }?.session.sync_state())
@@ -482,9 +482,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_sync_state(s: *mut SessionHandl
 /// The clock.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_tick`.
+/// As the header states for `tacky_livekit_session_tick`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_tick(s: *mut SessionHandle, now_ms: i64) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_session_tick(s: *mut SessionHandle, now_ms: i64) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle.
         unsafe { get_mut(s) }?.session.tick(now_ms);
@@ -495,9 +495,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_tick(s: *mut SessionHandle, now
 /// Where the session is, 0 to 4.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_session_state`.
+/// As the header states for `tacky_livekit_session_state`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_session_state(s: *mut SessionHandle) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_session_state(s: *mut SessionHandle) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle.
         Ok(match unsafe { get_mut(s) }?.session.state() {
@@ -512,7 +512,7 @@ pub unsafe extern "C" fn tacky_matrixrtc_session_state(s: *mut SessionHandle) ->
 
 // ---- the cryptor ----------------------------------------------------------
 
-/// A cryptor handle (`tacky_matrixrtc_cryptor_t`): the cryptor, shared with
+/// A cryptor handle (`tacky_livekit_cryptor_t`): the cryptor, shared with
 /// every transform context made from it, and an event the caller's buffer
 /// was too small for.
 #[derive(Debug)]
@@ -523,7 +523,7 @@ pub struct CryptorHandle {
 
 /// The header's name for [`CryptorHandle`].
 #[allow(non_camel_case_types)]
-pub type tacky_matrixrtc_cryptor = CryptorHandle;
+pub type tacky_livekit_cryptor = CryptorHandle;
 
 /// The cryptor, whoever panicked holding it last: every field of it is
 /// written whole, so a poisoned lock holds a usable state.
@@ -534,9 +534,9 @@ pub(crate) fn lock(c: &Mutex<Cryptor>) -> MutexGuard<'_, Cryptor> {
 /// A new cryptor.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_new`.
+/// As the header states for `tacky_livekit_cryptor_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_new(
+pub unsafe extern "C" fn tacky_livekit_cryptor_new(
     keyring_size: usize,
     key_size: usize,
     ratchet_window: u32,
@@ -564,11 +564,11 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_new(
 /// Frees a cryptor handle; NULL is ignored.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_free`.
+/// As the header states for `tacky_livekit_cryptor_free`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_free(c: *mut CryptorHandle) {
+pub unsafe extern "C" fn tacky_livekit_cryptor_free(c: *mut CryptorHandle) {
     if !c.is_null() {
-        // SAFETY: a handle from tacky_matrixrtc_cryptor_new, freed once.
+        // SAFETY: a handle from tacky_livekit_cryptor_new, freed once.
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(c) })));
     }
 }
@@ -583,9 +583,9 @@ unsafe fn cryptor<'a>(c: *mut CryptorHandle) -> Result<&'a mut CryptorHandle, c_
 /// Sets key material.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_set_key`.
+/// As the header states for `tacky_livekit_cryptor_set_key`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_set_key(
+pub unsafe extern "C" fn tacky_livekit_cryptor_set_key(
     c: *mut CryptorHandle,
     participant: *const c_char,
     index: u8,
@@ -602,9 +602,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_set_key(
 /// Switches our frames to a key.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_use_key`.
+/// As the header states for `tacky_livekit_cryptor_use_key`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_use_key(c: *mut CryptorHandle, index: u8) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_cryptor_use_key(c: *mut CryptorHandle, index: u8) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle.
         let h = unsafe { cryptor(c) }?;
@@ -615,9 +615,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_use_key(c: *mut CryptorHandle, 
 /// Ratchets a key one step and returns the new material.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_ratchet`.
+/// As the header states for `tacky_livekit_cryptor_ratchet`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_ratchet(
+pub unsafe extern "C" fn tacky_livekit_cryptor_ratchet(
     c: *mut CryptorHandle,
     participant: *const c_char,
     index: u8,
@@ -633,7 +633,7 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_ratchet(
         // The material is 32 bytes: refused before the ring moves.
         if out_cap < 32 {
             *len = 32;
-            return Err(TACKY_MATRIXRTC_E_LENGTH);
+            return Err(TACKY_LIVEKIT_E_LENGTH);
         }
         let m = lock(&h.cryptor).ratchet(p, index).map_err(code)?;
         // SAFETY: the header asks for `out_cap` writable bytes at `out`.
@@ -645,9 +645,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_ratchet(
 /// Forgets a participant.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_remove_participant`.
+/// As the header states for `tacky_livekit_cryptor_remove_participant`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_remove_participant(
+pub unsafe extern "C" fn tacky_livekit_cryptor_remove_participant(
     c: *mut CryptorHandle,
     participant: *const c_char,
 ) -> c_int {
@@ -662,9 +662,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_remove_participant(
 /// Binds a received track to a participant.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_bind_track`.
+/// As the header states for `tacky_livekit_cryptor_bind_track`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_bind_track(
+pub unsafe extern "C" fn tacky_livekit_cryptor_bind_track(
     c: *mut CryptorHandle,
     track: *const c_char,
     participant: *const c_char,
@@ -679,9 +679,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_bind_track(
 /// Forgets a track.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_unbind_track`.
+/// As the header states for `tacky_livekit_cryptor_unbind_track`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_unbind_track(c: *mut CryptorHandle, track: *const c_char) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_cryptor_unbind_track(c: *mut CryptorHandle, track: *const c_char) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle and a string.
         let (h, t) = unsafe { (cryptor(c)?, text(track)?) };
@@ -693,9 +693,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_unbind_track(c: *mut CryptorHan
 /// The SFU's trailer.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_set_sif_trailer`.
+/// As the header states for `tacky_livekit_cryptor_set_sif_trailer`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_set_sif_trailer(
+pub unsafe extern "C" fn tacky_livekit_cryptor_set_sif_trailer(
     c: *mut CryptorHandle,
     trailer: *const u8,
     len: usize,
@@ -709,7 +709,7 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_set_sif_trailer(
 }
 
 fn codec_of(codec: c_int) -> Result<Codec, c_int> {
-    Codec::from_int(codec).ok_or(TACKY_MATRIXRTC_E_ARGUMENT)
+    Codec::from_int(codec).ok_or(TACKY_LIVEKIT_E_ARGUMENT)
 }
 
 /// A frame result into the caller's buffer.
@@ -723,7 +723,7 @@ unsafe fn frame_out(r: Result<Outcome, Error>, out: *mut u8, out_cap: usize, out
         Outcome::Pass => {
             // SAFETY: by this function's contract.
             *unsafe { get_mut(out_len) }? = 0;
-            Ok(TACKY_MATRIXRTC_PASS)
+            Ok(TACKY_LIVEKIT_PASS)
         }
     }
 }
@@ -731,9 +731,9 @@ unsafe fn frame_out(r: Result<Outcome, Error>, out: *mut u8, out_cap: usize, out
 /// Encrypts one of our frames.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_encrypt`.
+/// As the header states for `tacky_livekit_cryptor_encrypt`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_encrypt(
+pub unsafe extern "C" fn tacky_livekit_cryptor_encrypt(
     c: *mut CryptorHandle,
     codec: c_int,
     keyframe: c_int,
@@ -758,9 +758,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_encrypt(
 /// Decrypts a participant's frame.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_decrypt`.
+/// As the header states for `tacky_livekit_cryptor_decrypt`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_decrypt(
+pub unsafe extern "C" fn tacky_livekit_cryptor_decrypt(
     c: *mut CryptorHandle,
     participant: *const c_char,
     codec: c_int,
@@ -784,9 +784,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_decrypt(
 /// The next cryptor event, as a record.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_next_event`.
+/// As the header states for `tacky_livekit_cryptor_next_event`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_next_event(
+pub unsafe extern "C" fn tacky_livekit_cryptor_next_event(
     c: *mut CryptorHandle,
     out: *mut u8,
     out_cap: usize,
@@ -805,9 +805,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_next_event(
 /// until released.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_cryptor_transform_ctx`.
+/// As the header states for `tacky_livekit_cryptor_transform_ctx`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_cryptor_transform_ctx(c: *mut CryptorHandle) -> *mut c_void {
+pub unsafe extern "C" fn tacky_livekit_cryptor_transform_ctx(c: *mut CryptorHandle) -> *mut c_void {
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: the header asks for a live handle.
         match unsafe { cryptor(c) } {
@@ -821,18 +821,18 @@ pub unsafe extern "C" fn tacky_matrixrtc_cryptor_transform_ctx(c: *mut CryptorHa
 /// Releases a transform context; NULL is ignored.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_transform_ctx_release`.
+/// As the header states for `tacky_livekit_transform_ctx_release`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_transform_ctx_release(ctx: *mut c_void) {
+pub unsafe extern "C" fn tacky_livekit_transform_ctx_release(ctx: *mut c_void) {
     if !ctx.is_null() {
-        // SAFETY: a context from tacky_matrixrtc_cryptor_transform_ctx, released once.
+        // SAFETY: a context from tacky_livekit_cryptor_transform_ctx, released once.
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Arc::from_raw(ctx.cast_const().cast::<Mutex<Cryptor>>()) })));
     }
 }
 
 // ---- the key policy -------------------------------------------------------
 
-/// A policy handle (`tacky_matrixrtc_policy_t`).
+/// A policy handle (`tacky_livekit_policy_t`).
 #[derive(Debug)]
 pub struct PolicyHandle {
     policy: Policy,
@@ -841,14 +841,14 @@ pub struct PolicyHandle {
 
 /// The header's name for [`PolicyHandle`].
 #[allow(non_camel_case_types)]
-pub type tacky_matrixrtc_policy = PolicyHandle;
+pub type tacky_livekit_policy = PolicyHandle;
 
 /// A new policy.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_policy_new`.
+/// As the header states for `tacky_livekit_policy_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_policy_new(
+pub unsafe extern "C" fn tacky_livekit_policy_new(
     grace_ms: i64,
     use_delay_ms: i64,
     participant_limit: usize,
@@ -858,7 +858,7 @@ pub unsafe extern "C" fn tacky_matrixrtc_policy_new(
         // SAFETY: the header asks for a writable handle place.
         let out = unsafe { get_mut(out) }?;
         if grace_ms < 0 || use_delay_ms < 0 {
-            return Err(TACKY_MATRIXRTC_E_ARGUMENT);
+            return Err(TACKY_LIVEKIT_E_ARGUMENT);
         }
         let policy = Policy::new(Params { grace_ms, use_delay_ms, participant_limit });
         *out = Box::into_raw(Box::new(PolicyHandle { policy, action: None }));
@@ -869,11 +869,11 @@ pub unsafe extern "C" fn tacky_matrixrtc_policy_new(
 /// Frees a policy; NULL is ignored.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_policy_free`.
+/// As the header states for `tacky_livekit_policy_free`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_policy_free(p: *mut PolicyHandle) {
+pub unsafe extern "C" fn tacky_livekit_policy_free(p: *mut PolicyHandle) {
     if !p.is_null() {
-        // SAFETY: a handle from tacky_matrixrtc_policy_new, freed once.
+        // SAFETY: a handle from tacky_livekit_policy_new, freed once.
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(p) })));
     }
 }
@@ -881,9 +881,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_policy_free(p: *mut PolicyHandle) {
 /// The call's other members changed.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_policy_membership`.
+/// As the header states for `tacky_livekit_policy_membership`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_policy_membership(
+pub unsafe extern "C" fn tacky_livekit_policy_membership(
     p: *mut PolicyHandle,
     now_ms: i64,
     members: *mut *const c_char,
@@ -900,9 +900,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_policy_membership(
 /// The clock.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_policy_tick`.
+/// As the header states for `tacky_livekit_policy_tick`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_policy_tick(p: *mut PolicyHandle, now_ms: i64) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_policy_tick(p: *mut PolicyHandle, now_ms: i64) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle.
         unsafe { get_mut(p) }?.policy.tick(now_ms);
@@ -913,9 +913,9 @@ pub unsafe extern "C" fn tacky_matrixrtc_policy_tick(p: *mut PolicyHandle, now_m
 /// The next action, as a record.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_policy_next_action`.
+/// As the header states for `tacky_livekit_policy_next_action`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_policy_next_action(
+pub unsafe extern "C" fn tacky_livekit_policy_next_action(
     p: *mut PolicyHandle,
     out: *mut u8,
     out_cap: usize,
@@ -935,12 +935,12 @@ pub unsafe extern "C" fn tacky_matrixrtc_policy_next_action(
 /// Our key's index.
 ///
 /// # Safety
-/// As the header states for `tacky_matrixrtc_policy_current_index`.
+/// As the header states for `tacky_livekit_policy_current_index`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_policy_current_index(p: *mut PolicyHandle) -> c_int {
+pub unsafe extern "C" fn tacky_livekit_policy_current_index(p: *mut PolicyHandle) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live handle.
         let h = unsafe { get_mut(p) }?;
-        h.policy.current_index().map(c_int::from).ok_or(TACKY_MATRIXRTC_E_STATE)
+        h.policy.current_index().map(c_int::from).ok_or(TACKY_LIVEKIT_E_STATE)
     })
 }

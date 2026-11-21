@@ -56,6 +56,9 @@ static const char *const ProtocolNames[] = {
 #ifndef TACKY_WITHOUT_MTPROTO
     "mtproto",
 #endif
+#ifdef TACKY_WITH_LIVEKIT
+    "livekit",
+#endif
 #ifdef TACKY_WITH_MATRIXRTC
     "matrixrtc",
 #endif

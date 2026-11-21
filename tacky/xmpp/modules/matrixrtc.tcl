@@ -15,8 +15,8 @@
 # handed to the others over Olm to-device messages. This module does the
 # Matrix half: the membership (both generations, read and written), the
 # focus, the token, the ring, the key policy's actions, the rows and the
-# host's events. The native half is tacky::matrixrtc (ext/matrixrtc, the
-# crate tacky-matrixrtc): the LiveKit signalling codec and state machine
+# host's events. The native half is tacky::matrixrtc (the LiveKit client's
+# binding ext/livekit under that name, over the crate tacky-livekit): the LiveKit signalling codec and state machine
 # (`session`), the frame cryptor and key ring (`cryptor`) and the key
 # policy (`policy`), driven from here; the SFU's WebSocket is
 # tacky::core::net::ws, the PeerConnections tacky::media's. The frames are
@@ -164,7 +164,7 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # The speaking indicator: the SFU's speakers said as groupcall
     # <AudioLevels> at most once in LEVEL_MS.
     variable LEVEL_MS 250
-    # LiveKit's TrackSource SCREEN_SHARE (tacky-matrixrtc's track_source).
+    # LiveKit's TrackSource SCREEN_SHARE (tacky-livekit's track_source).
     variable SRC_SCREEN 3
     variable HttpHandle ""
 }

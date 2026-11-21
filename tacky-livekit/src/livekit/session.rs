@@ -252,7 +252,7 @@ impl Event {
     /// `TrackPublished`, `TrackUnpublished`, `TrackSubscribed`,
     /// `ParticipantUpdate`, `Mute`, `Leave`, `Reconnected`, `RefreshToken`,
     /// `Pong`, `Speakers`, `Quality` or `Timeout` (the design's names);
-    /// include/tacky_matrixrtc.h lists each one's keys.
+    /// include/tacky_livekit.h lists each one's keys.
     pub fn to_record(&self) -> Value {
         match self {
             Event::Joined {

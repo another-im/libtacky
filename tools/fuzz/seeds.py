@@ -8,7 +8,7 @@ library the target is in (fuzz.mk's fuzz-home). The seeds come from the
 test fixtures where there are some (tacky-omemo/tests/fixtures: the OMEMO
 0.3 and OMEMO 2 stores, sessions and messages; tacky-olm/tests/fixtures:
 libolm's Olm and Megolm messages, keys and signatures, and the pickles;
-tacky-matrixrtc/tests/vectors: LiveKit's own encrypted frames) and are written out here
+tacky-livekit/tests/vectors: LiveKit's own encrypted frames) and are written out here
 where there are none (streams, SDP, RTP, frames), each in the input format
 its target's harness documents. keyring_file's seeds are the library's
 own files, written by the ignored `seeds` test of tacky-keyring/fuzz
@@ -381,7 +381,7 @@ def olm():
         + bytes.fromhex(signed["json"]) + b"\x00" + signed["signature"].encode())
 
 
-# ---- tacky-matrixrtc (tacky-matrixrtc/fuzz/src/lib.rs) ----------------------
+# ---- tacky-livekit (tacky-livekit/fuzz/src/lib.rs) ----------------------
 
 def pb_varint(v):
     out = b""
@@ -401,13 +401,13 @@ def pb_int(field, v):
     return pb_varint(field << 3) + pb_varint(v)
 
 
-def matrixrtc():
-    """matrixrtc_signal: one SignalResponse a LiveKit server sends, as livekit_rtc.proto
-    numbers it. matrixrtc_frame: LiveKit's own encrypted frames of
-    tacky-matrixrtc/tests/vectors/livekit-e2ee.json behind their selector byte
+def livekit():
+    """livekit_signal: one SignalResponse a LiveKit server sends, as livekit_rtc.proto
+    numbers it. livekit_frame: LiveKit's own encrypted frames of
+    tacky-livekit/tests/vectors/livekit-e2ee.json behind their selector byte
     (codec in the low three bits, the key frame flag in bit 3)."""
     import json
-    home, t = "tacky-matrixrtc", "matrixrtc_signal"
+    home, t = "tacky-livekit", "livekit_signal"
     track = pb_len(1, "TR_b") + pb_int(2, 1) + pb_len(11, "video/VP8") + pb_len(12, "1") + pb_int(16, 1)
     bob = pb_len(1, "PA_bob") + pb_len(2, "@bob:b.test:BOB") + pb_int(3, 2) + pb_len(4, track)
     ice = pb_len(1, "turn:turn.example:3478") + pb_len(2, "u") + pb_len(3, "c")
@@ -424,7 +424,7 @@ def matrixrtc():
     put(home, t, "refresh", pb_len(16, "a.b.c"))
     put(home, t, "reconnect", pb_len(19, pb_len(1, ice)))
     put(home, t, "pong", pb_len(20, pb_int(1, 1000) + pb_int(2, 2000)))
-    t = "matrixrtc_frame"
+    t = "livekit_frame"
     codecs = {"opus": 1, "vp8": 2, "vp9": 3, "h264": 4}
     with open(os.path.join(ROOT, home, "tests", "vectors", "livekit-e2ee.json")) as f:
         v = json.load(f)
@@ -440,7 +440,7 @@ def main():
     keyring_crypto()
     olm()
     media()
-    matrixrtc()
+    livekit()
     return 0
 
 

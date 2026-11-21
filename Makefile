@@ -194,7 +194,7 @@ TACKY_OMEMO_LIB_A ?= $(TACKY_OMEMO_A)
 TACKY_OLM_LIB_A ?= $(TACKY_OLM_A)
 TACKY_OTR_LIB_A ?= $(TACKY_OTR_A)
 TACKY_MTPROTO_LIB_A ?= $(TACKY_MTPROTO_A)
-TACKY_MATRIXRTC_LIB_A ?= $(TACKY_MATRIXRTC_A)
+TACKY_LIVEKIT_LIB_A ?= $(TACKY_LIVEKIT_A)
 TACKY_MLS_LIB_A ?= $(TACKY_MLS_A)
 SYSLIB_DIR   ?= $(LIBRESSL_PREFIX)/lib
 
@@ -268,12 +268,14 @@ $(EXT_STATIC_DIR)/libtackymtproto.a: $(EXT_SRC)/mtproto/mtproto.c $(TACKY_MTPROT
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_MTPROTO_DIR)/include -c -o $(@D)/tackymtproto.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackymtproto.o
 
-# matrixrtc: MatrixRTC's media side (tacky::matrixrtc), over
-# tacky-matrixrtc's own archive, merged below beside Olm's.
-$(EXT_STATIC_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c $(TACKY_MATRIXRTC_DIR)/include/tacky_matrixrtc.h $(EXT_COMMON_H) $(TCLSH)
+# livekit: the LiveKit client (tacky::livekit, and tacky::matrixrtc over it
+# for the MatrixRTC module), over tacky-livekit's own archive, merged below
+# beside Olm's. MatrixRTC has no binding or crate of its own (PROTOCOLS
+# names it; its TACKY_MATRIXRTC_LIB_A is empty).
+$(EXT_STATIC_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c $(TACKY_LIVEKIT_DIR)/include/tacky_livekit.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
-	rm -f $@ && $(AR) rcs $@ $(@D)/tackymatrixrtc.o
+	$(CC) $(EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackylivekit.o
 
 # mls: MLS for group chats (tacky::mls), over tacky-mls's own archive, merged
 # below; only with WITH_MLS=1 (protocols.mk).
@@ -289,8 +291,9 @@ $(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DI
 
 # A protocol's binding and crate only when the build carries it (deps.mk's
 # WITH_* knobs: PROTO_EXTS); the shim then calls only their Inits
-# (PROTO_EMBED_CFLAGS, embed/extensions.h). MatrixRTC's binding joins the
-# list as libtackymatrixrtc.a once its crate is in the tree (PROTO_MATRIXRTC).
+# (PROTO_EMBED_CFLAGS, embed/extensions.h). The LiveKit client's binding
+# joins the list as libtackylivekit.a once its crate is in the tree
+# (PROTO_LIVEKIT); MatrixRTC is in no PROTO_EXTS (its package is that one's).
 EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a \
                    $(EXT_STATIC_DIR)/libtackycore.a \
                    $(foreach p,$(PROTO_EXTS),$(EXT_STATIC_DIR)/libtacky$(p).a) \
@@ -619,7 +622,7 @@ ANDROID_OMEMO_A  ?= $(abspath _build/android/deps/target/aarch64-linux-android/r
 ANDROID_OLM_A    ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_olm.a)
 ANDROID_OTR_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_otr.a)
 ANDROID_MTPROTO_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mtproto.a)
-ANDROID_MATRIXRTC_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_matrixrtc.a)
+ANDROID_LIVEKIT_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_livekit.a)
 ANDROID_MLS_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mls.a)
 
 # Our Tcl extensions, compiled against the *bionic* interpreter's headers.
@@ -676,10 +679,10 @@ $(A_EXT_DIR)/libtackymtproto.a: $(EXT_SRC)/mtproto/mtproto.c
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_MTPROTO_DIR)/include -c -o $(@D)/tackymtproto.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymtproto.o
 
-$(A_EXT_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c
+$(A_EXT_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c
 	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymatrixrtc.o
+	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackylivekit.o
 
 # MLS's binding, only with WITH_MLS=1 (PROTO_EXTS).
 $(A_EXT_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c
@@ -807,7 +810,7 @@ IOS_OMEMO_A  ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_
 IOS_OLM_A    ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_olm.a)
 IOS_OTR_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_otr.a)
 IOS_MTPROTO_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_mtproto.a)
-IOS_MATRIXRTC_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_matrixrtc.a)
+IOS_LIVEKIT_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_livekit.a)
 
 # Our extensions against the cross interpreter's headers: the Android rules'
 # flags with the iOS compiler. -fvisibility=hidden as everywhere; the
@@ -862,10 +865,10 @@ $(I_EXT_DIR)/libtackymtproto.a: $(EXT_SRC)/mtproto/mtproto.c
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_MTPROTO_DIR)/include -c -o $(@D)/tackymtproto.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackymtproto.o
 
-$(I_EXT_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c
+$(I_EXT_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c
 	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackymatrixrtc.o
+	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackylivekit.o
 
 $(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
@@ -996,7 +999,7 @@ WIN_OMEMO_A    ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_
 WIN_OLM_A      ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_olm.a
 WIN_OTR_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_otr.a
 WIN_MTPROTO_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_mtproto.a
-WIN_MATRIXRTC_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_matrixrtc.a
+WIN_LIVEKIT_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_livekit.a
 
 # Our Tcl extensions, compiled against the MinGW interpreter's headers.
 # Same sources as the native rules above; the compiler, the include root and
@@ -1052,10 +1055,10 @@ $(W_EXT_DIR)/libtackymtproto.a: $(EXT_SRC)/mtproto/mtproto.c
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_MTPROTO_DIR)/include -c -o $(@D)/tackymtproto.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackymtproto.o
 
-$(W_EXT_DIR)/libtackymatrixrtc.a: $(EXT_SRC)/matrixrtc/matrixrtc.c
+$(W_EXT_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c
 	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_MATRIXRTC_DIR)/include -c -o $(@D)/tackymatrixrtc.o $<
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackymatrixrtc.o
+	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackylivekit.o
 
 $(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)

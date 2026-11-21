@@ -70,7 +70,7 @@ FUZZ_RUST_TARGETS := \
     crypto_ffi \
     $(if $(PROTO_OTR),otr) $(if $(PROTO_MTPROTO),mtproto) \
     $(if $(PROTO_OLM),olm) \
-    $(if $(PROTO_MATRIXRTC),matrixrtc_signal matrixrtc_frame)
+    $(if $(PROTO_LIVEKIT),livekit_signal livekit_frame)
 # C: tacky-media/fuzz/fuzz_<target>.c, all of them against tacky-media's
 # build tree (the `tacky-media` goal's: libdatachannel, Opus, libvpx).
 FUZZ_C_TARGETS := rtcmv_rtp rtcmv_frame_reader rtcma_sdp rtcma_recv tacky_media_sdp

@@ -23,9 +23,11 @@
  *   X(Tackymtproto)  the package tacky::mtproto, MTProto 2.0's end-to-end
  *                    encryption (Telegram's secret chats) over tacky-mtproto
  *                    (ext/mtproto)
- *   X(Tackymatrixrtc) the package tacky::matrixrtc, MatrixRTC's media side
+ *   X(Tackylivekit)  the package tacky::livekit, the LiveKit client
  *                    (LiveKit signalling, frame encryption, key policy) over
- *                    tacky-matrixrtc (ext/matrixrtc)
+ *                    tacky-livekit (ext/livekit)
+ *   X(Tackymatrixrtc) the package tacky::matrixrtc, the same commands for
+ *                    the MatrixRTC module (ext/livekit, Tackymatrixrtc_Init)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/crypto)
  *   X(Tackymedia)    tacky::media::rtc, the media binding with no
@@ -33,13 +35,14 @@
  *                    libtackymedia_webrtc by path (ext/media); only in
  *                    an archive built without TACKY_WITHOUT_AV, which the
  *                    Makefile defines for every build but webrtc's
- *   X(Tackymatrixrtc) the package tacky::matrixrtc, MatrixRTC's frame
- *                    encryption over tacky-matrixrtc (ext/matrixrtc); only
- *                    with TACKY_WITH_MATRIXRTC, which the Makefile defines
- *                    once that crate is in the tree and WITH_MATRIXRTC=1
+ *   X(Tackylivekit)  only with TACKY_WITH_LIVEKIT, which the Makefile
+ *                    defines once tacky-livekit is in the tree and
+ *                    WITH_LIVEKIT=1
+ *   X(Tackymatrixrtc) only with TACKY_WITH_MATRIXRTC, which the Makefile
+ *                    defines with TACKY_WITH_LIVEKIT and WITH_MATRIXRTC=1
  *
  * The end-to-end encryption protocols are build options (deps.mk's
- * WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC): the
+ * WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC): the
  * Makefile defines TACKY_WITHOUT_<P> for each one left out, and its Init
  * is then not called (nor linked: its archives are not merged). Without
  * any of these defines the list is the full one. TACKY_PROTOCOLS is the
@@ -80,6 +83,13 @@
 #define TACKY_EXTENSIONS_MTPROTO(X) X(Tackymtproto)
 #define TACKY_PROTOCOLS_MTPROTO TACKY_PROTOCOL_MTPROTO
 #endif
+#ifdef TACKY_WITH_LIVEKIT
+#define TACKY_EXTENSIONS_LIVEKIT(X) X(Tackylivekit)
+#define TACKY_PROTOCOLS_LIVEKIT TACKY_PROTOCOL_LIVEKIT
+#else
+#define TACKY_EXTENSIONS_LIVEKIT(X)
+#define TACKY_PROTOCOLS_LIVEKIT 0u
+#endif
 #ifdef TACKY_WITH_MATRIXRTC
 #define TACKY_EXTENSIONS_MATRIXRTC(X) X(Tackymatrixrtc)
 #define TACKY_PROTOCOLS_MATRIXRTC TACKY_PROTOCOL_MATRIXRTC
@@ -108,7 +118,8 @@
 
 /* The protocols built in, as tacky_protocols() answers them. */
 #define TACKY_PROTOCOLS (TACKY_PROTOCOLS_OMEMO | TACKY_PROTOCOLS_OLM | TACKY_PROTOCOLS_OTR | \
-                         TACKY_PROTOCOLS_MTPROTO | TACKY_PROTOCOLS_MATRIXRTC | TACKY_PROTOCOLS_MLS | \
+                         TACKY_PROTOCOLS_MTPROTO | TACKY_PROTOCOLS_LIVEKIT | TACKY_PROTOCOLS_MATRIXRTC | \
+                         TACKY_PROTOCOLS_MLS | \
                          TACKY_PROTOCOLS_OPENPGP)
 
 #define TACKY_EXTENSIONS(X) \
@@ -118,6 +129,7 @@
     TACKY_EXTENSIONS_OLM(X) \
     TACKY_EXTENSIONS_OTR(X) \
     TACKY_EXTENSIONS_MTPROTO(X) \
+    TACKY_EXTENSIONS_LIVEKIT(X) \
     TACKY_EXTENSIONS_MATRIXRTC(X) \
     TACKY_EXTENSIONS_MLS(X) \
     X(Tackycrypto)          \

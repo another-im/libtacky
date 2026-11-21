@@ -2,9 +2,9 @@
 //! generic frame transform hook of tacky-media (ABI 1.6,
 //! `tacky_media_set_frame_transform`), which knows nothing of Matrix or
 //! LiveKit. Its frame struct and function type are repeated verbatim in
-//! include/tacky_matrixrtc.h, so the two libraries never include each
-//! other's headers; [`tacky_matrixrtc_frame_transform`] has that function
-//! type and its context is a [`crate::ffi::tacky_matrixrtc_cryptor_transform_ctx`].
+//! include/tacky_livekit.h, so the two libraries never include each
+//! other's headers; [`tacky_livekit_frame_transform`] has that function
+//! type and its context is a [`crate::ffi::tacky_livekit_cryptor_transform_ctx`].
 //!
 //! It runs on the media engine's thread for every encoded frame of every
 //! track of a connection: outgoing frames are encrypted under our current
@@ -99,7 +99,7 @@ fn transform(cryptor: &Mutex<Cryptor>, direction: c_int, track: Option<&str>, f:
 }
 
 /// The frame transform: `ctx` from
-/// [`crate::ffi::tacky_matrixrtc_cryptor_transform_ctx`], `direction` 0 for
+/// [`crate::ffi::tacky_livekit_cryptor_transform_ctx`], `direction` 0 for
 /// a frame we send and 1 for one we receive, `track` the id the received
 /// track was bound by ([`crate::e2ee::Cryptor::bind_track`]). Returns 0 when
 /// `out` holds the frame to use, 1 to pass the frame on unchanged (an empty
@@ -112,7 +112,7 @@ fn transform(cryptor: &Mutex<Cryptor>, direction: c_int, track: Option<&str>, f:
 /// string; `f` a frame whose `in_` is readable for `in_len` bytes and whose
 /// `out` is writable for `out_cap` bytes, for the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_matrixrtc_frame_transform(
+pub unsafe extern "C" fn tacky_livekit_frame_transform(
     ctx: *mut c_void,
     direction: c_int,
     track: *const c_char,

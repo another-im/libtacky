@@ -1,5 +1,5 @@
 # The end-to-end encryption protocols as build options (protocols.mk's WITH_OMEMO,
-# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, WITH_OPENPGP; tacky/core/build.tcl,
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, WITH_OPENPGP; tacky/core/build.tcl,
 # since 1.3.0). Runs in every build: what the library reports is the set
 # make built (TACKY_EXPECT_PROTOCOLS, which deps.mk's test-tacky passes),
 # and every test of a protocol's absence holds where it is left out, its
@@ -41,7 +41,7 @@ test build-the-reported-set-is-what-make-built \
     -constraints expectGiven {*}$::bp::plain -body {
         set v [tacky library version]
         list [dict get $v protocols] [dict get $v known]
-    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto matrixrtc mls openpgp}]
+    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto livekit matrixrtc mls openpgp}]
 
 test build-library-version-names-the-release \
     {library version answers the release XEP-0092 answers, and the protocols tacky::core::build has} \
@@ -59,11 +59,25 @@ test build-matrixrtc-only-with-olm \
             [expr {![::tacky::core::build::has matrixrtc] || [::tacky::core::build::has olm]}]
     } -result {1 1}
 
+test build-matrixrtc-only-over-livekit \
+    {MatrixRTC is never built without the LiveKit client its calls run on, and its package is the LiveKit binding's: where both are built, tacky::matrixrtc's session is a tacky::livekit one} \
+    {*}$::bp::plain -body {
+        set over 1
+        if {[::tacky::core::build::has matrixrtc] && [info exists ::tacky::core::build::compiled] == 0} {
+            package require tacky::matrixrtc
+            set s [::tacky::matrixrtc session new]
+            set over [expr {[::tacky::livekit session state $s] eq "idle"}]
+            ::tacky::matrixrtc session free $s
+        }
+        list [expr {"livekit" in [::tacky::core::build::known]}] \
+            [expr {![::tacky::core::build::has matrixrtc] || [::tacky::core::build::has livekit]}] $over
+    } -result {1 1 1}
+
 test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
         list [catch {::tacky::core::build::has signal} m] $m
-    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, matrixrtc, mls, openpgp)}}
+    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, livekit, matrixrtc, mls, openpgp)}}
 
 # ---- a method of a protocol not built ---------------------------------------
 
@@ -91,7 +105,7 @@ test build-a-notify-to-a-protocol-not-built-is-dropped \
                 # MLS's module answers for itself where its binding is left
                 # out (available 0, enable not_available), as a client
                 # without it would: there is no method of it to refuse.
-                if {[::bp::built $p] || $p in {matrixrtc mls openpgp}} continue
+                if {[::bp::built $p] || $p in {livekit matrixrtc mls openpgp}} continue
                 set call [dict get $::bp::METHOD $p]
                 set members [list acc [::tacky::core::json::string nobody@example.org]]
                 foreach {k v} [lrange $call 2 end] {

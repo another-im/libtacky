@@ -1,11 +1,11 @@
-//! MatrixRTC's media side for a native client, without I/O.
+//! A LiveKit client for a native device, without I/O.
 //!
-//! A Matrix call (MatrixRTC, MSC4143) runs its media through a LiveKit SFU:
-//! every member opens one WebSocket to it for signalling and two
-//! PeerConnections, publishes its own tracks and subscribes to the others',
-//! and encrypts each encoded frame with a key of its own that it hands to
-//! the other members' devices over Olm. This crate is the part of that which
-//! is binary, hot or rule-heavy:
+//! A call on a LiveKit SFU -- a Matrix call (MatrixRTC, MSC4143), a MUC2
+//! voice channel -- runs its media through it: every participant opens one
+//! WebSocket to it for signalling and two PeerConnections, publishes its own
+//! tracks and subscribes to the others', and may encrypt each encoded frame
+//! with a key of its own that it hands to the others (MatrixRTC: over Olm).
+//! This crate is the part of that which is binary, hot or rule-heavy:
 //!
 //! - [`livekit`]: LiveKit's signalling, protocol 17. [`livekit::proto`] is
 //!   the protobuf subset a client needs, written and read without a schema
@@ -23,10 +23,11 @@
 //!   and the membership.
 //!
 //! Nothing here opens a socket, reads a clock, starts a thread or parses
-//! Matrix's JSON: the caller passes `now_ms`, carries the bytes, makes the
-//! random key bytes it is told to make (or lets [`e2ee::Cryptor`] do it),
-//! sends the keys over Olm and owns the membership events. The C ABI is
-//! [`ffi`] (include/tacky_matrixrtc.h); [`transform`] is the one function a
+//! Matrix's JSON or anyone's membership: the caller passes `now_ms`,
+//! carries the bytes, makes the random key bytes it is told to make (or
+//! lets [`e2ee::Cryptor`] do it), sends the keys and owns the membership and
+//! the token. The C ABI is
+//! [`ffi`] (include/tacky_livekit.h); [`transform`] is the one function a
 //! media engine calls per frame, with the generic signature of the frame
 //! transform hook (tacky-media's ABI 1.6).
 

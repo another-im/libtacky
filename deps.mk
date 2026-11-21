@@ -177,8 +177,8 @@ floor: rust tacky-crypto media sqlite3 core crypto $(PROTO_EXTS) another-tacky
 ##   WITH_* knobs above) and the crates' versions
 .PHONY: config prune-off-exts
 crate-version = $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' $(TACKY_DIR)/$(1)/Cargo.toml 2>/dev/null | head -1)
-proto-crate = tacky-$(1)
-proto-state = $(if $(filter $(1),$(PROTOCOLS)),on   $(call proto-crate,$(1)) $(call crate-version,$(call proto-crate,$(1))),$(if $(and $(filter matrixrtc,$(1)),$(if $(MATRIXRTC_IN_TREE),,x)),absent (not built: no tacky-matrixrtc in this tree),off  (WITH_$(call proto-upper,$(1))=0)))
+proto-crate = $(if $(filter matrixrtc,$(1)),tacky-livekit,tacky-$(1))
+proto-state = $(if $(filter $(1),$(PROTOCOLS)),on   $(if $(filter matrixrtc,$(1)),over )$(call proto-crate,$(1)) $(call crate-version,$(call proto-crate,$(1))),$(if $(and $(filter livekit matrixrtc,$(1)),$(if $(LIVEKIT_IN_TREE),,x)),absent (not built: no tacky-livekit in this tree),off  (WITH_$(call proto-upper,$(1))=0)))
 media-version := $(shell awk '/^project.tacky_media VERSION/ { print $$3; exit }' $(TACKY_DIR)/tacky-media/CMakeLists.txt 2>/dev/null)
 config-line = $(info $(shell printf '  %-15s %s' '$(1)' '$(2)'))
 define config-info
@@ -254,7 +254,7 @@ floor-distclean: floor-clean
 # (tacky-core, whose `ffi` module is the C ABI every host links),
 # tacky-crypto (the primitives), the OMEMO ratchet (tacky-omemo), Olm and
 # Megolm (tacky-olm), OTR (tacky-otr), MTProto (tacky-mtproto) and
-# MatrixRTC's media side (tacky-matrixrtc), each
+# the LiveKit client (tacky-livekit, MatrixRTC's and MUC2 voice's), each
 # built by its own manifest into the one shared CARGO_TARGET_DIR.
 
 # No crate here is a Cargo workspace member: since the restructure of
@@ -382,18 +382,19 @@ $(TACKY_MTPROTO_A): $(TACKY_MTPROTO_SRCS)
 	$(CARGO) build --manifest-path $(TACKY_MTPROTO_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
 	touch $@
 
-# tacky-matrixrtc, MatrixRTC's media side (LiveKit's signalling, its frame
-# encryption, the key policy), a workspace root of its own over tacky-crypto
-# by path like tacky-omemo, into the same CARGO_TARGET_DIR, always release
-# (a debug AES-GCM per frame is slow enough to matter).
-TACKY_MATRIXRTC_DIR    := $(TACKY_DIR)/tacky-matrixrtc
-TACKY_MATRIXRTC_A      := $(CARGO_TARGET_DIR)/release/libtacky_matrixrtc.a
-TACKY_MATRIXRTC_SRCS   := $(wildcard $(TACKY_MATRIXRTC_DIR)/src/*.rs $(TACKY_MATRIXRTC_DIR)/src/*/*.rs \
-                          $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_MATRIXRTC_DIR)/Cargo.toml \
-                          $(TACKY_MATRIXRTC_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
+# tacky-livekit, the LiveKit client (LiveKit's signalling, its frame
+# encryption, the key policy; split out of tacky-matrixrtc in 1.3.0, whose
+# Matrix side is Tcl), a workspace root of its own over tacky-crypto by path
+# like tacky-omemo, into the same CARGO_TARGET_DIR, always release (a debug
+# AES-GCM per frame is slow enough to matter).
+TACKY_LIVEKIT_DIR      := $(TACKY_DIR)/tacky-livekit
+TACKY_LIVEKIT_A        := $(CARGO_TARGET_DIR)/release/libtacky_livekit.a
+TACKY_LIVEKIT_SRCS     := $(wildcard $(TACKY_LIVEKIT_DIR)/src/*.rs $(TACKY_LIVEKIT_DIR)/src/*/*.rs \
+                          $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_LIVEKIT_DIR)/Cargo.toml \
+                          $(TACKY_LIVEKIT_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
-$(TACKY_MATRIXRTC_A): $(TACKY_MATRIXRTC_SRCS)
-	$(CARGO) build --manifest-path $(TACKY_MATRIXRTC_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+$(TACKY_LIVEKIT_A): $(TACKY_LIVEKIT_SRCS)
+	$(CARGO) build --manifest-path $(TACKY_LIVEKIT_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
 	touch $@
 
 .PHONY: rust tacky-crypto tls-test-server stream-relay ws-test-server test-rust test-rust-full \
@@ -479,7 +480,7 @@ test-rust:
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
 	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
-	$(if $(PROTO_MATRIXRTC),$(CARGO) test $(call cargo-in,$(TACKY_MATRIXRTC_DIR)))
+	$(if $(PROTO_LIVEKIT),$(CARGO) test $(call cargo-in,$(TACKY_LIVEKIT_DIR)))
 
 test-rust-full:
 	$(CARGO) test $(TACKY_KEYRING_CARGO)
@@ -489,7 +490,7 @@ test-rust-full:
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
 	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
-	$(if $(PROTO_MATRIXRTC),$(CARGO) test $(call cargo-in,$(TACKY_MATRIXRTC_DIR)))
+	$(if $(PROTO_LIVEKIT),$(CARGO) test $(call cargo-in,$(TACKY_LIVEKIT_DIR)))
 
 ## headers: regenerate tacky-core/include/tacky_ffi.h with cbindgen
 ##   The C ABI header is derived from the Rust doc comments and signatures,
@@ -528,7 +529,7 @@ headers: check-cbindgen
 ##   build conditions (tacky_net_socket_* declared natively, not under
 ##   __EMSCRIPTEN__, the browser build that does not define it). embed/tacky.h is C over C
 ##   (embed/tacky.c includes it, and tests/embed_host.c compiles against it),
-##   so its compiler is its check. tacky_matrixrtc.h is held to its crate the
+##   so its compiler is its check. tacky_livekit.h is held to its crate the
 ##   same way, and compiled with tacky_media.h in one unit both ways round
 ##   (the frame transform's struct and type are in both, behind one guard).
 check-headers: check-cbindgen
@@ -545,17 +546,17 @@ check-headers: check-cbindgen
 	 printf '#include "tacky_ffi.h"\n#if !defined(TACKY_NET_OK)\n#error a native build lacks the socket\n#endif\n' | \
 	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(FFI_DIR)/include -x c - && \
 	 echo "tacky_ffi.h declares tacky_net_socket_* natively and not under __EMSCRIPTEN__"
-	@python3 $(TACKY_DIR)/tools/check-core-header.py $(TACKY_MATRIXRTC_DIR)/include/tacky_matrixrtc.h \
-	     $(TACKY_MATRIXRTC_DIR)/src 'tacky_matrixrtc_'
-	@printf '#include "tacky_matrixrtc.h"\n' | \
-	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(TACKY_MATRIXRTC_DIR)/include -x c - && \
-	 echo "tacky_matrixrtc.h compiles as C11 with -Werror"
-	@for order in 'tacky_media.h tacky_matrixrtc.h' 'tacky_matrixrtc.h tacky_media.h'; do \
+	@python3 $(TACKY_DIR)/tools/check-core-header.py $(TACKY_LIVEKIT_DIR)/include/tacky_livekit.h \
+	     $(TACKY_LIVEKIT_DIR)/src 'tacky_livekit_'
+	@printf '#include "tacky_livekit.h"\n' | \
+	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(TACKY_LIVEKIT_DIR)/include -x c - && \
+	 echo "tacky_livekit.h compiles as C11 with -Werror"
+	@for order in 'tacky_media.h tacky_livekit.h' 'tacky_livekit.h tacky_media.h'; do \
 	   set -- $$order; \
-	   printf '#include "%s"\n#include "%s"\nstatic tacky_media_frame_transform_fn f = tacky_matrixrtc_frame_transform;\nint g(void) { return f != 0 && TACKY_MEDIA_FRAME_SLACK == 64 && TACKY_MEDIA_CODEC_AV1 == 5; }\n' $$1 $$2 | \
-	   $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(TACKY_MATRIXRTC_DIR)/include \
+	   printf '#include "%s"\n#include "%s"\nstatic tacky_media_frame_transform_fn f = tacky_livekit_frame_transform;\nint g(void) { return f != 0 && TACKY_MEDIA_FRAME_SLACK == 64 && TACKY_MEDIA_CODEC_AV1 == 5; }\n' $$1 $$2 | \
+	   $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(TACKY_LIVEKIT_DIR)/include \
 	     -I$(TACKY_DIR)/tacky-media/include -x c - || exit 1; done && \
-	 echo "tacky_media.h and tacky_matrixrtc.h compile together, either first, one frame transform type"
+	 echo "tacky_media.h and tacky_livekit.h compile together, either first, one frame transform type"
 
 ## check-native-neutral: nothing under a tacky-*/ directory knows Tcl: no
 ##   file includes tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no
@@ -679,8 +680,8 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
                     -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_tacky_setup \
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
-.PHONY: sqlite3 sqlcipher-sources core crypto omemo olm otr mtproto matrixrtc libtacky \
-        test-sqlite3 test-core test-crypto test-omemo test-olm test-otr test-mtproto test-matrixrtc
+.PHONY: sqlite3 sqlcipher-sources core crypto omemo olm otr mtproto livekit libtacky \
+        test-sqlite3 test-core test-crypto test-omemo test-olm test-otr test-mtproto test-livekit
 
 ## sqlite3: the `sqlite3` Tcl package, SQLCipher over tacky-crypto -> _build/ext/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29): the
@@ -927,21 +928,30 @@ $(EXT_DIR)/mtproto/tackymtproto.so: $(EXT_SRC)/mtproto/mtproto.c $(TACKY_MTPROTO
 	printf 'package ifneeded tacky::mtproto 0.1 [list load [file join $$dir tackymtproto[info sharedlibextension]] Tackymtproto]\n' \
 	    > $(EXT_DIR)/mtproto/pkgIndex.tcl
 
-## matrixrtc: the `tackymatrixrtc` Tcl 9 extension over tacky-matrixrtc -> _build/ext/matrixrtc/
-##   MatrixRTC's media side (ext/matrixrtc/README.md): LiveKit's signalling
-##   state machine, the frame cryptor and the key policy; the calls above them
-##   are tacky/xmpp's. Linked statically like olm, its ABI exported for the
-##   fault shim (test-matrixrtc) by the soname.
-matrixrtc: $(EXT_DIR)/matrixrtc/tackymatrixrtc.so
+## livekit: the `tackylivekit` Tcl 9 extension over tacky-livekit -> _build/ext/livekit/
+##   The LiveKit client (ext/livekit/README.md): LiveKit's signalling state
+##   machine, the frame cryptor and the key policy; the calls above them are
+##   tacky/xmpp's (matrixrtc.tcl, muc2voice.tcl). Linked statically like
+##   olm, its ABI exported for the fault shim (test-livekit) by the soname.
+##   With MatrixRTC (PROTO_MATRIXRTC) also _build/ext/matrixrtc/pkgIndex.tcl:
+##   the package tacky::matrixrtc, the same library's commands again
+##   (tacky::livekit's internal Matrixrtc; Tcl loads one file under one
+##   prefix per interpreter); MatrixRTC has no binding of its own since 1.3.0.
+livekit: $(EXT_DIR)/livekit/tackylivekit.so $(if $(PROTO_MATRIXRTC),$(EXT_DIR)/matrixrtc/pkgIndex.tcl)
 
-$(EXT_DIR)/matrixrtc/tackymatrixrtc.so: $(EXT_SRC)/matrixrtc/matrixrtc.c $(TACKY_MATRIXRTC_DIR)/include/tacky_matrixrtc.h $(EXT_COMMON_H) $(TACKY_MATRIXRTC_A)
+$(EXT_DIR)/livekit/tackylivekit.so: $(EXT_SRC)/livekit/livekit.c $(TACKY_LIVEKIT_DIR)/include/tacky_livekit.h $(EXT_COMMON_H) $(TACKY_LIVEKIT_A)
+	mkdir -p $(EXT_DIR)/livekit
+	printf '{ global: Tackylivekit_Init; Tackymatrixrtc_Init; tacky_livekit_*; local: *; };\n' > $(EXT_DIR)/livekit/exports.map
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_LIVEKIT_DIR)/include -o $@.new $(EXT_SRC)/livekit/livekit.c \
+	    $(TACKY_LIVEKIT_A) $(TCL9_STUB) -lpthread -ldl -lm \
+	    -Wl,-soname,tackylivekit.so -Wl,--version-script,$(EXT_DIR)/livekit/exports.map && mv -f $@.new $@
+	printf 'package ifneeded tacky::livekit 0.1 [list load [file join $$dir tackylivekit[info sharedlibextension]] Tackylivekit]\n' \
+	    > $(EXT_DIR)/livekit/pkgIndex.tcl
+
+$(EXT_DIR)/matrixrtc/pkgIndex.tcl: $(EXT_DIR)/livekit/tackylivekit.so
 	mkdir -p $(EXT_DIR)/matrixrtc
-	printf '{ global: Tackymatrixrtc_Init; tacky_matrixrtc_*; local: *; };\n' > $(EXT_DIR)/matrixrtc/exports.map
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_MATRIXRTC_DIR)/include -o $@.new $(EXT_SRC)/matrixrtc/matrixrtc.c \
-	    $(TACKY_MATRIXRTC_A) $(TCL9_STUB) -lpthread -ldl -lm \
-	    -Wl,-soname,tackymatrixrtc.so -Wl,--version-script,$(EXT_DIR)/matrixrtc/exports.map && mv -f $@.new $@
-	printf 'package ifneeded tacky::matrixrtc 0.1 [list load [file join $$dir tackymatrixrtc[info sharedlibextension]] Tackymatrixrtc]\n' \
-	    > $(EXT_DIR)/matrixrtc/pkgIndex.tcl
+	printf 'package ifneeded tacky::matrixrtc 0.1 {package require tacky::livekit 0.1; ::tacky::livekit::Matrixrtc}\n' \
+	    > $@
 
 ## libtacky: Tcl library -- verify every package loads
 ##   Needs the sqlite3, core and omemo extensions: backend requires them at load time.
@@ -975,7 +985,7 @@ fault-shim: $(FAULT_SHIM)
 $(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h \
                $(TACKY_OLM_DIR)/include/tacky_olm.h $(TACKY_OTR_DIR)/include/tacky_otr.h \
                $(TACKY_MTPROTO_DIR)/include/tacky_mtproto.h \
-               $(TACKY_MATRIXRTC_DIR)/include/tacky_matrixrtc.h
+               $(TACKY_LIVEKIT_DIR)/include/tacky_livekit.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@.new $< -ldl && mv -f $@.new $@
 
@@ -1133,18 +1143,19 @@ endef
 test-mtproto: mtproto $(FAULT_SHIM)
 	$(call tackymtproto-suite,$(abspath $(EXT_DIR)/mtproto))
 
-## test-matrixrtc: MatrixRTC's extension (ext/matrixrtc/tests): every command
-##   and refusal, a LiveKit join against a scripted server, a call's keys from
-##   the policy into two cryptors and frames between them, LiveKit's own
-##   frame vectors (tacky-matrixrtc/tests/vectors) through the commands; then,
+## test-livekit: the LiveKit client's extension (ext/livekit/tests): every
+##   command and refusal, a LiveKit join against a scripted server, a call's
+##   keys from the policy into two cryptors and frames between them, LiveKit's
+##   own frame vectors (tacky-livekit/tests/vectors) through the commands, the
+##   tacky::matrixrtc prefix over the same library; then,
 ##   under the fault shim, the statuses no input makes the ABI give.
-define tackymatrixrtc-suite
-	$(TCLSH9) $(EXT_SRC)/matrixrtc/tests/test_matrixrtc.tcl $(1) $(abspath $(TACKY_MATRIXRTC_DIR)/tests/vectors)
-	$(FAULT_RUN) $(EXT_SRC)/matrixrtc/tests/test_matrixrtc_faults.tcl $(1)
+define tackylivekit-suite
+	$(TCLSH9) $(EXT_SRC)/livekit/tests/test_livekit.tcl $(1) $(abspath $(TACKY_LIVEKIT_DIR)/tests/vectors)
+	$(FAULT_RUN) $(EXT_SRC)/livekit/tests/test_livekit_faults.tcl $(1)
 endef
 
-test-matrixrtc: matrixrtc $(FAULT_SHIM)
-	$(call tackymatrixrtc-suite,$(abspath $(EXT_DIR)/matrixrtc))
+test-livekit: livekit $(FAULT_SHIM)
+	$(call tackylivekit-suite,$(abspath $(EXT_DIR)/livekit))
 
 ## test-crypto: the tacky::crypto package (ext/crypto/tests): keypair
 ##   shape, a fixed real-envelope vector decrypts, and the failure paths
@@ -1596,10 +1607,10 @@ test-tacky: another-tacky stream-relay
 ##   the toolchain's own llvm-tools (ANOTHER_IM_RUST_LLVM_BIN, rustc's LLVM;
 ##   llvm-19 where it is not set) and no cargo-llvm-cov. Measures
 ##   tacky-crypto, tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto and
-##   tacky-matrixrtc too
+##   tacky-livekit too
 ##   now, not only the keyring and the core.
 ## coverage-c: core, crypto, omemo, olm, otr,
-##   mtproto and matrixrtc rebuilt -O0 --coverage into COV_DIR/ext, their own
+##   mtproto and livekit rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
 ## coverage-tcl: tests/run.tcl with TACKY_COVER set: each suite records which
 ##   procedures of tacky/ it called (tests/cov.tcl), and a procedure counts once
@@ -1645,7 +1656,7 @@ coverage-rust:
 	$(if $(PROTO_OLM),$(call cov-rust-crate,$(TACKY_OLM_DIR),))
 	$(if $(PROTO_OTR),$(call cov-rust-crate,$(TACKY_OTR_DIR),))
 	$(if $(PROTO_MTPROTO),$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),))
-	$(if $(PROTO_MATRIXRTC),$(call cov-rust-crate,$(TACKY_MATRIXRTC_DIR),))
+	$(if $(PROTO_LIVEKIT),$(call cov-rust-crate,$(TACKY_LIVEKIT_DIR),))
 	$(LLVM_PROFDATA) merge -sparse $(COV_DIR)/rust/prof/*.profraw -o $(COV_DIR)/rust/merged.profdata
 	$(LLVM_COV) export -summary-only -instr-profile=$(COV_DIR)/rust/merged.profdata \
 	    '--ignore-filename-regex=(/\.cargo/|/rustc/|/tests/|/target/)' \
@@ -1664,7 +1675,7 @@ coverage-c: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	$(if $(PROTO_OLM),$(call tackyolm-suite,$(COV_DIR)/ext/olm))
 	$(if $(PROTO_OTR),$(call tackyotr-suite,$(COV_DIR)/ext/otr))
 	$(if $(PROTO_MTPROTO),$(call tackymtproto-suite,$(COV_DIR)/ext/mtproto))
-	$(if $(PROTO_MATRIXRTC),$(call tackymatrixrtc-suite,$(COV_DIR)/ext/matrixrtc))
+	$(if $(PROTO_LIVEKIT),$(call tackylivekit-suite,$(COV_DIR)/ext/livekit))
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) -n *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \
 	done
