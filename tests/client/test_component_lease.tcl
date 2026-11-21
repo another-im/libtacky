@@ -398,16 +398,37 @@ test lease-a-standby-on-a-failing-store-keeps-polling {an acquire that throws le
     list [dict get $st state] [dict get $st last_error] [lev] [expr {[::tacky::xmpp::component::lease::G $l timer] ne ""}]
 } -result {standby {no store} {} 1}
 
-test lease-the-timers-step-on-their-own {started with short real intervals, a lease acquires and keeps renewing from the event loop without any tick} {*}$common -body {
+# A backend that records each operation it is asked (into ::ops) and
+# forwards it to B.
+proc recording {b op args} {
+    lappend ::ops $op
+    set ::opsTick 1
+    tailcall {*}$b $op {*}$args
+}
+# Turn the event loop until ::ops has N entries, or MS ms went by.
+proc ops {n {ms 5000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {[llength $::ops] < $n && [clock milliseconds] < $end} {
+        set tid [after 20 {set ::opsTick 0}]
+        vwait ::opsTick
+        after cancel $tid
+    }
+    return [lrange $::ops 0 [expr {$n - 1}]]
+}
+
+test lease-the-timers-step-on-their-own {started on the real clock, a lease acquires and keeps renewing from the event loop without any tick} {*}$common -body {
+    # Waits for the renews themselves rather than measuring wall time, and
+    # the ttl is long enough that a slow scheduler cannot make one late.
+    set ::ops {}
     set b [tacky::xmpp::component::lease file [store file]]
     lappend ::backends $b
-    set l [tacky::xmpp::component::lease new -backend $b -holder A -command onLease -ttl 300 -renew 100]
+    set l [tacky::xmpp::component::lease new -backend [list recording $b] -holder A \
+        -command onLease -ttl 60000 -renew 30]
     lappend ::leases $l
     tacky::xmpp::component::lease start $l
-    settle 450
-    list [lev] [dict get [tacky::xmpp::component::lease status $l] state] \
-        [expr {[dict get [tacky::xmpp::component::lease status $l] confirmed] < 150}]
-} -result {{{<Acquired> A}} active 1}
+    set seen [ops 3]
+    list $seen [lev] [dict get [tacky::xmpp::component::lease status $l] state]
+} -result {{acquire renew renew} {{<Acquired> A}} active}
 
 test lease-destroy-leaves-no-timer {destroy cancels the lease's step and event timers} {*}$common -body {
     set l [mklease [backend file [store file]] A]
