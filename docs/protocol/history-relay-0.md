@@ -1,13 +1,13 @@
-# Messages asked of a verified device of the account (`urn:tacky:history-relay:0`)
+# Messages asked of a verified device of the account (`https://ns.another.im/history-relay/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:history-relay:0` (the `<info/>`, `<request/>`, `<relay/>`, `<ask/>`, `<told/>`, `<msg/>` and `<missing/>` elements) |
+| **Namespace** | `https://ns.another.im/history-relay/0` (the `<info/>`, `<request/>`, `<relay/>`, `<ask/>`, `<told/>`, `<msg/>` and `<missing/>` elements) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and the two-device rig; not tried between two real devices with a person at each) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/historyrelay.tcl`, `tacky/xmpp/modules/messagestore.tcl` (`transferLookup`, `unreadableList`, `adoptTransferred`) |
-| **Disco feature** | `urn:tacky:history-relay:0` (historyrelay.tcl constructor, `caps addFeature`) |
-| **Depends on** | XEP-0384 OMEMO (the identity keys and the user's verification of an own device), `urn:tacky:sealed:1` and `urn:tacky:drafts-keys:0` (the envelopes and the keys they are sealed to), XEP-0420 (its `<rpad/>` element), XEP-0227 and `urn:tacky:pie:0` (a message's elements) |
+| **Disco feature** | `https://ns.another.im/history-relay/0` (historyrelay.tcl constructor, `caps addFeature`) |
+| **Depends on** | XEP-0384 OMEMO (the identity keys and the user's verification of an own device), `https://ns.another.im/sealed/1` and `https://ns.another.im/drafts-keys/0` (the envelopes and the keys they are sealed to), XEP-0420 (its `<rpad/>` element), XEP-0227 and `https://ns.another.im/pie/0` (a message's elements) |
 
 ## 1. Purpose and requirements
 
@@ -46,8 +46,8 @@ Every stanza is an `<iq/>` between two full JIDs of one account. One whose
 ### 3.1 Which device
 
 ```xml
-<iq type='get' from='a@x/new' to='a@x/old'><info xmlns='urn:tacky:history-relay:0'/></iq>
-<iq type='result'><info xmlns='urn:tacky:history-relay:0' device='D'/></iq>
+<iq type='get' from='a@x/new' to='a@x/old'><info xmlns='https://ns.another.im/history-relay/0'/></iq>
+<iq type='result'><info xmlns='https://ns.another.im/history-relay/0' device='D'/></iq>
 ```
 
 The asker needs the holder's OMEMO device id to seal to. It takes it on no
@@ -64,18 +64,18 @@ the same question under its own namespace.
 
 ```xml
 <iq type='set' from='a@x/new' to='a@x/old' id='1'>
-  <request xmlns='urn:tacky:history-relay:0' id='R'>
-    <sealed xmlns='urn:tacky:sealed:1' .../>
+  <request xmlns='https://ns.another.im/history-relay/0' id='R'>
+    <sealed xmlns='https://ns.another.im/sealed/1' .../>
   </request>
 </iq>
 ```
 
 `R` is the asker's, 32 lowercase hex digits. The `<sealed/>` is sealed-1.md's
-envelope under the context `{urn:tacky:history-relay:0, R}`, sealed to the
+envelope under the context `{https://ns.another.im/history-relay/0, R}`, sealed to the
 holder's seal key alone and signed by the asker's OMEMO identity. Its text:
 
 ```xml
-<ask xmlns='urn:tacky:history-relay:0' id='R' key='B64'>
+<ask xmlns='https://ns.another.im/history-relay/0' id='R' key='B64'>
   <msg chat='bob@x' id='STANZA-ID' origin='ORIGIN-ID' from='bob@x'/>
   <rpad xmlns='urn:xmpp:sce:1'>...</rpad>
 </ask>
@@ -107,8 +107,8 @@ an hour is answered `<resource-constraint/>`.
 
 ```xml
 <iq type='result' from='a@x/old' to='a@x/new' id='1'>
-  <relay xmlns='urn:tacky:history-relay:0' id='R'>
-    <sealed xmlns='urn:tacky:sealed:1' .../>
+  <relay xmlns='https://ns.another.im/history-relay/0' id='R'>
+    <sealed xmlns='https://ns.another.im/sealed/1' .../>
   </relay>
 </iq>
 ```
@@ -121,7 +121,7 @@ works). The asker opens it with the secret it kept for `R` and forgets the
 secret when the request ends, answered or not. Its text:
 
 ```xml
-<told xmlns='urn:tacky:history-relay:0' id='R'>
+<told xmlns='https://ns.another.im/history-relay/0' id='R'>
   <result xmlns='urn:xmpp:mam:2' id='...'>...</result>
   <missing chat='bob@x' id='STANZA-ID' origin='ORIGIN-ID'/>
   <rpad xmlns='urn:xmpp:sce:1'>...</rpad>

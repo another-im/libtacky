@@ -1,12 +1,12 @@
-# Chat styles (`urn:tacky:chatstyle:0`)
+# Chat styles (`https://ns.another.im/chatstyle/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:chatstyle:0` (node and payload) |
+| **Namespace** | `https://ns.another.im/chatstyle/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/chatsync.tcl` (`set_style`, `clear_style`, `style`, `styles`, `StylesItem`, `ApplyStylesItem`, `StartImage`, `FetchImage`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`), `tacky/xmpp/modules/file.tcl` (`upload -encrypt 1 -personal 1`, `keep`, `download`, `KeepHostOk`) |
-| **Disco feature** | `urn:tacky:chatstyle:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/chatstyle/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, XEP-0363, XEP-0454 (aesgcm URLs), [sealed-1.md](sealed-1.md), [storage-0.md](storage-0.md) |
 
 ## 1. Purpose and requirements
@@ -26,8 +26,8 @@ device of the account.
 
 ## 2. Version history
 
-- `urn:tacky:chatstyle:0`: the only version (since 1.3.0). Always sealed
-  under `urn:tacky:sealed:1`, read only when signed by this device or one
+- `https://ns.another.im/chatstyle/0`: the only version (since 1.3.0). Always sealed
+  under `https://ns.another.im/sealed/1`, read only when signed by this device or one
   the user verified.
 
 ## 3. Wire format
@@ -36,7 +36,7 @@ The plaintext (the payload sealed into the item), built by
 `tacky/xmpp/modules/chatsync.tcl:StylesXml`:
 
 ```xml
-<styles xmlns='urn:tacky:chatstyle:0'>
+<styles xmlns='https://ns.another.im/chatstyle/0'>
   <chat jid='council@rooms.example.org?join' wallpaper='plain' accent='#c9a0dc'/>
   <chat jid='romeo@example.net' wallpaper='image' accent='#7fb3d5' dim='0.2' blur='0'>
     <image url='aesgcm://storage.example.net/f/9c1e/wallpaper.jpg#0a0a...abab'
@@ -62,13 +62,13 @@ The plaintext (the payload sealed into the item), built by
   (0 when unknown), `hash` `sha-256:` and the base64 SHA-256 of the
   picture's bytes.
 
-On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
+On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, stamped with the list's stamp, exactly as
 [chatpins-0.md](chatpins-0.md) §3 shows for its node.
 
 ## 4. Node and configuration
 
-- Node `urn:tacky:chatstyle:0` on the account's own PEP service, one item,
+- Node `https://ns.another.im/chatstyle/0` on the account's own PEP service, one item,
   id `current`.
 - Publish-options as every synced list's (`pte_seal.tcl:privateOptions`
   with 1): `pubsub#persist_items` true, `pubsub#max_items` 1,
@@ -77,7 +77,7 @@ On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
 - Changes reach other devices as PEP notifications (`+notify` in caps),
   taken only from the account's own bare JID.
 - The picture: on the account's personal storage service
-  (`urn:tacky:storage:0`, [storage-0.md](storage-0.md)), an ordinary
+  (`https://ns.another.im/storage/0`, [storage-0.md](storage-0.md)), an ordinary
   XEP-0363 upload of the ciphertext.
 
 ## 5. Processing
@@ -110,13 +110,13 @@ Writer:
 Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 `chatsync.tcl:ApplyStylesItem`):
 
-1. The item must be a PTE element under `urn:tacky:sealed:1`, `by` this
+1. The item must be a PTE element under `https://ns.another.im/sealed/1`, `by` this
    account, stamped, verifying and opening as [sealed-1.md](sealed-1.md)
    says, signed by this device or another of ours the user verified;
    otherwise it is refused and logged with a fixed reason, never its
    content.
 2. A stamp no newer than `chatsync_styles_ts` is ignored.
-3. The plaintext must be `<styles xmlns='urn:tacky:chatstyle:0'/>`, else
+3. The plaintext must be `<styles xmlns='https://ns.another.im/chatstyle/0'/>`, else
    the item is not read. A `<chat/>` whose `jid` is no chat JID, a
    repeated one and any past the 500th chat are left out; so is an
    attribute out of its set or bounds, and an `<image/>` whose url is not

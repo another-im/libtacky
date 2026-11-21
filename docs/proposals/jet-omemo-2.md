@@ -5,7 +5,7 @@
 | **Abstract** | This specification defines how to transport the secret of a Jingle Encrypted Transports (XEP-0391) session in an OMEMO 2 (XEP-0384) message, so that a file sent over Jingle is end-to-end encrypted between devices that speak OMEMO 2. |
 | **Status** | ProtoXEP, not submitted. Implemented by libtacky 1.1.0-beta1. |
 | **Type** | Standards Track |
-| **Namespace** | `urn:tacky:jingle:jet-omemo:2` (to be replaced by a `urn:xmpp:` namespace if the XSF accepts the document) |
+| **Namespace** | `https://ns.another.im/jingle/jet-omemo/2` (to be replaced by a `urn:xmpp:` namespace if the XSF accepts the document) |
 | **Dependencies** | XMPP Core, XEP-0030, XEP-0166, XEP-0234, XEP-0384 (0.9 or later), XEP-0391, XEP-0420 |
 | **Supersedes** | None. XEP-0396 stays the profile for OMEMO 0.3 (`eu.siacs.conversations.axolotl`). |
 | **Version** | 0.0.2 (2026-10-21) |
@@ -65,7 +65,7 @@ ordinary OMEMO 2 message, bound to the Jingle session and content it keys.
 ## 4. Discovering Support
 
 An entity that supports this profile MUST advertise the namespace
-`urn:tacky:jingle:jet-omemo:2` in its XEP-0030 disco#info (and so in its
+`https://ns.another.im/jingle/jet-omemo/2` in its XEP-0030 disco#info (and so in its
 XEP-0115 capabilities), together with `urn:xmpp:jingle:jet:0`. It SHOULD
 advertise the XEP-0391 cipher identifiers it supports, so that the initiator
 can choose the strongest cipher both parties have:
@@ -76,7 +76,7 @@ can choose the strongest cipher both parties have:
     <feature var='urn:xmpp:jingle:1'/>
     <feature var='urn:xmpp:jingle:apps:file-transfer:5'/>
     <feature var='urn:xmpp:jingle:jet:0'/>
-    <feature var='urn:tacky:jingle:jet-omemo:2'/>
+    <feature var='https://ns.another.im/jingle/jet-omemo/2'/>
     <feature var='urn:xmpp:ciphers:aes-128-gcm-nopadding:0'/>
     <feature var='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'/>
     <feature var='urn:xmpp:omemo:2:devices+notify'/>
@@ -84,7 +84,7 @@ can choose the strongest cipher both parties have:
 </iq>
 ```
 
-An entity MUST NOT advertise `urn:tacky:jingle:jet-omemo:2` unless it can
+An entity MUST NOT advertise `https://ns.another.im/jingle/jet-omemo/2` unless it can
 encrypt and decrypt OMEMO 2 messages with XEP-0420 envelopes.
 
 ## 5. Use Cases
@@ -93,7 +93,7 @@ encrypt and decrypt OMEMO 2 messages with XEP-0420 envelopes.
 
 Juliet's client has decided to send a file with Jingle File Transfer
 (XEP-0234) under JET to Romeo's device, which advertises
-`urn:tacky:jingle:jet-omemo:2`, and their chat is encrypted with OMEMO 2.
+`https://ns.another.im/jingle/jet-omemo/2`, and their chat is encrypted with OMEMO 2.
 
 1. Juliet's client chooses a cipher: AES-256-GCM
    (`urn:xmpp:ciphers:aes-256-gcm-nopadding:0`) when Romeo's device
@@ -106,7 +106,7 @@ Juliet's client has decided to send a file with Jingle File Transfer
    content's name and the cipher:
 
    ```xml
-   <secret xmlns='urn:tacky:jingle:jet-omemo:2'
+   <secret xmlns='https://ns.another.im/jingle/jet-omemo/2'
            sid='851ba2'
            name='a-file-offer'
            cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'>
@@ -123,7 +123,7 @@ Juliet's client has decided to send a file with Jingle File Transfer
    ```xml
    <envelope xmlns='urn:xmpp:sce:1'>
      <content>
-       <secret xmlns='urn:tacky:jingle:jet-omemo:2' sid='851ba2' name='a-file-offer'
+       <secret xmlns='https://ns.another.im/jingle/jet-omemo/2' sid='851ba2' name='a-file-offer'
                cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'>3q2+7wAR...wHy4=</secret>
      </content>
      <rpad>e8Fq</rpad>
@@ -152,7 +152,7 @@ Juliet's client has decided to send a file with Jingle File Transfer
          <security xmlns='urn:xmpp:jingle:jet:0'
                    name='a-file-offer'
                    cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'
-                   type='urn:tacky:jingle:jet-omemo:2'>
+                   type='https://ns.another.im/jingle/jet-omemo/2'>
            <encrypted xmlns='urn:xmpp:omemo:2'>
              <header sid='27183'>
                <keys jid='romeo@montague.lit'>
@@ -178,7 +178,7 @@ file (see Security Considerations).
 
 ### 5.2 Romeo receives the file
 
-Romeo's client sees a `<security/>` of type `urn:tacky:jingle:jet-omemo:2`
+Romeo's client sees a `<security/>` of type `https://ns.another.im/jingle/jet-omemo/2`
 and:
 
 1. checks that the `<security/>` names the content it is in (XEP-0391), that
@@ -226,7 +226,7 @@ terminate the session with the reason `<security-error/>`:
    `urn:xmpp:ciphers:aes-256-gcm-nopadding:0`, and MAY use AES-128-GCM
    otherwise.
 5. The `type` attribute of the `<security/>` element MUST be
-   `urn:tacky:jingle:jet-omemo:2`, and its child MUST be one
+   `https://ns.another.im/jingle/jet-omemo/2`, and its child MUST be one
    `<encrypted xmlns='urn:xmpp:omemo:2'/>` element. A receiver MUST refuse an
    OMEMO 0.3 element under this type, and an OMEMO 2 element under any type
    that names XEP-0396 or OMEMO 0.3.
@@ -252,7 +252,7 @@ terminate the session with the reason `<security-error/>`:
    secret.
 10. An entity that speaks both OMEMO versions MUST use this profile when
     the chat with the responder is encrypted with OMEMO 2 and the responder
-    advertises `urn:tacky:jingle:jet-omemo:2`, and MUST NOT fall back to
+    advertises `https://ns.another.im/jingle/jet-omemo/2`, and MUST NOT fall back to
     XEP-0396 there: if it cannot produce this profile's envelope, rule 11
     applies. It uses XEP-0396 when the chat is encrypted with OMEMO 0.3 and
     the responder advertises `urn:xmpp:jingle:jet-omemo:0`, and MAY use it
@@ -340,7 +340,7 @@ profile, and the profile names the OMEMO version.
   no time bound at all: under OMEMO 0.3 such a replay works on any device of
   the account that has not yet opened that key transport, however late.
 - **Downgrade.** An attacker who controls the server can remove
-  `urn:tacky:jingle:jet-omemo:2` from the capabilities a client sees, steering
+  `https://ns.another.im/jingle/jet-omemo/2` from the capabilities a client sees, steering
   it to XEP-0396 (still end-to-end encrypted, under OMEMO 0.3) or, where
   neither profile is left, to whatever the client does without JET. A client
   SHOULD apply the protection against OMEMO version downgrade it applies to
@@ -367,7 +367,7 @@ profile, and the profile names the OMEMO version.
   server. A transport with its own encryption, such as the DTLS of XEP-0343's
   WebRTC data channel, can be authenticated by sealing its DTLS fingerprint
   with OMEMO (libtacky does so under its own feature
-  `urn:tacky:jingle:dtls-omemo:0`, as one-to-one calls do with the
+  `https://ns.another.im/jingle/dtls-omemo/0`, as one-to-one calls do with the
   `http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification` draft); that
   is outside this document.
 
@@ -381,7 +381,7 @@ Authority (IANA).
 ### 10.1 Protocol Namespaces
 
 If accepted, the XMPP Registrar shall include `urn:xmpp:jingle:jet-omemo:2`
-(replacing `urn:tacky:jingle:jet-omemo:2`) in its registry of protocol
+(replacing `https://ns.another.im/jingle/jet-omemo/2`) in its registry of protocol
 namespaces.
 
 ### 10.2 Namespace Versioning
@@ -396,8 +396,8 @@ protocol changes incompatibly, a new namespace will be used.
 
 <xs:schema
     xmlns:xs='http://www.w3.org/2001/XMLSchema'
-    targetNamespace='urn:tacky:jingle:jet-omemo:2'
-    xmlns='urn:tacky:jingle:jet-omemo:2'
+    targetNamespace='https://ns.another.im/jingle/jet-omemo/2'
+    xmlns='https://ns.another.im/jingle/jet-omemo/2'
     elementFormDefault='qualified'>
 
   <xs:element name='secret'>

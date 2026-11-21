@@ -317,7 +317,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   generators; the handbook (the signatures from the schema, the prose from
   `docs/`) comes from it, written by `make handbook` to `HANDBOOK.md` and
   committed.
-- `docs/protocol/`: the specifications of our own `urn:tacky:*` extensions,
+- `docs/protocol/`: the specifications of our own `https://ns.another.im/*` extensions,
   one file each, indexed in `docs/protocol/README.md`; `docs/proposals/`:
   the ones written up for the XSF. Neither is part of the handbook, so
   unlike the rest of `docs/` they link each other.
@@ -358,8 +358,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
    through `eval`, `subst` or a command prefix.
 7. **XMPP only.** No Telegram, Matrix or mail code comes back.
 8. **Our own extensions.** Every protocol extension of libtacky's own lives
-   under `urn:tacky:<name>:<version>` (never `urn:libtacky:`). A new
-   `urn:tacky` namespace, or a new version of one, ships with its
+   under `https://ns.another.im/<name>/<version>` (never `urn:libtacky:`). A new
+   `https://ns.another.im/` namespace, or a new version of one, ships with its
    specification in `docs/protocol/` and its row in
    `docs/protocol/README.md` in the same commit; a change to what one sends
    or accepts updates its spec in that commit too.
@@ -444,13 +444,13 @@ tokenless notify is dropped by the wire), the omemo, otr and matrix modules
 stay but are inert (nothing advertised, published or subscribed, the
 settings ignored; an OMEMO or OTR message is the foreign-encryption
 notice), the mtproto and matrixrtc modules are not installed (as mtproto in
-the browser worker: no `urn:tacky:matrix-rtc:0` in caps, and groupcall's
+the browser worker: no `https://ns.another.im/matrix-rtc/0` in caps, and groupcall's
 `start` and `join` on a Matrix chat answer `{TACKY NOT_BUILT matrixrtc}`,
 groupcall.tcl `RtcNotBuilt`, instead of making a Muji call there;
 `test_matrixrtc_off.tcl`). OpenPGP (`WITH_OPENPGP=0`, since 1.3.0) is a
 feature of tacky-crypto, not a binding, so its ensemble is there in every
 build and `openpgp available` says 0: the ox and chatmail modules stay,
-advertise neither `urn:tacky:mail:0` nor the key list's `+notify`, keep a
+advertise neither `https://ns.another.im/mail/0` nor the key list's `+notify`, keep a
 mail as the `unreadable:urn:xmpp:openpgp:0` notice, and answer `{TACKY
 NOT_BUILT openpgp}` to each verb that needs a key (ox `ensure`, `backup`,
 `restore`; chatmail `invite`, `join` and the group verbs), while `status`
@@ -623,11 +623,11 @@ a chat's rows skip it (test_omemo_client.tcl `said`, test_omemo_muc.tcl
 OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
 A call's sealed DTLS fingerprint (`encrypt`) and XEP-0396 key transports
 (`keyTransport`) stay 0.3, which carries an `<iv/>`. JET-OMEMO 2
-(`urn:tacky:jingle:jet-omemo:2`, docs/proposals/jet-omemo-2.md) carries
+(`https://ns.another.im/jingle/jet-omemo/2`, docs/proposals/jet-omemo-2.md) carries
 the file's key and IV as a `<secret sid name cipher/>` in a full OMEMO 2
 message's envelope (`encrypt_content` / `decrypt_content`, never the empty
 message), bound to the Jingle session, content and cipher; jinglefile
-seals a data channel's DTLS fingerprint (`urn:tacky:jingle:dtls-omemo:0`)
+seals a data channel's DTLS fingerprint (`https://ns.another.im/jingle/dtls-omemo/0`)
 under OMEMO 2 the same way (its envelope's `<body/>`) to a device that
 advertises JET-OMEMO 2 in a chat that writes OMEMO 2, else with `encrypt`. The unit suites run
 OMEMO 2 over `tests/client/omemo_v2_standin.tcl` when the loaded binding
@@ -1114,8 +1114,8 @@ sets ChatEntry.marked_unread, a flag beside `unread`, which stays the real
 count (no fake count: tags, badges and notifications keep reading the real
 one). No XEP carries it, and a read point moved back (XEP-0490, XEP-0333)
 would show other clients old messages arriving unread, so the marks are a
-sealed list of ours on urn:tacky:chatunread:0 (pte_seal, as the pins; a
-separate node rather than a field of urn:tacky:chatpins:0, whose whole-list
+sealed list of ours on https://ns.another.im/chatunread/0 (pte_seal, as the pins; a
+separate node rather than a field of https://ns.another.im/chatpins/0, whose whole-list
 replace by a 1.2.3 device would drop the marks), each with the moment it
 was made. The mark goes on a read here (`mark_own_read`, `chats view`,
 moved or not: bus message:<ReadHere>) and on our read point moving past
@@ -1128,7 +1128,7 @@ call (they apply TagFilter themselves); not done.
 **Chat styles (2026-11-18, since 1.3.0).** The user: "synced per-chat
 selectable wallpapers/styles, signed and sealed; where do we store the
 wallpaper?" (design: chatstyle-design-1.3.md, round r13 lane CS). One
-synced list of pte_seal's, urn:tacky:chatstyle:0, kept by chatsync.tcl
+synced list of pte_seal's, https://ns.another.im/chatstyle/0, kept by chatsync.tcl
 beside the mute list and the pins: always sealed, signed, read under
 `-signer verified`, last stamp wins. The picture is not in PEP: an item is
 bounded by the stanza and read by every device at every connect, so the
@@ -1155,14 +1155,14 @@ is told once per post and version. `posts` keeps its list reply and takes
 host breaks. A post's xhtml is sanitised to XEP-0071's recommended profile
 both ways, never rendered. deliver_payloads false goes on the community
 feeds `create_feed` makes, not on our PEP microblog. Stories' viewed state
-is a sealed list of ours, urn:tacky:stories-viewed:0, merged by union
+is a sealed list of ours, https://ns.another.im/stories-viewed/0, merged by union
 (`-merge 1`, the stamp moved past the other's when ours has more) rather
 than last-writer-wins, since a view is never taken back; a reader's story
 lifetime is the publisher node's pubsub#item_expire from its disco#info
 meta-data (the configuration is the owner's to read), a day without it.
 
 **History handed to another own device (2026-11-17, since 1.3.0, round
-r13 lane HT13).** Contributed as PR #40 (urn:tacky:history-transfer:0,
+r13 lane HT13).** Contributed as PR #40 (https://ns.another.im/history-transfer/0,
 historytransfer.tcl, docs/protocol/history-transfer-0.md) and taken into
 1.3 with the review's must-fix list (round-notes/r12/HT-REVIEW.md). The
 coordinator's ruling on its H2: "They match" is the transfer's own check
@@ -1191,7 +1191,7 @@ occurs only in a build with MLS for rooms.
 
 **Messages asked of a verified own device (2026-11-17, since 1.3.0, round
 r13 lane RL).** Contributed by asxpi (feat/history-relay 3002b52:
-urn:tacky:history-relay:0, historyrelay.tcl, docs/protocol/history-relay-0.md)
+https://ns.another.im/history-relay/0, historyrelay.tcl, docs/protocol/history-relay-0.md)
 and taken into 1.3 with the changes of mls-relay-transfer-design-1.3.md §3.
 The answer, which carries the bodies, is sealed to a one-time X25519 key
 the asker draws per request (`key` on the signed `<ask/>`) and forgets when
@@ -1402,7 +1402,7 @@ ciphertext, which ejabberd's mod_mam deletes the archived original by; at
 `0` nothing stands outside and an unsealable retraction is not sent.
 Receipts, chat markers and reactions in a 1:1 OMEMO 2 chat are sealed
 (SealedSignal) only when both our server and the peer's name
-`urn:tacky:push:sealed-signals:0` in their disco#info (asked through
+`https://ns.another.im/push/sealed-signals/0` in their disco#info (asked through
 `disco ask`, kept per stream): a push service that does not counts any
 OMEMO payload as a message, and anotherim-server's mod_apush names the
 feature once it no longer does. The user: "apushd already supports
@@ -1496,7 +1496,7 @@ file fingerprint), `tacky/xmpp/mtproto.tcl` (`tacky::xmpp::mtproto`: TL
 layer 144, peers from 73, sequence numbers with Resend, re-keying, TTL;
 no XMPP, its state a dict the caller stores; the emojiSecret table is
 there) and `tacky/xmpp/modules/mtproto.tcl`, the chat: the wire is
-`urn:tacky:mtproto-e2e:0` (docs/protocol/mtproto-e2e-0.md), iqs between
+`https://ns.another.im/mtproto-e2e/0` (docs/protocol/mtproto-e2e-0.md), iqs between
 the owning device's full JID and the gateway, so nothing reaches an archive,
 a carbon or an offline store; a chat's JID is `<peer>@D/e2e-<id>`, its row
 `kind mtproto`. `client privateChat JID` names the module that keeps a
@@ -1521,11 +1521,11 @@ runs one on the rig against a component whose Telegram user is the engine.
 my friend at night ... so I'll send silently" and "set to send after 8
 hours", Telegram's native ways for a Telegram contact, a small ejabberd
 module for the rest.
-Silent is `urn:tacky:silent:0` (silent-0.md): a marker beside the payload,
+Silent is `https://ns.another.im/silent/0` (silent-0.md): a marker beside the payload,
 never inside an envelope (omemo.tcl SERVER_SIDE), added by WriteOrFail to
 every stanza of a row with `silent` 1, read in Classify off the stanza as
 it came; XEP-0334's proposed `<no-notify/>` is read, never written.
-Scheduled is `urn:tacky:schedule:0` (schedule-0.md), the module
+Scheduled is `https://ns.another.im/schedule/0` (schedule-0.md), the module
 `schedule.tcl`: the scheduler is the chat's domain only when the account is
 registered with it (roster to/both) and its disco#info names a gateway
 identity and the feature (`Registered`, `Trusted`; the audit of 2026-10-26
@@ -1572,11 +1572,11 @@ row. Late sources wait in message_patch (kind `sources`, the table rebuilt
 in place for its CHECK). The content kinds live in modules/content.tcl
 (pure procs), polls.tcl and new chat_message columns (`poll contact
 spans`, CONTENT_COLUMNS; 1.1.5-rc1's `dice` stays in its stores, unread:
-urn:tacky:dice:0 was removed for 1.1.5, a die is the text of its body); `send` and `edit` take an internal `-content`
+https://ns.another.im/dice/0 was removed for 1.1.5, a die is the text of its body); `send` and `edit` take an internal `-content`
 {nodes columns outside}; a correction carries columns (ParseCorrection) and
 `norevision` for a live move or a poll's state. Polls are ProcessOne's
 urn:fluux:poll:0 since 1.2.0 (the user, 2026-11-02: "Fluux only";
-urn:tacky:poll:0 and its poll_vote table are gone): a vote is the voter's
+https://ns.another.im/poll/0 and its poll_vote table are gone): a vote is the voter's
 XEP-0444 reaction set, tallied at read time by poll_view over
 messagestore reactionSets (Fluux's §7, last option on a single-answer
 poll); a <poll-closed/> is a row of its own whose poll column `closes` the
@@ -1585,7 +1585,7 @@ emojis) when either is stored, the poll asked of the archive by the
 {urn:xmpp:mam:2}ids field (mam query -ids, message StoreFetched) while it
 is missing (docs/protocol/poll-fluux-0.md). Service messages are notice
 rows taken only from the chat's own JID. XEP-0394 marks share the spans
-column and are drawn by styling::marked_blocks. urn:tacky:push-hint:0's
+column and are drawn by styling::marked_blocks. https://ns.another.im/push-hint/0's
 `<no-push/>` (anotherim-server's mod_apush) goes beside the envelope.
 Suites: test_album.tcl, test_caption.tcl, test_content.tcl, test_polls.tcl.
 
@@ -1601,7 +1601,7 @@ a value keeps its JSON type, which signatures need --, signing, device keys,
 cross-signing from three Ed25519 seeds, the Olm and Megolm payload checks,
 the SAS machine for both roles and both transports; no XMPP, no clock) and
 `tacky/xmpp/modules/matrix.tcl`, the chats: the wire is
-`urn:tacky:matrix-e2e:0` (docs/protocol/matrix-e2e-0.md) with a gateway
+`https://ns.another.im/matrix-e2e/0` (docs/protocol/matrix-e2e-0.md) with a gateway
 whose disco#info has the feature and `gateway/matrix`. Unlike OTR and
 MTProto a Matrix chat is no private chat (`client privateChat` answers ""):
 room events ride on messages, so carbons and the archive serve our other
@@ -1617,8 +1617,8 @@ taken for a duplicate by content (messagestore IsDuplicate). State is
 module_state rows of module `matrix` (the main tier), loaded at start and
 written through; gateway items are stored before their iq is answered and
 worked through at once. The cross-signing seeds and the verified users are
-two pte_seal lists (`urn:tacky:matrix-secrets:0`,
-`urn:tacky:matrix-verified:0`, `-signer verified`) instead of the design's
+two pte_seal lists (`https://ns.another.im/matrix-secrets/0`,
+`https://ns.another.im/matrix-verified/0`, `-signer verified`) instead of the design's
 one node with two items: the list machinery is what pte_seal offers. Inert
 without `tacky::olm` (a build with `WITH_OLM=0`). `tests/client/test_matrix.tcl`
 runs two devices against a fake gateway whose Matrix user is scripted over
@@ -1695,7 +1695,7 @@ SendEvent`: Megolm in an encrypted DM, the plain `<event/>` otherwise) and
 come back from `Open`/`Plaintext` (`CallEvent`, never from the archive or
 a decryption in place); the message chain opens a Matrix event before
 `calls OnMessage`. Discovery adds one feature to the wire,
-`urn:tacky:matrix-e2e:0#calls` (`matrix Callable`, chatlist's `callable`);
+`https://ns.another.im/matrix-e2e/0#calls` (`matrix Callable`, chatlist's `callable`);
 the peer's MXID is read off the chat's JID when the room is not known yet.
 What is not mapped: Element Call / MatrixRTC, calls in rooms, DTMF,
 transfer, screen share, a direction-only `m.call.negotiate` (read as hold,
@@ -1800,7 +1800,7 @@ JID is one of the group's leaves (a stated epoch alone is unauthenticated).
 module's own methods are capitalised, `Start`, `JoinVerb`, `Get`, ... so
 check-api reads no wire verb in it), and its events carry `-kind
 matrixrtc`, which groupcall's `<State>` builder skips. The wire is
-`urn:tacky:matrix-rtc:0` (docs/protocol/matrix-rtc-0.md), the gateway
+`https://ns.another.im/matrix-rtc/0` (docs/protocol/matrix-rtc-0.md), the gateway
 named by `matrix GatewayHas`; the gateway's `<state/>` messages are taken
 in the message chain before muc (a room's comes as a bodiless groupchat).
 Membership is held in memory per chat (events from `<state/>` and
@@ -2242,7 +2242,7 @@ window (5,000 stanzas, 32 KiB) stays: the XEP sets none.
 
 **This device in XEP-0494's list (2026-11-18, 1.3.0, lane SM of r13).**
 `clients list` marks each row `self`: 2 when one of its
-urn:tacky:client-access:0 sessions has the bound resource, else 1 for the
+https://ns.another.im/client-access/0 sessions has the bound resource, else 1 for the
 one connected row naming the software and device this session's SASL2
 `<user-agent/>` sent (two or more such rows: none marked, a guess between
 them is no help), else 0. `clients revoke` asks the list first and refuses
@@ -2308,7 +2308,7 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   every `::taco::` namespace is `::xmpp::client::`; the XEP modules
   shared between a client and a component live at `tacky/xmpp/modules/`
   (not `tacky/xmpp/client/modules/`); and the project's own namespaces
-  are `urn:tacky:` rather than `urn:libtacky:`. Keyring file format 2 is
+  are no longer `urn:libtacky:` (today `https://ns.another.im/`, docs/protocol/README.md). Keyring file format 2 is
   **not** one of these changes -- it was already in place at the
   `v1.0.0-alpha6` tag, not since.
 - **The keyring's C ABI is typed (2026-10-08).** `tacky_keyring_call(method,
@@ -2876,7 +2876,7 @@ one-time secret (`;omemo=;ofp=;osec=`, 32 bytes base64url, kept in the
 account's store for a day, at most eight), and the two devices verify each
 other (omemolink.tcl: the new device checks the key our server serves for
 that id, then publishes its own id and key under HMAC-SHA-256 of the
-secret on `urn:tacky:omemo-link:0`; the old one checks the MAC in constant
+secret on `https://ns.another.im/omemo-link/0`; the old one checks the MAC in constant
 time, spends the secret, retracts the claim and checks the key; `omemo
 <LinkVerified>` or `<LinkVerifyFailed>`, a verification counting as the
 user's own, so it ends blind trust for our devices); `account add`
@@ -2913,7 +2913,7 @@ a start tag. On the live server stream (`Reader::new_stream`, the native
 `conn` and the browser), a top-level stanza that breaches one of these is
 *skipped*, not fatal: the reader counts it to its foot without building its
 tree and hands back a flagged stub -- the stanza's name, namespace and the
-attributes read before the cap, plus a `<refused xmlns='urn:tacky:refused:0'
+attributes read before the cap, plus a `<refused xmlns='https://ns.another.im/refused/0'
 cap='depth|attributes|elements|bytes'/>` child -- which the session
 (stream.tcl's `Deliver`/`Refused`, sm.tcl's `Skipped`) counts for
 XEP-0198, takes as handled and durable when everything before it is, and

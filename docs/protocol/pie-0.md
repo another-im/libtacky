@@ -1,10 +1,10 @@
-# Client data in a portable backup (`urn:tacky:pie:0`)
+# Client data in a portable backup (`https://ns.another.im/pie/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:pie:0`, inside a XEP-0227 document (`urn:xmpp:pie:0`) |
+| **Namespace** | `https://ns.another.im/pie/0`, inside a XEP-0227 document (`urn:xmpp:pie:0`) |
 | **Status** | Implemented. A file format, not on the XMPP wire. features.md: its own row and the XEP-0227 row, 🔵 MOSTLY |
-| **Since** | libtacky v0.9.9-alpha3 under an older prefix (urn:tacky: name since v1.0.0-alpha7) |
+| **Since** | libtacky v0.9.9-alpha3 under an older prefix (https://ns.another.im/ name since v1.3.0-beta4, the `urn:` one of README.md's rename table from v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/backup.tcl` (`export`, `WriteDocument`, `WriteUser`, `RowExtension`, `import`, `ImportClientChild`, `ImportArchived`, `RowFromResult`) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0227, XEP-0313, XEP-0297, XEP-0203, XEP-0359, RFC 6121 |
@@ -16,7 +16,7 @@ or sealed under a passphrase. XEP-0227 covers what a server holds: accounts,
 rosters, PEP nodes and the message archive. A client holds more: per-row
 facets of its message store, read markers, notification settings, reactions,
 module state, sticker packs, installation settings. That extra data travels
-in `urn:tacky:pie:0`, placed where XEP-0227 allows extensions, so that a
+in `https://ns.another.im/pie/0`, placed where XEP-0227 allows extensions, so that a
 reader that ignores the namespace still gets a complete, meaningful account
 (servers and migration tools read the same file).
 
@@ -30,7 +30,8 @@ Requirements:
 
 ## 2. Version history
 
-- Under urn:tacky: since v1.0.0-alpha7; urn:libtacky:pie:0 v0.9.9-alpha6 to
+- Under https://ns.another.im/ since v1.3.0-beta4, the `urn:` prefix of README.md's rename table from v1.0.0-alpha7;
+  urn:libtacky:pie:0 v0.9.9-alpha6 to
   v1.0.0-alpha6, and an older prefix before that (since v0.9.9-alpha3); the
   old names are not read, so a backup written before v1.0.0-alpha7 restores
   only its XEP-0227 part.
@@ -52,7 +53,7 @@ The document (`backup.tcl:WriteDocument`, `WriteUser`):
 ```xml
 <?xml version='1.0' encoding='UTF-8'?>
 <server-data xmlns='urn:xmpp:pie:0'>
-  <installation xmlns='urn:tacky:pie:0' created='2026-10-21T10:00:00.000000Z' generator='...'>
+  <installation xmlns='https://ns.another.im/pie/0' created='2026-10-21T10:00:00.000000Z' generator='...'>
     <app-state module='setting' key='theme'>ZGFyaw==</app-state>
   </installation>
   <host jid='capulet.lit'>
@@ -79,15 +80,15 @@ The document (`backup.tcl:WriteDocument`, `WriteUser`):
               <stanza-id xmlns='urn:xmpp:sid:0' id='stanza-id-1' by='juliet@capulet.lit'/>
             </message>
           </forwarded>
-          <row xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='1792486800000000'
+          <row xmlns='https://ns.another.im/pie/0' chat='romeo@montague.lit' ts='1792486800000000'
                from='romeo@montague.lit' resource='garden' server-id='stanza-id-1'
                encryption='omemo' sender-fp='...'/>
         </result>
-        <call xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='1792486900000000'
+        <call xmlns='https://ns.another.im/pie/0' chat='romeo@montague.lit' ts='1792486900000000'
               from='romeo@montague.lit'>...</call>
-        <hole xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='1792400000000000'/>
+        <hole xmlns='https://ns.another.im/pie/0' chat='romeo@montague.lit' ts='1792400000000000'/>
       </archive>
-      <client xmlns='urn:tacky:pie:0'>
+      <client xmlns='https://ns.another.im/pie/0'>
         <account enabled='true' resource='phone'/>
         <read chat='romeo@montague.lit' ts='1792486800000000' id='m1'/>
         <notify chat='room@conference.capulet.lit?join' muted='true' mentions='true'/>
@@ -102,7 +103,7 @@ The document (`backup.tcl:WriteDocument`, `WriteUser`):
 </server-data>
 ```
 
-Elements of `urn:tacky:pie:0`:
+Elements of `https://ns.another.im/pie/0`:
 
 | element | where | content |
 |---|---|---|
@@ -172,7 +173,7 @@ documents and `<archive-sync/>`, are ignored.
 
 ## 6. Business rules
 
-1. A writer puts every extension element in `urn:tacky:pie:0`, never in
+1. A writer puts every extension element in `https://ns.another.im/pie/0`, never in
    `urn:xmpp:pie:0`.
 2. The archive is written oldest first; one row per (chat, microsecond): an
    imported row whose stamp is taken is moved on by a microsecond
@@ -193,6 +194,6 @@ documents and `<archive-sync/>`, are ignored.
 
 ## 8. Interoperability
 
-XEP-0227 readers (servers, migration tools) ignore `urn:tacky:pie:0` and get
+XEP-0227 readers (servers, migration tools) ignore `https://ns.another.im/pie/0` and get
 the roster, PEP nodes and the archive. libtacky reads XEP-0227 documents from
 other tools, deriving its rows from the archived stanzas.

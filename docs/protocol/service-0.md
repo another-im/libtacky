@@ -1,8 +1,8 @@
-# Service messages (`urn:tacky:service:0`)
+# Service messages (`https://ns.another.im/service/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:service:0` (an element on a `<message/>`) |
+| **Namespace** | `https://ns.another.im/service/0` (an element on a `<message/>`) |
 | **Status** | Implemented (read only: a gateway writes them) |
 | **Since** | v1.1.5 |
 | **Code** | `tacky/xmpp/modules/content.tcl` (`content::parse_service`, `service_body`), `tacky/xmpp/modules/message.tcl` (ParseMessage's hook, `ServiceFromChat`, `ServiceCall`), `tacky/xmpp/modules/messagestore.tcl` (the `notice` column, content `service`) |
@@ -26,9 +26,9 @@ the user's language from `kind`.
 ```xml
 <message type='chat' from='4711@telegram.example.org' id='tg-4711-912'>
   <body>Reed pinned "see you at 8"</body>
-  <service xmlns='urn:tacky:service:0' kind='pin' actor='4711@telegram.example.org'/>
+  <service xmlns='https://ns.another.im/service/0' kind='pin' actor='4711@telegram.example.org'/>
   <reply xmlns='urn:xmpp:reply:0' id='tg-4711-905' to='4711@telegram.example.org'/>
-  <fallback xmlns='urn:xmpp:fallback:0' for='urn:tacky:service:0'/>
+  <fallback xmlns='urn:xmpp:fallback:0' for='https://ns.another.im/service/0'/>
 </message>
 ```
 
@@ -74,5 +74,5 @@ taken only from the chat's own JID, so a room occupant cannot fake one.
 ## 6. Interoperability
 
 Other clients show the English body. A Telegram gateway sends them for
-Telegram's service actions; our own pins (`urn:tacky:pins:0`) are not
+Telegram's service actions; our own pins (`https://ns.another.im/pins/0`) are not
 touched.

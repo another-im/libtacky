@@ -3,6 +3,13 @@
 ## Unreleased
 
 Host-visible
+- Every namespace of ours moved from `urn:tacky:*` (an unregistered URN
+  namespace) to `https://ns.another.im/*`: `urn:tacky:A:B:n` is
+  `https://ns.another.im/A/B/n`, a `#fragment` stays, and every disco
+  feature, element, PEP node and ad-hoc node of ours changed with it
+  (table in docs/protocol/README.md). A hard switch, with no dual read:
+  no compatibility with 1.2 peers, nor with their private PEP state:
+  drafts, pins, mutes, OMEMO lists written by a 1.2 device are not read.
 - `tacky::xmpp::mucservice` (tacky/xmpp/mucservice/README.md): a
   component's XEP-0045 rooms over a backend the host writes (a command
   prefix answering through a callback; `mucservice sync` wraps a

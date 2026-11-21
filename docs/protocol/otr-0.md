@@ -1,4 +1,4 @@
-# urn:tacky:otr:0 — this device speaks OTR v3
+# https://ns.another.im/otr/0 — this device speaks OTR v3
 
 Status: Implemented (since 1.2.0). Code: `tacky/xmpp/modules/otr.tcl`
 (the constructor and `OnSetting` advertise it, `capable` and
@@ -8,7 +8,7 @@ Status: Implemented (since 1.2.0). Code: `tacky/xmpp/modules/otr.tcl`
 A disco feature, nothing more: a device whose XEP-0030 disco#info (and so
 its XEP-0115 caps hash) lists
 
-    <feature var='urn:tacky:otr:0'/>
+    <feature var='https://ns.another.im/otr/0'/>
 
 takes OTR version 3 secret chats as XEP-0364 carries them: an `?OTRv3?`
 query, or a D-H Commit, sent `type='chat'` to that full JID is answered by

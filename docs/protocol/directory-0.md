@@ -1,12 +1,12 @@
-# People directory listing (`urn:tacky:directory:0`)
+# People directory listing (`https://ns.another.im/directory/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:directory:0` (disco feature; `<listing/>` and `<unlist/>` iq payloads) |
+| **Namespace** | `https://ns.another.im/directory/0` (disco feature; `<listing/>` and `<unlist/>` iq payloads) |
 | **Status** | Implemented (service: `tacky::xmpp::directory`; client: `search listing`, `search unlist`). features.md: 🔵 MOSTLY, under XEP-0055 |
 | **Since** | libtacky v1.1.0-beta1 |
 | **Code** | `tacky/xmpp/directory/service.tcl`, `tacky/xmpp/directory/store.tcl`, `tacky/xmpp/directory/directory.tcl`, `tacky/xmpp/modules/search.tcl` |
-| **Disco feature** | `urn:tacky:directory:0`, advertised by the directory service (`service.tcl:serve`), not by clients |
+| **Disco feature** | `https://ns.another.im/directory/0`, advertised by the directory service (`service.tcl:serve`), not by clients |
 | **Depends on** | XEP-0030, XEP-0004, XEP-0050 (the same operations as commands), XEP-0055 (the search), XEP-0114 (the service runs as a component) |
 
 The service's operations, options and store are described in
@@ -41,15 +41,15 @@ lookup relayed to an HTTP broker) speaks plain XEP-0055 and has no listing.
 The service (usually `people.<domain>`, listed in the server's disco#items)
 answers disco#info with identity `directory`/`user` (named by `-name`,
 default "People") and the features `jabber:iq:search`, `jabber:x:data`,
-`urn:tacky:directory:0` and `http://jabber.org/protocol/commands`
+`https://ns.another.im/directory/0` and `http://jabber.org/protocol/commands`
 (`service.tcl:serve`). A client knows it may list itself on a service whose
-disco#info has `urn:tacky:directory:0` (schema: `search listing`).
+disco#info has `https://ns.another.im/directory/0` (schema: `search listing`).
 
 ### 3.2 Listing
 
 ```xml
 <iq type='set' to='people.example.org' id='l1'>
-  <listing xmlns='urn:tacky:directory:0'>
+  <listing xmlns='https://ns.another.im/directory/0'>
     <name>Riho Moisaar</name>
     <phone>+372 5123 4567</phone>
     <code>38001011234</code>
@@ -71,7 +71,7 @@ left out is not listed any more.
 
 ```xml
 <iq type='set' to='people.example.org' id='u1'>
-  <unlist xmlns='urn:tacky:directory:0'/>
+  <unlist xmlns='https://ns.another.im/directory/0'/>
 </iq>
 ```
 
@@ -164,6 +164,6 @@ own SQLite file (README, "The store").
 Any XEP-0055 client can search the service (data form or legacy fields).
 A client without this extension can still list itself through the XEP-0050
 `list` and `unlist` commands. Other directories (ejabberd's vjud, Prosody's
-mod_vjud) do not advertise `urn:tacky:directory:0`; `search listing` does
+mod_vjud) do not advertise `https://ns.another.im/directory/0`; `search listing` does
 not check the feature itself, so a host offers it only for a service whose
 disco#info (`search services`) names it.

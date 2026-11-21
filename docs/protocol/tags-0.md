@@ -1,12 +1,12 @@
-# Chat list tags (`urn:tacky:tags:0`)
+# Chat list tags (`https://ns.another.im/tags/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:tags:0` (node and payload) |
+| **Namespace** | `https://ns.another.im/tags/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
-| **Since** | libtacky v0.9.9-alpha6 (urn:tacky: name since v1.0.0-alpha7) |
+| **Since** | libtacky v0.9.9-alpha6 (https://ns.another.im/ name since v1.3.0-beta4, the `urn:` one of README.md's rename table from v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/tags.tcl` (the list), `tacky/xmpp/modules/chatlist.tcl` (declares the sync), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `urn:tacky:tags:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/tags/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -26,7 +26,8 @@ other devices through each account's node.
 
 ## 2. Version history
 
-- Under `urn:tacky:` since v1.0.0-alpha7; `urn:libtacky:tags:0` from
+- Under `https://ns.another.im/` since v1.3.0-beta4, the `urn:` prefix of README.md's rename table from
+  v1.0.0-alpha7; `urn:libtacky:tags:0` from
   v0.9.9-alpha6 to v1.0.0-alpha6. The old name is not read.
 - Payload unchanged since v0.9.9-alpha6. The envelope was a bare
   `<draft/>` of the drafts:1 seal until v1.0.0-alpha5, which made it a
@@ -41,7 +42,7 @@ other devices through each account's node.
 - Since 1.2.0 two more selectors, `bot` (`<bot/>`) and `channel`
   (`<channel/>`), booleans over the chat row's `bot` (a contact whose
   identity is client/bot) and `channel` (a room whose disco#info carries
-  the `urn:tacky:room:1` form with `kind` channel). An older version keeps
+  the `https://ns.another.im/room/1` form with `kind` channel). An older version keeps
   them as unknown criteria and ignores them when matching, so on it a
   People tag shows the bots too and a Channels tag every room.
 - Since 1.3.0 `<chat/>` and `<exclude/>` take an optional `acc`
@@ -63,7 +64,7 @@ criteria in key order; `accounts` and `groups` as one element per value,
 named in the singular):
 
 ```xml
-<tags xmlns='urn:tacky:tags:0'>
+<tags xmlns='https://ns.another.im/tags/0'>
   <tag id='t5c1e09ab' name='Work'>
     <account>me@work.example</account>
     <group>Colleagues</group>
@@ -128,7 +129,7 @@ named in the singular):
   (from the caps of a device online, or a disco#info answer of theirs; any
   server's bot, a gateway's among them); `channel` is true for a room
   whose disco#info carries an XEP-0128 form with FORM_TYPE
-  `urn:tacky:room:1` and `kind` = `channel` (a gateway's broadcast
+  `https://ns.another.im/room/1` and `kind` = `channel` (a gateway's broadcast
   channel; the form is tackygram's, documented in its docs/rooms.md). Both
   are learnt as answers come and kept in the account's store, so they
   hold across restarts; a contact or room not yet heard from is neither.
@@ -150,14 +151,14 @@ named in the singular):
 - Tags appear in the order the user put them (`tags order`), new ones
   last; the item carries them in that order.
 
-On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
+On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, published with the private options; see
 [chatpins-0.md](chatpins-0.md) section 3 for the full publish, which differs
 only in the node name.
 
 ## 4. Node and configuration
 
-- Node `urn:tacky:tags:0` on each signed-in account's own PEP service, one
+- Node `https://ns.another.im/tags/0` on each signed-in account's own PEP service, one
   item, id `current`.
 - Publish-options (`pte_seal.tcl:privateOptions` with 1):
   `pubsub#persist_items` true, `pubsub#max_items` 1,
@@ -195,7 +196,7 @@ and `tags.tcl:Parse`):
    opened (see [sealed-1.md](sealed-1.md)); otherwise refused with a fixed
    reason.
 2. A stamp no newer than `tags_ts` is ignored (an equal one is ours).
-3. The plaintext must be `<tags xmlns='urn:tacky:tags:0'/>`. A `<tag/>`
+3. The plaintext must be `<tags xmlns='https://ns.another.im/tags/0'/>`. A `<tag/>`
    with no `id`, no `name`, a built-in's id or an id seen before is left
    out. Criteria are normalised leniently: a known key with a value that is
    none of its own is dropped; an unknown key is kept as its text.

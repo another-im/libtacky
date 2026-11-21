@@ -1,8 +1,8 @@
-# Hidden links and spoilers (`urn:tacky:spans:0`)
+# Hidden links and spoilers (`https://ns.another.im/spans/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:spans:0` (an element on a `<message/>`) |
+| **Namespace** | `https://ns.another.im/spans/0` (an element on a `<message/>`) |
 | **Status** | Implemented (read only: libtacky's composer writes none) |
 | **Since** | v1.1.5 |
 | **Code** | `tacky/xmpp/modules/content.tcl` (`content::parse_spans`; XEP-0394's `parse_markup` beside it), `tacky/xmpp/modules/message.tcl` (ParseMessage's hook: the fallback range stripped, offsets moved), `tacky/xmpp/modules/messagestore.tcl` (Message.spans) |
@@ -23,11 +23,11 @@ every other client; a reader of this extension draws them right.
 
 ```xml
 <body>Read the docs (https://ex.org/d) now, ending: the butler did it</body>
-<spans xmlns='urn:tacky:spans:0'>
+<spans xmlns='https://ns.another.im/spans/0'>
   <link start='0' end='13' href='https://ex.org/d'/>
   <spoiler start='46' end='63'/>
 </spans>
-<fallback xmlns='urn:xmpp:fallback:0' for='urn:tacky:spans:0'><body start='13' end='32'/></fallback>
+<fallback xmlns='urn:xmpp:fallback:0' for='https://ns.another.im/spans/0'><body start='13' end='32'/></fallback>
 ```
 
 - Offsets are code points of the body as sent (as XEP-0394 and XEP-0372

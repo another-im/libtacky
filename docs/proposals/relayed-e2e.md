@@ -3,10 +3,10 @@
 Status: **assessment, not started** (2026-11-02, for 1.2.0-beta1). The
 roadmap asks to take the Telegram-specific pieces out of libtacky's secret
 chats into a generic layer that any gateway's end-to-end protocol can use:
-Telegram's secret chats today (`urn:tacky:mtproto-e2e:0`, and
-`urn:tacky:mtproto-direct:0` between two XMPP devices), Signal next
-(`urn:tacky:signal-e2e:0`, design and API stubs in 1.2.0), Matrix
-beside them (`urn:tacky:matrix-e2e:0`, its own module). This file says
+Telegram's secret chats today (`https://ns.another.im/mtproto-e2e/0`, and
+`https://ns.another.im/mtproto-direct/0` between two XMPP devices), Signal next
+(`https://ns.another.im/signal-e2e/0`, design and API stubs in 1.2.0), Matrix
+beside them (`https://ns.another.im/matrix-e2e/0`, its own module). This file says
 what is Telegram-specific today, what the generic layer would be, and what
 it costs.
 
@@ -52,7 +52,7 @@ XMPP. The coupling is everywhere else:
   `<Error>`, `<Typing>`, `<Nudge>`, `<Screenshot>`; errorcodes
   `{MTPROTO REFUSED what}`, `{MTPROTO NOT_READY}`; the setting
   `mtproto_enabled`.
-- **The nudge**: `<notice xmlns='urn:tacky:mtproto-e2e:0' chat/>` in a
+- **The nudge**: `<notice xmlns='https://ns.another.im/mtproto-e2e/0' chat/>` in a
   `<message>` for an offline device (client.tcl's message chain asks
   `mtproto OnMessage` first).
 - **Shared modules that name it**: message.tcl (send, send_file,

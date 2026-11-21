@@ -1,13 +1,13 @@
-# History handed to another device of the account (`urn:tacky:history-transfer:0`)
+# History handed to another device of the account (`https://ns.another.im/history-transfer/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:history-transfer:0` (the `<request/>`, `<accepted/>`, `<reveal/>`, `<ticket/>`, `<done/>`, `<cancel/>`, `<info/>` and `<transfer/>` elements) |
+| **Namespace** | `https://ns.another.im/history-transfer/0` (the `<request/>`, `<accepted/>`, `<reveal/>`, `<ticket/>`, `<done/>`, `<cancel/>`, `<info/>` and `<transfer/>` elements) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and a two-client rig case; not tried between two real devices, nor in a browser) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/historytransfer.tcl`, `tacky/xmpp/modules/messagestore.tcl` (`transferRows`, `adoptTransferred`) |
-| **Disco feature** | `urn:tacky:history-transfer:0` (historytransfer.tcl constructor, `caps addFeature`) |
-| **Depends on** | XEP-0384 OMEMO (the identity keys), X25519 (RFC 7748) and HKDF-SHA256 (RFC 5869) for the code, `urn:tacky:sealed:1` and `urn:tacky:drafts-keys:0` (the ticket's envelope and the key it is sealed to), XEP-0363 (the parts), XEP-0227 and `urn:tacky:pie:0` (a row's elements) |
+| **Disco feature** | `https://ns.another.im/history-transfer/0` (historytransfer.tcl constructor, `caps addFeature`) |
+| **Depends on** | XEP-0384 OMEMO (the identity keys), X25519 (RFC 7748) and HKDF-SHA256 (RFC 5869) for the code, `https://ns.another.im/sealed/1` and `https://ns.another.im/drafts-keys/0` (the ticket's envelope and the key it is sealed to), XEP-0363 (the parts), XEP-0227 and `https://ns.another.im/pie/0` (a row's elements) |
 
 ## 1. Purpose and requirements
 
@@ -42,13 +42,13 @@ answered `<forbidden/>` (`historytransfer.tcl:OnIq`, `IsOwnDevice`).
 
 ```xml
 <iq type='set' from='a@x/new' to='a@x/old' id='1'>
-  <request xmlns='urn:tacky:history-transfer:0' sid='S' device='R' commit='B64'/>
+  <request xmlns='https://ns.another.im/history-transfer/0' sid='S' device='R' commit='B64'/>
 </iq>
 <iq type='result' from='a@x/old' to='a@x/new' id='1'>
-  <accepted xmlns='urn:tacky:history-transfer:0' sid='S' device='D' key='B64'/>
+  <accepted xmlns='https://ns.another.im/history-transfer/0' sid='S' device='D' key='B64'/>
 </iq>
 <iq type='set' from='a@x/new' to='a@x/old' id='2'>
-  <reveal xmlns='urn:tacky:history-transfer:0' sid='S' key='B64'/>
+  <reveal xmlns='https://ns.another.im/history-transfer/0' sid='S' key='B64'/>
 </iq>
 <iq type='result' from='a@x/old' to='a@x/new' id='2'/>
 ```
@@ -59,7 +59,7 @@ keypair for this transfer alone: `r`/`P_R` on the receiver, `d`/`P_D` on
 the sender (32 raw bytes each, base64 on the wire). `commit` is
 
 ```
-SHA-256( "urn:tacky:history-transfer:0" 0x00 "commit" 0x00 S 0x00 R 0x00 P_R )
+SHA-256( "https://ns.another.im/history-transfer/0" 0x00 "commit" 0x00 S 0x00 R 0x00 P_R )
 ```
 
 (`R` in decimal). The receiver sends `<request/>` with the commitment, the
@@ -88,7 +88,7 @@ among the account's own devices (`F_R`, `F_D`: the identity keys' hex
 digits, upper case). With
 
 ```
-I = "urn:tacky:history-transfer:0" 0x00 S 0x00 R 0x00 D 0x00 F_R 0x00 F_D 0x00 P_R P_D
+I = "https://ns.another.im/history-transfer/0" 0x00 S 0x00 R 0x00 D 0x00 F_R 0x00 F_D 0x00 P_R P_D
 ```
 
 the code is the first 42 bits of `HKDF-SHA256(salt = empty, IKM = Z,
@@ -142,7 +142,7 @@ backup writes for the row,
     <delay xmlns='urn:xmpp:delay' stamp='...'/>
     <message xmlns='jabber:client' .../>
   </forwarded>
-  <row xmlns='urn:tacky:pie:0' chat='...' ts='...' .../>
+  <row xmlns='https://ns.another.im/pie/0' chat='...' ts='...' .../>
 </result>
 ```
 
@@ -151,7 +151,7 @@ most 4 MiB of records before compression. It is gzipped and sealed with
 AES-256-GCM under the part key and a fresh 12-byte IV. The part key is
 
 ```
-HKDF-SHA256( salt = K, IKM = B, info = "urn:tacky:history-transfer:0" 0x00 "parts" 0x00 S, 32 bytes )
+HKDF-SHA256( salt = K, IKM = B, info = "https://ns.another.im/history-transfer/0" 0x00 "parts" 0x00 S, 32 bytes )
 ```
 
 with `K` 32 random bytes the sender draws for the transfer and puts in the
@@ -160,7 +160,7 @@ the device that took part in the exchange whose code was compared. The
 associated data
 
 ```
-"urn:tacky:history-transfer:0" 0x00 <sid> 0x00 <part index, decimal from 0>
+"https://ns.another.im/history-transfer/0" 0x00 <sid> 0x00 <part index, decimal from 0>
 ```
 
 the tag appended. Each part is uploaded to the account's XEP-0363 service.
@@ -178,19 +178,19 @@ page's origin (CORS), as for any attachment.
 
 ```xml
 <iq type='set' from='a@x/old' to='a@x/new' id='2'>
-  <ticket xmlns='urn:tacky:history-transfer:0' sid='S'>
-    <sealed xmlns='urn:tacky:sealed:1' .../>
+  <ticket xmlns='https://ns.another.im/history-transfer/0' sid='S'>
+    <sealed xmlns='https://ns.another.im/sealed/1' .../>
   </ticket>
 </iq>
 ```
 
 The `<sealed/>` is sealed-1.md's envelope under the context
-`{urn:tacky:history-transfer:0, S}`, sealed to the seal key of device `R`
+`{https://ns.another.im/history-transfer/0, S}`, sealed to the seal key of device `R`
 alone (drafts-keys-0.md, its signature checked under the identity pinned
 for `R`) and signed by the sender's OMEMO identity. Its text:
 
 ```xml
-<transfer xmlns='urn:tacky:history-transfer:0' sid='S' key='B64' rows='N'>
+<transfer xmlns='https://ns.another.im/history-transfer/0' sid='S' key='B64' rows='N'>
   <part url='https://...' iv='B64' size='BYTES' rows='N'/>
 </transfer>
 ```
@@ -218,7 +218,7 @@ word, not this device's own reading: its `sender_fp` is cleared (no trust
 is read from it) and it is marked with the sending device's id
 (`transferred_from`, Message.transferred_from), so a host shows it as
 handed over and not with the mark of a message it decrypted. The mark is
-not in the backup's `urn:tacky:pie:0` row.
+not in the backup's `https://ns.another.im/pie/0` row.
 A placeholder for the same message is replaced. A message counted in a run
 of unreadable messages is taken out of the count; the run is read again off
 the messages it still counts (its counts, first and last stamps, last
@@ -235,7 +235,7 @@ When every part is in and its rows are kept the receiver says so
 (`Finish`):
 
 ```xml
-<iq type='set' from='a@x/new' to='a@x/old'><done xmlns='urn:tacky:history-transfer:0' sid='S'/></iq>
+<iq type='set' from='a@x/new' to='a@x/old'><done xmlns='https://ns.another.im/history-transfer/0' sid='S'/></iq>
 ```
 
 Only then does the sender tell its user the history went (`OnDone`,
@@ -249,8 +249,8 @@ went, from the JID it went to, is `<item-not-found/>`.
 ### 3.6 Which device
 
 ```xml
-<iq type='get' from='a@x/new' to='a@x/old'><info xmlns='urn:tacky:history-transfer:0'/></iq>
-<iq type='result'><info xmlns='urn:tacky:history-transfer:0' device='D'/></iq>
+<iq type='get' from='a@x/new' to='a@x/old'><info xmlns='https://ns.another.im/history-transfer/0'/></iq>
+<iq type='result'><info xmlns='https://ns.another.im/history-transfer/0' device='D'/></iq>
 ```
 
 A device may ask another which OMEMO device it is, for the list the user
@@ -264,7 +264,7 @@ answers both or neither.
 ### 3.7 Cancel
 
 ```xml
-<iq type='set'><cancel xmlns='urn:tacky:history-transfer:0' sid='S'/></iq>
+<iq type='set'><cancel xmlns='https://ns.another.im/history-transfer/0' sid='S'/></iq>
 ```
 
 Either side, at any stage. A request nobody confirmed ends after five

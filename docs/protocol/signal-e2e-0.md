@@ -1,4 +1,4 @@
-# urn:tacky:signal-e2e:0 — Signal chats relayed by a gateway, end to end on the device
+# https://ns.another.im/signal-e2e/0 — Signal chats relayed by a gateway, end to end on the device
 
 | part | status |
 |---|---|
@@ -56,14 +56,14 @@ with no content, as the nudge of mtproto-e2e does.
 ## Addresses
 
 - `G`, the gateway's service JID; disco#info identity `gateway/signal` and
-  the feature `urn:tacky:signal-e2e:0`.
+  the feature `https://ns.another.im/signal-e2e/0`.
 - A Signal user is `<ACI>@G`, the ACI service id's UUID in lower case
   (`5b8fc1a2-…@G`); a user known only by phone number identity is
   `PNI:<uuid>@G` (XEP-0106-escaped colon). A phone number is never a JID:
   `G` answers Signal's contact discovery for the device (below).
 - A 1:1 chat is the chat with `<ACI>@G`. Groups (Signal's groups v2, Sender
   Keys) are a later version of this namespace.
-- The device advertises `urn:tacky:signal-e2e:0` in its caps while linked.
+- The device advertises `https://ns.another.im/signal-e2e/0` in its caps while linked.
 
 ## Linking (the device becomes a linked device)
 

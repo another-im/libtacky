@@ -1,8 +1,8 @@
-# A client's sessions, push and address (`urn:tacky:client-access:0`)
+# A client's sessions, push and address (`https://ns.another.im/client-access/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:client-access:0` (children of a XEP-0494 `<client/>`) |
+| **Namespace** | `https://ns.another.im/client-access/0` (children of a XEP-0494 `<client/>`) |
 | **Status** | Implemented, client side (read) |
 | **Since** | v1.1.8 |
 | **Code** | `tacky/xmpp/modules/clients.tcl` (`OnList`: the row's `sessions`, `push` and `last_ip`; `supported`) |
@@ -27,7 +27,7 @@ the XEP's `<client/>`; a client that does not know them ignores them.
 ## 3. Wire format
 
 Children of `<client xmlns='urn:xmpp:cam:0'/>` in a `<clients/>` answer to
-the XEP's `<list/>`, each element in `urn:tacky:client-access:0`:
+the XEP's `<list/>`, each element in `https://ns.another.im/client-access/0`:
 
 | element | attributes |
 |---|---|
@@ -44,15 +44,15 @@ the XEP's `<list/>`, each element in `urn:tacky:client-access:0`:
       <auth><fast/><password/></auth>
       <permission status='unrestricted'/>
       <user-agent><software>another.im</software><device>Pixel 8</device></user-agent>
-      <session xmlns='urn:tacky:client-access:0' resource='another.im.Ab3dE…'
+      <session xmlns='https://ns.another.im/client-access/0' resource='another.im.Ab3dE…'
                ip='203.0.113.9' state='hibernated' since='2026-10-27T07:58:41Z' conn='c2s_tls'/>
-      <push xmlns='urn:tacky:client-access:0' service='push.another.im'/>
+      <push xmlns='https://ns.another.im/client-access/0' service='push.another.im'/>
     </client>
     <client connected='false' id='cQ7z…' type='access'>
       <last-seen>2026-10-25T18:02:11Z</last-seen>
       <auth><fast/></auth>
       <permission status='unrestricted'/>
-      <last-address xmlns='urn:tacky:client-access:0' ip='198.51.100.4'/>
+      <last-address xmlns='https://ns.another.im/client-access/0' ip='198.51.100.4'/>
     </client>
   </clients>
 </iq>

@@ -1,12 +1,12 @@
-# Sealed state items (`urn:tacky:sealed:1`)
+# Sealed state items (`https://ns.another.im/sealed/1`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:sealed:1` (a XEP-0477 mechanism); the keys node is [`urn:tacky:drafts-keys:0`](drafts-keys-0.md) |
+| **Namespace** | `https://ns.another.im/sealed/1` (a XEP-0477 mechanism); the keys node is [`https://ns.another.im/drafts-keys/0`](drafts-keys-0.md) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
-| **Since** | v1.0.0-alpha5 (as `urn:libtacky:sealed:1`); `urn:tacky:sealed:1` since v1.0.0-alpha7 |
+| **Since** | v1.0.0-alpha5 (as `urn:libtacky:sealed:1`); `https://ns.another.im/sealed/1` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/pte_seal.tcl` (the seal, the keys, re-sealing, `tacky_pte_list`), `tacky/xmpp/modules/pte.tcl` (the XEP-0477 wrapper), `tacky/xmpp/modules/pubsub.tcl` (`publishPrivate`, `encryptItem`, `openItem`), `ext/crypto/crypto.c` (`box_seal`) |
-| **Disco feature** | `urn:xmpp:pte:0` and `urn:tacky:sealed:1` (`pte_seal.tcl:constructor`) |
+| **Disco feature** | `urn:xmpp:pte:0` and `https://ns.another.im/sealed/1` (`pte_seal.tcl:constructor`) |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, XEP-0384 (the OMEMO identity and device list), [drafts-keys-0.md](drafts-keys-0.md) |
 
 ## 1. Purpose and requirements
@@ -19,7 +19,7 @@ state, nor to forge, move or alter an item.
 
 OMEMO cannot do this: a ratchet message opens once per device, and these
 nodes are read again by every device at every connect (`pte.tcl` header).
-So `urn:tacky:sealed:1` is a XEP-0477 mechanism of libtacky's own:
+So `https://ns.another.im/sealed/1` is a XEP-0477 mechanism of libtacky's own:
 
 - the payload is encrypted once under a fresh content key (AES-256-GCM);
 - the content key is sealed (X25519) to a long-lived *seal key* of each
@@ -30,12 +30,12 @@ So `urn:tacky:sealed:1` is a XEP-0477 mechanism of libtacky's own:
 
 ## 2. Version history
 
-- `urn:tacky:sealed:1`: since v1.0.0-alpha7. Introduced in v1.0.0-alpha5 as
+- `https://ns.another.im/sealed/1`: since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7). Introduced in v1.0.0-alpha5 as
   `urn:libtacky:sealed:1`; renamed in v1.0.0-alpha7 with no migration. The
   namespace leads the associated data, so an item sealed under the old name
   does not open under the new one (commit b0e32d92); old items are left on
   the server unread.
-- The predecessor envelope, `<draft xmlns='urn:tacky:drafts:1'/>`, sealed
+- The predecessor envelope, `<draft xmlns='https://ns.another.im/drafts/1'/>`, sealed
   drafts only, with the chat JID as its context and no XEP-0477 wrapper. It
   is still opened for drafts and never written: see [drafts-1.md](drafts-1.md).
 
@@ -47,8 +47,8 @@ element (`pte.tcl:wrap`, `pte_seal.tcl:seal`):
 ```xml
 <item id='current'>
   <encrypted xmlns='urn:xmpp:pte:0' by='juliet@example.org'
-             type='urn:tacky:sealed:1'>
-    <sealed xmlns='urn:tacky:sealed:1' ts='2026-10-21T14:03:07Z' usec='512077'>
+             type='https://ns.another.im/sealed/1'>
+    <sealed xmlns='https://ns.another.im/sealed/1' ts='2026-10-21T14:03:07Z' usec='512077'>
       <payload iv='q9XyS1v0m2c3rBQe'>3b0Y…/tag-included…Rw==</payload>
       <key rid='1288811541'>AowW…(envelope v2)…</key>
       <key rid='402317001'>Ap1c…</key>
@@ -58,7 +58,7 @@ element (`pte.tcl:wrap`, `pte_seal.tcl:seal`):
 </item>
 ```
 
-- `by`: the account's bare JID. `type`: `urn:tacky:sealed:1`. Exactly one
+- `by`: the account's bare JID. `type`: `https://ns.another.im/sealed/1`. Exactly one
   child (`pte.tcl:unwrap`).
 - `ts`: whole seconds, `%Y-%m-%dT%H:%M:%SZ`. `usec`: 0 to 999999, the
   microseconds in that second. Together they are the *stamp*, an integer in
@@ -69,12 +69,12 @@ element (`pte.tcl:wrap`, `pte_seal.tcl:seal`):
 - `<key rid>`: one per recipient device (`rid` an OMEMO device id,
   1 to 2^31-1, `isDeviceId`); the body is base64 of the 32-byte content key
   sealed with `tacky::crypto::box_seal` under the label
-  `urn:tacky:sealed:1 key`.
+  `https://ns.another.im/sealed/1 key`.
 - `<sig by>`: `by` the signing device id; the body is base64 of a 64-byte
   XEdDSA signature by that device's OMEMO identity key.
 
 The plaintext is the UTF-8 XML of the node's real payload (for example
-`<chats xmlns='urn:tacky:mute:0'>…</chats>`); each node's spec gives it.
+`<chats xmlns='https://ns.another.im/mute/0'>…</chats>`); each node's spec gives it.
 
 ### 3.1 Cryptography
 
@@ -82,10 +82,10 @@ The plaintext is the UTF-8 XML of the node's real payload (for example
 
 1. A fresh 32-byte content key K and a 12-byte IV.
 2. `ct = AES-256-GCM(K, IV, AAD, plaintext)`, with
-   `AAD = "urn:tacky:sealed:1" 0x00 node 0x00 itemId 0x00 stamp` (`aad`,
+   `AAD = "https://ns.another.im/sealed/1" 0x00 node 0x00 itemId 0x00 stamp` (`aad`,
    `contextBytes`); `stamp` is the decimal microsecond stamp in ASCII,
    strings in UTF-8.
-3. For each recipient `{device, pub}`: `box_seal("urn:tacky:sealed:1 key",
+3. For each recipient `{device, pub}`: `box_seal("https://ns.another.im/sealed/1 key",
    pub, K)`. The envelope (`ext/crypto/crypto.c`, version 2) is
    `0x02 || ephemeral X25519 public key (32) || nonce (12) || tag (16) ||
    ciphertext`; its AES-256-GCM key is HKDF-SHA256(salt = 32 zero bytes,
@@ -96,7 +96,7 @@ The plaintext is the UTF-8 XML of the node's real payload (for example
    (`sigMessage`):
 
    ```
-   "urn:tacky:sealed:1" 0x00 accountBareJid 0x00 deviceId(u32 BE)
+   "https://ns.another.im/sealed/1" 0x00 accountBareJid 0x00 deviceId(u32 BE)
    node 0x00 itemId 0x00 stamp 0x00
    len(IV) IV  len(ct) ct  nKeys
    for each <key/> in document order: rid(u32 BE) len(sealedKey) sealedKey
@@ -123,7 +123,7 @@ with these publish-options (`pte_seal.tcl:::xmpp::client::pte_seal::privateOptio
 ```xml
 <iq type='set' id='p1'>
   <pubsub xmlns='http://jabber.org/protocol/pubsub'>
-    <publish node='urn:tacky:mute:0'>
+    <publish node='https://ns.another.im/mute/0'>
       <item id='current'><encrypted xmlns='urn:xmpp:pte:0' …/></item>
     </publish>
     <publish-options>
@@ -176,7 +176,7 @@ An item is applied only when all of these hold, in this order:
    (`pte.tcl:unwrap`).
 2. `by` is this account's bare JID, whatever the server put in the event's
    `from` (`pte_seal.tcl:pteEnvelope`).
-3. `type` is `urn:tacky:sealed:1` and the child is `<sealed/>` of it. An
+3. `type` is `https://ns.another.im/sealed/1` and the child is `<sealed/>` of it. An
    OMEMO 2 item is refused on these nodes: a device could open it once only.
 4. The signature is well formed (`signature`) and verifies under the
    identity OMEMO holds for the signing device (`Verify`).
@@ -262,7 +262,7 @@ jitter lets one device do it and the others find it done.
 
 ## 8. Interoperability
 
-No other client speaks `urn:tacky:sealed:1`. Clients that do not know it see
+No other client speaks `https://ns.another.im/sealed/1`. Clients that do not know it see
 whitelist nodes they are not subscribed to; a client of the account that
 lists them sees XEP-0477 items under a mechanism it does not speak and
 cannot open. A device of a libtacky release before v1.0.0-alpha7

@@ -53,7 +53,7 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 - XEP-0114 components for gateways and bots
 
 [docs/features.md](docs/features.md) has one row per specification with its
-status. Our own extensions (`urn:tacky:*`) are specified under
+status. Our own extensions (`https://ns.another.im/*`) are specified under
 [docs/protocol/](docs/protocol/README.md).
 
 | status | meaning | specifications |

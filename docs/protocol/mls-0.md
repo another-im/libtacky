@@ -1,12 +1,12 @@
-# MLS for a group chat's messages (`urn:tacky:mls:0`)
+# MLS for a group chat's messages (`https://ns.another.im/mls/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:mls:0` (the `<mls/>`, `<device/>` and `<kp/>` elements; the PEP node of the same name) |
+| **Namespace** | `https://ns.another.im/mls/0` (the `<mls/>`, `<device/>` and `<kp/>` elements; the PEP node of the same name) |
 | **Status** | Implemented, experimental: built only with `WITH_MLS=1` (off by default), native and Android builds. features.md: 🔵 MOSTLY (rig suite on Prosody 13 and ejabberd 26.09; not tried between two real devices) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/mls.tcl`, `tacky-mls` (the state, over OpenMLS 0.9), `ext/mls` (`tacky::mls`); hooks in `client.tcl` (`write`), `muc.tcl` (`OnGroupchatMessage`) and `message.tcl` (`Open`, after Matrix's and before OMEMO's) |
-| **Disco feature** | `urn:tacky:mls:0`, by a build that carries `tacky::mls` |
+| **Disco feature** | `https://ns.another.im/mls/0`, by a build that carries `tacky::mls` |
 | **Depends on** | RFC 9420 (MLS), XEP-0045 (the room), XEP-0163 (the key packages), XEP-0384 OMEMO (the identity that vouches for a device's MLS key, and its trust), XEP-0420 (the envelope), XEP-0380 (the hint), XEP-0334 (`<store/>`) |
 
 ## 1. Purpose and requirements
@@ -60,7 +60,7 @@ the signature made by that device's OMEMO identity key (XEdDSA, as its
 bundle's) over
 
 ```
-"urn:tacky:mls:0" 0x00 <bare JID> 0x00 <device id, decimal> 0x00 <MLS signature key, 32 bytes>
+"https://ns.another.im/mls/0" 0x00 <bare JID> 0x00 <device id, decimal> 0x00 <MLS signature key, 32 bytes>
 ```
 
 A reader checks it under the OMEMO identity it pinned for that device. A
@@ -77,16 +77,16 @@ the room keeps the affiliation and stays in the group.
 
 ### 3.2 Key packages
 
-In the PEP node `urn:tacky:mls:0` of the account, access model `open`
+In the PEP node `https://ns.another.im/mls/0` of the account, access model `open`
 (room members are not necessarily contacts), `pubsub#persist_items`
 true, `pubsub#max_items` max. One key package per item:
 
 ```xml
 <item id='kp-7f3a19c0d2e45b68'>               <!-- 16 hex of the package's RFC 9420 reference -->
-  <device xmlns='urn:tacky:mls:0' id='D'><kp>B64 KeyPackage (MLSMessage)</kp></device>
+  <device xmlns='https://ns.another.im/mls/0' id='D'><kp>B64 KeyPackage (MLSMessage)</kp></device>
 </item>
 <item id='kp-last-D'>                         <!-- the last-resort package of device D -->
-  <device xmlns='urn:tacky:mls:0' id='D' last='1'><kp>B64</kp></device>
+  <device xmlns='https://ns.another.im/mls/0' id='D' last='1'><kp>B64</kp></device>
 </item>
 ```
 
@@ -116,9 +116,9 @@ that wiped it, so an adder whose copy of the list is older finds none.
 
 ```xml
 <message to='room@conference.x' type='groupchat' id='m1'>
-  <mls xmlns='urn:tacky:mls:0' type='application'>B64</mls>
+  <mls xmlns='https://ns.another.im/mls/0' type='application'>B64</mls>
   <body>This message is encrypted with MLS, which this app cannot read.</body>
-  <encryption xmlns='urn:xmpp:eme:0' namespace='urn:tacky:mls:0' name='MLS'/>
+  <encryption xmlns='urn:xmpp:eme:0' namespace='https://ns.another.im/mls/0' name='MLS'/>
   <store xmlns='urn:xmpp:hints'/>
   <origin-id xmlns='urn:xmpp:sid:0' id='m1'/>
 </message>
@@ -184,7 +184,7 @@ group's leaves at a welcome and after each commit, and does not remove a
 leaf for a credential it could not check yet (§3.6).
 
 A message this device cannot read is stored as the sender's line marked
-`unreadable:urn:tacky:mls:0` when the device is in no group for the room;
+`unreadable:https://ns.another.im/mls/0` when the device is in no group for the room;
 when it is in the group but the message is of an epoch before it joined
 (or more than 8 epochs back), it is counted in the chat's run of messages
 this device could not read, so another device of the account can hand it
@@ -196,7 +196,7 @@ A commit:
 
 ```xml
 <message to='room@conference.x' type='groupchat' id='mls-…'>
-  <mls xmlns='urn:tacky:mls:0' type='commit'>B64</mls>
+  <mls xmlns='https://ns.another.im/mls/0' type='commit'>B64</mls>
   <store xmlns='urn:xmpp:hints'/>
 </message>
 ```
@@ -209,7 +209,7 @@ A welcome, once the room relayed the commit that added the devices:
 
 ```xml
 <message to='member@x' type='chat'>
-  <mls xmlns='urn:tacky:mls:0' type='welcome' room='room@conference.x'>B64</mls>
+  <mls xmlns='https://ns.another.im/mls/0' type='welcome' room='room@conference.x'>B64</mls>
   <store xmlns='urn:xmpp:hints'/>
 </message>
 ```
@@ -250,9 +250,9 @@ Bodyless groupchat messages with `<store/>`, from the device that says
 them, `device` its OMEMO device id:
 
 ```xml
-<mls xmlns='urn:tacky:mls:0' type='hello' device='D'/>
-<mls xmlns='urn:tacky:mls:0' type='rejoin' device='D'/>
-<mls xmlns='urn:tacky:mls:0' type='leave' device='D'/>
+<mls xmlns='https://ns.another.im/mls/0' type='hello' device='D'/>
+<mls xmlns='https://ns.another.im/mls/0' type='rejoin' device='D'/>
+<mls xmlns='https://ns.another.im/mls/0' type='leave' device='D'/>
 ```
 
 - `hello`: a device that published key packages, is in a room whose

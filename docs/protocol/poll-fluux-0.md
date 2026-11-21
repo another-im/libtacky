@@ -4,7 +4,7 @@
 |---|---|
 | **Namespace** | `urn:fluux:poll:0` (elements on a `<message/>`, an IQ payload and a disco feature), ProcessOne's, from Fluux Messenger's "Proto-XEP: Client-Side Polls via Reactions" |
 | **Status** | Implemented |
-| **Since** | v1.2.0 (in place of libtacky's own `urn:tacky:poll:0` of v1.1.5, [poll-0.md](poll-0.md)) |
+| **Since** | v1.2.0 (in place of libtacky's own `https://ns.another.im/poll/0` of v1.1.5, [poll-0.md](poll-0.md)) |
 | **Code** | `tacky/xmpp/modules/polls.tcl` (send, vote, close, results; `ParsePoll`, `OnStored`, `Verify`, `FetchPoll`, `OnResultsQuery`, `Ask`, `PollNode`, `ClosedNode`, `FallbackBody`, `ClosedBody`), `tacky/xmpp/modules/messagestore.tcl` (the `poll` column, `poll_view`, `reactionSets`, `pollRows`, `setPoll`), `tacky/xmpp/modules/message.tcl` (ParseMessage's and ParseCorrection's hooks, OnInserted, EmitReactionPatch, `StoreFetched`), `tacky/xmpp/modules/mam.tcl` (`-ids`) |
 | **Disco feature** | `urn:fluux:poll:0` |
 | **Depends on** | XEP-0444 (the votes), XEP-0045, XEP-0421 (the voters and the creator in a room), XEP-0428, XEP-0334 (`<store/>`), XEP-0313 (the poll fetched by id), XEP-0359 |
@@ -21,7 +21,7 @@ each with an emoji, one answer or several, an optional description,
 deadline and hidden results; the votes are the XEP-0444 reactions with the
 options' emojis, so a client that knows no polls votes by reacting; the
 creator closes the poll with the final tally. On 2026-11-02 the user chose
-it over libtacky's own urn:tacky:poll:0 ("Fluux only"), which is gone.
+it over libtacky's own https://ns.another.im/poll/0 ("Fluux only"), which is gone.
 
 Requirements:
 
@@ -34,7 +34,7 @@ Requirements:
 
 ## 2. Version history
 
-- `urn:fluux:poll:0` read and written since v1.2.0. urn:tacky:poll:0 (v1.1.5
+- `urn:fluux:poll:0` read and written since v1.2.0. https://ns.another.im/poll/0 (v1.1.5
   to v1.1.21) is neither written nor read since: such a poll is the text of
   its body, its votes nothing; the `poll_vote` table of a 1.1.x store is
   dropped when the store opens, and a 1.1.x backup's `<vote/>`s are skipped.

@@ -1,8 +1,8 @@
-# Push hint (`urn:tacky:push-hint:0`)
+# Push hint (`https://ns.another.im/push-hint/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:push-hint:0` (an element on a `<message/>`) |
+| **Namespace** | `https://ns.another.im/push-hint/0` (an element on a `<message/>`) |
 | **Status** | Implemented (written by libtacky; read by anotherim-server's `mod_apush`) |
 | **Since** | v1.1.5 |
 | **Code** | `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), its writers `message.tcl` (album sources, `SendAttachTail`; captions under OMEMO, `send`) and `otr.tcl` (`Wire`, every secret chat stanza) |
@@ -21,7 +21,7 @@ elements are inside the envelope, so the sender adds this marker beside it.
 
 - v1.1.5: first version.
 - v1.2.0: `kind='otr'` on every OTR secret chat stanza.
-- v1.2.0: libtacky no longer writes it on polls: urn:tacky:poll:0 is gone
+- v1.2.0: libtacky no longer writes it on polls: https://ns.another.im/poll/0 is gone
   (poll-0.md), and a urn:fluux:poll:0 vote is a reaction and its close an
   ordinary message (poll-fluux-0.md).
 
@@ -30,7 +30,7 @@ elements are inside the envelope, so the sender adds this marker beside it.
 ```xml
 <message type='chat' to='bob@example.net' id='v1'>
   <encrypted xmlns='urn:xmpp:omemo:2'>…</encrypted>
-  <no-push xmlns='urn:tacky:push-hint:0' kind='vote'/>
+  <no-push xmlns='https://ns.another.im/push-hint/0' kind='vote'/>
   <store xmlns='urn:xmpp:hints'/>
 </message>
 ```
@@ -57,9 +57,9 @@ elements are inside the envelope, so the sender adds this marker beside it.
   xmlns='urn:xmpp:message-attaching:1'/>` with `<sources xmlns='urn:xmpp:sfs:0'/>`
   (an album's source attachment), an `<attach-to/>` with the XEP-0428
   fallback for `urn:xmpp:sfs:0` and no sources (a caption, unless it mentions
-  the user), `<vote xmlns='urn:tacky:poll:0'/>`, a `<replace/>` with
+  the user), `<vote xmlns='https://ns.another.im/poll/0'/>`, a `<replace/>` with
   `<poll><results/></poll>`, a `<replace/>` with `<live
-  xmlns='urn:tacky:live-location:0'/>` or `<geoloc/>`.
+  xmlns='https://ns.another.im/live-location/0'/>` or `<geoloc/>`.
 - A hinted message still pushes when it mentions the user or is a XEP-0461
   reply to one of the user's messages (in a one-to-one chat a reply to the
   account, in a room a reply to the user's nick or occupant id), as far as

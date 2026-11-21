@@ -1,12 +1,12 @@
-# Scheduled messages (`urn:tacky:schedule:0`)
+# Scheduled messages (`https://ns.another.im/schedule/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:schedule:0` (iq payloads, a headline's child, a disco feature and form) |
+| **Namespace** | `https://ns.another.im/schedule/0` (iq payloads, a headline's child, a disco feature and form) |
 | **Status** | Implemented (the client side) |
 | **Since** | v1.1.4 |
 | **Code** | `tacky/xmpp/modules/schedule.tcl` (the client: `SchedulerOf`, `Resolve`, `Check`, `Hold`, `HoldFiles`, `Submit`, `OnSubmitted`, `ListAll`, `ListChat`, `ListedBy`, `OnMessage`, `OnChanged`, `Holds`, `Released`), `tacky/xmpp/modules/message.tcl` (the sends' `at`, `ScheduledWire`, Classify's release match), `tacky/xmpp/modules/omemo.tcl` (`OnMessage`: a released copy of ours goes to message.tcl undecrypted), `tacky/core/storage.tcl` (the `scheduled_message` table) |
-| **Disco feature** | `urn:tacky:schedule:0` on the scheduler, with an XEP-0128 form of its limits |
+| **Disco feature** | `https://ns.another.im/schedule/0` on the scheduler, with an XEP-0128 form of its limits |
 | **Depends on** | RFC 6120, RFC 6121, XEP-0030, XEP-0082, XEP-0128, XEP-0297, XEP-0359; XEP-0280 and XEP-0313 at the user's server |
 
 ## 1. Purpose and requirements
@@ -43,7 +43,7 @@ that was held).
 
 ## 3. Discovery: who schedules a chat
 
-An entity is a scheduler if its disco#info lists `urn:tacky:schedule:0`.
+An entity is a scheduler if its disco#info lists `https://ns.another.im/schedule/0`.
 For a chat with JID `C` (a contact's or a room's bare JID), the client
 uses (`schedule.tcl SchedulerOf`, `Resolve`):
 
@@ -65,7 +65,7 @@ The scheduler's disco#info carries its limits as an XEP-0128 form:
 
 ```xml
 <x xmlns='jabber:x:data' type='result'>
-  <field var='FORM_TYPE' type='hidden'><value>urn:tacky:schedule:0</value></field>
+  <field var='FORM_TYPE' type='hidden'><value>https://ns.another.im/schedule/0</value></field>
   <field var='max-horizon'><value>31536000</value></field>
   <field var='max-per-chat'><value>100</value></field>
   <field var='max-total'><value>500</value></field>
@@ -91,7 +91,7 @@ that skipped step 1.
 ## 4. The requests
 
 All requests are `<iq/>` from the user's full JID to the scheduler, in
-`urn:tacky:schedule:0`. A scheduler serves only its own users (the server:
+`https://ns.another.im/schedule/0`. A scheduler serves only its own users (the server:
 its local accounts; a gateway: its registered users) and an item belongs to
 the bare JID that submitted it: any request naming another user's item is
 `item-not-found`.
@@ -103,11 +103,11 @@ fractional seconds may be given and may be dropped).
 
 ```xml
 <iq type='set' to='example.org' id='q1'>
-  <schedule xmlns='urn:tacky:schedule:0' at='2026-10-27T07:00:00Z'>
+  <schedule xmlns='https://ns.another.im/schedule/0' at='2026-10-27T07:00:00Z'>
     <forwarded xmlns='urn:xmpp:forward:0'>
       <message xmlns='jabber:client' to='bob@example.net' type='chat' id='5f1c'>
         <origin-id xmlns='urn:xmpp:sid:0' id='5f1c'/>
-        <silent xmlns='urn:tacky:silent:0'/>
+        <silent xmlns='https://ns.another.im/silent/0'/>
         <body>Good morning</body>
         <store xmlns='urn:xmpp:hints'/>
       </message>
@@ -116,7 +116,7 @@ fractional seconds may be given and may be dropped).
 </iq>
 
 <iq type='result' from='example.org' id='q1'>
-  <scheduled xmlns='urn:tacky:schedule:0' id='S1' at='2026-10-27T07:00:00Z'/>
+  <scheduled xmlns='https://ns.another.im/schedule/0' id='S1' at='2026-10-27T07:00:00Z'/>
 </iq>
 ```
 
@@ -140,11 +140,11 @@ fractional seconds may be given and may be dropped).
 
 ```xml
 <iq type='get' to='example.org' id='q2'>
-  <list xmlns='urn:tacky:schedule:0' with='bob@example.net'/>
+  <list xmlns='https://ns.another.im/schedule/0' with='bob@example.net'/>
 </iq>
 
 <iq type='result' from='example.org' id='q2'>
-  <list xmlns='urn:tacky:schedule:0'>
+  <list xmlns='https://ns.another.im/schedule/0'>
     <item id='S1' to='bob@example.net' type='chat' at='2026-10-27T07:00:00Z'
           origin-id='5f1c' silent='true'>
       <forwarded xmlns='urn:xmpp:forward:0'>
@@ -174,11 +174,11 @@ fractional seconds may be given and may be dropped).
 ### 4.3 Change, cancel, send now
 
 ```xml
-<replace xmlns='urn:tacky:schedule:0' id='S1' at='2026-10-27T09:00:00Z'>
+<replace xmlns='https://ns.another.im/schedule/0' id='S1' at='2026-10-27T09:00:00Z'>
   <forwarded xmlns='urn:xmpp:forward:0'><message>…</message></forwarded>
 </replace>
-<cancel xmlns='urn:tacky:schedule:0' id='S1'/>
-<release xmlns='urn:tacky:schedule:0' id='S1'/>
+<cancel xmlns='https://ns.another.im/schedule/0' id='S1'/>
+<release xmlns='https://ns.another.im/schedule/0' id='S1'/>
 ```
 
 Each in an `<iq type='set'/>`, answered by an empty result or an error.
@@ -197,9 +197,9 @@ Each in an `<iq type='set'/>`, answered by an empty result or an error.
 | condition | when |
 |---|---|
 | `bad-request` | no `to`; a `type` other than `chat`, `normal`, `groupchat`; no body, encrypted payload or attachment; no origin-id; `at` unparsable; more than one `<message/>` |
-| `not-acceptable` + `<too-far xmlns='urn:tacky:schedule:0'/>` | `at` past `max-horizon` |
-| `resource-constraint` + `<too-many xmlns='urn:tacky:schedule:0'/>` | over `max-per-chat` or `max-total` |
-| `policy-violation` + `<too-large xmlns='urn:tacky:schedule:0'/>` | the message over `max-bytes` |
+| `not-acceptable` + `<too-far xmlns='https://ns.another.im/schedule/0'/>` | `at` past `max-horizon` |
+| `resource-constraint` + `<too-many xmlns='https://ns.another.im/schedule/0'/>` | over `max-per-chat` or `max-total` |
+| `policy-violation` + `<too-large xmlns='https://ns.another.im/schedule/0'/>` | the message over `max-bytes` |
 | `item-not-found` | no such item of this user |
 | `redirect` (type `modify`), text `xmpp:<gateway domain>` | the recipient is at a domain this server passes through: ask that entity (the client follows it only to a gateway it is registered with, §3 step 1) |
 | `feature-not-implemented` | a gateway asked to change an attachment |
@@ -215,7 +215,7 @@ online resources by a headline from the scheduler:
 
 ```xml
 <message type='headline' from='example.org' to='ann@example.org'>
-  <changed xmlns='urn:tacky:schedule:0' with='bob@example.net' id='S1'
+  <changed xmlns='https://ns.another.im/schedule/0' with='bob@example.net' id='S1'
            what='released'/>
 </message>
 ```

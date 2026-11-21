@@ -1,12 +1,12 @@
-# Sealed DTLS fingerprints for direct file transfers (`urn:tacky:jingle:dtls-omemo:0`)
+# Sealed DTLS fingerprints for direct file transfers (`https://ns.another.im/jingle/dtls-omemo/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:jingle:dtls-omemo:0` (a disco feature only; no element of this namespace is ever sent). The sealed element itself is `<fingerprint xmlns='http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification'/>`. |
+| **Namespace** | `https://ns.another.im/jingle/dtls-omemo/0` (a disco feature only; no element of this namespace is ever sent). The sealed element itself is `<fingerprint xmlns='http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification'/>`. |
 | **Status** | Implemented. features.md: 🔵 MOSTLY |
 | **Since** | libtacky v1.1.0-beta1 (commit 17ae9a75, not yet in a tag) |
 | **Code** | `tacky/xmpp/modules/jinglefile.tcl` ("Sealed DTLS fingerprints"), `tacky/xmpp/modules/calls.tcl` (`jingle_seal_transport`, `jingle_open_transport`), `tacky/xmpp/modules/omemo.tcl` (`encrypt`, `encrypt_content`, `decryptElement`) |
-| **Disco feature** | `urn:tacky:jingle:dtls-omemo:0`, added by `jinglefile.tcl:constructor` when `HaveSeal` holds |
+| **Disco feature** | `https://ns.another.im/jingle/dtls-omemo/0`, added by `jinglefile.tcl:constructor` when `HaveSeal` holds |
 | **Depends on** | XEP-0166, XEP-0176, XEP-0234, XEP-0320, XEP-0343, XEP-0384 (OMEMO 0.3 and OMEMO 2), XEP-0420; the OMEMO-verified DTLS draft calls use; [JET-OMEMO 2](jingle-jet-omemo-2.md) for the profile choice |
 
 ## 1. Purpose and requirements
@@ -21,7 +21,7 @@ Jingle Message Initiation. A file transfer has no JMI, so it needs another
 way to learn that the peer device wants its fingerprint sealed.
 
 This feature is that signal: a device advertising
-`urn:tacky:jingle:dtls-omemo:0` seals its own data-channel DTLS fingerprints
+`https://ns.another.im/jingle/dtls-omemo/0` seals its own data-channel DTLS fingerprints
 and requires the peer's sealed. Requirements:
 
 - the server cannot replace a data-channel fingerprint unnoticed between two
@@ -82,7 +82,7 @@ The `<encrypted/>` is one of two profiles (`jinglefile.tcl:SealTransport`,
 `SealProfile`):
 
 - **OMEMO 2** (`urn:xmpp:omemo:2`) when this build speaks JET-OMEMO 2
-  (`HaveJet2`), the peer device advertises `urn:tacky:jingle:jet-omemo:2`,
+  (`HaveJet2`), the peer device advertises `https://ns.another.im/jingle/jet-omemo/2`,
   and the chat writes OMEMO 2 (`omemo ChatProfiles`). The fingerprint text is
   the `<body xmlns='jabber:client'/>` of the XEP-0420 envelope
   (`omemo.tcl:encrypt_content`).

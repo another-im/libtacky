@@ -1,12 +1,12 @@
-# Public push registration (`urn:tacky:push:register:0`)
+# Public push registration (`https://ns.another.im/push/register/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:push:register:0` (a XEP-0050 command node and a disco#info feature) |
+| **Namespace** | `https://ns.another.im/push/register/0` (a XEP-0050 command node and a disco#info feature) |
 | **Status** | Implemented (the client side: `push set_public_target`; the App Server is apushd) |
 | **Since** | v1.2.17 |
 | **Code** | `tacky/xmpp/modules/push.tcl` (`set_public_target`, `OnPublicRegistered`) |
-| **Disco feature** | `urn:tacky:push:register:0` on the App Server (push.another.im) |
+| **Disco feature** | `https://ns.another.im/push/register/0` on the App Server (push.another.im) |
 | **Depends on** | XEP-0357 (§5 `secret` in publish-options), XEP-0050, XEP-0004 |
 
 ## 1. Purpose
@@ -29,9 +29,9 @@ The command, one stage, at the App Server:
 ```xml
 <iq type='set' to='push.another.im' id='r1'>
   <command xmlns='http://jabber.org/protocol/commands'
-           node='urn:tacky:push:register:0' action='execute'>
+           node='https://ns.another.im/push/register/0' action='execute'>
     <x xmlns='jabber:x:data' type='submit'>
-      <field var='FORM_TYPE' type='hidden'><value>urn:tacky:push:register:0</value></field>
+      <field var='FORM_TYPE' type='hidden'><value>https://ns.another.im/push/register/0</value></field>
       <field var='push-module'><value>webpush</value></field>
       <field var='node'><value>TOKEN</value></field>
       <field var='tag'><value>TAG</value></field>

@@ -1,12 +1,12 @@
 # libtacky's own protocol extensions
 
-Every protocol extension of libtacky's own lives under `urn:tacky:*` (there
+Every protocol extension of libtacky's own lives under `https://ns.another.im/*` (there
 is no `urn:libtacky:` any more). Each one is specified in a file of this
 directory, written from what the code sends and accepts, with the code's
 `file:proc` for each rule. Where a spec and the code disagree, the code is
 right and the spec is the bug.
 
-The rule (ROBOTS.md, Rules): a new `urn:tacky` namespace, or a new version of
+The rule (ROBOTS.md, Rules): a new `https://ns.another.im/` namespace, or a new version of
 one, ships with its spec here and its row below in the same commit, and a
 change to what one sends or accepts updates its spec in that commit too.
 Work still on a branch adds its own specs when it lands.
@@ -16,9 +16,10 @@ brackets), *Legacy* (read, never written), *Removed* (neither written nor
 read any more), *Reserved* (a namespace the API
 names for a feature not implemented; nothing is sent), *Test-only* (spoken
 only between the test suites and a test peer). **Since**: the first tag that
-carried the feature. The prefixes changed twice with no migration (an older
+carried the feature. The prefixes changed three times with no migration (an older
 prefix from v0.9.9-alpha3, `urn:libtacky:` from v0.9.9-alpha6, `urn:tacky:`
-from v1.0.0-alpha7); old names are not read.
+from v1.0.0-alpha7, `https://ns.another.im/` from v1.3.0-beta4, see
+[the rename](#renamed-from-urntacky-on-2026-11-21)); old names are not read.
 
 ## The seal and the account's synced state
 
@@ -26,73 +27,150 @@ All private PEP nodes of the account, sealed to its own devices.
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
-| `urn:tacky:sealed:1` | XEP-0477 mechanism: an item encrypted to the account's own devices' seal keys and signed by the publishing device's OMEMO identity | Implemented (MOSTLY) | v1.0.0-alpha5 | [sealed-1.md](sealed-1.md) |
-| `urn:tacky:drafts-keys:0` | Each device's X25519 seal key, signed by its OMEMO identity | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-keys-0.md](drafts-keys-0.md) |
-| `urn:tacky:mute:0` | The per-chat notification policy (muted, mentions, until, back) | Implemented (under XEP-0223) | v0.9.9-alpha3 | [mute-0.md](mute-0.md) |
-| `urn:tacky:pins:0` | Pinned messages, per chat, for the account itself | Implemented (MOSTLY) | v0.9.9-alpha6 | [pins-0.md](pins-0.md) |
-| `urn:tacky:drafts:0` | A chat's unsent text, one sealed item per chat | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-0.md](drafts-0.md) |
-| `urn:tacky:drafts:1` | The first sealed-draft envelope, before `sealed:1` | Legacy | v0.9.9-alpha3 | [drafts-1.md](drafts-1.md) |
-| `urn:tacky:chatpins:0` | The chats pinned to the top of the chat list, in pin order | Implemented (MOSTLY) | v1.0.0-beta1 | [chatpins-0.md](chatpins-0.md) |
-| `urn:tacky:chatstyle:0` | Each chat's style (wallpaper, accent, dim, blur, an encrypted picture on the personal storage) and the account's default; a newer list replaces them whole | Implemented (MOSTLY) | v1.3.0 | [chatstyle-0.md](chatstyle-0.md) |
-| `urn:tacky:chatunread:0` | The chats marked unread, each with the moment it was marked; a newer list replaces the marks whole | Implemented (MOSTLY) | v1.2.4 | [chatunread-0.md](chatunread-0.md) |
-| `urn:tacky:stories-viewed:0` | The XEP-0501 stories the account viewed, each until its story expires; another device's list joined by union | Implemented (MOSTLY) | v1.3.0 | [stories-viewed-0.md](stories-viewed-0.md) |
-| `urn:tacky:tags:0` | The installation's custom chat-list tags (display filters), on every account's node | Implemented (MOSTLY) | v0.9.9-alpha6 | [tags-0.md](tags-0.md) |
-| `urn:tacky:omemo-chats:0` | The per-chat OMEMO switch and mode; a newer list replaces all choices | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-chats-0.md](omemo-chats-0.md) |
-| `urn:tacky:omemo-trust:0` | The user's OMEMO trust decisions, bound to fingerprints, merged per device | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-trust-0.md](omemo-trust-0.md) |
+| `https://ns.another.im/sealed/1` | XEP-0477 mechanism: an item encrypted to the account's own devices' seal keys and signed by the publishing device's OMEMO identity | Implemented (MOSTLY) | v1.0.0-alpha5 | [sealed-1.md](sealed-1.md) |
+| `https://ns.another.im/drafts-keys/0` | Each device's X25519 seal key, signed by its OMEMO identity | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-keys-0.md](drafts-keys-0.md) |
+| `https://ns.another.im/mute/0` | The per-chat notification policy (muted, mentions, until, back) | Implemented (under XEP-0223) | v0.9.9-alpha3 | [mute-0.md](mute-0.md) |
+| `https://ns.another.im/pins/0` | Pinned messages, per chat, for the account itself | Implemented (MOSTLY) | v0.9.9-alpha6 | [pins-0.md](pins-0.md) |
+| `https://ns.another.im/drafts/0` | A chat's unsent text, one sealed item per chat | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-0.md](drafts-0.md) |
+| `https://ns.another.im/drafts/1` | The first sealed-draft envelope, before `sealed:1` | Legacy | v0.9.9-alpha3 | [drafts-1.md](drafts-1.md) |
+| `https://ns.another.im/chatpins/0` | The chats pinned to the top of the chat list, in pin order | Implemented (MOSTLY) | v1.0.0-beta1 | [chatpins-0.md](chatpins-0.md) |
+| `https://ns.another.im/chatstyle/0` | Each chat's style (wallpaper, accent, dim, blur, an encrypted picture on the personal storage) and the account's default; a newer list replaces them whole | Implemented (MOSTLY) | v1.3.0 | [chatstyle-0.md](chatstyle-0.md) |
+| `https://ns.another.im/chatunread/0` | The chats marked unread, each with the moment it was marked; a newer list replaces the marks whole | Implemented (MOSTLY) | v1.2.4 | [chatunread-0.md](chatunread-0.md) |
+| `https://ns.another.im/stories-viewed/0` | The XEP-0501 stories the account viewed, each until its story expires; another device's list joined by union | Implemented (MOSTLY) | v1.3.0 | [stories-viewed-0.md](stories-viewed-0.md) |
+| `https://ns.another.im/tags/0` | The installation's custom chat-list tags (display filters), on every account's node | Implemented (MOSTLY) | v0.9.9-alpha6 | [tags-0.md](tags-0.md) |
+| `https://ns.another.im/omemo-chats/0` | The per-chat OMEMO switch and mode; a newer list replaces all choices | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-chats-0.md](omemo-chats-0.md) |
+| `https://ns.another.im/omemo-trust/0` | The user's OMEMO trust decisions, bound to fingerprints, merged per device | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-trust-0.md](omemo-trust-0.md) |
 
 ## OMEMO and Jingle
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
-| `urn:tacky:omemo-link:0` | OMEMO verification carried by a device-link QR (`omemo`, `ofp`, `osec`) and an HMAC'd claim on a private node | Implemented (MOSTLY) | v1.0.0-beta7 | [omemo-link-0.md](omemo-link-0.md) |
-| `urn:tacky:history-relay:0` | Messages a device cannot read, asked of a device of the account the user verified and handed over without a question, 50 at a time; the request sealed to the holder, the answer to a one-time key of the request, both padded | Implemented (MOSTLY) | v1.3.0 | [history-relay-0.md](history-relay-0.md) |
-| `urn:tacky:history-transfer:0` | The end-to-end encrypted history handed from one device of the account to another: a code from a committed per-transfer X25519 exchange compared on both screens, parts sealed under a key bound to it and to a ticket sealed to the asking device | Implemented (WIP) | v1.3.0 | [history-transfer-0.md](history-transfer-0.md) |
-| `urn:tacky:mls:0` | MLS (RFC 9420) for a group chat's messages: a group beside an ordinary XEP-0045 room, key packages one per PEP item, a member's MLS key vouched for by their OMEMO identity and added only when OMEMO would encrypt to it, a XEP-0420 envelope, whoever speaks next committing the adds and removes, `hello`/`rejoin`/`leave` markers, the room's order deciding between commits; built only with `WITH_MLS=1` | Implemented (MOSTLY, experimental) | v1.3.0 | [mls-0.md](mls-0.md) |
-| `urn:tacky:jingle:jet-omemo:2` | XEP-0391 envelope: the JET transport secret inside an OMEMO 2 / XEP-0420 envelope | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-jet-omemo-2.md](jingle-jet-omemo-2.md), full text [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
-| `urn:tacky:jingle:dtls-omemo:0` | Disco feature: a file transfer's data-channel DTLS fingerprints are sealed with OMEMO | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-dtls-omemo-0.md](jingle-dtls-omemo-0.md) |
-| `urn:tacky:p2p:0` | Session-id marker on an older build's direct-file announcement | Legacy | v0.9.9-alpha3 | [p2p-0.md](p2p-0.md) |
+| `https://ns.another.im/omemo-link/0` | OMEMO verification carried by a device-link QR (`omemo`, `ofp`, `osec`) and an HMAC'd claim on a private node | Implemented (MOSTLY) | v1.0.0-beta7 | [omemo-link-0.md](omemo-link-0.md) |
+| `https://ns.another.im/history-relay/0` | Messages a device cannot read, asked of a device of the account the user verified and handed over without a question, 50 at a time; the request sealed to the holder, the answer to a one-time key of the request, both padded | Implemented (MOSTLY) | v1.3.0 | [history-relay-0.md](history-relay-0.md) |
+| `https://ns.another.im/history-transfer/0` | The end-to-end encrypted history handed from one device of the account to another: a code from a committed per-transfer X25519 exchange compared on both screens, parts sealed under a key bound to it and to a ticket sealed to the asking device | Implemented (WIP) | v1.3.0 | [history-transfer-0.md](history-transfer-0.md) |
+| `https://ns.another.im/mls/0` | MLS (RFC 9420) for a group chat's messages: a group beside an ordinary XEP-0045 room, key packages one per PEP item, a member's MLS key vouched for by their OMEMO identity and added only when OMEMO would encrypt to it, a XEP-0420 envelope, whoever speaks next committing the adds and removes, `hello`/`rejoin`/`leave` markers, the room's order deciding between commits; built only with `WITH_MLS=1` | Implemented (MOSTLY, experimental) | v1.3.0 | [mls-0.md](mls-0.md) |
+| `https://ns.another.im/jingle/jet-omemo/2` | XEP-0391 envelope: the JET transport secret inside an OMEMO 2 / XEP-0420 envelope | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-jet-omemo-2.md](jingle-jet-omemo-2.md), full text [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
+| `https://ns.another.im/jingle/dtls-omemo/0` | Disco feature: a file transfer's data-channel DTLS fingerprints are sealed with OMEMO | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-dtls-omemo-0.md](jingle-dtls-omemo-0.md) |
+| `https://ns.another.im/p2p/0` | Session-id marker on an older build's direct-file announcement | Legacy | v0.9.9-alpha3 | [p2p-0.md](p2p-0.md) |
 
 ## Messages
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
-| `urn:tacky:otr:0` | Disco feature: this device takes OTR v3 secret chats (XEP-0364); the fallback is OTR's v3 whitespace tag, or the query | Implemented | v1.2.0 | [otr-0.md](otr-0.md) |
-| `urn:tacky:pin:0` | A message pinned for everyone in a chat: a 1:1 contact with a mutual subscription, a room's moderators, admins and owners; with a fallback body | Implemented (MOSTLY) | v1.2.3 | [pin-0.md](pin-0.md) |
-| `urn:tacky:silent:0` | A marker on a message: deliver it quietly (no sound, no banner); read beside XEP-0334's proposed `<no-notify/>` | Implemented | v1.1.4 | [silent-0.md](silent-0.md) |
-| `urn:tacky:animation:0` | A hint in a XEP-0446 `<file/>`: the video (or GIF) is an animation, drawn playing, muted and looping (a Telegram GIF through a gateway) | Implemented (read and written) | v1.1.15 | [animation-0.md](animation-0.md) |
-| `urn:tacky:schedule:0` | Scheduled messages: submit, list, change, cancel and send now at a scheduler (the user's server, or the gateway that serves the chat), headlines of each change, the release matched by origin-id | Implemented (the client side) | v1.1.4 | [schedule-0.md](schedule-0.md) |
-| `urn:tacky:contact:0` | A contact card in a message: a JID, a name and phones, with a readable fallback body | Implemented | v1.1.5 | [contact-0.md](contact-0.md) |
-| `urn:tacky:poll:0` | Polls (v1.1.5 to v1.1.21): superseded by ProcessOne's `urn:fluux:poll:0`, which libtacky speaks since v1.2.0 ([poll-fluux-0.md](poll-fluux-0.md)) | Removed | v1.1.5 | [poll-0.md](poll-0.md) |
-| `urn:tacky:live-location:0` | A location that moves for a while: corrections of one XEP-0080 message, then stopped | Implemented (read only) | v1.1.5 | [live-location-0.md](live-location-0.md) |
-| `urn:tacky:service:0` | A network's service action in a chat (a pin, a timer, a screenshot, ...), shown as a notice | Implemented (read only) | v1.1.5 | [service-0.md](service-0.md) |
-| `urn:tacky:spans:0` | Hidden links and spoilers over a message's text, with a fallback range | Implemented (read only) | v1.1.5 | [spans-0.md](spans-0.md) |
-| `urn:tacky:push:register:0` | The XEP-0357 `secret` for a push through a public App Server of ours (push.another.im) from an account on another server: an ad-hoc command, then the enable's publish-options | Implemented (the client side) | v1.2.17 | [push-register-0.md](push-register-0.md) |
-| `urn:tacky:push-hint:0` | `<no-push/>` beside an album's sources or an encrypted caption (before v1.2.0 also a vote or a poll's results): the push service skips it | Implemented | v1.1.5 | [push-hint-0.md](push-hint-0.md) |
+| `https://ns.another.im/otr/0` | Disco feature: this device takes OTR v3 secret chats (XEP-0364); the fallback is OTR's v3 whitespace tag, or the query | Implemented | v1.2.0 | [otr-0.md](otr-0.md) |
+| `https://ns.another.im/pin/0` | A message pinned for everyone in a chat: a 1:1 contact with a mutual subscription, a room's moderators, admins and owners; with a fallback body | Implemented (MOSTLY) | v1.2.3 | [pin-0.md](pin-0.md) |
+| `https://ns.another.im/silent/0` | A marker on a message: deliver it quietly (no sound, no banner); read beside XEP-0334's proposed `<no-notify/>` | Implemented | v1.1.4 | [silent-0.md](silent-0.md) |
+| `https://ns.another.im/animation/0` | A hint in a XEP-0446 `<file/>`: the video (or GIF) is an animation, drawn playing, muted and looping (a Telegram GIF through a gateway) | Implemented (read and written) | v1.1.15 | [animation-0.md](animation-0.md) |
+| `https://ns.another.im/schedule/0` | Scheduled messages: submit, list, change, cancel and send now at a scheduler (the user's server, or the gateway that serves the chat), headlines of each change, the release matched by origin-id | Implemented (the client side) | v1.1.4 | [schedule-0.md](schedule-0.md) |
+| `https://ns.another.im/contact/0` | A contact card in a message: a JID, a name and phones, with a readable fallback body | Implemented | v1.1.5 | [contact-0.md](contact-0.md) |
+| `https://ns.another.im/poll/0` | Polls (v1.1.5 to v1.1.21): superseded by ProcessOne's `urn:fluux:poll:0`, which libtacky speaks since v1.2.0 ([poll-fluux-0.md](poll-fluux-0.md)) | Removed | v1.1.5 | [poll-0.md](poll-0.md) |
+| `https://ns.another.im/live-location/0` | A location that moves for a while: corrections of one XEP-0080 message, then stopped | Implemented (read only) | v1.1.5 | [live-location-0.md](live-location-0.md) |
+| `https://ns.another.im/service/0` | A network's service action in a chat (a pin, a timer, a screenshot, ...), shown as a notice | Implemented (read only) | v1.1.5 | [service-0.md](service-0.md) |
+| `https://ns.another.im/spans/0` | Hidden links and spoilers over a message's text, with a fallback range | Implemented (read only) | v1.1.5 | [spans-0.md](spans-0.md) |
+| `https://ns.another.im/push/register/0` | The XEP-0357 `secret` for a push through a public App Server of ours (push.another.im) from an account on another server: an ad-hoc command, then the enable's publish-options | Implemented (the client side) | v1.2.17 | [push-register-0.md](push-register-0.md) |
+| `https://ns.another.im/push-hint/0` | `<no-push/>` beside an album's sources or an encrypted caption (before v1.2.0 also a vote or a poll's results): the push service skips it | Implemented | v1.1.5 | [push-hint-0.md](push-hint-0.md) |
 
 ## Gateways
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
-| `urn:tacky:mtproto-e2e:0` | Telegram secret chats relayed by a gateway: the DH halves and MTProto 2.0 ciphertext between Telegram and the one device that owns a chat, iq by iq; the offline nudge; files by XEP-0363 | Implemented (the device side) | v1.1.3 | [mtproto-e2e-0.md](mtproto-e2e-0.md) |
-| `urn:tacky:mtproto-direct:0` | Telegram-style secret chats between two XMPP devices: the DH halves (fixed group) and MTProto 2.0 ciphertext iq by iq between the two full JIDs, no gateway; experimental | Implemented (WIP, experimental) | v1.2.0 | [mtproto-direct-0.md](mtproto-direct-0.md) |
-| `urn:tacky:matrix-e2e:0` | Matrix end-to-end encryption through a gateway: device registration and keys by iq, the gateway's per-device queue (to-device, device-list changes, key counts), Megolm room events on messages, redactions, 1:1 calls as the Matrix VoIP events (the gateway advertising `urn:tacky:matrix-e2e:0#calls`); the account's cross-signing seeds (and, since 1.3.0, the key backup's key) sealed on `urn:tacky:matrix-secrets:0`, verified users on `urn:tacky:matrix-verified:0`; since 1.3.0 the account's Megolm sessions in the homeserver's key backup through `<backup/>` iqs | Implemented (the device side; key backup WIP) | v1.2.0 | [matrix-e2e-0.md](matrix-e2e-0.md) |
-| `urn:tacky:matrix-rtc:0` | MatrixRTC calls through a Matrix gateway (MSC4143, generations A and B): membership, slot and ring events of a room sent by iq (state keys checked, sticky and delayed events, the delayed leave as a dead man's switch) and forwarded on messages, the room's call state read by iq, the gateway's foci, OpenID tokens for lk-jwt-service and MSC4195 tokens; media keys ride matrix-e2e:0's Olm to-device | Implemented (the device side, WIP) | v1.3.0 | [matrix-rtc-0.md](matrix-rtc-0.md) |
-| `urn:tacky:signal-e2e:0` | Signal chats relayed by a gateway, the Signal Protocol on the device: linking as a Signal linked device, pre-key bundles, envelopes and sends iq by iq, the gateway a key-less courier | Reserved (design + API stubs; the session layer to come; WIP) | v1.2.0 | [signal-e2e-0.md](signal-e2e-0.md) |
+| `https://ns.another.im/mtproto-e2e/0` | Telegram secret chats relayed by a gateway: the DH halves and MTProto 2.0 ciphertext between Telegram and the one device that owns a chat, iq by iq; the offline nudge; files by XEP-0363 | Implemented (the device side) | v1.1.3 | [mtproto-e2e-0.md](mtproto-e2e-0.md) |
+| `https://ns.another.im/mtproto-direct/0` | Telegram-style secret chats between two XMPP devices: the DH halves (fixed group) and MTProto 2.0 ciphertext iq by iq between the two full JIDs, no gateway; experimental | Implemented (WIP, experimental) | v1.2.0 | [mtproto-direct-0.md](mtproto-direct-0.md) |
+| `https://ns.another.im/matrix-e2e/0` | Matrix end-to-end encryption through a gateway: device registration and keys by iq, the gateway's per-device queue (to-device, device-list changes, key counts), Megolm room events on messages, redactions, 1:1 calls as the Matrix VoIP events (the gateway advertising `https://ns.another.im/matrix-e2e/0#calls`); the account's cross-signing seeds (and, since 1.3.0, the key backup's key) sealed on `https://ns.another.im/matrix-secrets/0`, verified users on `https://ns.another.im/matrix-verified/0`; since 1.3.0 the account's Megolm sessions in the homeserver's key backup through `<backup/>` iqs | Implemented (the device side; key backup WIP) | v1.2.0 | [matrix-e2e-0.md](matrix-e2e-0.md) |
+| `https://ns.another.im/matrix-rtc/0` | MatrixRTC calls through a Matrix gateway (MSC4143, generations A and B): membership, slot and ring events of a room sent by iq (state keys checked, sticky and delayed events, the delayed leave as a dead man's switch) and forwarded on messages, the room's call state read by iq, the gateway's foci, OpenID tokens for lk-jwt-service and MSC4195 tokens; media keys ride matrix-e2e:0's Olm to-device | Implemented (the device side, WIP) | v1.3.0 | [matrix-rtc-0.md](matrix-rtc-0.md) |
+| `https://ns.another.im/signal-e2e/0` | Signal chats relayed by a gateway, the Signal Protocol on the device: linking as a Signal linked device, pre-key bundles, envelopes and sends iq by iq, the gateway a key-less courier | Reserved (design + API stubs; the session layer to come; WIP) | v1.2.0 | [signal-e2e-0.md](signal-e2e-0.md) |
 
 ## Presence, services and files
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
-| `urn:tacky:pep-expiry:0` | `<expires at/>` inside a XEP-0107 mood or XEP-0108 activity: a status that ends by itself | Implemented (MOSTLY) | v1.1.0-beta1 | [pep-expiry-0.md](pep-expiry-0.md) |
-| `urn:tacky:directory:0` | Listing oneself in a people directory (name, phone, personal code); the search is XEP-0055 | Implemented (MOSTLY, under XEP-0055) | v1.1.0-beta1 | [directory-0.md](directory-0.md) |
-| `urn:tacky:storage:0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
-| `urn:tacky:pie:0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (MOSTLY) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
-| `urn:tacky:client-access:0` | A XEP-0494 client's sessions (resource, address, online or hibernated, since), push registrations and last address, from anotherim-server's mod_client_access | Implemented, client side (MOSTLY, under XEP-0494) | v1.1.8 | [client-access-0.md](client-access-0.md) |
+| `https://ns.another.im/pep-expiry/0` | `<expires at/>` inside a XEP-0107 mood or XEP-0108 activity: a status that ends by itself | Implemented (MOSTLY) | v1.1.0-beta1 | [pep-expiry-0.md](pep-expiry-0.md) |
+| `https://ns.another.im/directory/0` | Listing oneself in a people directory (name, phone, personal code); the search is XEP-0055 | Implemented (MOSTLY, under XEP-0055) | v1.1.0-beta1 | [directory-0.md](directory-0.md) |
+| `https://ns.another.im/storage/0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
+| `https://ns.another.im/pie/0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (MOSTLY) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
+| `https://ns.another.im/client-access/0` | A XEP-0494 client's sessions (resource, address, online or hibernated, since), push registrations and last address, from anotherim-server's mod_client_access | Implemented, client side (MOSTLY, under XEP-0494) | v1.1.8 | [client-access-0.md](client-access-0.md) |
 
 ## Test-only
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
-| `urn:tacky:relay:0` | Commands to the stream core's test relay on loopback | Test-only | v1.0.0-alpha6 | [relay-0.md](relay-0.md) |
+| `https://ns.another.im/relay/0` | Commands to the stream core's test relay on loopback | Test-only | v1.0.0-alpha6 | [relay-0.md](relay-0.md) |
 
-`urn:tacky:test:*` names exist only inside test suites and have no spec.
+`https://ns.another.im/test/*` names exist only inside test suites and have no spec.
+
+## Renamed from urn:tacky:* on 2026-11-21
+
+`urn:tacky` is not a registered URN namespace, so from v1.3.0-beta4 every
+name of ours is a URI under a domain we hold: `urn:tacky:A:B:n` became
+`https://ns.another.im/A/B/n`, a `#fragment` stays
+(`https://ns.another.im/matrix-e2e/0#calls`), and a prefix test on
+`urn:tacky:` tests `https://ns.another.im/`. The switch is hard, with no
+dual read and no aliases: a peer or a private PEP node still on the old
+names (a 1.2 device's drafts, pins, mutes, OMEMO lists) is not read. The spec
+files keep their names (`pin-0.md`). The rename table shared by every
+project of ours is `/data/another-im/ns-rename-2026-11-21.tsv` in the
+workspace; libtacky's names:
+
+| Old | New |
+|---|---|
+| `urn:tacky:animation:0` | `https://ns.another.im/animation/0` |
+| `urn:tacky:autofetch:0` | `https://ns.another.im/autofetch/0` |
+| `urn:tacky:callinbox:0` | `https://ns.another.im/callinbox/0` |
+| `urn:tacky:chatpins:0` | `https://ns.another.im/chatpins/0` |
+| `urn:tacky:chatstyle:0` | `https://ns.another.im/chatstyle/0` |
+| `urn:tacky:chatunread:0` | `https://ns.another.im/chatunread/0` |
+| `urn:tacky:client-access:0` | `https://ns.another.im/client-access/0` |
+| `urn:tacky:contact:0` | `https://ns.another.im/contact/0` |
+| `urn:tacky:dice:0` | `https://ns.another.im/dice/0` |
+| `urn:tacky:directory:0` | `https://ns.another.im/directory/0` |
+| `urn:tacky:drafts:0` | `https://ns.another.im/drafts/0` |
+| `urn:tacky:drafts:1` | `https://ns.another.im/drafts/1` |
+| `urn:tacky:drafts-keys:0` | `https://ns.another.im/drafts-keys/0` |
+| `urn:tacky:history-relay:0` | `https://ns.another.im/history-relay/0` |
+| `urn:tacky:history-transfer:0` | `https://ns.another.im/history-transfer/0` |
+| `urn:tacky:jingle:dtls-omemo:0` | `https://ns.another.im/jingle/dtls-omemo/0` |
+| `urn:tacky:jingle:gateway-sas:0` | `https://ns.another.im/jingle/gateway-sas/0` |
+| `urn:tacky:jingle:jet-omemo:2` | `https://ns.another.im/jingle/jet-omemo/2` |
+| `urn:tacky:live-location:0` | `https://ns.another.im/live-location/0` |
+| `urn:tacky:mail:0` | `https://ns.another.im/mail/0` |
+| `urn:tacky:matrix-e2e:0` | `https://ns.another.im/matrix-e2e/0` |
+| `urn:tacky:matrix-rtc:0` | `https://ns.another.im/matrix-rtc/0` |
+| `urn:tacky:matrix-secrets:0` | `https://ns.another.im/matrix-secrets/0` |
+| `urn:tacky:matrix-verified:0` | `https://ns.another.im/matrix-verified/0` |
+| `urn:tacky:mls:0` | `https://ns.another.im/mls/0` |
+| `urn:tacky:mtproto-direct:0` | `https://ns.another.im/mtproto-direct/0` |
+| `urn:tacky:mtproto-e2e:0` | `https://ns.another.im/mtproto-e2e/0` |
+| `urn:tacky:mute:0` | `https://ns.another.im/mute/0` |
+| `urn:tacky:omemo-chats:0` | `https://ns.another.im/omemo-chats/0` |
+| `urn:tacky:omemo-link:0` | `https://ns.another.im/omemo-link/0` |
+| `urn:tacky:omemo-trust:0` | `https://ns.another.im/omemo-trust/0` |
+| `urn:tacky:openpgp-secret:0` | `https://ns.another.im/openpgp-secret/0` |
+| `urn:tacky:otr:0` | `https://ns.another.im/otr/0` |
+| `urn:tacky:p2p:0` | `https://ns.another.im/p2p/0` |
+| `urn:tacky:pep-expiry:0` | `https://ns.another.im/pep-expiry/0` |
+| `urn:tacky:pie:0` | `https://ns.another.im/pie/0` |
+| `urn:tacky:pin:0` | `https://ns.another.im/pin/0` |
+| `urn:tacky:pins:0` | `https://ns.another.im/pins/0` |
+| `urn:tacky:poll:0` | `https://ns.another.im/poll/0` |
+| `urn:tacky:push` | `https://ns.another.im/push` |
+| `urn:tacky:push:fcm:0` | `https://ns.another.im/push/fcm/0` |
+| `urn:tacky:push-hint:0` | `https://ns.another.im/push-hint/0` |
+| `urn:tacky:push:register:0` | `https://ns.another.im/push/register/0` |
+| `urn:tacky:push:sealed-signals:0` | `https://ns.another.im/push/sealed-signals/0` |
+| `urn:tacky:push:webpush:0` | `https://ns.another.im/push/webpush/0` |
+| `urn:tacky:refused:0` | `https://ns.another.im/refused/0` |
+| `urn:tacky:relay:0` | `https://ns.another.im/relay/0` |
+| `urn:tacky:room:1` | `https://ns.another.im/room/1` |
+| `urn:tacky:schedule:0` | `https://ns.another.im/schedule/0` |
+| `urn:tacky:sealed:1` | `https://ns.another.im/sealed/1` |
+| `urn:tacky:service:0` | `https://ns.another.im/service/0` |
+| `urn:tacky:signal-e2e:0` | `https://ns.another.im/signal-e2e/0` |
+| `urn:tacky:silent:0` | `https://ns.another.im/silent/0` |
+| `urn:tacky:spans:0` | `https://ns.another.im/spans/0` |
+| `urn:tacky:storage:0` | `https://ns.another.im/storage/0` |
+| `urn:tacky:stories-viewed:0` | `https://ns.another.im/stories-viewed/0` |
+| `urn:tacky:tags:0` | `https://ns.another.im/tags/0` |
+| `urn:tacky:test:deep` | `https://ns.another.im/test/deep` |
+| `urn:tacky:test:greet` | `https://ns.another.im/test/greet` |
+| `urn:tacky:test:who` | `https://ns.another.im/test/who` |
+| `urn:tacky:test:*` | `https://ns.another.im/test/*` |

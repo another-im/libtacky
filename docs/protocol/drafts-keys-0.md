@@ -1,12 +1,12 @@
-# Seal keys (`urn:tacky:drafts-keys:0`)
+# Seal keys (`https://ns.another.im/drafts-keys/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:drafts-keys:0` (PEP node and payload) |
-| **Status** | Implemented, part of the `urn:tacky:sealed:1` row in docs/features.md (🔵 MOSTLY) |
-| **Since** | v0.9.9-alpha3 (under an older prefix); `urn:tacky:drafts-keys:0` since v1.0.0-alpha7 |
+| **Namespace** | `https://ns.another.im/drafts-keys/0` (PEP node and payload) |
+| **Status** | Implemented, part of the `https://ns.another.im/sealed/1` row in docs/features.md (🔵 MOSTLY) |
+| **Since** | v0.9.9-alpha3 (under an older prefix); `https://ns.another.im/drafts-keys/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/pte_seal.tcl` (`PublishOwnKey`, `ApplyKeyItem`, `VerifiedKey`, `RetireOwnKeys`, `keyMessage`), `tacky/xmpp/modules/keypair.tcl` |
-| **Disco feature** | `urn:tacky:drafts-keys:0+notify` (`pte_seal.tcl:constructor`) |
+| **Disco feature** | `https://ns.another.im/drafts-keys/0+notify` (`pte_seal.tcl:constructor`) |
 | **Depends on** | XEP-0163, XEP-0223, XEP-0384 (device ids, identity keys), [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -22,7 +22,7 @@ now serves every sealed node.
 
 ## 2. Version history
 
-- `urn:tacky:drafts-keys:0` since v1.0.0-alpha7; `urn:libtacky:drafts-keys:0`
+- `https://ns.another.im/drafts-keys/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7); `urn:libtacky:drafts-keys:0`
   v0.9.9-alpha6 to v1.0.0-alpha6, and an older prefix before that (since
   v0.9.9-alpha3). The old nodes are not read; keys are published again
   under the new name.
@@ -35,7 +35,7 @@ One item per device, the item id the device's OMEMO device id
 
 ```xml
 <item id='1288811541'>
-  <key xmlns='urn:tacky:drafts-keys:0' device='1288811541'>
+  <key xmlns='https://ns.another.im/drafts-keys/0' device='1288811541'>
     <pub>9fN2…(32 bytes, base64)…=</pub>
     <sig>Zp0q…(64 bytes, base64)…==</sig>
   </key>
@@ -48,14 +48,14 @@ One item per device, the item id the device's OMEMO device id
   identity key over (`keyMessage`):
 
   ```
-  "urn:tacky:drafts-keys:0" 0x00 accountBareJid 0x00 deviceId(u32 BE) pub
+  "https://ns.another.im/drafts-keys/0" 0x00 accountBareJid 0x00 deviceId(u32 BE) pub
   ```
 
 The keys are public; the items are not sealed.
 
 ## 4. Node and configuration
 
-PEP node `urn:tacky:drafts-keys:0` on the account, published with the
+PEP node `https://ns.another.im/drafts-keys/0` on the account, published with the
 private publish-options of [sealed-1.md §4](sealed-1.md#4-node-and-configuration)
 and `pubsub#max_items` = `max` (`privateOptions max`): whitelist,
 persistent, `send_last_published_item` never. Read with an `items` request

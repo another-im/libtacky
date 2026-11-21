@@ -1,8 +1,8 @@
-# A status that ends by itself (`urn:tacky:pep-expiry:0`)
+# A status that ends by itself (`https://ns.another.im/pep-expiry/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:pep-expiry:0` (the `<expires/>` element) |
+| **Namespace** | `https://ns.another.im/pep-expiry/0` (the `<expires/>` element) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY |
 | **Since** | libtacky v1.1.0-beta1 |
 | **Code** | `tacky/xmpp/modules/pepexpiry.tcl`, `tacky/xmpp/modules/mood.tcl`, `tacky/xmpp/modules/activity.tcl` |
@@ -38,7 +38,7 @@ One optional element inside the XEP-0107 `<mood/>` or the XEP-0108
         <mood xmlns='http://jabber.org/protocol/mood'>
           <stressed/>
           <text>In a meeting</text>
-          <expires xmlns='urn:tacky:pep-expiry:0' at='2026-10-21T18:00:00Z'/>
+          <expires xmlns='https://ns.another.im/pep-expiry/0' at='2026-10-21T18:00:00Z'/>
         </mood>
       </item>
     </publish>
@@ -50,7 +50,7 @@ One optional element inside the XEP-0107 `<mood/>` or the XEP-0108
 <activity xmlns='http://jabber.org/protocol/activity'>
   <working><in_a_meeting/></working>
   <text>Planning</text>
-  <expires xmlns='urn:tacky:pep-expiry:0' at='2026-10-21T18:30:00.500000Z'/>
+  <expires xmlns='https://ns.another.im/pep-expiry/0' at='2026-10-21T18:30:00.500000Z'/>
 </activity>
 ```
 

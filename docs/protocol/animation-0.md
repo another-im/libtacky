@@ -1,8 +1,8 @@
-# Animations (`urn:tacky:animation:0`)
+# Animations (`https://ns.another.im/animation/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:animation:0` (an element in a XEP-0446 `<file/>`) |
+| **Namespace** | `https://ns.another.im/animation/0` (an element in a XEP-0446 `<file/>`) |
 | **Status** | Implemented (read and written; written by libtacky since v1.3.0 and by tackygram) |
 | **Since** | v1.1.15 |
 | **Code** | `tacky/xmpp/modules/message.tcl`: read by `MergeFileMetadata` (which `ExtractSfsAttachments` and `ExtractSimsAttachments` call), written by `SfsNode`, `ShareNodes` and `LegacySimsNode` for `send_file -animation` and `send_album` (`AnimationMime`) |
@@ -58,7 +58,7 @@ An empty element, a child of the XEP-0446 `<file/>` of a share:
       <height>854</height>
       <length>2400</length>
       <hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>...</hash>
-      <animation xmlns='urn:tacky:animation:0'/>
+      <animation xmlns='https://ns.another.im/animation/0'/>
     </file>
     <sources>
       <url-data xmlns='http://jabber.org/protocol/url-data'

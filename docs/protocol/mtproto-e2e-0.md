@@ -1,4 +1,4 @@
-# urn:tacky:mtproto-e2e:0 — Telegram secret chats relayed by a gateway
+# https://ns.another.im/mtproto-e2e/0 — Telegram secret chats relayed by a gateway
 
 Status: Implemented (since 1.1.3). Code: `tacky/xmpp/modules/mtproto.tcl`
 (the device), `tacky/xmpp/mtproto.tcl` (the end-to-end protocol, no XMPP),
@@ -48,7 +48,7 @@ A text message's envelope is under 2 KiB; files never ride in stanzas
 ## Discovery
 
 - The gateway's domain D, every `<peer>@D` and every `<peer>@D/e2e-N`
-  advertise `urn:tacky:mtproto-e2e:0` in disco#info (so a contact's
+  advertise `https://ns.another.im/mtproto-e2e/0` in disco#info (so a contact's
   XEP-0115 caps carry it). A device offers a secret chat with a contact
   when the contact is a transport's user (its domain is a bare JID in the
   roster at subscription to or both) and its caps or its domain's
@@ -60,7 +60,7 @@ A text message's envelope is under 2 KiB; files never ride in stanzas
 
 ## Device → gateway
 
-All in `urn:tacky:mtproto-e2e:0`. Bytes are base64; integers decimal (int64
+All in `https://ns.another.im/mtproto-e2e/0`. Bytes are base64; integers decimal (int64
 as decimal strings).
 
 | iq | to | child | result | errors |
@@ -164,7 +164,7 @@ Not in the namespace's iqs: when an item is queued for an owner that is
 offline, the gateway sends once per chat, until the next acknowledgement,
 an ordinary `<message type='chat'>` from `<peer>@D` to the user's bare JID
 with a body ("New message in your Telegram secret chat") and a child
-`<notice xmlns='urn:tacky:mtproto-e2e:0' chat='C'/>`, storable and pushable
+`<notice xmlns='https://ns.another.im/mtproto-e2e/0' chat='C'/>`, storable and pushable
 like any message: it holds nothing but the fact. A device turns such a
 message into the event `mtproto <Nudge> -chat <peer>@D/e2e-C` rather than a
 row when it comes, and leaves it out of the history when it comes from the

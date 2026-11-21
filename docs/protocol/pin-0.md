@@ -1,12 +1,12 @@
-# Shared pins (`urn:tacky:pin:0`)
+# Shared pins (`https://ns.another.im/pin/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:pin:0` (message payload and disco feature) |
+| **Namespace** | `https://ns.another.im/pin/0` (message payload and disco feature) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
 | **Since** | v1.2.3 |
 | **Code** | `tacky/xmpp/modules/chats.tcl` (`pin_shared`, `unpin_shared`, `shared_pins`, `SharedPinVerdict`, `AdminNow`, `ApplySharedPin`); `message.tcl` `ParsePatch` |
-| **Disco feature** | `urn:tacky:pin:0` (`chats.tcl:constructor`) |
+| **Disco feature** | `https://ns.another.im/pin/0` (`chats.tcl:constructor`) |
 | **Depends on** | XEP-0045, XEP-0359, XEP-0421, XEP-0428, XEP-0334, XEP-0384 |
 
 ## 1. Purpose and requirements
@@ -33,7 +33,7 @@ A message to the chat (type `chat` or `groupchat`):
 ```xml
 <message to='council@rooms.example.org' type='groupchat' id='pin-1730000000000000'>
   <origin-id xmlns='urn:xmpp:sid:0' id='pin-1730000000000000'/>
-  <pin xmlns='urn:tacky:pin:0' id='1729511234567890' action='pin'/>
+  <pin xmlns='https://ns.another.im/pin/0' id='1729511234567890' action='pin'/>
   <store xmlns='urn:xmpp:hints'/>
 </message>
 ```
@@ -124,4 +124,4 @@ pins (Conversations, Dino, Fluux, Kaidan ignore the element). A 1.2.x
 reader takes the bodiless form in a 1:1 chat; in a room it drops a
 bodiless groupchat message live and reads the marker from the room's
 archive. Clients reading this namespace
-advertise `urn:tacky:pin:0`.
+advertise `https://ns.another.im/pin/0`.

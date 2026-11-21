@@ -1,12 +1,12 @@
-# Stories viewed (`urn:tacky:stories-viewed:0`)
+# Stories viewed (`https://ns.another.im/stories-viewed/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:stories-viewed:0` (node and payload) |
+| **Namespace** | `https://ns.another.im/stories-viewed/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY, the XEP-0501 row) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/stories.tcl` (`mark_viewed`, `ViewedItem`, `ApplyViewedItem`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `urn:tacky:stories-viewed:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/stories-viewed/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, XEP-0501, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -24,8 +24,8 @@ viewed mark must not.
 
 ## 2. Version history
 
-- `urn:tacky:stories-viewed:0`: the only version. Always sealed under
-  `urn:tacky:sealed:1`.
+- `https://ns.another.im/stories-viewed/0`: the only version. Always sealed under
+  `https://ns.another.im/sealed/1`.
 
 ## 3. Wire format
 
@@ -33,7 +33,7 @@ The plaintext (the payload sealed into the item), built by
 `tacky/xmpp/modules/stories.tcl:ViewedItem`:
 
 ```xml
-<stories xmlns='urn:tacky:stories-viewed:0'>
+<stories xmlns='https://ns.another.im/stories-viewed/0'>
   <story jid='alice@example.org' id='5a7c0e1f9b2d4c6e8f10a2b3' expires='1794979908'/>
 </stories>
 ```
@@ -47,7 +47,7 @@ The plaintext (the payload sealed into the item), built by
   a story not seen here yet a week from the view).
 - No other attributes or children are written.
 
-On the node it is a XEP-0477 item under `urn:tacky:sealed:1`, item id
+On the node it is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, stamped with the list's own stamp, with the publish-options of
 [chatpins-0.md](chatpins-0.md) section 3 (whitelist, persistent, one item,
 `send_last_published_item` never).
@@ -55,7 +55,7 @@ On the node it is a XEP-0477 item under `urn:tacky:sealed:1`, item id
 ## 4. Node and configuration
 
 As [chatpins-0.md](chatpins-0.md) section 4, under the node
-`urn:tacky:stories-viewed:0`.
+`https://ns.another.im/stories-viewed/0`.
 
 ## 5. Processing
 
@@ -79,12 +79,12 @@ Writer:
 Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 `stories.tcl:ApplyViewedItem`):
 
-1. The item must be a PTE element under `urn:tacky:sealed:1`, `by` this
+1. The item must be a PTE element under `https://ns.another.im/sealed/1`, `by` this
    account, sealed to this device and signed by this device or another of
    ours the user verified ([sealed-1.md](sealed-1.md)); otherwise it is
    refused and logged with a fixed reason.
 2. A stamp no newer than `viewed_ts` is ignored.
-3. The plaintext must be `<stories xmlns='urn:tacky:stories-viewed:0'/>`,
+3. The plaintext must be `<stories xmlns='https://ns.another.im/stories-viewed/0'/>`,
    else the item is not read. A `<story/>` whose `jid` is no bare JID,
    whose `id` is empty or over 256 characters, or whose `expires` is no
    integer or has passed is left out; an expiry more than a week ahead is

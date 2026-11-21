@@ -1,12 +1,12 @@
-# JET-OMEMO 2 (`urn:tacky:jingle:jet-omemo:2`)
+# JET-OMEMO 2 (`https://ns.another.im/jingle/jet-omemo/2`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:jingle:jet-omemo:2` (the `<secret/>` element, the XEP-0391 `<security/>` `type`, and the disco feature) |
+| **Namespace** | `https://ns.another.im/jingle/jet-omemo/2` (the `<secret/>` element, the XEP-0391 `<security/>` `type`, and the disco feature) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY. Full specification, XEP-shaped for the XSF: [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
 | **Since** | libtacky v1.1.0-beta1 (commit 17ae9a75, not yet in a tag) |
 | **Code** | `tacky/xmpp/modules/jinglefile.tcl` (`JetProfile`, `Jet2Security`, `OpenJet2`, `HandleSessionInitiate`, `ShipInitiate`), `tacky/xmpp/modules/omemo.tcl` (`encrypt_content`, `decrypt_content`, `OpenEnvelope`), `tacky/xmpp/sce.tcl` |
-| **Disco feature** | `urn:tacky:jingle:jet-omemo:2`, added by `jinglefile.tcl:constructor` when `HaveJet2` holds |
+| **Disco feature** | `https://ns.another.im/jingle/jet-omemo/2`, added by `jinglefile.tcl:constructor` when `HaveJet2` holds |
 | **Depends on** | XEP-0166, XEP-0234, XEP-0384 (OMEMO 2), XEP-0391, XEP-0420 |
 
 This page is the short card for the index. The proposal is the
@@ -32,7 +32,7 @@ cipher.
 The secret (`jinglefile.tcl:Jet2Security`):
 
 ```xml
-<secret xmlns='urn:tacky:jingle:jet-omemo:2'
+<secret xmlns='https://ns.another.im/jingle/jet-omemo/2'
         sid='851ba2' name='a-file-offer'
         cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'>BASE64(key || iv)</secret>
 ```
@@ -46,7 +46,7 @@ xmlns='urn:xmpp:omemo:2'/>` is the child of the JET `<security/>`
 ```xml
 <security xmlns='urn:xmpp:jingle:jet:0' name='a-file-offer'
           cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'
-          type='urn:tacky:jingle:jet-omemo:2'>
+          type='https://ns.another.im/jingle/jet-omemo/2'>
   <encrypted xmlns='urn:xmpp:omemo:2'>
     <header sid='27183'>
       <keys jid='romeo@montague.lit'><key rid='31415'>...</key></keys>
@@ -79,7 +79,7 @@ identifiers.
 
 **Choosing the profile** (`jinglefile.tcl:JetProfile`): with a peer device
 advertising `urn:xmpp:jingle:jet:0`, JET-OMEMO 2 when this build has it, the
-device advertises `urn:tacky:jingle:jet-omemo:2` and the chat's OMEMO
+device advertises `https://ns.another.im/jingle/jet-omemo/2` and the chat's OMEMO
 profiles include OMEMO 2; AES-256-GCM when the device advertises it, else
 AES-128-GCM. To such a device in such a chat (or one whose profiles cannot
 be told) it is JET-OMEMO 2 or no JET: never XEP-0396, the file going by
@@ -129,7 +129,7 @@ offer is refused `<not-acceptable/>` before its secret is opened
 See the proposal, §8. The server sees the file's name, size, media type and
 the hash of the ciphertext, and the ICE candidates; the data channel's DTLS
 fingerprint is protected separately by
-[urn:tacky:jingle:dtls-omemo:0](jingle-dtls-omemo-0.md).
+[https://ns.another.im/jingle/dtls-omemo/0](jingle-dtls-omemo-0.md).
 
 Replay: the secret is bound to our bare JID and to a five-minute window, not
 to a device, so the server can replay a session-initiate to another of our

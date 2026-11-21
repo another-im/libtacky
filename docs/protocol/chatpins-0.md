@@ -1,12 +1,12 @@
-# Pinned chats (`urn:tacky:chatpins:0`)
+# Pinned chats (`https://ns.another.im/chatpins/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:chatpins:0` (node and payload) |
+| **Namespace** | `https://ns.another.im/chatpins/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | libtacky v1.0.0-beta1 |
 | **Code** | `tacky/xmpp/modules/chatlist.tcl` (`pin`, `unpin`, `move`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `urn:tacky:chatpins:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/chatpins/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -21,8 +21,8 @@ this list pins any chat: a one-to-one chat, a room, a room private message.
 
 ## 2. Version history
 
-- `urn:tacky:chatpins:0`: the only version. Always sealed under
-  `urn:tacky:sealed:1`.
+- `https://ns.another.im/chatpins/0`: the only version. Always sealed under
+  `https://ns.another.im/sealed/1`.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -33,7 +33,7 @@ The plaintext (the payload sealed into the item), built by
 `tacky/xmpp/modules/chatlist.tcl:PinsItem`:
 
 ```xml
-<chats xmlns='urn:tacky:chatpins:0'>
+<chats xmlns='https://ns.another.im/chatpins/0'>
   <chat jid='alice@example.org'/>
   <chat jid='team@conference.example.org?join'/>
   <chat jid='team@conference.example.org/bob'/>
@@ -46,16 +46,16 @@ The plaintext (the payload sealed into the item), built by
   message.
 - No other attributes or children are written.
 
-On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
+On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, stamped with the list's own stamp (section 5):
 
 ```xml
 <iq type='set' id='p1'>
   <pubsub xmlns='http://jabber.org/protocol/pubsub'>
-    <publish node='urn:tacky:chatpins:0'>
+    <publish node='https://ns.another.im/chatpins/0'>
       <item id='current'>
-        <encrypted xmlns='urn:xmpp:pte:0' by='me@example.org' type='urn:tacky:sealed:1'>
-          <sealed xmlns='urn:tacky:sealed:1' ts='2026-10-21T09:14:03Z' usec='512331'>
+        <encrypted xmlns='urn:xmpp:pte:0' by='me@example.org' type='https://ns.another.im/sealed/1'>
+          <sealed xmlns='https://ns.another.im/sealed/1' ts='2026-10-21T09:14:03Z' usec='512331'>
             <payload iv='...'>...</payload>
             <key rid='1234567'>...</key>
             <key rid='7654321'>...</key>
@@ -79,7 +79,7 @@ On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
 
 ## 4. Node and configuration
 
-- Node `urn:tacky:chatpins:0` on the account's own PEP service, one item,
+- Node `https://ns.another.im/chatpins/0` on the account's own PEP service, one item,
   id `current` (`tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list`, `ITEM`).
 - Publish-options (`tacky/xmpp/modules/pte_seal.tcl:privateOptions` with 1):
   `pubsub#persist_items` true, `pubsub#max_items` 1,
@@ -120,14 +120,14 @@ Writer:
 Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 `chatlist.tcl:ApplyPinsItem`):
 
-1. The item must be a PTE element under `urn:tacky:sealed:1`, `by` this
+1. The item must be a PTE element under `https://ns.another.im/sealed/1`, `by` this
    account, carrying a stamp; it must verify and open as
    [sealed-1.md](sealed-1.md) says, signed by this device or another of ours the user verified (`-signer verified`;
    one blind trust alone takes is ignored, `UNVERIFIED`, and read again once
    verified).
    Otherwise it is refused, logged with a fixed reason, never its content.
 2. A stamp no newer than `chatlist_pinned_ts` is ignored.
-3. The plaintext must be `<chats xmlns='urn:tacky:chatpins:0'/>`, else the
+3. The plaintext must be `<chats xmlns='https://ns.another.im/chatpins/0'/>`, else the
    item is not read. A `<chat/>` whose `jid` is no chat JID
    (`chatsync.tcl:IsChatJid`) is left out; a repeated one is kept once, at
    its first place.

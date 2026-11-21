@@ -1,12 +1,12 @@
-# OMEMO verification through a device link (`urn:tacky:omemo-link:0`)
+# OMEMO verification through a device link (`https://ns.another.im/omemo-link/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:omemo-link:0` (PEP node and `<claim/>` element); the link's `omemo`, `ofp` and `osec` URI parameters |
+| **Namespace** | `https://ns.another.im/omemo-link/0` (PEP node and `<claim/>` element); the link's `omemo`, `ofp` and `osec` URI parameters |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (not tried on two phones by hand) |
 | **Since** | libtacky v1.0.0-beta7 |
 | **Code** | `tacky/xmpp/modules/omemolink.tcl`, `tacky/xmpp/modules/account.tcl` (`LoginUri`, `LinkToken`, `add_from_uri`) |
-| **Disco feature** | `urn:tacky:omemo-link:0+notify` (omemolink.tcl constructor, `caps addFeature`) |
+| **Disco feature** | `https://ns.another.im/omemo-link/0+notify` (omemolink.tcl constructor, `caps addFeature`) |
 | **Depends on** | RFC 5122 / XEP-0147 URIs, XEP-0163 PEP, XEP-0223 private PEP, XEP-0384 OMEMO, XEP-0484 (FAST, the link's token) |
 
 ## 1. Purpose and requirements
@@ -53,15 +53,15 @@ when it has an OMEMO identity (`account.tcl:LinkToken`,
 ### 3.2 The claim
 
 The scanning device publishes one item to its account's own PEP node
-`urn:tacky:omemo-link:0`, item id its own device id
+`https://ns.another.im/omemo-link/0`, item id its own device id
 (`omemolink.tcl:SendClaim`):
 
 ```xml
 <iq type='set' id='p1'>
   <pubsub xmlns='http://jabber.org/protocol/pubsub'>
-    <publish node='urn:tacky:omemo-link:0'>
+    <publish node='https://ns.another.im/omemo-link/0'>
       <item id='4711'>
-        <claim xmlns='urn:tacky:omemo-link:0'
+        <claim xmlns='https://ns.another.im/omemo-link/0'
                device='4711'
                fp='3f9c...a07e'
                for='1234'
@@ -88,7 +88,7 @@ The scanning device publishes one item to its account's own PEP node
 | `device` | the scanning device's OMEMO device id (B) |
 | `fp` | B's identity fingerprint (FB), lowercase hex |
 | `for` | the showing device's id from the link (D) |
-| `mac` | base64 of HMAC-SHA-256(secret, `"urn:tacky:omemo-link:0" NUL account NUL D NUL B NUL FB`), 32 bytes |
+| `mac` | base64 of HMAC-SHA-256(secret, `"https://ns.another.im/omemo-link/0" NUL account NUL D NUL B NUL FB`), 32 bytes |
 
 `account` is the account's bare JID; the integers are written in decimal;
 the message is UTF-8 (`omemolink.tcl:Mac`).
@@ -100,7 +100,7 @@ The showing device retracts the item once it has used it
 
 | | |
 |---|---|
-| node | `urn:tacky:omemo-link:0` on the account's own PEP service |
+| node | `https://ns.another.im/omemo-link/0` on the account's own PEP service |
 | item id | the claiming device's OMEMO device id |
 | access model | `whitelist` (XEP-0223) |
 | persist_items | `true` |

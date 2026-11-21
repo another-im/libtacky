@@ -1,8 +1,8 @@
-# Live location (`urn:tacky:live-location:0`)
+# Live location (`https://ns.another.im/live-location/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:live-location:0` (an element beside a XEP-0080 `<geoloc/>` in a `<message/>`) |
+| **Namespace** | `https://ns.another.im/live-location/0` (an element beside a XEP-0080 `<geoloc/>` in a `<message/>`) |
 | **Status** | Implemented (read only: libtacky sends no live location) |
 | **Since** | v1.1.5 |
 | **Code** | `tacky/xmpp/modules/content.tcl` (`content::parse_live`), `tacky/xmpp/modules/geoloc.tcl` (`geoloc_parse`), `tacky/xmpp/modules/message.tcl` (`ParseLocation`, ParseCorrection's columns), `tacky/xmpp/modules/messagestore.tcl` (applyEditAt's `norevision`), `tacky/xmpp/modules/messagestore.tcl` (content `location`) |
@@ -32,7 +32,7 @@ The first message is a location share (libtacky's `send_location` form) with
   <geoloc xmlns='http://jabber.org/protocol/geoloc'>
     <lat>52.5163</lat><lon>13.3777</lon><accuracy>20</accuracy>
   </geoloc>
-  <live xmlns='urn:tacky:live-location:0' until='2026-10-26T18:00:00Z' heading='90'/>
+  <live xmlns='https://ns.another.im/live-location/0' until='2026-10-26T18:00:00Z' heading='90'/>
   <fallback xmlns='urn:xmpp:fallback:0' for='http://jabber.org/protocol/geoloc'/>
 </message>
 ```
@@ -55,7 +55,7 @@ last correction with `stopped='1'` (and `until` the moment it stopped).
   does not keep a position per move; `edited_ts` says when it last moved.
   The row comes again as `message <Edited>`.
 - A move or stop never notifies or counts as unread; the servers skip its
-  push (`urn:tacky:push-hint:0`, §4 there).
+  push (`https://ns.another.im/push-hint/0`, §4 there).
 - Past `until` a host shows it ended even without the stop.
 
 ## 5. Security considerations

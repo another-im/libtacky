@@ -1,4 +1,4 @@
-# urn:tacky:matrix-e2e:0 — Matrix end-to-end encryption through a gateway
+# https://ns.another.im/matrix-e2e/0 — Matrix end-to-end encryption through a gateway
 
 Status: Implemented, the device side (since 1.2.0, files included; key
 backup since 1.3.0, against no real gateway yet). Code:
@@ -39,7 +39,7 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
 ## Discovery
 
 - `G`, every `u%srv@G` and every room JID advertise
-  `urn:tacky:matrix-e2e:0` in disco#info, beside the identity
+  `https://ns.another.im/matrix-e2e/0` in disco#info, beside the identity
   `gateway/matrix`. A chat is a Matrix chat when its domain has both. The
   device asks the disco#info of the roster's transports and of its
   server's disco#items only, never of a domain merely seen in an
@@ -47,9 +47,9 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
   domain; our own copies by their addressee's): from anyone else the
   stanza is an ordinary message, its `<event/>` unopened. A gateway that
   forwards the Matrix VoIP module's events both ways (Calls, below) also
-  advertises `urn:tacky:matrix-e2e:0#calls` on `G` and its user JIDs; a 1:1
+  advertises `https://ns.another.im/matrix-e2e/0#calls` on `G` and its user JIDs; a 1:1
   chat on such a gateway is callable.
-- The device advertises `urn:tacky:matrix-e2e:0` in its XEP-0115 caps while
+- The device advertises `https://ns.another.im/matrix-e2e/0` in its XEP-0115 caps while
   the installation setting `matrix_e2e_enabled` is not `0` (unset is on since
   1.3.0; it was off in 1.2) and it has a gateway: one it registered with, or
   one found through its server's disco#items or the roster's transports.
@@ -127,15 +127,15 @@ Device to gateway, a Megolm event:
 ```xml
 <message type='chat' to='bob%matrix.org@G' id='a1b2'>
   <body>Encrypted message (Matrix)</body>
-  <encryption xmlns='urn:xmpp:eme:0' namespace='urn:tacky:matrix-e2e:0' name='Matrix'/>
-  <event xmlns='urn:tacky:matrix-e2e:0' type='m.room.encrypted'>{"algorithm":"m.megolm.v1.aes-sha2",…}</event>
+  <encryption xmlns='urn:xmpp:eme:0' namespace='https://ns.another.im/matrix-e2e/0' name='Matrix'/>
+  <event xmlns='https://ns.another.im/matrix-e2e/0' type='m.room.encrypted'>{"algorithm":"m.megolm.v1.aes-sha2",…}</event>
   <origin-id xmlns='urn:xmpp:sid:0' id='a1b2'/>
   <store xmlns='urn:xmpp:hints'/>
 </message>
 ```
 
 `type='groupchat'` to the room JID for a room. The gateway answers the
-sender's full JID with `<message><sent xmlns='urn:tacky:matrix-e2e:0' id='a1b2'
+sender's full JID with `<message><sent xmlns='https://ns.another.im/matrix-e2e/0' id='a1b2'
 event='$evid' room='!…'/><no-store xmlns='urn:xmpp:hints'/></message>`, or an
 error stanza (`not-acceptable` + `<not-encrypted/>` for a plain body into an
 encrypted room). Since 1.3.0 the gateway sends the same `<sent/>` message
@@ -156,8 +156,8 @@ Gateway to device:
 ```xml
 <message type='chat' from='bob%matrix.org@G' to='ann@example.org'>
   <body>Encrypted message (Matrix)</body>
-  <encryption xmlns='urn:xmpp:eme:0' namespace='urn:tacky:matrix-e2e:0' name='Matrix'/>
-  <event xmlns='urn:tacky:matrix-e2e:0' type='m.room.encrypted' id='$evid' room='!…' sender='@bob:matrix.org' ts='…'>{…}</event>
+  <encryption xmlns='urn:xmpp:eme:0' namespace='https://ns.another.im/matrix-e2e/0' name='Matrix'/>
+  <event xmlns='https://ns.another.im/matrix-e2e/0' type='m.room.encrypted' id='$evid' room='!…' sender='@bob:matrix.org' ts='…'>{…}</event>
   <x xmlns='p1:matrix' room_id='!…'/>
 </message>
 ```
@@ -285,8 +285,8 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
 - The account's master, self-signing and user-signing keys are made once,
   by the first device that finds no master key on the gateway, which
   uploads master and self-signing (`<signing-keys/>`). The seeds travel to
-  the account's other devices sealed (pte_seal's `urn:tacky:sealed:1`),
-  as one item of the private node `urn:tacky:matrix-secrets:0`, sealed
+  the account's other devices sealed (pte_seal's `https://ns.another.im/sealed/1`),
+  as one item of the private node `https://ns.another.im/matrix-secrets/0`, sealed
   only to the own devices the user verified (never to one blind trust
   takes: a device the server adds would be one, so a single device keeps
   the seeds alone until the user verifies another) and read only when
@@ -295,7 +295,7 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
   every device of ours cross-signed under one master key without a
   verification between our own devices. The master keys we verified, with
   our user-signing key's signatures, are synced the same way on
-  `urn:tacky:matrix-verified:0`. Both nodes are whitelist PEP nodes; their
+  `https://ns.another.im/matrix-verified/0`. Both nodes are whitelist PEP nodes; their
   namespaces are ours (no XEP covers them).
 - Since 1.3.0 the secrets item also carries the key backup's private key,
   `<secrets master self user><backup version='V' key='BASE64'/></secrets>`
@@ -465,7 +465,7 @@ reads them back. The gateway proxies the homeserver's `/room_keys` API for
 the account and stores nothing of its own; it never holds the private key.
 
 All are iqs from the device to `G`, the child `<backup
-xmlns='urn:tacky:matrix-e2e:0'>` holding one operation:
+xmlns='https://ns.another.im/matrix-e2e/0'>` holding one operation:
 
 | iq | inside `<backup/>` | result `<backup/>` holds | homeserver | errors |
 |---|---|---|---|---|

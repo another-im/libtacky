@@ -1,8 +1,8 @@
-# Polls (`urn:tacky:poll:0`): superseded
+# Polls (`https://ns.another.im/poll/0`): superseded
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:poll:0` |
+| **Namespace** | `https://ns.another.im/poll/0` |
 | **Status** | Removed: superseded by `urn:fluux:poll:0` ([poll-fluux-0.md](poll-fluux-0.md)) at v1.2.0 |
 | **Since** | v1.1.5 to v1.1.21 (reserved in the API since v0.9.9-alpha6) |
 

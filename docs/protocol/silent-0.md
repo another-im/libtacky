@@ -1,12 +1,12 @@
-# Silent messages (`urn:tacky:silent:0`)
+# Silent messages (`https://ns.another.im/silent/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:silent:0` (an element on a `<message/>`) |
+| **Namespace** | `https://ns.another.im/silent/0` (an element on a `<message/>`) |
 | **Status** | Implemented |
 | **Since** | v1.1.4 |
 | **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `WithSilent`, `IsSilent`, the sends' `silent` argument, `WriteOrFail`, Classify), `tacky/xmpp/modules/messagestore.tcl` (the `silent` column), `tacky/xmpp/modules/omemo.tcl` (`SERVER_SIDE`: read outside the envelope only), `tacky/xmpp/modules/notify.tcl` (`<Notify>`'s `silent`), `tacky/xmpp/modules/callinbox.tcl` (`<Sealed>`'s), `tacky/xmpp/modules/mtproto.tcl` (a Telegram secret chat's flag), `tacky/xmpp/modules/otr.tcl` (beside an OTR body) |
-| **Disco feature** | `urn:tacky:silent:0` (`message.tcl` constructor): this client reads the marker |
+| **Disco feature** | `https://ns.another.im/silent/0` (`message.tcl` constructor): this client reads the marker |
 | **Depends on** | RFC 6121; read beside XEP-0334's proposed `<no-notify/>` |
 
 ## 1. Purpose and requirements
@@ -44,7 +44,7 @@ SilentEl`):
 ```xml
 <message to='bob@example.net' type='chat' id='5f1c'>
   <origin-id xmlns='urn:xmpp:sid:0' id='5f1c'/>
-  <silent xmlns='urn:tacky:silent:0'/>
+  <silent xmlns='https://ns.another.im/silent/0'/>
   <body>Call me when you're up</body>
 </message>
 ```
@@ -64,15 +64,15 @@ Sender:
   `stickers send` take `silent: bool`.
   The row records it (`chat_message.silent`), and a retry of the row sends
   it again.
-- A scheduled message (`urn:tacky:schedule:0`) carries it inside the
+- A scheduled message (`https://ns.another.im/schedule/0`) carries it inside the
   forwarded message it submits; the scheduler releases it as submitted.
-- A Telegram secret chat (`urn:tacky:mtproto-e2e:0`) has no stanza to
+- A Telegram secret chat (`https://ns.another.im/mtproto-e2e/0`) has no stanza to
   carry it: the flag is the `<send silent='true'/>` attribute there and the
   `silent` flag of the sealed `decryptedMessage`.
 
 Receiver (`message.tcl` Classify):
 
-- A message with `<silent xmlns='urn:tacky:silent:0'/>` or `<no-notify
+- A message with `<silent xmlns='https://ns.another.im/silent/0'/>` or `<no-notify
   xmlns='urn:xmpp:hints'/>` as a direct child is silent. One inside the
   encryption (a sender who put it there) is not read: it was meant for the
   servers too.

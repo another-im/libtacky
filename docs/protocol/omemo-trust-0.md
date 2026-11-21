@@ -1,12 +1,12 @@
-# OMEMO trust decisions (`urn:tacky:omemo-trust:0`)
+# OMEMO trust decisions (`https://ns.another.im/omemo-trust/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:omemo-trust:0` (node and payload) |
+| **Namespace** | `https://ns.another.im/omemo-trust/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | libtacky v1.0.0-beta4 |
 | **Code** | `tacky/xmpp/modules/omemo.tcl` (section "Synced with our other devices: trust decisions"), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `urn:tacky:omemo-trust:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/omemo-trust/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0384, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -31,15 +31,15 @@ the account's other devices, so a key checked once is checked everywhere.
 
 ## 2. Version history
 
-- `urn:tacky:omemo-trust:0`: the only version, always sealed under
-  `urn:tacky:sealed:1`.
+- `https://ns.another.im/omemo-trust/0`: the only version, always sealed under
+  `https://ns.another.im/sealed/1`.
 
 ## 3. Wire format
 
 The plaintext, built by `tacky/xmpp/modules/omemo.tcl:DecisionsItem`:
 
 ```xml
-<decisions xmlns='urn:tacky:omemo-trust:0'>
+<decisions xmlns='https://ns.another.im/omemo-trust/0'>
   <device jid='alice@example.org' id='1418829013'
           fp='05a3c1...e9' state='trusted' ts='1761037200123456'/>
   <device jid='bob@example.net' id='88231'
@@ -67,14 +67,14 @@ The plaintext, built by `tacky/xmpp/modules/omemo.tcl:DecisionsItem`:
   otherwise; on any other state, or with another value, it is ignored. A
   reader older than 1.2.5 reads the entry as a plain `undecided`.
 
-On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
+On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, published with the private options; see
 [chatpins-0.md](chatpins-0.md) section 3 for the full publish, which differs
 only in the node name.
 
 ## 4. Node and configuration
 
-- Node `urn:tacky:omemo-trust:0` on the account's own PEP service, one
+- Node `https://ns.another.im/omemo-trust/0` on the account's own PEP service, one
   item, id `current`.
 - Publish-options (`pte_seal.tcl:privateOptions` with 1):
   `pubsub#persist_items` true, `pubsub#max_items` 1,
@@ -129,7 +129,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
    verified (`-signer verified`); one signed by a device trusted only
    blindly is ignored and read again when our own devices' trust changes.
 2. A list stamp no newer than `omemo.trust_sync_ts` is not read.
-3. The plaintext must be `<decisions xmlns='urn:tacky:omemo-trust:0'/>`. A
+3. The plaintext must be `<decisions xmlns='https://ns.another.im/omemo-trust/0'/>`. A
    `<device/>` is left out when `jid` is no normalised bare JID, `id` no
    device id, `fp` no fingerprint, `state` none of the four, or `ts` no
    positive integer; of two for one device the newer is kept.

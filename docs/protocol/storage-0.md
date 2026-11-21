@@ -1,12 +1,12 @@
-# Personal file storage service (`urn:tacky:storage:0`)
+# Personal file storage service (`https://ns.another.im/storage/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:storage:0` (disco feature only) |
+| **Namespace** | `https://ns.another.im/storage/0` (disco feature only) |
 | **Status** | Implemented, client side (no service in this repository); 🔵 MOSTLY in docs/features.md |
-| **Since** | libtacky v0.9.9-alpha3 (urn:tacky: name since v1.0.0-alpha7) |
+| **Since** | libtacky v0.9.9-alpha3 (https://ns.another.im/ name since v1.3.0-beta4, the `urn:` one of README.md's rename table from v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/file.tcl` (`OnDiscoInfo`, `PickService`, `keep`, `services`) |
-| **Disco feature** | `urn:tacky:storage:0`, advertised by the server's storage component beside `urn:xmpp:http:upload:0`; never by a client |
+| **Disco feature** | `https://ns.another.im/storage/0`, advertised by the server's storage component beside `urn:xmpp:http:upload:0`; never by a client |
 | **Depends on** | XEP-0030, XEP-0050 (the `keep` command), XEP-0363 HTTP File Upload, XEP-0454 (aesgcm URLs) |
 
 ## 1. Purpose and requirements
@@ -20,7 +20,8 @@ into it.
 
 ## 2. Version history
 
-- `:0`. Under urn:tacky: since v1.0.0-alpha7; urn:libtacky:storage:0 from
+- `:0`. Under https://ns.another.im/ since v1.3.0-beta4, the `urn:` prefix of README.md's rename table from
+  v1.0.0-alpha7; urn:libtacky:storage:0 from
   v0.9.9-alpha6 to v1.0.0-alpha6, and an older prefix before that (since
   v0.9.9-alpha3); the old names are not read.
 
@@ -34,7 +35,7 @@ form with its own limit:
   <query xmlns='http://jabber.org/protocol/disco#info'>
     <identity category='store' type='file' name='Storage'/>
     <feature var='urn:xmpp:http:upload:0'/>
-    <feature var='urn:tacky:storage:0'/>
+    <feature var='https://ns.another.im/storage/0'/>
     <x xmlns='jabber:x:data' type='result'>
       <field var='FORM_TYPE' type='hidden'><value>urn:xmpp:http:upload:0</value></field>
       <field var='max-file-size'><value>4294967296</value></field>
@@ -82,7 +83,7 @@ Not applicable.
 - Discovery (`file.tcl:DiscoverService`, `ProbeNext`, `OnDiscoInfo`): every
   item of the account domain's disco#items is asked disco#info, one at a
   time. The first item with both `urn:xmpp:http:upload:0` and
-  `urn:tacky:storage:0` is the personal storage; the first with the upload
+  `https://ns.another.im/storage/0` is the personal storage; the first with the upload
   feature alone is the transient upload service. Each gets its own
   `max-file-size`, read only from the form whose FORM_TYPE is
   `urn:xmpp:http:upload:0`. The result is kept for the session and asked

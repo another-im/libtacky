@@ -1,4 +1,4 @@
-# urn:tacky:mtproto-direct:0 — Telegram-style secret chats between two XMPP devices
+# https://ns.another.im/mtproto-direct/0 — Telegram-style secret chats between two XMPP devices
 
 Status: Implemented, **experimental** (since 1.2.0). Code:
 `tacky/xmpp/modules/mtproto.tcl` (the device, beside the gateway mode of
@@ -25,7 +25,7 @@ and as an alternative to OTR (`otr.tcl`); the UI calls it a
 
 ## Why a namespace of its own
 
-The gateway's `urn:tacky:mtproto-e2e:0` is a courier protocol: one side is
+The gateway's `https://ns.another.im/mtproto-e2e/0` is a courier protocol: one side is
 a device, the other a gateway that holds Telegram's bookkeeping (chat ids,
 access hashes, the DH config, the delivery counter, queues for an offline
 owner). Here both sides are devices and the wire is symmetric, so the
@@ -72,7 +72,7 @@ never in it, only its url (below).
 
 ## Discovery
 
-A device advertises `urn:tacky:mtproto-direct:0` in its caps (XEP-0115)
+A device advertises `https://ns.another.im/mtproto-direct/0` in its caps (XEP-0115)
 while the installation setting `mtproto_enabled` is not `0` (the switch
 that governs the gateway mode too). A contact is offered a direct chat
 (ChatEntry `mtproto_direct_capable`) when it is in the roster with a
@@ -96,7 +96,7 @@ version of the namespace.
 
 ## The iqs
 
-All in `urn:tacky:mtproto-direct:0`, `type='set'`. Bytes are base64,
+All in `https://ns.another.im/mtproto-direct/0`, `type='set'`. Bytes are base64,
 integers decimal (int64 as decimal strings).
 
 | child | from → to | meaning | result | errors |

@@ -1,10 +1,10 @@
-# Sealed drafts, first envelope (`urn:tacky:drafts:1`)
+# Sealed drafts, first envelope (`https://ns.another.im/drafts/1`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:drafts:1` (an envelope element, no node of its own) |
-| **Status** | Legacy: read, never written. Superseded by [`urn:tacky:sealed:1`](sealed-1.md). |
-| **Since** | v0.9.9-alpha3 (under an older prefix); read as `urn:tacky:drafts:1` since v1.0.0-alpha7 |
+| **Namespace** | `https://ns.another.im/drafts/1` (an envelope element, no node of its own) |
+| **Status** | Legacy: read, never written. Superseded by [`https://ns.another.im/sealed/1`](sealed-1.md). |
+| **Since** | v0.9.9-alpha3 (under an older prefix); read as `https://ns.another.im/drafts/1` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/pte_seal.tcl` (`::xmpp::client::pte_seal::seal`/`open`/`signature` with the default namespace), `tacky/xmpp/modules/chatsync.tcl:ApplyDraftItem` |
 | **Disco feature** | none |
 | **Depends on** | [drafts-0.md](drafts-0.md), [drafts-keys-0.md](drafts-keys-0.md) |
@@ -22,7 +22,7 @@ it never writes one.
 - Written under an older prefix from v0.9.9-alpha3, as
   `urn:libtacky:drafts:1` from v0.9.9-alpha6, until v1.0.0-alpha5 moved the
   drafts to `sealed:1`.
-- The reader was renamed to `urn:tacky:drafts:1` in v1.0.0-alpha7. No
+- The reader was renamed to its `urn:` name in v1.0.0-alpha7 and to `https://ns.another.im/drafts/1` in v1.3.0-beta4. No
   tagged release ever wrote that name, and the namespace is part of the
   associated data, the signature and the key label, so an envelope written
   under an earlier name would not open under this one anyway: in practice
@@ -32,7 +32,7 @@ it never writes one.
 
 ```xml
 <item id='romeo@example.net'>
-  <draft xmlns='urn:tacky:drafts:1' ts='2026-10-05T09:12:44Z' usec='88120'>
+  <draft xmlns='https://ns.another.im/drafts/1' ts='2026-10-05T09:12:44Z' usec='88120'>
     <payload iv='…'>…</payload>
     <key rid='1288811541'>…</key>
     <sig by='1288811541'>…</sig>
@@ -44,9 +44,9 @@ Elements and attributes as in [sealed-1.md §3](sealed-1.md#3-wire-format),
 with these differences (`pte_seal.tcl:contextBytes`, `label`):
 
 - the plaintext is the draft's text itself (UTF-8), not XML;
-- `AAD = "urn:tacky:drafts:1" 0x00 chatJid 0x00 stamp`;
-- key label `urn:tacky:drafts:1 key`;
-- signed message `"urn:tacky:drafts:1" 0x00 accountBareJid 0x00
+- `AAD = "https://ns.another.im/drafts/1" 0x00 chatJid 0x00 stamp`;
+- key label `https://ns.another.im/drafts/1 key`;
+- signed message `"https://ns.another.im/drafts/1" 0x00 accountBareJid 0x00
   deviceId(u32 BE) chatJid 0x00 stamp 0x00 …` followed by the same
   length-prefixed IV, ciphertext and keys.
 
@@ -57,7 +57,7 @@ None of its own: it was an item of the drafts node ([drafts-0.md](drafts-0.md)).
 ## 5. Processing
 
 `chatsync.tcl:ApplyDraftItem`: an item with no PTE element but a
-`<draft xmlns='urn:tacky:drafts:1'/>` is read with the chat JID as context,
+`<draft xmlns='https://ns.another.im/drafts/1'/>` is read with the chat JID as context,
 under the same stamp, signer and ordering rules as a sealed draft
 ([drafts-0.md §5](drafts-0.md#5-processing)). The plaintext is the text.
 

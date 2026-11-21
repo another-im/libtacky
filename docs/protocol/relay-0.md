@@ -1,10 +1,10 @@
-# Stream relay test commands (`urn:tacky:relay:0`)
+# Stream relay test commands (`https://ns.another.im/relay/0`)
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:relay:0` |
+| **Namespace** | `https://ns.another.im/relay/0` |
 | **Status** | Test-only. Spoken between the test suites and a test server on loopback; the library never sends it to a real server. No features.md row. |
-| **Since** | libtacky v1.0.0-alpha6 (born under the urn:tacky: prefix) |
+| **Since** | libtacky v1.0.0-alpha6 (born under the `urn:` prefix of README.md's rename table; https://ns.another.im/ since v1.3.0-beta4) |
 | **Code** | `tacky-core/examples/stream_relay.rs` (`NS_RELAY`, the echo loop), `tacky-core/tests/stream_support/mod.rs`, `tacky-core/tests/cov_conn.rs`, `ext/core/tests/test_stream.tcl` |
 | **Disco feature** | none |
 | **Depends on** | RFC 6120, RFC 7395 (the stream the relay serves) |
@@ -23,7 +23,7 @@ TLS channel binding.
 This is a test protocol. It is not shipped (the relay is a Cargo example,
 so its server-side dependencies stay dev-dependencies), no library module
 emits or reads it, and no XMPP peer should ever see it. It is documented
-here only because the name is under `urn:tacky:`.
+here only because the name is under `https://ns.another.im/`.
 
 ## 2. Version history
 
@@ -51,9 +51,9 @@ Elements the test client sends, and what the relay does
 Example, from `ext/core/tests/test_stream.tcl`:
 
 ```xml
-<binding xmlns='urn:tacky:relay:0'/>
+<binding xmlns='https://ns.another.im/relay/0'/>
 <!-- relay answers -->
-<binding xmlns='urn:tacky:relay:0' exporter='9f3a...' tls12-exporter='' end-point='4c1d...'/>
+<binding xmlns='https://ns.another.im/relay/0' exporter='9f3a...' tls12-exporter='' end-point='4c1d...'/>
 ```
 
 ## 4. Node and configuration

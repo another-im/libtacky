@@ -1,4 +1,4 @@
-# urn:tacky:mail:0 — Delta Chat (chatmail) mail relayed by a gateway
+# https://ns.another.im/mail/0 — Delta Chat (chatmail) mail relayed by a gateway
 
 Status: Implemented on the device (since 1.3.0); the gateway is a server-side component of the domain. Code: `tacky/xmpp/modules/chatmail.tcl` (the device),
 `tacky/xmpp/chatmail/` (the chatmail MIME, Autocrypt, SecureJoin and groups,
@@ -19,7 +19,7 @@ SecureJoin.
 ## Transport: message, not iq
 
 A mail is readable by every device that holds the key, so unlike
-urn:tacky:mtproto-e2e:0 every mail rides in a `<message>`: the server
+https://ns.another.im/mtproto-e2e/0 every mail rides in a `<message>`: the server
 archives it (XEP-0313), copies it to the user's other devices (XEP-0280),
 pushes it, and a device that was offline reads it from the archive. Nothing
 of a mail is kept per user at the gateway once the server took the stanza.
@@ -39,11 +39,11 @@ Hints (below) are iqs.
 
 ## Discovery
 
-- D, every contact JID and every room advertise `urn:tacky:mail:0` in
+- D, every contact JID and every room advertise `https://ns.another.im/mail/0` in
   disco#info (so the contacts' XEP-0115 caps carry it). A device treats a
   1:1 chat with a contact of such a domain, or a room of it, as a *mail
   chat* (chatmail.tcl `Capable`, `DiscoDomain`, as mtproto.tcl's).
-- The device advertises `urn:tacky:mail:0` in its caps while the
+- The device advertises `https://ns.another.im/mail/0` in its caps while the
   installation setting `mail_enabled` is not `0` (default on). With it off
   the module ignores `<mail>` (the stanza is stored as any other client
   would: the body).
@@ -58,7 +58,7 @@ address is `<mail from>`, never the nick).
 ```xml
 <message type='chat' from='bob\40example.org@delta.example.net' to='ann@example.net'
          id='Mr.Xa7…@example.org'>
-  <mail xmlns='urn:tacky:mail:0' id='Mr.Xa7…@example.org' from='bob@example.org'
+  <mail xmlns='https://ns.another.im/mail/0' id='Mr.Xa7…@example.org' from='bob@example.org'
         date='2026-11-17T12:00:00Z' size='4711' group='abcDEF12345'? chat='true' classic='false'>
     <to>ann@example.net</to>
     <header name='Autocrypt'>addr=bob@example.org; prefer-encrypt=mutual; keydata=…</header>
@@ -120,7 +120,7 @@ or the room (`type='groupchat'`):
 
 ```xml
 <message type='chat' to='bob\40example.org@delta.example.net' id='Mr.Qz9…@example.net'>
-  <mail xmlns='urn:tacky:mail:0' id='Mr.Qz9…@example.net'>
+  <mail xmlns='https://ns.another.im/mail/0' id='Mr.Qz9…@example.net'>
     <to>bob@example.org</to>
     <header name='In-Reply-To'>Mr.Xa7…@example.org</header>
     <header name='References'>Mr.Xa7…@example.org</header>
@@ -230,7 +230,7 @@ The gateway never sees any of them.
 
 `<iq type='set'>` from a device of the user (the gateway takes hints only
 from the user's own full JIDs; the bare JID is the account), payload in
-`urn:tacky:mail:0`, answered by an empty `result` or an error:
+`https://ns.another.im/mail/0`, answered by an empty `result` or an error:
 
 | to | child | meaning |
 |---|---|---|
@@ -406,7 +406,7 @@ state the device shows. For a user who opted in to the gateway companion
 The error message for a mail that finally failed carries the RFC 6120
 condition: `recipient-unavailable` (5.1.x: no such address),
 `not-acceptable` (5.7.x: refused by policy, e.g. a chatmail relay refusing
-cleartext), `policy-violation` + `<too-large xmlns='urn:tacky:mail:0'/>`
+cleartext), `policy-violation` + `<too-large xmlns='https://ns.another.im/mail/0'/>`
 (the size bound), `remote-server-timeout` (the two days ran out),
 `bad-request` (the stanza itself), `service-unavailable` (the gateway's
 engine is down), and `<text>` with the remote server's answer. The device

@@ -1,4 +1,4 @@
-# urn:tacky:matrix-rtc:0 — MatrixRTC calls through a gateway
+# https://ns.another.im/matrix-rtc/0 — MatrixRTC calls through a gateway
 
 Status: Implemented, the device side (since 1.3.0, work in progress). Code:
 `tacky/xmpp/modules/matrixrtc.tcl` (the device: membership, focus, token,
@@ -40,11 +40,11 @@ one to name it on the Matrix side.
 ## Discovery
 
 - `G`, every `u%srv@G` and every room JID advertise
-  `urn:tacky:matrix-rtc:0` in disco#info beside `urn:tacky:matrix-e2e:0`
+  `https://ns.another.im/matrix-rtc/0` in disco#info beside `https://ns.another.im/matrix-e2e/0`
   and the identity `gateway/matrix`. A Matrix chat on such a gateway is
   callable with MatrixRTC.
-- The device advertises `urn:tacky:matrix-rtc:0` in its XEP-0115 caps only
-  while it advertises `urn:tacky:matrix-e2e:0` (the installation setting
+- The device advertises `https://ns.another.im/matrix-rtc/0` in its XEP-0115 caps only
+  while it advertises `https://ns.another.im/matrix-e2e/0` (the installation setting
   `matrix_e2e_enabled` not `0`, on when unset since 1.3.0, and a Matrix
   gateway found) and was built with MatrixRTC.
 - **Capability gate.** `G` forwards the `<state/>` messages below only to
@@ -53,7 +53,7 @@ one to name it on the Matrix side.
   from a resource whose caps lack the feature is answered
   `feature-not-implemented`; one that is not from a full JID of a user of
   the gateway's server is `not-allowed`. The legacy `m.call.*` forwarding
-  keeps its own `urn:tacky:matrix-e2e:0#calls` gate.
+  keeps its own `https://ns.another.im/matrix-e2e/0#calls` gate.
 
 ## The Matrix event types carried
 
@@ -84,7 +84,7 @@ matrix-e2e-0.md's `<to-device/>` unchanged.
 
 ## Device to gateway
 
-All children are in `urn:tacky:matrix-rtc:0`. Errors carry the XMPP
+All children are in `https://ns.another.im/matrix-rtc/0`. Errors carry the XMPP
 condition and, where named, an application element in this namespace. A
 malformed request (an unknown child or the wrong iq type, a `<room-state/>`
 naming no type, a `sticky_ms` or `delay_ms` that is no count, content that
@@ -151,18 +151,18 @@ Example, a generation A join with its dead man's switch:
 
 ```xml
 <iq type='set' id='r1' to='bob%matrix.org@G'>
-  <send xmlns='urn:tacky:matrix-rtc:0' type='org.matrix.msc3401.call.member'
+  <send xmlns='https://ns.another.im/matrix-rtc/0' type='org.matrix.msc3401.call.member'
         state_key='_@juliet:capulet.lit_ABCDEFGHIJ' delay_ms='8000' txn='t1'>{}</send>
 </iq>
 <iq type='result' id='r1' from='bob%matrix.org@G'>
-  <sent xmlns='urn:tacky:matrix-rtc:0' delay_id='d-41'/>
+  <sent xmlns='https://ns.another.im/matrix-rtc/0' delay_id='d-41'/>
 </iq>
 <iq type='set' id='r2' to='bob%matrix.org@G'>
-  <send xmlns='urn:tacky:matrix-rtc:0' type='org.matrix.msc3401.call.member'
+  <send xmlns='https://ns.another.im/matrix-rtc/0' type='org.matrix.msc3401.call.member'
         state_key='_@juliet:capulet.lit_ABCDEFGHIJ' txn='t2'>{"application":"m.call","call_id":"",…}</send>
 </iq>
 <iq type='result' id='r2' from='bob%matrix.org@G'>
-  <sent xmlns='urn:tacky:matrix-rtc:0' event='$Hk3…'/>
+  <sent xmlns='https://ns.another.im/matrix-rtc/0' event='$Hk3…'/>
 </iq>
 ```
 
@@ -229,7 +229,7 @@ does not do this yet answers `feature-not-implemented`.
 
 ```xml
 <message type='chat' from='bob%matrix.org@G' to='juliet@capulet.lit/phone'>
-  <state xmlns='urn:tacky:matrix-rtc:0' type='org.matrix.msc3401.call.member'
+  <state xmlns='https://ns.another.im/matrix-rtc/0' type='org.matrix.msc3401.call.member'
          id='$Ev1' room='!r:matrix.org' sender='@bob:matrix.org' ts='1762860000000'
          state_key='_@bob:matrix.org_BOBPHONEAA'>{"application":"m.call",…}</state>
   <x xmlns='p1:matrix' room_id='!r:matrix.org'/>
