@@ -108,4 +108,26 @@ test mucservice-hooks-a-member-without-a-session-can-be-shown-and-taken-away {no
         [xsearch [item [lindex $a 0]] -get @affiliation] [brief $b]
 } -result {{{presence {} r1@muc.example.test/Juliet romeo@example.test/a}} 1 member {{presence unavailable r1@muc.example.test/Juliet romeo@example.test/a}}}
 
+# -- round 3 -------------------------------------------------------------------------------
+
+proc bodies {nodes} {
+    set out {}
+    foreach n $nodes { if {[llength [xsearch $n body]]} { lappend out [xsearch $n body -get body] } }
+    return $out
+}
+
+test mucservice-history-seconds-or-since-alone-give-up-to-the-most {with no default history, <history seconds/> and <history since/> without maxstanzas replay the messages in that time, up to -history-max} {*}$common -body {
+    up -history-default 0 -history-max 2
+    enter $JULIET Juliet
+    foreach i {1 2 3} { say $JULIET m$i m$i }
+    set a [bodies [to [enter $ROMEO Romeo "<history seconds='3600'/>"] $ROMEO]]
+    xml "<presence from='$ROMEO' to='$R1/Romeo' type='unavailable'/>"
+    gather
+    set b [bodies [to [enter $ROMEO Romeo "<history since='2000-01-01T00:00:00Z'/>"] $ROMEO]]
+    xml "<presence from='$ROMEO' to='$R1/Romeo' type='unavailable'/>"
+    gather
+    set c [bodies [to [enter $ROMEO Romeo] $ROMEO]]
+    list $a $b $c
+} -result {{m2 m3} {m2 m3} {}}
+
 cleanupTests
