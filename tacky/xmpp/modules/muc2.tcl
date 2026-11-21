@@ -87,13 +87,24 @@ if 0 {
                                           answer, or our own presence (110) in
                                           a known MUC2 channel carrying
                                           <permissions xmlns='https://ns.another.im/muc2/perm/0'/>
+                                          (which the MUC2 service does not
+                                          send yet: an admin's change is
+                                          learnt at the next permissions)
         <ChannelsChanged> -room R -changed {JID ..} -removed {JID ..}
                                           the room's space node told of an item
                                           published or retracted (a headline
                                           from the room's bare JID, which the
                                           pubsub module takes only from a node
-                                          we hold: Remember on join), or a
-                                          channel we made or removed
+                                          we hold: Remember on join and on
+                                          create), or a channel we made or
+                                          removed -- told by the method and
+                                          again by the service's headline,
+                                          so a host may see one change
+                                          twice. Only a device that joined
+                                          or created the room here follows
+                                          the node; another device (or a
+                                          member by the MUC face alone)
+                                          reads `channels` again
 
     Internal, for muc and chatlist:
         $client muc2 LearnInfo $jid $stanza  a disco#info answer of $jid (muc's
