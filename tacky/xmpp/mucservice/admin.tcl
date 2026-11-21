@@ -1,0 +1,441 @@
+# admin.tcl - part of tacky::xmpp::mucservice (mucservice.tcl): the
+# administration of a room. muc#admin lists and changes (XEP-0045 8-10)
+# with the hierarchy the XEP sets checked before the backend is asked,
+# muc#owner's configuration form and destroy, the status messages of a
+# configuration change (104, 172, 173), XEP-0463's list version, XEP-0486's
+# room vCard, and the affiliation/config/destroy notifies.
+
+namespace eval ::tacky::xmpp::mucservice {}
+
+# The standing of REQ's sender in room K: {mid nick affiliation role joined}.
+proc ::tacky::xmpp::mucservice::Standing {H k from} {
+    set s [RGet $k [list sessions $from]]
+    if {$s ne ""} {
+        set mid [dict get $s mid]
+        set e [RGet $k [list occ $mid]]
+        return [dict create mid $mid nick [dict get $e nick] affiliation [dict get $e affiliation] \
+            role [dict get $e role] joined 1]
+    }
+    set m [Call $H member [RoomOf $k] [Bare $from] jid [Bare $from]]
+    if {![dict get $m ok] || [dict get $m value] eq ""} {
+        return [dict create mid [Bare $from] nick "" affiliation none role none joined 0]
+    }
+    set v [dict get $m value]
+    set aff [Getd $v affiliation none]
+    if {$aff eq ""} { set aff none }
+    dict create mid [Getd $v mid [Bare $from]] nick [Getd $v nick] affiliation $aff \
+        role [expr {$aff in {owner admin} ? "moderator" : "none"}] joined 0
+}
+
+# -- muc#admin ------------------------------------------------------------------------
+
+proc ::tacky::xmpp::mucservice::AdminGet {H req room} {
+    Spawn [list ::tacky::xmpp::mucservice::AdminGetting $H $req $room]
+}
+
+proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
+    variable NS_ADMIN
+    IqGuard $H $req {
+        set from [Full [Attr $req from]]
+        set viewer [Bare $from]
+        CheckHold $H $viewer
+        if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
+        set k [K $H $room $viewer]
+        set info [V $H room $room $viewer]
+        set me [Standing $H $k $from]
+        set item [lindex [xsearch $req query -ns $NS_ADMIN item] 0]
+        set aff [Attr $item affiliation]
+        set role [Attr $item role]
+        set items {}
+        if {$aff ne ""} {
+            if {$aff ni {owner admin member outcast}} { Fail bad-request -text "No such affiliation." }
+            set mine [dict get $me affiliation]
+            set may [expr {$mine in {owner admin}
+                || ($aff eq "member" && $mine eq "member" && [Getd $info membersonly 0])}]
+            if {!$may} { Fail forbidden -text "Only the room's admins see that list." }
+            foreach a [V $H affiliations $room $viewer] {
+                if {[Getd $a affiliation] ne $aff} continue
+                set it [list -affiliation $aff -jid [Getd $a jid]]
+                if {[Getd $a nick] ne ""} { lappend it -nick [Getd $a nick] }
+                lappend items [list $it [Getd $a reason]]
+            }
+        } elseif {$role ne ""} {
+            if {$role ni {moderator participant visitor}} { Fail bad-request -text "No such role." }
+            if {[dict get $me role] ne "moderator"} { Fail forbidden -text "Only moderators see that list." }
+            dict for {mid e} [RGet $k occ] {
+                if {[dict get $e role] ne $role} continue
+                set it [list -role $role -affiliation [dict get $e affiliation] -nick [dict get $e nick]]
+                set j [Getd $e jid]
+                if {$j eq ""} {
+                    dict for {f s} [RGet $k sessions] { if {[dict get $s mid] eq $mid} { set j $f; break } }
+                }
+                if {$j ne ""} { lappend it -jid $j }
+                lappend items [list $it ""]
+            }
+        } else {
+            Fail bad-request -text "Ask for an affiliation or a role."
+        }
+        tacky::xmpp::component reply $H $req [j query -ns $NS_ADMIN {
+            foreach it $items {
+                lassign $it attrs reason
+                j item {*}$attrs { if {$reason ne ""} { j reason -body $reason } }
+            }
+        }]
+    }
+}
+
+proc ::tacky::xmpp::mucservice::AdminSet {H req room} {
+    set viewer [Bare [Attr $req from]]
+    Enqueue [K $H $room $viewer] [list ::tacky::xmpp::mucservice::AdminSetting $H $req $room $viewer]
+}
+
+# XEP-0045 8-10: every item checked first (the hierarchy), then each asked
+# of the backend in order; the first refusal answers the iq.
+proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
+    variable NS_ADMIN
+    set k [K $H $room $viewer]
+    IqGuard $H $req {
+        CheckHold $H $viewer
+        if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
+        set from [Full [Attr $req from]]
+        set info [Info $H $k $viewer]
+        set me [Standing $H $k $from]
+        set mine [dict get $me affiliation]
+        set acts {}
+        set items [xsearch $req query -ns $NS_ADMIN item]
+        if {![llength $items]} { Fail bad-request -text "No item." }
+        foreach item $items {
+            set nick [Attr $item nick]
+            set jid [Attr $item jid]
+            set role [Attr $item role]
+            set aff [Attr $item affiliation]
+            set reason [xsearch $item reason -get body]
+            if {$role ne "" && $aff eq ""} {
+                if {$role ni {none visitor participant moderator}} { Fail bad-request -text "No such role." }
+                set target [RGet $k [list nicks [Fold $nick]]]
+                if {$nick eq "" || $target eq ""} { Fail item-not-found -text "No such occupant." }
+                if {[dict get $me role] ne "moderator"} { Fail forbidden -text "Only moderators change roles." }
+                set te [RGet $k [list occ $target]]
+                set taff [dict get $te affiliation]
+                if {$role eq "moderator" || [dict get $te role] eq "moderator" && $role ne "none"} {
+                    if {$mine ni {owner admin}} { Fail forbidden -text "Only admins grant or revoke moderation." }
+                }
+                if {$taff in {owner admin} && [AffRank $mine] <= [AffRank $taff]} {
+                    Fail not-allowed -text "An admin's or owner's role is theirs."
+                }
+                lappend acts [list role $target $role $reason]
+            } elseif {$aff ne ""} {
+                if {$aff ni {owner admin member none outcast}} { Fail bad-request -text "No such affiliation." }
+                if {$jid eq "" && $nick ne ""} {
+                    set target [RGet $k [list nicks [Fold $nick]]]
+                    if {$target eq ""} { Fail item-not-found -text "No such occupant." }
+                    set jid [RGet $k [list occ $target jid]]
+                    if {$jid eq ""} { set jid $target }
+                }
+                set bare [Bare $jid]
+                if {$bare eq ""} { Fail bad-request -text "Name the JID." }
+                if {$mine ni {owner admin}} { Fail forbidden -text "Only admins change affiliations." }
+                set t [Call $H member $room $viewer jid $bare]
+                set taff none
+                if {[dict get $t ok] && [dict get $t value] ne ""} { set taff [Getd [dict get $t value] affiliation none] }
+                if {$mine ne "owner" && ($aff in {owner admin} || $taff in {owner admin})} {
+                    Fail not-allowed -text "Only an owner changes an admin or an owner."
+                }
+                lappend acts [list affiliation $bare $aff $reason]
+            } else {
+                Fail bad-request -text "An item names a role or an affiliation."
+            }
+        }
+        foreach a $acts {
+            lassign $a what target value reason
+            if {$what eq "role"} {
+                V $H set_role $room [dict get $me mid] $target $value $reason
+                RoleSet $H $k $target $value [dict get $me nick] $reason
+            } else {
+                V $H set_affiliation $room [dict get $me mid] $target $value $reason
+                AffiliationChanged $H $k $target $value [dict create -actor [dict get $me nick] -reason $reason]
+            }
+        }
+        tacky::xmpp::component reply $H $req
+    }
+    Tidy $k
+}
+
+# Occupant MID's role is ROLE now: none is a kick (307).
+proc ::tacky::xmpp::mucservice::RoleSet {H k mid role actor reason} {
+    if {[RGet $k [list occ $mid]] eq ""} return
+    if {$role eq "none"} {
+        Remove $H $k $mid {307} -actor $actor -reason $reason
+        return
+    }
+    RSet $k [list occ $mid role] $role
+    Broadcast $H $k $mid -actor $actor -reason $reason
+}
+
+# The occupant JID (a bare JID) names, "" for none.
+proc ::tacky::xmpp::mucservice::OccupantOf {k jid} {
+    set bare [Bare $jid]
+    if {[RGet $k [list occ $bare]] ne ""} { return $bare }
+    dict for {mid e} [RGet $k occ] {
+        if {[Getd $e jid] ne "" && [Bare [dict get $e jid]] eq $bare} { return $mid }
+    }
+    dict for {f s} [RGet $k sessions] {
+        if {[Bare $f] eq $bare} { return [dict get $s mid] }
+    }
+    return ""
+}
+
+# JID's affiliation is AFF now: banned (301), removed from a members-only
+# room (321), else its presence again with the new standing.
+proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
+    set mid [OccupantOf $k $jid]
+    if {$mid eq ""} return
+    set actor [Getd $opts -actor]
+    set reason [Getd $opts -reason]
+    set info [RGet $k info]
+    if {$aff eq "outcast"} {
+        Remove $H $k $mid {301} -affiliation outcast -actor $actor -reason $reason
+        return
+    }
+    if {$aff eq "none" && [Getd $info membersonly 0]} {
+        Remove $H $k $mid {321} -affiliation none -actor $actor -reason $reason
+        return
+    }
+    set r [Call $H member [RoomOf $k] [ViewerOf $k] mid $mid]
+    set role [DefaultRole $aff $info]
+    if {[dict get $r ok] && [dict get $r value] ne "" && [Getd [dict get $r value] role] ne ""} {
+        set role [dict get [dict get $r value] role]
+    }
+    RSet $k [list occ $mid affiliation] $aff
+    RSet $k [list occ $mid role] $role
+    Broadcast $H $k $mid -actor $actor -reason $reason
+}
+
+# -- XEP-0463 ---------------------------------------------------------------------------
+
+# The version of the owner, admin and member lists (SHA-256 over the sorted
+# "jid NUL affiliation" lines, 16 hex digits); when SINCE is another, the
+# lists to TO first. Returns the version.
+proc ::tacky::xmpp::mucservice::Mav {H k to since} {
+    variable NS_USER
+    variable NS_MAV
+    set r [Call $H affiliations [RoomOf $k] [Bare $to]]
+    set list {}
+    if {[dict get $r ok]} {
+        foreach a [dict get $r value] {
+            if {[Getd $a affiliation] in {owner admin member}} {
+                lappend list [list [Bare [Getd $a jid]] [Getd $a affiliation]]
+            }
+        }
+    }
+    set list [lsort -index 0 $list]
+    set s ""
+    foreach p $list { append s [lindex $p 0] \0 [lindex $p 1] \n }
+    set v [string range [binary encode hex [::tacky::crypto::digest sha-256 [encoding convertto utf-8 $s]]] 0 15]
+    if {$since ne $v} {
+        Send $H [j message -from [RoomOf $k] -to $to {
+            j x -ns $NS_USER {
+                j mav -ns $NS_MAV -until $v
+                foreach p $list { j item -jid [lindex $p 0] -affiliation [lindex $p 1] }
+            }
+        }]
+    }
+    return $v
+}
+
+# -- muc#owner ----------------------------------------------------------------------------
+
+# The configuration form of a room whose info is INFO.
+proc ::tacky::xmpp::mucservice::ConfigForm {info} {
+    set b {{v} { expr {[string is true -strict $v] ? 1 : 0} }}
+    set fields [list \
+        [dict create var FORM_TYPE type hidden value [list http://jabber.org/protocol/muc#roomconfig]] \
+        [dict create var muc#roomconfig_roomname type text-single label "Name" value [list [Getd $info name]]] \
+        [dict create var muc#roomconfig_roomdesc type text-multi label "Description" value [list [Getd $info description]]] \
+        [dict create var muc#roomconfig_lang type text-single label "Language" value [list [Getd $info lang]]] \
+        [dict create var muc#roomconfig_persistentroom type boolean label "Persistent" value 1] \
+        [dict create var muc#roomconfig_publicroom type boolean label "Listed" value [apply $b [Getd $info public 1]]] \
+        [dict create var muc#roomconfig_membersonly type boolean label "Members only" value [apply $b [Getd $info membersonly 0]]] \
+        [dict create var muc#roomconfig_moderatedroom type boolean label "Moderated" value [apply $b [Getd $info moderated 0]]] \
+        [dict create var muc#roomconfig_changesubject type boolean label "Occupants may change the subject" \
+            value [apply $b [Getd $info changesubject 0]]] \
+        [dict create var muc#roomconfig_allowinvites type boolean label "Occupants may invite" \
+            value [apply $b [Getd $info allowinvites 0]]] \
+        [dict create var muc#roomconfig_whois type list-single label "Who sees real JIDs" \
+            value [list [expr {[Getd $info anonymity semi] eq "non" ? "anyone" : "moderators"}]] \
+            options {{label Moderators value moderators} {label Anyone value anyone}}] \
+        [dict create var muc#roomconfig_allowpm type list-single label "Private messages" \
+            value [list [Getd $info allowpm none]] \
+            options {{label Anyone value anyone} {label Participants value participants}
+                     {label Moderators value moderators} {label Nobody value none}}] \
+        [dict create var muc#maxhistoryfetch type text-single label "History on join" \
+            value [list [Getd $info maxhistory 50]]]]
+    dict create type form title "Room configuration" fields $fields
+}
+
+proc ::tacky::xmpp::mucservice::OwnerGet {H req room} {
+    Spawn [list ::tacky::xmpp::mucservice::OwnerGetting $H $req $room]
+}
+
+proc ::tacky::xmpp::mucservice::OwnerGetting {H req room} {
+    variable NS_OWNER
+    IqGuard $H $req {
+        set from [Full [Attr $req from]]
+        set viewer [Bare $from]
+        CheckHold $H $viewer
+        if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
+        set k [K $H $room $viewer]
+        set info [V $H room $room $viewer]
+        if {[dict get [Standing $H $k $from] affiliation] ne "owner"} {
+            Fail forbidden -text "Only an owner configures the room."
+        }
+        set x [::tacky::forms::offer [ConfigForm $info]]
+        tacky::xmpp::component reply $H $req [j query -ns $NS_OWNER { j #as-is $x }]
+    }
+}
+
+proc ::tacky::xmpp::mucservice::OwnerSet {H req room} {
+    set viewer [Bare [Attr $req from]]
+    Enqueue [K $H $room $viewer] [list ::tacky::xmpp::mucservice::OwnerSetting $H $req $room $viewer]
+}
+
+proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
+    variable NS_OWNER
+    variable NS_DATA
+    set k [K $H $room $viewer]
+    IqGuard $H $req {
+        CheckHold $H $viewer
+        if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
+        set from [Full [Attr $req from]]
+        set info [V $H room $room $viewer]
+        set me [Standing $H $k $from]
+        if {[dict get $me affiliation] ne "owner"} { Fail forbidden -text "Only an owner configures the room." }
+        set q [lindex [xsearch $req query -ns $NS_OWNER] 0]
+        set d [lindex [xsearch $q destroy] 0]
+        if {$d ne ""} {
+            set alt [Attr $d jid]
+            set reason [xsearch $d reason -get body]
+            V $H destroy $room [dict get $me mid] $alt $reason
+            tacky::xmpp::component reply $H $req
+            Destroyed $H $k $alt $reason
+            return
+        }
+        set x [lindex [xsearch $q x -ns $NS_DATA] 0]
+        if {$x eq ""} { Fail bad-request -text "Submit the configuration form." }
+        switch -- [Attr $x type] {
+            cancel { tacky::xmpp::component reply $H $req; return }
+            submit {}
+            default { Fail bad-request -text "Submit the configuration form." }
+        }
+        set values [dict create]
+        foreach f [xsearch $x field] {
+            set var [Attr $f var]
+            if {$var eq "" || $var eq "FORM_TYPE"} continue
+            dict set values $var [xsearch $f value -gather body]
+        }
+        if {[dict size $values]} {
+            V $H configure $room [dict get $me mid] $values
+        }
+        tacky::xmpp::component reply $H $req
+        if {[dict size $values]} {
+            set codes {104}
+            if {[dict exists $values muc#roomconfig_whois]} {
+                set was [Getd $info anonymity semi]
+                set now [expr {[lindex [dict get $values muc#roomconfig_whois] 0] eq "anyone" ? "non" : "semi"}]
+                if {$was ne $now} { lappend codes [expr {$now eq "non" ? 172 : 173}] }
+            }
+            ConfigChanged $H $k $codes
+        }
+    }
+    Tidy $k
+}
+
+# The room's configuration changed: its info fetched again, and the status
+# message with CODES (104, 172, 173) to every session.
+proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes} {
+    variable NS_USER
+    if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
+    set room [RoomOf $k]
+    set r [Call $H room $room [ViewerOf $k]]
+    if {[dict get $r ok]} { RSet $k info [dict get $r value] }
+    foreach to [Sessions $k] {
+        Send $H [j message -type groupchat -from $room -to $to {
+            j x -ns $NS_USER { foreach c $codes { j status -code $c } }
+        }]
+    }
+}
+
+# The room is gone: each session's unavailable with <destroy/> (and the
+# alternate room ALT), then nothing of it is kept.
+proc ::tacky::xmpp::mucservice::Destroyed {H k alt reason} {
+    set d [dict create jid $alt reason $reason]
+    dict for {f s} [RGet $k sessions] {
+        set mid [dict get $s mid]
+        set e [RGet $k [list occ $mid]]
+        dict set e affiliation none
+        Send $H [OccPresence $H $k $mid $f -type unavailable -entry $e -destroy $d]
+    }
+    Forget $k
+}
+
+# -- XEP-0486: the room's vCard ------------------------------------------------------------
+
+proc ::tacky::xmpp::mucservice::VCardGet {H req room} {
+    variable Svc
+    if {[jid resource [Attr $req to]] ne ""} {
+        # an occupant's: the host's, as before serve
+        set prev [Getd [dict get $Svc($H) saved] [list iq get vcard-temp]]
+        if {$prev ne ""} { tailcall {*}$prev $H $req }
+        tacky::xmpp::component error $H $req item-not-found
+        return
+    }
+    Spawn [list ::tacky::xmpp::mucservice::VCardGetting $H $req $room]
+}
+
+proc ::tacky::xmpp::mucservice::VCardGetting {H req room} {
+    variable NS_VCARD
+    IqGuard $H $req {
+        set viewer [Bare [Attr $req from]]
+        CheckHold $H $viewer
+        set info [V $H room $room $viewer]
+        set av [V $H avatar $room $viewer]
+        tacky::xmpp::component reply $H $req [j vCard -ns $NS_VCARD {
+            if {[Getd $info name] ne ""} { j FN -body [Getd $info name] }
+            if {[Getd $info description] ne ""} { j DESC -body [Getd $info description] }
+            if {[Getd $av data] ne ""} {
+                j PHOTO { j TYPE -body [Getd $av type image/png]; j BINVAL -body [Getd $av data] }
+            }
+        }]
+    }
+}
+
+proc ::tacky::xmpp::mucservice::VCardSet {H req room} {
+    if {[jid resource [Attr $req to]] ne ""} {
+        tacky::xmpp::component error $H $req not-allowed
+        return
+    }
+    set viewer [Bare [Attr $req from]]
+    Enqueue [K $H $room $viewer] [list ::tacky::xmpp::mucservice::VCardSetting $H $req $room $viewer]
+}
+
+proc ::tacky::xmpp::mucservice::VCardSetting {H req room viewer} {
+    variable NS_VCARD
+    set k [K $H $room $viewer]
+    IqGuard $H $req {
+        CheckHold $H $viewer
+        set from [Full [Attr $req from]]
+        V $H room $room $viewer
+        set me [Standing $H $k $from]
+        if {[dict get $me affiliation] ne "owner"} { Fail forbidden -text "Only an owner sets the room's avatar." }
+        set p [lindex [xsearch $req vCard -ns $NS_VCARD PHOTO] 0]
+        set type [expr {$p eq "" ? "" : [xsearch $p TYPE -get body]}]
+        set data [expr {$p eq "" ? "" : [string map {" " "" "\n" "" "\r" "" "\t" ""} [xsearch $p BINVAL -get body]]}]
+        if {$data ne "" && [catch {binary decode base64 -strict $data}]} {
+            Fail bad-request -text "BINVAL is not base64."
+        }
+        V $H set_avatar $room [dict get $me mid] $type $data
+        tacky::xmpp::component reply $H $req
+        ConfigChanged $H $k {104}
+    }
+    Tidy $k
+}

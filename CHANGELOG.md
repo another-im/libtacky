@@ -1,5 +1,56 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- `tacky::xmpp::mucservice` (tacky/xmpp/mucservice/README.md): a
+  component's XEP-0045 rooms over a backend the host writes (a command
+  prefix answering through a callback; `mucservice sync` wraps a
+  synchronous one). The service answers joins (occupants, self-presence
+  with 110/100/210 and the id echoed, history, the subject always) and
+  their errors with XEP-0045's types, several sessions per nick, ghosts,
+  nick changes, groupchat reflection with the room's stanza-id, occupant
+  id and nick (the client's stripped), corrections and retractions
+  checked by occupant id, private messages, invites, the XEP-0410
+  self-ping, disco, muc#admin and muc#owner with the hierarchy,
+  104/172/173, destroy, XEP-0425 moderation, XEP-0463, the XEP-0486
+  vCard and a MAM v2 archive with RSM and the extended fields; a loading
+  state answered wait; `-scope user` for a gateway's per-account rooms.
+  `tacky::xmpp::mucservice::mem` is an in-memory backend.
+- mucservice for a backend's own protocol beside the MUC face: a room's
+  ROOMINFO may add disco `identities`; a disco node the service does not
+  own, and every namespace it does not route (jabber:iq:register), stay the
+  handlers' the host had before `serve`; after every reflected groupchat
+  the backend's `reflected ROOM STANZA LIVE MENTIONS` gets the stanza as
+  sent, the sessions that got it and the mentions the service read
+  (XEP-0513 0.1.1 and 0.1.0, XEP-0372), for its own MUC/Sub or XEP-0452
+  delivery; `gone` and `redirect` carry the new address as the condition
+  element's text (RFC 6120 8.3.3.5, 8.3.3.14), a `<text/>` only beside it.
+- A component may run as one of several instances for one domain:
+  `tacky::xmpp::component new -standby 1` says `standby` until the host
+  connects it and goes back to standby when closed, and the new package
+  `tacky::xmpp::component::lease` (component/lease.tcl) decides which
+  instance holds the connection, over a lock file or a SQLite row taken by
+  compare-and-set (`<Acquired>` connects the handle, `<Lost>` closes it at
+  once; a holder late by half the lease's ttl gives it up). ejabberd shares
+  a domain's traffic between every stream connected for it, so the standby
+  must not be connected.
+- `tacky::xmpp::component warming H 1|0` (and `new -warming 1`): while a new
+  instance loads its state, requests are answered `wait`
+  resource-constraint (unless their handler is `handle ... -while-warming
+  1` or the namespace is passed), presences dropped or, under
+  `-warming-presence refuse`, refused as a MUC join's passing error, and
+  messages held up to `-warming-hold`, delivered once warming ends.
+
+Tests
+- test_mucservice, test_mucservice_admin and test_mucservice_hooks: the
+  service over fakepeer and the memory backend.
+test_component_warming.tcl and test_component_lease.tcl (the file and
+  SQLite backends on a fake clock, two holders racing, the handle closed
+  before `<Lost>` arrives); integration/test_component_lease.tcl: two
+  instances of the rig's component, without a lease (ejabberd shares the
+  traffic) and under one (the standby takes over after a release).
+
 ## 1.3.0-beta3 — 2026-11-21
 
 The 1.3 line's third beta: XEP-0317 hats against 0.3.1, forwards that
@@ -55,7 +106,6 @@ Tests
   test_calls_crossversion.tcl calls it and is called by it on one rig.
   Against v1.2.25: ejabberd 7/7, Prosody 6/6 (relay-only skipped); the
   JMI and Jingle on the wire are the same as 1.2.25's own.
-
 ## 1.3.0-beta2 — 2026-11-21
 
 The 1.3 line's second beta: room management for members not in the

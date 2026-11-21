@@ -24,6 +24,15 @@
 #
 # Events and request callbacks are queued and delivered from the event loop,
 # never from inside the call that caused them, as the session's are.
+#
+# A handle made with -standby 1 is one instance of several for one domain
+# (README.md: Standby and warming up): it says `standby` until the host
+# connects it, which the host does on winning the lease (lease.tcl, its own
+# package), and goes back to standby when closed, never dialling on its
+# own. While a handle is warming (`warming H 1`, or -warming 1 at new) the
+# requests its handlers are not marked to answer then get a wait-typed
+# resource-constraint, presences are dropped or refused the same way, and
+# messages are held up to -warming-hold, delivered once `warming H 0`.
 
 package require tacky::xmpp::session
 package require tacky::xmpp
@@ -67,7 +76,9 @@ namespace eval ::tacky::xmpp::component {
     variable Defaults {
         -domain "" -secret "" -host "" -port 5347 -command "" -server "" -name ""
         -reconnect 1 -request-timeout 30000 -session-timeout 600000 -max-sessions 1000
-        -max-sessions-per-jid 10 -defer-timeout 30000
+        -max-sessions-per-jid 10 -defer-timeout 30000 -standby 0 -warming 0
+        -warming-presence drop -warming-hold 0
+        -warming-text "The service is starting; try again shortly."
     }
     variable PASSED {-connect-timeout -backoff -ping-interval -ack-timeout}
 }
@@ -160,6 +171,16 @@ proc ::tacky::xmpp::component::api::New {args} {
     set reconnect [dict get $o -reconnect]
     if {![string is boolean -strict $reconnect]} { Arg "-reconnect: expected boolean value but got \"$reconnect\"" }
     set reconnect [expr {$reconnect ? 1 : 0}]
+    foreach k {-standby -warming} {
+        set v [dict get $o $k]
+        if {![string is boolean -strict $v]} { Arg "$k: expected boolean value but got \"$v\"" }
+        dict set o $k [expr {$v ? 1 : 0}]
+    }
+    if {[dict get $o -warming-presence] ni {drop refuse}} {
+        Arg "-warming-presence must be drop or refuse, not \"[dict get $o -warming-presence]\""
+    }
+    set hold [dict get $o -warming-hold]
+    if {![string is entier -strict $hold] || $hold < 0} { Arg "-warming-hold: expected a non-negative integer but got \"$hold\"" }
     foreach k {-request-timeout -session-timeout -max-sessions -max-sessions-per-jid -defer-timeout} {
         set v [dict get $o $k]
         if {![string is entier -strict $v]} { Arg "$k: expected integer but got \"$v\"" }
@@ -184,8 +205,11 @@ proc ::tacky::xmpp::component::api::New {args} {
             session_timeout [dict get $o -session-timeout] \
             max_sessions [dict get $o -max-sessions] \
             max_sessions_per_jid [dict get $o -max-sessions-per-jid] \
-            defer_timeout [dict get $o -defer-timeout] backoff $backoff] \
-        state disconnected ready 0 ever_ready 0 fatal 0 conflicts 0 redial "" redial_at "" \
+            defer_timeout [dict get $o -defer-timeout] backoff $backoff \
+            standby [dict get $o -standby] warming_presence [dict get $o -warming-presence] \
+            warming_hold $hold warming_text [dict get $o -warming-text]] \
+        warming [dict get $o -warming] pass {} held {} replay "" wflags {} \
+        state [expr {[dict get $o -standby] ? "standby" : "disconnected"}] ready 0 ever_ready 0 fatal 0 conflicts 0 redial "" redial_at "" \
         pending {} routes {} handlers {} timers {} tseq 0 \
         events {} deliver "" current {} entity ""]
     # The entity, then each part's modules on it, in the parts' order (a
@@ -238,10 +262,14 @@ proc ::tacky::xmpp::component::api::Close {H} {
     Set $H ready 0
     FailPending $H "closed by the host"
     if {$wasReady} { Publish $H <Disconnect> }
-    if {$was ne "disconnected"} {
+    DropHeld $H "closed by the host"
+    set rest [expr {[Opt $H standby] ? "standby" : "disconnected"}]
+    if {$was ni [list disconnected $rest]} {
         Emit $H [dict create type disconnected reason "closed by the host" condition ""]
-        Set $H state disconnected
-        Emit $H [dict create type state state disconnected]
+    }
+    if {$was ne $rest} {
+        Set $H state $rest
+        Emit $H [dict create type state state $rest]
     }
     return
 }
@@ -296,7 +324,10 @@ proc ::tacky::xmpp::component::api::Status {H} {
         link [dict get $st link] \
         pending [dict get $st pending] \
         requests [dict size [Get $H pending]] \
-        sessions $sessions]
+        sessions $sessions \
+        standby [Opt $H standby] \
+        warming [Get $H warming] \
+        held [llength [Get $H held]]]
 }
 
 proc ::tacky::xmpp::component::api::Send {H node} {
@@ -353,8 +384,18 @@ proc ::tacky::xmpp::component::api::Handle {H kind args} {
     Check $H
     switch -- $kind {
         iq {
-            if {[llength $args] != 3} { Arg "wrong # args: should be \"handle H iq get|set NS CMD\"" }
-            Route $H iq {*}$args
+            set n [llength $args]
+            if {$n != 3 && ($n != 5 || [lindex $args 3] ne "-while-warming")} {
+                Arg "wrong # args: should be \"handle H iq get|set NS CMD ?-while-warming 1?\""
+            }
+            set ww 0
+            if {$n == 5} {
+                set ww [lindex $args 4]
+                if {![string is boolean -strict $ww]} { Arg "-while-warming: expected boolean value but got \"$ww\"" }
+                set ww [expr {$ww ? 1 : 0}]
+            }
+            Route $H iq {*}[lrange $args 0 2]
+            WhileWarming $H [lindex $args 0] [lindex $args 1] $ww
         }
         message - presence {
             if {[llength $args] != 1} { Arg "wrong # args: should be \"handle H $kind CMD\"" }
@@ -376,6 +417,7 @@ proc ::tacky::xmpp::component::api::Unhandle {H kind args} {
         iq {
             if {[llength $args] != 2} { Arg "wrong # args: should be \"unhandle H iq get|set NS\"" }
             Unroute $H iq {*}$args
+            WhileWarming $H {*}$args 0
         }
         message - presence {
             if {[llength $args]} { Arg "wrong # args: should be \"unhandle H $kind\"" }
@@ -384,6 +426,33 @@ proc ::tacky::xmpp::component::api::Unhandle {H kind args} {
         default { Arg "unhandle: expected iq, message or presence, got \"$kind\"" }
     }
     return
+}
+
+# While warming the requests no handler takes then are answered wait,
+# presences dropped or refused, messages held (README: Warming up).
+proc ::tacky::xmpp::component::api::Warming {H args} {
+    Check $H
+    if {![llength $args]} { return [Get $H warming] }
+    set on [lindex $args 0]
+    if {![string is boolean -strict $on]} { Arg "warming: expected boolean value but got \"$on\"" }
+    set on [expr {$on ? 1 : 0}]
+    set rest [lrange $args 1 end]
+    if {[llength $rest] % 2} { Arg "wrong # args: should be \"warming H ?BOOL? ?-pass {NS ..}?\"" }
+    foreach {k v} $rest {
+        switch -- $k {
+            -pass {
+                if {[catch {llength $v}]} { Arg "-pass: expected a list of namespaces" }
+                Set $H pass $v
+            }
+            default { Arg "unknown option $k" }
+        }
+    }
+    set was [Get $H warming]
+    Set $H warming $on
+    if {$was && !$on && [llength [Get $H held]] && [Get $H replay] eq ""} {
+        Set $H replay [After $H 0 [list ::tacky::xmpp::component::Replay $H]]
+    }
+    return $on
 }
 
 proc ::tacky::xmpp::component::api::Fail {condition args} {
@@ -454,6 +523,80 @@ proc ::tacky::xmpp::component::Route {H kind type ns cmd} {
 
 proc ::tacky::xmpp::component::Unroute {H kind type ns} {
     Dunset $H routes [list $kind $type $ns]
+}
+
+# Whether the handler of iq TYPE NS answers while the handle warms up.
+proc ::tacky::xmpp::component::WhileWarming {H type ns on} {
+    if {$on} {
+        Dset $H wflags [list $type $ns] 1
+    } else {
+        Dunset $H wflags [list $type $ns]
+    }
+}
+
+# -- warming up ----------------------------------------------------------------------
+
+# The messages held while warming, delivered in order once it is over (one
+# that arrives warming again stays held).
+proc ::tacky::xmpp::component::Replay {H} {
+    Set $H replay ""
+    while {[Exists $H] && ![Get $H warming]} {
+        set q [Get $H held]
+        if {![llength $q]} return
+        Set $H held [lrange $q 1 end]
+        Inbound $H [lindex $q 0]
+    }
+}
+
+proc ::tacky::xmpp::component::DropHeld {H why} {
+    set n [llength [Get $H held]]
+    if {!$n} return
+    Set $H held {}
+    Log $H info "$n message(s) held while warming up dropped: $why"
+}
+
+# A stanza that came while warming: 1 when it was dealt with here.
+proc ::tacky::xmpp::component::Warm {H node} {
+    if {![Get $H warming]} { return 0 }
+    switch -- [dict get $node tag] {
+        message {
+            set held [Get $H held]
+            if {[llength $held] >= [Opt $H warming_hold]} {
+                if {[Opt $H warming_hold] > 0} {
+                    Log $H warn "a message from \"[Attr $node from]\" while warming up was dropped: [llength $held] held already"
+                }
+                return 1
+            }
+            lappend held $node
+            Set $H held $held
+            return 1
+        }
+        presence {
+            if {[Opt $H warming_presence] eq "refuse" && [Attr $node type] eq ""
+                    && [Attr $node from] ne "" && [Ours $H [Attr $node to]]} {
+                WaitPresence $H $node
+            }
+            return 1
+        }
+    }
+    return 0
+}
+
+# The presence error, type wait, that answers an available presence while
+# warming: a MUC join's error (XEP-0045 7.2.6's shape), which a client
+# takes as passing and tries again.
+proc ::tacky::xmpp::component::WaitPresence {H node} {
+    variable ::tacky::xmpp::component::NS_STANZAS
+    set kids [list [dict create tag resource-constraint ns $NS_STANZAS attrs {} body {} tail {} children {}]]
+    set text [Opt $H warming_text]
+    if {$text ne ""} {
+        lappend kids [dict create tag text ns $NS_STANZAS attrs {} body $text tail {} children {}]
+    }
+    set attrs [dict create type error from [Attr $node to] to [Attr $node from]]
+    if {[Attr $node id] ne ""} { dict set attrs id [Attr $node id] }
+    set x [dict create tag x ns http://jabber.org/protocol/muc attrs {} body {} tail {} children {}]
+    set err [dict create tag error ns {} attrs [dict create type wait] body {} tail {} children $kids]
+    Send $H [dict create tag presence ns {} attrs $attrs body {} tail {} children [list $x $err]]
 }
 
 # One timer, owned by the handle: destroy cancels whatever is left.
@@ -573,8 +716,15 @@ proc ::tacky::xmpp::component::OnSession {H S ev} {
                 connected {}
                 waiting - offline { set word waiting }
                 default {
-                    # A conflict's redial waits under -backoff (Ended).
-                    set word [expr {[Get $H redial] ne "" ? "waiting" : "disconnected"}]
+                    # A conflict's redial waits under -backoff (Ended); a
+                    # standby handle at rest is standby, unless refused.
+                    if {[Get $H redial] ne ""} {
+                        set word waiting
+                    } elseif {[Opt $H standby] && ![Get $H fatal]} {
+                        set word standby
+                    } else {
+                        set word disconnected
+                    }
                 }
             }
             if {$word ne [Get $H state]} {
@@ -695,6 +845,7 @@ proc ::tacky::xmpp::component::Inbound {H node} {
             }
         }
         message - presence {
+            if {[Warm $H $node]} return
             set cmd [Dget $H handlers $tag]
             if {$cmd eq ""} {
                 Publish $H [expr {$tag eq "message" ? "<Message>" : "<Presence>"}] $node
@@ -738,6 +889,10 @@ proc ::tacky::xmpp::component::Incoming {H node type} {
     set cmd [Dget $H routes [list iq $type $ns]]
     if {$cmd eq ""} {
         Error $H $node service-unavailable
+        return
+    }
+    if {[Get $H warming] && ![Dget $H wflags [list $type $ns] 0] && $ns ni [Get $H pass]} {
+        Error $H $node resource-constraint -type wait -text [Opt $H warming_text]
         return
     }
     set saved [Get $H current]
@@ -1000,6 +1155,7 @@ apply {{} {
         handle ::tacky::xmpp::component::api::Handle
         unhandle ::tacky::xmpp::component::api::Unhandle
         fail ::tacky::xmpp::component::api::Fail
+        warming ::tacky::xmpp::component::api::Warming
     }
     foreach part $::tacky::xmpp::component::Parts {
         if {[info commands ::tacky::xmpp::component::${part}::Cmd] ne ""} {

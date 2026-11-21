@@ -16,6 +16,10 @@ package ifneeded tacky::xmpp::client 0.1 \
 # with no client.
 package ifneeded tacky::xmpp::component 0.1 \
     [list source [file join $dir component component.tcl]]
+# The component's lease (component/README.md: The lease): which instance of
+# a component holds its connection; a file or SQLite backend.
+package ifneeded tacky::xmpp::component::lease 0.1 \
+    [list source [file join $dir component lease.tcl]]
 # The people directory (directory/README.md): a component over
 # tacky::xmpp::component with a SQLite store of its own.
 package ifneeded tacky::xmpp::directory 0.1 \
@@ -44,3 +48,9 @@ package ifneeded tacky::xmpp::chatmail 0.1 [list source [file join $dir chatmail
 # keys and bytes in, nodes out; no session, no client, no store. The ox and
 # chatmail modules use it with the account's key, a gateway with its own.
 package ifneeded tacky::xmpp::chatmail::ox 0.1 [list source [file join $dir chatmail ox.tcl]]
+# The MUC service layer (mucservice/README.md): a component's XEP-0045 rooms
+# over a backend, and the in-memory backend for tests and small hosts.
+package ifneeded tacky::xmpp::mucservice 0.1 \
+    [list source [file join $dir mucservice mucservice.tcl]]
+package ifneeded tacky::xmpp::mucservice::mem 0.1 \
+    [list source [file join $dir mucservice membackend.tcl]]

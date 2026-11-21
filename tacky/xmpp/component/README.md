@@ -24,6 +24,7 @@ tacky/core/keyring.tcl: the module files it loads are sourced one by one.
 | entity.tcl | the entity: one snit object per handle, the `-client` of the shared modules (below) |
 | disco.tcl | the XEP-0030 responder: identities, features, XEP-0128 forms and items per node for the component's own JID; the entity callback for sub-JIDs |
 | adhoc.tcl | the XEP-0050 responder: commands by node, sessions, stages, actions, cancel, timeouts, the commands list under disco#items |
+| lease.tcl | `tacky::xmpp::component::lease`, its own package: which instance of a component holds the connection (The lease, below); its file header is its contract |
 | ../pkgIndex.tcl | `package ifneeded tacky::xmpp::component 0.1`, pointing in here (pkgUnknown looks only one level below tacky/) |
 
 component.tcl sources entity.tcl, then disco.tcl, bob.tcl and adhoc.tcl
@@ -79,17 +80,21 @@ through the entity, never through the client's `jlog` or `tacky emit`.
         ?-connect-timeout MS? ?-backoff {MS ..}? ?-ping-interval MS?
         ?-ack-timeout MS? ?-request-timeout 30000? ?-session-timeout 600000?
         ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
+        ?-standby 0? ?-warming 0? ?-warming-presence drop|refuse? ?-warming-hold 0?
+        ?-warming-text "The service is starting; try again shortly."?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
     tacky::xmpp::component destroy H      polite close if up, cancel every timer, forget H
     tacky::xmpp::component status H       -> dict state connected ready domain server attempt
                                        retry_in_ms last_error link pending requests sessions
+                                       standby warming held
     tacky::xmpp::component send H NODE    a message, presence or iq
     tacky::xmpp::component request H NODE -command CB ?-timeout MS?    -> the id
     tacky::xmpp::component reply H REQUEST ?PAYLOAD?
     tacky::xmpp::component error H REQUEST CONDITION ?-type T? ?-text T? ?-app NODE?
-    tacky::xmpp::component handle H iq get|set NS CMD | unhandle H iq get|set NS
+    tacky::xmpp::component handle H iq get|set NS CMD ?-while-warming 1? | unhandle H iq get|set NS
+    tacky::xmpp::component warming H ?BOOL? ?-pass {NS ..}?    -> 1|0
     tacky::xmpp::component handle H message CMD | handle H presence CMD
     tacky::xmpp::component unhandle H message | unhandle H presence
     tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?
@@ -150,7 +155,7 @@ through the entity, never through the client's `jlog` or `tacky emit`.
 
 ## Events: `{*}CB H EVENT`
 
-    {type state state connecting|connected|waiting|disconnected}
+    {type state state connecting|connected|waiting|disconnected|standby}
     {type ready domain D}
     {type message node N}                 when no message handler is registered
     {type presence node N}                when no presence handler is registered
@@ -182,6 +187,90 @@ first wait for the first conflict, the next for the next), three times in
 a row: each is `error ... fatal 0` with `retry_in_ms`, then `state
 waiting`. A ready stream starts the count over; the fourth conflict in a
 row is fatal. Under `-reconnect 0` a conflict is fatal at once.
+
+## Standby and warming up
+
+ejabberd routes a component's domain to every stream connected for it (the
+local node's streams first, a random one per stanza; ejabberd_router's
+balancing_route), so of several instances of one component only one may
+hold a stream: the others wait in standby until they own the lease (below).
+After a takeover the new instance has its state to load, and until then it
+must not answer as if a room or a user were unknown (item-not-found makes
+clients drop bookmarks): it answers that it is busy, typed `wait`, which
+clients take as passing and ask again.
+
+- `-standby 1`: `new` never dials in any case; a standby handle also says
+  so: its state is `standby` (status, and the first `state` event a close
+  emits) until `connect`, and a `close` (or a transport failure under
+  `-reconnect 0`) puts it back in `standby`, emitting `disconnected` (when
+  it was connected) and `state standby`. No conflict redial or reconnect
+  is left running after a close. A refusal of the server (fatal 1) still
+  ends in `disconnected`.
+- `warming H 1` (or `-warming 1` at `new`) starts warming, `warming H 0`
+  ends it; `warming H` answers whether it is on. `-pass {NS ..}` replaces
+  the namespaces whose requests are answered normally while warming (none
+  by default; e.g. the disco namespaces when the host's disco answers do not
+  depend on what it loads).
+- While warming, an inbound iq get or set that passes the addressing check
+  and has a handler is answered `<error type='wait'><resource-constraint/>
+  <text>TEXT</text></error>` (TEXT `-warming-text`; empty: no text) unless
+  its handler was registered with `handle H iq TYPE NS CMD -while-warming 1`
+  or NS is in `-pass`. A request no handler takes is service-unavailable
+  as ever. Answers to the component's own requests are not touched.
+- A presence while warming is dropped (`-warming-presence drop`, the
+  default). Under `refuse` an available presence (no type) from a JID to an
+  address of ours is answered with a presence of type error, from its `to`
+  to its `from`, its id kept, carrying `<x xmlns='http://jabber.org/protocol/muc'/>`
+  and `<error type='wait'><resource-constraint/><text/></error>`: a MUC
+  join's error, which a client retries (the library's bookmarks join again
+  after any wait-typed join error). Other presences are dropped.
+- A message while warming is held, at most `-warming-hold` of them (default
+  0: every message is dropped, no error sent); one more than that is
+  dropped and logged at warn. `warming H 0` delivers the held ones, in
+  order, from the event loop to the message handler (or as events), as if
+  they came then; `close` drops them (logged at info). `status`'s `held`
+  counts them.
+
+## The lease
+
+`package require tacky::xmpp::component::lease` (lease.tcl; its header is
+the full contract): one lease per component domain, shared by its
+instances, held by one of them. The host makes its handle with `-standby 1`
+and a lease with `-handle H`; the lease connects H when it wins
+(`<Acquired>`, after `warming H 1` under `-warm 1`) and closes it at once
+when it stops being sure it holds the lease (`<Lost>`); the host loads its
+state and calls `warming H 0`.
+
+    set H [tacky::xmpp::component new -domain D -secret S -host HOST -command CB -standby 1]
+    set L [tacky::xmpp::component::lease new -handle $H -warm 1 -command LEASECB \
+        -backend [tacky::xmpp::component::lease sqlite /var/lib/x/lease.db -name D]]
+    tacky::xmpp::component::lease start $L
+
+The holder renews every `-renew` ms and owns it for `-ttl` after each
+renew; `-ttl` is at least three times `-renew`, and a holder whose renew is
+late by more than `-ttl / 2` (its last confirmed renew older than `-renew +
+-ttl / 2`) gives up before the store can hand the lease to another (a stalled process, a store it cannot reach). The
+expiry is written by the store's clock (`-clock` on one host; the database's
+`now()` for a shared server), so the instances' clocks need not agree.
+
+The file backend serves instances on one host (and tests); the SQLite one
+instances sharing a file on one host. A shared database across hosts takes
+the same statements; there is no PostgreSQL binding in the package's image,
+so a host brings its own backend (a command prefix answering `acquire`,
+`renew`, `release`), for PostgreSQL:
+
+    CREATE TABLE IF NOT EXISTS component_lease (
+        name text PRIMARY KEY, holder text NOT NULL, expires timestamptz NOT NULL);
+    -- acquire HOLDER TTL: ok when one row changed, else held
+    INSERT INTO component_lease VALUES ($name, '', 'epoch') ON CONFLICT DO NOTHING;
+    UPDATE component_lease SET holder = $holder, expires = now() + $ttl * interval '1 ms'
+        WHERE name = $name AND (holder = $holder OR expires <= now());
+    -- renew HOLDER TTL: ok when one row changed, else lost
+    UPDATE component_lease SET expires = now() + $ttl * interval '1 ms'
+        WHERE name = $name AND holder = $holder AND expires > now();
+    -- release HOLDER
+    UPDATE component_lease SET holder = '', expires = 'epoch'
+        WHERE name = $name AND holder = $holder;
 
 ## The error rule
 
@@ -228,7 +317,12 @@ one key of a file's own dict). component.tcl's keys:
     domain       D, as given
     server       the server's domain
     opts         {name reconnect request_timeout session_timeout max_sessions
-                  max_sessions_per_jid defer_timeout backoff}
+                  max_sessions_per_jid defer_timeout backoff standby
+                  warming_presence warming_hold warming_text}
+    warming      1 while warming up
+    pass         the namespaces answered while warming (`warming -pass`)
+    wflags       {TYPE NS} -> 1 : the handlers marked -while-warming
+    held replay  the messages held while warming, and the timer delivering them
     state        the module's state word (the last `state` event)
     ready        1 while the stream is ready
     ever_ready   1 once any dial of this connect has been ready

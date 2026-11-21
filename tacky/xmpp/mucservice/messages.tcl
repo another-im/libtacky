@@ -1,0 +1,600 @@
+# messages.tcl - part of tacky::xmpp::mucservice (mucservice.tcl): messages
+# to a room and to its occupants. Groupchat reflection (XEP-0045 7.4: from
+# room/nick, the client's id kept, the room's stanza-id, the occupant-id
+# and the XEP-0172 nick added, what a client wrote of those stripped),
+# subject changes, corrections and XEP-0424 retractions checked by occupant
+# id, reactions, markers and chat states, private messages, mediated
+# invites and declines, XEP-0425 moderation, and the notifies that bring
+# messages from outside XMPP.
+
+namespace eval ::tacky::xmpp::mucservice {}
+
+# What a client may not say for the room: removed before reflection.
+proc ::tacky::xmpp::mucservice::Strip {room kids} {
+    variable NS_SID
+    variable NS_OCC
+    variable NS_USER
+    variable NS_HATS
+    variable NS_NICK
+    variable NS_DELAY
+    set out {}
+    foreach c $kids {
+        set ns [dict get $c ns]
+        set tag [dict get $c tag]
+        if {$tag eq "stanza-id" && $ns eq $NS_SID && [Bare [Attr $c by]] eq $room} continue
+        if {$ns in [list $NS_OCC $NS_USER $NS_HATS $NS_NICK]} continue
+        if {$tag eq "delay" && $ns eq $NS_DELAY} continue
+        lappend out $c
+    }
+    return $out
+}
+
+# What a groupchat NODE is, for the rights it needs: subject, retract,
+# correct, reaction, marker, chatstate or message.
+proc ::tacky::xmpp::mucservice::Kind {node} {
+    variable NS_RETRACT
+    variable NS_CORRECT
+    variable NS_REACTIONS
+    variable NS_MARKERS
+    variable NS_STATES
+    set body [xsearch $node body]
+    if {[llength [xsearch $node subject]] && ![llength $body]} { return subject }
+    if {[llength [xsearch $node retract -ns $NS_RETRACT]]} { return retract }
+    if {[llength [xsearch $node replace -ns $NS_CORRECT]]} { return correct }
+    if {![llength $body]} {
+        if {[llength [xsearch $node reactions -ns $NS_REACTIONS]]} { return reaction }
+        foreach c [dict get $node children] {
+            if {[dict get $c ns] eq $NS_MARKERS} { return marker }
+        }
+        foreach c [dict get $node children] {
+            if {[dict get $c ns] eq $NS_STATES} { return chatstate }
+        }
+    }
+    return message
+}
+
+# Runs SCRIPT in the caller's frame: a `fail` raised in it bounces NODE.
+proc ::tacky::xmpp::mucservice::MessageGuard {H node script} {
+    set code [catch {uplevel 1 $script} msg opts]
+    if {$code != 1} return
+    if {[::tacky::xmpp::fail::is $opts]} {
+        lassign [FailArgs $opts] cond type text app uri
+        Bounce $H $node $cond $text $type $uri
+        return
+    }
+    return -options $opts $msg
+}
+
+# A message to a room or an occupant (the room's queue).
+proc ::tacky::xmpp::mucservice::MessageIn {H room viewer node} {
+    variable NS_USER
+    set k [K $H $room $viewer]
+    set from [Full [Attr $node from]]
+    set type [Attr $node type]
+    if {$type eq "error"} {
+        if {[RGet $k [list sessions $from]] ne "" && ![BouncedOurs $H $node]} { Ghost $H $k $from }
+        Tidy $k
+        return
+    }
+    MessageGuard $H $node {
+        if {[jid resource [Attr $node to]] ne ""} {
+            Private $H $k $from $node
+        } elseif {$type eq "groupchat"} {
+            CheckHold $H $viewer
+            Groupchat $H $k $from $node
+        } elseif {[llength [xsearch $node x -ns $NS_USER invite]]} {
+            Invite $H $k $from $node
+        } elseif {[llength [xsearch $node x -ns $NS_USER decline]]} {
+            Decline $H $k $from $node
+        } elseif {[llength [xsearch $node body]]} {
+            Fail bad-request -text "A message to the room is of type groupchat."
+        }
+    }
+    Tidy $k
+}
+
+# The room's info, fetched when no join brought it.
+proc ::tacky::xmpp::mucservice::Info {H k viewer} {
+    set info [RGet $k info]
+    if {$info eq ""} {
+        set info [V $H room [RoomOf $k] $viewer]
+        if {[dict size [RGet $k sessions]]} { RSet $k info $info }
+    }
+    return $info
+}
+
+# Who sends NODE from FROM: {mid nick role affiliation joined}. A member
+# with no session may post (MUC/Sub's rule); anyone else is not-acceptable.
+proc ::tacky::xmpp::mucservice::Sender {H k from} {
+    set s [RGet $k [list sessions $from]]
+    if {$s ne ""} {
+        set mid [dict get $s mid]
+        set e [RGet $k [list occ $mid]]
+        RSet $k [list occ $mid last] [clock milliseconds]
+        return [dict create mid $mid nick [dict get $e nick] role [dict get $e role] \
+            affiliation [dict get $e affiliation] joined 1]
+    }
+    set m [V $H member [RoomOf $k] [Bare $from] jid [Bare $from]]
+    if {$m eq "" || [Getd $m affiliation] ni {owner admin member}} {
+        Fail not-acceptable -text "You are not in this room: join it first."
+    }
+    set info [Info $H $k [Bare $from]]
+    set e [Entry $m $info 1]
+    set mid [Getd $m mid [Bare $from]]
+    dict create mid $mid nick [dict get $e nick] role [dict get $e role] \
+        affiliation [dict get $e affiliation] joined 0
+}
+
+# The occupant-id that wrote message ID of the room, "" unknown.
+proc ::tacky::xmpp::mucservice::AuthorOf {H k id} {
+    set r [RGet $k [list recent $id]]
+    if {$r ne ""} { return [dict get $r oid] }
+    set a [Call $H author [RoomOf $k] $id]
+    if {![dict get $a ok] || [dict get $a value] eq ""} { return "" }
+    set v [dict get $a value]
+    if {[Getd $v occupant_id] ne ""} { return [dict get $v occupant_id] }
+    if {[Getd $v mid] ne ""} { return [OccupantId $H [RoomOf $k] [dict get $v mid]] }
+    return ""
+}
+
+proc ::tacky::xmpp::mucservice::Recent {k id mid oid} {
+    variable RECENT_MAX
+    if {$id eq ""} return
+    RUnset $k [list recent $id]
+    RSet $k [list recent $id] [dict create mid $mid oid $oid]
+    set r [RGet $k recent]
+    if {[dict size $r] > $RECENT_MAX} {
+        RSet $k recent [dict remove $r {*}[lrange [dict keys $r] 0 [expr {$RECENT_MAX / 10}]]]
+    }
+}
+
+proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
+    variable NS_RETRACT
+    variable NS_CORRECT
+    variable NS_SID
+    variable NS_OCC
+    variable NS_NICK
+    set room [RoomOf $k]
+    set who [Sender $H $k $from]
+    set info [Info $H $k [Bare $from]]
+    set kind [Kind $node]
+    set role [dict get $who role]
+    set mid [dict get $who mid]
+    set oid [OccupantId $H $room $mid]
+    switch -- $kind {
+        subject {
+            if {$role eq "visitor" || ($role ne "moderator" && ![Getd $info changesubject 0])} {
+                Fail forbidden -text "Only moderators may change the subject here."
+            }
+        }
+        message {
+            if {$role eq "visitor"} { Fail forbidden -text "Visitors may not speak in this room." }
+        }
+        correct - retract {
+            if {$role eq "visitor" && $kind eq "correct"} { Fail forbidden -text "Visitors may not speak in this room." }
+            set target [expr {$kind eq "correct"
+                ? [xsearch $node replace -ns $NS_CORRECT -get @id]
+                : [xsearch $node retract -ns $NS_RETRACT -get @id]}]
+            if {$target eq ""} { Fail bad-request -text "Name the message." }
+            set author [AuthorOf $H $k $target]
+            if {$author eq ""} { Fail item-not-found -text "No such message in this room." }
+            if {$author ne $oid} { Fail forbidden -text "That message is not yours." }
+        }
+    }
+    # The room's own identity elements, never the client's.
+    set kids [Strip $room [dict get $node children]]
+    set out [dict create tag message ns "" body "" tail "" \
+        attrs [dict create type groupchat from $room/[dict get $who nick]] children $kids]
+    if {[Attr $node id] ne ""} { dict set out attrs id [Attr $node id] }
+    dict lappend out children [j occupant-id -ns $NS_OCC -id $oid]
+    if {$kind in {message correct}} { dict lappend out children [j nick -ns $NS_NICK -body [dict get $who nick]] }
+    set r [V $H post $room $mid $kind $out]
+    set sid [Getd $r id]
+    if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
+    if {$kind in {message correct}} {
+        Recent $k [Attr $node id] $mid $oid
+        Recent $k $sid $mid $oid
+        set origin [xsearch $node origin-id -ns $NS_SID -get @id]
+        if {$origin ne ""} { Recent $k $origin $mid $oid }
+    }
+    if {$kind eq "subject"} {
+        RSet $k [list info subject] [xsearch $node subject -get body]
+        RSet $k [list info subject_nick] [dict get $who nick]
+    }
+    set live [Sessions $k]
+    foreach to $live {
+        dict set out attrs to $to
+        Send $H $out
+    }
+    # The backend hears what went out, to whom, and whom it mentions (its
+    # MUC/Sub fan-out, XEP-0452 marking); the answer is not waited for.
+    dict unset out attrs to
+    Tell $H reflected $room $out $live [Mentions $H $k $node]
+}
+
+# {*}BACKEND METHOD ARG.. with a callback that drops the answer: a
+# notification to the backend, not waited for.
+proc ::tacky::xmpp::mucservice::Tell {H method args} {
+    variable Svc
+    if {![Live $H]} return
+    if {[catch {{*}[dict get $Svc($H) backend] $method {*}$args ::tacky::xmpp::mucservice::Ignore} err]} {
+        Log $H warn "backend $method failed: $err"
+    }
+}
+proc ::tacky::xmpp::mucservice::Ignore {args} {}
+
+# The mentions of groupchat NODE in room K, as the service reads them:
+# XEP-0513 0.1.1 (XEP-0394 markup spans of <mention type target/>), 0.1.0
+# (<mention occupantid|jid|mentions/>) and XEP-0372 references of type
+# mention. Each a dict {kind user|everyone|role|affiliation|hat} with, as
+# they apply, mid (an occupant or member the service resolved), occupant_id,
+# role, affiliation, hat, active 1, noping 1; one per target. More than 64
+# is a message mentioning everyone it can, and none are read.
+proc ::tacky::xmpp::mucservice::Mentions {H k node} {
+    variable NS_MENTIONS
+    variable NS_MARKUP
+    variable NS_REFERENCE
+    set room [RoomOf $k]
+    set items {}
+    foreach mk [xsearch $node markup -ns $NS_MARKUP] {
+        foreach span [xsearch $mk span] {
+            foreach el [xsearch $span mention -ns $NS_MENTIONS] { lappend items [list 11 $el] }
+        }
+    }
+    foreach el [xsearch $node mention -ns $NS_MENTIONS] { lappend items [list 10 $el] }
+    foreach el [xsearch $node reference -ns $NS_REFERENCE] {
+        if {[Attr $el type] eq "mention"} { lappend items [list 372 $el] }
+    }
+    if {[llength $items] > 64} { return {} }
+    # occupant id -> mid of the room's occupants
+    set byOid [dict create]
+    foreach mid [dict keys [RGet $k occ]] { dict set byOid [OccupantId $H $room $mid] $mid }
+    set out {}
+    set seen [dict create]
+    foreach item $items {
+        lassign $item form el
+        set m ""
+        switch -- $form {
+            11 {
+                if {![regexp {^urn:xmpp:mentions:0#([a-z]+)$} [Attr $el type] -> what]} continue
+                set m [MentionGroup $what [Attr $el target]]
+                if {[string tolower [Attr $el active]] in {true 1}} { dict set m active 1 }
+            }
+            10 {
+                if {[Attr $el mentions] ne ""} {
+                    if {![regexp {^urn:xmpp:mentions:0#([a-z]+)$} [Attr $el mentions] -> what]} continue
+                    set m [MentionGroup $what ""]
+                } elseif {[Attr $el occupantid] ne ""} {
+                    set m [dict create kind user occupant_id [Attr $el occupantid]]
+                } elseif {[Attr $el jid] ne ""} {
+                    set m [MentionJid $k [Attr $el jid]]
+                }
+                if {$m ne ""} {
+                    if {[llength [xsearch $el active]]} { dict set m active 1 }
+                    if {[llength [xsearch $el noping]]} { dict set m noping 1 }
+                }
+            }
+            372 {
+                set uri [Attr $el uri]
+                if {![regexp {^xmpp:([^?]+)} $uri -> j]} continue
+                set m [MentionJid $k [UriUnescape $j]]
+            }
+        }
+        if {$m eq "" || [Getd $m kind] eq ""} continue
+        if {[Getd $m kind] eq "user"} {
+            if {[Getd $m mid] eq "" && [dict exists $byOid [Getd $m occupant_id]]} {
+                dict set m mid [dict get $byOid [dict get $m occupant_id]]
+            }
+            if {[Getd $m occupant_id] eq "" && [Getd $m mid] ne ""} {
+                dict set m occupant_id [OccupantId $H $room [dict get $m mid]]
+            }
+            if {[Getd $m occupant_id] eq ""} continue
+        }
+        set key [list [dict get $m kind] [Getd $m occupant_id] [Getd $m role] [Getd $m affiliation] [Getd $m hat]]
+        if {[dict exists $seen $key]} {
+            # one per target: the flags of every form kept
+            set i [dict get $seen $key]
+            lset out $i [dict merge [lindex $out $i] $m]
+            continue
+        }
+        dict set seen $key [llength $out]
+        lappend out $m
+    }
+    return $out
+}
+
+# A group mention's dict by its type's name (XEP-0513 0.1.1), "" for none.
+proc ::tacky::xmpp::mucservice::MentionGroup {what target} {
+    switch -- $what {
+        occupant {
+            if {$target eq ""} { return "" }
+            return [dict create kind user occupant_id $target]
+        }
+        channel { return [dict create kind everyone] }
+        moderators { return [dict create kind role role moderator] }
+        participants { return [dict create kind role role participant] }
+        visitors { return [dict create kind role role visitor] }
+        owners - owner { return [dict create kind affiliation affiliation owner] }
+        admins - admin { return [dict create kind affiliation affiliation admin] }
+        members - member { return [dict create kind affiliation affiliation member] }
+        none { return [dict create kind affiliation affiliation none] }
+        hats {
+            if {$target eq ""} { return "" }
+            return [dict create kind hat hat $target]
+        }
+    }
+    return ""
+}
+
+# A mention of JID: an occupant JID of this room by its nick, a person by
+# their bare JID (the mid of an XMPP member).
+proc ::tacky::xmpp::mucservice::MentionJid {k j} {
+    if {![jid valid $j]} { return "" }
+    set room [RoomOf $k]
+    if {[Bare $j] eq $room} {
+        set nick [jid resource $j]
+        if {$nick eq ""} { return "" }
+        set mid [RGet $k [list nicks [Fold $nick]]]
+        if {$mid eq ""} { return "" }
+        return [dict create kind user mid $mid]
+    }
+    set b [Bare $j]
+    if {$b eq ""} { return "" }
+    dict create kind user mid $b
+}
+
+# %XX escapes of an xmpp: URI's path undone (RFC 5122).
+proc ::tacky::xmpp::mucservice::UriUnescape {s} {
+    set bytes [encoding convertto utf-8 $s]
+    set out ""
+    set n [string length $bytes]
+    for {set i 0} {$i < $n} {incr i} {
+        set c [string index $bytes $i]
+        set hex [string range $bytes [expr {$i + 1}] [expr {$i + 2}]]
+        if {$c eq "%" && [string length $hex] == 2 && [string is xdigit -strict $hex]} {
+            append out [binary format H2 $hex]
+            incr i 2
+        } else {
+            append out $c
+        }
+    }
+    if {[catch {encoding convertfrom -profile strict utf-8 $out} text]} { return $s }
+    return $text
+}
+
+# A message to room/nick: a private message (XEP-0045 7.5), when the
+# room allows them, to the occupant's sessions.
+proc ::tacky::xmpp::mucservice::Private {H k from node} {
+    variable NS_USER
+    variable NS_OCC
+    set room [RoomOf $k]
+    set nick [jid resource [Attr $node to]]
+    set type [Attr $node type]
+    if {$type eq "groupchat"} { Fail bad-request -text "A message to an occupant is not groupchat." }
+    set s [RGet $k [list sessions $from]]
+    if {$s eq ""} { Fail not-acceptable -text "You are not in this room." }
+    set info [Info $H $k [Bare $from]]
+    set mid [dict get $s mid]
+    set role [RGet $k [list occ $mid role]]
+    set allow [Getd $info allowpm none]
+    set ok [switch -- $allow {
+        anyone { expr 1 }
+        participants { expr {$role in {participant moderator}} }
+        moderators { expr {$role eq "moderator"} }
+        default { expr 0 }
+    }]
+    if {!$ok} { Fail not-acceptable -text "Private messages are not allowed in this room." }
+    set target [RGet $k [list nicks [Fold $nick]]]
+    if {$target eq ""} { Fail item-not-found -text "No such occupant." }
+    set kids [Strip $room [dict get $node children]]
+    set out [dict create tag message ns "" body "" tail "" \
+        attrs [dict create from $room/[dict get $s nick]] children $kids]
+    if {$type ne ""} { dict set out attrs type $type }
+    if {[Attr $node id] ne ""} { dict set out attrs id [Attr $node id] }
+    dict lappend out children [j x -ns $NS_USER]
+    dict lappend out children [j occupant-id -ns $NS_OCC -id [OccupantId $H $room $mid]]
+    # the backend's verdict (a remote member is reached through it)
+    set probe $out
+    dict set probe attrs to $room/[RGet $k [list occ $target nick]]
+    V $H post $room $mid pm $probe
+    dict for {f sv} [RGet $k sessions] {
+        if {[dict get $sv mid] ne $target} continue
+        dict set out attrs to $f
+        Send $H $out
+    }
+}
+
+# A mediated invitation (XEP-0045 7.8.2): relayed from the room once the
+# backend took it.
+proc ::tacky::xmpp::mucservice::Invite {H k from node} {
+    variable NS_USER
+    set room [RoomOf $k]
+    set who [Sender $H $k $from]
+    set info [Info $H $k [Bare $from]]
+    if {![Getd $info allowinvites 0] && [dict get $who affiliation] ni {owner admin}
+            && [dict get $who role] ne "moderator"} {
+        Fail forbidden -text "Only moderators may invite to this room."
+    }
+    set invites [xsearch $node x -ns $NS_USER invite]
+    foreach i $invites {
+        set to [Bare [Attr $i to]]
+        if {$to eq ""} { Fail jid-malformed -text "Invite someone by JID." }
+    }
+    foreach i $invites {
+        set to [Bare [Attr $i to]]
+        set reason [xsearch $i reason -get body]
+        V $H invite $room [dict get $who mid] $to $reason
+        set pw [xsearch $node x -ns $NS_USER password -get body]
+        Send $H [j message -from $room -to $to {
+            j x -ns $NS_USER {
+                j invite -from [Bare $from] {
+                    if {$reason ne ""} { j reason -body $reason }
+                }
+                if {$pw ne ""} { j password -body $pw }
+            }
+            j body -body "[Bare $from] invites you to the room $room[expr {$reason ne "" ? ": $reason" : ""}]"
+        }]
+    }
+}
+
+# A declined invitation (XEP-0045 7.8.2): to the inviter, from the room.
+proc ::tacky::xmpp::mucservice::Decline {H k from node} {
+    variable NS_USER
+    set room [RoomOf $k]
+    set d [lindex [xsearch $node x -ns $NS_USER decline] 0]
+    set to [Bare [Attr $d to]]
+    if {$to eq ""} { Fail jid-malformed -text "Decline to someone." }
+    set reason [xsearch $d reason -get body]
+    Send $H [j message -from $room -to $to {
+        j x -ns $NS_USER {
+            j decline -from [Bare $from] {
+                if {$reason ne ""} { j reason -body $reason }
+            }
+        }
+    }]
+}
+
+# XEP-0425: a moderator retracts message ID for everyone (the room's queue).
+proc ::tacky::xmpp::mucservice::Moderate {H req room} {
+    set viewer [Bare [Attr $req from]]
+    Enqueue [K $H $room $viewer] [list ::tacky::xmpp::mucservice::Moderating $H $room $viewer $req]
+}
+
+proc ::tacky::xmpp::mucservice::Moderating {H room viewer req} {
+    variable NS_MODERATE
+    set k [K $H $room $viewer]
+    IqGuard $H $req {
+        CheckHold $H $viewer
+        if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Moderate at the room." }
+        set m [lindex [xsearch $req moderate -ns $NS_MODERATE] 0]
+        set id [Attr $m id]
+        if {$id eq ""} { Fail bad-request -text "Name the message by the room's stanza-id." }
+        set reason [xsearch $m reason -get body]
+        set from [Full [Attr $req from]]
+        set s [RGet $k [list sessions $from]]
+        if {$s eq "" || [RGet $k [list occ [dict get $s mid] role]] ne "moderator"} {
+            Fail forbidden -text "Only a moderator in the room may moderate."
+        }
+        set mid [dict get $s mid]
+        set r [V $H moderate $room $mid $id $reason]
+        tacky::xmpp::component reply $H $req
+        Tombstone $H $k $id $mid $reason [Getd $r id]
+    }
+    Tidy $k
+}
+
+# The room's XEP-0425 retraction of ID (by moderator MID, "" the room), to
+# every session; ARCH the archive id of the moderation itself.
+proc ::tacky::xmpp::mucservice::Tombstone {H k id mid reason {arch ""}} {
+    variable NS_RETRACT
+    variable NS_MODERATE
+    variable NS_OCC
+    variable NS_SID
+    variable NS_FALLBACK
+    set room [RoomOf $k]
+    set by $room
+    if {$mid ne ""} {
+        set n [RGet $k [list occ $mid nick]]
+        if {$n ne ""} { set by $room/$n }
+    }
+    set m [j message -type groupchat -from $room -id retract-$id {
+        j retract -ns $NS_RETRACT -id $id {
+            j moderated -ns $NS_MODERATE -by $by {
+                if {$mid ne ""} { j occupant-id -ns $NS_OCC -id [OccupantId $H $room $mid] }
+            }
+            if {$reason ne ""} { j reason -body $reason }
+        }
+        j fallback -ns $NS_FALLBACK -for $NS_RETRACT
+        j body -body "This message was retracted by a moderator."
+        if {$arch ne ""} { j stanza-id -ns $NS_SID -by $room -id $arch }
+    }]
+    RUnset $k [list recent $id]
+    foreach to [Sessions $k] {
+        dict set m attrs to $to
+        Send $H $m
+    }
+}
+
+# -- notifies -------------------------------------------------------------------------
+
+# A message from outside XMPP: from room/<MID's nick>, its author an
+# occupant first.
+proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
+    variable NS_OCC
+    variable NS_SID
+    variable NS_NICK
+    variable NS_DELAY
+    if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
+    set room [RoomOf $k]
+    set m ""
+    if {[Getd $opts -nick] ne ""} {
+        set m [dict create mid $mid nick [dict get $opts -nick]]
+        foreach f {jid affiliation role hats} {
+            if {[dict exists $opts -$f]} { dict set m $f [dict get $opts -$f] }
+        }
+    }
+    if {![Ensure $H $k $mid $m]} {
+        Log $H info "$room: message from $mid, who is no occupant: dropped"
+        return
+    }
+    set nick [RGet $k [list occ $mid nick]]
+    set oid [OccupantId $H $room $mid]
+    set kids [Strip $room [Getd $stanza children]]
+    set out [dict create tag message ns "" body "" tail "" \
+        attrs [dict create type groupchat from $room/$nick] children $kids]
+    if {[Attr $stanza id] ne ""} { dict set out attrs id [Attr $stanza id] }
+    dict lappend out children [j occupant-id -ns $NS_OCC -id $oid]
+    if {[llength [xsearch $stanza body]]} { dict lappend out children [j nick -ns $NS_NICK -body $nick] }
+    set sid [Getd $opts -id]
+    if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
+    set stamp [Getd $opts -stamp]
+    if {[string is entier -strict $stamp] && [clock seconds] - $stamp > 30} {
+        dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
+    }
+    Recent $k [Attr $stanza id] $mid $oid
+    Recent $k $sid $mid $oid
+    foreach to [Sessions $k] {
+        dict set out attrs to $to
+        Send $H $out
+    }
+}
+
+proc ::tacky::xmpp::mucservice::SubjectChanged {H k text nick} {
+    if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
+    RSet $k [list info subject] $text
+    RSet $k [list info subject_nick] $nick
+    set room [RoomOf $k]
+    set from [expr {$nick ne "" ? "$room/$nick" : $room}]
+    foreach to [Sessions $k] {
+        Send $H [j message -type groupchat -from $from -to $to {
+            if {$text eq ""} { j subject } else { j subject -body $text }
+        }]
+    }
+}
+
+# A message gone outside XMPP: moderated (by -moderator MID, or by the
+# room), or retracted by its author (-mid).
+proc ::tacky::xmpp::mucservice::Retracted {H k id opts} {
+    variable NS_RETRACT
+    variable NS_OCC
+    variable NS_FALLBACK
+    if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
+    set author [Getd $opts -mid]
+    if {$author eq ""} {
+        Tombstone $H $k $id [Getd $opts -moderator] [Getd $opts -reason]
+        return
+    }
+    if {![Ensure $H $k $author]} return
+    set room [RoomOf $k]
+    set m [j message -type groupchat -from $room/[RGet $k [list occ $author nick]] -id retract-$id {
+        j retract -ns $NS_RETRACT -id $id
+        j occupant-id -ns $NS_OCC -id [OccupantId $H $room $author]
+        j fallback -ns $NS_FALLBACK -for $NS_RETRACT
+        j body -body "This message was retracted."
+    }]
+    RUnset $k [list recent $id]
+    foreach to [Sessions $k] {
+        dict set m attrs to $to
+        Send $H $m
+    }
+}

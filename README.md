@@ -86,7 +86,7 @@ status. Our own extensions (`urn:tacky:*`) are specified under
    ├── tacky/http           HTTP/1.1 in Tcl
    └── tacky::media         calls: webrtc | datachannel | host | remote
 
- tacky/xmpp/component      an XEP-0114 component, no client loaded
+ tacky/xmpp/component      an XEP-0114 component, no client loaded; its lease for standby instances
 ```
 
 - Rust reads untrusted bytes and holds keys: the stream, TLS, parsers,
@@ -259,5 +259,7 @@ set h [tacky::xmpp::component new -domain gateway.example.org -secret $secret \
 tacky::xmpp::component connect $h
 ```
 
-`examples/component/echo.tcl` is a complete component. The handbook,
+`examples/component/echo.tcl` is a complete component;
+`tacky::xmpp::mucservice` makes one a multi-user chat service over a
+backend of the host's (tacky/xmpp/mucservice/README.md). The handbook,
 [HANDBOOK.md](HANDBOOK.md), documents every method, event and Tcl command.

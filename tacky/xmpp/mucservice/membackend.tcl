@@ -1,0 +1,510 @@
+# membackend.tcl - `tacky::xmpp::mucservice::mem`, a backend for
+# tacky::xmpp::mucservice that keeps everything in memory: rooms as dicts,
+# members by bare JID, remote members (occupants with no XMPP session) by
+# any id, an archive with ids 1, 2, 3 ... per room. For tests (a host's
+# too) and small services that need no store. README.md beside this file
+# has the backend contract it answers.
+#
+#   tacky::xmpp::mucservice::mem new -> M          the instance
+#   tacky::xmpp::mucservice::mem backend M -> B    the BACKEND prefix for serve
+#   tacky::xmpp::mucservice::mem destroy M
+#   tacky::xmpp::mucservice::mem room M ROOM ?INFO?   make or update a room (INFO
+#       merged into its info: name description subject lang public membersonly
+#       moderated anonymity allowpm allowinvites changesubject maxhistory
+#       features forms roominfo password locknicks)
+#   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
+#       an XMPP member's affiliation (none forgets it)
+#   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
+#       a remote member shown as an occupant without a session; no dict: gone
+#   tacky::xmpp::mucservice::mem archive M ROOM -> {{id stamp mid kind stanza} ..}
+#   tacky::xmpp::mucservice::mem calls M ?METHOD? -> {{METHOD ARG ..} ..}, the calls made
+#   tacky::xmpp::mucservice::mem errors M -> the Tcl errors its methods raised
+#       (answered internal-server-error with no text)
+#   tacky::xmpp::mucservice::mem refuse M METHOD ?CONDITION? ?TEXT? ?URI?
+#       every METHOD call refused so from now on ("" condition: answered again);
+#       URI the new address of a gone or redirect, TEXT then its <text/>
+#   tacky::xmpp::mucservice::mem delay M METHOD MS   answer METHOD after MS ms
+#
+# Every room's archive takes the kinds message, correct, retract, subject
+# and reaction; a moderated message is replaced by its tombstone (the
+# room's XEP-0425 retraction) and the moderation archived beside it.
+
+package require tacky::xmpp
+package require tacky::crypto
+
+namespace eval ::tacky::xmpp::mucservice::mem {
+    variable N 0
+    variable M
+    array set M {}
+    variable DEFAULT_INFO {
+        name "" description "" subject "" subject_nick "" lang "" public 1 membersonly 0 moderated 0
+        anonymity semi allowpm none allowinvites 0 changesubject 0 maxhistory 50
+        features {} forms {} roominfo {} password "" locknicks 0
+    }
+    variable ARCHIVED {message correct retract subject reaction}
+}
+
+proc ::tacky::xmpp::mucservice::mem::Fail {cond {text ""} {uri ""}} {
+    return -code error -errorcode [list TACKY XMPP FAIL $cond "" $text "" $uri] [expr {$text eq "" ? $cond : $text}]
+}
+
+proc ::tacky::xmpp::mucservice::mem::G {d key {default ""}} {
+    if {[dict exists $d {*}$key]} { return [dict get $d {*}$key] }
+    return $default
+}
+
+proc ::tacky::xmpp::mucservice::mem::Bare {j} {
+    if {$j eq "" || ![jid valid $j] || [catch {jid compared [jid bare $j]} b]} { return "" }
+    return $b
+}
+
+proc ::tacky::xmpp::mucservice::mem::New {} {
+    variable N
+    variable M
+    set m mucmem[incr N]
+    set M($m) [dict create rooms {} calls {} refuse {} delay {} errors {}]
+    return $m
+}
+
+proc ::tacky::xmpp::mucservice::mem::Backend {m} {
+    list ::tacky::xmpp::mucservice::mem::Async $m
+}
+
+proc ::tacky::xmpp::mucservice::mem::Destroy {m} {
+    variable M
+    unset -nocomplain M($m)
+}
+
+proc ::tacky::xmpp::mucservice::mem::Check {m} {
+    variable M
+    if {![info exists M($m)]} { return -code error -level 2 "no such memory backend: $m" }
+}
+
+proc ::tacky::xmpp::mucservice::mem::RoomCmd {m room {info {}}} {
+    variable M
+    variable DEFAULT_INFO
+    Check $m
+    set room [Bare $room]
+    if {![dict exists $M($m) rooms $room]} {
+        dict set M($m) rooms $room [dict create info $DEFAULT_INFO members {} remote {} roles {} \
+            archive {} next 0 avatar {}]
+    }
+    dict set M($m) rooms $room info [dict merge [dict get $M($m) rooms $room info] $info]
+    return $room
+}
+
+proc ::tacky::xmpp::mucservice::mem::MemberCmd {m room jid aff args} {
+    variable M
+    Check $m
+    set room [Bare $room]
+    set jid [Bare $jid]
+    if {$aff eq "none" && [G $args -nick] eq ""} {
+        dict unset M($m) rooms $room members $jid
+        return
+    }
+    dict set M($m) rooms $room members $jid [dict create affiliation $aff \
+        nick [G $args -nick] reason [G $args -reason]]
+}
+
+proc ::tacky::xmpp::mucservice::mem::RemoteCmd {m room mid {info ""}} {
+    variable M
+    Check $m
+    set room [Bare $room]
+    if {$info eq ""} {
+        dict unset M($m) rooms $room remote $mid
+        return
+    }
+    dict set M($m) rooms $room remote $mid [dict merge {nick "" jid "" affiliation none role "" hats {}} $info]
+}
+
+proc ::tacky::xmpp::mucservice::mem::ArchiveCmd {m room} {
+    variable M
+    Check $m
+    G $M($m) [list rooms [Bare $room] archive] {}
+}
+
+proc ::tacky::xmpp::mucservice::mem::CallsCmd {m {method ""}} {
+    variable M
+    Check $m
+    set out {}
+    foreach c [dict get $M($m) calls] {
+        if {$method eq "" || [lindex $c 0] eq $method} { lappend out $c }
+    }
+    return $out
+}
+
+proc ::tacky::xmpp::mucservice::mem::ErrorsCmd {m} {
+    variable M
+    Check $m
+    dict get $M($m) errors
+}
+
+proc ::tacky::xmpp::mucservice::mem::RefuseCmd {m method {cond ""} {text ""} {uri ""}} {
+    variable M
+    Check $m
+    if {$cond eq ""} {
+        dict unset M($m) refuse $method
+    } else {
+        dict set M($m) refuse $method [list $cond $text $uri]
+    }
+}
+
+proc ::tacky::xmpp::mucservice::mem::DelayCmd {m method ms} {
+    variable M
+    Check $m
+    if {$ms <= 0} { dict unset M($m) delay $method } else { dict set M($m) delay $method $ms }
+}
+
+# The BACKEND: {*}B METHOD ARG.. CB, answered now or after the delay set.
+proc ::tacky::xmpp::mucservice::mem::Async {m method args} {
+    variable M
+    set cb [lindex $args end]
+    set argv [lrange $args 0 end-1]
+    if {![info exists M($m)]} {
+        {*}$cb {ok 0 condition service-unavailable type cancel text "backend gone"}
+        return
+    }
+    dict lappend M($m) calls [list $method {*}$argv]
+    set code [catch {
+        set refused [G $M($m) [list refuse $method]]
+        if {$refused ne ""} { Fail {*}$refused }
+        if {[info commands ::tacky::xmpp::mucservice::mem::M_$method] eq ""} {
+            Fail feature-not-implemented "no method $method"
+        }
+        M_$method $m {*}$argv
+    } v opts]
+    if {$code == 0} {
+        set r [dict create ok 1 value $v]
+    } elseif {[lrange [dict get $opts -errorcode] 0 2] eq {TACKY XMPP FAIL}} {
+        lassign [lrange [dict get $opts -errorcode] 3 7] c t x - u
+        set r [dict create ok 0 condition $c type $t text $x]
+        if {$u ne ""} { dict set r uri $u }
+    } else {
+        # the reason stays here: nothing of it goes on the wire
+        set r [dict create ok 0 condition internal-server-error type cancel text ""]
+        dict lappend M($m) errors $v
+    }
+    set ms [G $M($m) [list delay $method] 0]
+    if {$ms > 0} {
+        after $ms [list {*}$cb $r]
+    } else {
+        {*}$cb $r
+    }
+}
+
+# The room's next archive id.
+proc ::tacky::xmpp::mucservice::mem::Next {m room} {
+    variable M
+    set n [expr {[dict get $M($m) rooms $room next] + 1}]
+    dict set M($m) rooms $room next $n
+    return $n
+}
+
+proc ::tacky::xmpp::mucservice::mem::R {m room} {
+    variable M
+    if {![dict exists $M($m) rooms $room]} { Fail item-not-found "No such room." }
+    dict get $M($m) rooms $room
+}
+
+# -- the methods ---------------------------------------------------------------------------
+
+proc ::tacky::xmpp::mucservice::mem::M_room {m room viewer} {
+    set r [R $m $room]
+    set info [dict get $r info]
+    set av [dict get $r avatar]
+    if {[G $av data] ne ""} {
+        dict set info avatar_hash [binary encode hex [::tacky::crypto::digest sha-1 [binary decode base64 [dict get $av data]]]]
+    }
+    return $info
+}
+
+proc ::tacky::xmpp::mucservice::mem::Role {r mid aff} {
+    set role [G $r [list roles $mid]]
+    if {$role ne ""} { return $role }
+    switch -- $aff {
+        owner - admin { return moderator }
+        outcast { return none }
+        member { return participant }
+    }
+    expr {[G $r {info moderated} 0] ? "visitor" : "participant"}
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_admit {m room full nick x} {
+    set r [R $m $room]
+    set viewer [Bare $full]
+    set pw [G $r {info password}]
+    if {$pw ne "" && [G $x password] ne $pw} { Fail not-authorized "A password is needed." }
+    set e [G $r [list members $viewer]]
+    set aff [G $e affiliation none]
+    if {[G $e nick] ne ""} { set nick [dict get $e nick] }
+    dict create mid $viewer nick $nick affiliation $aff role [Role $r $viewer $aff] jid $full
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_occupants {m room viewer} {
+    set r [R $m $room]
+    set out {}
+    dict for {mid e} [dict get $r remote] {
+        set aff [G $e affiliation none]
+        set role [G $e role]
+        if {$role eq ""} { set role [Role $r $mid $aff] }
+        lappend out [dict merge $e [dict create mid $mid role $role]]
+    }
+    return $out
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_member {m room viewer by key} {
+    set r [R $m $room]
+    if {$by eq "jid"} {
+        set key [Bare $key]
+        if {[dict exists $r members $key]} {
+            set e [dict get $r members $key]
+            return [dict create mid $key nick [G $e nick] jid $key affiliation [dict get $e affiliation] \
+                role [Role $r $key [dict get $e affiliation]]]
+        }
+        dict for {mid e} [dict get $r remote] {
+            if {[Bare [G $e jid]] eq $key} { return [M_member $m $room $viewer mid $mid] }
+        }
+        return {}
+    }
+    if {[dict exists $r remote $key]} {
+        set e [dict get $r remote $key]
+        set role [G $e role]
+        if {$role eq ""} { set role [Role $r $key [G $e affiliation none]] }
+        return [dict merge $e [dict create mid $key role $role]]
+    }
+    if {[dict exists $r members $key]} { return [M_member $m $room $viewer jid $key] }
+    return {}
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_affiliations {m room viewer} {
+    set r [R $m $room]
+    set out {}
+    dict for {jid e} [dict get $r members] {
+        if {[dict get $e affiliation] eq "none"} continue
+        lappend out [dict create jid $jid affiliation [dict get $e affiliation] nick [G $e nick] reason [G $e reason]]
+    }
+    dict for {mid e} [dict get $r remote] {
+        if {[G $e jid] eq "" || [G $e affiliation none] eq "none"} continue
+        lappend out [dict create jid [G $e jid] affiliation [G $e affiliation] nick [G $e nick] reason ""]
+    }
+    return $out
+}
+
+proc ::tacky::xmpp::mucservice::mem::Index {list id} {
+    for {set i 0} {$i < [llength $list]} {incr i} {
+        if {[dict get [lindex $list $i] id] eq $id} { return $i }
+    }
+    return -1
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_history {m room viewer q} {
+    set r [R $m $room]
+    set all [dict get $r archive]
+    set ids [G $q ids]
+    set rows {}
+    foreach a $all {
+        set id [dict get $a id]
+        if {[dict exists $q ids] && $id ni $ids} continue
+        if {[G $q start] ne "" && [dict get $a stamp] < [dict get $q start]} continue
+        if {[G $q end] ne "" && [dict get $a stamp] > [dict get $q end]} continue
+        if {[G $q with] ne "" && [Bare [G $q with]] ne [Bare [dict get $a from]]
+                && [G $q with] ne [dict get $a from]} continue
+        lappend rows $a
+    }
+    # the extended bounds, then RSM's: each id must be one of ours
+    foreach {key side} {after_id after before_id before after after before before} {
+        if {![dict exists $q $key]} continue
+        set id [dict get $q $key]
+        if {[Index $all $id] < 0} { Fail item-not-found "No such archive id: $id" }
+        set keep {}
+        foreach a $rows {
+            set c [expr {[dict get $a id] - $id}]
+            if {($side eq "after" && $c > 0) || ($side eq "before" && $c < 0)} { lappend keep $a }
+        }
+        set rows $keep
+    }
+    set max [G $q max 50]
+    set n [llength $rows]
+    if {[G $q last 0]} {
+        set page [lrange $rows [expr {max(0, $n - $max)}] end]
+        set complete [expr {$n <= $max}]
+    } else {
+        set page [lrange $rows 0 [expr {$max - 1}]]
+        set complete [expr {$n <= $max}]
+    }
+    set msgs [lmap a $page { dict create id [dict get $a id] stamp [dict get $a stamp] stanza [dict get $a stanza] }]
+    dict create messages $msgs complete $complete count [llength $all]
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_post {m room mid kind stanza} {
+    variable M
+    variable ARCHIVED
+    set r [R $m $room]
+    if {$kind eq "subject"} {
+        dict set M($m) rooms $room info subject [xsearch $stanza subject -get body]
+        set from [dict get $stanza attrs from]
+        dict set M($m) rooms $room info subject_nick [jid resource $from]
+    }
+    if {$kind ni $ARCHIVED} { return [dict create id ""] }
+    set id [Next $m $room]
+    dict set M($m) rooms $room archive [linsert [dict get $M($m) rooms $room archive] end \
+        [dict create id $id stamp [clock seconds] mid $mid kind $kind \
+            from [dict get $stanza attrs from] cid [G $stanza {attrs id}] stanza $stanza]]
+    dict create id $id
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_author {m room id} {
+    set r [R $m $room]
+    foreach a [lreverse [dict get $r archive]] {
+        if {[dict get $a id] eq $id || [dict get $a cid] eq $id} { return [dict create mid [dict get $a mid]] }
+        foreach c [G [dict get $a stanza] children] {
+            if {[dict get $c tag] eq "origin-id" && [G $c {attrs id}] eq $id} { return [dict create mid [dict get $a mid]] }
+        }
+    }
+    return {}
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_set_affiliation {m room actor jid aff reason} {
+    variable M
+    set r [R $m $room]
+    set jid [Bare $jid]
+    set e [G $r [list members $jid]]
+    if {$aff eq "none" && [G $e nick] eq ""} {
+        dict unset M($m) rooms $room members $jid
+    } else {
+        dict set M($m) rooms $room members $jid [dict create affiliation $aff nick [G $e nick] reason $reason]
+    }
+    dict unset M($m) rooms $room roles $jid
+    return
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_set_role {m room actor mid role reason} {
+    variable M
+    R $m $room
+    if {$role eq "none"} {
+        dict unset M($m) rooms $room roles $mid
+    } else {
+        dict set M($m) rooms $room roles $mid $role
+    }
+    return
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_set_nick {m room mid nick} {
+    variable M
+    set r [R $m $room]
+    if {[G $r {info locknicks} 0]} { Fail not-acceptable "Nicks are fixed in this room." }
+    if {[dict exists $r members $mid]} { dict set M($m) rooms $room members $mid nick $nick }
+    dict create nick $nick
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_configure {m room actor values} {
+    variable M
+    R $m $room
+    set map {
+        muc#roomconfig_roomname name muc#roomconfig_roomdesc description muc#roomconfig_lang lang
+        muc#roomconfig_publicroom public muc#roomconfig_membersonly membersonly
+        muc#roomconfig_moderatedroom moderated muc#roomconfig_changesubject changesubject
+        muc#roomconfig_allowinvites allowinvites muc#roomconfig_allowpm allowpm
+        muc#maxhistoryfetch maxhistory
+    }
+    dict for {var v} $values {
+        set v [join $v \n]
+        if {$var eq "muc#roomconfig_whois"} {
+            dict set M($m) rooms $room info anonymity [expr {$v eq "anyone" ? "non" : "semi"}]
+        } elseif {[dict exists $map $var]} {
+            if {$var in {muc#roomconfig_publicroom muc#roomconfig_membersonly muc#roomconfig_moderatedroom
+                    muc#roomconfig_changesubject muc#roomconfig_allowinvites}} {
+                if {![string is boolean -strict $v]} { Fail not-acceptable "$var is a boolean." }
+                set v [expr {$v ? 1 : 0}]
+            }
+            dict set M($m) rooms $room info [dict get $map $var] $v
+        }
+    }
+    return
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_destroy {m room actor alt reason} {
+    variable M
+    R $m $room
+    dict unset M($m) rooms $room
+    return
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_invite {m room actor invitee reason} {
+    variable M
+    set r [R $m $room]
+    if {[G $r {info membersonly} 0] && ![dict exists $r members [Bare $invitee]]} {
+        dict set M($m) rooms $room members [Bare $invitee] [dict create affiliation member nick "" reason ""]
+    }
+    return
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason} {
+    variable M
+    set r [R $m $room]
+    set all [dict get $r archive]
+    set i [Index $all $id]
+    if {$i < 0} { Fail item-not-found "No such message." }
+    set a [lindex $all $i]
+    set tomb [dict create tag message ns "" body "" tail "" \
+        attrs [dict create type groupchat from [dict get $a from]] children [list \
+            [j retracted -ns urn:xmpp:message-retract:1 -stamp [clock format [clock seconds] -format {%Y-%m-%dT%H:%M:%SZ} -gmt 1] {
+                j moderated -ns urn:xmpp:message-moderate:1 -by $room
+                if {$reason ne ""} { j reason -body $reason }
+            }]]]
+    dict set a stanza $tomb
+    dict set a kind tombstone
+    lset all $i $a
+    dict set M($m) rooms $room archive $all
+    set mod [dict create tag message ns "" body "" tail "" attrs [dict create type groupchat from $room] \
+        children [list [j retract -ns urn:xmpp:message-retract:1 -id $id {
+            j moderated -ns urn:xmpp:message-moderate:1 -by $room
+            if {$reason ne ""} { j reason -body $reason }
+        }]]]
+    set nid [Next $m $room]
+    dict set M($m) rooms $room archive [linsert [dict get $M($m) rooms $room archive] end \
+        [dict create id $nid stamp [clock seconds] mid "" kind moderation from $room cid "" stanza $mod]]
+    dict create id $nid
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_avatar {m room viewer} {
+    dict get [R $m $room] avatar
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_set_avatar {m room actor type data} {
+    variable M
+    R $m $room
+    dict set M($m) rooms $room avatar [expr {$data eq "" ? {} : [dict create type $type data $data]}]
+    return
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_rooms {m viewer} {
+    variable M
+    set out {}
+    dict for {room r} [dict get $M($m) rooms] {
+        if {![G $r {info public} 1]} continue
+        lappend out [dict create jid $room name [G $r {info name}]]
+    }
+    return $out
+}
+
+proc ::tacky::xmpp::mucservice::mem::M_left {m room full mid} { return }
+
+proc ::tacky::xmpp::mucservice::mem::M_reflected {m room stanza live mentions} { return }
+
+namespace eval ::tacky::xmpp::mucservice::mem [list namespace ensemble create \
+    -command ::tacky::xmpp::mucservice::mem -map {
+        new ::tacky::xmpp::mucservice::mem::New
+        backend ::tacky::xmpp::mucservice::mem::Backend
+        destroy ::tacky::xmpp::mucservice::mem::Destroy
+        room ::tacky::xmpp::mucservice::mem::RoomCmd
+        member ::tacky::xmpp::mucservice::mem::MemberCmd
+        remote ::tacky::xmpp::mucservice::mem::RemoteCmd
+        archive ::tacky::xmpp::mucservice::mem::ArchiveCmd
+        calls ::tacky::xmpp::mucservice::mem::CallsCmd
+        refuse ::tacky::xmpp::mucservice::mem::RefuseCmd
+        errors ::tacky::xmpp::mucservice::mem::ErrorsCmd
+        delay ::tacky::xmpp::mucservice::mem::DelayCmd
+    }]
+
+package provide tacky::xmpp::mucservice::mem 0.1
