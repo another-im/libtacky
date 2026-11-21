@@ -218,7 +218,7 @@ namespace eval ::test::mucsub_int {
     }
 
     test mucsub-int-people-list-a-subscriber-not-in-the-room \
-        {the room's owner, back in the room, lists a subscriber who never joined among its people: absent, subscribed, by real JID and nick} \
+        {the room's owner, back in the room, lists a subscriber who never joined among its people: absent, subscribed, by real JID and nick, with the owner's verbs on them (ban, make admin, unsubscribe) and no role verb} \
         {*}$common \
         -body {
             variable ROMEO
@@ -232,8 +232,11 @@ namespace eval ::test::mucsub_int {
             pollUntil {[person $::test::mucsub_int::ROMEO $::test::mucsub_int::JULIET] ne ""}
             set p [person $ROMEO $JULIET]
             list [dict get $p present] [dict get $p subscribed] [dict get $p nick] \
-                [dict get $p group] [dict get $p affiliation]
-        } -result {0 1 juliet absent none}
+                [dict get $p group] [dict get $p affiliation] \
+                [lmap k {ban make_admin make_owner grant_membership unsubscribe kick make_moderator} {
+                    dict get $p caps $k
+                }]
+        } -result {0 1 juliet absent none {1 1 1 1 1 0 0}}
 
     test mucsub-int-message-reaches-subscriber-without-join \
         {a subscriber that never joined gets the room's message in its room chat} \
