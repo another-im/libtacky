@@ -1218,6 +1218,53 @@ proc forget_room_kinds {} {
     foreach v [c.muc info vars KindOfRoom] { array unset $v * }
 }
 
+# --- muc2_room, muc2_kind: a MUC2 channel's row ------------------------------
+
+# Join $room and answer the disco#info the join asks as a MUC2 channel
+# whose #channel form names $parent and $kind ("" for a plain room).
+proc room_answers_muc2 {room parent kind} {
+    c muc join -jid $room -nick me
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $st -get @to] eq $room} { set q $st }
+    }
+    c.conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Dev
+            j feature -var http://jabber.org/protocol/muc
+            if {$kind ne ""} {
+                j feature -var https://ns.another.im/muc2/0
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/muc2/0#channel }
+                    j field -var kind { j value -body $kind }
+                    j field -var room { j value -body $parent }
+                }
+            }
+        }
+    }]
+}
+
+test chatlist-a-muc2-channel-names-its-room-and-kind {a room whose disco#info carries the MUC2 #channel form gets muc2_room and muc2_kind on its row, kept in the store and re-emitted; a channel naming a room of another domain, and a plain room, get neither} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert proj.dev@muc2.example.com name Dev
+        bookmark_insert odd@muc2.example.com name Odd
+        bookmark_insert plain@muc.example.com name Plain
+        set ::evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs [dict get $ev -jid] [dict getdef [dict get $ev -item] muc2_room -] }}}
+        room_answers_muc2 proj.dev@muc2.example.com proj@muc2.example.com voice
+        room_answers_muc2 odd@muc2.example.com evil@elsewhere.example text
+        room_answers_muc2 plain@muc.example.com "" ""
+        set rows [by_jid [c chatlist get]]
+        list [lmap jid {proj.dev@muc2.example.com?join odd@muc2.example.com?join plain@muc.example.com?join} {
+            set e [dict get $rows $jid]
+            list [dict getdef $e muc2_room -] [dict getdef $e muc2_kind -]
+        }] [dict get $::evs proj.dev@muc2.example.com?join] \
+            [[c store] module_get_text [c account_id] muc2_channel {proj.dev@muc2.example.com}]
+    } -result {{{proj@muc2.example.com voice} {- -} {- -}} proj@muc2.example.com {room proj@muc2.example.com kind voice}}
+
 # --- name: a room whose bookmark names none (libtacky #21) -----------------
 
 test chatlist-room-named-by-its-disco-when-the-bookmark-names-none {a bookmark with an empty name leaves the row named as the room's disco#info identity names itself, and the answer re-emits the row; a bookmark's own name wins} \

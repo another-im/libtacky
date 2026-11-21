@@ -209,6 +209,8 @@ snit::type tacky_chatlist {
         # A room's https://ns.another.im/room/1 kind (`channel`), a contact's bot
         # identity (`bot`): learnt, kept and told by muc and caps.
         $client bus subscribe $self muc:<Kind> [mymethod OnRoomState]
+        # A MUC2 channel's room and kind, learnt by muc2 (ChannelOf).
+        $client bus subscribe $self muc2:<Channel> [mymethod OnRoomState]
         # The name a room's disco#info gives, which names a room whose
         # bookmark names none (muc NameOf).
         $client bus subscribe $self muc:<Name> [mymethod OnRoomState]
@@ -821,6 +823,13 @@ snit::type tacky_chatlist {
             # §5.5, since 1.3.0: whether the space lists the room.
             dict set entry space_verified [expr {![catch {$client spaces Verified \
                 [regsub {\?join$} $chatJid {}]} v] && $v eq "1"}]
+        }
+        # A MUC2 channel (muc2 ChannelOf): the room it belongs to and its
+        # kind, so a host groups a room's channels under it.
+        if {$isRoomEntry && ![catch {$client muc2 ChannelOf [regsub {\?join$} $chatJid {}]} m2]
+                && $m2 ne ""} {
+            dict set entry muc2_room [dict get $m2 room]
+            dict set entry muc2_kind [dict get $m2 kind]
         }
         # A broadcast channel: the kind its https://ns.another.im/room/1 form names
         # (muc KindOf), kept across restarts.
