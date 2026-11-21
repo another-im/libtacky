@@ -268,6 +268,9 @@ history → the subject (always, even empty) → live traffic.
   admins only (under `-judge backend`, as `affiliations` with purpose `mav`
   answers), never to a receiver that said `sees_jids 0`; anyone else's
   self-presence carries no `<mav until/>`, so its client asks muc#admin.
+- A `<decline/>` is relayed only from a JID the room invited (an invite
+  the backend took, whoever delivered it) to the one who invited it, once
+  and within a week; any other is dropped without an answer.
 - MAM is at the room's bare JID only, for anyone who is not an outcast (a
   members-only room: its members).
 - Not here: MUC/Sub, XEP-0488 tokens, hats administration, registration,

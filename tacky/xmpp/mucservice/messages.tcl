@@ -497,9 +497,11 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
         set v [V $H invite $room [dict get $who mid] $to $reason {*}[Cx $H from $from]]
         # the backend may deliver it itself ({relay 0}, {delivered 1}) or name where it goes ({to JID})
         if {[catch {dict size $v}]} { set v {} }
+        if {[Bare [AnswerKey $v to]] ne ""} { set to [Bare [dict get $v to]] }
+        # the invitee may decline it through the room (to this inviter only)
+        Invited $H $room $to [Bare $from]
         if {[dict exists $v relay] && [string is false -strict [dict get $v relay]]} continue
         if {[string is true -strict [AnswerKey $v delivered]]} continue
-        if {[Bare [Getd $v to]] ne ""} { set to [Bare [dict get $v to]] }
         set pw [xsearch $node x -ns $NS_USER password -get body]
         Send $H [j message -from $room -to $to {
             j x -ns $NS_USER {
@@ -513,13 +515,37 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
     }
 }
 
-# A declined invitation (XEP-0045 7.8.2): to the inviter, from the room.
+# INVITEE was invited to ROOM by INVITER (bare JIDs): a decline from it to
+# that inviter is relayed, once, within INVITE_TTL seconds; a room keeps the
+# INVITED_MAX latest.
+proc ::tacky::xmpp::mucservice::Invited {H room invitee inviter} {
+    variable Svc
+    variable INVITED_MAX
+    if {$invitee eq "" || $inviter eq ""} return
+    dict set Svc($H) invited $room [list $invitee $inviter] [clock seconds]
+    set d [dict get $Svc($H) invited $room]
+    if {[dict size $d] > $INVITED_MAX} {
+        dict set Svc($H) invited $room [dict remove $d {*}[lrange [dict keys $d] 0 [expr {[dict size $d] - $INVITED_MAX - 1}]]]
+    }
+}
+
+# A declined invitation (XEP-0045 7.8.2): to the inviter, from the room,
+# only from someone the room invited and to whoever invited them; any other
+# is dropped (the room is nobody's relay).
 proc ::tacky::xmpp::mucservice::Decline {H k from node} {
     variable NS_USER
+    variable Svc
+    variable INVITE_TTL
     set room [RoomOf $k]
     set d [lindex [xsearch $node x -ns $NS_USER decline] 0]
     set to [Bare [Attr $d to]]
     if {$to eq ""} { Fail jid-malformed -text "Decline to someone." }
+    set key [list invited $room [list [Bare $from] $to]]
+    if {![dict exists $Svc($H) {*}$key] || [clock seconds] - [dict get $Svc($H) {*}$key] > $INVITE_TTL} {
+        Log $H debug "$room: a decline from [Bare $from] to $to, who invited nobody of that JID: dropped"
+        return
+    }
+    dict unset Svc($H) {*}$key
     set reason [xsearch $d reason -get body]
     Send $H [j message -from $room -to $to {
         j x -ns $NS_USER {

@@ -37,6 +37,9 @@ Security
 - mucservice: a `-context 1` backend's `moderate` hears the message's
   author (CONTEXT `author`), so it can refuse a moderator's moderation
   of a member who outranks it.
+- mucservice: a `<decline/>` is relayed only from someone the room
+  invited to their inviter, once, where any JID could make a room send
+  a decline with any text to any JID.
 
 ## 1.3.0-beta4 — 2026-11-21
 

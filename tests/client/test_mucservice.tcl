@@ -381,6 +381,23 @@ test mucservice-private-messages-follow-allowpm {a private message to room/nick 
     list [condition $e] [brief $out] [llength [xsearch [lindex $out 0] x -ns http://jabber.org/protocol/muc#user]]
 } -result {{modify not-acceptable} {{message chat r1@muc.example.test/Romeo juliet@example.test/b body}} 1}
 
+test mucservice-a-decline-goes-only-to-the-inviter-of-who-declines {a decline is relayed from the room only from someone the room invited, to the one who invited them, and once; a stranger's decline, one to anyone else and a second one are dropped} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {allowinvites 1}
+    enter $ROMEO Romeo
+    set dec {{from to} {
+        xml "<message from='$from' to='$::ROOM'><x xmlns='http://jabber.org/protocol/muc#user'><decline to='$to'><reason>no</reason></decline></x></message>"
+        lmap n [gather] { list [attr $n from] [attr $n to] [xsearch $n x decline -get @from] }
+    }}
+    set a [apply $dec stranger@evil.test/x victim@example.test]
+    xml "<message from='$ROMEO' to='$R1' id='i1'><x xmlns='http://jabber.org/protocol/muc#user'><invite to='juliet@example.test'/></x></message>"
+    gather
+    set b [apply $dec $JULIET victim@example.test]
+    set c [apply $dec $JULIET romeo@example.test]
+    set d [apply $dec $JULIET romeo@example.test]
+    list $a $b $c $d
+} -result {{} {} {{r1@muc.example.test romeo@example.test juliet@example.test}} {}}
+
 test mucservice-a-mediated-invite-is-relayed-from-the-room {an occupant's <invite to/> (allowinvites on) goes to the invitee from the room's bare JID naming the inviter; with allowinvites off a participant's is forbidden} {*}$common -body {
     up
     enter $ROMEO Romeo

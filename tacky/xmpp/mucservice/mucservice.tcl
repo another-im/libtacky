@@ -167,6 +167,9 @@ namespace eval ::tacky::xmpp::mucservice {
     }
     # The recent messages' authors a room keeps (corrections, retractions).
     variable RECENT_MAX 500
+    # The invitations a room keeps for their declines, and for how long (s).
+    variable INVITED_MAX 500
+    variable INVITE_TTL 604800
 
     # H -> {backend B opts O saved {..} holds {viewer text ..}}
     variable Svc
