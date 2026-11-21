@@ -1,90 +1,69 @@
 # Changes
 
-## Unreleased
+## 1.3.0-beta5 — 2026-11-22
+
+The 1.3 line's fifth beta: module `muc2`, the client of a MUC2 service
+(rooms with channels); the MUC2 security review's fixes in
+`tacky::xmpp::mucservice`; a file upload that starts when the file is
+picked; and libtacky packaged on its own, by version.
 
 Host-visible
 - Module `muc2` (tacky/xmpp/modules/muc2.tcl): the client of a MUC2
   service (`https://ns.another.im/muc2/0`): services, rooms and channels
-  discovered, rooms and channels created, changed and removed, the native
-  join and leave, subscriptions, members, the per-channel summary, the
-  nick, permissions, overwrites, hats and invites; events `<RoomChanged>`,
-  `<Joined>`, `<Left>`, `<PermissionsChanged>` and `<ChannelsChanged>`;
-  ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
-  join_by_link` joins a known MUC2 room natively.
+  discovered, created, changed and removed, the native join and leave,
+  subscriptions, members, the per-channel summary, the nick,
+  permissions, overwrites, hats and invites; events `<RoomChanged>`,
+  `<Joined>`, `<Left>`, `<PermissionsChanged>`, `<ChannelsChanged>` and
+  `<JoinRefused>`; our own standing (member, affiliation, hats) in
+  `muc2 room`; ChatEntry `muc2_room` and `muc2_kind` group a room's
+  channels. `muc join_by_link` and `muc accept_invite` ask the room's
+  disco#info first and join a MUC2 room natively.
 - `message upload_file`: a file put up ahead of its send, as a composer
-  does when a file is picked: the upload `send_file -path` would make for
-  the chat, under the host's id (`file <Update>`, `file cancel -id`), no
-  row and nothing sent; answers `UploadedFile` {url hash encrypt} for a
-  later `send_file -url` or `send_album`. Refused (`{MESSAGE UPLOAD_FILE
-  ROUTE}`) where the file would go direct, or by MTProto, Matrix or mail.
+  does when a file is picked (the upload `send_file -path` would make,
+  under the host's id, no row, nothing sent); answers `UploadedFile`
+  {url hash encrypt} for a later `send_file -url` or `send_album`.
   `message upload_encrypt` says whether a chat's file goes up encrypted
-  now, for a host to check before it sends such a url.
+  now, for a host to check again at Send.
 
 Security
-- mucservice: a join whose nick the backend gives is not a valid nick is
-  refused not-acceptable instead of taking the nick asked (another
-  member's); a nick an occupant the backend shows holds is a conflict on
-  the room's first join too; occupants and renames under nicks that are
-  no resourcepart are not shown.
-- mucservice: who sees real JIDs (presence, muc#admin role lists) is the
-  backend's word per receiver, the member dict's new `sees_jids 1|0`, so
-  a moderator the backend withholds JIDs from no longer gets them; a
-  backend that says nothing keeps XEP-0045's rule. The memory backend's
-  `member -sees-jids`.
-- mucservice: XEP-0463's lists (every owner's, admin's and member's real
-  JID) go on a join to owners and admins only, not to any joiner that
-  asked with `<mav/>`; others get no `<mav until/>`.
-- mucservice: a groupchat with a body and a `<retract/>` is a message
-  that needs the right to speak (its `<retract/>` dropped), where a
-  visitor or a muted member spoke through it as a retraction; a
-  retraction's XEP-0424 fallback body is the room's own words.
-- mucservice: the authors of recent messages are kept by archive id and
-  by sender and client id, so a member that reuses another's message id
-  (or archive id) no longer blocks that member's corrections nor passes
-  the room's check for its own retraction of them.
-- mucservice: a `-context 1` backend's `moderate` hears the message's
-  author (CONTEXT `author`), so it can refuse a moderator's moderation
-  of a member who outranks it.
-- mucservice: a `<decline/>` is relayed only from someone the room
-  invited to their inviter, once, where any JID could make a room send
-  a decline with any text to any JID.
-- mucservice: a message carries at most 5 invites (more is
-  policy-violation), where one stanza made the room send any number.
-- mucservice: a client's XEP-0425 `<moderated/>` is stripped, also inside
-  its own `<retract/>`, and a `<subject/>` beside a body is dropped, where
-  a self-retraction could claim an owner's moderation and a member without
-  the subject right could reflect a subject.
-- mucservice: a shared-scope room whose localpart holds a backslash or a
-  brace is that room, where the service read its JID as a Tcl list and
-  asked the backend of another (or failed).
-- mucservice: under `-judge backend` the muc#admin role lists go to the
-  room's occupants and members only, with real JIDs as presence shows
-  them, where anyone got every occupant's nick and JID.
-- mucservice: 172 and 173 follow the room's anonymity after a
-  configuration (the backend's info), not the submitted whois, so a
-  backend that ignores whois no longer has the room tell everyone a false
-  "now semi-anonymous".
-- `TACKY_ABI_VERSION` in `tacky.h` (1): the version of the C ABI and its
-  framing, apart from the wire API's (the schema's `version`) and the
-  release's (LibraryVersion).
+- mucservice (MUC2 security review): an invalid reserved nick refuses
+  the join instead of taking the nick asked; who sees real JIDs is the
+  backend's word per receiver (`sees_jids`); XEP-0463 lists on a join to
+  owners and admins only; a groupchat with a body and a `<retract/>` is
+  a message that needs the right to speak; message authors kept by
+  archive id and by sender, so a reused id blocks nobody's corrections;
+  `moderate` hears the author; declines only from invitees, at most 5
+  invites a message; a client's `<moderated/>` and a `<subject/>` beside
+  a body are dropped; room JIDs with a backslash or brace; role lists
+  under `-judge backend` to occupants and members only; 172/173 from the
+  room's anonymity, not the submitted whois.
 
 Build
-- `make release` writes versioned, relocatable packages:
-  `libtacky-<version>-linux-x86_64/` and `.tar.zst` (an install prefix:
-  `include/tacky/`, `lib/libtacky.a` with the release profile,
-  `lib/libtacky/libtackymedia_webrtc.so`, `lib/pkgconfig/libtacky.pc`,
-  `lib/cmake/libtacky/`, `share/libtacky/` with `manifest.json` (version,
-  commit, abi, wire, the build switches), the schema, the script tree, the
-  browser backend and `SHA256SUMS`), `libtacky-<version>-wasm.tar.zst`,
-  `tackyd-json-<version>-linux-x86_64`; named by LibraryVersion, no
-  longer `git describe`. `release-android` and `release-windows` package
-  those platforms' archives the same way (docs/building.md, "Packaging").
-- `make install` (`PREFIX`, `LIBDIR`, `DESTDIR`) installs the same tree for
-  a distribution package; `make release-build` builds what it needs.
-- `make fetch` makes every download ahead of the build, `OFFLINE=1` builds
-  without the network, and `make vendor` packs the downloads as
-  `libtacky-<version>-vendor.tar.zst` for an offline build from a tag.
-- `tools/release/upload.sh` attaches the packages to a tag's forge page.
+- Packaged apart by version: `make release` writes
+  `libtacky-<version>-linux-x86_64.tar.zst` (an install prefix:
+  `include/tacky/`, `lib/libtacky.a`, the webrtc media library,
+  `libtacky.pc`, a CMake package, the script tree, the browser backend,
+  `manifest.json` with version, commit, ABI, wire and the build
+  switches), `-wasm.tar.zst`, `tackyd-json-<version>-linux-x86_64` and
+  `SHA256SUMS`; `make install` honours `PREFIX`, `LIBDIR`, `DESTDIR`;
+  `make fetch`, `OFFLINE=1` and `make vendor` build offline from a tag;
+  `tools/release/upload.sh` attaches the packages to the forge page.
+- `TACKY_ABI_VERSION` in `tacky.h` (1): the C ABI's version, apart from
+  the wire API's and the release's.
+
+Fixes
+- muc2: the invite token is blanked in the stanza log and the debug tap;
+  timed overwrites in whole seconds; `update_channel` hats with their
+  privacy; a revoked invite told as one; `create` follows the new room's
+  space node. pubsub: a kept subscription holds a set of kinds, so muc2
+  and spaces both follow a room's space node.
+- An offline build over `make vendor`'s tarball no longer fetches
+  libc++ trees again.
+
+Tests
+- test_muc2, test_file_upload_flow and the rigs' test_file upload case; the
+  MUC2 component's end-to-end suites (test_e2e, test_native) on ejabberd
+  and Prosody.
 
 ## 1.3.0-beta4 — 2026-11-21
 
