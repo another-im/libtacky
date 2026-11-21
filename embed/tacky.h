@@ -27,6 +27,15 @@
 extern "C" {
 #endif
 
+/* The version of this ABI: the functions below and the framing of the JSON
+ * they carry (one request or one message per call, the shapes above). It
+ * moves only when a host built against an older header would break; the
+ * wire API's methods and events have their own version (schema/
+ * tacky.schema.json's "version") and the release its own (LibraryVersion).
+ * A release package's share/libtacky/manifest.json and libtacky.pc carry
+ * all three (abi, wire, version). Since 1.3.0. */
+#define TACKY_ABI_VERSION 1
+
 typedef struct tacky tacky;
 
 /* Delivers one JSON message from the backend. `json` is UTF-8, `len` bytes, and

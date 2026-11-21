@@ -258,6 +258,9 @@ TCL_STAMPS := $(PREFIX)/.tcllib_installed $(WIN_LIBZ)
 # http, so one that failed its checksum stayed, and the next run unpacked and
 # built it -- an error page, or whatever a network in between served.
 TAR_DEPS := TCL TCLLIB
+# OFFLINE=1, libtacky's one switch for a build with no network (release.mk,
+# `make fetch`), says the same.
+TCL_OFFLINE ?= $(if $(filter 1,$(OFFLINE)),1)
 
 define fetch-tar
 $$(DEPSDIR)/$$($(1)_TAR):
