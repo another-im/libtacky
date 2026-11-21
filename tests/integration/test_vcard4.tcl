@@ -32,6 +32,9 @@ namespace eval ::test::vcard4_int {
         wait_events [lmap a [list $ROMEO $JULIET $STRANGER] { list conn <State> -acc $a -state connected }]
         server_befriend $ROMEO $JULIET
         wait_expected $seen
+        # romeo's session must hold juliet's caps for his PEP items to reach
+        # her by +notify (helpers.tcl).
+        server_resend_presence $ROMEO $JULIET
     }
 
     proc cleanup {} {

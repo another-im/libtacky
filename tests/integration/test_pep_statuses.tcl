@@ -31,6 +31,9 @@ namespace eval ::test::pepstatus_int {
         wait_events [lmap a [list $ROMEO $JULIET] { list conn <State> -acc $a -state connected }]
         server_befriend $ROMEO $JULIET
         wait_expected $seen
+        # romeo's session must hold juliet's caps for his PEP items to reach
+        # her by +notify (helpers.tcl).
+        server_resend_presence $ROMEO $JULIET
         # Start from nothing: an earlier run's statuses are still on romeo's
         # nodes, and the last item comes to juliet with his presence.
         call mood clear -acc $ROMEO
