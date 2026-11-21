@@ -185,6 +185,12 @@ namespace eval ::tacky::core::wire {
             rooms say search set_avatar set_config set_registration status
             subject unassign_hat
         }
+        muc2 {
+            catalogue channels create create_channel create_hat delete_channel
+            destroy hats invite invites join leave overwrites participants
+            permissions preview revoke_invite room rooms services set_nick
+            set_overwrites set_subscription summary update_channel update_room
+        }
         mucsub {
             subscribe subscribe_user subscribed subscribers subscriptions
             supported unsubscribe unsubscribe_user
@@ -677,6 +683,32 @@ namespace eval ::tacky::core::wire {
         muc/status {acc jid}
         muc/subject {acc body jid}
         muc/unassign_hat {acc jid uri user}
+        muc2/catalogue {acc room}
+        muc2/channels {acc room}
+        muc2/create {acc name service}
+        muc2/create_channel {acc room slug}
+        muc2/create_hat {acc room title}
+        muc2/delete_channel {acc jid}
+        muc2/destroy {acc room}
+        muc2/hats {acc room}
+        muc2/invite {acc room}
+        muc2/invites {acc room}
+        muc2/join {acc room}
+        muc2/leave {acc room}
+        muc2/overwrites {acc channel}
+        muc2/participants {acc room}
+        muc2/permissions {acc jid}
+        muc2/preview {acc room token}
+        muc2/revoke_invite {acc id room}
+        muc2/room {acc jid}
+        muc2/rooms {acc service}
+        muc2/services {acc}
+        muc2/set_nick {acc nick room}
+        muc2/set_overwrites {acc channel overwrites version}
+        muc2/set_subscription {acc channel level room}
+        muc2/summary {acc room}
+        muc2/update_channel {acc jid}
+        muc2/update_room {acc room}
         mucsub/subscribe {acc jid nick}
         mucsub/subscribe_user {acc jid nick user_jid}
         mucsub/subscribed {acc jid}
@@ -978,6 +1010,16 @@ namespace eval ::tacky::core::wire {
         muc/people {senders bool}
         muc/set_config {form dict}
         muc/set_registration {form dict}
+        muc2/create {public bool rules_accepted bool}
+        muc2/create_channel {hats list position int}
+        muc2/create_hat {hoist bool hue double mentionable bool permissions list position int}
+        muc2/invite {expire int hats list uses int}
+        muc2/join {subscriptions dict}
+        muc2/participants {max int online bool}
+        muc2/set_overwrites {overwrites list_dict}
+        muc2/summary {since dict}
+        muc2/update_channel {hats list position int}
+        muc2/update_room {public bool}
         mucsub/subscribe {events list}
         nick/set {bookmarks bool}
         omemo/accept_identity {device int}
@@ -1412,6 +1454,32 @@ namespace eval ::tacky::core::wire {
         muc/status {acc jid jid jid}
         muc/subject {acc jid jid jid}
         muc/unassign_hat {acc jid jid jid user jid}
+        muc2/catalogue {acc jid room jid}
+        muc2/channels {acc jid room jid}
+        muc2/create {acc jid service jid}
+        muc2/create_channel {acc jid room jid}
+        muc2/create_hat {acc jid room jid}
+        muc2/delete_channel {acc jid jid jid}
+        muc2/destroy {acc jid room jid}
+        muc2/hats {acc jid room jid}
+        muc2/invite {acc jid channel jid room jid}
+        muc2/invites {acc jid room jid}
+        muc2/join {acc jid room jid}
+        muc2/leave {acc jid room jid}
+        muc2/overwrites {acc jid channel jid}
+        muc2/participants {acc jid room jid}
+        muc2/permissions {acc jid jid jid}
+        muc2/preview {acc jid room jid}
+        muc2/revoke_invite {acc jid room jid}
+        muc2/room {acc jid jid jid}
+        muc2/rooms {acc jid service jid}
+        muc2/services {acc jid}
+        muc2/set_nick {acc jid room jid}
+        muc2/set_overwrites {acc jid channel jid}
+        muc2/set_subscription {acc jid channel jid room jid}
+        muc2/summary {acc jid room jid}
+        muc2/update_channel {acc jid jid jid}
+        muc2/update_room {acc jid room jid}
         mucsub/subscribe {acc jid jid jid}
         mucsub/subscribe_user {acc jid jid jid user_jid jid}
         mucsub/subscribed {acc jid jid jid}

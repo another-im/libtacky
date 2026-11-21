@@ -331,6 +331,8 @@
         "mtproto_state": {"type": "MtprotoChatState", "doc": "Since 1.1.3. A kind `mtproto` row: where the chat stands."},
         "mtproto_ttl": {"type": "int", "doc": "Since 1.1.3. A kind `mtproto` row: the self-destruct timer in seconds, 0 for none."},
         "mtproto_verified": {"type": "bool", "doc": "Since 1.2.0. A kind `mtproto` row: the user marked the key compared with the peer (`mtproto verify`); a new chat is unverified."},
+        "muc2_kind": {"type": "string", "doc": "Since 1.3.0, beside muc2_room: the channel's kind, text, voice or feed."},
+        "muc2_room": {"type": "jid", "doc": "Since 1.3.0. A room row that is a MUC2 channel (its disco#info carries the https://ns.another.im/muc2/0#channel form): the MUC2 room it belongs to, so a host groups a room's channels under it (the lobby's is its own JID). Learnt from the channel's disco#info and kept in the account's store; absent for every other row."},
         "muted_until": {"type": "string"},
         "name": {"type": "string", "doc": "The room's bookmark name, else (since 1.2.1) the name the room's disco#info identity gives, kept across restarts (a bookmark `accept_invite` or `bookmarks join` wrote names none); for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
         "name_source": {"type": "string", "doc": "Since 1.1.3, for a person's row: what `name` comes from, `roster` (the user's own name for the contact), `pep` (the nick the person publishes) or `carried` (the nick a stranger's own message or subscribe carried, which nobody vouched for: show the address beside it); '' for a room's, a PM's or no name. A carried nick arrives with control and invisible format characters (bidi overrides, zero-width) taken out."},
@@ -1528,6 +1530,238 @@
         "state": {"type": "MtprotoChatState", "required": true, "doc": "Where the chat stands."},
         "ttl": {"type": "int", "required": true, "doc": "The self-destruct timer, seconds; 0 for none."},
         "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. The user marked the key compared with the peer (`mtproto verify`)."}
+      }
+    },
+    "Muc2Archive": {
+      "doc": "A subscribed channel's archive bounds, as a MUC2 join answers them (XEP-0313 metadata).",
+      "kind": "object",
+      "fields": {
+        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+        "end": {"type": "timestamp_us", "doc": "Its time; 0 for none."},
+        "end_id": {"type": "string", "doc": "The newest archived id; empty for an empty archive."},
+        "start": {"type": "timestamp_us", "doc": "Its time; 0 for none."},
+        "start_id": {"type": "string", "doc": "The oldest archived id; empty for an empty archive."}
+      }
+    },
+    "Muc2Channel": {
+      "doc": "A channel of a MUC2 room, an item of the room's space node (XEP-0503 urn:xmpp:spaces:0 on the room JID), as muc2 channels lists it.",
+      "kind": "object",
+      "fields": {
+        "autojoin": {"type": "bool", "doc": "The bookmark's autojoin (the lobby's is true)."},
+        "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
+        "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
+        "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
+        "mls": {"type": "bool", "doc": "Whether it is MLS-encrypted."},
+        "name": {"type": "string", "doc": "Its name."},
+        "node": {"type": "string", "doc": "A feed channel's pubsub node; empty for others."},
+        "position": {"type": "int", "doc": "Its place in the list."}
+      }
+    },
+    "Muc2ChannelInfo": {
+      "doc": "What a MUC2 room's or channel's disco#info says of the channel itself (the form https://ns.another.im/muc2/0#channel).",
+      "kind": "object",
+      "fields": {
+        "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
+        "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
+        "mls": {"type": "bool", "doc": "Whether the channel is MLS-encrypted."},
+        "position": {"type": "int", "doc": "Its place in the room's channel list."},
+        "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
+        "room": {"type": "jid", "required": true, "doc": "The room the channel belongs to (a client never derives it from the channel's JID)."},
+        "slow_mode": {"type": "int", "doc": "Seconds between two messages of one member; 0 for none."}
+      }
+    },
+    "Muc2ChannelSummary": {
+      "doc": "One text channel's catch-up line of a MUC2 summary.",
+      "kind": "object",
+      "fields": {
+        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+        "last": {"type": "string", "doc": "Its newest archive id; empty for an empty archive."},
+        "mentions": {"type": "int", "doc": "Of them, those mentioning us."},
+        "unread": {"type": "int", "doc": "Messages after the given since not by us; 0 when no since was given."}
+      }
+    },
+    "Muc2Created": {
+      "doc": "What a MUC2 creation answered: the room and the channels made.",
+      "kind": "object",
+      "fields": {
+        "channels": {"type": "list<Muc2Channel>", "required": true, "doc": "The channels made (jid, kind, name)."},
+        "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+      }
+    },
+    "Muc2Hat": {
+      "doc": "A hat of a MUC2 room, with MUC2's fields beside XEP-0317's.",
+      "kind": "object",
+      "fields": {
+        "hue": {"type": "double", "doc": "Its XEP-0392 hue; absent when none."},
+        "permissions": {"type": "list<string>", "doc": "The permissions it carries."},
+        "position": {"type": "int", "doc": "Its rank: a higher one outranks a lower."},
+        "title": {"type": "string", "required": true, "doc": "Its title."},
+        "uri": {"type": "string", "required": true, "doc": "Its URI."}
+      }
+    },
+    "Muc2Invite": {
+      "doc": "A MUC2 invite (a XEP-0488 token with MUC2's extension).",
+      "kind": "object",
+      "fields": {
+        "counter": {"type": "int", "doc": "Its uses as granted; 0 for unlimited."},
+        "creator": {"type": "jid", "doc": "Who made it."},
+        "delay": {"type": "int", "doc": "Its lifetime in seconds as granted."},
+        "expire": {"type": "timestamp_us", "doc": "When it expires; 0 for never."},
+        "grant": {"type": "string", "doc": "member or admin."},
+        "id": {"type": "string", "doc": "Its id, what revoke_invite takes."},
+        "label": {"type": "string", "doc": "The issuer's label."},
+        "landing_url": {"type": "string", "doc": "The https landing page carrying the link in its fragment; empty when the room gives none."},
+        "scope": {"type": "jid", "doc": "The channel it opens besides the room; empty for the room alone."},
+        "token": {"type": "string", "doc": "The token; only when just made (the room keeps its hash alone)."},
+        "uri": {"type": "string", "doc": "The xmpp: link, xmpp:ROOM?join;password=TOKEN; only when just made."},
+        "uses": {"type": "int", "doc": "How many times it was used."}
+      }
+    },
+    "Muc2Joined": {
+      "doc": "A MUC2 room's answer to our native join.",
+      "kind": "object",
+      "fields": {
+        "archives": {"type": "list<Muc2Archive>", "doc": "Each subscribed channel's archive bounds."},
+        "nick": {"type": "string", "doc": "Our room-wide nick."},
+        "occupant_id": {"type": "string", "doc": "Our occupant id there (XEP-0421), the same in every channel of the room."},
+        "permissions": {"type": "Muc2Permissions", "doc": "Our permissions in the lobby."},
+        "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+        "subscriptions": {"type": "list<Muc2Subscription>", "doc": "Our subscription levels."}
+      }
+    },
+    "Muc2Overwrite": {
+      "doc": "One overwrite of a MUC2 channel: a hat's or a member's allow and deny there.",
+      "kind": "object",
+      "fields": {
+        "allow": {"type": "list<string>", "doc": "Permissions allowed."},
+        "deny": {"type": "list<string>", "doc": "Permissions denied."},
+        "hat": {"type": "string", "doc": "The hat's URI; empty when jid names a member."},
+        "jid": {"type": "jid", "doc": "The member's bare JID; empty when hat names a hat."},
+        "until": {"type": "timestamp_us", "doc": "When it lapses; 0 for never."}
+      }
+    },
+    "Muc2Overwrites": {
+      "doc": "A MUC2 channel's overwrites with the room's permissions version.",
+      "kind": "object",
+      "fields": {
+        "overwrites": {"type": "list<Muc2Overwrite>", "required": true, "doc": "The entries."},
+        "version": {"type": "string", "required": true, "doc": "The permissions version; set_overwrites passes it back."}
+      }
+    },
+    "Muc2Participant": {
+      "doc": "A member of a MUC2 room, as muc2 participants lists it.",
+      "kind": "object",
+      "fields": {
+        "affiliation": {"type": "string", "doc": "owner, admin, member."},
+        "hats": {"type": "list<Hat>", "doc": "The hats it wears."},
+        "jid": {"type": "jid", "doc": "Its bare JID, only when we hold view-jids; else absent."},
+        "nick": {"type": "string", "doc": "Its room-wide nick."},
+        "occupant_id": {"type": "string", "required": true, "doc": "Its occupant id."},
+        "online": {"type": "bool", "doc": "Whether it has a session in a channel."}
+      }
+    },
+    "Muc2Participants": {
+      "doc": "One page of a MUC2 room's members.",
+      "kind": "object",
+      "fields": {
+        "count": {"type": "int", "doc": "How many match, when the room says; -1 when not."},
+        "first": {"type": "string", "doc": "The page's first occupant id (XEP-0059)."},
+        "last": {"type": "string", "doc": "Its last occupant id: the next page's after."},
+        "participants": {"type": "list<Muc2Participant>", "required": true, "doc": "The page, highest hat first, then by nick."},
+        "version": {"type": "string", "doc": "The member list's version (m-N), for since."}
+      }
+    },
+    "Muc2Permission": {
+      "doc": "One permission of a MUC2 room's catalogue.",
+      "kind": "object",
+      "fields": {
+        "id": {"type": "string", "required": true, "doc": "Its id, as allow and overwrites name it."},
+        "kinds": {"type": "list<string>", "doc": "The channel kinds it applies to."},
+        "label": {"type": "string", "doc": "Its label in words (English, or the room's first)."},
+        "scope": {"type": "string", "doc": "room (never changed per channel) or channel."}
+      }
+    },
+    "Muc2Permissions": {
+      "doc": "A member's own effective permissions in a MUC2 room or channel (https://ns.another.im/muc2/perm/0 <permissions/>).",
+      "kind": "object",
+      "fields": {
+        "allow": {"type": "list<string>", "required": true, "doc": "The permission ids held (muc2-perm-0 §3)."},
+        "until": {"type": "timestamp_us", "doc": "While timed out: when the timeout ends; 0 otherwise."},
+        "version": {"type": "string", "doc": "The room's permissions version; it changes with every hat, overwrite, privacy or affiliation change."}
+      }
+    },
+    "Muc2Policy": {
+      "doc": "A MUC2 service's creation policy (the XEP-0128 form https://ns.another.im/muc2/policy/0 in its disco#info).",
+      "kind": "object",
+      "fields": {
+        "create": {"type": "list<string>", "doc": "Who may create: admins, local, allowlist, token, anyone."},
+        "create_challenge": {"type": "string", "doc": "none, captcha or pow (XEP-0158)."},
+        "invite_max_lifetime": {"type": "int", "doc": "The longest an invite lives, in seconds."},
+        "invite_max_uses": {"type": "int", "doc": "The most uses of one invite; 0 for no bound."},
+        "local_domains": {"type": "list<string>", "doc": "The domains `local` means."},
+        "max_rooms_per_user": {"type": "int", "doc": "Live rooms one user may have created; 0 for no bound."},
+        "rules_url": {"type": "string", "doc": "Rules a creator must accept (create's rules_accepted); empty for none."},
+        "slug_max_length": {"type": "int", "doc": "The longest room or channel address."}
+      }
+    },
+    "Muc2Preview": {
+      "doc": "The card an invite token shows before joining (the form https://ns.another.im/muc2/0#room-info).",
+      "kind": "object",
+      "fields": {
+        "avatar": {"type": "string", "doc": "Its avatar's hash; empty for none."},
+        "description": {"type": "string", "doc": "Its description."},
+        "expire": {"type": "timestamp_us", "doc": "When the invite expires; 0 for never."},
+        "inviter": {"type": "string", "doc": "The issuer's nick."},
+        "members": {"type": "int", "doc": "Its member count."},
+        "name": {"type": "string", "doc": "The room's name."},
+        "online": {"type": "int", "doc": "Members online."},
+        "scope": {"type": "jid", "doc": "The channel the invite opens; empty for the room."}
+      }
+    },
+    "Muc2Room": {
+      "doc": "A MUC2 room or channel described by its disco#info (muc2 room).",
+      "kind": "object",
+      "fields": {
+        "channel": {"type": "Muc2ChannelInfo", "doc": "The channel's own form; absent when the answer carries none."},
+        "channels": {"type": "int", "doc": "How many channels the room has."},
+        "description": {"type": "string", "doc": "The room's description (muc#roominfo_description)."},
+        "features": {"type": "list<string>", "doc": "Every disco feature it advertises."},
+        "invite_create": {"type": "string", "doc": "Who may make invites: admins, moderators, members or hats:URI."},
+        "is_room": {"type": "bool", "doc": "True for a room JID (its lobby), false for one of its other channels."},
+        "jid": {"type": "jid", "required": true, "doc": "The JID asked."},
+        "join_model": {"type": "string", "doc": "A room's join model: open, knock, invite or closed."},
+        "members": {"type": "int", "doc": "A room's member count."},
+        "mls": {"type": "bool", "doc": "Whether the room uses MLS."},
+        "name": {"type": "string", "doc": "Its name (the room's, for a room; \"Room · channel\" for a channel)."},
+        "online": {"type": "int", "doc": "A room's members with a session."},
+        "public": {"type": "bool", "doc": "Listed publicly (muc_public)."},
+        "token_invite": {"type": "bool", "doc": "The room hands out XEP-0488 invite links (urn:xmpp:muc-token-invite:0): a ?join;password= link's token is redeemed by muc2 join -token."}
+      }
+    },
+    "Muc2RoomItem": {
+      "doc": "A public MUC2 room as a service lists it (disco#items node https://ns.another.im/muc2/0#rooms).",
+      "kind": "object",
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
+        "name": {"type": "string", "doc": "Its name."}
+      }
+    },
+    "Muc2Service": {
+      "doc": "A MUC2 service (https://ns.another.im/muc2/0) of the account's server, as muc2 services finds it.",
+      "kind": "object",
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "The service's JID."},
+        "may_create": {"type": "bool", "doc": "Whether this account may create a room there now without a creation token: the per-requester feature https://ns.another.im/muc2/0#create."},
+        "name": {"type": "string", "doc": "Its disco#info identity's name."},
+        "policy": {"type": "Muc2Policy", "doc": "The service's creation policy form (https://ns.another.im/muc2/policy/0); absent when it gives none."}
+      }
+    },
+    "Muc2Subscription": {
+      "doc": "What of one MUC2 channel reaches the member's bare JID.",
+      "kind": "object",
+      "fields": {
+        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+        "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."}
       }
     },
     "MucFound": {
@@ -10167,6 +10401,396 @@
             "from": {"type": "jid"},
             "jid": {"type": "jid"},
             "nick": {"type": "string"}
+          }
+        }
+      }
+    },
+    "muc2": {
+      "doc": "MUC2 (https://ns.another.im/muc2/0, the MUC2 design), since 1.3.0: multi-channel rooms on a MUC2 service, a component whose rooms are worlds with members, hats and channels. This module is the native side: services, rooms and channels discovered, created and changed, the room joined as a member, subscriptions, members, the per-channel summary, permissions, overwrites, hats and invites. A text channel is a XEP-0045 room and its chat is module muc's (its row carries muc2_room and muc2_kind); the room's channel list is its XEP-0503 space node on the room JID. A refusal is the service's text, else words by condition. Nothing is advertised.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/muc2.tcl"],
+      "methods": {
+        "catalogue": {
+          "kind": "request",
+          "doc": "The permissions a MUC2 room knows, with their labels (<catalogue/>).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<Muc2Permission>"
+        },
+        "channels": {
+          "kind": "request",
+          "doc": "A MUC2 room's channels that we may see: the items of its space node (urn:xmpp:spaces:0 on the room JID), in their order.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<Muc2Channel>",
+          "notes": "After muc2 join the room's item and retract notifications (headline, from the room JID alone) are told as <ChannelsChanged>."
+        },
+        "create": {
+          "kind": "request",
+          "doc": "Create a MUC2 room on a service (the <create/> IQ with the #roomconfig form); we are its owner.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "creation_token": {"type": "string", "doc": "A creation token, when the policy asks one."},
+            "description": {"type": "string", "doc": "Its description."},
+            "join_model": {"type": "string", "doc": "open, knock, invite (default) or closed."},
+            "name": {"type": "string", "required": true, "doc": "The room's name."},
+            "public": {"type": "bool", "doc": "Listed publicly (default false)."},
+            "rules_accepted": {"type": "bool", "doc": "The policy's rules_url accepted."},
+            "service": {"type": "jid", "required": true, "doc": "The service's JID."},
+            "slug": {"type": "string", "doc": "Its address' local part; empty for an opaque one."},
+            "template": {"type": "string", "doc": "private-group (the lobby only, default), team or community: the initial channels."}
+          },
+          "reply": "Muc2Created",
+          "notes": "A refusal is the service's text, or in words by condition: conflict (the address is or was in use), jid-malformed, not-allowed, not-authorized (a wrong token), resource-constraint (the room limit), policy-violation (the rules not accepted). <RoomChanged> follows."
+        },
+        "create_channel": {
+          "kind": "request",
+          "doc": "Create a channel in a MUC2 room (<create-channel/>; manage-channels needed).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "category": {"type": "string", "doc": "The heading it is listed under."},
+            "hats": {"type": "list<string>", "doc": "With privacy hats: the hat URIs that see it."},
+            "kind": {"type": "string", "doc": "text (default), voice or feed."},
+            "name": {"type": "string", "doc": "Its name; the slug when empty."},
+            "position": {"type": "int", "doc": "Its place; after the last when absent."},
+            "privacy": {"type": "string", "doc": "inherit (default), hats or explicit."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "slug": {"type": "string", "required": true, "doc": "Its address within the room."}
+          },
+          "reply": "Muc2Created"
+        },
+        "create_hat": {
+          "kind": "request",
+          "doc": "Create or change a hat of a MUC2 room (the XEP-0317 create command with MUC2's muc2#hat_* fields; manage-hats).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "hoist": {"type": "bool", "doc": "Shown apart in the member list."},
+            "hue": {"type": "double", "doc": "Its hue, 0 to 360."},
+            "mentionable": {"type": "bool", "doc": "Members may mention it."},
+            "permissions": {"type": "list<string>", "doc": "The permissions it carries."},
+            "position": {"type": "int", "doc": "Its rank (below ours)."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "title": {"type": "string", "required": true, "doc": "Its title."},
+            "uri": {"type": "string", "doc": "Its URI; the room mints one when empty."}
+          },
+          "reply": "string",
+          "notes": "Answers the room's note."
+        },
+        "delete_channel": {
+          "kind": "request",
+          "doc": "Remove a channel of a MUC2 room (<destroy/> to its JID; manage-channels).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "reason": {"type": "string", "doc": "Why, told to its occupants."}
+          },
+          "reply": "string"
+        },
+        "destroy": {
+          "kind": "request",
+          "doc": "Destroy a MUC2 room and all its channels (<destroy/> to the room JID; owners only).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "reason": {"type": "string", "doc": "Why."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "<RoomChanged> with gone follows."
+        },
+        "hats": {
+          "kind": "request",
+          "doc": "A MUC2 room's hats with their positions and permissions (the XEP-0317 list command).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<Muc2Hat>",
+          "notes": "Assigning, unassigning and destroying hats are muc assign_hat, unassign_hat and destroy_hat."
+        },
+        "invite": {
+          "kind": "request",
+          "doc": "Make an invite link to a MUC2 room (XEP-0488 <request/> with MUC2's <invite/>).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "doc": "A channel the invite opens too."},
+            "expire": {"type": "int", "doc": "Its lifetime in seconds (the room clamps it)."},
+            "grant": {"type": "string", "doc": "member (default) or admin (owners only)."},
+            "hats": {"type": "list<string>", "doc": "Hat URIs given with it."},
+            "label": {"type": "string", "doc": "A label for our own list."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "uses": {"type": "int", "doc": "How many times it may be used; unlimited when absent."}
+          },
+          "reply": "Muc2Invite"
+        },
+        "invites": {
+          "kind": "request",
+          "doc": "The invites of a MUC2 room we may see (ours; an admin's: all), without their tokens.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<Muc2Invite>"
+        },
+        "join": {
+          "kind": "request",
+          "doc": "Join a MUC2 room as a member (the native <join/> IQ to the room JID): membership, not a session; a text channel's chat is then muc join's.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "nick": {"type": "string", "doc": "Our room-wide nick; the room takes the JID's local part when empty."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "subscriptions": {"type": "map<string>", "doc": "Channel JID -> level (all, mentions, none, presence) to set at the join."},
+            "token": {"type": "string", "doc": "An invite token (or a whole xmpp:ROOM?join;password=TOKEN link)."}
+          },
+          "reply": "Muc2Joined",
+          "notes": "Errors in words by condition: registration-required (a knock filed, waiting for approval), not-authorized (an invite needed, or the token expired, used up or revoked), forbidden (banned), conflict (the nick is another member's), item-not-found, gone, redirect. On success the room's space node notifications are taken (<ChannelsChanged>) and <Joined> and <PermissionsChanged> follow. A member's join again is no new membership: the token is not used."
+        },
+        "leave": {
+          "kind": "request",
+          "doc": "End our membership of a MUC2 room (<leave/>); the room's only owner may not.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "<Left> follows; the space node's notifications are no longer taken."
+        },
+        "overwrites": {
+          "kind": "request",
+          "doc": "A MUC2 channel's overwrites (manage-channels or manage-hats).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."}
+          },
+          "reply": "Muc2Overwrites"
+        },
+        "participants": {
+          "kind": "request",
+          "doc": "One page of a MUC2 room's members (<participants/> with XEP-0059).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "after": {"type": "string", "doc": "The previous page's last occupant id."},
+            "hat": {"type": "string", "doc": "Only those wearing this hat URI."},
+            "max": {"type": "int", "doc": "The page size."},
+            "online": {"type": "bool", "doc": "Only those with a session."},
+            "query": {"type": "string", "doc": "Only those whose nick starts so."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "since": {"type": "string", "doc": "A version: the current one answers an empty list."}
+          },
+          "reply": "Muc2Participants"
+        },
+        "permissions": {
+          "kind": "request",
+          "doc": "Our own effective permissions in a MUC2 room or channel (<permissions/>).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's or channel's JID."}
+          },
+          "reply": "Muc2Permissions",
+          "notes": "<PermissionsChanged> follows when the version moved."
+        },
+        "preview": {
+          "kind": "request",
+          "doc": "The card of an invite token, before joining (<preview/>).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "token": {"type": "string", "required": true, "doc": "The token, or the whole link."}
+          },
+          "reply": "Muc2Preview"
+        },
+        "revoke_invite": {
+          "kind": "request",
+          "doc": "Revoke an invite by its id.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The invite's id."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string"
+        },
+        "room": {
+          "kind": "request",
+          "doc": "A MUC2 room or channel described (its disco#info: the #room and #channel forms, muc#roominfo, the features).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's or channel's JID."}
+          },
+          "reply": "Muc2Room",
+          "notes": "A channel's answer is also learnt for its chat row (ChatEntry.muc2_room, muc2_kind)."
+        },
+        "rooms": {
+          "kind": "request",
+          "doc": "A MUC2 service's public rooms (disco#items node https://ns.another.im/muc2/0#rooms).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "service": {"type": "jid", "required": true, "doc": "The service's JID."}
+          },
+          "reply": "list<Muc2RoomItem>"
+        },
+        "services": {
+          "kind": "request",
+          "doc": "The MUC2 services of the account's server: its disco#items, each item's disco#info read, those advertising https://ns.another.im/muc2/0 kept.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Muc2Service>",
+          "notes": "At most 50 items are asked. may_create is the per-requester https://ns.another.im/muc2/0#create feature."
+        },
+        "set_nick": {
+          "kind": "request",
+          "doc": "Change our nick room-wide (<nick/> to the room JID).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "nick": {"type": "string", "required": true, "doc": "The new nick."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "forbidden (not a member), not-allowed (no change-nick), not-acceptable (empty, too long), conflict (another member's)."
+        },
+        "set_overwrites": {
+          "kind": "request",
+          "doc": "Replace the named overwrites of a MUC2 channel (manage-channels): an entry with allow and deny both empty removes it.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "overwrites": {"type": "list<Muc2Overwrite>", "required": true, "doc": "The entries to set, each naming hat or jid."},
+            "version": {"type": "string", "required": true, "doc": "The version overwrites answered: a stale one is refused (conflict)."}
+          },
+          "reply": "Muc2Overwrites",
+          "notes": "Answers the channel's overwrites with the new version."
+        },
+        "set_subscription": {
+          "kind": "request",
+          "doc": "Choose what of one channel reaches our bare JID (<update-subscription/>).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<Muc2Subscription>",
+          "notes": "Answers the room's subscriptions of ours after the change."
+        },
+        "summary": {
+          "kind": "request",
+          "doc": "Each readable text channel's newest archive id, and with since its unread and mention counts (<summary/>): one round trip for a catch-up.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "since": {"type": "map<string>", "doc": "Channel JID -> the archive id read up to."}
+          },
+          "reply": "list<Muc2ChannelSummary>"
+        },
+        "update_channel": {
+          "kind": "request",
+          "doc": "Change a MUC2 channel's settings (<update/> to its JID; manage-channels). The room JID names its lobby.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "category": {"type": "string", "doc": "A new heading."},
+            "hats": {"type": "list<string>", "doc": "With privacy hats: the hats that see it."},
+            "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "name": {"type": "string", "doc": "A new name."},
+            "position": {"type": "int", "doc": "A new place."},
+            "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
+            "slug": {"type": "string", "doc": "A new address (a rename: the old JID redirects)."}
+          },
+          "reply": "string",
+          "notes": "Only the arguments given are sent; none is an error. Answers \"\"."
+        },
+        "update_room": {
+          "kind": "request",
+          "doc": "Change a MUC2 room's settings (<update/> to the room JID; manage-room).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "description": {"type": "string", "doc": "A new description."},
+            "invite_create": {"type": "string", "doc": "admins, moderators, members or hats:URI."},
+            "join_model": {"type": "string", "doc": "open, knock, invite or closed."},
+            "name": {"type": "string", "doc": "A new name."},
+            "public": {"type": "bool", "doc": "Listed publicly."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "Only the arguments given are sent; none is an error. Answers \"\"; <RoomChanged> follows."
+        }
+      },
+      "events": {
+        "ChannelsChanged": {
+          "doc": "A MUC2 room's channel list moved: its space node told of a channel made, changed, renamed, removed or hidden from us, or we made or removed one; muc2 channels has the new list.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "changed": {"type": "list<jid>", "doc": "The channel JIDs published anew."},
+            "removed": {"type": "list<jid>", "doc": "The channel JIDs retracted."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        },
+        "Joined": {
+          "doc": "We became (or were again) a member of a MUC2 room: muc2 join's answer.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "nick": {"type": "string", "doc": "Our nick."},
+            "occupant_id": {"type": "string", "doc": "Our occupant id."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        },
+        "Left": {
+          "doc": "Our membership of a MUC2 room ended through muc2 leave, or the room was destroyed.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        },
+        "PermissionsChanged": {
+          "doc": "Our permissions in a MUC2 room or channel are known anew: from a join's answer, a permissions answer, or our own presence in a channel carrying <permissions/>.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "allow": {"type": "list<string>", "doc": "The permissions held."},
+            "channel": {"type": "jid", "doc": "The channel they hold in (the room JID for the lobby)."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "until": {"type": "timestamp_us", "doc": "While timed out, its end; 0 otherwise."},
+            "version": {"type": "string", "doc": "The permissions version."}
+          }
+        },
+        "RoomChanged": {
+          "doc": "A MUC2 room changed: created, its settings changed or destroyed through our methods, or its disco#info answered otherwise than before (name, description, join model, invite rule, channel count).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "gone": {"type": "bool", "doc": "True once it was destroyed."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
           }
         }
       }

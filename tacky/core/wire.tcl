@@ -329,6 +329,26 @@ snit::type ::tacky::core::wire::jsonify_type {
         xmpp_link   {ibr bool params {map string}}
         xep_support {supported bool}
         node        {attrs {map string} children {list node}}
+        muc2_service {may_create bool policy muc2_policy}
+        muc2_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
+        muc2_room_item {}
+        muc2_channel_info {position int mls bool slow_mode int}
+        muc2_room   {is_room bool members int online int mls bool channels int public bool token_invite bool features list channel muc2_channel_info}
+        muc2_channel {position int mls bool autojoin bool}
+        muc2_created {channels {list muc2_channel}}
+        muc2_permissions {allow list until int}
+        muc2_subscription {}
+        muc2_archive {start int end int}
+        muc2_joined {permissions muc2_permissions subscriptions {list muc2_subscription} archives {list muc2_archive}}
+        muc2_participant {online bool hats {list hat}}
+        muc2_participants {participants {list muc2_participant} count int}
+        muc2_channel_summary {unread int mentions int}
+        muc2_permission {kinds list}
+        muc2_overwrite {allow list deny list until int}
+        muc2_overwrites {overwrites {list muc2_overwrite}}
+        muc2_hat    {hue double position int permissions list}
+        muc2_invite {expire int delay int counter int uses int}
+        muc2_preview {members int online int expire int}
     } \
     -schemas {
         message/history         {list message}
@@ -427,6 +447,27 @@ snit::type ::tacky::core::wire::jsonify_type {
         tags/match              {list tag_match}
         spaces/list             {list space}
         spaces/browse           {list space}
+        muc2/services           {list muc2_service}
+        muc2/rooms              {list muc2_room_item}
+        muc2/room               muc2_room
+        muc2/channels           {list muc2_channel}
+        muc2/create             muc2_created
+        muc2/create_channel     muc2_created
+        muc2/join               muc2_joined
+        muc2/set_subscription   {list muc2_subscription}
+        muc2/participants       muc2_participants
+        muc2/summary            {list muc2_channel_summary}
+        muc2/permissions        muc2_permissions
+        muc2/catalogue          {list muc2_permission}
+        muc2/overwrites         muc2_overwrites
+        muc2/set_overwrites     muc2_overwrites
+        muc2/hats               {list muc2_hat}
+        muc2/invite             muc2_invite
+        muc2/invites            {list muc2_invite}
+        muc2/preview            muc2_preview
+        muc2/<RoomChanged>      {dict {gone bool}}
+        muc2/<PermissionsChanged> {dict {allow list until int}}
+        muc2/<ChannelsChanged>  {dict {changed list removed list}}
         jinglefile/proxies      {list socks5_proxy}
         jinglefile/transports   list
         mix/list                {list mix_channel}
