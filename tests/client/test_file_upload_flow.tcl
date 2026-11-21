@@ -1214,3 +1214,129 @@ test file-download-honours-retry-after \
         }
         list $again [expr {$waited >= 900 && $waited < 4000}] $n [lindex [upf_last] 0]
     } -result {1 1 2 idle}
+
+# -- message upload_file (since 1.3.0-beta5) --------------------------------------
+#
+# A composer's file put up the moment it is picked: the upload send_file
+# -path would make, under the host's id, answered with the url, the hash
+# and whether it went up encrypted -- and no row, nothing sent.
+
+proc upf_stage {path chat args} {
+    set ::upf_staged NONE
+    $::_client message upload_file -chat $chat -path $path -id -7701 \
+        -command [list apply {{d} {set ::upf_staged $d}}] \
+        -onerror [list apply {{w} {set ::upf_staged [list error $w]}}] {*}$args
+}
+
+# Nothing of a message: no <New>, no stanza with a body.
+proc upf_no_message {} {
+    set news 0
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq "message" && [lindex $e 1] eq "<New>"} { incr news }
+    }
+    set bodies 0
+    foreach w [$::_client conn get_written] {
+        if {[dict get $w tag] eq "message"} { incr bodies }
+    }
+    list $news $bodies
+}
+
+test message-upload-file-plain-answers-url-and-hash-and-sends-nothing \
+    {a plaintext chat's file goes up in the clear under the host's id, answered with the get url and the plaintext's hash, with no row written and no message sent} \
+    {*}$upf_env -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 0
+        tacky setting set -key file_never_plain -value 0
+        try {
+            set path [upf_file pic.png 2048]
+            upf_stage $path bob@test.example.com
+            upf_serve_disco
+            set req [upf_request urn:xmpp:http:upload:0]
+            upf_serve_slot
+            set t [lindex [upf_events <Transfer>] 0]
+            tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        } finally {
+            tacky setting set -key file_never_plain -value ""
+        }
+        set u [lindex [upf_events <Update>] end]
+        list [xsearch $req request -get @size] [dict get $u -id] [upf_last] \
+            [dict get $::upf_staged url] \
+            [expr {[dict get $::upf_staged hash] eq [sha256_file_b64 $path]}] \
+            [dict get $::upf_staged encrypt] [upf_no_message]
+    } -result [list 2048 -7701 {done {}} $UPF_GET 1 0 {0 0}]
+
+test message-upload-file-never-plain-encrypts \
+    {with file_never_plain on (unset) a plaintext chat's file goes up encrypted and the answer is an aesgcm:// url saying encrypt} \
+    {*}$upf_env -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 0
+        upf_stage [upf_file pic.png 2048] bob@test.example.com
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        set t [lindex [upf_events <Transfer>] 0]
+        tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        lassign [aesgcm_parse [dict get $::upf_staged url]] http iv key
+        list [xsearch $req request -get @size] $http [string length $key] \
+            [dict get $::upf_staged encrypt] \
+            [$::_client message upload_encrypt -chat bob@test.example.com] [upf_no_message]
+    } -result [list 2064 $UPF_GET 32 1 1 {0 0}]
+
+test message-upload-file-cancel-is-the-error-cancelled \
+    {file cancel -id stops a file upload_file put up, and its answer is the error cancelled} \
+    {*}$upf_env -body {
+        upf_stage [upf_file pic.png 2048] bob@test.example.com
+        upf_serve_disco
+        upf_serve_slot
+        set tok [dict get [lindex [upf_events <Transfer>] 0] -id]
+        $::_client file cancel -id -7701
+        tacky file transfer_done -id $tok -status 0 -error cancelled
+        list $::upf_staged [upf_last] [upf_no_message]
+    } -result {{error cancelled} {idle {}} {0 0}}
+
+test message-upload-file-failures-are-the-file-modules-words \
+    {an unreadable or empty file and a refused PUT answer the error in the file module's words} \
+    {*}$upf_env -body {
+        set out {}
+        upf_stage [file join $::upf_dir nosuch.png] bob@test.example.com
+        lappend out $::upf_staged
+        upf_stage [upf_file empty.png 0] bob@test.example.com
+        lappend out $::upf_staged
+        upf_stage [upf_file pic.png 2048] bob@test.example.com
+        upf_serve_disco
+        upf_serve_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] -status 413 -error ""
+        lappend out $::upf_staged
+    } -result {{error {file not readable}} {error {file is empty}} {error {PUT status=ok code=413}}}
+
+test message-upload-file-needs-an-id \
+    {upload_file without a numeric -id is an error: the host could neither follow nor cancel it} \
+    {*}$upf_env -body {
+        set ::upf_staged NONE
+        list [catch {$::_client message upload_file -chat bob@test.example.com -path [upf_file pic.png 8] \
+            -command [list apply {{d} {set ::upf_staged $d}}] \
+            -onerror [list apply {{w} {set ::upf_staged [list error $w]}}]} why] $why $::upf_staged
+    } -result {1 {upload_file: -id is required, a number} NONE}
+
+test message-upload-encrypt-follows-the-chats-rules \
+    {upload_encrypt says 0 for a plaintext chat with file_never_plain 0, and 1 once it is unset} \
+    {*}$upf_env -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 0
+        tacky setting set -key file_never_plain -value 0
+        try {
+            set off [$::_client message upload_encrypt -chat bob@test.example.com]
+        } finally {
+            tacky setting set -key file_never_plain -value ""
+        }
+        list $off [$::_client message upload_encrypt -chat bob@test.example.com]
+    } -result {0 1}
+
+test message-upload-encrypt-omemo \
+    {upload_encrypt says 1 for an OMEMO chat whatever file_never_plain says} \
+    -constraints omemoBuilt {*}$upf_env -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 1
+        tacky setting set -key file_never_plain -value 0
+        try {
+            $::_client message upload_encrypt -chat bob@test.example.com
+        } finally {
+            tacky setting set -key file_never_plain -value ""
+        }
+    } -result 1

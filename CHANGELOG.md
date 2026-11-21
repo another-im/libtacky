@@ -11,6 +11,14 @@ Host-visible
   `<Joined>`, `<Left>`, `<PermissionsChanged>` and `<ChannelsChanged>`;
   ChatEntry `muc2_room` and `muc2_kind` group a room's channels; `muc
   join_by_link` joins a known MUC2 room natively.
+- `message upload_file`: a file put up ahead of its send, as a composer
+  does when a file is picked: the upload `send_file -path` would make for
+  the chat, under the host's id (`file <Update>`, `file cancel -id`), no
+  row and nothing sent; answers `UploadedFile` {url hash encrypt} for a
+  later `send_file -url` or `send_album`. Refused (`{MESSAGE UPLOAD_FILE
+  ROUTE}`) where the file would go direct, or by MTProto, Matrix or mail.
+  `message upload_encrypt` says whether a chat's file goes up encrypted
+  now, for a host to check before it sends such a url.
 
 Security
 - mucservice: a join whose nick the backend gives is not a valid nick is

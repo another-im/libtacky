@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 79 modules, 725 methods, 244 events, 240 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 79 modules, 727 methods, 244 events, 241 types.
 
 ## Contents
 
@@ -1234,6 +1234,8 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     message set_caption {acc: jid, caption: string, chat: jid, id?: string, mentions?: [Mention]} -> string
     message thread_id {acc: jid, chat: jid, id?: string}        -> MessageThreadAnchor
     message threads {acc: jid, chat: jid}                       -> [ThreadRow]
+    message upload_encrypt {acc: jid, chat: jid}                -> bool
+    message upload_file {acc: jid, chat: jid, id: int, path: string, name?: string} -> UploadedFile
     message upload_slot {acc: jid, chat: jid, name: string, size: int, at?: timestamp_us,
                          mime?: string, own?: bool}   -> UploadSlot
     message uploaded {acc: jid, chat: jid, url: string, id?: string} -> string
@@ -1254,6 +1256,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     MessageThreadAnchor = {parent: string, thread: string}
     ThreadRow = {count: int, first_ts: timestamp_us, last_ts: timestamp_us, parent: string,
                  root_ts: timestamp_us, thread: string, root?: Message, ...}
+    UploadedFile = {encrypt: bool, hash: string, url: string, ...}
     UploadSlot = {encrypt: bool, get_url: string, headers: [string], max_file_size: int,
                   put_url: string, ...}
 
@@ -1295,6 +1298,8 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `set_caption`: Since 1.1.5. Set, change or remove the caption of one of our own media rows (a file or an album): with no caption attached it sends a new caption message attached to the row (XEP-0367), with one it corrects that message (XEP-0308), and an empty caption retracts it (XEP-0424; kept as history under preserve_history). The row comes again as `message <Edited>`. Answers the caption row's stamp, "" once removed.
 - `thread_id`: The thread a client opens from a message: the id that names it and the thread the message is itself in.
 - `threads`: A chat's XEP-0201 threads, newest activity first.
+- `upload_encrypt`: Since 1.3.0-beta5. Whether a file for the chat goes up encrypted now: under OMEMO, and with file_never_plain on in any chat (`upload_slot`'s `encrypt`). A host holding a file `upload_file` put up earlier sends its url only while this still matches the upload's `encrypt`: a file put up in the clear for a chat whose encryption was turned on since (or the other way) is uploaded again.
+- `upload_file`: Since 1.3.0-beta5. Put a file up ahead of its send, as a composer does the moment a file is picked: the upload `send_file -path` would make for the chat now (encrypted as `upload_encrypt` says, to the chat's gateway's own service where `file upload`'s `peer` would name it, the personal storage for the chat with oneself), with no row written and nothing sent. `file <Update>` reports it under `id`, and `file cancel -id` stops it (the answer is then the error `cancelled`). Answers the url (an `aesgcm://` one when encrypted) for a later `send_file -url` or a `send_album` file's `url`, the plaintext's SHA-256 for its `hash`, and whether it went up encrypted; a failed upload is an error with the file module's words (`file not readable`, `file is empty`, `file exceeds server limit (N > M)`, a slot's refusal, a PUT's status). Refused at once with errorcode {MESSAGE UPLOAD_FILE ROUTE} for a chat whose file goes another way at `send_file`: a direct transfer to the contact's device (`p2p_target`), an MTProto secret chat, a Matrix chat or a mail chat; an OTR secret chat as `send_file` refuses a file. A file the host drops instead stays on the server (XEP-0363 has no delete): its url is simply never sent.
 - `upload_slot`: An upload slot, and whether to encrypt into it, for a host that PUTs the bytes itself. Since 1.2.11 a chat with no encryption of its own (no OMEMO) whose JID is behind a gateway the account is registered with gets a slot of that JID when it lists XEP-0363 (as `file upload`'s `peer` says), with `encrypt` 0 whatever `file_never_plain` says; a gateway that gives no slot leaves it to the account's own service, unless it refused the file as too large (the error leg, `file exceeds gateway limit`). A scheduled file's (`at`) never goes to the gateway. Since 1.2.14 a gateway's slot whose PUT host is neither the gateway's (its domain, below it, or the domain above it) nor the account's server's is not handed over: the account's own service instead. That is a check of names only, the gateway's DNS saying where they lead; the host's PUT into a gateway's slot should be held to the public internet unless its host is the account's server's.
 - `uploaded`: A host that PUT the bytes itself after \<UploadNeeded\> finishes the row with the URL. A secret chat's row (OTR, MTProto) is its module's own upload and is refused with errorcode {OTR REFUSED secret} or {MTPROTO REFUSED file} (since 1.1.3): nothing of it is sent in clear.
 
@@ -1317,6 +1322,8 @@ Internal, the modules' own plumbing rather than an API: `call_history`, `insert_
 `MessageThreadAnchor`: What message thread_id answers: the thread a message opens and the thread it sits in. `parent`: The XEP-0201 thread the message is itself in, or "". `thread`: The id a reply in a thread opened from this message carries (a room's stanza-id, else the origin-id, else our own id), or "" while the message has none and so cannot anchor a thread.
 
 `ThreadRow`: One XEP-0201 thread of a chat.
+
+`UploadedFile`: A file `message upload_file` put up, not sent yet. `encrypt`: It went up encrypted (XEP-0454): `url` is an `aesgcm://` one. `hash`: The plaintext's SHA-256, base64, for `send_file`'s `hash`; '' when it could not be read. `url`: The file's url, for `send_file`'s `url`.
 
 `UploadSlot`: An HTTP upload slot and whether to encrypt into it. `headers`: Flat `name, value, name, value`: the backend's `list` type is strings. `max_file_size`: The server's advertised cap, or 0 when it advertised none.
 

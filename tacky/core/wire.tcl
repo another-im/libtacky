@@ -629,6 +629,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/own_read        {dict {timestamp int unread int}}
         message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
         message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
+        message/upload_file     {dict {url string hash string encrypt bool}}
+        message/upload_encrypt  bool
         mam/query               {dict {messages list complete bool}}
         mam/metadata            {dict {start_timestamp int end_timestamp int}}
         mam/form_fields          list
