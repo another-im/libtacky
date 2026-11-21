@@ -64,6 +64,10 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
         } elseif {$role ne ""} {
             if {$role ni {moderator participant visitor}} { Fail bad-request -text "No such role." }
             if {![Judge $H] && [dict get $me role] ne "moderator"} { Fail forbidden -text "Only moderators see that list." }
+            # the backend judging: still nobody's from outside the room
+            if {[Judge $H] && ![dict get $me joined] && [dict get $me affiliation] in {none outcast}} {
+                Fail forbidden -text "Only the room's occupants see that list."
+            }
             dict for {mid e} [RGet $k occ] {
                 if {[dict get $e role] ne $role} continue
                 set it [list -role $role -affiliation [dict get $e affiliation] -nick [dict get $e nick]]

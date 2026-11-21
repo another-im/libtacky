@@ -49,6 +49,9 @@ Security
 - mucservice: a shared-scope room whose localpart holds a backslash or a
   brace is that room, where the service read its JID as a Tcl list and
   asked the backend of another (or failed).
+- mucservice: under `-judge backend` the muc#admin role lists go to the
+  room's occupants and members only, with real JIDs as presence shows
+  them, where anyone got every occupant's nick and JID.
 
 ## 1.3.0-beta4 — 2026-11-21
 

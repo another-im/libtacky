@@ -266,7 +266,8 @@ history → the subject (always, even empty) → live traffic.
   nobody below an admin's or owner's affiliation touches their role;
   affiliation changes need an admin, and owner/admin changes an owner.
   Lists: affiliations to admins (members to members in a members-only
-  room), roles to moderators. XEP-0463's lists on a join go to owners and
+  room), roles to moderators (under `-judge backend` to the room's
+  occupants and members, the JIDs in them as presence shows them). XEP-0463's lists on a join go to owners and
   admins only (under `-judge backend`, as `affiliations` with purpose `mav`
   answers), never to a receiver that said `sees_jids 0`; anyone else's
   self-presence carries no `<mav until/>`, so its client asks muc#admin.
