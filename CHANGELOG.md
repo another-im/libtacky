@@ -1,93 +1,75 @@
 # Changes
 
-## Unreleased
+## 1.3.0-beta4 — 2026-11-21
+
+The 1.3 line's fourth beta: our namespaces move to
+`https://ns.another.im/`, `tacky::xmpp::mucservice` serves XEP-0045 rooms
+from a component over a backend, and `tacky::xmpp::component::lease` lets
+one component instance of several hold the connection.
+
+Breaking
+- Every namespace of ours moved from `urn:tacky:*` to
+  `https://ns.another.im/*` (`urn:tacky:A:B:n` is
+  `https://ns.another.im/A/B/n`, a `#fragment` stays): disco features,
+  elements, PEP nodes and ad-hoc nodes alike (table in
+  docs/protocol/README.md). A hard switch with no dual read: no
+  compatibility with 1.2 peers, and private PEP state a 1.2 device wrote
+  (drafts, pins, mutes, OMEMO lists) is not read. Scheduled messages
+  and push need an updated anotherim-server (mod_schedule, mod_apush,
+  mod_client_access) and apushd that speak the new names
+  (`https://ns.another.im/schedule/0`, `.../push/register/0`,
+  `.../push-hint/0`).
 
 Host-visible
-- Every namespace of ours moved from `urn:tacky:*` (an unregistered URN
-  namespace) to `https://ns.another.im/*`: `urn:tacky:A:B:n` is
-  `https://ns.another.im/A/B/n`, a `#fragment` stays, and every disco
-  feature, element, PEP node and ad-hoc node of ours changed with it
-  (table in docs/protocol/README.md). A hard switch, with no dual read:
-  no compatibility with 1.2 peers, nor with their private PEP state:
-  drafts, pins, mutes, OMEMO lists written by a 1.2 device are not read.
 - `tacky::xmpp::mucservice` (tacky/xmpp/mucservice/README.md): a
   component's XEP-0045 rooms over a backend the host writes (a command
   prefix answering through a callback; `mucservice sync` wraps a
-  synchronous one). The service answers joins (occupants, self-presence
-  with 110/100/210 and the id echoed, history, the subject always) and
-  their errors with XEP-0045's types, several sessions per nick, ghosts,
-  nick changes, groupchat reflection with the room's stanza-id, occupant
-  id and nick (the client's stripped), corrections and retractions
-  checked by occupant id, private messages, invites, the XEP-0410
-  self-ping, disco, muc#admin and muc#owner with the hierarchy,
-  104/172/173, destroy, XEP-0425 moderation, XEP-0463, the XEP-0486
-  vCard and a MAM v2 archive with RSM and the extended fields; a loading
-  state answered wait; `-scope user` for a gateway's per-account rooms.
-  `tacky::xmpp::mucservice::mem` is an in-memory backend.
-- mucservice for a backend's own protocol beside the MUC face: a room's
-  ROOMINFO may add disco `identities`; a disco node the service does not
-  own, and every namespace it does not route (jabber:iq:register), stay the
-  handlers' the host had before `serve`; after every reflected groupchat
-  the backend's `reflected ROOM STANZA LIVE MENTIONS` gets the stanza as
-  sent, the sessions that got it and the mentions the service read
-  (XEP-0513 0.1.1 and 0.1.0, XEP-0372), for its own MUC/Sub or XEP-0452
-  delivery; `gone` and `redirect` carry the new address as the condition
-  element's text (RFC 6120 8.3.3.5, 8.3.3.14), a `<text/>` only beside it.
-- mucservice, what a native service and a gateway asked for: `serve
-  -context 1` tells `room` why it is asked (join, disco, admin, mam ...)
-  and who asked, and `post`, `invite` and `moderate` the sender's full
-  JID; `joined` after a join's burst and `bounced` for an error to a room
-  (not waited for); a room/nick mention no occupant holds passed on by
-  nick; XEP-0425 from a member with no session left to the backend's
-  verdict; ROOMINFO `items occupants` lists a room's occupants in
-  disco#items; `invite` may answer `{relay 0}` or `{to JID}`; `reset H`
-  for a lost stream, and `unserve` ending the tasks under way.
-- mucservice for a gateway's per-account rooms: `-judge backend` (the
-  backend's verdict and words for speaking, PMs, invites, moderation and
-  muc#admin), `configure H` after `serve`, `state loading -hold-joins MS`
-  (joins wait for the rooms), `forget -viewer` and `sessions`; post may
-  answer `{pending TOKEN}` (notify `posted` later), author `{defer 1}`,
-  affiliations `{items .. extra NODES}`, set_affiliation `{status TEXT}`,
-  invite `{delivered 1}`; notify `message` keeps the backend's `<nick/>`
-  and, with no MID, is the room's own; removals carry `-status`; MAM
-  full-text search (XEP-0431) is the backend's `text`; the domain's
-  disco#items keep the host's own items; the room vCard carries `url` and
-  `vcard` nodes.
-- A component may run as one of several instances for one domain:
-  `tacky::xmpp::component new -standby 1` says `standby` until the host
-  connects it and goes back to standby when closed, and the new package
-  `tacky::xmpp::component::lease` (component/lease.tcl) decides which
-  instance holds the connection, over a lock file or a SQLite row taken by
-  compare-and-set (`<Acquired>` connects the handle, `<Lost>` closes it at
-  once; a holder late by half the lease's ttl gives it up). ejabberd shares
-  a domain's traffic between every stream connected for it, so the standby
-  must not be connected.
-- `tacky::xmpp::component warming H 1|0` (and `new -warming 1`): while a new
-  instance loads its state, requests are answered `wait`
-  resource-constraint (unless their handler is `handle ... -while-warming
-  1` or the namespace is passed), presences dropped or, under
-  `-warming-presence refuse`, refused as a MUC join's passing error, and
-  messages held up to `-warming-hold`, delivered once warming ends.
+  synchronous one). Joins with their status codes, history and subject,
+  several sessions per nick, nick changes, groupchat reflection with the
+  room's stanza-id and occupant id, corrections and retractions checked
+  by occupant id, private messages, invites, the XEP-0410 self-ping,
+  disco, muc#admin and muc#owner, destroy, XEP-0425 moderation,
+  XEP-0463, the XEP-0486 vCard and a MAM v2 archive; `-scope user` for a
+  gateway's per-account rooms. `tacky::xmpp::mucservice::mem` is an
+  in-memory backend.
+- For a backend's own protocol beside the MUC face: extra disco
+  `identities`, foreign disco nodes and namespaces left to the host's
+  handlers, a `reflected ROOM STANZA LIVE MENTIONS` hook after every
+  groupchat (mentions read per XEP-0513 and XEP-0372), and `gone` /
+  `redirect` carrying the new address (RFC 6120).
+- mucservice for native services and gateways: `serve -context 1` tells
+  the backend why a room is asked and who asked; `joined` and `bounced`
+  notifies; `-judge backend` leaves speaking, PMs, invites, moderation and
+  muc#admin to the backend's verdict; `configure`, `reset` for a lost
+  stream, `unserve`; `state loading -hold-joins MS`; deferred and pending
+  posts; disco#items of a room's occupants; MAM full-text search
+  (XEP-0431) by the backend; the room vCard's `url`.
+- `tacky::xmpp::component new -standby 1` and the new package
+  `tacky::xmpp::component::lease`: of several instances for one domain
+  only the lease holder (a lock file or a SQLite row taken by
+  compare-and-set) is connected; `<Acquired>` connects, `<Lost>` closes
+  at once, a holder late by half the ttl lets go. ejabberd shares a
+  domain's traffic between every stream connected for it.
+- `tacky::xmpp::component warming H 1|0` (`new -warming 1`): while an
+  instance loads its state, requests get `wait` resource-constraint,
+  presences are dropped or refused, messages are held and delivered
+  when warming ends.
 
 Fixes
-- mucservice: `-max-occupants` counts every occupant shown without a
-  session (moderators too) and evicts non-moderators; a muc#admin role
-  item naming its occupant by `jid` alone finds it.
-- mucservice: the unavailable with `<destroy/>` carries 110 to the
-  receiver's own occupant (XEP-0045 10.9); `<history seconds/>` or
-  `since` without `maxstanzas` replays that time's messages up to
-  `-history-max` instead of the default count (none under
-  `-history-default 0`).
+- mucservice: `-max-occupants` counts occupants without a session and
+  evicts non-moderators; a muc#admin role item by `jid` alone finds its
+  occupant; a destroy's unavailable carries 110 to the receiver's own
+  occupant (XEP-0045 10.9); `<history seconds/>` or `since` without
+  `maxstanzas` replays that time's messages up to `-history-max`.
 
 Tests
 - test_mucservice, test_mucservice_admin, test_mucservice_hooks and
-  test_mucservice_backend: the service over fakepeer and the memory
-  backend.
-test_component_warming.tcl and test_component_lease.tcl (the file and
-  SQLite backends on a fake clock, two holders racing, the handle closed
-  before `<Lost>` arrives); integration/test_component_lease.tcl: two
-  instances of the rig's component, without a lease (ejabberd shares the
-  traffic) and under one (the standby takes over after a release).
+  test_mucservice_backend (fakepeer and the memory backend),
+  test_component_warming, test_component_lease (file and SQLite backends
+  on a fake clock, racing holders);
+  integration test_mucservice and test_component_lease (without a lease
+  ejabberd shares the traffic and Prosody refuses the second stream;
+  under one the standby takes over after a release).
 
 ## 1.3.0-beta3 — 2026-11-21
 
