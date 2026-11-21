@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Tests
+- Calls across releases (tests/servers/crossversion.sh): another
+  release's checkout runs a call peer (tests/servers/crossversion/peer.tcl
+  in its own image, on its own library) and this tree's
+  test_calls_crossversion.tcl calls it and is called by it on one rig --
+  the peer callable by its caps, voice, video, with our OMEMO device
+  announced and the fingerprints sealed, relay-only through the rig's
+  TURN, and the peer's call to us. Against v1.2.25: ejabberd 7/7, Prosody
+  6/6 (relay-only skipped, no TURN), on the report that 0.9-beta's calls
+  to stable do not work; the JMI and Jingle on the wire are the same as
+  1.2.25's own.
+
 ## 1.3.0-beta2 — 2026-11-21
 
 The 1.3 line's second beta: room management for members not in the
