@@ -333,10 +333,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc2_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
         muc2_room_item {}
         muc2_channel_info {position int mls bool slow_mode int}
-        muc2_room   {is_room bool members int online int mls bool channels int public bool token_invite bool features list channel muc2_channel_info}
+        muc2_room   {is_room bool members int online int mls bool channels int public bool token_invite bool features list channel muc2_channel_info member bool hats {list hat}}
         muc2_channel {position int mls bool autojoin bool}
         muc2_created {channels {list muc2_channel}}
-        muc2_permissions {allow list until int}
+        muc2_permissions {allow list until int hats {list hat}}
         muc2_subscription {}
         muc2_archive {start int end int}
         muc2_joined {permissions muc2_permissions subscriptions {list muc2_subscription} archives {list muc2_archive}}

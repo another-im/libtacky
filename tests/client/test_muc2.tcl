@@ -219,6 +219,38 @@ test muc2-room-describes-a-room-and-learns-its-channel-row \
             [dict get $r channel position] [c muc2 ChannelOf $ROOM] [c muc2 IsMuc2Room $ROOM]
     } -result {Project 1 invite 12 3 members 4 1 1 {Our project} text 10 {room proj@muc2.test.example.com kind text} 1}
 
+test muc2-room-tells-our-own-membership-from-our-permissions \
+    {room of a room JID also asks our <permissions/> there: their affiliation and hats are member, affiliation and hats; a refusal, or affiliation none, is no member} \
+    {*}$m2_env -body {
+        room_disco
+        on permissions {apply {{iq p} {
+            ok [j permissions -ns $::NS_PERM -version p-9 -allow {view send} -affiliation owner {
+                j hat -ns urn:xmpp:hats:0 -uri https://ns.another.im/muc2/hat/ab -title Helpers
+            }]
+        }}}
+        set a [call room -jid $ROOM]
+        on permissions {apply {{iq p} {
+            ok [j permissions -ns $::NS_PERM -version p-9 -allow {view} -affiliation none]
+        }}}
+        set b [call room -jid $ROOM]
+        on permissions {apply {{iq p} { list error item-not-found }}}
+        set c [call room -jid $ROOM]
+        set d [call room -jid $DEV]
+        list [dict get $a member] [dict get $a affiliation] [dict get $a hats] \
+            [dict get $b member] [dict get $b affiliation] [dict get $c member] [dict get $c affiliation] \
+            [dict exists $d member] [llength [dict get $::seen permissions]]
+    } -result {1 owner {{uri https://ns.another.im/muc2/hat/ab title Helpers}} 0 {} 0 {} 0 3}
+
+test muc2-a-knock-is-told-in-our-words-whatever-the-service-says \
+    {a join answered registration-required with <approval-required/> is told in muc2's own sentence even when the service gives a text of its own} \
+    {*}$m2_env -body {
+        on join {apply {{iq p} {
+            list error registration-required "Your request to join was filed; an admin will decide" \
+                [j approval-required -ns $::NS]
+        }}}
+        call join -room $ROOM
+    } -result {ERROR: The request to join was sent; the room's admins have to approve it}
+
 test muc2-a-channel-naming-a-room-of-another-domain-is-not-believed \
     {a channel's #channel form naming a room on another domain leaves the row without a MUC2 room} \
     {*}$m2_env -body {
@@ -370,7 +402,9 @@ proc joined_answer {} {
         ok [j joined -ns $::NS {
             j nick -ns http://jabber.org/protocol/nick -body Juliet
             j occupant-id -ns urn:xmpp:occupant-id:0 -id dd72603dXh3o
-            j permissions -ns $::NS_PERM -version p-4 -allow {view send read-history}
+            j permissions -ns $::NS_PERM -version p-4 -allow {view send read-history} -affiliation member {
+                j hat -ns urn:xmpp:hats:0 -uri https://ns.another.im/muc2/hat/ab -title Helpers
+            }
             j subscriptions {
                 j subscription -channel $::ROOM -level all
                 j subscription -channel $::DEV -level mentions
@@ -400,7 +434,7 @@ test muc2-join-sends-nick-token-and-subscriptions-and-reads-the-answer \
             [dict get [lindex $::ev(Joined) 0] -occupant_id] \
             [dict get [lindex $::ev(PermissionsChanged) 0] -allow] \
             [c pubsub subscribed $ROOM urn:xmpp:spaces:0]
-    } -result {Juliet Zk3v {proj.dev@muc2.test.example.com mentions} dd72603dXh3o {version p-4 allow {read-history send view} until 0} {{channel proj@muc2.test.example.com level all} {channel proj.dev@muc2.test.example.com level mentions}} a9 1 dd72603dXh3o {read-history send view} muc2}
+    } -result {Juliet Zk3v {proj.dev@muc2.test.example.com mentions} dd72603dXh3o {version p-4 allow {read-history send view} until 0 affiliation member hats {{uri https://ns.another.im/muc2/hat/ab title Helpers}}} {{channel proj@muc2.test.example.com level all} {channel proj.dev@muc2.test.example.com level mentions}} a9 1 dd72603dXh3o {read-history send view} muc2}
 
 test muc2-join-refusals-in-words \
     {a knock's registration-required says the request waits for approval; an expired token says the link expired; a link to another room is refused before anything goes out} \
@@ -548,7 +582,7 @@ test muc2-permissions-tell-a-change-once \
         call permissions -jid $DEV
         set e [lindex $::ev(PermissionsChanged) 0]
         list $r [llength $::ev(PermissionsChanged)] [dict get $e -room] [dict get $e -channel]
-    } -result {{version p-5 allow {read-history view} until 0} 1 proj@muc2.test.example.com proj.dev@muc2.test.example.com}
+    } -result {{version p-5 allow {read-history view} until 0 affiliation {} hats {}} 1 proj@muc2.test.example.com proj.dev@muc2.test.example.com}
 
 proc self_presence {from perms {self 1}} {
     c.conn feed [j presence -from $from {

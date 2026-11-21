@@ -1686,7 +1686,9 @@
       "doc": "A member's own effective permissions in a MUC2 room or channel (https://ns.another.im/muc2/perm/0 <permissions/>).",
       "kind": "object",
       "fields": {
+        "affiliation": {"type": "string", "doc": "Our affiliation in the room: owner, admin, member, or none for no member; empty when the service says nothing."},
         "allow": {"type": "list<string>", "required": true, "doc": "The permission ids held (muc2-perm-0 §3)."},
+        "hats": {"type": "list<Hat>", "doc": "The hats we wear in the room by assignment."},
         "until": {"type": "timestamp_us", "doc": "While timed out: when the timeout ends; 0 otherwise."},
         "version": {"type": "string", "doc": "The room's permissions version; it changes with every hat, overwrite, privacy or affiliation change."}
       }
@@ -1723,14 +1725,17 @@
       "doc": "A MUC2 room or channel described by its disco#info (muc2 room).",
       "kind": "object",
       "fields": {
+        "affiliation": {"type": "string", "doc": "Our own affiliation in the room, from our <permissions/> there (room JIDs only): owner, admin or member; empty when we are no member (or the room told nothing)."},
         "channel": {"type": "Muc2ChannelInfo", "doc": "The channel's own form; absent when the answer carries none."},
         "channels": {"type": "int", "doc": "How many channels the room has."},
         "description": {"type": "string", "doc": "The room's description (muc#roominfo_description)."},
         "features": {"type": "list<string>", "doc": "Every disco feature it advertises."},
+        "hats": {"type": "list<Hat>", "doc": "The hats we wear in the room by assignment, from our <permissions/> there (room JIDs only)."},
         "invite_create": {"type": "string", "doc": "Who may make invites: admins, moderators, members or hats:URI."},
         "is_room": {"type": "bool", "doc": "True for a room JID (its lobby), false for one of its other channels."},
         "jid": {"type": "jid", "required": true, "doc": "The JID asked."},
         "join_model": {"type": "string", "doc": "A room's join model: open, knock, invite or closed."},
+        "member": {"type": "bool", "doc": "Whether we are a member of the room, from our <permissions/> there (room JIDs only; absent for a channel)."},
         "members": {"type": "int", "doc": "A room's member count."},
         "mls": {"type": "bool", "doc": "Whether the room uses MLS."},
         "name": {"type": "string", "doc": "Its name (the room's, for a room; \"Room · channel\" for a channel)."},
@@ -10639,7 +10644,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's or channel's JID."}
           },
           "reply": "Muc2Room",
-          "notes": "A channel's answer is also learnt for its chat row (ChatEntry.muc2_room, muc2_kind)."
+          "notes": "A channel's answer is also learnt for its chat row (ChatEntry.muc2_room, muc2_kind). For a room's JID our <permissions/> there are asked too, for member, affiliation and hats (our own standing, which the disco#info, the same for everyone, does not carry); they are told as <PermissionsChanged> when their version moved."
         },
         "rooms": {
           "kind": "request",

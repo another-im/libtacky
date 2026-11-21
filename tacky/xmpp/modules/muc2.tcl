@@ -23,7 +23,8 @@ if 0 {
             domain is left out
         muc2 room -jid R                    -> Muc2Room: a room's or a
             channel's disco#info (#room, #channel and muc#roominfo forms),
-            learnt for the chat row too (LearnInfo)
+            learnt for the chat row too (LearnInfo); for a room's JID our
+            own <permissions/> there as well: member, affiliation, hats
         muc2 channels -room R               -> list of Muc2Channel: the room's
             space node items (XEP-0503 urn:xmpp:spaces:0 on the room JID)
         muc2 create -service J -name N ?-slug? ?-description? ?-public?
@@ -50,7 +51,8 @@ if 0 {
         muc2 summary -room R ?-since {CHANNEL ID ..}?
                                             -> list of Muc2ChannelSummary
         muc2 set_nick -room R -nick N        -> ""
-        muc2 permissions -jid J              -> Muc2Permissions
+        muc2 permissions -jid J              -> Muc2Permissions (the set,
+            our affiliation and the hats we wear)
         muc2 catalogue -room R               -> list of Muc2Permission
         muc2 overwrites -channel C           -> Muc2Overwrites
         muc2 set_overwrites -channel C -version V -overwrites {OW ..}
@@ -184,14 +186,23 @@ proc ::tacky::muc2::stamp {s} {
 
 proc ::tacky::muc2::permissions {node} {
     variable NS_PERM
+    variable NS_HATS
     if {[dict get $node tag] ne "permissions" || [dict get $node ns] ne $NS_PERM} {
         set node [lindex [xsearch $node permissions -ns $NS_PERM] 0]
         if {$node eq ""} { return "" }
     }
     set a [dict get $node attrs]
+    set aff [dict getdef $a affiliation ""]
+    if {$aff ni {owner admin member none outcast}} { set aff "" }
+    set hats {}
+    foreach h [xsearch $node hat -ns $NS_HATS] {
+        set ha [dict get $h attrs]
+        if {[dict getdef $ha uri ""] eq ""} continue
+        lappend hats [dict create uri [dict get $ha uri] title [dict getdef $ha title [dict get $ha uri]]]
+    }
     dict create version [dict getdef $a version ""] \
         allow [lsort -unique [regexp -all -inline {[a-z0-9-]+} [dict getdef $a allow ""]]] \
-        until [stamp [dict getdef $a until ""]]
+        until [stamp [dict getdef $a until ""]] affiliation $aff hats $hats
 }
 
 # A channel's item of the space node: id the channel's JID, a XEP-0402
@@ -387,11 +398,17 @@ snit::type tacky_muc2 {
 
     method Words {stanza fallback words} {
         set err [stanza_error $stanza]
-        if {[dict get $err text] ne ""} { return [dict get $err text] }
         set c [dict get $err condition]
         if {$c eq "not-authorized" && [xsearch $stanza error expired-token -ns $NS_TOKEN] ne ""} {
             return "The invite link has expired"
         }
+        # A knock filed: the method's own words, whatever the service says,
+        # so a host tells a request sent from a refusal by one sentence.
+        if {$c eq "registration-required" && [xsearch $stanza error approval-required -ns $NS] ne ""
+                && [dict exists $words $c]} {
+            return [dict get $words $c]
+        }
+        if {[dict get $err text] ne ""} { return [dict get $err text] }
         if {[dict exists $words $c]} { return [dict get $words $c] }
         if {[dict exists $Conditions $c]} { return [dict get $Conditions $c] }
         return "$fallback ($c)"
@@ -541,6 +558,25 @@ snit::type tacky_muc2 {
     method OnRoom {jid command stanza} {
         set info [::tacky::muc2::room_info $jid $stanza]
         $self LearnInfo $jid $stanza
+        if {$info eq "" || ![dict get $info is_room]} {
+            $self Reply $command $info
+            return
+        }
+        # Our own standing in the room is not in its disco#info (the same
+        # for everyone): our <permissions/> there carry it.
+        $client iq request -type get -to $jid -payload [j permissions -ns $NS_PERM] \
+            -command [mymethod OnRoomStanding $jid $info $command]
+    }
+
+    method OnRoomStanding {jid info command stanza} {
+        set p ""
+        if {[xsearch $stanza -get @type] eq "result"} { set p [::tacky::muc2::permissions $stanza] }
+        set aff [expr {$p eq "" ? "" : [dict get $p affiliation]}]
+        if {$aff in {none outcast}} { set aff "" }
+        dict set info member [expr {$aff ne ""}]
+        dict set info affiliation $aff
+        dict set info hats [expr {$p eq "" ? {} : [dict get $p hats]}]
+        if {$p ne ""} { $self TellPermissions $jid $jid $p 0 }
         $self Reply $command $info
     }
 
@@ -879,7 +915,7 @@ snit::type tacky_muc2 {
         set nick [xsearch $j nick -ns $NS_NICK -get body]
         set oid [xsearch $j occupant-id -ns $NS_OCCUPANT -get @id]
         set perms [::tacky::muc2::permissions $j]
-        if {$perms eq ""} { set perms [dict create version "" allow {} until 0] }
+        if {$perms eq ""} { set perms [dict create version "" allow {} until 0 affiliation "" hats {}] }
         set subs {}
         foreach s [xsearch $j subscriptions subscription] {
             set a [dict get $s attrs]
@@ -1058,7 +1094,7 @@ snit::type tacky_muc2 {
 
     method OnPermissions {jid command stanza} {
         set p [::tacky::muc2::permissions $stanza]
-        if {$p eq ""} { set p [dict create version "" allow {} until 0] }
+        if {$p eq ""} { set p [dict create version "" allow {} until 0 affiliation "" hats {}] }
         $self TellPermissions [$self RoomOf $jid] $jid $p 0
         $self Reply $command $p
     }
