@@ -126,7 +126,7 @@ release: release-build handbook
 	for d in libtacky-$(RELEASE_VERSION)-$(RELEASE_PLATFORM) $(if $(filter 1,$(WASM)),libtacky-$(RELEASE_VERSION)-wasm); do \
 	    $(TARZST) $(RELEASE_DIR) $$d $(RELEASE_DIR)/$$d.tar.zst || exit 1; done
 	cp -f $(RELEASE_TACKYD) $(RELEASE_DIR)/tackyd-json-$(RELEASE_VERSION)-$(RELEASE_PLATFORM)
-	cd $(RELEASE_DIR) && sha256sum $$(ls *.tar.zst tackyd-json-* libtacky-*-vendor.tar.zst 2>/dev/null | sort -u) > SHA256SUMS
+	cd $(RELEASE_DIR) && sha256sum $$(ls *.tar.zst tackyd-json-* 2>/dev/null) > SHA256SUMS
 	@echo "$(RELEASE_DIR):"; ls -l $(RELEASE_DIR); cat $(RELEASE_DIR)/SHA256SUMS
 
 ## release-android, release-windows: the same package for the archive and
@@ -224,4 +224,5 @@ vendor: fetch
 	mkdir -p $(RELEASE_DIR)
 	$(TARZST) $(VENDOR_STAGE) _build $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-vendor.tar.zst
 	rm -rf $(VENDOR_STAGE)
+	cd $(RELEASE_DIR) && sha256sum $$(ls *.tar.zst tackyd-json-* 2>/dev/null) > SHA256SUMS
 	@ls -l $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-vendor.tar.zst
