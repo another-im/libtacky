@@ -505,7 +505,7 @@ namespace eval ::test::calls_int {
             jingleInvite ji1-$sid $sid
             waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
             tacky calls reject -acc $JULIET -sid $sid
-            waitUntil {"ended" in [set ::test::calls_int::JulietStates]}
+            waitUntil {"ended" in [::test::calls_int::states Juliet $sid]}
             lassign [inviteState $JULIET $ROMEO ji1-$sid] state rowSid
             list [expr {[set ::test::calls_int::IncomingFrom] eq $ROMEO}] $state [expr {$rowSid eq $sid}]
         } -result {1 declined 1}
@@ -520,7 +520,7 @@ namespace eval ::test::calls_int {
                 j retract -ns urn:xmpp:call-invites:0 -id ji2-$sid
                 j store -ns urn:xmpp:hints
             }]
-            waitUntil {"ended" in [set ::test::calls_int::JulietStates]}
+            waitUntil {"ended" in [::test::calls_int::states Juliet $sid]}
             lindex [inviteState $JULIET $ROMEO ji2-$sid] 0
         } -result missed
 }
