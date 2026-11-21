@@ -259,10 +259,16 @@ proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
 
 # The version of the owner, admin and member lists (SHA-256 over the sorted
 # "jid NUL affiliation" lines, 16 hex digits); when SINCE is another, the
-# lists to TO first. Returns the version.
+# lists to TO first. Returns the version, "" when TO may not read the lists
+# (they are real JIDs): only an owner or an admin may (the backend's
+# affiliations answer under -judge backend), and none the backend said
+# sees no JIDs.
 proc ::tacky::xmpp::mucservice::Mav {H k to since} {
     variable NS_USER
     variable NS_MAV
+    set e [RGet $k [list occ [MidOf $k $to]]]
+    if {[Getd $e seesjids] eq "0"} { return "" }
+    if {![Judge $H] && [Getd $e affiliation] ni {owner admin}} { return "" }
     set r [Call $H affiliations [RoomOf $k] [Bare $to] {*}[Cx $H purpose mav from $to affiliation ""]]
     set list {}
     if {[dict get $r ok]} {

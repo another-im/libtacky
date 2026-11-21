@@ -261,9 +261,10 @@ test mucservice-a-retraction-from-outside-is-the-rooms {notify retracted with -m
 
 # -- XEP-0463 -------------------------------------------------------------------------------------
 
-test mucservice-mav-sends-the-lists-when-the-version-is-another {a join with <mav since='old'/> gets the lists (owner, admin, member) with their version first and the version again in its self-presence's <mav until/>; asking with that version gets no lists} {*}$common -body {
+test mucservice-mav-sends-the-lists-when-the-version-is-another {an admin's join with <mav since='old'/> gets the lists (owner, admin, member) with their version first and the version again in its self-presence's <mav until/>; asking with that version gets no lists} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test admin
     set out [enter $ROMEO Romeo "<mav xmlns='urn:xmpp:muc:affiliations:1' since='old'/>"]
     set lists [lindex $out 0]
     set v [xsearch $lists x mav -get @until]
@@ -273,7 +274,18 @@ test mucservice-mav-sends-the-lists-when-the-version-is-another {a join with <ma
     set again [enter $ROMEO Romeo "<mav xmlns='urn:xmpp:muc:affiliations:1' since='$v'/>"]
     list [dict get $lists tag] [xsearch $lists x item -gather {@jid @affiliation}] \
         [expr {[xsearch $self x mav -get @until] eq $v}] [lsort -unique [lmap n $again { dict get $n tag }]]
-} -result {message {{juliet@example.test member} {owner@example.test owner}} 1 {message presence}}
+} -result {message {{juliet@example.test member} {owner@example.test owner} {romeo@example.test admin}} 1 {message presence}}
+
+test mucservice-mav-lists-go-only-to-who-may-read-them {a join with <mav/> by someone with no affiliation, by a member, or by an admin the backend says sees no JIDs gets no lists and no <mav until/> in its self-presence: the lists are real JIDs} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    tacky::xmpp::mucservice::mem member $::M $R1 ann@example.test admin -sees-jids 0
+    set mav "<mav xmlns='urn:xmpp:muc:affiliations:1' since='old'/>"
+    lmap {full nick} [list $ROMEO Romeo $JULIET Juliet ann@example.test/c Ann] {
+        set out [to [enter $full $nick $mav] $full]
+        list [codes [lindex $out end-1]] [llength [lmap n $out { expr {[llength [xsearch $n x mav]] ? 1 : [continue]} }]]
+    }
+} -result {{110 0} {110 0} {110 0}}
 
 # -- XEP-0486 ---------------------------------------------------------------------------------------
 

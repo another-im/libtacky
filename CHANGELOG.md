@@ -23,6 +23,9 @@ Security
   a moderator the backend withholds JIDs from no longer gets them; a
   backend that says nothing keeps XEP-0045's rule. The memory backend's
   `member -sees-jids`.
+- mucservice: XEP-0463's lists (every owner's, admin's and member's real
+  JID) go on a join to owners and admins only, not to any joiner that
+  asked with `<mav/>`; others get no `<mav until/>`.
 
 ## 1.3.0-beta4 — 2026-11-21
 
