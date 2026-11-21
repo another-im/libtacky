@@ -35,8 +35,9 @@ by the room, occupant ids everywhere).
     tacky::xmpp::mucservice serve H BACKEND ?-scope shared|user? ?-match CMD?
         ?-occupant-key BYTES? ?-occupant-id CMD? ?-history-default 20?
         ?-history-max 50? ?-max-occupants 0? ?-backend-timeout 30000?
-        ?-name NAME? ?-mam-max 100?
+        ?-name NAME? ?-mam-max 100? ?-context 0?
     tacky::xmpp::mucservice unserve H
+    tacky::xmpp::mucservice reset H          -> sessions dropped
 
 `serve` takes over H's message and presence handlers and its iq routes
 for muc#admin, muc#owner, `urn:xmpp:mam:2`, `urn:xmpp:ping`, `vcard-temp`,
@@ -62,7 +63,17 @@ D's disco#items are the backend's public rooms.
   bytes, base64url, the same for every viewer; `-occupant-id CMD`
   (`{*}CMD ROOM MID -> ID`) overrides them.
 - `-history-default` messages on a join that asks nothing, at most
-  `-history-max` (and the room's `maxhistory`); `-mam-max` per MAM page.
+  `-history-max` (and the room's `maxhistory`); `<history seconds/>` or
+  `since` without `maxstanzas` gives the messages of that time up to
+  `-history-max`; `-mam-max` per MAM page.
+- `-context 1` gives `room`, `post`, `invite` and `moderate` one more
+  argument, CONTEXT (below); without it they are called as listed, so an
+  older backend keeps working.
+- `reset H` is what a host does when its stream went (the server dropped
+  every occupant with it): every room forgotten, nothing sent, the
+  backend's `left` told for each session, the tasks under way ended; the
+  handlers stay. `unserve` ends the tasks under way the same way, so
+  `unserve` then `serve` on one handle starts clean.
 - `-max-occupants N` (0: none) bounds the occupants shown *without* a
   session (remote members); past it the least recently active that are no
   moderator leave (unavailable, no status), and come back when they act.
@@ -88,26 +99,28 @@ left out: affiliation none, the role from the affiliation, hats a list of
 
 | method | answers | used for |
 |---|---|---|
-| `room ROOM VIEWER` | ROOMINFO, or fail item-not-found / gone / forbidden / wait | every request to a room |
+| `room ROOM VIEWER ?CONTEXT?` | ROOMINFO, or fail item-not-found / gone / forbidden / wait | every request to a room; CONTEXT `{purpose join\|disco\|items\|message\|admin\|owner\|mam\|vcard\|refresh from FULLJID}` lets it refuse disco of a room it still admits |
 | `admit ROOM FULLJID NICK {password P}` | member dict of the joiner (mid, the nick it gets) | the join verdict: forbidden, registration-required, not-authorized, conflict, not-acceptable, service-unavailable |
 | `occupants ROOM VIEWER` | list of member dicts | members shown without a session, on the first join |
 | `member ROOM VIEWER mid\|jid KEY` | member dict, or `{}` for none | rights of a sender, an admin target, x-roomuser-item |
 | `affiliations ROOM VIEWER` | `{{jid affiliation nick reason} ..}` | muc#admin lists, XEP-0463 |
 | `history ROOM VIEWER QUERY` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
-| `post ROOM MID KIND STANZA` | `{id ARCHIVE-ID}` (`""`: not archived), or a refusal | every reflected stanza: KIND message, correct, retract, subject, reaction, marker, chatstate, pm |
+| `post ROOM MID KIND STANZA ?CONTEXT?` | `{id ARCHIVE-ID}` (`""`: not archived), or a refusal | every reflected stanza: KIND message, correct, retract, subject, reaction, marker, chatstate, pm |
 | `author ROOM ID` | `{mid M}` or `{occupant_id O}`, `{}` unknown | correction and retraction checks after the service forgot |
 | `set_affiliation ROOM ACTOR JID AFF REASON` | anything | muc#admin |
 | `set_role ROOM ACTOR MID ROLE REASON` | anything | muc#admin (none = kick) |
 | `set_nick ROOM MID NICK` | `{nick N}` | nick changes (not-acceptable: nicks are fixed) |
 | `configure ROOM ACTOR VALUES` | anything | muc#owner submit (VALUES: var → list of values) |
 | `destroy ROOM ACTOR ALTERNATE REASON` | anything | muc#owner destroy |
-| `invite ROOM ACTOR INVITEE REASON` | anything | mediated invites (a members-only room may add the invitee) |
-| `moderate ROOM ACTOR ID REASON` | `{id ARCHIVE-ID}` of the moderation | XEP-0425: the backend tombstones the message |
+| `invite ROOM ACTOR INVITEE REASON ?CONTEXT?` | `{relay 0}` (the backend delivers it), `{to JID}` (relay there), anything else: relayed to INVITEE | mediated invites (a members-only room may add the invitee) |
+| `moderate ROOM ACTOR ID REASON ?CONTEXT?` | `{id ARCHIVE-ID}` of the moderation | XEP-0425: the backend tombstones the message; a session must be a moderator, a request with no session in the room is the backend's verdict alone (ACTOR the member's mid) |
 | `avatar ROOM VIEWER` | `{type T data BASE64}` or `{}` | XEP-0486 vCard |
 | `set_avatar ROOM ACTOR TYPE DATA` | anything | an owner's vCard set |
 | `rooms VIEWER` | `{{jid J name N} ..}` | disco#items of the service |
-| `left ROOM FULLJID MID` | ignored | a session left or vanished |
-| `reflected ROOM STANZA LIVE MENTIONS` | ignored, not waited for | after every groupchat the service reflected: STANZA as it went out (from room/nick, the room's stanza-id, occupant-id and nick; no `to`), LIVE the full JIDs that got it, MENTIONS what the service read in it (below); for the backend's own fan-out (MUC/Sub, XEP-0452), which the service does not do |
+| `joined ROOM FULLJID MID` | ignored, not waited for | a session is in and has its burst (also after a resync) |
+| `left ROOM FULLJID MID` | ignored | a session left or vanished (also at `reset`) |
+| `bounced ROOM STANZA` | ignored, not waited for | an error message or presence to the room, after the service's ghost handling |
+| `reflected ROOM STANZA LIVE MENTIONS` | ignored, not waited for | after every groupchat the service reflected: STANZA as it went out (from room/nick, the room's stanza-id, occupant-id and nick; no `to`), LIVE the full JIDs that got it, MENTIONS what the service read in it (below); for the backend's own fan-out (MUC/Sub, XEP-0452), which the service does not do; the room's own XEP-0425 retraction after `moderate` is not reported here (the backend answered it) |
 
 ROOMINFO keys (all optional): `name description subject subject_nick lang`,
 `public membersonly moderated changesubject allowinvites` (booleans),
@@ -116,7 +129,14 @@ ROOMINFO keys (all optional): `name description subject subject_nick lang`,
 `identities` (extra disco identities beside conference/text, `{{category C
 type T ?name N?} ..}`: a room that is also a pubsub service),
 `features` (extra disco features), `roominfo` (extra roominfo fields, var →
-values), `forms` (extra disco forms, form dicts).
+values), `forms` (extra disco forms, form dicts), `items occupants|none`
+(the room's disco#items: its occupants to a session of the room, or, by
+default, none).
+
+CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
+`room` and `{from FULLJID}` for `post`, `invite` and `moderate`: why the
+room is asked, and the resource that asked (empty for `refresh`, the
+service's own look after a configuration change).
 
 A refusal of `gone` or `redirect` names the new address: `{ok 0 condition
 gone uri URI ?text TEXT?}` puts URI as the condition element's own text
@@ -129,7 +149,9 @@ MENTIONS of `reflected`: one dict per target, from XEP-0513 0.1.1 (XEP-0394
 markup spans of `<mention type target/>`), 0.1.0 (`<mention occupantid|jid|
 mentions/>`) and XEP-0372 references of type mention, merged when they name
 the same: `{kind user mid M occupant_id O}` (mid when the service knows the
-member: an occupant, a room/nick, a bare JID), `{kind everyone}` (#channel),
+member: an occupant, a room/nick, a bare JID), `{kind user nick N}` for a
+room/nick no occupant holds (the backend may know the nick),
+`{kind everyone}` (#channel),
 `{kind role role R}`, `{kind affiliation affiliation A}`, `{kind hat hat URI}`,
 each with `active 1` or `noping 1` when the message says so. More than 64
 mentions read as none.

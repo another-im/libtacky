@@ -33,6 +33,15 @@ Host-visible
   (XEP-0513 0.1.1 and 0.1.0, XEP-0372), for its own MUC/Sub or XEP-0452
   delivery; `gone` and `redirect` carry the new address as the condition
   element's text (RFC 6120 8.3.3.5, 8.3.3.14), a `<text/>` only beside it.
+- mucservice, what a native service and a gateway asked for: `serve
+  -context 1` tells `room` why it is asked (join, disco, admin, mam ...)
+  and who asked, and `post`, `invite` and `moderate` the sender's full
+  JID; `joined` after a join's burst and `bounced` for an error to a room
+  (not waited for); a room/nick mention no occupant holds passed on by
+  nick; XEP-0425 from a member with no session left to the backend's
+  verdict; ROOMINFO `items occupants` lists a room's occupants in
+  disco#items; `invite` may answer `{relay 0}` or `{to JID}`; `reset H`
+  for a lost stream, and `unserve` ending the tasks under way.
 - A component may run as one of several instances for one domain:
   `tacky::xmpp::component new -standby 1` says `standby` until the host
   connects it and goes back to standby when closed, and the new package
@@ -48,6 +57,13 @@ Host-visible
   1` or the namespace is passed), presences dropped or, under
   `-warming-presence refuse`, refused as a MUC join's passing error, and
   messages held up to `-warming-hold`, delivered once warming ends.
+
+Fixes
+- mucservice: the unavailable with `<destroy/>` carries 110 to the
+  receiver's own occupant (XEP-0045 10.9); `<history seconds/>` or
+  `since` without `maxstanzas` replays that time's messages up to
+  `-history-max` instead of the default count (none under
+  `-history-default 0`).
 
 Tests
 - test_mucservice, test_mucservice_admin and test_mucservice_hooks: the
