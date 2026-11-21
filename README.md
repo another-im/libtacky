@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.3.0-beta2. Licence GPL-3.0.
+Version 1.3.0-beta3. Licence GPL-3.0.
 
 ## What you get
 
@@ -120,11 +120,11 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,080 | 4,045 | 99.8 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,530 | 1,073 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 111,390 | 193,557 | 97.9 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 111,464 | 194,139 | 97.9 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 11,932 | 6,205 | -- |
-| **total** (without *everything else*) | Tcl 117,138 · C/C++ 25,678 · Rust 26,288 | | **169,104** | **236,760** | Tcl 97.9 % procs · Rust 98.6 % lines · C 97.4 % lines |
+| **total** (without *everything else*) | Tcl 117,212 · C/C++ 25,678 · Rust 26,288 | | **169,178** | **237,342** | Tcl 97.9 % procs · Rust 98.6 % lines · C 97.4 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-21, at commit `787ab5e4`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-21, at commit `fb402429`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -140,24 +140,24 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.3.0-beta2 (2026-11-21, Prosody and
+Integration results, measured on 1.3.0-beta3 (2026-11-21, Prosody and
 ejabberd three rigs each, the gate's red suites again alone; MongooseIM
 and Openfire two rigs each on 1.2.14, their room suites and test_oauth
-run again on 1.3.0-beta2), the rigs' media library present, ejabberd's
+run again on 1.3.0-beta3), the rigs' media library present, ejabberd's
 rig serving STUN and TURN and answering XEP-0202:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 538 | 0 | 61 |
-| ejabberd 26.09 | 566 | 0 | 33 |
+| Prosody 13 | 540 | 0 | 69 |
+| ejabberd 26.09 | 569 | 0 | 40 |
 | MongooseIM 6.10.0 | 408 | 1 | 110 |
 | Openfire 5.1.2 | 405 | 0 | 114 |
 
-In the 1.3.0-beta2 runs test_catchup_history (one case on each server),
-Prosody's test_otr secret-chat-beside-omemo-history and
-test_matrix_key_backup failed under six rigs' load and pass alone.
-ejabberd's test_pep_statuses and test_vcard4 pass since their setups
-send juliet's presence again (76eacdc1).
+In the 1.3.0-beta3 runs ejabberd's test_groupcall groupcall-int-leave
+and two test_calls_elsewhere cases failed under six rigs' load and pass
+alone (twice); in the room runs MongooseIM's test_muc_rejoin
+join-answer-lost-resumed and Openfire's test_muc_invite
+members-only-while-away did too.
 MongooseIM's test_muc_invite members-only-while-away counts two
 pending requests where it expects one, as 1.2.14's library does on
 the same rig; test_muc_membership expects no notice for an absent
@@ -180,14 +180,14 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-169,104 lines of code, 236,760 lines of tests (28,314 of them integration suites), 12,981 test cases. Coverage: Tcl 97.9 % procs · Rust 98.6 % lines · C 97.4 % lines (`make coverage-all` on 2026-11-21 at commit `787ab5e4`).
+169,178 lines of code, 237,342 lines of tests (28,607 of them integration suites), 13,004 test cases. Coverage: Tcl 97.9 % procs · Rust 98.6 % lines · C 97.4 % lines (`make coverage-all` on 2026-11-21 at commit `fb402429`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 291 | 9655 |
-| Tacky integration suites (tests/integration, need a server) | 103 | 584 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 291 | 9668 |
+| Tacky integration suites (tests/integration, need a server) | 104 | 594 |
 | Rust: tacky-core | 66 | 506 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 15 | 95 |
@@ -199,7 +199,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 30 | 1705 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
-| **total** | **608** | **12981** |
+| **total** | **609** | **13004** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last

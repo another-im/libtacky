@@ -1,6 +1,10 @@
 # Changes
 
-## Unreleased
+## 1.3.0-beta3 — 2026-11-21
+
+The 1.3 line's third beta: XEP-0317 hats against 0.3.1, forwards that
+keep captions and albums, shared pins without a body, a correction's
+own `reply_fallback`.
 
 Host-visible
 - XEP-0317 hats (0.3.1): `muc room_info` says `hats` (the room has
@@ -11,7 +15,14 @@ Host-visible
   once it stops. After our own `destroy_hat` the hat is off every
   occupant and absent member here at once: ejabberd 26.09 sends no new
   presence for a wearer whose only hat it was. The same hat twice in one
-  presence (its title in two xml:lang) is one hat. Since 1.3.0.
+  presence (its title in two xml:lang) is one hat.
+- `message forward` of a file keeps its caption (anotherim-js #133): a
+  caption attached to the file (XEP-0367, folded into its row; ours from
+  `send_file -caption` too) goes as the original's words inside
+  <forwarded/>, in the clear and inside an OMEMO envelope, and the target
+  row shows it under the file. An album (one row, several files) sends
+  one forward per file in their order, the caption with the last and the
+  original's ids on the first; before, only the first file went.
 - `Message.reply_fallback` follows a correction (anotherim-js #131): a
   reply's corrected words decide it anew, so a `>` line its author puts
   first in an edit is kept and shown, on both sides. True after any
@@ -20,56 +31,30 @@ Host-visible
   unmarked quote; a refused correction of ours puts it back with the
   words.
 
-Tests
-- test_muc_hats: the above, ejabberd's hue='' as no hue; the rig's
-  test_muc_hats checks the hue on the wearer's presence, a hat changed
-  under its URI (title and hue on the presence again) and the destroy of
-  a wearer's only hat.
-- `message forward` of a file keeps its caption: a caption attached to
-  the file (XEP-0367, folded into its row; ours too, from `send_file
-  -caption`) is what goes as the original's words inside <forwarded/>,
-  in the clear and inside an OMEMO envelope, and what the target row
-  shows under the file. Before, only the file went (anotherim-js #133).
-- `message forward` of an album (one row, several files) sends one
-  forward per file in their order, the caption with the last and the
-  original's ids on the first; before, only the first file went.
-
-Tests
-- Forwards of captioned files: a received file with its folded caption,
-  our own `send_file -caption`, a received album, and an OMEMO file whose
-  sealed caption goes inside the envelope (test_caption, test_message).
-
 Protocol
-- Shared pins (urn:tacky:pin:0) go without a body since 1.3.0: 1.2.x
-  sent the fallback "pinned a message" (XEP-0428), which Conversations,
-  Dino and other clients that do not read the namespace showed as a
-  message. Now a client without it shows nothing, as for a XEP-0444
-  reaction; <store/> keeps the marker in the archive and offline. Under
-  OMEMO 2 the envelope holds the <pin/> alone (omemo encrypt_bodiless);
-  where the chat reaches a device on OMEMO 0.3 alone the marker goes in
-  the clear (the message id and the action, which 1.2.x's 0.3 form
-  showed beside its ciphertext too). A room's bodiless marker is taken
-  live (muc.tcl's bodiless filter lets it through); 1.2.x readers take a
-  1:1 one live and a room's from the archive. The 1.2.x form is still
-  read. docs/protocol/pin-0.md, `chats pin_shared` docs.
+- Shared pins (urn:tacky:pin:0) go without a body: 1.2.x sent the
+  fallback "pinned a message" (XEP-0428), which clients that do not read
+  the namespace showed as a message. Now they show nothing, as for a
+  XEP-0444 reaction; <store/> keeps the marker in the archive and
+  offline. Under OMEMO 2 the envelope holds the <pin/> alone (omemo
+  encrypt_bodiless); where the chat reaches a device on OMEMO 0.3 alone
+  the marker goes in the clear. A room's bodiless marker is taken live;
+  1.2.x readers take a 1:1 one live and a room's from the archive. The
+  1.2.x form is still read. docs/protocol/pin-0.md.
 
 Tests
-- test_shared_pins: the bodiless marker sent in the clear, under OMEMO 2
-  and in the clear for a 0.3 device; received live and from the archive,
-  1:1 and in a room, beside 1.2.x's form; the rig's
-  sharedpins-int-1to1-two-kinds-and-a-reconnect (two pins for both and
-  two for me: the peer, signed out meanwhile, reads the two shared from
-  the archive, none of the own, no row, no body on the wire).
+- test_muc_hats (ejabberd's hue='' as no hue; the rig's hue on the
+  wearer's presence, a hat changed under its URI, a last hat destroyed),
+  test_caption and test_message (captioned and album forwards, an OMEMO
+  caption inside the envelope), test_shared_pins (the bodiless marker
+  clear, under OMEMO 2 and for a 0.3 device, live and from the archive;
+  the rig's two kinds of pins over a reconnect), test_message_reply (a
+  correction's reply_fallback).
 - Calls across releases (tests/servers/crossversion.sh): another
-  release's checkout runs a call peer (tests/servers/crossversion/peer.tcl
-  in its own image, on its own library) and this tree's
-  test_calls_crossversion.tcl calls it and is called by it on one rig --
-  the peer callable by its caps, voice, video, with our OMEMO device
-  announced and the fingerprints sealed, relay-only through the rig's
-  TURN, and the peer's call to us. Against v1.2.25: ejabberd 7/7, Prosody
-  6/6 (relay-only skipped, no TURN), on the report that 0.9-beta's calls
-  to stable do not work; the JMI and Jingle on the wire are the same as
-  1.2.25's own.
+  release's checkout runs a call peer on its own library and this tree's
+  test_calls_crossversion.tcl calls it and is called by it on one rig.
+  Against v1.2.25: ejabberd 7/7, Prosody 6/6 (relay-only skipped); the
+  JMI and Jingle on the wire are the same as 1.2.25's own.
 
 ## 1.3.0-beta2 — 2026-11-21
 
