@@ -8310,6 +8310,88 @@ snit::type tacky_message {
         {*}$cmd [dict replace $slot encrypt $encrypt]
     }
 
+    # upload_file -chat CHAT -path PATH ?-name NAME? -id ID (since
+    # 1.3.0-beta5): a file put up ahead of its send, as a composer does
+    # the moment a file is picked, with no row written and nothing sent.
+    # The upload is the one send_file -path would make for the chat now
+    # (StartUpload's): encrypted as UploadEncrypt says, to the chat's
+    # gateway's service where UploadPeer names one, the personal storage
+    # for the chat with oneself; under the host's ID (a negative number, so
+    # neither a row's stamp nor one NewTransfer counts out), so `file
+    # <Update>` reports it by that and `file cancel -id` stops it. Answers {url
+    # hash encrypt}: the url (aesgcm:// when encrypted) for a send_file
+    # -url or a send_album file later, the plaintext's SHA-256 for its
+    # -hash, and whether it went up encrypted -- which the host checks
+    # against upload_encrypt when it sends, since the chat's encryption
+    # may have been turned on or off meanwhile. Refused at once
+    # ({MESSAGE UPLOAD_FILE ROUTE}) for a chat whose files go another
+    # way: a direct transfer to the contact's device (P2pTarget), an
+    # MTProto secret chat, a Matrix or a mail chat; and an OTR secret
+    # chat as send_file refuses it. Nothing on the server is deleted when
+    # the host drops the file instead (XEP-0363 has no delete): the url
+    # is simply never sent.
+    method upload_file {args} {
+        array set opts {-chat "" -path "" -name "" -id "" -command "" -onerror ""}
+        array set opts $args
+        set opts(-onerror) [tacky_onerror $client message upload_file \
+                $opts(-command) $opts(-onerror)]
+        set chatJid $opts(-chat)
+        set path $opts(-path)
+        if {![string is entier -strict $opts(-id)]} { error "upload_file: -id is required, a number" }
+        foreach {routed why} [list \
+                [expr {[$self PrivateChat $chatJid] eq "mtproto"}] "an MTProto secret chat" \
+                [$self MatrixRoutes $chatJid] "a Matrix chat" \
+                [$self MailRoutes $chatJid] "a mail chat" \
+                [expr {[$self P2pTarget $chatJid $path] ne ""}] "a direct transfer"] {
+            if {$routed} {
+                return -code error -errorcode {MESSAGE UPLOAD_FILE ROUTE} \
+                    "upload_file: the file goes as $why, at send_file"
+            }
+        }
+        $self RefuseSecret $chatJid "a file"
+        if {![file isfile $path] || ![file readable $path]} {
+            $client file SlotFailed $opts(-onerror) "file not readable"
+            return
+        }
+        if {[file size $path] == 0} {
+            $client file SlotFailed $opts(-onerror) "file is empty"
+            return
+        }
+        lassign [$self DeriveAddressing $chatJid] msgType
+        set encMode [$self OutgoingEncMode $chatJid $msgType]
+        set encrypt [$self UploadEncrypt $encMode]
+        # Read now: the host may drop its copy once the url is in hand.
+        set hash ""
+        catch {set hash [sha256_file_b64 $path]}
+        $client file upload -id $opts(-id) -path $path -name $opts(-name) \
+            -encrypt $encrypt \
+            -personal [$self IsSelfChat $chatJid] \
+            -peer [$self UploadPeer $chatJid $encMode] \
+            -command [mymethod OnFileUploaded $opts(-command) $opts(-onerror) $hash $encrypt] \
+            -onerror $opts(-onerror)
+    }
+
+    method OnFileUploaded {cmd ecb hash encrypt url} {
+        if {$url eq ""} {
+            $client file SlotFailed $ecb "the upload failed"
+            return
+        }
+        if {$cmd eq ""} return
+        {*}$cmd [dict create url $url hash $hash encrypt $encrypt]
+    }
+
+    # upload_encrypt -chat CHAT (since 1.3.0-beta5): whether a file for
+    # the chat goes up encrypted now (UploadEncrypt), so a host holding a
+    # file upload_file put up earlier knows whether its url still fits:
+    # one put up in the clear for a chat now encrypted, or the other way,
+    # is uploaded again rather than sent.
+    tackymethod upload_encrypt {args} {
+        array set opts {-chat ""}
+        array set opts $args
+        lassign [$self DeriveAddressing $opts(-chat)] msgType
+        return [$self UploadEncrypt [$self OutgoingEncMode $opts(-chat) $msgType]]
+    }
+
     # The transfer id is the message id (== own_id == timestamp), so the GUI,
     # which keys an outgoing attachment by its message id, correlates upload
     # progress without a handshake. Progress/terminal state reach the GUI via

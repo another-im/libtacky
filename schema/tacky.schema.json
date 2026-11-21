@@ -2862,6 +2862,16 @@
         "put_url": {"type": "string", "required": true}
       }
     },
+    "UploadedFile": {
+      "doc": "A file `message upload_file` put up, not sent yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "encrypt": {"type": "bool", "required": true, "doc": "It went up encrypted (XEP-0454): `url` is an `aesgcm://` one."},
+        "hash": {"type": "string", "required": true, "doc": "The plaintext's SHA-256, base64, for `send_file`'s `hash`; '' when it could not be read."},
+        "url": {"type": "string", "required": true, "doc": "The file's url, for `send_file`'s `url`."}
+      }
+    },
     "VcardCard": {
       "doc": "The common fields of a vCard (XEP-0054); every field is empty when the card lacks it. A gateway's contact may fill desc (the bio), tel, bday, nickname (@username) and url.",
       "kind": "object",
@@ -8468,6 +8478,29 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."}
           },
           "reply": "list<ThreadRow>"
+        },
+        "upload_encrypt": {
+          "kind": "request",
+          "doc": "Since 1.3.0-beta5. Whether a file for the chat goes up encrypted now: under OMEMO, and with file_never_plain on in any chat (`upload_slot`'s `encrypt`). A host holding a file `upload_file` put up earlier sends its url only while this still matches the upload's `encrypt`: a file put up in the clear for a chat whose encryption was turned on since (or the other way) is uploaded again.",
+          "since": "1.3.0-beta5",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID."}
+          },
+          "reply": "bool"
+        },
+        "upload_file": {
+          "kind": "request",
+          "doc": "Since 1.3.0-beta5. Put a file up ahead of its send, as a composer does the moment a file is picked: the upload `send_file -path` would make for the chat now (encrypted as `upload_encrypt` says, to the chat's gateway's own service where `file upload`'s `peer` would name it, the personal storage for the chat with oneself), with no row written and nothing sent. `file <Update>` reports it under `id`, and `file cancel -id` stops it (the answer is then the error `cancelled`). Answers the url (an `aesgcm://` one when encrypted) for a later `send_file -url` or a `send_album` file's `url`, the plaintext's SHA-256 for its `hash`, and whether it went up encrypted; a failed upload is an error with the file module's words (`file not readable`, `file is empty`, `file exceeds server limit (N > M)`, a slot's refusal, a PUT's status). Refused at once with errorcode {MESSAGE UPLOAD_FILE ROUTE} for a chat whose file goes another way at `send_file`: a direct transfer to the contact's device (`p2p_target`), an MTProto secret chat, a Matrix chat or a mail chat; an OTR secret chat as `send_file` refuses a file. A file the host drops instead stays on the server (XEP-0363 has no delete): its url is simply never sent.",
+          "since": "1.3.0-beta5",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
+            "id": {"type": "int", "required": true, "doc": "The host's number for the upload, unique among its transfers (a negative one is never a row's stamp nor one the file module counts out itself): `file <Update>` carries it and `file cancel -id` takes it."},
+            "name": {"type": "string", "required": false, "doc": "The name the file goes out under, as `send_file`'s `name` with `path`; the path's own name when empty."},
+            "path": {"type": "string", "required": true, "doc": "The file on the host running Tacky."}
+          },
+          "reply": "UploadedFile"
         },
         "upload_slot": {
           "kind": "request",

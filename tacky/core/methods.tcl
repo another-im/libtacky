@@ -151,8 +151,8 @@ namespace eval ::tacky::core::wire {
             media_counts moderate own_read p2p_target pending_uploads pull
             raw_xml react readers resend retract retry retry_upload revisions
             search select_action send send_album send_contact send_direct
-            send_file send_location set_caption thread_id threads upload_slot
-            uploaded
+            send_file send_location set_caption thread_id threads
+            upload_encrypt upload_file upload_slot uploaded
         }
         microblog {
             attachments comment comments create_feed feed feeds posts
@@ -576,6 +576,8 @@ namespace eval ::tacky::core::wire {
         message/set_caption {acc caption chat}
         message/thread_id {acc chat}
         message/threads {acc chat}
+        message/upload_encrypt {acc chat}
+        message/upload_file {acc chat id path}
         message/upload_slot {acc chat name size}
         message/uploaded {acc chat url}
         microblog/attachments {acc}
@@ -989,6 +991,7 @@ namespace eval ::tacky::core::wire {
         message/send_file {animation bool at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict}
+        message/upload_file {id int}
         message/upload_slot {at int own bool size int}
         microblog/comments {max int}
         microblog/posts {max int}
@@ -1347,6 +1350,8 @@ namespace eval ::tacky::core::wire {
         message/set_caption {acc jid chat jid}
         message/thread_id {acc jid chat jid}
         message/threads {acc jid chat jid}
+        message/upload_encrypt {acc jid chat jid}
+        message/upload_file {acc jid chat jid}
         message/upload_slot {acc jid chat jid}
         message/uploaded {acc jid chat jid}
         microblog/attachments {acc jid jid jid}

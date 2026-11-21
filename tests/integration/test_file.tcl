@@ -213,6 +213,61 @@ namespace eval ::test::file_int {
                 [set $var] [expr {$back eq $plain}]
         } -result {1 {} -1 -1 ok 1}
 
+    # Since 1.3.0-beta5: a composer's file put up the moment it is picked
+    # (`message upload_file`), with no row and nothing sent, then sent by
+    # its url once the user presses Send; the other side opens the same
+    # bytes. In this plain chat with file_never_plain unset it went up
+    # encrypted, as `upload_encrypt` says.
+    test file-int-upload-file-then-send-by-url \
+        {romeo's file put up with upload_file writes no row and sends nothing; send_file -url with its answer then reaches juliet, who opens the same bytes} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set dir [file join [::tcltest::temporaryDirectory] file-int-uf-[pid]]
+            file mkdir $dir
+            set plain [string repeat "picked, not sent yet " 300]
+            set p [file join $dir uf.png]
+            set f [open $p wb]; puts -nonewline $f $plain; close $f
+            set c [tacky client $ROMEO]
+            set rows [namespace current]::ownRowsUF
+            set $rows 0
+            set own [tacky listen message <New> -acc $ROMEO -jid $JULIET [list apply {{var ev} {
+                incr $var
+            }} $rows]]
+            set var [namespace current]::staged
+            set $var ""
+            $c message upload_file -chat $JULIET -path $p -name uf.png -id -4242 \
+                -command [list apply {{var d} { set $var [list ok $d] }} $var] \
+                -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+            wait_var $var $::test::file_int::TIMEOUT
+            lassign [set $var] ok up
+            tacky unlisten $own
+            set arrived [namespace current]::arrivedUF
+            set $arrived ""
+            set tag [tacky listen message <New> -acc $JULIET -jid $ROMEO [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+            }} $arrived]]
+            $c message send_file -chat $JULIET -url [dict get $up url] -name uf.png \
+                -size [string length $plain] -mime image/png -hash [dict get $up hash]
+            wait_var $arrived $::test::file_int::TIMEOUT
+            tacky unlisten $tag
+            set aurl [dict get [lindex [dict get [set $arrived] content attachments] 0] url]
+            set var [namespace current]::landedUF
+            set $var ""
+            set acc [tacky client $JULIET]
+            $acc file download -url $aurl \
+                -command [list apply {{var args} { set $var ok }} $var] \
+                -onerror [list apply {{var m} { set $var $m }} $var]
+            wait_var $var $::test::file_int::TIMEOUT
+            set back [$acc file read -url $aurl]
+            list $ok [set $rows] [dict get $up encrypt] \
+                [$c message upload_encrypt -chat $JULIET] \
+                [expr {$aurl eq [dict get $up url]}] [string match aesgcm://127.0.0.1:*/* $aurl] \
+                [expr {[dict get $up hash] eq [binary encode base64 [::tacky::crypto::digest sha-256 $plain]]}] \
+                [set $var] [expr {$back eq $plain}]
+        } -result {ok 0 1 1 1 1 1 ok 1}
+
     # Forge #39 (since 1.2.14): a file the host keeps under an ASCII name of
     # its own goes out under the user's, Cyrillic: the slot asks for it, the
     # server percent-encodes it into the url, and the other side shows the
