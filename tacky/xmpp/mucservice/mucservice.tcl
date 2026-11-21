@@ -42,9 +42,12 @@
 #       every room forgotten with nothing sent, the backend's left told for
 #       each session, the tasks under way ended; the handlers stay
 #   tacky::xmpp::mucservice state H ready|loading ?-viewer JID? ?-text TEXT?
+#           ?-hold-joins MS?
 #       loading: joins, disco, MAM and admin requests to rooms (of that
 #       viewer, or of everyone without -viewer) are answered
-#       service-unavailable of type wait, never item-not-found
+#       service-unavailable of type wait, never item-not-found; with
+#       -hold-joins MS a join waits instead, taken at ready, refused so
+#       after MS
 #   tacky::xmpp::mucservice notify H EVENT ROOM ?ARG ..? ?-viewer JID? ?-option value ..?
 #       the backend's word that something changed outside the service:
 #         occupant_changed ROOM MID INFO   ?-codes {..}? ?-actor NICK? ?-reason R?
@@ -172,6 +175,7 @@ namespace eval ::tacky::xmpp::mucservice {
     array set Wait {}
     variable Tok 0
     variable CoN 0
+    variable ParkN 0
 }
 
 namespace eval ::tacky::xmpp::mucservice::api {
@@ -587,6 +591,53 @@ proc ::tacky::xmpp::mucservice::Hold {H viewer} {
     return {}
 }
 
+# How long a join of VIEWER's waits while loading (0: refused at once).
+proc ::tacky::xmpp::mucservice::HoldMs {H viewer} {
+    variable Svc
+    foreach v [list $viewer ""] {
+        if {[dict exists $Svc($H) holds $v]} {
+            if {[dict exists $Svc($H) holdms $v]} { return [dict get $Svc($H) holdms $v] }
+            return 0
+        }
+    }
+    return 0
+}
+
+# A join while loading under -hold-joins: kept until state ready (then
+# taken as it came) or refused wait after the hold.
+proc ::tacky::xmpp::mucservice::Park {H viewer node} {
+    variable Svc
+    variable ParkN
+    set n [incr ParkN]
+    set tid [::tacky::xmpp::component::After $H [HoldMs $H $viewer] \
+        [list ::tacky::xmpp::mucservice::ParkLapsed $H $n]]
+    dict set Svc($H) parked $n [dict create viewer $viewer node $node timer $tid]
+}
+
+proc ::tacky::xmpp::mucservice::ParkLapsed {H n} {
+    variable Svc
+    if {![info exists Svc($H)] || ![dict exists $Svc($H) parked $n]} return
+    set p [dict get $Svc($H) parked $n]
+    dict unset Svc($H) parked $n
+    set h [Hold $H [dict get $p viewer]]
+    set text [expr {$h ne {} ? [lindex $h 0] : ""}]
+    if {$text eq ""} { set text "The rooms are loading; try again shortly." }
+    PresenceError $H [dict get $p node] service-unavailable $text wait
+}
+
+# The joins parked for VIEWER ("" every viewer) taken now, in their order.
+proc ::tacky::xmpp::mucservice::Unpark {H viewer} {
+    variable Svc
+    if {![dict exists $Svc($H) parked]} return
+    dict for {n p} [dict get $Svc($H) parked] {
+        if {$viewer ne "" && [dict get $p viewer] ne $viewer} continue
+        if {[Hold $H [dict get $p viewer]] ne {}} continue
+        ::tacky::xmpp::component::Cancel $H [dict get $p timer]
+        dict unset Svc($H) parked $n
+        OnPresence $H [dict get $p node]
+    }
+}
+
 proc ::tacky::xmpp::mucservice::CheckHold {H viewer} {
     set h [Hold $H $viewer]
     if {$h ne {}} {
@@ -751,13 +802,22 @@ proc ::tacky::xmpp::mucservice::api::Check {H} {
 proc ::tacky::xmpp::mucservice::api::State {H state args} {
     variable ::tacky::xmpp::mucservice::Svc
     Check $H
-    set o [dict merge {-viewer "" -text ""} $args]
-    if {[dict size $o] != 2} { Arg "state: options are -viewer and -text" }
+    set o [dict merge {-viewer "" -text "" -hold-joins 0} $args]
+    if {[dict size $o] != 3} { Arg "state: options are -viewer, -text and -hold-joins" }
+    set ms [dict get $o -hold-joins]
+    if {![string is entier -strict $ms] || $ms < 0} { Arg "-hold-joins: expected a non-negative integer" }
     set v [dict get $o -viewer]
     if {$v ne ""} { set v [Bare $v] }
     switch -- $state {
-        ready { dict unset Svc($H) holds $v }
-        loading { dict set Svc($H) holds $v [dict get $o -text] }
+        ready {
+            dict unset Svc($H) holds $v
+            if {[dict exists $Svc($H) holdms]} { dict unset Svc($H) holdms $v }
+            Unpark $H $v
+        }
+        loading {
+            dict set Svc($H) holds $v [dict get $o -text]
+            dict set Svc($H) holdms $v $ms
+        }
         default { Arg "state: expected ready or loading, got \"$state\"" }
     }
     return

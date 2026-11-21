@@ -102,4 +102,18 @@ test mucservice-author-names-the-asker-and-may-defer-to-post {with -context 1 au
     list [condition $e] [brief $ok] [lindex [lindex [tacky::xmpp::mucservice::mem calls $::M author] 0] end]
 } -result {{cancel item-not-found} {{message groupchat r1@muc.example.test/Romeo romeo@example.test/a body}} {from romeo@example.test/a}}
 
+test mucservice-a-join-while-loading-waits-under-hold-joins {state loading -viewer V -hold-joins MS keeps V's join until state ready, which lets it in with no error; one past MS is refused service-unavailable wait; disco is refused wait meanwhile} {*}$common -body {
+    up
+    tacky::xmpp::mucservice state $::H loading -viewer romeo@example.test -hold-joins 2000
+    xml "<presence from='$ROMEO' to='$R1/Romeo' id='j1'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+    set held [gather]
+    set d [condition [lindex [iq get $ROMEO $R1 "<query xmlns='http://jabber.org/protocol/disco#info'/>"] 0]]
+    tacky::xmpp::mucservice state $::H ready -viewer romeo@example.test
+    set in [to [gather] $ROMEO]
+    tacky::xmpp::mucservice state $::H loading -viewer juliet@example.test -hold-joins 200
+    xml "<presence from='$JULIET' to='$R1/Juliet' id='j2'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+    set late [lindex [gather 600] 0]
+    list [llength $held] $d [codes [lindex $in end-1]] [attr [lindex $in end-1] id] [condition $late] [attr $late id]
+} -result {0 {wait service-unavailable} 110 j1 {wait service-unavailable} j2}
+
 cleanupTests

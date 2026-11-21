@@ -170,6 +170,11 @@ proc ::tacky::xmpp::mucservice::PresenceIn {H room viewer node} {
         "" {
             set x [lindex [xsearch $node x -ns $NS_MUC] 0]
             set nick [jid resource [Attr $node to]]
+            if {!$here && $x ne "" && [Hold $H $viewer] ne {} && [HoldMs $H $viewer] > 0} {
+                # the rooms load: this join waits for them (state ready)
+                Park $H $viewer $node
+                return
+            }
             PresenceGuard $H $node {
                 CheckHold $H $viewer
                 if {$here} {
