@@ -373,7 +373,8 @@ proc ::tacky::xmpp::mucservice::Destroyed {H k alt reason} {
         set mid [dict get $s mid]
         set e [RGet $k [list occ $mid]]
         dict set e affiliation none
-        Send $H [OccPresence $H $k $mid $f -type unavailable -entry $e -destroy $d]
+        # to each session its own occupant's: 110 (XEP-0045 10.9)
+        Send $H [OccPresence $H $k $mid $f -type unavailable -entry $e -destroy $d -codes {110}]
     }
     Forget $k
 }

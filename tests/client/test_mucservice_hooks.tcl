@@ -130,4 +130,17 @@ test mucservice-history-seconds-or-since-alone-give-up-to-the-most {with no defa
     list $a $b $c
 } -result {{m2 m3} {m2 m3} {}}
 
+test mucservice-destroy-presence-says-110-to-the-receivers-own-occupant {the unavailable with <destroy/> each session gets, from a notify destroyed or an owner's destroy, is its own occupant's and carries 110} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 owner@example.test owner
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice notify $::H destroyed $R1 -reason gone
+    set a [lindex [gather] 0]
+    tacky::xmpp::mucservice::mem room $::M $R1 {name "Room One"}
+    enter owner@example.test/o Boss
+    enter $ROMEO Romeo
+    set out [iq set owner@example.test/o $R1 "<query xmlns='http://jabber.org/protocol/muc#owner'><destroy/></query>"]
+    list [attr $a from] [codes $a] [lsort [lmap n $out { expr {[dict get $n tag] eq "presence" ? [list [attr $n from] [codes $n]] : [continue]} }]]
+} -result {r1@muc.example.test/Romeo 110 {{r1@muc.example.test/Boss 110} {r1@muc.example.test/Romeo 110}}}
+
 cleanupTests
