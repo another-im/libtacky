@@ -1030,6 +1030,8 @@ snit::type tacky_muc {
             $self LearnSpace $roomJid $stanza
             $self LearnKind $roomJid $info
             $self LearnName $roomJid $info
+            # A MUC2 channel's room and kind (muc2.tcl LearnInfo).
+            catch {$client muc2 LearnInfo $roomJid $stanza}
         }
         $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
@@ -5954,6 +5956,7 @@ snit::type tacky_muc {
             dict set SubRooms($room) info $info
             $self LearnKind $room $info
             $self LearnName $room $info
+            catch {$client muc2 LearnInfo $room $stanza}
             # XEP-0463: a room followed alone is remembered as one that
             # versions its affiliations (MavFollowed), its next join asked.
             if {![info exists Rooms($room)]} {
@@ -6928,6 +6931,13 @@ snit::type tacky_muc {
         set nick $opts(-nick)
         if {$nick eq ""} { catch {set nick [$client bookmarks default_nick]} }
         if {$nick eq ""} { set nick [jid username [$client cget -jid]] }
+        # A room known as a MUC2 one (muc2.tcl): its native join redeems the
+        # token and the room is then joined with no password, so the token
+        # stays out of the bookmark; any other room takes it as the password.
+        if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
+            $client muc2 JoinByLink $room [dict get $u token] $nick $opts(-command) $opts(-onerror)
+            return
+        }
         $self join -jid $room -nick $nick -password [dict get $u token] \
             -command [list apply {{cmd room r} { if {$cmd ne ""} { {*}$cmd $room } }} $opts(-command) $room] \
             -onerror $opts(-onerror)

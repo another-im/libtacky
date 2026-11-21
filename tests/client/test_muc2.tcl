@@ -1,0 +1,693 @@
+# MUC2's client module (since 1.3.0, tacky/xmpp/modules/muc2.tcl): services,
+# rooms and channels discovered; rooms and channels created, changed and
+# removed; the native join and leave, subscriptions, members, the summary,
+# the nick; permissions, the catalogue, overwrites, hats; invites; the
+# space node's notifications, the self-presence's permissions and a link's
+# join; against an in-process fake of the service, its stanzas as the
+# component's docs/protocol muc2-0, muc2-perm-0 and muc2-policy-0 write them.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set m2_env [tacky_env -mock conn -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -extra-setup { fake_reset }]
+
+set NS https://ns.another.im/muc2/0
+set NS_PERM https://ns.another.im/muc2/perm/0
+set NS_TOKEN urn:xmpp:muc-token-invite:0
+set SVC muc2.test.example.com
+set ROOM proj@muc2.test.example.com
+set DEV proj.dev@muc2.test.example.com
+set CMD_NS http://jabber.org/protocol/commands
+
+# -- the fake service -------------------------------------------------------
+#
+# ::handlers: TAG -> a lambda {iq payload} answering {result NODE} (NODE ""
+# for an empty result) or {error CONDITION ?TEXT? ?EXTRA-NODE?}; TAG is the
+# payload's element name (a command's: command:<node>). ::answered: the ids
+# answered. ::seen: TAG -> the iqs asked, in order.
+
+proc fake_reset {} {
+    set ::handlers {}
+    set ::answered {}
+    set ::seen {}
+}
+
+proc on {tag lambda} { dict set ::handlers $tag $lambda }
+
+proc ok {{node ""}} { list result $node }
+
+proc Payload {iq} { lindex [dict get $iq children] 0 }
+
+proc TagOf {iq} {
+    set p [Payload $iq]
+    if {$p eq ""} { return "" }
+    set tag [dict get $p tag]
+    if {$tag eq "command"} { return command:[xsearch $p -get @node] }
+    if {$tag eq "query"} {
+        set node [xsearch $p -get @node]
+        set kind [lindex [split [dict get $p ns] #] end]
+        return [expr {$node eq "" ? "$kind" : "$kind:$node"}]
+    }
+    return $tag
+}
+
+proc fake_run {} {
+    for {set round 0} {$round < 20} {incr round} {
+        set todo {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] ne "iq" || [xsearch $st -get @type] ni {get set}} continue
+            set id [xsearch $st -get @id]
+            if {$id in $::answered} continue
+            lappend ::answered $id
+            lappend todo $st
+        }
+        if {![llength $todo]} return
+        foreach st $todo {
+            set tag [TagOf $st]
+            dict lappend ::seen $tag $st
+            if {[dict exists $::handlers $tag]} {
+                set a [{*}[dict get $::handlers $tag] $st [Payload $st]]
+            } else {
+                set a {error feature-not-implemented}
+            }
+            Reply $st $a
+        }
+    }
+}
+
+proc Reply {iq answer} {
+    lassign $answer kind node text extra
+    set to [xsearch $iq -get @to]
+    set id [xsearch $iq -get @id]
+    if {$kind eq "result"} {
+        c.conn feed [j iq -type result -from $to -id $id { if {$node ne ""} { j #as-is $node } }]
+        return
+    }
+    set cond $node
+    c.conn feed [j iq -type error -from $to -id $id {
+        j error -type cancel {
+            j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$text ne ""} { j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text }
+            if {$extra ne ""} { j #as-is $extra }
+        }
+    }]
+}
+
+# The last iq asked under TAG.
+proc asked {tag} { lindex [dict getdef $::seen $tag {}] end }
+
+proc capture {} {
+    set ::got NONE
+    set ::err ""
+    list -command [list apply {{r} { set ::got $r }}] \
+        -onerror [list apply {{e} { set ::err $e }}]
+}
+
+proc call {args} {
+    if {[catch {c muc2 {*}$args {*}[capture]} m]} { return "ERROR: $m" }
+    fake_run
+    if {$::err ne ""} { return "ERROR: $::err" }
+    return $::got
+}
+
+proc events {name} {
+    set ::ev($name) {}
+    tacky listen muc2 <$name> [list apply {{name ev} { lappend ::ev($name) $ev }} $name]
+}
+
+proc form {type fields} {
+    j x -ns jabber:x:data -type result {
+        j field -var FORM_TYPE -type hidden { j value -body $type }
+        foreach {var vals} $fields { j field -var $var { foreach v $vals { j value -body $v } } }
+    }
+}
+
+# A submitted form's values: var -> {value ..}.
+proc submitted {node} {
+    set out {}
+    foreach f [xsearch $node x field] {
+        dict set out [xsearch $f -get @var] [xsearch $f value -gather body]
+    }
+    dict unset out FORM_TYPE
+    return $out
+}
+
+proc room_disco {{room ""}} {
+    if {$room eq ""} { set room $::ROOM }
+    on info [list apply {{room iq p} {
+        set to [xsearch $iq -get @to]
+        if {$to ne $room && $to ne $::DEV} { return {error item-not-found} }
+        set isRoom [expr {$to eq $room}]
+        ok [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name [expr {$isRoom ? "Project · general" : "Project · dev"}]
+            if {$isRoom} { j identity -category pubsub -type service -name Project }
+            foreach f [list http://jabber.org/protocol/muc $::NS urn:xmpp:spaces:0 $::NS_TOKEN muc_public] {
+                j feature -var $f
+            }
+            j #as-is [form http://jabber.org/protocol/muc#roominfo {muc#roominfo_description {{Our project}}}]
+            if {$isRoom} {
+                j #as-is [form ${::NS}#room {join-model invite members 12 online 3 mls 0 invite-create members channels 4}]
+            }
+            j #as-is [form ${::NS}#channel [list kind text room $room privacy inherit position [expr {$isRoom ? 10 : 20}] category Text mls 0 slow-mode 0]]
+        }]
+    }} $room]
+}
+
+# -- discovery ----------------------------------------------------------------
+
+test muc2-services-finds-the-servers-muc2-service \
+    {services asks the server's disco#items and each item's disco#info, keeps those advertising the MUC2 namespace with the policy form and the per-requester #create feature} \
+    {*}$m2_env -body {
+        on items {apply {{iq p} {
+            ok [j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid $::SVC
+                j item -jid upload.test.example.com
+            }]
+        }}}
+        on info {apply {{iq p} {
+            if {[xsearch $iq -get @to] ne $::SVC} {
+                return [ok [j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category store -type file -name Upload
+                }]]
+            }
+            ok [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name {Multi User Chat 2}
+                j feature -var $::NS
+                j feature -var ${::NS}#create
+                j #as-is [form https://ns.another.im/muc2/policy/0 {create {admins local}
+                    local-domains test.example.com max-rooms-per-user 10 create-challenge none
+                    slug-max-length 32 invite-max-lifetime 2592000 invite-max-uses 0
+                    rules-url https://test.example.com/rules}]
+            }]
+        }}}
+        set s [lindex [call services] 0]
+        list [llength $::got] [dict get $s jid] [dict get $s name] [dict get $s may_create] \
+            [dict get $s policy create] [dict get $s policy max_rooms_per_user] \
+            [dict get $s policy slug_max_length] [dict get $s policy rules_url]
+    } -result {1 muc2.test.example.com {Multi User Chat 2} 1 {admins local} 10 32 https://test.example.com/rules}
+
+test muc2-services-a-refusal-reaches-the-onerror \
+    {the server's refused disco#items is an error in words} \
+    {*}$m2_env -body {
+        on items {apply {{iq p} { list error forbidden }}}
+        call services
+    } -result {ERROR: We may not do that in this room}
+
+test muc2-rooms-lists-the-public-rooms-of-its-domain-alone \
+    {rooms asks the #rooms node; an item naming another domain is left out} \
+    {*}$m2_env -body {
+        on items:${NS}#rooms {apply {{iq p} {
+            ok [j query -ns http://jabber.org/protocol/disco#items -node ${::NS}#rooms {
+                j item -jid $::ROOM -name Project
+                j item -jid evil@elsewhere.example -name Evil
+            }]
+        }}}
+        call rooms -service $SVC
+    } -result {{jid proj@muc2.test.example.com name Project}}
+
+test muc2-room-describes-a-room-and-learns-its-channel-row \
+    {room reads the #room, #channel and muc#roominfo forms, names the room by its pubsub identity, and keeps the room and kind for the chat row} \
+    {*}$m2_env -body {
+        room_disco
+        set r [call room -jid $ROOM]
+        list [dict get $r name] [dict get $r is_room] [dict get $r join_model] [dict get $r members] \
+            [dict get $r online] [dict get $r invite_create] [dict get $r channels] [dict get $r public] \
+            [dict get $r token_invite] [dict get $r description] [dict get $r channel kind] \
+            [dict get $r channel position] [c muc2 ChannelOf $ROOM] [c muc2 IsMuc2Room $ROOM]
+    } -result {Project 1 invite 12 3 members 4 1 1 {Our project} text 10 {room proj@muc2.test.example.com kind text} 1}
+
+test muc2-a-channel-naming-a-room-of-another-domain-is-not-believed \
+    {a channel's #channel form naming a room on another domain leaves the row without a MUC2 room} \
+    {*}$m2_env -body {
+        room_disco evil@elsewhere.example
+        on info {apply {{iq p} {
+            ok [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Dev
+                j feature -var $::NS
+                j #as-is [form ${::NS}#channel {kind text room evil@elsewhere.example}]
+            }]
+        }}}
+        set r [call room -jid $DEV]
+        list [dict get $r channel room] [c muc2 ChannelOf $DEV]
+    } -result {evil@elsewhere.example {}}
+
+test muc2-channels-reads-the-space-node-in-position-order \
+    {channels asks the room's urn:xmpp:spaces:0 items and answers each channel's kind, place and bookmark, the avatar item and another domain's left out} \
+    {*}$m2_env -body {
+        on pubsub {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id proj.voice@muc2.test.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -name Voice {
+                            j extensions { j channel -ns $::NS -kind voice -position 30 -category Voice }
+                        }
+                    }
+                    j item -id $::ROOM {
+                        j conference -ns urn:xmpp:bookmarks:1 -name general -autojoin true {
+                            j extensions { j channel -ns $::NS -kind text -position 10 -category Text -mls 0 }
+                        }
+                    }
+                    j item -id proj.news@muc2.test.example.com {
+                        j pubsub-node -ns urn:xmpp:pubsub-node-bookmark:0 -jid proj.news@muc2.test.example.com \
+                            -node urn:xmpp:pubsub-social-feed:1 {
+                            j extensions { j channel -ns $::NS -kind feed -position 20 }
+                        }
+                    }
+                    j item -id urn:xmpp:spaces:avatar:metadata:0 { j metadata -ns urn:xmpp:avatar:metadata }
+                    j item -id x@elsewhere.example { j conference -ns urn:xmpp:bookmarks:1 -name X }
+                }
+            }]
+        }}}
+        set out [call channels -room $ROOM]
+        list [lmap c $out { list [dict get $c jid] [dict get $c kind] [dict get $c position] }] \
+            [dict get [lindex $out 0] autojoin] [dict get [lindex $out 1] node] \
+            [xsearch [asked pubsub] -get @to]
+    } -result {{{proj@muc2.test.example.com text 10} {proj.news@muc2.test.example.com feed 20} {proj.voice@muc2.test.example.com voice 30}} 1 urn:xmpp:pubsub-social-feed:1 proj@muc2.test.example.com}
+
+# -- creating and changing --------------------------------------------------------
+
+test muc2-create-sends-the-roomconfig-form-and-answers-the-channels \
+    {create sends <create room=slug> with the #roomconfig form of the values given, answers the room and its channels, and tells <RoomChanged>} \
+    {*}$m2_env -body {
+        events RoomChanged
+        on create {apply {{iq p} {
+            ok [j created -ns $::NS -room $::ROOM {
+                j channel -jid $::ROOM -kind text -name general
+                j channel -jid proj.voice@muc2.test.example.com -kind voice -name Voice
+            }]
+        }}}
+        set r [call create -service $SVC -name {My Project} -slug proj -template team -public 0]
+        set p [Payload [asked create]]
+        list [xsearch $p -get @room] [xsearch $p x field @var FORM_TYPE value -get body] [submitted $p] \
+            [dict get $r room] [lmap c [dict get $r channels] { dict get $c kind }] \
+            [llength $::ev(RoomChanged)]
+    } -result [list proj ${NS}#roomconfig {name {{My Project}} template team public 0} proj@muc2.test.example.com {text voice} 1]
+
+test muc2-create-a-refusal-is-told-in-words \
+    {a conflict without the service's text reads as a taken address; the service's text wins where it gives one} \
+    {*}$m2_env -body {
+        on create {apply {{iq p} { list error conflict }}}
+        set a [call create -service $SVC -name P]
+        on create {apply {{iq p} { list error not-allowed "Only local users create rooms" }}}
+        list $a [call create -service $SVC -name P]
+    } -result {{ERROR: That address is taken or was used before} {ERROR: Only local users create rooms}}
+
+test muc2-create-channel-sends-its-fields \
+    {create_channel sends <create-channel/> to the room with slug, name, kind, privacy and the hats as a multi-valued field} \
+    {*}$m2_env -body {
+        events ChannelsChanged
+        on create-channel {apply {{iq p} {
+            ok [j created -ns $::NS -room $::ROOM { j channel -jid $::DEV -kind text -name dev }]
+        }}}
+        set r [call create_channel -room $ROOM -slug dev -name Dev -privacy hats -hats {h:a h:b}]
+        list [submitted [Payload [asked create-channel]]] [dict get [lindex [dict get $r channels] 0] jid] \
+            [dict get [lindex $::ev(ChannelsChanged) 0] -changed]
+    } -result {{slug dev name Dev privacy hats hats {h:a h:b}} proj.dev@muc2.test.example.com proj.dev@muc2.test.example.com}
+
+test muc2-create-channel-forbidden \
+    {a member without manage-channels hears it in words} \
+    {*}$m2_env -body {
+        on create-channel {apply {{iq p} { list error forbidden }}}
+        call create_channel -room $ROOM -slug dev
+    } -result {ERROR: We may not manage this room's channels}
+
+test muc2-update-room-sends-only-what-is-given \
+    {update_room sends the fields named alone; with none it is an error and nothing goes out} \
+    {*}$m2_env -body {
+        on update {apply {{iq p} { ok }}}
+        set a [call update_room -room $ROOM -join_model open -description ""]
+        set sent [submitted [Payload [asked update]]]
+        set n [llength [c.conn get_written]]
+        list $a $sent [call update_room -room $ROOM] [expr {[llength [c.conn get_written]] - $n}]
+    } -result {{} {description {{}} join-model open} {ERROR: muc2 update_room: nothing to change} 0}
+
+test muc2-update-channel-names-the-channel-name-field \
+    {update_channel's name is the form's channel-name, sent to the channel's JID} \
+    {*}$m2_env -body {
+        on update {apply {{iq p} { ok }}}
+        call update_channel -jid $DEV -name Development -position 5
+        list [xsearch [asked update] -get @to] [submitted [Payload [asked update]]]
+    } -result {proj.dev@muc2.test.example.com {channel-name Development position 5}}
+
+test muc2-delete-channel-refuses-the-room-itself \
+    {delete_channel asks the JID's disco#info and sends no <destroy/> to a room: there it would end the room; a channel is removed and told as retracted} \
+    {*}$m2_env -body {
+        room_disco
+        events ChannelsChanged
+        on destroy {apply {{iq p} { ok }}}
+        set a [call delete_channel -jid $ROOM]
+        set none [llength [dict getdef $::seen destroy {}]]
+        set b [call delete_channel -jid $DEV -reason old]
+        list $a $none $b [xsearch [asked destroy] -get @to] [xsearch [Payload [asked destroy]] reason -get body] \
+            [dict get [lindex $::ev(ChannelsChanged) end] -removed]
+    } -result {{ERROR: That is the room itself; muc2 destroy removes the room} 0 {} proj.dev@muc2.test.example.com old proj.dev@muc2.test.example.com}
+
+test muc2-destroy-tells-the-room-gone \
+    {destroy sends <destroy/> to the room and tells <RoomChanged> gone and <Left>} \
+    {*}$m2_env -body {
+        events RoomChanged
+        events Left
+        on destroy {apply {{iq p} { ok }}}
+        call destroy -room $ROOM -reason done
+        list [dict get [lindex $::ev(RoomChanged) 0] -gone] [dict get [lindex $::ev(Left) 0] -room]
+    } -result {1 proj@muc2.test.example.com}
+
+# -- membership ---------------------------------------------------------------------
+
+proc joined_answer {} {
+    on join {apply {{iq p} {
+        ok [j joined -ns $::NS {
+            j nick -ns http://jabber.org/protocol/nick -body Juliet
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id dd72603dXh3o
+            j permissions -ns $::NS_PERM -version p-4 -allow {view send read-history}
+            j subscriptions {
+                j subscription -channel $::ROOM -level all
+                j subscription -channel $::DEV -level mentions
+            }
+            j metadata -ns urn:xmpp:mam:2 -channel $::ROOM {
+                j start -id a1 -timestamp 2026-11-20T10:00:00Z
+                j end -id a9 -timestamp 2026-11-21T10:00:00Z
+            }
+        }]
+    }}}
+}
+
+test muc2-join-sends-nick-token-and-subscriptions-and-reads-the-answer \
+    {join sends <join/> with the nick, the token of a whole link and the subscriptions, answers nick, occupant id, permissions, subscriptions and archive bounds, and tells <Joined> and <PermissionsChanged>} \
+    {*}$m2_env -body {
+        joined_answer
+        events Joined
+        events PermissionsChanged
+        set r [call join -room $ROOM -nick Juliet -token "xmpp:$ROOM?join;password=Zk3v" \
+            -subscriptions [list $DEV mentions]]
+        set p [Payload [asked join]]
+        list [xsearch $p nick -get body] [xsearch $p token -get body] \
+            [xsearch $p subscribe -get {@channel @level}] \
+            [dict get $r occupant_id] [dict get $r permissions] [dict get $r subscriptions] \
+            [dict get [lindex [dict get $r archives] 0] end_id] \
+            [expr {[dict get [lindex [dict get $r archives] 0] end] > 0}] \
+            [dict get [lindex $::ev(Joined) 0] -occupant_id] \
+            [dict get [lindex $::ev(PermissionsChanged) 0] -allow] \
+            [c pubsub subscribed $ROOM urn:xmpp:spaces:0]
+    } -result {Juliet Zk3v {proj.dev@muc2.test.example.com mentions} dd72603dXh3o {version p-4 allow {read-history send view} until 0} {{channel proj@muc2.test.example.com level all} {channel proj.dev@muc2.test.example.com level mentions}} a9 1 dd72603dXh3o {read-history send view} muc2}
+
+test muc2-join-refusals-in-words \
+    {a knock's registration-required says the request waits for approval; an expired token says the link expired; a link to another room is refused before anything goes out} \
+    {*}$m2_env -body {
+        on join {apply {{iq p} { list error registration-required }}}
+        set a [call join -room $ROOM]
+        on join {apply {{iq p} {
+            list error not-authorized "" [j expired-token -ns $::NS_TOKEN]
+        }}}
+        set b [call join -room $ROOM -token old]
+        list $a $b [call join -room $ROOM -token "xmpp:other@muc2.test.example.com?join;password=x"]
+    } -result {{ERROR: The request to join was sent; the room's admins have to approve it} {ERROR: The invite link has expired} {ERROR: muc2 join: the link names another room}}
+
+test muc2-the-space-node-tells-channels-changed-after-the-join \
+    {after a join, an item and a retract of the room's space node (a headline from the room JID) are <ChannelsChanged>; the same from another room or a full JID is not} \
+    {*}$m2_env -body {
+        joined_answer
+        call join -room $ROOM
+        events ChannelsChanged
+        foreach from [list $ROOM other@muc2.test.example.com $ROOM/mallory] {
+            c.conn feed [j message -type headline -from $from {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:spaces:0 {
+                        j item -id $::DEV { j conference -ns urn:xmpp:bookmarks:1 -name dev }
+                        j retract -id proj.old@muc2.test.example.com
+                    }
+                }
+            }]
+        }
+        set e [lindex $::ev(ChannelsChanged) 0]
+        list [llength $::ev(ChannelsChanged)] [dict get $e -room] [dict get $e -changed] [dict get $e -removed]
+    } -result {1 proj@muc2.test.example.com proj.dev@muc2.test.example.com proj.old@muc2.test.example.com}
+
+test muc2-leave-stops-the-notifications \
+    {leave sends <leave/>, tells <Left> and forgets the space node: a later notification is not taken} \
+    {*}$m2_env -body {
+        joined_answer
+        call join -room $ROOM
+        on leave {apply {{iq p} { ok }}}
+        events Left
+        events ChannelsChanged
+        set r [call leave -room $ROOM]
+        c.conn feed [j message -type headline -from $ROOM {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:spaces:0 { j retract -id $::DEV }
+            }
+        }]
+        list $r [llength $::ev(Left)] [llength $::ev(ChannelsChanged)] [c pubsub subscribed $ROOM urn:xmpp:spaces:0]
+    } -result {{} 1 0 -}
+
+test muc2-leave-as-the-only-owner \
+    {the room's only owner hears why it may not leave} \
+    {*}$m2_env -body {
+        on leave {apply {{iq p} { list error not-allowed }}}
+        call leave -room $ROOM
+    } -result {ERROR: The room's only owner may not leave it}
+
+test muc2-set-subscription \
+    {set_subscription sends <update-subscription/> with the channel's level and answers the room's subscriptions; a level that is none of the four is refused} \
+    {*}$m2_env -body {
+        on update-subscription {apply {{iq p} {
+            ok [j subscriptions -ns $::NS { j subscription -channel $::DEV -level none }]
+        }}}
+        set r [call set_subscription -room $ROOM -channel $DEV -level none]
+        list [xsearch [Payload [asked update-subscription]] subscribe -get {@channel @level}] $r \
+            [call set_subscription -room $ROOM -channel $DEV -level loud]
+    } -result {{proj.dev@muc2.test.example.com none} {{channel proj.dev@muc2.test.example.com level none}} {ERROR: muc2 set_subscription: -level is all, mentions, none or presence}}
+
+test muc2-participants-pages-by-rsm \
+    {participants sends the filters and RSM, answers each member with its hats and its JID only where the room gives one, and the page's bounds} \
+    {*}$m2_env -body {
+        on participants {apply {{iq p} {
+            ok [j participants -ns $::NS -version m-7 {
+                j participant -occupant-id o1 -nick Romeo -affiliation owner -online 1 -jid romeo@test.example.com {
+                    j hat -ns urn:xmpp:hats:0 -uri https://ns.another.im/muc2/hat/owner -title Owner
+                }
+                j participant -occupant-id o2 -nick Juliet -affiliation member -online 0
+                j participant -nick NoId
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body o1
+                    j last -body o2
+                    j count -body 9
+                }
+            }]
+        }}}
+        set r [call participants -room $ROOM -max 2 -after o0 -online 1 -query ro]
+        set p [Payload [asked participants]]
+        list [xsearch $p -get {@online @query}] [xsearch $p set max -get body] [xsearch $p set after -get body] \
+            [dict get $r version] [lmap m [dict get $r participants] { dict getdef $m jid - }] \
+            [dict get [lindex [dict get $r participants] 0] hats] [dict get $r last] [dict get $r count]
+    } -result {{1 ro} 2 o0 m-7 {romeo@test.example.com -} {{uri https://ns.another.im/muc2/hat/owner title Owner}} o2 9}
+
+test muc2-summary-asks-each-channel-since \
+    {summary sends one <channel jid since/> per channel given and answers last, unread and mentions} \
+    {*}$m2_env -body {
+        on summary {apply {{iq p} {
+            ok [j summary -ns $::NS { j channel -jid $::DEV -last a9 -unread 4 -mentions 1 }]
+        }}}
+        set r [call summary -room $ROOM -since [list $DEV a5]]
+        list [xsearch [Payload [asked summary]] channel -get {@jid @since}] $r
+    } -result {{proj.dev@muc2.test.example.com a5} {{channel proj.dev@muc2.test.example.com last a9 unread 4 mentions 1}}}
+
+test muc2-set-nick-conflict \
+    {set_nick sends <nick/> to the room; another member's nick is told so} \
+    {*}$m2_env -body {
+        on nick {apply {{iq p} { list error conflict }}}
+        list [call set_nick -room $ROOM -nick Romeo] [xsearch [Payload [asked nick]] -get body]
+    } -result {{ERROR: Another member has that nick} Romeo}
+
+# -- permissions, overwrites, hats ---------------------------------------------------
+
+test muc2-permissions-tell-a-change-once \
+    {permissions answers our own set; <PermissionsChanged> is told when the version moved, not again for the same one} \
+    {*}$m2_env -body {
+        room_disco
+        call room -jid $DEV
+        events PermissionsChanged
+        on permissions {apply {{iq p} { ok [j permissions -ns $::NS_PERM -version p-5 -allow {view read-history}] }}}
+        set r [call permissions -jid $DEV]
+        call permissions -jid $DEV
+        set e [lindex $::ev(PermissionsChanged) 0]
+        list $r [llength $::ev(PermissionsChanged)] [dict get $e -room] [dict get $e -channel]
+    } -result {{version p-5 allow {read-history view} until 0} 1 proj@muc2.test.example.com proj.dev@muc2.test.example.com}
+
+proc self_presence {from perms {self 1}} {
+    c.conn feed [j presence -from $from {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation member -role participant
+            if {$self} { j status -code 110 }
+        }
+        j permissions -ns $::NS_PERM -version [lindex $perms 0] -allow [lindex $perms 1]
+    }]
+}
+
+test muc2-our-presence-carries-our-permissions \
+    {our own presence (110) in a channel learnt as MUC2 tells its permissions; another occupant's, or one from a channel not known as MUC2, is not taken} \
+    {*}$m2_env -body {
+        room_disco
+        call room -jid $DEV
+        events PermissionsChanged
+        self_presence $DEV/Juliet {p-6 {view send}}
+        self_presence $DEV/Romeo {p-7 {view send kick}} 0
+        self_presence plain@conference.test.example.com/me {p-8 {administrator}}
+        lmap e $::ev(PermissionsChanged) { list [dict get $e -channel] [dict get $e -version] [dict get $e -allow] }
+    } -result {{proj.dev@muc2.test.example.com p-6 {send view}}}
+
+test muc2-catalogue-labels \
+    {catalogue answers each permission with its scope, kinds and the English label} \
+    {*}$m2_env -body {
+        on catalogue {apply {{iq p} {
+            ok [j catalogue -ns $::NS_PERM {
+                j permission -id send -scope channel -kinds text {
+                    j label @xml:lang de -body {Nachrichten senden}
+                    j label @xml:lang en -body {Send messages}
+                }
+                j permission -id {bad id}
+            }]
+        }}}
+        call catalogue -room $ROOM
+    } -result {{id send scope channel kinds text label {Send messages}}}
+
+test muc2-overwrites-read-and-set \
+    {overwrites reads the channel's entries; set_overwrites sends the version and each entry by hat or jid with its expiry, and answers the new list} \
+    {*}$m2_env -body {
+        on overwrites {apply {{iq p} {
+            ok [j overwrites -ns $::NS_PERM -version p-8 {
+                j overwrite -hat https://ns.another.im/muc2/hat/everyone -deny view
+                j overwrite -jid mallory@test.example.com -deny send -until 2026-11-22T00:00:00Z
+            }]
+        }}}
+        set r [call overwrites -channel $DEV]
+        set s [call set_overwrites -channel $DEV -version p-8 -overwrites [list \
+            [dict create hat https://ns.another.im/muc2/hat/everyone allow {} deny {view}] \
+            [dict create jid mallory@test.example.com deny {send} until [expr {[clock scan 2026-11-22T00:00:00Z -format %Y-%m-%dT%H:%M:%SZ -gmt 1] * 1000000}]]]]
+        set p [Payload [asked overwrites]]
+        list [dict get $r version] [lmap o [dict get $r overwrites] { list [dict get $o hat] [dict get $o jid] [dict get $o deny] [expr {[dict get $o until] > 0}] }] \
+            [xsearch $p -get @version] [lmap o [xsearch $p overwrite] { xsearch $o -get {@jid @deny @until} }]
+    } -result {p-8 {{https://ns.another.im/muc2/hat/everyone {} view 0} {{} mallory@test.example.com send 1}} p-8 {{{} view {}} {mallory@test.example.com send 2026-11-22T00:00:00Z}}}
+
+test muc2-set-overwrites-refusals \
+    {an entry naming both a hat and a jid is refused before anything goes out; a stale version reads as changed meanwhile} \
+    {*}$m2_env -body {
+        set a [call set_overwrites -channel $DEV -version p-1 -overwrites [list [dict create hat h jid j@test.example.com]]]
+        on overwrites {apply {{iq p} { list error conflict }}}
+        list $a [call set_overwrites -channel $DEV -version p-1 -overwrites [list [dict create hat h allow view]]]
+    } -result {{ERROR: muc2 set_overwrites: each overwrite names a hat or a jid, not both} {ERROR: The overwrites changed meanwhile; read them again}}
+
+# A two-stage XEP-0317 command: the bare execute answers a form, the
+# completed one $result.
+proc hat_command {node fields result} {
+    on command:$node [list apply {{fields result iq p} {
+        if {[xsearch $p x] eq ""} {
+            return [ok [j command -ns $::CMD_NS -node [xsearch $p -get @node] -sessionid s1 -status executing {
+                j actions -execute complete { j complete }
+                j x -ns jabber:x:data -type form {
+                    j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:hats:commands }
+                    foreach {var type} $fields { j field -var $var -type $type }
+                }
+            }]]
+        }
+        set ::hat_submit [submitted $p]
+        ok [j command -ns $::CMD_NS -node [xsearch $p -get @node] -sessionid s1 -status completed $result]
+    }} $fields $result]
+}
+
+test muc2-hats-lists-positions-and-permissions \
+    {hats runs the list command and reads MUC2's position and permissions columns beside XEP-0317's} \
+    {*}$m2_env -body {
+        on command:urn:xmpp:hats:commands:list {apply {{iq p} {
+            ok [j command -ns $::CMD_NS -node urn:xmpp:hats:commands:list -status completed {
+                j x -ns jabber:x:data -type result {
+                    j reported { j field -var hats#uri ; j field -var hats#title }
+                    j item {
+                        j field -var hats#uri { j value -body https://ns.another.im/muc2/hat/moderator }
+                        j field -var hats#title { j value -body Moderator }
+                        j field -var hats#hue { j value -body 200 }
+                        j field -var muc2#hat_position { j value -body 5000 }
+                        j field -var muc2#hat_permissions { j value -body kick ; j value -body pin }
+                    }
+                }
+            }]
+        }}}
+        call hats -room $ROOM
+    } -result {{uri https://ns.another.im/muc2/hat/moderator title Moderator position 5000 permissions {kick pin} hue 200}}
+
+test muc2-create-hat-fills-the-muc2-fields \
+    {create_hat completes the room's create form with the title, the permissions as a list and MUC2's position and flags, and answers the room's note} \
+    {*}$m2_env -body {
+        hat_command urn:xmpp:hats:commands:create {hats#title text-single hats#uri text-single
+            muc2#hat_permissions list-multi muc2#hat_position text-single muc2#hat_mentionable boolean} \
+            { j note -type info -body {Hat created} }
+        set r [call create_hat -room $ROOM -title Dev -permissions {send pin} -position 300 -mentionable 1]
+        list $r [dict get $::hat_submit hats#title] [dict get $::hat_submit muc2#hat_permissions] \
+            [dict get $::hat_submit muc2#hat_position] [dict get $::hat_submit muc2#hat_mentionable]
+    } -result {{Hat created} Dev {send pin} 300 1}
+
+# -- invites -----------------------------------------------------------------------------
+
+test muc2-invite-sends-the-extension-and-reads-the-token \
+    {invite sends XEP-0488's <request/> with MUC2's <invite scope grant label><hat/></invite>, and answers the token, its link, landing page and expiry} \
+    {*}$m2_env -body {
+        on request {apply {{iq p} {
+            ok [j token -ns $::NS_TOKEN -delay 604800 -counter 5 -creator user@test.example.com -body Zk3v {
+                j invite -ns $::NS -id 9c1e -scope $::DEV -grant member -uses 0 -label team \
+                    -expire 2026-11-28T12:00:00Z -uri "xmpp:$::ROOM?join;password=Zk3v" \
+                    -landing-url "https://muc2.test.example.com/i/#xmpp:$::ROOM?join;password=Zk3v"
+            }]
+        }}}
+        set r [call invite -room $ROOM -channel $DEV -expire 604800 -uses 5 -label team -hats {h:1}]
+        set p [Payload [asked request]]
+        list [xsearch $p -get {@delay @counter}] [xsearch $p invite -get {@scope @label}] [xsearch $p invite hat -get @uri] \
+            [dict get $r id] [dict get $r token] [dict get $r uri] [expr {[dict get $r expire] > 0}] \
+            [dict get $r counter] [dict get $r creator]
+    } -result {{604800 5} {proj.dev@muc2.test.example.com team} h:1 9c1e Zk3v {xmpp:proj@muc2.test.example.com?join;password=Zk3v} 1 5 user@test.example.com}
+
+test muc2-invites-list-and-revoke-by-id \
+    {invites lists the room's tokens without their text; revoke_invite sends <revoke><invite id/></revoke>} \
+    {*}$m2_env -body {
+        on tokens {apply {{iq p} {
+            ok [j tokens -ns $::NS_TOKEN {
+                j token -delay 60 -creator user@test.example.com { j invite -ns $::NS -id a1 -uses 2 -grant member }
+            }]
+        }}}
+        on revoke {apply {{iq p} { ok }}}
+        set l [call invites -room $ROOM]
+        set r [call revoke_invite -room $ROOM -id a1]
+        list [lmap i $l { list [dict get $i id] [dict get $i token] [dict get $i uses] }] $r \
+            [xsearch [Payload [asked revoke]] invite -get @id]
+    } -result {{{a1 {} 2}} {} a1}
+
+test muc2-preview-reads-the-room-info-card \
+    {preview sends the token of a link and answers the #room-info card} \
+    {*}$m2_env -body {
+        on preview {apply {{iq p} {
+            ok [j preview -ns $::NS {
+                j #as-is [form ${::NS}#room-info {name Project members 12 online 3 inviter Romeo expire 2026-11-28T12:00:00Z}]
+            }]
+        }}}
+        set r [call preview -room $ROOM -token "xmpp:$ROOM?join;password=Zk3v"]
+        list [xsearch [Payload [asked preview]] token -get body] [dict get $r name] [dict get $r members] \
+            [dict get $r inviter] [expr {[dict get $r expire] > 0}]
+    } -result {Zk3v Project 12 Romeo 1}
+
+test muc2-a-link-to-a-known-muc2-room-joins-natively \
+    {muc join_by_link on a room known as MUC2 redeems the token by the native join, then joins the lobby with the room's nick and no password} \
+    {*}$m2_env -body {
+        room_disco
+        call room -jid $ROOM
+        joined_answer
+        c muc join_by_link -uri "xmpp:$ROOM?join;password=Zk3v" -nick me {*}[capture]
+        fake_run
+        set p ""
+        foreach st [c.conn get_written] { if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] ne ""} { set p $st } }
+        list [xsearch [Payload [asked join]] token -get body] [xsearch $p -get @to] \
+            [xsearch $p x -ns http://jabber.org/protocol/muc password -get body]
+    } -result {Zk3v proj@muc2.test.example.com/Juliet {}}
+
+cleanupTests

@@ -8,7 +8,7 @@ snit::type tacky_client {
     set mods {
         pubsub caps pte_seal bob message mam roster bookmarks presence avatar muc vcard
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay mls blocking clients push
-        search adhoc disco captcha serverinfo mucsub
+        search adhoc disco captcha serverinfo mucsub muc2
         ephemeral polls webxdc
         stickers stories spaces otr mtproto matrix matrixrtc signal ox chatmail payment microblog schedule mix
         linkmeta meetings
@@ -82,6 +82,8 @@ snit::type tacky_client {
     # The same for `mix info` and `mix destroy` (snit's `destroy` too).
     delegate method {mix info} to mix as describe
     delegate method {mix destroy} to mix as destroy_channel
+    # And `muc2 destroy` (muc2.tcl's DestroyRoom).
+    delegate method {muc2 destroy} to muc2 as DestroyRoom
     # `gateway resolve` is the search module's: it knows the gateways the
     # domain's disco walk found (search.tcl). `gateway` is no module of the
     # client.
