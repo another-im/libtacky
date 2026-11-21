@@ -242,14 +242,17 @@ test muc2-room-tells-our-own-membership-from-our-permissions \
     } -result {1 owner {{uri https://ns.another.im/muc2/hat/ab title Helpers}} 0 {} 0 {} 0 3}
 
 test muc2-a-knock-is-told-in-our-words-whatever-the-service-says \
-    {a join answered registration-required with <approval-required/> is told in muc2's own sentence even when the service gives a text of its own} \
+    {a join answered registration-required with <approval-required/> is told in muc2's own sentence even when the service gives a text of its own, and as <JoinRefused> with both conditions} \
     {*}$m2_env -body {
         on join {apply {{iq p} {
             list error registration-required "Your request to join was filed; an admin will decide" \
                 [j approval-required -ns $::NS]
         }}}
-        call join -room $ROOM
-    } -result {ERROR: The request to join was sent; the room's admins have to approve it}
+        events JoinRefused
+        set r [call join -room $ROOM]
+        set e [lindex $::ev(JoinRefused) 0]
+        list $r [dict get $e -room] [dict get $e -condition] [dict get $e -app] [expr {[dict get $e -text] eq [string range $r 7 end]}]
+    } -result {{ERROR: The request to join was sent; the room's admins have to approve it} proj@muc2.test.example.com registration-required approval-required 1}
 
 test muc2-a-channel-naming-a-room-of-another-domain-is-not-believed \
     {a channel's #channel form naming a room on another domain leaves the row without a MUC2 room} \

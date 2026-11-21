@@ -75,6 +75,13 @@ if 0 {
                                           otherwise than before
         <Joined> -room R -nick N -occupant_id ID
         <Left> -room R
+        <JoinRefused> -room R -condition C -app A -text T
+                                          a muc2 join refused: the stanza
+                                          error's condition, its application
+                                          condition (approval-required for a
+                                          knock filed, expired-token, ...; ""
+                                          for none) and the words -onerror
+                                          got
         <PermissionsChanged> -room R -channel C -version V -allow {..} -until US
                                           from a join's answer, a permissions
                                           answer, or our own presence (110) in
@@ -350,6 +357,18 @@ snit::type tacky_muc2 {
         feature-not-implemented "The service does not support that"
         service-unavailable "The service does not support that"
         remote-server-timeout "The service did not answer"
+    }
+
+    # A join's refusals in words, per condition.
+    typevariable JoinWords {
+        registration-required "The request to join was sent; the room's admins have to approve it"
+        not-authorized "The room takes new members by invitation only"
+        forbidden "We are banned from this room"
+        conflict "Another member has that nick"
+        item-not-found "No such room"
+        gone "The room was destroyed"
+        redirect "The room has moved"
+        bad-request "That is a channel; a room is joined at the room's JID"
     }
 
     # services in flight: tag -> {left N items {..} found {jid dict ..} ..}
@@ -899,17 +918,29 @@ snit::type tacky_muc2 {
             if {$token ne ""} { j token -body $token }
             foreach {ch level} $subs { j subscribe -channel $ch -level $level }
         }]
-        $self Ask set $room $payload [mymethod OnJoined $room [dict get $o -command]] \
-            [dict get $o -onerror] "The room did not take us in" {
-                registration-required "The request to join was sent; the room's admins have to approve it"
-                not-authorized "The room takes new members by invitation only"
-                forbidden "We are banned from this room"
-                conflict "Another member has that nick"
-                item-not-found "No such room"
-                gone "The room was destroyed"
-                redirect "The room has moved"
-                bad-request "That is a channel; a room is joined at the room's JID"
+        $client iq request -type set -to $room -payload $payload \
+            -command [mymethod OnJoinAnswer $room [dict get $o -command] [dict get $o -onerror]]
+    }
+
+    # A join's answer: <joined/>, or a refusal told in words to -onerror
+    # and, with its conditions, as <JoinRefused> (a knock filed being
+    # registration-required with the service's <approval-required/>).
+    method OnJoinAnswer {room command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "result"} {
+            $self OnJoined $room $command $stanza
+            return
+        }
+        set text [$self Words $stanza "The room did not take us in" $JoinWords]
+        set app ""
+        foreach c [xsearch $stanza error *] {
+            if {[dict get $c ns] ni {"" urn:ietf:params:xml:ns:xmpp-stanzas}} {
+                set app [dict get $c tag]
+                break
             }
+        }
+        $client emit muc2 <JoinRefused> -acc [$self Me] -room $room \
+            -condition [dict get [stanza_error $stanza] condition] -app $app -text $text
+        $self Refuse $onerror $text
     }
 
     method OnJoined {room command stanza} {

@@ -10563,7 +10563,7 @@
             "token": {"type": "string", "doc": "An invite token (or a whole xmpp:ROOM?join;password=TOKEN link)."}
           },
           "reply": "Muc2Joined",
-          "notes": "Errors in words by condition: registration-required (a knock filed, waiting for approval), not-authorized (an invite needed, or the token expired, used up or revoked), forbidden (banned), conflict (the nick is another member's), item-not-found, gone, redirect. On success the room's space node notifications are taken (<ChannelsChanged>) and <Joined> and <PermissionsChanged> follow. A member's join again is no new membership: the token is not used."
+          "notes": "Errors in words by condition: registration-required (a knock filed, waiting for approval), not-authorized (an invite needed, or the token expired, used up or revoked), forbidden (banned), conflict (the nick is another member's), item-not-found, gone, redirect. Each refusal is also <JoinRefused> with the condition and the application condition (approval-required for a knock filed), for a host to tell them apart without reading the words. On success the room's space node notifications are taken (<ChannelsChanged>) and <Joined> and <PermissionsChanged> follow. A member's join again is no new membership: the token is not used."
         },
         "leave": {
           "kind": "request",
@@ -10758,6 +10758,17 @@
             "changed": {"type": "list<jid>", "doc": "The channel JIDs published anew."},
             "removed": {"type": "list<jid>", "doc": "The channel JIDs retracted."},
             "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        },
+        "JoinRefused": {
+          "doc": "A muc2 join was refused: beside the words -onerror gets, the stanza error's conditions, so a host tells a knock filed (registration-required with approval-required) from a refusal without reading the words.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "app": {"type": "string", "doc": "The error's application condition: approval-required (a knock filed, waiting for an admin), expired-token (an invite link expired, used up or revoked), no-such-room; empty for none."},
+            "condition": {"type": "string", "required": true, "doc": "The stanza error's condition (RFC 6120 §8.3.3): registration-required for a knock filed, not-authorized, forbidden, conflict, item-not-found, gone, redirect, bad-request."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "text": {"type": "string", "doc": "The words the join's -onerror got."}
           }
         },
         "Joined": {

@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 79 modules, 725 methods, 243 events, 240 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 79 modules, 725 methods, 244 events, 240 types.
 
 ## Contents
 
@@ -1464,7 +1464,7 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
                    hats_hash?: string, lang?: string, name?: string, occupants?: int}
     MucFound = {affiliation: string, jid: string, nick: string}
 
-- `accept_invite`: Accept the group chat invite stored as a message (content type `invite`), named by its chat and id: the room is bookmarked with autojoin and the password the invite carried, so it is joined. The password is kept with the stored invite and is not in its content (`message` rows); the muc `<Invite>` event of the same invitation carries it, for a host that joins by hand. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Since 1.2.1 a join the room refuses for good (not a wait-type or passing condition) takes the bookmark back to what it was, none when accepting made it, and the invites read `pending` again. Does nothing for a row that is not an invite.
+- `accept_invite`: Accept the group chat invite stored as a message (content type `invite`), named by its chat and id: the room is bookmarked with autojoin and the password the invite carried, so it is joined. The password is kept with the stored invite and is not in its content (`message` rows); the muc `<Invite>` event of the same invitation carries it, for a host that joins by hand. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Since 1.2.1 a join the room refuses for good (not a wait-type or passing condition) takes the bookmark back to what it was, none when accepting made it, and the invites read `pending` again. Since 1.3.0 an invite carrying a password asks the room's disco#info first (unless the room is known as a MUC2 one): a MUC2 room's password is its invite token, redeemed by muc2 join, and the room is bookmarked without it, so the token is not kept in the bookmark; a refused native join bookmarks nothing and the invite reads `pending` still. Does nothing for a row that is not an invite.
 - `affiliation`: Set an occupant's affiliation in a room. Answers "" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.
 - `answer_voice_request`: Answer a \<VoiceRequest\> as a moderator (XEP-0045 §8.6): the request form goes back to the room with muc#request_allow, and on an approval the room gives the requester voice (their \<Presence\> then shows role participant).
 - `assign_hat`: Put a XEP-0317 hat on someone in a room (its `assign` command), one hat at a time. Since 1.2.0. Runs the room's urn:xmpp:hats:commands:assign command with hats#jid and hats#uri; answers the room's note, "" when it gives none. ejabberd 26.09 lets the room's owners and admins.
@@ -1489,7 +1489,7 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
 - `invite_links`: The XEP-0488 token invites to a room that the account may revoke (its own; a moderator's may be everyone's), each with what is left of its limits. Since 1.2.0. Sends \<tokens/\> and reads the room's listing.
 - `is_joined`: Whether we are joined to the room.
 - `join`: Join a room. Answers once the room has taken us in (its presence for us, status 110), or fails with the room's refusal as text, or when the room does not answer within 60 seconds (then an unavailable presence goes out and \<Error\> reports remote-server-timeout). Without `history`, a room whose archive was read here is asked for no history while it says it keeps an archive (urn:xmpp:mam:2 in its disco#info, this connection's or the last kept), the catch-up reading the absence from the archive; one that says it keeps none, or never said, is asked for the time since its newest stored message and five minutes more (since 1.2.0; before, every room read from its archive was joined with no history, and one that stopped archiving lost each absence). Before the presence the room is asked for our reserved nick (XEP-0045 7.12, disco#info node x-roomuser-item, once a session); a join whose nick the room refuses (conflict, or not-acceptable from a room that locks nicks down) goes once more under that reserved nick when the room named another, and answers with the nick it entered under (since 1.2.0). A join still unanswered when the stream is bound afresh (-autoreconnect, no resume) is written again on the new stream, so the room's answer comes to this session and not the dead one (since 1.2.0). The 60 seconds are a live stream's: a join asked while the link is down, or still unanswered when it goes, waits for the link as long as a request does (iq -offline-timeout), and with no limit while the host has suspended the session, and the room has its 60 seconds again on the stream that follows; the machine's sleep is not counted (since 1.2.2; before, a room joined while the link was down was given up as remote-server-timeout when the link came back after the minute). A roster contact's JID is refused before anything is written unless a bookmark names it, and a join whose disco#info answers with a user account (an account or PEP identity and no conference one) is given up, its presence taken back: either fails with "This is a contact, not a group chat" and \<Error\> not-acceptable, and the JID stays a contact for the session, its messages in its own chat (since 1.2.10; before, a join on a contact by mistake made it a room until a restart).
-- `join_by_link`: Join the room a XEP-0488 token invite URI names (xmpp:room@service?join;password=TOKEN), presenting its token as the join's password. Answers the room's bare JID once the room has taken us in, as join does. Since 1.2.0. A join with the URI's password, so it works in any room the token is a password of; a room's \<expired-token/\> fails it with "The invite link has expired".
+- `join_by_link`: Join the room a XEP-0488 token invite URI names (xmpp:room@service?join;password=TOKEN), presenting its token as the join's password. Answers the room's bare JID once the room has taken us in, as join does. Since 1.2.0. A join with the URI's password, so it works in any room the token is a password of; a room's \<expired-token/\> fails it with "The invite link has expired". Since 1.3.0 the room's disco#info is asked first (unless it is known as a MUC2 room): a MUC2 room redeems the token by muc2 join and its lobby is then joined without a password, so the token stays out of the bookmark.
 - `kick`: Kick an occupant (role none). Answers "" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.
 - `leave`: Leave a room.
 - `members`: Everyone with an affiliation to the room: its owner, admin and member lists, asked together, one entry per JID. A list the room will not show us is left out; only when it refuses all three is it an error.
@@ -3743,13 +3743,14 @@ MUC2 (https://ns.another.im/muc2/0, the MUC2 design), since 1.3.0: multi-channel
     Muc2Created = {channels: [Muc2Channel], room: jid}
     Muc2Hat = {title: string, uri: string, hue?: double, permissions?: [string], position?: int}
     Muc2Invite = {counter?: int, creator?: jid, delay?: int, expire?: timestamp_us, grant?: string,
-                  id?: string, label?: string, landing_url?: string, scope?: jid, token?: string,
-                  uri?: string, uses?: int}
+                  id?: string, label?: string, landing_url?: string, revoked?: bool, scope?: jid,
+                  token?: string, uri?: string, uses?: int}
     Muc2Joined = {room: jid, archives?: [Muc2Archive], nick?: string, occupant_id?: string,
                   permissions?: Muc2Permissions, subscriptions?: [Muc2Subscription]}
     Muc2Archive = {channel: jid, end?: timestamp_us, end_id?: string, start?: timestamp_us,
                    start_id?: string}
-    Muc2Permissions = {allow: [string], until?: timestamp_us, version?: string}
+    Muc2Permissions = {allow: [string], affiliation?: string, hats?: [Hat], until?: timestamp_us,
+                       version?: string}
     Muc2Subscription = {channel: jid, level: string}
     Muc2Overwrites = {overwrites: [Muc2Overwrite], version: string}
     Muc2Overwrite = {allow?: [string], deny?: [string], hat?: string, jid?: jid,
@@ -3760,10 +3761,10 @@ MUC2 (https://ns.another.im/muc2/0, the MUC2 design), since 1.3.0: multi-channel
                        nick?: string, online?: bool}
     Muc2Preview = {avatar?: string, description?: string, expire?: timestamp_us, inviter?: string,
                    members?: int, name?: string, online?: int, scope?: jid}
-    Muc2Room = {jid: jid, channel?: Muc2ChannelInfo, channels?: int, description?: string,
-                features?: [string], invite_create?: string, is_room?: bool, join_model?: string,
-                members?: int, mls?: bool, name?: string, online?: int, public?: bool,
-                token_invite?: bool}
+    Muc2Room = {jid: jid, affiliation?: string, channel?: Muc2ChannelInfo, channels?: int,
+                description?: string, features?: [string], hats?: [Hat], invite_create?: string,
+                is_room?: bool, join_model?: string, member?: bool, members?: int, mls?: bool,
+                name?: string, online?: int, public?: bool, token_invite?: bool}
     Muc2ChannelInfo = {kind: string, room: jid, category?: string, mls?: bool, position?: int,
                        privacy?: string, slow_mode?: int}
     Muc2RoomItem = {jid: jid, name?: string}
@@ -3777,20 +3778,20 @@ MUC2 (https://ns.another.im/muc2/0, the MUC2 design), since 1.3.0: multi-channel
 - `channels`: A MUC2 room's channels that we may see: the items of its space node (urn:xmpp:spaces:0 on the room JID), in their order. After muc2 join the room's item and retract notifications (headline, from the room JID alone) are told as \<ChannelsChanged\>.
 - `create`: Create a MUC2 room on a service (the \<create/\> IQ with the #roomconfig form); we are its owner. A refusal is the service's text, or in words by condition: conflict (the address is or was in use), jid-malformed, not-allowed, not-authorized (a wrong token), resource-constraint (the room limit), policy-violation (the rules not accepted). \<RoomChanged\> follows.
 - `create_channel`: Create a channel in a MUC2 room (\<create-channel/\>; manage-channels needed).
-- `create_hat`: Create or change a hat of a MUC2 room (the XEP-0317 create command with MUC2's muc2#hat\_\* fields; manage-hats). Answers the room's note.
+- `create_hat`: Create or change a hat of a MUC2 room (the XEP-0317 create command with MUC2's muc2#hat\_\* fields; manage-hats). Answers the hat's URI: the one the room's result form names (hats#uri), else the one asked for. Giving, taking and destroying a hat are muc assign_hat, unassign_hat and destroy_hat on the room's JID, which take MUC2's rooms as any XEP-0317 room.
 - `delete_channel`: Remove a channel of a MUC2 room (\<destroy/\> to its JID; manage-channels).
 - `destroy`: Destroy a MUC2 room and all its channels (\<destroy/\> to the room JID; owners only). \<RoomChanged\> with gone follows.
 - `hats`: A MUC2 room's hats with their positions and permissions (the XEP-0317 list command). Assigning, unassigning and destroying hats are muc assign_hat, unassign_hat and destroy_hat.
 - `invite`: Make an invite link to a MUC2 room (XEP-0488 \<request/\> with MUC2's \<invite/\>).
 - `invites`: The invites of a MUC2 room we may see (ours; an admin's: all), without their tokens.
-- `join`: Join a MUC2 room as a member (the native \<join/\> IQ to the room JID): membership, not a session; a text channel's chat is then muc join's. Errors in words by condition: registration-required (a knock filed, waiting for approval), not-authorized (an invite needed, or the token expired, used up or revoked), forbidden (banned), conflict (the nick is another member's), item-not-found, gone, redirect. On success the room's space node notifications are taken (\<ChannelsChanged\>) and \<Joined\> and \<PermissionsChanged\> follow. A member's join again is no new membership: the token is not used.
+- `join`: Join a MUC2 room as a member (the native \<join/\> IQ to the room JID): membership, not a session; a text channel's chat is then muc join's. Errors in words by condition: registration-required (a knock filed, waiting for approval), not-authorized (an invite needed, or the token expired, used up or revoked), forbidden (banned), conflict (the nick is another member's), item-not-found, gone, redirect. Each refusal is also \<JoinRefused\> with the condition and the application condition (approval-required for a knock filed), for a host to tell them apart without reading the words. On success the room's space node notifications are taken (\<ChannelsChanged\>) and \<Joined\> and \<PermissionsChanged\> follow. A member's join again is no new membership: the token is not used.
 - `leave`: End our membership of a MUC2 room (\<leave/\>); the room's only owner may not. \<Left\> follows; the space node's notifications are no longer taken.
 - `overwrites`: A MUC2 channel's overwrites (manage-channels or manage-hats).
 - `participants`: One page of a MUC2 room's members (\<participants/\> with XEP-0059).
 - `permissions`: Our own effective permissions in a MUC2 room or channel (\<permissions/\>). \<PermissionsChanged\> follows when the version moved.
 - `preview`: The card of an invite token, before joining (\<preview/\>).
 - `revoke_invite`: Revoke an invite by its id.
-- `room`: A MUC2 room or channel described (its disco#info: the #room and #channel forms, muc#roominfo, the features). A channel's answer is also learnt for its chat row (ChatEntry.muc2_room, muc2_kind).
+- `room`: A MUC2 room or channel described (its disco#info: the #room and #channel forms, muc#roominfo, the features). A channel's answer is also learnt for its chat row (ChatEntry.muc2_room, muc2_kind). For a room's JID our \<permissions/\> there are asked too, for member, affiliation and hats (our own standing, which the disco#info, the same for everyone, does not carry); they are told as \<PermissionsChanged\> when their version moved.
 - `rooms`: A MUC2 service's public rooms (disco#items node https://ns.another.im/muc2/0#rooms).
 - `services`: The MUC2 services of the account's server: its disco#items, each item's disco#info read, those advertising https://ns.another.im/muc2/0 kept. At most 50 items are asked. may_create is the per-requester https://ns.another.im/muc2/0#create feature.
 - `set_nick`: Change our nick room-wide (\<nick/\> to the room JID). forbidden (not a member), not-allowed (no change-nick), not-acceptable (empty, too long), conflict (another member's).
@@ -3808,19 +3809,19 @@ MUC2 (https://ns.another.im/muc2/0, the MUC2 design), since 1.3.0: multi-channel
 
 `Muc2Hat`: A hat of a MUC2 room, with MUC2's fields beside XEP-0317's. `hue`: Its XEP-0392 hue; absent when none. `permissions`: The permissions it carries. `position`: Its rank: a higher one outranks a lower. `title`: Its title. `uri`: Its URI.
 
-`Muc2Invite`: A MUC2 invite (a XEP-0488 token with MUC2's extension). `counter`: Its uses as granted; 0 for unlimited. `creator`: Who made it. `delay`: Its lifetime in seconds as granted. `expire`: When it expires; 0 for never. `grant`: member or admin. `id`: Its id, what revoke_invite takes. `label`: The issuer's label. `landing_url`: The https landing page carrying the link in its fragment; empty when the room gives none. `scope`: The channel it opens besides the room; empty for the room alone. `token`: The token; only when just made (the room keeps its hash alone). `uri`: The xmpp: link, xmpp:ROOM?join;password=TOKEN; only when just made. `uses`: How many times it was used.
+`Muc2Invite`: A MUC2 invite (a XEP-0488 token with MUC2's extension). `counter`: Its uses as granted; 0 for unlimited. `creator`: Who made it. `delay`: Its lifetime in seconds as granted. `expire`: When it expires; 0 for never. `grant`: member or admin. `id`: Its id, what revoke_invite takes. `label`: The issuer's label. `landing_url`: The https landing page carrying the link in its fragment; empty when the room gives none. `revoked`: Revoked: listed by invites, no longer admitting anyone. `scope`: The channel it opens besides the room; empty for the room alone. `token`: The token; only when just made (the room keeps its hash alone). `uri`: The xmpp: link, xmpp:ROOM?join;password=TOKEN; only when just made. `uses`: How many times it was used.
 
 `Muc2Joined`: A MUC2 room's answer to our native join. `archives`: Each subscribed channel's archive bounds. `nick`: Our room-wide nick. `occupant_id`: Our occupant id there (XEP-0421), the same in every channel of the room. `permissions`: Our permissions in the lobby. `room`: The room's JID. `subscriptions`: Our subscription levels.
 
 `Muc2Archive`: A subscribed channel's archive bounds, as a MUC2 join answers them (XEP-0313 metadata). `channel`: The channel's JID. `end`: Its time; 0 for none. `end_id`: The newest archived id; empty for an empty archive. `start`: Its time; 0 for none. `start_id`: The oldest archived id; empty for an empty archive.
 
-`Muc2Permissions`: A member's own effective permissions in a MUC2 room or channel (https://ns.another.im/muc2/perm/0 \<permissions/\>). `allow`: The permission ids held (muc2-perm-0 §3). `until`: While timed out: when the timeout ends; 0 otherwise. `version`: The room's permissions version; it changes with every hat, overwrite, privacy or affiliation change.
+`Muc2Permissions`: A member's own effective permissions in a MUC2 room or channel (https://ns.another.im/muc2/perm/0 \<permissions/\>). `affiliation`: Our affiliation in the room: owner, admin, member, or none for no member; empty when the service says nothing. `allow`: The permission ids held (muc2-perm-0 §3). `hats`: The hats we wear in the room by assignment. `until`: While timed out: when the timeout ends; 0 otherwise. `version`: The room's permissions version; it changes with every hat, overwrite, privacy or affiliation change.
 
 `Muc2Subscription`: What of one MUC2 channel reaches the member's bare JID. `channel`: The channel's JID. `level`: all, mentions, none or presence.
 
 `Muc2Overwrites`: A MUC2 channel's overwrites with the room's permissions version. `overwrites`: The entries. `version`: The permissions version; set_overwrites passes it back.
 
-`Muc2Overwrite`: One overwrite of a MUC2 channel: a hat's or a member's allow and deny there. `allow`: Permissions allowed. `deny`: Permissions denied. `hat`: The hat's URI; empty when jid names a member. `jid`: The member's bare JID; empty when hat names a hat. `until`: When it lapses; 0 for never.
+`Muc2Overwrite`: One overwrite of a MUC2 channel: a hat's or a member's allow and deny there. `allow`: Permissions allowed. `deny`: Permissions denied. `hat`: The hat's URI; empty when jid names a member. `jid`: The member's bare JID; empty when hat names a hat. `until`: When it lapses; 0 for never. The service keeps whole seconds: set_overwrites sends it rounded down to one.
 
 `Muc2Participants`: One page of a MUC2 room's members. `count`: How many match, when the room says; -1 when not. `first`: The page's first occupant id (XEP-0059). `last`: Its last occupant id: the next page's after. `participants`: The page, highest hat first, then by nick. `version`: The member list's version (m-N), for since.
 
@@ -3828,7 +3829,7 @@ MUC2 (https://ns.another.im/muc2/0, the MUC2 design), since 1.3.0: multi-channel
 
 `Muc2Preview`: The card an invite token shows before joining (the form https://ns.another.im/muc2/0#room-info). `avatar`: Its avatar's hash; empty for none. `description`: Its description. `expire`: When the invite expires; 0 for never. `inviter`: The issuer's nick. `members`: Its member count. `name`: The room's name. `online`: Members online. `scope`: The channel the invite opens; empty for the room.
 
-`Muc2Room`: A MUC2 room or channel described by its disco#info (muc2 room). `channel`: The channel's own form; absent when the answer carries none. `channels`: How many channels the room has. `description`: The room's description (muc#roominfo_description). `features`: Every disco feature it advertises. `invite_create`: Who may make invites: admins, moderators, members or hats:URI. `is_room`: True for a room JID (its lobby), false for one of its other channels. `jid`: The JID asked. `join_model`: A room's join model: open, knock, invite or closed. `members`: A room's member count. `mls`: Whether the room uses MLS. `name`: Its name (the room's, for a room; "Room · channel" for a channel). `online`: A room's members with a session. `public`: Listed publicly (muc_public). `token_invite`: The room hands out XEP-0488 invite links (urn:xmpp:muc-token-invite:0): a ?join;password= link's token is redeemed by muc2 join -token.
+`Muc2Room`: A MUC2 room or channel described by its disco#info (muc2 room). `affiliation`: Our own affiliation in the room, from our \<permissions/\> there (room JIDs only): owner, admin or member; empty when we are no member (or the room told nothing). `channel`: The channel's own form; absent when the answer carries none. `channels`: How many channels the room has. `description`: The room's description (muc#roominfo_description). `features`: Every disco feature it advertises. `hats`: The hats we wear in the room by assignment, from our \<permissions/\> there (room JIDs only). `invite_create`: Who may make invites: admins, moderators, members or hats:URI. `is_room`: True for a room JID (its lobby), false for one of its other channels. `jid`: The JID asked. `join_model`: A room's join model: open, knock, invite or closed. `member`: Whether we are a member of the room, from our \<permissions/\> there (room JIDs only; absent for a channel). `members`: A room's member count. `mls`: Whether the room uses MLS. `name`: Its name (the room's, for a room; "Room · channel" for a channel). `online`: A room's members with a session. `public`: Listed publicly (muc_public). `token_invite`: The room hands out XEP-0488 invite links (urn:xmpp:muc-token-invite:0): a ?join;password= link's token is redeemed by muc2 join -token.
 
 `Muc2ChannelInfo`: What a MUC2 room's or channel's disco#info says of the channel itself (the form https://ns.another.im/muc2/0#channel). `category`: The heading it is listed under; empty for none. `kind`: text, voice or feed. `mls`: Whether the channel is MLS-encrypted. `position`: Its place in the room's channel list. `privacy`: inherit, hats or explicit. `room`: The room the channel belongs to (a client never derives it from the channel's JID). `slow_mode`: Seconds between two messages of one member; 0 for none.
 
@@ -3843,6 +3844,7 @@ MUC2 (https://ns.another.im/muc2/0, the MUC2 design), since 1.3.0: multi-channel
 Events:
 
     muc2 <ChannelsChanged> {acc: jid, room: jid, changed?: [jid], removed?: [jid]}
+    muc2 <JoinRefused> {acc: jid, condition: string, room: jid, app?: string, text?: string}
     muc2 <Joined> {acc: jid, room: jid, nick?: string, occupant_id?: string}
     muc2 <Left> {acc: jid, room: jid}
     muc2 <PermissionsChanged> {acc: jid, room: jid, allow?: [string], channel?: jid,
@@ -3850,6 +3852,7 @@ Events:
     muc2 <RoomChanged> {acc: jid, room: jid, gone?: bool}
 
 - `<ChannelsChanged>`: A MUC2 room's channel list moved: its space node told of a channel made, changed, renamed, removed or hidden from us, or we made or removed one; muc2 channels has the new list.
+- `<JoinRefused>`: A muc2 join was refused: beside the words -onerror gets, the stanza error's conditions, so a host tells a knock filed (registration-required with approval-required) from a refusal without reading the words.
 - `<Joined>`: We became (or were again) a member of a MUC2 room: muc2 join's answer.
 - `<Left>`: Our membership of a MUC2 room ended through muc2 leave, or the room was destroyed.
 - `<PermissionsChanged>`: Our permissions in a MUC2 room or channel are known anew: from a join's answer, a permissions answer, or our own presence in a channel carrying \<permissions/\>.
