@@ -1131,7 +1131,9 @@ snit::type tacky_muc2 {
             set until [dict getdef $ow until 0]
             if {$until ne "" && $until != 0} {
                 if {![string is entier -strict $until]} { error "muc2 set_overwrites: until is microseconds" }
-                lappend attrs -until [FormatTimestampISO $until]
+                # The service reads whole seconds (XEP-0082 without a
+                # fraction); the expiry is rounded down to one.
+                lappend attrs -until [FormatTimestampISO [expr {$until / 1000000 * 1000000}]]
             }
             lappend rows $attrs
         }

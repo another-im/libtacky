@@ -1637,7 +1637,7 @@
         "deny": {"type": "list<string>", "doc": "Permissions denied."},
         "hat": {"type": "string", "doc": "The hat's URI; empty when jid names a member."},
         "jid": {"type": "jid", "doc": "The member's bare JID; empty when hat names a hat."},
-        "until": {"type": "timestamp_us", "doc": "When it lapses; 0 for never."}
+        "until": {"type": "timestamp_us", "doc": "When it lapses; 0 for never. The service keeps whole seconds: set_overwrites sends it rounded down to one."}
       }
     },
     "Muc2Overwrites": {

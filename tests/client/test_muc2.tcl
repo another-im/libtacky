@@ -555,7 +555,7 @@ test muc2-catalogue-labels \
     } -result {{id send scope channel kinds text label {Send messages}}}
 
 test muc2-overwrites-read-and-set \
-    {overwrites reads the channel's entries; set_overwrites sends the version and each entry by hat or jid with its expiry, and answers the new list} \
+    {overwrites reads the channel's entries; set_overwrites sends the version and each entry by hat or jid with its expiry in whole seconds (a fraction dropped), and answers the new list} \
     {*}$m2_env -body {
         on overwrites {apply {{iq p} {
             ok [j overwrites -ns $::NS_PERM -version p-8 {
@@ -566,7 +566,7 @@ test muc2-overwrites-read-and-set \
         set r [call overwrites -channel $DEV]
         set s [call set_overwrites -channel $DEV -version p-8 -overwrites [list \
             [dict create hat https://ns.another.im/muc2/hat/everyone allow {} deny {view}] \
-            [dict create jid mallory@test.example.com deny {send} until [expr {[clock scan 2026-11-22T00:00:00Z -format %Y-%m-%dT%H:%M:%SZ -gmt 1] * 1000000}]]]]
+            [dict create jid mallory@test.example.com deny {send} until [expr {[clock scan 2026-11-22T00:00:00Z -format %Y-%m-%dT%H:%M:%SZ -gmt 1] * 1000000 + 654321}]]]]
         set p [Payload [asked overwrites]]
         list [dict get $r version] [lmap o [dict get $r overwrites] { list [dict get $o hat] [dict get $o jid] [dict get $o deny] [expr {[dict get $o until] > 0}] }] \
             [xsearch $p -get @version] [lmap o [xsearch $p overwrite] { xsearch $o -get {@jid @deny @until} }]
