@@ -739,6 +739,9 @@ snit::type tacky_muc2 {
             }
         }
         if {$room eq ""} {
+            # The creator is the room's first member: its channel list
+            # moves by notifications from now on, as after a join.
+            if {$c ne ""} { catch {$client pubsub Remember $r $NS_SPACES muc2} }
             $client emit muc2 <RoomChanged> -acc [$self Me] -room $r -gone 0
         } else {
             $self ChannelsChanged $room [lmap ch $chans { dict get $ch jid }] {}

@@ -302,7 +302,7 @@ test muc2-channels-reads-the-space-node-in-position-order \
 # -- creating and changing --------------------------------------------------------
 
 test muc2-create-sends-the-roomconfig-form-and-answers-the-channels \
-    {create sends <create room=slug> with the #roomconfig form of the values given, answers the room and its channels, and tells <RoomChanged>} \
+    {create sends <create room=slug> with the #roomconfig form of the values given, answers the room and its channels, tells <RoomChanged> and follows the room's space node, as the room's first member} \
     {*}$m2_env -body {
         events RoomChanged
         on create {apply {{iq p} {
@@ -315,8 +315,8 @@ test muc2-create-sends-the-roomconfig-form-and-answers-the-channels \
         set p [Payload [asked create]]
         list [xsearch $p -get @room] [xsearch $p x field @var FORM_TYPE value -get body] [submitted $p] \
             [dict get $r room] [lmap c [dict get $r channels] { dict get $c kind }] \
-            [llength $::ev(RoomChanged)]
-    } -result [list proj ${NS}#roomconfig {name {{My Project}} template team public 0} proj@muc2.test.example.com {text voice} 1]
+            [llength $::ev(RoomChanged)] [c pubsub subscribedKinds $ROOM urn:xmpp:spaces:0]
+    } -result [list proj ${NS}#roomconfig {name {{My Project}} template team public 0} proj@muc2.test.example.com {text voice} 1 muc2]
 
 test muc2-create-a-refusal-is-told-in-words \
     {a conflict without the service's text reads as a taken address; the service's text wins where it gives one} \
