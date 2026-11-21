@@ -1,1116 +1,191 @@
 # Changes
 
-## Unreleased (1.3.0)
+## 1.3.0-beta1 — 2026-11-21
 
-Host-visible
-- Per-chat style, synced and sealed (urn:tacky:chatstyle:0,
-  docs/protocol/chatstyle-0.md): `chats set_style`, `clear_style`,
-  `style`, `styles`, ChatEntry.style and the event `chats <ChatStyles>`.
-  A chat's wallpaper (pattern, plain, image, none), accent, dim and blur,
-  and the account's default under no jid, on every device of the
-  account; a picture goes up encrypted to the personal storage, its key
-  only in the sealed item, and each device fetches and checks it once.
-  Without a personal storage the call fails "no personal storage" and
-  the rest of the style still syncs.
-- Delta Chat through the domain's mail gateway (urn:tacky:mail:0,
-  docs/protocol/mail-0.md): module `chatmail` (`status`, `contact`,
-  `invite`, `join`, `prefs`, `create_group`, `add_member`,
-  `remove_member`, `rename_group`, `set_group_avatar`; events `<SecureJoin>`, `<Verified>`, `<NoKey>`) and
-  the account's OpenPGP key, module `ox` (XEP-0373: `status`, `ensure`,
-  `backup`, `restore`; `<State>`). Delta Chat chats are ordinary chats;
-  their rows carry `encryption` `openpgp`, and `untrusted_sender` true
-  while the signing key is not one SecureJoin verified; a mail this
-  device cannot open (no key yet, not fetched, not decrypted) is the
-  notice `unreadable:urn:xmpp:openpgp:0`, no lock. Installation
-  setting `mail_enabled` (unset is on). A build with `WITH_OPENPGP=0`
-  advertises neither `urn:tacky:mail:0` nor the XEP-0373 key list's
-  `+notify`, and `ox ensure`/`backup`/`restore`, `chatmail invite`,
-  `join` and the group verbs answer `{TACKY NOT_BUILT openpgp}`.
-- XEP-0374 (module `ox`): `<signcrypt/>` messages composed and opened
-  with the account's key; a received 1:1 one is an `openpgp` row; disco
-  `urn:xmpp:openpgp:0` where OpenPGP is built.
-- Packages with no XMPP session for the Delta Chat gateway: `tacky::xmpp::chatmail`
-  gains `decrypt` (a mail opened and read with the rules of who signed it);
-  the new `tacky::xmpp::chatmail::ox` holds XEP-0374 `signcrypt`/`opencrypt`
-  and XEP-0027's `legacy_encrypt`/`legacy_decrypt` on keys and bytes. The
-  modules call them; both are in the handbook's Tcl reference. The
-  translation for the user's other OpenPGP clients is the gateway's alone
-  (mail-0.md "Companion"); a device has no such mode.
-- `tacky::crypto::openpgp encrypt -format auto|v1|v2` (C ABI: flags in
-  `compress`, `TACKY_CRYPTO_OPENPGP_V1`/`_V2`): `v1` writes v3 PKESKs
-  naming the key ids and SEIPDv1 AES-256, what GnuPG reads; XEP-0374 and
-  XEP-0027 (`chatmail::ox`) use it, chatmail keeps `auto`. Held to GnuPG
-  2.4 by tacky-crypto/tests/openpgp_gnupg.rs where gpg is installed.
-- `-timestamp` removed from every method; use `-id` (`-message_id` for
-  `groupcall join` and `message select_action`). A call that still passes
-  it is an error ("-timestamp was removed in 1.3.0"), and `message retry`
-  no longer reads a number no row has as its id as a stamp. The 32
-  methods: calls hide, chats pin_message/unpin_message/view, chatsync
-  pin_message/unpin_message, file request_direct, groupcall join/decline,
-  muc accept_invite/decline_invite and message clear_reactions, edit,
-  forward, mark_displayed, mark_own_read, mark_p2p_received,
-  mark_p2p_state, moderate, raw_xml, react, readers, resend, retract,
-  retry, retry_upload, revisions, select_action, send_direct, set_caption,
-  thread_id, uploaded. Events still carry `-timestamp` beside `-id`, and
-  `schedule`'s and `geoloc publish`'s own stamps stay.
-- Matrix is on by default: `matrix_e2e_enabled` unset is `1` (it was
-  `0` in 1.2). An account whose server has no Matrix gateway registers
-  no device, uploads no keys and advertises neither
-  `urn:tacky:matrix-e2e:0` nor `urn:tacky:matrix-rtc:0` until one is
-  found among its server's items (a roster transport only when the
-  server lists none); `0` still turns
-  it all off. The cross-signing seeds still reach only the own devices
-  the user verified.
-- XEP-0495 Happy Eyeballs is on by default: the installation setting
-  `happy_eyeballs` unset (or anything but `0`) now races each SRV
-  priority's targets; `0` turns it off (before, only `1` turned it on).
-  A proxied account still never races: it dials the proxy once.
-- Matrix key backup (`m.megolm_backup.v1.curve25519-aes-sha2`): the
-  account's Megolm sessions go up encrypted to the gateway's server-side
-  key backup and a new device reads its history back from it. On by
-  default while Matrix E2EE is on; the key is sealed to the account's
-  verified devices and shown as a recovery key only on request.
-  `matrix backup_status`, `backup_enable`, `backup_disable`,
-  `backup_recovery_key`, `backup_restore ?-recovery_key?`, event
-  `matrix <BackupChanged>`, type `MatrixBackupStatus`. A gateway without
-  it answers feature-not-implemented and nothing changes. Tried against
-  a fake gateway only.
-- The Matrix gateway is the one the account's server lists; a roster
-  transport is taken only when the server lists none, and once registered
-  the gateway is pinned to the account (another listed later is logged,
-  never switched to).
-- A Matrix row opened with a session restored from the key backup has
-  `sender_fp` `backup` and `untrusted_sender` true: the backup's data is
-  not authenticated, so it names no sending device. Such a session never
-  replaces one that came over Olm or from a verified device.
-- A typed Matrix recovery key (`matrix backup_restore -recovery_key`) is
-  blanked in a `<MethodError>` trace and the logs, as a password is.
-- Matrix key backup: a put refused `conflict`/`item-not-found` again and
-  again asks the version after the back-off (reset only by a put that
-  goes up), and a device makes a backup unasked once a connection.
-- Matrix key backup: a `backup_disable` (or another device's sealed off)
-  wins over a create in flight: the version it made is deleted.
-- A file's caption in an encrypted Matrix chat is Matrix's own (MSC2530,
-  spec v1.10): the file event's `body` beside its `filename`, a reply on
-  that event, an album's caption on its last file, where 1.2 sent a text
-  after the file. A received `body` beside a `filename` that differs is
-  the row's body, its caption.
-- `message send_location` into an encrypted Matrix chat sends an
-  `m.location` (geo_uri and MSC3488's location, the place's name) where
-  it was refused `{MATRIX REFUSED location}`; an `m.location` received
-  is a location row as an XMPP peer's `<geoloc/>` makes, also when its
-  key comes late.
-- `stickers send` into an encrypted Matrix chat sends an `m.sticker`
-  (body the sticker's name, info its type and size, the picture an
-  EncryptedFile uploaded as a file's) where it was refused; an
-  `m.sticker` received is a XEP-0449 sticker row with no pack.
-- `message forward` into an encrypted Matrix chat (from any chat but an
-  OTR or MTProto one) sends what was said as it is, as Element forwards:
-  an `m.text` of its words, a file as a media event of its own,
-  encrypted and uploaded anew; the forward header stays on our row. A
-  forward out of an encrypted Matrix chat into another chat is still
-  refused `{MATRIX REFUSED forward}`.
-- A Matrix reaction is taken back from any of the account's devices:
-  a device keeps our reaction made elsewhere under its carbon's XMPP id
-  until the gateway's `<sent/>` (now sent to every device of the
-  account bound to the gateway) tells its event id, or asks
-  `<event-id/>` before redacting; a peer's reaction or reply to our
-  message sent from another device is matched by that event id.
-- A Matrix chat whose room a device knows only from the Megolm session
-  of our own carbon counts as encrypted (it counted as plain, and that
-  device's next send went the plain way).
-- MatrixRTC: `groupcall decline` of a Matrix ring sends MSC4310's
-  decline to the room, and the callee's decline of a call we started in
-  a Matrix DM ends it (`<Left>` and `<State>` reason `declined`, the call
-  row `declined`); in a room the decliners are listed in the state's new
-  `declined`.
-- MatrixRTC and legacy Matrix calls crossing in one DM: the first one
-  rings and the second is turned away (a legacy invite answered busy, a
-  MatrixRTC ring declined), told as `groupcall <Warning>` with the new
-  code `call-crossed`; our unanswered legacy call gives way to the
-  peer's MatrixRTC call, which is joined. Before, the newer call won.
-- MatrixRTC screen sharing: `groupcall set_screen_share -jid -enabled`
-  shares the screen as LiveKit's second video track (TrackSource
-  SCREEN_SHARE), `groupcall <ScreenShare>` tells ours and a participant's,
-  and GroupcallState gains `screen` (ours) and each participant `screen`
-  (their screen's stream). The page captures it on the new
-  `calls <MediaAddScreen>` / `<MediaRemoveScreen>`; on webrtc only in a
-  call joined without the camera (one video sender per pc); the host app
-  is refused. `tacky::media removeTrack` is new (the page only).
-- MatrixRTC reads an older client's call membership under
-  `<mxid>_<device>`, writes generation A when the gateway refuses a
-  sticky (generation B) membership, and names a gateway's limit in the
-  warning, as matrix-rtc-0.md has the gateway's wire.
-- MatrixRTC: our unanswered legacy call in a DM gives way to an RTC call
-  only when the DM's peer rings it; a third member of the room rings as
-  anyone does.
-- `groupcall set_mute -jid -enabled` mutes our microphone in a group
-  call, and GroupcallState gains `muted`: a Muji call's legs each send
-  XEP-0167's `<mute/>` (a leg that comes up later starts muted), a
-  MatrixRTC call tells the SFU (LiveKit's mute of our audio track), so
-  Element Call shows us muted; a backend that owns the microphone stops
-  sending it, a host or page that owns its track follows `muted`.
-- MatrixRTC: the camera turned on in a call joined without it is
-  announced to the SFU, and `video`/`camera` on in the state, only once
-  the backend's new offer carries the video; a backend that cannot add
-  it (the page's `calls media_failed` after `<MediaAddVideo>`, or an
-  offer without it) leaves the camera off with a `groupcall <Warning>`.
-  Before, the SFU held a dead video track and the state said on.
-- MLS: a member's message found in the room's archive before that
-  member's OMEMO identity was fetched (a commit of the same page added
-  it) is held as a sealed placeholder and read once the identity is here,
-  instead of being counted unread for good (interop #39 section 5, bug 4).
-- MLS: a one-time key package 42 days old (half of OpenMLS's 84-day
-  lifetime) is retracted and replaced at the next top-up, so an adder
-  does not find only expired ones and fall back to the last-resort
-  package (mls-0.md §3.2).
-- MLS: welcomes for a room not joined yet are held per sender (four
-  rooms each, 64 in all) instead of in one 16-room list, so one account
-  naming many rooms no longer pushes a member's welcome out.
-- MLS: `omemo wipe_own_device` and `wipe_own_devices` retract the MLS
-  key packages of every device they take off all our OMEMO lists, so a
-  member whose copy of our device list is older adds no dead device to
-  a new group.
-- MLS: a room's MLS message (application or commit) that comes from no
-  room this client knows, such as a user JID's chat message, makes no
-  room state and sends no `hello` back; it is an unreadable row.
-- urn:tacky:history-transfer:0 (new module `historytransfer`, spec
-  docs/protocol/history-transfer-0.md): a device of the account that
-  read the OMEMO history hands it to another device of the account
-  that could not, after both screens showed the same seven emoji (a
-  code from a committed per-transfer key exchange, `sas` indices,
-  `sas_emoji`, `sas_names`) and both users said yes; OMEMO trust is
-  left as it was, secret chats and non-OMEMO rows never go, and a
-  device that keeps asking is backed off. Methods `devices`, `request`,
-  `confirm`, `cancel`, `part_uploaded`, `part_fetched`, `part_failed`;
-  events `<Accepted>`, `<Requested>`, `<Progress>`, `<Upload>`,
-  `<Download>`, `<Done>`, `<Failed>`; a handed-over row has
-  `Message.transferred_from` (the sending device's id) and no
-  `sender_fp`. Contributed (PR #40), with the review's changes.
-  The read mark after a transfer stops below a message the receiving
-  device got itself and has not read (never at a notice, a call log or a
-  retraction, which are never unread); `mls` rows go and are kept as
-  `omemo` ones are.
-  From asxpi's later review fixes: each chat that gained rows is told
-  message `<CatchupDone>` with the count, so a host reads an open chat
-  again (a handed-over row never alerts); the sender's `<Done>` waits
-  for the receiver's new `<done/>`, that it kept the rows (`<Progress>`
-  phase `wait` until then); a device answers at most 5 requests with
-  its transfer key in 10 minutes, whoever asks (`busy`), and a request
-  not revealed yet gives way to the next (its device not backed off; a
-  request refused for the gap or the count displaces nothing); a part is held to the size and
-  rows its ticket names; a run of unreadable messages is read again off
-  what it still counts and stands at the last of them.
-- urn:tacky:history-relay:0 (new module `historyrelay`, spec
-  docs/protocol/history-relay-0.md): a device asks the account's other
-  devices that the user verified (OMEMO's own verification, both ways)
-  for the messages it cannot read, by their ids, after a catch-up, when
-  such a device comes online or is verified, after a history transfer,
-  or on `historyrelay ask`; a verified device answers by itself, at most
-  2000 messages an hour, sealed to a one-time key of the request and
-  padded; an unverified device is told nothing. OMEMO and MLS rows
-  only, never a secret chat's; a kept row has `Message.transferred_from` (the
-  holder's device id) and no `sender_fp`. Event `<Relayed>` (`count`,
-  `chats`, `device`); the setting `history_relay` `0` turns both sides
-  off. Contributed (asxpi), with the design's changes. From asxpi's
-  later commits: it also asks 10 s after each session's start (runs an
-  earlier build left stale settled first), looks again every 15 s, 20
-  times, while there is nobody to ask, asks again for what an answer
-  left out for its size, and tells each chat message `<CatchupDone>`
-  as a transfer does.
-- historyrelay: a resource of the account that claims a verified device
-  in `<info/>` and then does not answer as that device no longer keeps
-  the device's own resource from being asked: its claim is forgotten, and
-  a resource let be matches no device.
-- A row another device of ours handed over (`Message.transferred_from`)
-  that stands above the read mark is no longer counted unread (`chats`
-  entries, `chatlist` unread and mentions), as it never alerted: the
-  badge and the alerts agree. A store's `chat_message_unread` index is
-  made again once, with the column.
-- Matrix key backup: a session restored from the backup no longer
-  cancels this device's key request to its own verified devices; when one
-  of them answers (or the sender's device shares the key over Olm), the
-  rows opened from the backup are re-marked with the sending device's key
-  (`sender_fp` no longer `backup`).
-- historyrelay: a holder's own message that has no stanza-id yet (sent
-  before its catch-up filled one) is found by its origin-id and sender
-  and handed over, where it was `<missing/>`, and the asker keeps it under
-  the stanza-id it asked by.
-- historyrelay: `<info/>` waits 30 s (was 5 s), long enough behind a large
-  answer on a shaped stream; an `<info/>` or a request not answered in
-  time lets that device be a minute (was 10) and asks it the same again.
-- XEP-0369 MIX channels (module `mix`, reserved since 1.1.6): `mix join`
-  and `leave` through the account's own server (XEP-0405 MIX-PAM),
-  `list`, `create`, `destroy`, `info`, `participants`, `messages` (the
-  channel's MAM archive), `set_nick`, `register_nick`, `retract`,
-  `invite`, `config`, `set_config`, `access`, `set_access`; events
-  `<Changed>`, `<ParticipantsChanged>`, `<PresenceChanged>` (XEP-0403)
-  and `<Invited>` (XEP-0407). A channel's chat is `channel?join`, its
-  rows as a room's (sender `channel/nick`, the participant id as
-  `occupant_id`), `message send` to it writes to the channel; the chat
-  list names it kind `mix`, source `mix`. OMEMO is refused in a channel.
-- `roster get` leaves out the XEP-0369 channels the server keeps in the
-  roster; the roster get carries `<annotate/>` once the account's server
-  names urn:xmpp:mix:pam:2 (the roster fetched again whole once per
-  store, when the server is first seen a PAM one; later sign-ins ask
-  with their roster version).
-- urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2 are advertised.
-- MIX: a channel message is ours only from our own participant id; a
-  `<submission-id/>` only picks which pending send it confirms, so
-  another participant's forged one stays their row under their nick.
-  Only the channel's own `<mix/>` stamp is read (core:0 beside a
-  sender's core:1 on ejabberd 26.09, else the namespace the channel is
-  seen to stamp alone, kept with the channel in the store, so a restart
-  does not read a sender's own `<mix/>` first).
-- XEP-0503 spaces: `spaces list` keeps what it read and follows the
-  space nodes' notifications (`<Changed>` on each), answering later
-  calls with nothing sent; `spaces browse -jid SERVICE` lists another
-  service's spaces (XEP-0462 filter where offered); Space has `banner`
-  and `subnodes`; `ChatEntry.space_verified` says whether the room's
-  space lists it (§5.5).
-- XEP-0503 §5.5: a room's claimed space is checked only against our own
-  server's pubsub service or a space we keep; a claim naming another
-  service is left `space_verified` false and nothing is sent to it.
-- XEP-0463: a room followed through MUC/Sub without joining keeps its
-  affiliations version moving with the changes the room relays, so its
-  next join asks only for what changed since.
-- With `omemo auto_trust` on, the account's disco#info (and caps ver)
-  names `urn:xmpp:tm:1` and `urn:xmpp:atm:1` (XEP-0434, XEP-0450), and
-  no longer does once it is turned off.
-- With auto trust on, a XEP-0450 trust message kept by the archive (sent
-  while the account was offline, by its other devices or a contact's) is
-  read by the catch-up as a live one would be, each stanza once:
-  `<TrustSynced>` and the trust changes follow it.
-- `microblog create_feed` makes a community's feed with
-  `pubsub#deliver_payloads false` (XEP-0472's base profile); its
-  notifications name the item alone and are fetched before `<Post>`.
-- The account's first new post on its microblog writes the node's
-  XEP-0277 metadata item (id 0, a `<feed/>`) when the node lacks one;
-  `microblog feed` reads it (MicroblogFeed `atom_id`, `author`,
-  `author_jid`, `updated`, and its title where the node has none).
-- `microblog publish -geoloc {lat lon}` puts the post's place in its
-  entry (XEP-0277 §6); MicroblogPost gains `lat` and `lon`.
-- `microblog publish -xhtml` publishes rich content (`<content
-  type='xhtml'>`, any feed). MicroblogPost `xhtml` is now sanitised to
-  XEP-0071's recommended elements and safe links, bounded, and comes
-  from the content as well as the title (before: the title's markup as
-  it came).
-- `microblog publish` refuses a post without enclosures to a gallery
-  feed (XEP-0472's gallery profile, read from the node's disco#info).
-- `microblog posts` takes `-after` (an RSM page forwards); new
-  `microblog posts_page` answers a MicroblogPage: the posts with the
-  service's RSM `first`, `last` and `count`. Offline, `after` = the
-  last id answered gives the next (older) kept posts and `before` =
-  the first the newer ones.
-- `microblog react` and `microblog attachments` take `-item`: any
-  pubsub item of the node named, not only a post (XEP-0470). A peer's
-  reaction is read up to 64 UTF-8 bytes, as `react` takes one (it was
-  64 characters).
-- The account's store keeps the posts of its own, its contacts' and
-  followed feeds (at most 512 a feed, 64 KiB a post: a bigger one is
-  told but not kept); `microblog posts` and
-  `posts_page` answer from it while not connected, and `<Post>` is told
-  once per post and version (a read also tells what is new to it); a
-  purge or delete of the feed, or a read of its newest posts that shows
-  a kept one gone (retracted while away), drops it, told `<Retracted>`.
-- `stories publish` gives the stories node XEP-0501's `pubsub#type` and
-  `pubsub#item_expire` (from `-expires`); a contact's story expires by
-  their node's `pubsub#item_expire` (its disco#info meta-data), a day
-  when it names none (`Story.expires`); a retraction that comes while
-  that is asked takes the story out of what waits for it.
-- An own story published on another device is kept as this device's
-  own are and retracted from here when it expires (its published time
-  and the node's `pubsub#item_expire`).
-- `stories mark_viewed` is the account's: views go to its other devices
-  through a sealed list of ours, `urn:tacky:stories-viewed:0`
-  (docs/protocol/stories-viewed-0.md), joined by union, each until its
-  story expires, at most 512 written and read (the latest to expire), so
-  two devices over that agree after one round.
-- `stories <Retracted>` also tells a kept story that expired, at its
-  expiry or at the first `<Ready>` after it, and one pushed out of the
-  store: at most 512 are kept, 64 of one person's (one contact's burst
-  no longer takes everyone else's); one never kept is not told
-  `<Published>`.
-- XEP-0482: an invite to a direct Jingle session (`<invite><jingle
-  sid/></invite>`) is a `call_invite` row carrying `sid` (no room) and,
-  live in a 1:1 chat, rings as `calls <Incoming>`; `calls accept` and
-  `calls reject` answer it with XEP-0482's `<accept/>` and `<reject/>`
-  and the session-initiate with that sid is taken as after a proceed.
-  `groupcall join` on such a row says to use `calls accept`.
-- XEP-0482: an invite to a direct Jingle session whose `<jingle jid/>`
-  names another account than the inviter's is no call invite (no row,
-  no ring): the session's peer is always the account the stranger rule
-  (`calls_from_strangers`, which governs these invites too) judged and
-  `calls <Incoming>` names.
-- XEP-0482: another device of ours accepting or rejecting an invite to a
-  direct Jingle session stops its ring here at once (`calls <Ended>`
-  outcome `other_device`, no missed call), and `calls accept` here can
-  no longer send a second `<accept/>`.
-- XEP-0298: a conference-info user whose entity is not an `xmpp:`,
-  `sip:`, `sips:` or `tel:` URI (an `xmpp:` one must name a valid JID)
-  is dropped from `calls conference_info` and `<ConferenceInfo>`, with
-  a log line.
-- XEP-0298: a conference-info document is read to its first 1024 users,
-  kept or dropped (256 kept at most, as before), its dropped users told
-  in one log line, and a user entity with a control character in it is
-  dropped.
-- XEP-0507: a video content's categories are written as RFC 4796's
-  `a=content:` into the SDP handed to the media backend, and an SDP's
-  `a=content:` (a Matrix peer's) is read as the video's categories, so
-  it reaches `CallRow.category`.
-- XEP-0483: `meetings services` also walks the server's disco#items
-  (the first 50 items) for meeting providers and answers their types
-  too; new `meetings providers` answers each provider (MeetingProvider:
-  jid, types), and `meetings create` takes `-to`, defaulting to the
-  provider of its type.
-- XEP-0483: meeting invitations, sent and received (the newest 256),
-  are kept in the account's store, so `<Answered>` and `<Retracted>`
-  after a restart are still told and `accept` still carries the meeting.
-- XEP-0483: `meetings accept`, `reject`, `leave` and `retract` naming a
-  known invitation with `-jid` another chat than its own are refused
-  (`MEETINGS NOT_FOUND`), nothing sent: the meeting's URL, its bearer
-  secret, and an answer in the clear never go to another chat.
-- XEP-0483: invitations are named as XEP-0482 0.1.0 section 3.1 has
-  answers name them: in a room the room's stanza-id, elsewhere the
-  origin-id, else the message id. `meetings <Invited>` in a room tells
-  the stanza-id (it told the message id), our answers name it, and an
-  answer to our invitation to a room naming its stanza-id is
-  `<Answered>`; an answer naming the message id still finds it.
-- XEP-0483: in a chat whose OMEMO is on, meeting invitations and answers
-  go inside an OMEMO 2 envelope as group call invites do (the invite
-  with XEP-0384's fallback body beside it) instead of being refused;
-  `MEETINGS ENCRYPTED` now means only that no device of the chat can
-  read an envelope (OMEMO 0.3 alone). An answer to an invitation that
-  came in the clear goes in the clear.
-- XEP-0518: held invoices outlive a restart (`payment invoices` lists
-  them again, `pay` takes them, a pending retry is armed again); at
-  most 64 are held, the oldest going first, a lapsed one dropped; a
-  refused message's invoice goes once its row is no longer failed
-  `payment-required`.
-- XEP-0518: a refused IQ's caller waits while its invoice is held, and
-  the paid retry's answer (result or error) is its; only a request the
-  host asked for waits, and no longer than its own timeout, at which (or
-  at `dismiss`, a lapse, the account's disable or close) it hears the
-  refusal, the invoice staying for `pay`; the library's own requests
-  (disco, archive paging) hear the refusal at once. With nobody waiting
-  the paid retry's result is `<Receipt>` (reference "").
-- XEP-0518 section 7: a XEP-0158 CAPTCHA form with the
-  `urn:xmpp:payment:0` field is `<InvoiceRequired>` of kind `captcha`
-  with the challenge's id (`-challenge`, `Invoice.challenge`); `pay`
-  answers the form with the session in that field. The other fields
-  stay the host's (`captcha answer`, which drops the invoice).
-- XEP-0491: in a chat or room whose OMEMO is on, `webxdc send_update`
-  and `send_realtime` seal the update or data in an OMEMO 2 envelope
-  instead of refusing; `WEBXDC ENCRYPTED` is left for a chat none of
-  whose devices reads OMEMO 2. An update sent while the keys are being
-  fetched waits for them, realtime data does not.
-- XEP-0509 (setting `iap` `1`, still off by default): the server's
-  config version and offer are kept in the account's store, so the
-  first dial after a restart pipelines too; dropped on a mismatch or a
-  changed server. Nothing new for the host to store.
-- JIDs are prepared with NFC and checked against PRECIS (RFC 8264) by
-  tacky-core's Unicode tables: a decomposed JID is the precomposed one,
-  and a part holding an unassigned, default-ignorable or control code
-  point, a lone joiner or an unjoined Hangul jamo, or a localpart
-  holding a compatibility form, is no JID. New core commands
-  `tacky::core::text::normalize` and `tacky::core::text::precis`, and
-  the C calls `tacky_text_*` (tacky_ffi.h).
-- RFC 7622: a received JID is no longer held to PRECIS, so an occupant
-  or contact whose name a stringprep server let through (a middle dot,
-  a katakana middle dot, a tatweel, a Hangul filler) is shown again as
-  in 1.2; the PRECIS check applies to what we write (`account add` and
-  sign-in, invitation links, our nick at `muc join`).
-- A `<delay/>` naming our server or account in the offline flush or a
-  resumed stream's queue is believed only from a minute before the
-  previous stream was last heard alive (on our clock, a believed stamp
-  moved onto it by the server offset first; five
-  minutes when its offset is unknown); an earlier one is a peer's
-  backdating and the row takes the arrival time.
-- A peer's XEP-0232 software information form is read from its caps:
-  the presence's `client` gains `software`, `software_version`, `os` and
-  `os_version`, and `caps software_version` answers from the form when
-  the resource has one (new reply field `source`: softwareinfo or
-  version), asking XEP-0092 only otherwise.
-- BLAKE2b-256 and BLAKE2b-512 (XEP-0300) are computed, checked on
-  received files and advertised; `tacky::crypto::digest`, `hmac`,
-  `pbkdf2` and `digest_file` take `blake2b-256` and `blake2b-512`, and
-  tacky_crypto.h has `TACKY_CRYPTO_BLAKE2B_256` (6) and `_512` (7).
-  Outgoing files are still hashed with sha-256 alone.
-- MLS for rooms, experimental (`urn:tacky:mls:0`, docs/protocol/mls-0.md):
-  the `mls` module (`available`, `enable`, `disable`, `status`, `members`,
-  `<Status>`), only in a build made with `WITH_MLS=1` (off by default;
-  native and Android). `enable` is refused with `not_available`,
-  `not_private`, `members_without_mls`, `members_untrusted` or
-  `too_many_devices` (the JIDs on the lines after the reason); MlsStatus
-  and `<Status>` carry `on`, `ready`, `members`, `people`, `epoch`,
-  `strangers` and `full`; `members` answers MlsMember (`jid`, `device`,
-  `fingerprint`, `trust`). Its rows are `Message.encryption` `mls`, with
-  the sender's OMEMO fingerprint as `sender_fp` and `untrusted_sender` as
-  OMEMO's; a sealed message this device is in no group for is
-  `unreadable:urn:tacky:mls:0`. A notice of type `mls_stranger` (`jid`,
-  `device`, `by`) tells a device a member added whose JID has no
-  affiliation. `library version` lists `mls` in `known` always and in
-  `protocols` when built; `tacky_protocols()` has `TACKY_PROTOCOL_MLS`
-  (0x40; OpenPGP's is 0x20).
-  A welcome is taken only for a room the client is in, for that room's
-  group, made by the account that sent it, a member of the room, and only
-  when the device asked for one (no group yet, its own group's first
-  commit unapplied, or a `rejoin` it said, the welcome then coming from a
-  leaf of its group for a later epoch); a device says `rejoin` only for a
-  message from an occupant of its group that does not open (mls-0.md §3.4,
-  §3.5).
-  A commit that does not apply drops nothing: a device's own pending
-  commit still counts when the room hands it back, and a device making the
-  room's group keeps it, says `hello` (`<Status>` `ready` 0, what is sent
-  held) and sends its first commit again when no welcome comes within 2
-  minutes (mls-0.md §3.7).
-  A groupchat message to an MLS room is sealed when it has any child not
-  on the list that stays outside, not only a known content child: a
-  bodiless live location, or an extension added later, no longer goes in
-  the clear (mls-0.md §3.3).
-  What an MLS message in a room is goes by the message itself, not the
-  `type` its sender wrote: a commit sent as `application` is taken as a
-  commit, an application message sent as `commit` is opened, and a commit
-  of ours that no longer applies when the room hands it back no longer
-  leaves what is sent to the room waiting until a restart (mls-0.md §3.3).
-  `enable` on a device that is out of a room's existing group (it held
-  one, turned MLS off, said `hello`, or saw the room's MLS messages) no
-  longer makes a second group: it says `hello` and waits, and makes the
-  group only when no welcome comes within 2 minutes (mls-0.md §3.8).
-  A device whose leaf is in a room's group but whose welcome never
-  opened (a key package another welcome used, a welcome lost) is added
-  again: its `hello` makes the next speaker remove that leaf and add it
-  anew in one commit, and a member's welcome that does not join makes it
-  say `hello` at once (mls-0.md §3.5).
-  A commit of ours that the room has not handed back, and the welcome it
-  owes, are kept with the room's state: after a restart the room's echo
-  still counts and the welcome goes; a commit the room never hands back
-  is written again after 30 s, 1, 2, 4 and 8 minutes, then dropped and
-  its change made again, so what is sent to the room no longer waits for
-  good (mls-0.md §3.7).
-  A device reads its key-package node back once a session: a live item
-  the node lacks (a publish that failed, an item the server evicted, a
-  node purged) is published again, and an item of the device it holds no
-  more (a retract that failed) is retracted (mls-0.md §3.2).
-  A member's message that comes before this device fetched the sender
-  device's OMEMO identity is no longer opened and lost: the identity is
-  fetched and the message read then (one from the archive is counted as
-  unread, for the history relay); the identities of a group's leaves are
-  fetched at a welcome and after each commit, and a leaf is not removed
-  for a credential not checked yet (mls-0.md §3.3).
-  A device a member adds whose credential does not check is counted in
-  `strangers` and told as an `mls_stranger` notice with `jid` '' and
-  `device` 0; the notice's `by` is the committer's JID only when its own
-  credential checks, '' otherwise (mls-0.md §4).
-  An MLS welcome from a room member who is no contact is no longer
-  dropped by the stranger rule (`messages_from_strangers` off): a bare
-  welcome (no body, hints, ids and a delay only) for a room the account
-  knows passes, live and from the archive, and the mls module checks the
-  sender as before (mls-0.md §3.4).
-  mls-0.md §3 states the wire format OpenMLS already used: every message
-  of a group, commits and proposals included, is a `PrivateMessage`
-  (RFC 9420 §6.3) and a `PublicMessage` is refused; base64 is strict, no
-  whitespace or line breaks.
-- `newtimestamp` (Message, message `<Confirmed>`) is still sent in 1.3,
-  deprecated, and goes in 1.4; the schema said 1.3. Name the row by `id`.
-- `message send_file -animation 1` and an album file's `animation` 1 send
-  a GIF, WebM or MP4 as an animation: its share's XEP-0446 `<file/>`
-  carries `<animation xmlns='urn:tacky:animation:0'/>` (animation-0.md),
-  in the clear or inside OMEMO, and our row is `kind` `animation`. Any
-  other media type is refused in words; nothing is converted. A Telegram
-  secret chat sends it as an animated document; Matrix and mail chats send
-  the plain file.
-- XEP-0439 Quick Responses are sent: `message send -responses {value …}
-  -actions {{id I label L} …}` writes them beside the body with their
-  lines ("[Yes] [No]") after the words and the XEP-0428 fallback naming
-  them, inside the OMEMO 2 envelope in an encrypted chat; our row keeps
-  `actions`/`responses`. `message edit` takes the same arguments (an empty
-  list takes them away, one not given is kept). Refused in a room and in a
-  secret chat; Matrix and mail chats get the lines as text. A peer's press
-  of an action of ours is the new event `message <ActionSelected>`
-  {chat id message_id from}.
-- A tag's chosen and excluded chats can be per account: TagFilter's
-  `chat_accounts` and `exclude_accounts` (chat bare JID to account bare
-  JIDs), synced as urn:tacky:tags:0's `<chat acc='...'/>` and
-  `<exclude acc='...'/>` (docs/protocol/tags-0.md); `tags set` refuses a
-  key not in `chats` or `exclude`. A version before 1.3.0 ignores `acc`.
-- Members-only rooms get a notice row when who belongs changes: content
-  type `muc_membership`, kind `joined`, `left`, `removed`, `banned` or
-  `renamed`, with `nick`, `jid` (where the room says it) and `new_nick`,
-  and an English body ("Anna joined", "Anna is now Annie"). Never for a
-  join's or a rejoin's presences, a plain coming or going, or ourselves.
-- The browser build carries Matrix end-to-end encryption and MatrixRTC
-  (tacky-olm and tacky-matrixrtc; 1.2 left them out): the LiveKit JWT
-  POST goes through the host's transfer, and the page reaches the frame
-  transform through `tacky_wasm_frame_transform`.
+The 1.3 line's first beta: develop (1.2.25, 420aac60, and what came
+after it) merged with integ/1.3 (MLS rooms, MatrixRTC, Matrix key backup,
+Delta Chat and OpenPGP, MIX, chat styles, history transfer, the XEP-0198
+1.6.3 and XEP-0494 audits) and every end-to-end protocol chosen at build
+time. The commit history holds each change's full note.
 
-Internal
-- `tacky::crypto::x25519` and `tacky::crypto::hkdf`;
-  `absorbUnreadable` no longer counts in a run a message the chat holds
-  readable under the same ids.
-- The reference Tk client (examples/tacky-tk) marks a chat read by the
-  newest row's id: it still passed `-timestamp` to `message
-  mark_own_read`, refused since 1.3.0; its smoke test marks read too.
-- `tacky::olm backup new|public|encrypt|decrypt|recovery_key|recovery_secret`
-  over six new C functions of tacky-olm (vodozemac's `pk_encryption`),
-  held against libolm's vectors.
-- A connection race (XEP-0495's over an SRV group, RFC 8305's over one
-  host's addresses) cuts its losing attempts once it has a winner or is
-  given up: their sockets are closed then, not at their own 10 s bound
-  (Unix; Windows' connect cannot be cut yet).
+Build options
+- Each end-to-end protocol is a build switch (docs/building.md,
+  protocols.mk): `WITH_OMEMO`, `WITH_OLM` (Matrix Olm/Megolm), `WITH_OTR`,
+  `WITH_MTPROTO`, `WITH_MATRIXRTC` (follows `WITH_OLM`, needs it) and
+  `WITH_OPENPGP` (Delta Chat, XEP-0373/0374) default to 1; `WITH_MLS`
+  (rooms, experimental, native and Android only) defaults to 0. A
+  protocol at 0 is not compiled or linked; its methods fail with the
+  error code `TACKY NOT_BUILT <protocol>` and nothing of it is advertised.
+  `make config`, `library version` and `tacky_protocols()` say what a
+  build carries.
 
-- tacky-mls (OpenMLS 0.9 with RustCrypto) and ext/mls (`tacky::mls`),
-  `make mls` / `make test-mls`, built by `all` with `WITH_MLS=1`.
-  `join H WELCOME GROUP` refuses a welcome for another group before
-  anything changes, and `welcome_sender H WELCOME GROUP` says who signed a
-  welcome and its epoch without taking it (nothing used up).
+Breaking
+- C ABI: `tacky_stream_config_t` grew from 176 to 192 bytes (LP64) with
+  `lang` at its end, and has no size or version field: a host that fills
+  it itself (an out-of-tree user of `tacky_core.h`) must be rebuilt, or
+  `tacky_stream_connect` reads past a 1.2.x struct. libtacky's own hosts
+  are rebuilt with it.
+- Rust: `tacky_crypto::hash::Hash` is `#[non_exhaustive]`; a `match`
+  outside tacky-crypto needs a wildcard arm. The C codes 6 and 7
+  (BLAKE2b) are new; nothing else moved.
+- `-timestamp` is gone from every method (32 of them); `-id` names the
+  row (`-message_id` for `groupcall join` and `message select_action`).
+  Events still carry `-timestamp` beside `-id`.
+- Defaults: Matrix E2EE (`matrix_e2e_enabled` unset is 1, nothing
+  registered without a gateway on the server) and XEP-0495 Happy
+  Eyeballs (`happy_eyeballs` unset is on) are on.
+- Message and origin ids are random UUIDs (RFC 9562 v4, XEP-0359), no
+  longer the send's `clock microseconds`. The row key (`timestamp`) is
+  unchanged. A build without the native CSPRNG says so once in the log.
 
-- XEP-0198 audited against 1.6.3: a resume dials the `location` the
-  server's `<enabled/>` named first, once, and the configured endpoint at
-  once when that dial does not get through (§5; not for a WebSocket URL);
-  a graceful close (`account disable`, `conn close`) sends an `<a/>` of
-  what the host made durable before the footer (§4); an SM-ID over 4000
-  bytes is not kept, the stream running without resumption (§5); the
-  condition of a refused `<enable/>` or `<resume/>` is in the log (§6).
-- XEP-0494 audited against 0.1.0: `Client.self` (0, 1 or 2) says which
-  row is this device and how sure (the bound resource among the
-  urn:tacky:client-access:0 sessions, else the one connected row naming
-  this session's software and device); `clients revoke` refuses this
-  device in words unless the new `force`, asking the list first. Errors
-  are words naming the condition. A list is bounded (500 rows, ids of
-  1,024 characters at most and listed once, texts cut at 1,024, 16 auth
-  names, 64 sessions and push services a row); a type or permission word
-  the XEP does not name is "".
+New settings and fields
+- Installation setting `room_presence_status` (`0` or `1`, unset `1`:
+  at 0 rooms get our show alone, no status text or idle time). The
+  `language` setting (a BCP 47 tag, else the locale), read before for
+  server texts, now names every stream's xml:lang too.
+- MucPerson `hats`, `subscribed`, `sender`, `also`; Message
+  `reply_fallback`; `omemo trust_list` and `own_devices` rows `resource`
+  and `resource_seen`; Mention kinds `affiliation` and `hat`;
+  `conn <AuthError>` `replaced`.
+- Installation settings `mail_enabled` (unset 1), `matrix_rtc_private_focus`
+  (unset 0); Message `transferred_from`, ChatEntry `style`, Client `self`,
+  GroupcallState `screen`/`declined`, MatrixBackupStatus.
+
+Matrix (through a gateway)
+- Key backup (`m.megolm_backup.v1.curve25519-aes-sha2`): `matrix backup_*`,
+  `<BackupChanged>`; a restored session is `sender_fp` `backup`, untrusted.
+- Captions as Matrix's own (MSC2530); `m.location`, `m.sticker` and
+  forwards into encrypted Matrix chats; reactions withdrawn from any of
+  our devices; the gateway is the one our server lists, pinned once
+  registered.
+- MatrixRTC: decline (MSC4310), crossed legacy/RTC calls, screen sharing
+  (`groupcall set_screen_share`), `groupcall set_mute`, the camera turned
+  on mid-call, older clients' memberships; the browser build carries
+  Matrix E2EE and MatrixRTC.
+
+MLS rooms (experimental, `WITH_MLS=1`)
+- `urn:tacky:mls:0` (docs/protocol/mls-0.md) over OpenMLS 0.9
+  (tacky-mls, ext/mls): rooms encrypted for their members' devices,
+  welcomes held per sender, key packages renewed, archive messages from
+  a leaf not pinned yet sealed until its key comes; wipes retract our
+  MLS devices.
+
+Delta Chat and OpenPGP (`WITH_OPENPGP`)
+- Module `chatmail` (urn:tacky:mail:0, the domain's mail gateway:
+  SecureJoin, groups, invites) and module `ox` (XEP-0373 key, XEP-0374
+  `<signcrypt/>`), over rPGP in tacky-crypto (`tacky::crypto::openpgp`,
+  `-format auto|v1|v2`); `tacky::xmpp::chatmail` and `chatmail::ox` for
+  the gateway (XEP-0027 too). Own sends there move the read point.
+
+Rooms, channels and more
+- XEP-0369 MIX channels (`mix`, MIX-PAM roster annotation); XEP-0503
+  spaces; XEP-0463 MUC/Sub without a join; members-only rooms tell who
+  joined or left the member list.
+- Chat styles synced and sealed (urn:tacky:chatstyle:0, `chats
+  set_style`); history transfer and history relay between our own
+  devices (urn:tacky:history-transfer:0, urn:tacky:history-relay:0).
+- Microblog (community feeds, geoloc, XHTML, galleries, paging, kept
+  posts) and stories (XEP-0501 node type, views shared by our devices);
+  XEP-0482 Jingle invites, XEP-0483 meetings, XEP-0518 payments (incl.
+  CAPTCHA forms), XEP-0491 under OMEMO, XEP-0439 responses sent,
+  XEP-0298 checks, XEP-0507 categories, XEP-0509 kept across restarts.
+- JIDs prepared with NFC and checked against PRECIS (RFC 8264) through
+  tacky-core (`tacky::core::text::normalize|precis`, `tacky_text_*`); a
+  peer's XEP-0232 software form read from its caps.
+- XEP-0198 audited against 1.6.3 (counts, `max`, `<failed/>` conditions,
+  inline enable) and XEP-0494 against 0.1.0 (`Client.self`, revoke
+  `force`).
+
+Rooms
+- `muc people` lists who belongs to a room and is not in it, in any room:
+  the affiliation lists where readable, MUC/Sub subscribers, leavers with
+  the nick, occupant id and hats they had, else the room's recent
+  senders (read once until a row is stored). Kept in the store, so a
+  restart lists them at once. Each person once (one real JID or one
+  vouched occupant id; other nicks in `also`). The list stays put across
+  a 5 s leave and a reconnect's rejoin. No real JID the room no longer
+  shows us is kept; nick-only entries age out after 30 days; a destroyed
+  room's people are dropped.
+- Mentions follow XEP-0513 0.1.1 (a span in XEP-0394 `<markup/>`), read
+  and sent beside 0.1.0's form while readers move over; new groups
+  #owners, #admins, #members, #none and #hats set `mentions_me` when
+  they name us. Someone gone is mentioned by the occupant id they last
+  had.
+- Archive tombstones (XEP-0424 `<retracted/>`, XEP-0425 and the legacy
+  `moderate:0`) in a MAM page or the catch-up retract the row with that
+  archive id, with the moderator and reason the room's own broadcast
+  names; a tombstone of a message not stored is stored in its place.
+- Our availability reaches the rooms we are in (XEP-0045 §7.7): show,
+  status, idle, caps and photo hash at the join and on each change, once
+  per room; an idle change alone waits 5 s. `muc status` with no show or
+  status gives the room back to our presence.
+- A room vouches for occupant ids only once its disco#info lists
+  urn:xmpp:occupant-id:0, asked again for up to about 45 minutes.
+- A room archive's results come from its bare JID alone; a copy confirms
+  only our own pending send, also under a nick we have since changed.
+- A gateway's room refused as gone (issue #51, Telegram groups shown
+  "deleted" after relinking) is joined again after 30 s, 2 min and
+  10 min, and at once when the gateway is back or registered again. A
+  room's own `<destroy/>` and a MUC service's refusals stay final.
+
+Pins and read points
+- A message pinned on another device shows pinned here once it is
+  stored, and a pin naming nothing after a sync is asked of the archive
+  by its id (paged where the archive has no `mam:2#extended`). A pin
+  carries the message's other ids (`<also/>`, at most four; a room's by
+  stanza-id alone).
+- Only this device's own sends move its read point (XEP-0490 §5.1); a
+  send that passes the other side's messages marks them displayed. A
+  fresh device is read up to our newest message the catch-up brings.
+- A bounce from our own JID or our server fails the send it names.
+  Receipts and markers to a full JID only where its caps list them.
+
+Protocol audit (RFC 6120/6121, RFC 5802, XEP-0198 and more)
+- SCRAM SASLpreps the password and username (RFC 4013), with one raw
+  retry kept only when it signs in; `tacky_saslprep`.
+- No password change or registration over an unencrypted stream or one
+  accepted only by a time-limited exception.
+- A stream ended with `<conflict/>` is redialled under the backoff (a new
+  resource once per five minutes), the third an auth error with
+  `replaced`; temporary SASL failures are retried, the fourth final;
+  the backoff is jittered and spreads a `<system-shutdown/>`.
+- xml:lang on every stream header; RFC 3921 `<session/>` where required;
+  a last `<a/>` at a graceful close; a resume at `<enabled location/>`;
+  roster `ver` only where advertised.
+- Certificates naming the domain as SRV-ID or XmppAddr are accepted
+  (not through a name-constrained intermediate).
+- A fresh session clears every contact's presence (`-action clear`);
+  the photo hash waits for this session's vCard; a caps change resends
+  our presence (a phone's lock or unlock, a tier switch, says none); a
+  non-sha-1 caps hash asks the full JID's disco#info.
+- MAM `ids` field and `#extended`; avatars with several renditions on
+  ejabberd (`pubsub#max_items`, the next rendition on a miss); upload
+  discovery on the domain itself; our nick on subscription requests
+  (XEP-0172); a plain Jingle initiate refused service-unavailable;
+  XEP-0215 default ports; BLAKE2b file hashes (XEP-0414).
+- Fallbacks: an OOB url repeated in the body is hidden (XEP-0428),
+  replies' quotes marked (`reply_fallback`), OMEMO 2 uploads' aesgcm
+  body marked inside the envelope.
+
+OMEMO
+- An OMEMO 2 1:1 envelope without `<from/>` opens, but a from-less key
+  exchange under an identity pinned for another JID is refused.
+- Our own devices show the resource they last sent from.
+- OMEMO 0.3 heartbeats carry `<store/>`.
+- 1.2.25's fixes (no phantom rows for sealed receipts, own device list
+  re-reads, unheard devices) are in this line too.
+
+Tests
+- Unit suites for each change (each fails on the old code); new rigs
+  test_pins_sync and test_muc_own_presence; test_muc_mention checks both
+  XEP-0513 forms on the wire; test_avatar, test_connection,
+  test_subscription_one_action, test_polls, test_mds and test_file
+  extended; from integ/1.3 test_mix (ejabberd runs mod_mix), test_mls,
+  test_matrix_gateway, test_matrix_key_backup, test_muc_membership and
+  test_history_transfer, and test_build_protocols for every WITH_* set.
 
 Build
-- FreeBSD 15 (preliminary, PR #36): `gmake HOST=1 MEDIA_BACKEND=none
-  floor` builds the crates and the Tcl extensions and the reference Tk
-  client runs, no container and no media backend
-  (docs/building-freebsd.md); keyring.c leaves strict POSIX off there so
-  the profile lock's `flock` builds.
-
-Rigs
-- The ejabberd rig runs mod_mix (with 26.09's crash on `<create/>`
-  fixed, tests/servers/ejabberd/mod_mix.erl) and mod_mix_pam;
-  integration/test_mix.tcl.
-
-## Unreleased (1.3.0, from develop since 1.2.25)
-
-Host-visible
-- A contact's row follows every change of their presence: a change
-  coalesced under a presence flood whose row was built meanwhile for
-  anyone else (a `chatlist get` read for a tray or an unread count, a
-  pin's or a tag's check) no longer goes unsaid. Before, the build took
-  the place of the `chatlist <Item>` the change owed, so after a fresh
-  session's clear the host's row stayed offline while `presence get` and
-  `presence resources` said online.
-- `muc people` lists who belongs to a room and is not in it, in any room
-  (before, only a members-only, non-anonymous room's members): the
-  affiliation lists where the room lets us read them (an owner or admin,
-  or a member of a non-anonymous room), the room's MUC/Sub subscribers
-  where we are subscribed or moderate (by nick alone where the room shows
-  no real JID; ejabberd's subscribers node keeps them current), members
-  seen leaving with the nick, occupant id and hats they last had, and,
-  where no list can be read or the new `senders` asks, the room's recent
-  senders in the local archive. They are kept in the account's store
-  (module state `muc_people`), so a reconnect or a restart lists them at
-  once, and a room we are out of still has them. Nothing is a real JID
-  the room did not give us. MucPerson gains `hats`, `subscribed` and
-  `sender`; the absent have their `nick` and, where the room vouches for
-  ids, `occupant_id`.
-- Each person once: occupants with one real JID, or one occupant id the
-  room vouches for (another device under another nick), are one entry,
-  the other nicks in `also`; the key is `occ:<id>` for an occupant known
-  by id alone.
-- The list stays put: a plain leave (no status code) is listed as present
-  for 5 s and is no change at all when they are back by then; after a
-  stay that the stream or the room ended unasked (a fresh stream's leave
-  and rejoin), those who were in the room stay listed until we are in
-  again, a minute at most. Before, a phone's reconnect emptied it and a
-  flapping occupant vanished and came back.
-- A mention (`message send`) by the real JID of someone not in a room
-  that vouches for occupant ids goes out with the occupant id the room
-  last gave them (XEP-0513), where before it was the reference alone.
-- A message pinned on another device of the account (`chats
-  pin_message`, urn:tacky:pins:0) shows pinned here when this device did
-  not hold that message yet: `chats <PinnedMessages>` is told again as
-  soon as the message is stored (live, a catch-up's or a history page,
-  any batch), and a pin still naming nothing here once a sync settles is
-  asked of the chat's archive by its ids (XEP-0313 ids field, once a
-  session, at most 64), so it lands. Before, the pin stayed at timestamp
-  0 until the chat was read again, and for a message older than this
-  device's history for good.
-- A pin carries the message's other ids beside the one it is named by
-  (`<also id/>` children of `<message/>` in urn:tacky:pins:0, optional):
-  a message sent from the phone in a 1:1 chat has no stanza-id there,
-  while the desktop pins it by the stanza-id its carbon brought, so the
-  phone never found it. Pin, unpin and the lookup match any of the ids;
-  older readers ignore `<also/>`.
-- `omemo trust_list` rows of our own devices and `omemo own_devices`
-  rows gain `resource` and `resource_seen`: the XMPP resource the device
-  was last seen sending from (a sent carbon, our own message from
-  another resource, an archived copy, under the device's OMEMO sid) and
-  when, kept in the store, the newest sighting winning; this device's is
-  the resource bound now. So a host can show which session is which
-  device where every install publishes the same label. Display only: it
-  moves no trust.
-- XEP-0513 0.1.1 mentions (the r14 protocol audit, PA1 #4): read in a
-  XEP-0394 `<markup/>` span (`<mention type target active/>`) beside the
-  0.1.0 form, and sent so: a person known by occupant id as `#occupant`
-  over the reference's span, a group as `#channel` or the role's over its
-  span (0.1.0's `<mention mentions/>` when it marks none). 0.1.1 names
-  nobody by JID, so a person known by bare JID alone (a 1:1, a room that
-  vouches for no ids) goes out as the XEP-0372 reference alone. New read
-  kinds `affiliation` (#owners, #admins, #members, #none) and `hat`
-  (#hats, the hat's uri), which set `mentions_me` when we hold the
-  affiliation or wear the hat, from a moderator, admin or owner as the
-  other groups; `urn:xmpp:mentions:0#associations` and `#hats` are
-  advertised. A 0.1.1 mention breaking its type's target rule is none.
-- A file whose url the body repeats for clients without OOB
-  (XEP-0428 `<fallback for='jabber:x:oob'/>`, Fluux's
-  "caption\nurl") shows its caption alone, not the url in it (PA1 #3);
-  our own url bodies beside an OOB now carry that fallback too (not an
-  aesgcm:// one).
-- Archive tombstones (PA1 #5): XEP-0424's `<retracted/>`, XEP-0425's
-  moderated one and the legacy `moderate:0` form, met in a MAM page or
-  the catch-up, retract the row with the same archive id, with the
-  room's moderator and reason; one whose message is not stored is
-  stored as a tombstone in its place. A room's only from the room's
-  archive; a 1:1's from our own, for a row of the tombstone's author.
-- An uploaded file under OMEMO 2 marks its aesgcm:// body as the
-  XEP-0447 share's fallback inside the envelope (PA1 #7), as a direct
-  file's and a sticker's were.
-- Message.reply_fallback (PA1 #15): true on a reply whose marked quote
-  tacky took out of the body (XEP-0428 for urn:xmpp:reply:0), and on our
-  own replies, so a host strips no leading `>` lines of its own. Stored
-  with the row (column `reply_fallback`, added in place) and in backups
-  (`reply-fallback`, pie-0).
-- BLAKE2b-256 and BLAKE2b-512 (XEP-0414, PA1 #17): file hashes in them
-  are checked and the functions advertised; tacky::crypto's digest,
-  digest_file, hmac and pbkdf2 take `blake2b-256` and `blake2b-512`
-  (tacky-crypto over the `blake2` crate).
-- Our availability reaches the rooms we are in (XEP-0045 7.7): the join
-  and every later presence to a room carry our show, status, XEP-0319
-  idle time, XEP-0115 and caps 2.0 `<c/>` and the XEP-0153 photo hash,
-  and a change of any of them (`presence set`, `set_idle`, the mood, our
-  photo, our features) goes to each room once, on a live stream (at the
-  resume when the link was down). Before, occupants on every client saw
-  us plain available in every room, with no status text, no caps and no
-  photo hash. `muc status` still sets a room's own show and status, kept
-  for that room in place of ours.
-- A change of our own disco features (a setting, a module turned on)
-  sends our presence again with the new caps ver, once per turn
-  (XEP-0115 §6.1); before, only tune did.
-- A fresh session (a reconnect that could not resume) forgets every
-  contact's presence before its own goes out, with `presence <Changed>
-  -action clear` as a disconnect has; before, a contact who went offline
-  while we were away could stay online, and callable, until they next
-  sent a presence (RFC 6121 §4.3.2).
-- Our presence says our photo's hash only once this session's own vCard
-  has answered (XEP-0153 §4.2); the bind's presence says "not ready" (an
-  empty `vcard-temp:x:update`) again, and the hash follows a second
-  later. Before, the last session's hash went out at the bind.
-- A contact whose XEP-0115 `<c/>` names a hash other than sha-1 has its
-  full JID asked its own disco#info (§5.4), kept for that resource for
-  the session, so its `client`, `callable` and feature checks work;
-  before, it resolved to nothing.
-- A room vouches for XEP-0421 occupant ids only once its disco#info has
-  answered and lists urn:xmpp:occupant-id:0 (§7 MUST); an id on our own
-  self-presence no longer stands in before then, and a disco#info lost
-  to an error or a timeout is asked again (5 s, then 30 s).
-- Only this device's own sends move its read point (XEP-0490 §5.1): a
-  message of ours from another device (a sent carbon, a room's echo of
-  it, an archive page holding it) no longer marks the chat read here,
-  so a bot, a web tab or a watch on the account writing once leaves the
-  backlog above it unread on every other device until that device's own
-  XEP-0490 item or displayed marker says otherwise.
-- A send of ours that moves the read point past messages of the other
-  side (a notification's Reply is `message send`) reads them as
-  `mark_displayed` does: the XEP-0333 `displayed` for the newest
-  received markable one (under the same rules: `send_chat_markers`, a
-  1:1 peer who sees our presence, a room that takes our markers) and the
-  XEP-0490 item for our other devices. A 1:1 read up to a message of
-  ours (`mark_displayed` after `mark_own_read`) marks the newest received
-  markable message above it, where before nothing was marked; a `chats
-  view` that moves nothing still marks what a `mark_own_read` alone
-  passed. Each is marked once a process.
-- A bounce (`type='error'`) from our own JID, or with no `from` (our
-  server's), fails the send of ours it names: a refused note to self, or
-  a send whose bounce our server sent, no longer stays "sent". The chat
-  is the self chat, else the one chat a pending or just-acked send of
-  ours with that id is in.
-- A message to a room's private chat (room/nick) or another full JID
-  asks for an XEP-0184 receipt and XEP-0333 markers only where the
-  partner's caps list them, or while its caps are unknown.
-- Message ids and origin-ids (messages, files, albums, forwards,
-  corrections, retractions, reactions, markers, chat states, shared
-  pins) are random UUIDs (RFC 9562 v4), no longer the send's
-  `clock microseconds`: they say nothing of when we sent and cannot be
-  guessed (XEP-0359 §2.1, §3). The row's key (`timestamp`) is unchanged.
-- A query of an archive by message id (`mam query -ids`, a poll's close
-  verified by the archive) sends XEP-0313's `ids` field (it went as
-  `{urn:xmpp:mam:2}ids`, which ejabberd refused with bad-request), and
-  only to an archive whose disco#info lists `urn:xmpp:mam:2#extended`;
-  elsewhere it fails `feature-not-implemented` without asking, and a
-  close stays shown on trust.
-- A room archive's results are taken from the room's bare JID alone
-  (XEP-0313 §8.2): an occupant (room/nick) whose private message
-  carries a `<result/>` naming an open query is dropped.
-- A room archive's copy confirms a send of ours left pending only when
-  it is ours (our nick, or our occupant id): another occupant's message
-  carrying the same origin-id no longer confirms our row with their
-  stanza-id and occupant id.
-
-Fixes (the session against RFC 6120, RFC 5802 and XEP-0198/0077; the
-protocol audit of 2026-11-20, PA2)
-- SCRAM SASLpreps the password and the username (RFC 4013 as a query,
-  RFC 5802 §2.2), and so do the XEP-0480 upgrade hashes: a password with
-  a no-break space, a soft hyphen, a ligature, fullwidth or decomposed
-  letters signs in to a server that stored the prepared form (Prosody,
-  ejabberd), where every SCRAM sign-in failed with not-authorized and a
-  -PLUS-only server left no PLAIN to fall back to. When the prepared form
-  differs and is refused, the raw bytes are tried once on the same stream
-  and kept for the session, so an account that signed in before keeps
-  signing in. ASCII passwords go out as before. tacky-core gains
-  `tacky_saslprep` (stringprep's tables, unicode-normalization's NFKC),
-  Tcl `tacky::core::text::saslprep`.
-- A password change, and a registration with a password, are refused
-  over a stream that is not encrypted (`-allow-plain`) or whose
-  certificate only the user's time-limited exception accepts (a pin is
-  fine), the error saying why (XEP-0077 §3.3, §11): the R3 rule the
-  sign-in already kept.
-- A stream the server ends with `<conflict/>` (another session took its
-  place, or a cap on sessions kicked the oldest) is redialled under the
-  backoff with the same resource; the third within five minutes ends
-  with an auth error saying so, not retried until the host connects
-  again. Before, each was an instant redial with a new resource, which
-  against ejabberd's max_user_sessions kicked another of the user's
-  devices each time, for ever. A bind refused with `<conflict/>` still
-  rerolls the resource.
-- SASL's temporary-auth-failure, aborted and malformed-request are no
-  verdict on the credential: under -autoreconnect a conn_error and a
-  redial after the backoff, the fourth in a row final (RFC 6120
-  §6.5.12). Before, an auth backend's hiccup left every reconnecting
-  device "Sign-in refused" until the user acted. not-authorized,
-  credentials-expired, account-disabled and the rest stay final.
-- The reconnect backoff is jittered (each wait drawn from the upper half
-  of its entry; the first retry still within a second), a
-  `<system-shutdown/>` adds up to 20 s more, and the cap on instant
-  failures doubles after the first three in a row instead of holding a
-  foreground session at 5 s for ever (RFC 6120 §3.3).
-- Every stream header carries xml:lang from the user's language (the
-  `language` setting, else the locale), the STARTTLS preamble the core
-  writes included (`tacky_stream_config_t` gains `lang`, the connect
-  dict's key of the same name), so the server's error texts come in it
-  (RFC 6120 §4.7.4).
-- RFC 3921's `<session/>` is asked for after the bind when the server
-  lists it without `<optional/>` (a legacy server refusing the roster
-  until then).
-- A graceful close with stream management on sends a last `<a/>` with
-  the durable count before the footer (XEP-0198 §4), so the server
-  neither resends what was handled nor bounces it to its sender.
-- A resume goes first to the `<enabled location/>` the server named,
-  under see-other-host's rules, and at once to the usual endpoint when
-  that fails (XEP-0198 §3): a cluster's resume no longer lands on another
-  node and fails.
-- The roster get carries `ver` only where the server advertised roster
-  versioning (RFC 6121 §2.6.1 MUST NOT). A Bind 2 session whose server
-  has not said yet waits up to 1.5 s for its own features (Prosody sends
-  them right behind the success) instead of sending `ver` blind.
-- A certificate that verifies against the roots for one of its own
-  DNS-IDs and names the domain as an SRV-ID (`_xmpp-client.` or
-  `_xmpps-client.`) or an XmppAddr is the domain's on an XMPP stream
-  (RFC 6120 §13.7.2.1, RFC 6125), where it failed hostname_mismatch.
-- Through a SOCKS5 proxy the SRV lookup stays skipped (it would leave
-  the proxy); a failed dial of `<domain>:5222` now says the server must
-  be named in the account's host setting.
-- A gateway's room (its service a gateway, XEP-0100) whose autojoin was
-  refused as gone (item-not-found, gone) is no longer left as a deleted
-  room (issue #51: Telegram groups read "deleted" after Telegram was
-  unlinked and linked again, until the app restarted): it is joined
-  again after 30 s, 2 min and 10 min, and every room of that gateway
-  refused for good is joined again at once when the gateway's presence
-  is available again or a registration with it completes. A room's own
-  `<destroy/>` stays final, as do a MUC service's refusals (since 1.3.0).
-Fixes (the session after the re-review of 2026-11-20, RV26)
-- A stream the server ends with `<conflict/>` for another that bound
-  our resource asks for another resource again, once per five-minute
-  window, before the backoff redial: two devices on one `-client-name`
-  replaced each other on servers that bind without Bind 2 until one
-  gave up. The give-up after three still comes; its `conn <AuthError>`
-  says `replaced` 1 (the field to match, not the message).
-- The resume id goes with a stream `<conflict/>`: the redial binds at
-  once instead of a `<resume/>` refused.
-- The SASLprep raw retry is kept only when its dial gets to Ready: one
-  refused as well no longer makes every later dial hash the raw bytes.
-- The `<enabled location/>` is not followed by an account that names
-  its host or a proxy, and a certificate refused there asks nothing;
-  the usual endpoint follows.
-- A refused RFC 3921 `<session/>` iq is logged and passed over, not a
-  redial into the same refusal for ever.
-- A password change with no connection says the account is not
-  connected (it said the stream was not encrypted).
-- A registration whose password the stream cannot carry is refused
-  before the proof of work is solved, not after.
-- A roster get held for a Bind 2 server's features and cut short by an
-  interruption goes out on the resumed stream.
-- tacky-core: a WebSocket's polite close waits for the framing
-  `<close/>` only; an IBB `<close/>` read just before no longer ends it.
-Tests
-- test_presence_flood: presence-coalesce-row-read-meanwhile-still-emits
-  and presence-coalesce-fresh-session-row-read-meanwhile (a `chatlist
-  get` while changes are pending, and after a fresh session's clear).
-- test_bookmarks: a gateway's room refused item-not-found joined again at
-  each step of the backoff and then no more, a MUC service's room not; a
-  gateway's refused rooms joined at once on its presence coming back and
-  on a registration with it, another service's and a destroyed room not.
-- RV26 lane A: test_session_stream (a replaced stream asks once per
-  window, again after it, drops its resume id), test_conn, test_client_conflict,
-  test_session_sasl, test_session_sm, test_session_bind, test_client,
-  test_register, test_roster_push, conn.rs; rig test_connection: two devices
-  on one resource both stay online. Each unit test fails on the old code.
-- test_pins: a pin told again when its message comes later (a quiet
-  batch store and live), nothing told for a message no pin names, the
-  origin-id published beside the stanza-id and kept from a remote list,
-  a pin by another device's stanza-id resolved, unpinned and not pinned
-  twice through the origin-id, and an unresolved pin held through the
-  catch-up, then asked of the archive once by its ids and resolved by
-  what comes. Each fails on the old code.
-- Rig test_pins_sync (new; accounts pinsync, pinpeer): a pin on device A
-  shows on device B live and after B was offline, and a message B sent
-  itself, pinned on A by its carbon's stanza-id, is found on B by the
-  origin-id beside it (that case fails on the old code on ejabberd 26.09).
-- test_session_sasl: the RFC 4013 examples, SCRAM against a peer
-  holding the prepared password, the raw retry for one holding the raw
-  one, the passing refusals retried and the fourth final, a sign-in
-  starting their count over. test_session_stream: a replaced stream
-  backed off and the third the end, xml:lang on every header and in the
-  connect dict. test_session_liveness: the growing instant-failure cap,
-  the jitter's bounds, the shutdown spread. test_session_sm: the last
-  `<a/>` at close, the resume at the `<enabled location/>`.
-  test_session_bind: RFC 3921's session iq, the stream conflict retried.
-  test_roster_push: no `ver` unadvertised, the Bind 2 wait for the
-  server's features. test_client, test_register: no password over an
-  unprotected stream; the conn's -lang from the setting. tacky-core:
-  saslprep, SRV-ID and XmppAddr, the proxied SRV hint.
-- test_muc: subscribers listed (by nick in a semi-anonymous room), asked
-  only where readable, kept by the subscribers node; affiliation lists
-  asked by an owner, not by a plain member; the leave grace, a flap, a
-  kick at once; a lost stay's occupants kept until the rejoin, our own
-  leave keeping no one; archive senders as the fallback and on `senders`,
-  occupant ids only where vouched; hats and id kept for the absent and
-  stored; one person by occupant id; the real-JID test now merges the
-  second nick. test_mucsub: the subscribers node reaches the muc module.
-  test_message_mentions: someone gone named by their last occupant id.
-- test_omemo_devices: an own device's resource from its message, newest
-  wins over an older archived one, dated by the archive, kept across a
-  restart, never this device's echo or a resource-less from, gone with
-  the device. test_omemo_client: a sent carbon names its resource.
-  test_omemo_wipe: own_devices carries it, this device the bound one.
-- test_message_mentions: 0.1.1 sends (the 0.1.0 send pins moved), 0.1.1
-  reads of #occupant, groups by role, affiliation and hat, the target
-  rule, active and a styled span. test_message: the OOB fallback both
-  ways, archive tombstones in a 1:1 and a room. test_omemo_client: the
-  OMEMO 2 upload's fallback. test_message_reply: reply_fallback.
-  test_file: BLAKE2b checked (an unknown function is md5 now), Kaidan's
-  share hashed in it; tacky-crypto's hash tests with RFC 7693's vector.
-- test_muc: the join carries our presence, a change reaches every room
-  once (a joining one once in), nothing for no change or while down then
-  at the resume, the photo hash and a new caps ver reach the rooms, a
-  room's own `muc status` kept; occupant ids wait for the room's
-  disco#info, asked again after an error, never trusted without the
-  feature. test_presence: a fresh session forgets the contacts, the photo
-  hash waits for each session's vCard. test_caps: a hash we do not do
-  asks the full JID (once per ver, dropped with the resource; never a
-  stranger or an occupant), a feature change sends our presence once.
-  The rig's new test_muc_own_presence (the join's show and status, a
-  later change and our caps ver seen by another occupant).
-- test_message: carbons, room echoes and archive pages of ours leave the
-  chat unread; a send marks the received message above it displayed
-  once, publishes it to XEP-0490, and marks nothing with nothing
-  received above; a read up to our own newest marks the peer's message;
-  bounces from our own JID and with no `from`; private-chat receipts by
-  the occupant's caps; another occupant's archived copy leaves our
-  pending send. test_mam: an occupant's forged result, the `ids` field
-  and `#extended` (own archive, a room's, one without). test_polls: the
-  by-id fetch answers the room's disco first, and an archive without
-  `#extended` is not asked. Rig: test_polls (a message by its id from
-  the room's archive), test_mds (a reply on one device reads the chat for
-  the others).
-
-Fixes (the protocol audit PA2 of 2026-11-20)
-- An avatar published with a second rendition (a JPEG beside the PNG)
-  shows on ejabberd again. Its PEP nodes keep one item by default, so
-  the JPEG's data item evicted the PNG the metadata names and every
-  contact saw a letter tile. The data items now ask the node to keep as
-  many items as there are renditions (`pubsub#max_items`, beside the
-  access model; a node configured otherwise is reconfigured) and go out
-  the PNG last, so a node that keeps one keeps the PNG; where the server
-  still keeps one (ejabberd's force_node_config takes our configuration
-  and keeps its own), the metadata names the PNG alone and the rest of
-  the session publishes the PNG alone. A reader whose
-  fetch of the named rendition finds nothing takes the next rendition
-  the metadata lists, by its id, and a newest item that is another
-  listed rendition is that rendition at once.
-- HTTP upload discovery asks the account's domain itself first, then
-  the items it lists: an upload service on the VirtualHost (Prosody's
-  mod_http_file_share) is found. Before, every file send failed "no
-  upload service advertised by server" there.
-- A subscription request carries our nick (XEP-0172), our published
-  nick or else our vCard NICKNAME, when the host gives none: add,
-  subscribe, accepting a request (the ask back), an accepted invitation
-  and a gateway's user. Other clients showed a bare address on the
-  request. Broadcast presence still carries none.
-- A Jingle call initiate with no XEP-0353 proceed of ours (a plain
-  Jingle caller) is refused service-unavailable, as file transfers are,
-  instead of unknown-session ("session does not exist" for a fresh sid).
-  A group call's leg (`<muji/>`) and actions for an unknown sid stay
-  unknown-session.
-- An OMEMO 2 1:1 envelope without the `<from/>` affix (a SHOULD) opens;
-  a present wrong one is still refused, and a room's envelope still
-  needs it. Before, such a sender's every message read as undecryptable.
-- A XEP-0215 STUN/TURN service listed without a port is used at its
-  type's default (3478, or 5349 for stuns/turns) instead of dropped.
-- An OMEMO 0.3 heartbeat carries the `<store/>` hint 0.3 asks for, so an
-  offline device takes its ratchet step from its archive; OMEMO 2
-  heartbeats stay unstored.
-
-Tests (the protocol audit fixes)
-- test_avatar_xep0084: publish order and max_items, a reconfigured data
-  node, a node that keeps one (PNG alone in the metadata and after), the
-  JPEG taken when the node kept only it, the next rendition by id after
-  item-not-found, giving up when none is there. The rig's test_avatar
-  (Prosody and ejabberd): a JPEG with its PNG reaches the contact, and
-  every rendition the metadata lists is in the data node.
-  test_file: the domain probed first. test_roster: our nick on
-  subscribes by default, the vCard fallback; the rig's
-  test_subscription_one_action: the request carries the published nick.
-  test_calls,
-  test_calls_tier, test_calls_media, test_calls_category,
-  test_calls_group: the initiate refusal. test_sce and fixtures/sce: a 1:1 envelope without from, a
-  group one refused (new vector no_from_groupchat). test_extdisco_timeout:
-  default ports. test_omemo: the 0.3 heartbeat stored, the OMEMO 2 one not.
-
-Fixes (the re-review RV26 of 2026-11-20: message flow, read point, tombstones)
-- Our own send in an OTR or Telegram secret chat, or in an encrypted Matrix
-  chat, moves the read point to it again, as in 1.2.25 (M9).
-- A room archive's tombstone names no moderator or reason of its own: the
-  room's archived moderation broadcast (from its bare JID) names them, and
-  an occupant's archived message carrying a tombstone with a body is the
-  message it says (M10). Before, an occupant could have its own message
-  read "moderated by X: Y".
-- A chat with no read point here and no XEP-0490 item on the node (a fresh
-  device, a chat only older clients read) is read up to the newest message
-  of ours the catch-up brings, once the node's answer is in; with an item or
-  a read point of its own, a message of ours moves nothing (M11).
-- A scheduled message another device changed keeps its timestamp here, so
-  `schedule edit`, `cancel` and `send_now` by it still find it (L17).
-- Our archive's tombstone of a 1:1 message of ours whose row never got the
-  archive's id retracts that row, found by our own id (L19).
-- A 1:1 tombstone whose archive id another author's row took from a forged
-  live copy takes the id off that row first, as any archive copy does, and
-  is no longer lost as its duplicate (L20).
-- An XEP-0428 fallback for jabber:x:oob hides only the url: its range counts
-  when its text, trimmed, is one of the message's OOB urls (L21).
-- A build without the native CSPRNG says once in the log that its stanza
-  ids come from rand() and can be guessed (L22).
-
-Fixes (the re-review RV26 of 2026-11-20: pins, core, crypto, OMEMO)
-- A pinned message another device lacks is asked of the archive by the
-  pin's id alone, one query per pin, one message (RV26 H3): the
-  origin-id and our own id beside it are no stanza-id of the archive,
-  and ejabberd refused the whole query. An archive that takes no `ids`
-  field (ejabberd through 26.09 lists no `urn:xmpp:mam:2#extended`) is
-  paged to it instead (RSM after the pinned id, then before what came).
-  Test: test_pins; rig test_pins_sync on Prosody and ejabberd 26.09.
-- A room's pin names and finds its message by the room's stanza-id (or
-  our own send's id) alone, with no `<also/>`: an occupant's origin-id
-  no longer stands for a pinned message a device lacks (RV26 L15).
-- A pin keeps at most four `<also/>` ids, and a room we are neither in
-  nor have bookmarked is not asked for its pins (RV26 L16).
-- An OMEMO 2 key exchange without the `<from/>` affix that would make a
-  session where there was none, under an identity key pinned for another
-  bare JID, is refused (the sce placeholder) and leaves no session (RV26
-  M2): a server could send a contact's first exchange on as someone
-  else's, and the contact's text read as theirs. A from-less message
-  under a session there is still opens. Test: test_omemo.
-- The resource an own device was last seen on (`trust_list`,
-  `own_devices`) is noted only from a message that opened under that
-  device's session, and only for a device on our own list (RV26 L9):
-  any resource of ours could label any device id and leave a row per id.
-- A contact's avatar metadata listing many renditions the data node does
-  not hold is tried by id for at most four besides the one picked (RV26
-  L10), not one ask per `<info/>`.
-- HTTP upload discovery asks the account's domain itself when the
-  server's disco#items fails (RV26 L11); what that does not find is still
-  not kept for the session.
-- A server certificate is no longer taken for the account's domain on an
-  SRV-ID or XmppAddr when an intermediate of its chain carries
-  nameConstraints (RV26 L8): webpki applies those to DNS-IDs only, so a
-  sub-CA constrained to its own names could vouch for any domain so.
-  Test: tacky-core certtrust.
-- C ABI break (RV26 M7): `tacky_stream_config_t` grew from 176 to 192
-  bytes (LP64) with `lang` at its end, and the struct has no size or
-  version field, so a host that fills it itself (an out-of-tree consumer
-  of tacky-core's `tacky_core.h`) must be rebuilt against the new header:
-  one built against 1.2.25 passes a short struct whose missing `lang`
-  `tacky_stream_connect` reads past its end. libtacky's own hosts
-  (ext/core, the Tcl extension) are rebuilt with it. Appended as
-  `happy_eyeballs` was in 1.2.0; the header says so above the struct.
-- Rust: `tacky_crypto::hash::Hash` is `#[non_exhaustive]` (RV26 M8), so a
-  `match` on it outside tacky-crypto needs a wildcard arm; the two
-  BLAKE2b variants of 1.3.0 would otherwise have broken an exhaustive one,
-  and the next hash will not. The C ABI is unchanged (codes 6 and 7 were
-  added). Test: a compile_fail doctest in hash.rs.
-
-Fixes (the re-review RV26 of 2026-11-20: rooms, presence, mentions, caps)
-- Mentions go out in both XEP-0513 forms while readers move to 0.1.1
-  (RV26 H2): 0.1.0's `<mention/>` under the message as up to 1.2.25 (a
-  person by occupantid or bare jid, a group by `mentions`, with begin and
-  end over a span) beside 0.1.1's markup span. mod_apush, the Matrix
-  gateway and libtacky up to 1.2.25 read only 0.1.0, so an @all or a role
-  mention with a span no longer reached them. A 0.1.0 and a 0.1.1
-  mention naming the same over one span read as one.
-- A change of our idle time alone (`presence set_idle`) reaches the rooms
-  we are in 5 s later, with whatever it is then (RV26 M3): every room
-  rebroadcasts our presence to all its occupants, and a host that marks us
-  idle at each switch to the background sent one presence a room per app
-  switch. Idle and back within 5 s sends the rooms nothing; a show or
-  status change still goes at once.
-- New installation setting `room_presence_status` (`0` or `1`, unset is
-  `1`; RV26 M4): at 0 rooms get our show alone, no status text and no
-  XEP-0319 idle time, which strangers in an open room now see since the
-  XEP-0045 §7.7 fix. `muc status` with neither show nor status drops the
-  room's own and the room follows our presence again (before, a room's
-  own status could not be undone).
-- `muc people` keeps no real JID a room no longer shows us (RV26 M5):
-  in a room that is not non-anonymous, once we are no moderator, admin or
-  owner (or it refuses its affiliation lists), the absent lose the JIDs
-  learnt before, in memory and on disk. A destroyed room's people, and a
-  room's whose bookmark is removed with it left, are dropped from the
-  store. An absent member under the nick of someone present whose JID the
-  room hides is listed once.
-- `muc people`: an absent person known by nick alone (no real JID, no
-  occupant id: a semi-anonymous room without XEP-0421) not seen for 30
-  days is dropped (RV18 M6); before, every nick a leaver ever used stayed
-  listed, and stored, for good.
-- A room whose disco#info fails is asked again for longer (RV26 M6): 5 s,
-  30 s, 2 min, 10 min and 30 min while we stay, where two tries in 35 s
-  left a slow room's stay never trusting its occupant ids (our other
-  device's messages under another nick read as someone else's). The
-  join's history stored before the answer is not read again.
-- An error out of a leave's `<Unavailable>` no longer silences every
-  room's `<PeopleChanged>` for the rest of the session (RV26 L12).
-- A caps `ver` starting with `jid:` is refused (RV26 L13): a contact
-  could hold another's own disco#info query (XEP-0115 §5.4, under the
-  key `jid:<full JID>`) until it timed out.
-- `muc people` in a room with no list to read reads its recent senders
-  once, until a row is stored in the room or it is cleared, not at every
-  call (RV26 L14).
-- A room send still pending is confirmed by its copy under the nick it
-  went out under, though we hold another nick there now and the room
-  has not vouched for its ids (RV26 L18); before, the copy was a second
-  row and the retry sent the message again.
+- FreeBSD 15, preliminary (`gmake HOST=1 MEDIA_BACKEND=none`).
 
 ## 1.2.25 — 2026-11-20
 
