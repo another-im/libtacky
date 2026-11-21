@@ -300,6 +300,8 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
     Log $H debug "$from joined $room as $got"
     History $H $k $from [lindex [xsearch $x history] 0] $info
     Subject $H $k $from $info
+    # the session is in and has its burst: the backend hears it (not waited for)
+    Tell $H joined $room $from $mid
 }
 
 # The history asked for on join (XEP-0045 7.2.14), from the archive, then

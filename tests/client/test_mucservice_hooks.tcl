@@ -166,4 +166,12 @@ test mucservice-a-mention-of-a-nick-no-occupant-holds-goes-to-the-backend {an XE
     lindex [lindex [tacky::xmpp::mucservice::mem calls $::M reflected] 0] end
 } -result {{kind user nick {Ann B}}}
 
+test mucservice-joined-tells-the-backend-after-the-burst {after a join's burst (occupants, self, history, subject) the backend's joined gets the room, the session's full JID and its mid; a resync tells it again} {*}$common -body {
+    up
+    set n0 [llength [tacky::xmpp::mucservice::mem calls $::M joined]]
+    enter $ROMEO Romeo
+    enter $ROMEO Romeo "" "" j2
+    list $n0 [tacky::xmpp::mucservice::mem calls $::M joined]
+} -result {0 {{joined r1@muc.example.test romeo@example.test/a romeo@example.test} {joined r1@muc.example.test romeo@example.test/a romeo@example.test}}}
+
 cleanupTests

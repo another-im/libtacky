@@ -494,6 +494,8 @@ proc ::tacky::xmpp::mucservice::mem::M_left {m room full mid} { return }
 
 proc ::tacky::xmpp::mucservice::mem::M_reflected {m room stanza live mentions} { return }
 
+proc ::tacky::xmpp::mucservice::mem::M_joined {m room full mid} { return }
+
 namespace eval ::tacky::xmpp::mucservice::mem [list namespace ensemble create \
     -command ::tacky::xmpp::mucservice::mem -map {
         new ::tacky::xmpp::mucservice::mem::New
