@@ -6840,8 +6840,10 @@ snit::type tacky_muc {
     # `counter` or 1 (single-use by default), and answers the xmpp: URI
     # carrying it; revoke_invite_link withdraws one (a token or that URI);
     # invite_links lists those the room lets us revoke; join_by_link joins
-    # the room such a URI names, the token as the join's password, and
-    # answers the room's JID; an expired token is told as such. A room whose
+    # the room such a URI names, the token as the join's password (a MUC2
+    # room, its disco#info asked first: by muc2's native join, the lobby
+    # then joined without one), and answers the room's JID; an expired
+    # token is told as such. A room whose
     # disco#info has answered without the feature is not asked. The URI is
     # all an invitee's client needs, whether it speaks this XEP or not.
 
@@ -6931,16 +6933,32 @@ snit::type tacky_muc {
         set nick $opts(-nick)
         if {$nick eq ""} { catch {set nick [$client bookmarks default_nick]} }
         if {$nick eq ""} { set nick [jid username [$client cget -jid]] }
-        # A room known as a MUC2 one (muc2.tcl): its native join redeems the
-        # token and the room is then joined with no password, so the token
-        # stays out of the bookmark; any other room takes it as the password.
+        # A MUC2 room (muc2.tcl): its native join redeems the token and the
+        # room is then joined with no password, so the token stays out of
+        # the bookmark; any other room takes it as the password. A link
+        # usually names a room this device has not seen: its disco#info is
+        # asked first (and learnt by muc2), unless it is known as MUC2.
         if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
-            $client muc2 JoinByLink $room [dict get $u token] $nick $opts(-command) $opts(-onerror)
+            $self LinkJoin $room [dict get $u token] $nick $opts(-command) $opts(-onerror) ""
             return
         }
-        $self join -jid $room -nick $nick -password [dict get $u token] \
-            -command [list apply {{cmd room r} { if {$cmd ne ""} { {*}$cmd $room } }} $opts(-command) $room] \
-            -onerror $opts(-onerror)
+        $client iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod LinkJoin $room [dict get $u token] $nick $opts(-command) $opts(-onerror)]
+    }
+
+    # join_by_link once the room is known: natively for a MUC2 room (its
+    # disco#info answer $stanza learnt first), else with the token as the
+    # password (also when the disco#info was refused or never came).
+    method LinkJoin {room token nick command onerror stanza} {
+        if {$stanza ne ""} { catch {$client muc2 LearnInfo $room $stanza} }
+        if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
+            $client muc2 JoinByLink $room $token $nick $command $onerror
+            return
+        }
+        $self join -jid $room -nick $nick -password $token \
+            -command [list apply {{cmd room r} { if {$cmd ne ""} { {*}$cmd $room } }} $command $room] \
+            -onerror $onerror
     }
 
     # The room a token request goes to: a bare JID, and one whose

@@ -9899,7 +9899,7 @@
             "uri": {"type": "string", "required": true, "doc": "The xmpp: invite URI."}
           },
           "reply": "string",
-          "notes": "Since 1.2.0. A join with the URI's password, so it works in any room the token is a password of; a room's <expired-token/> fails it with \"The invite link has expired\"."
+          "notes": "Since 1.2.0. A join with the URI's password, so it works in any room the token is a password of; a room's <expired-token/> fails it with \"The invite link has expired\". Since 1.3.0 the room's disco#info is asked first (unless it is known as a MUC2 room): a MUC2 room redeems the token by muc2 join and its lobby is then joined without a password, so the token stays out of the bookmark."
         },
         "kick": {
           "kind": "request",

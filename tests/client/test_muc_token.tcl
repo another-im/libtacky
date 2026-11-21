@@ -24,6 +24,18 @@ proc answer {iq type body} {
     c.conn feed [j iq -type $type -from [xsearch $iq -get @to] -id [xsearch $iq -get @id] $body]
 }
 
+# A plain XEP-0045 room's disco#info answer to the iq IQ (join_by_link asks
+# it first, to tell a MUC2 room).
+proc plain_room_info {iq} {
+    answer $iq result {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text
+            j feature -var http://jabber.org/protocol/muc
+            j feature -var urn:xmpp:muc-token-invite:0
+        }
+    }
+}
+
 proc capture {} {
     set ::got NONE
     set ::err ""
@@ -120,6 +132,8 @@ test token-join-by-link-presents-the-token-as-the-password \
     {join_by_link joins the room the URI names, the token as <password/>, and answers the room's JID once in} \
     {*}$tok_env -body {
         c muc join_by_link -uri {xmpp:Room@MUC.example.com?join;password=s3cr%2Bt} -nick alice {*}[capture]
+        set q [last_iq]
+        plain_room_info $q
         set p ""
         foreach st [c.conn get_written] { if {[dict get $st tag] eq "presence"} { set p $st } }
         c.conn feed [j presence -from room@muc.example.com/alice {
@@ -128,13 +142,27 @@ test token-join-by-link-presents-the-token-as-the-password \
                 j status -code 110
             }
         }]
-        list [xsearch $p -get @to] [xsearch $p x -ns http://jabber.org/protocol/muc password -get body] $::got
-    } -result {room@muc.example.com/alice s3cr+t room@muc.example.com}
+        list [xsearch $q -get @to] [xsearch $q query -get ns] \
+            [xsearch $p -get @to] [xsearch $p x -ns http://jabber.org/protocol/muc password -get body] $::got
+    } -result {room@muc.example.com http://jabber.org/protocol/disco#info room@muc.example.com/alice s3cr+t room@muc.example.com}
+
+test token-join-by-link-a-room-that-gives-no-disco-info \
+    {a room refusing the disco#info asked first is joined with the token as the password} \
+    {*}$tok_env -body {
+        c muc join_by_link -uri {xmpp:room@muc.example.com?join;password=t0k} -nick alice {*}[capture]
+        answer [last_iq] error {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set p ""
+        foreach st [c.conn get_written] { if {[dict get $st tag] eq "presence"} { set p $st } }
+        list [xsearch $p -get @to] [xsearch $p x -ns http://jabber.org/protocol/muc password -get body]
+    } -result {room@muc.example.com/alice t0k}
 
 test token-join-by-link-with-an-expired-token \
     {the room's not-authorized with <expired-token/> fails the join as an expired link} \
     {*}$tok_env -body {
         c muc join_by_link -uri {xmpp:room@muc.example.com?join;password=old} -nick alice {*}[capture]
+        plain_room_info [last_iq]
         c.conn feed [j presence -type error -from room@muc.example.com/alice {
             j error -type auth {
                 j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas

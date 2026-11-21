@@ -690,4 +690,19 @@ test muc2-a-link-to-a-known-muc2-room-joins-natively \
             [xsearch $p x -ns http://jabber.org/protocol/muc password -get body]
     } -result {Zk3v proj@muc2.test.example.com/Juliet {}}
 
+test muc2-a-link-to-a-room-never-seen-asks-its-disco-info-and-joins-natively \
+    {muc join_by_link on a room this device knows nothing of asks its disco#info first; the MUC2 answer leads to the native join with the token and a lobby join without a password} \
+    {*}$m2_env -body {
+        room_disco
+        joined_answer
+        set before [c muc2 IsMuc2Room $ROOM]
+        c muc join_by_link -uri "xmpp:$ROOM?join;password=Zk3v" -nick me {*}[capture]
+        fake_run
+        set p ""
+        foreach st [c.conn get_written] { if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] ne ""} { set p $st } }
+        set order [lmap st [c.conn get_written] { expr {[dict get $st tag] eq "iq" ? [TagOf $st] : [continue]} }]
+        list $before [expr {[lsearch $order info] < [lsearch $order join]}] [xsearch [Payload [asked join]] token -get body] \
+            [xsearch $p -get @to] [xsearch $p x -ns http://jabber.org/protocol/muc password -get body]
+    } -result {0 1 Zk3v proj@muc2.test.example.com/Juliet {}}
+
 cleanupTests
