@@ -29,7 +29,7 @@ if 0 {
     XEP's own <password-reset-required/>), once more in Prosody's.
 
     anotherim-server's mod_client_access adds children of its own to each
-    <client/>, in urn:tacky:client-access:0 (docs/protocol/
+    <client/>, in https://ns.another.im/client-access/0 (docs/protocol/
     client-access-0.md): <session resource ip state since conn/> per live
     or hibernated session, <push service/> per push registration and
     <last-address ip/>. They become the row's sessions ({resource ip state
@@ -53,7 +53,7 @@ if 0 {
     or permission status the XEP does not name is "".
 
     Each row's `self` says whether it is this device, and how sure that
-    is: 2 when one of its urn:tacky:client-access:0 <session/>s has the
+    is: 2 when one of its https://ns.another.im/client-access/0 <session/>s has the
     resource the server bound for this session; else 1 for the one row,
     when exactly one, that is connected and names our software (the SASL2
     <user-agent/> this session sent) and, where it names one, our device;
@@ -67,7 +67,7 @@ if 0 {
 snit::type tacky_clients {
     typevariable NS urn:xmpp:cam:0
     typevariable ProsodyNS xmpp:prosody.im/protocol/manage-clients
-    typevariable TackyNS urn:tacky:client-access:0
+    typevariable TackyNS https://ns.another.im/client-access/0
     # The bounds on one <clients/> reply (see the header).
     typevariable MAX_CLIENTS 500
     typevariable MAX_ID 1024

@@ -96,7 +96,7 @@ snit::type tacky_message {
     # domain -> 1 or 0: whether its disco#info names SEALED_SIGNALS_FEATURE,
     # "" while asked; this stream's (OnReady starts it over). SealedSignal.
     variable SealedSignalsSeen {}
-    typevariable SEALED_SIGNALS_FEATURE urn:tacky:push:sealed-signals:0
+    typevariable SEALED_SIGNALS_FEATURE https://ns.another.im/push/sealed-signals/0
     typevariable MaxSealedSignalsSeen 1024
     # Signals held for a seal (SendSignal): {chatJid content write
     # deadline-ms} each, and the timer that gives up on them.
@@ -645,9 +645,9 @@ snit::type tacky_message {
         # their room-wide #channel group; since 1.3.0, 0.1.1's
         # #associations, every role and affiliation of which is read, and
         # #hats),
-        # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
+        # and a silent message's marker (https://ns.another.im/silent/0, silent-0.md);
         # since 1.1.5 captions (XEP-0367) and contact cards
-        # (urn:tacky:contact:0; polls.tcl says its own); since 1.1.7
+        # (https://ns.another.im/contact/0; polls.tcl says its own); since 1.1.7
         # XEP-0439's quick responses; since 1.2.1 XEP-0380's marker, which
         # its 3.3 has every entity that reads it advertise.
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
@@ -655,8 +655,8 @@ snit::type tacky_message {
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
                          urn:xmpp:mentions:0#associations urn:xmpp:mentions:0#hats
-                         urn:tacky:silent:0 urn:xmpp:message-attaching:1
-                         urn:tacky:contact:0 urn:xmpp:tmp:quick-response
+                         https://ns.another.im/silent/0 urn:xmpp:message-attaching:1
+                         https://ns.another.im/contact/0 urn:xmpp:tmp:quick-response
                          urn:xmpp:eme:0} {
             $client caps addFeature $feature
         }
@@ -3710,7 +3710,7 @@ snit::type tacky_message {
         set room ""
         foreach child [dict get $stanza children] {
             set ns [dict getdef $child ns ""]
-            if {$ns eq "urn:tacky:mls:0" && [dict get $child tag] eq "mls"} {
+            if {$ns eq "https://ns.another.im/mls/0" && [dict get $child tag] eq "mls"} {
                 if {$room ne "" || [xsearch $child -get @type] ne "welcome"} { return 0 }
                 set room [xsearch $child -get @room]
                 continue
@@ -5758,7 +5758,7 @@ snit::type tacky_message {
     #            nobody 1:  no <body/> at all (an album's announcement, a
     #                       vote), in the clear only;
     #            outside L: nodes that go beside any encryption, never in it
-    #                       (the <store/> hint, urn:tacky:push-hint:0).
+    #                       (the <store/> hint, https://ns.another.im/push-hint/0).
     #
     # OMEMO fail-closed: the wire form encrypts or throws, never cleartext.
     # See security invariant #2 in tacky/xmpp/modules/omemo.tcl.
@@ -6913,7 +6913,7 @@ snit::type tacky_message {
             -body [LocationBody $loc] -location $loc -silent [dict getdef $args -silent 0]
     }
 
-    # A contact card (urn:tacky:contact:0, docs/protocol/contact-0.md, since
+    # A contact card (https://ns.another.im/contact/0, docs/protocol/contact-0.md, since
     # 1.1.5; reserved at 0.9.9-alpha6): a <contact/> with the JID, name and
     # phones, inside the OMEMO envelope in an encrypted chat, and its
     # fallback body. Its row carries content type `contact` {jid name tel}.
@@ -6925,7 +6925,7 @@ snit::type tacky_message {
         $self send -chat [dict get $args -jid] -body [content::contact_body $card] \
             -silent [dict getdef $args -silent 0] \
             -content [dict create nodes [list [content::contact_node $card] \
-                [content::fallback_node urn:tacky:contact:0]] columns [dict create contact $card]]
+                [content::fallback_node https://ns.another.im/contact/0]] columns [dict create contact $card]]
     }
 
     # Attachment send (XEP-0363 + XEP-0066), optimistic + progress:
@@ -7623,7 +7623,7 @@ snit::type tacky_message {
             # XEP-0447 3.3: the url body is the share's fallback, as
             # send_file marks it (interop C14).
             j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
-            j no-push -ns urn:tacky:push-hint:0 -kind sources
+            j no-push -ns https://ns.another.im/push-hint/0 -kind sources
             j store -ns urn:xmpp:hints
         }]
         if {$silent} { set stanza [WithSilent $stanza] }
@@ -13489,7 +13489,7 @@ snit::type tacky_message {
             # A shared pin's marker beside a 0.3 ciphertext this device
             # cannot open is no row either (chats.tcl; the marker is
             # pointer enough, the fallback text not worth a placeholder).
-            if {[llength [xsearch $msgNode pin -ns urn:tacky:pin:0]]} {
+            if {[llength [xsearch $msgNode pin -ns https://ns.another.im/pin/0]]} {
                 return [dict create verdict drop timestamp $ts]
             }
             if {[$messagestore isAbsorbed $chatJid $serverId]} {
@@ -13538,10 +13538,10 @@ snit::type tacky_message {
     # same authorisation, against the row then) when a row carrying that id
     # is stored (OnInserted).
     method ParsePatch {chatJid msgNode ts {ids {}} {clock server}} {
-        # A shared pin's marker (urn:tacky:pin:0, chats.tcl): pin state of
+        # A shared pin's marker (https://ns.another.im/pin/0, chats.tcl): pin state of
         # the message it names, never a row of its own, its fallback body
         # included; one its sender may not set is dropped there.
-        if {[llength [xsearch $msgNode pin -ns urn:tacky:pin:0]]} {
+        if {[llength [xsearch $msgNode pin -ns https://ns.another.im/pin/0]]} {
             if {![$client has chats]} { return [dict create verdict drop timestamp $ts] }
             lassign $ids serverId ownId originId
             set markerId [lindex [lmap c [list $originId $ownId $serverId \
@@ -13818,10 +13818,10 @@ snit::type tacky_message {
         set quick [expr {[IsRoomChatJid $chatJid] ? "" : [ParseQuick $plainNode]}]
         set quickFors [expr {$quick ne "" ? "urn:xmpp:tmp:quick-response" : ""}]
         dict set columns quick $quick
-        if {[llength [xsearch $plainNode spans -ns urn:tacky:spans:0]]
+        if {[llength [xsearch $plainNode spans -ns https://ns.another.im/spans/0]]
                 || [llength [xsearch $plainNode markup -ns urn:xmpp:markup:0]]} {
             set fbR [reply::fallback_ranges $plainNode $wireBody \
-                [list urn:xmpp:reply:0 urn:tacky:spans:0 {*}$quickFors]]
+                [list urn:xmpp:reply:0 https://ns.another.im/spans/0 {*}$quickFors]]
             dict set columns spans [concat [content::parse_spans $plainNode $wireBody $fbR] \
                 [content::parse_markup $plainNode $wireBody $fbR]]
             set body [reply::strip_ranges $wireBody $fbR]
@@ -14366,7 +14366,7 @@ snit::type tacky_message {
     }
 
     # A Matrix chat (matrix.tcl): one through a gateway that speaks
-    # urn:tacky:matrix-e2e:0; MatrixRoutes when its sends are Megolm's.
+    # https://ns.another.im/matrix-e2e/0; MatrixRoutes when its sends are Megolm's.
     method MatrixChat {chatJid} {
         expr {[$client has matrix] && ![catch {$client matrix IsMatrix $chatJid} m] && $m
             && ![catch {$client matrix Enabled} e] && $e}
@@ -14375,7 +14375,7 @@ snit::type tacky_message {
         expr {[$client has matrix] && ![catch {$client matrix Routes $chatJid} r] && $r}
     }
     # A Delta Chat chat (chatmail.tcl): a contact or room of a mail gateway
-    # (urn:tacky:mail:0), its sends the chatmail module's.
+    # (https://ns.another.im/mail/0), its sends the chatmail module's.
     method MailRoutes {chatJid} {
         expr {[$client has chatmail] && ![catch {$client chatmail Routes $chatJid} r] && $r}
     }
@@ -14544,9 +14544,9 @@ snit::type tacky_message {
         set body [StripOtrTag $body]
         set fallbackFors {}
         if {$replyId ne ""} { lappend fallbackFors urn:xmpp:reply:0 }
-        # urn:tacky:spans:0: a hidden link's " (url)" stands in for it.
-        if {[llength [xsearch $msgNode spans -ns urn:tacky:spans:0]]} {
-            lappend fallbackFors urn:tacky:spans:0
+        # https://ns.another.im/spans/0: a hidden link's " (url)" stands in for it.
+        if {[llength [xsearch $msgNode spans -ns https://ns.another.im/spans/0]]} {
+            lappend fallbackFors https://ns.another.im/spans/0
         }
         # XEP-0439: the buttons a client without it reads as text lines are
         # marked for it; the row keeps the actions and responses instead
@@ -16439,7 +16439,7 @@ proc ContentNodes {row} {
     set out {}
     set card [dict getdef $row contact ""]
     if {$card ne ""} {
-        lappend out [content::contact_node $card] [content::fallback_node urn:tacky:contact:0]
+        lappend out [content::contact_node $card] [content::fallback_node https://ns.another.im/contact/0]
     }
     set poll [dict getdef $row poll ""]
     if {$poll ne "" && ![catch {dict size $poll}] && [llength [info commands ::tacky_polls::Nodes]]} {
@@ -16676,9 +16676,9 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
     # A file sent directly to one device: a share whose source is its
     # Jingle session (XEP-0447 §2.1, XEP-0358's <jinglepub/>), or, as a
     # build before 1.1.0 sent it, a share with no source beside a
-    # <p2p xmlns='urn:tacky:p2p:0' sid/>. It is an attachment with no url
+    # <p2p xmlns='https://ns.another.im/p2p/0' sid/>. It is an attachment with no url
     # -- the bytes are on the device the session went to, or nowhere here.
-    set oldP2pSid [xsearch $msgNode p2p -ns urn:tacky:p2p:0 -get @sid]
+    set oldP2pSid [xsearch $msgNode p2p -ns https://ns.another.im/p2p/0 -get @sid]
     set author [xsearch $msgNode -get @from]
     if {$author ne "" && [jid valid $author]} { set author [jid bare $author] } else { set author "" }
     set body [string trim $body]
@@ -16906,11 +16906,11 @@ proc MergeFileMetadata {att fileNode} {
         if {[dict getdef $att width 0] == 0} { dict set att width [scan $w %d] }
         if {[dict getdef $att height 0] == 0} { dict set att height [scan $h %d] }
     }
-    # urn:tacky:animation:0 (docs/protocol/animation-0.md): a GIF, or a
+    # https://ns.another.im/animation/0 (docs/protocol/animation-0.md): a GIF, or a
     # clip to be drawn as one -- playing at once, muted, looping -- such as
     # Telegram's (a silent MP4) through a gateway. Only a video or a GIF
     # picture is one; on anything else the hint is ignored.
-    if {[llength [xsearch $fileNode animation -ns urn:tacky:animation:0]]} {
+    if {[llength [xsearch $fileNode animation -ns https://ns.another.im/animation/0]]} {
         set mime [string tolower [dict getdef $att mime ""]]
         if {[string match video/* $mime] || $mime eq "image/gif"} { dict set att kind animation }
     }
@@ -17232,7 +17232,7 @@ proc ShareAttachment {args} {
         name $name size $opts(-size) mime $mime]]
 }
 
-# urn:tacky:animation:0 (docs/protocol/animation-0.md, written since
+# https://ns.another.im/animation/0 (docs/protocol/animation-0.md, written since
 # 1.3.0): the hint in a share's <file/> that the clip is drawn playing,
 # muted and looping. The media type an animation send goes as: the path's
 # own when its extension names one, else the host's -mime, else the name's
@@ -17261,7 +17261,7 @@ proc AlbumAnimation {f} {
 }
 
 proc AnimationNode {} {
-    j animation -ns urn:tacky:animation:0
+    j animation -ns https://ns.another.im/animation/0
 }
 
 # Whether $h is a SHA-256 in base64 (XEP-0300): 32 bytes.
@@ -17579,10 +17579,10 @@ proc stanza_occupant_id {msgNode} {
     return [xsearch $msgNode occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
 }
 
-# urn:tacky:silent:0 (docs/protocol/silent-0.md): the marker a silent
+# https://ns.another.im/silent/0 (docs/protocol/silent-0.md): the marker a silent
 # message carries beside everything else, outside any encryption.
 proc SilentEl {} {
-    j silent -ns urn:tacky:silent:0
+    j silent -ns https://ns.another.im/silent/0
 }
 
 # The stanza with the silent marker as a direct child, once.
@@ -17592,7 +17592,7 @@ proc WithSilent {stanza} {
     return $stanza
 }
 
-# Whether a message asks to be announced quietly: urn:tacky:silent:0's
+# Whether a message asks to be announced quietly: https://ns.another.im/silent/0's
 # <silent/> or XEP-0334's proposed <no-notify/>, as a direct child (one
 # inside an encryption is never read: omemo.tcl SERVER_SIDE drops it from
 # the decrypted message).
@@ -17600,7 +17600,7 @@ proc IsSilent {msgNode} {
     foreach c [dict getdef $msgNode children {}] {
         set tag [dict get $c tag]
         set ns [dict get $c ns]
-        if {($tag eq "silent" && $ns eq "urn:tacky:silent:0")
+        if {($tag eq "silent" && $ns eq "https://ns.another.im/silent/0")
                 || ($tag eq "no-notify" && $ns eq "urn:xmpp:hints")} { return 1 }
     }
     return 0

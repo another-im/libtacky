@@ -604,7 +604,7 @@ snit::type tacky_messagestore {
         # A XEP-0449 sticker (message.tcl, stickers.tcl): 0 or 1.
         set st [dict getdef $m sticker 0]
         dict set row sticker [expr {[string is true -strict $st] ? 1 : 0}]
-        # A silent message (urn:tacky:silent:0, message.tcl IsSilent): 0 or 1.
+        # A silent message (https://ns.another.im/silent/0, message.tcl IsSilent): 0 or 1.
         set si [dict getdef $m silent 0]
         dict set row silent [expr {[string is true -strict $si] ? 1 : 0}]
         # XEP-0466's timer (EphemeralRow): eph_set 1 when the caller named
@@ -5122,7 +5122,7 @@ snit::type tacky_messagestore {
         } else {
             dict unset d reply_fallback
         }
-        # urn:tacky:spans:0 (hidden links, spoilers): absent when none, and
+        # https://ns.another.im/spans/0 (hidden links, spoilers): absent when none, and
         # on a tombstone. A caption's are the media row's.
         set sp [expr {$capRow ne "" ? [dict get $capRow spans] : [dict getdef $d spans ""]}]
         if {[catch {llength $sp}]} { set sp "" }
@@ -5367,7 +5367,7 @@ proc poll_view {row sets} {
     set total [dict size $votes]
     set results 0
     # The creator's word: its close's tallies, else its answer to our
-    # <poll-results/> while no reaction came after it. A urn:tacky:poll:0
+    # <poll-results/> while no reaction came after it. A https://ns.another.im/poll/0
     # poll of 1.1.x kept results as {total N options {{id I voters V}}}.
     set tallies ""
     set old [dict getdef $p results ""]

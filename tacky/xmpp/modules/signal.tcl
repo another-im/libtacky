@@ -1,6 +1,6 @@
 if 0 {
     tacky_signal - Signal chats through a gateway, end to end on the
-    device (urn:tacky:signal-e2e:0, docs/protocol/signal-e2e-0.md): a
+    device (https://ns.another.im/signal-e2e/0, docs/protocol/signal-e2e-0.md): a
     skeleton since 1.2.0.
 
     The user's word (2026-11-02): "Add Signal E2E". As matrix-e2e does for
@@ -18,7 +18,7 @@ if 0 {
     session layer is to come; no gateway exists, none is written here.
 
     Tacky API (every method answers the error
-    "not implemented: signal <method> (urn:tacky:signal-e2e:0; reserved in
+    "not implemented: signal <method> (https://ns.another.im/signal-e2e/0; reserved in
     the API at 1.2.0)" through -onerror, or <MethodError> without one):
         tacky signal status -acc $acc                -> SignalStatus
         tacky signal link -acc $acc -gateway $g      -> the sgnl://linkdevice
@@ -33,7 +33,7 @@ if 0 {
         tacky listen signal <IdentityChanged>    ;# -acc -jid
 
     The skeleton sends nothing, stores nothing, emits nothing and
-    advertises no disco feature (no urn:tacky:signal-e2e:0): a client of
+    advertises no disco feature (no https://ns.another.im/signal-e2e/0): a client of
     1.2.0 is a client without it on the wire. Its hooks are registered
     nowhere.
 }
@@ -46,7 +46,7 @@ snit::type tacky_signal {
     }
 
     proc Reserved {method} {
-        tacky_not_implemented "signal $method" urn:tacky:signal-e2e:0 1.2.0
+        tacky_not_implemented "signal $method" https://ns.another.im/signal-e2e/0 1.2.0
     }
 
     tackymethod status {args}      { Reserved status }

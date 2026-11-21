@@ -12,7 +12,7 @@
 # archive as XEP-0313 <result> elements under <archive xmlns='urn:xmpp:pie:0#mam'>.
 # Servers and migration tools read it; so does this module. A client's data is
 # a superset of a server's, so what the specification has no element for
-# travels in a namespace of ours, urn:tacky:pie:0, placed where the
+# travels in a namespace of ours, https://ns.another.im/pie/0, placed where the
 # specification allows extensions and shaped so that a reader that ignores it
 # still gets a complete, meaningful account.
 #
@@ -20,7 +20,7 @@
 #
 #   <?xml version='1.0' encoding='UTF-8'?>
 #   <server-data xmlns='urn:xmpp:pie:0'>
-#     <installation xmlns='urn:tacky:pie:0' created='…' generator='…'>
+#     <installation xmlns='https://ns.another.im/pie/0' created='…' generator='…'>
 #       <app-state module='…' key='…'>base64</app-state>*      installation settings
 #     </installation>
 #     <host jid='example.org'>
@@ -35,11 +35,11 @@
 #               <delay xmlns='urn:xmpp:delay' stamp='…'/>
 #               <message xmlns='jabber:client' …/>
 #             </forwarded>
-#             <row xmlns='urn:tacky:pie:0' chat='…' ts='…' …/>   the row's own facets
+#             <row xmlns='https://ns.another.im/pie/0' chat='…' ts='…' …/>   the row's own facets
 #           </result>*
-#           <call xmlns='urn:tacky:pie:0' …/>*  <hole …/>*     what has no stanza
+#           <call xmlns='https://ns.another.im/pie/0' …/>*  <hole …/>*     what has no stanza
 #         </archive>
-#         <client xmlns='urn:tacky:pie:0'>
+#         <client xmlns='https://ns.another.im/pie/0'>
 #           <account …/> <read …/>* <notify …/>*
 #           <reaction …>…</reaction>*  (a 1.1.x <vote …/> is read and dropped)
 #           <deleted …/>*   ids of messages deleted on the device (message delete)
@@ -159,7 +159,7 @@ namespace eval ::tacky_backup {
 
     variable NS_PIE       "urn:xmpp:pie:0"
     variable NS_PIE_MAM   "urn:xmpp:pie:0#mam"
-    variable NS_AIM       "urn:tacky:pie:0"
+    variable NS_AIM       "https://ns.another.im/pie/0"
     variable NS_MAM       "urn:xmpp:mam:2"
     variable NS_FORWARD   "urn:xmpp:forward:0"
     variable NS_DELAY     "urn:xmpp:delay"
@@ -188,7 +188,7 @@ namespace eval ::tacky_backup {
     variable MatrixKeysKept {device/ user/ xsign_verified/}
     # PEP nodes that are device state and stay out (the Matrix seeds are
     # sealed to the devices that hold them).
-    variable PepNodesSkipped {eu.siacs.conversations.axolotl urn:xmpp:omemo urn:tacky:matrix-secrets:0}
+    variable PepNodesSkipped {eu.siacs.conversations.axolotl urn:xmpp:omemo https://ns.another.im/matrix-secrets/0}
     # What of a vcard-temp card is not restored: the binary properties,
     # which vcard.tcl never stores either (the avatar module keeps the
     # picture).
@@ -2139,7 +2139,7 @@ proc ::tacky_backup::ImportClientChild {el} {
                 VALUES ($acc, $chat, $target, $sender, $label, $own, $emojis, $ts)}
         }
         vote {
-            # A urn:tacky:poll:0 vote of a 1.1.x backup: since 1.2.0 a vote
+            # A https://ns.another.im/poll/0 vote of a 1.1.x backup: since 1.2.0 a vote
             # is a reaction (urn:fluux:poll:0), and these are not kept.
         }
     }

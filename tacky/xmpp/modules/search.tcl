@@ -32,7 +32,7 @@
 #       submit form, which every ejabberd/Prosody directory accepts.
 #   tacky search listing -acc $acc -service $jid ?-name N? ?-phone P? ?-code C? \
 #         -command $cb ?-onerror $ecb?
-#       List the account in a people directory (urn:tacky:directory:0,
+#       List the account in a people directory (https://ns.another.im/directory/0,
 #       tacky/xmpp/directory/README.md): what others may find it by. A
 #       field left out or empty is not listed; the listing replaces the
 #       last. The answer is {}; a refusal (a personal code someone else
@@ -401,7 +401,7 @@ snit::type tacky_search {
 
     # -- listing oneself in a people directory --------------------------------
 
-    typevariable NS_DIRECTORY urn:tacky:directory:0
+    typevariable NS_DIRECTORY https://ns.another.im/directory/0
 
     method listing {args} {
         array set opts {-command "" -onerror "" -name "" -phone "" -code ""}

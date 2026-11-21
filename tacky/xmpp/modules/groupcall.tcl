@@ -22,7 +22,7 @@
 #            there, as Movim holds them. We join these; we never start one.
 #
 # A Matrix chat's call (a chat through a gateway that speaks
-# urn:tacky:matrix-rtc:0) is a MatrixRTC call, not a Muji one: every verb
+# https://ns.another.im/matrix-rtc/0) is a MatrixRTC call, not a Muji one: every verb
 # below on such a chat is matrixrtc.tcl's (RtcRoute), and its events carry
 # `-kind matrixrtc` and `-focus`, which this module's <State> leaves alone.
 #

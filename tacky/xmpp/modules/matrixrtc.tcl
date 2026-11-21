@@ -1,7 +1,7 @@
 # tacky_matrixrtc - MatrixRTC calls (MSC4143: Element Call, Element X) in
 # the chats with Matrix users and rooms through a gateway that speaks
-# urn:tacky:matrix-rtc:0 (docs/protocol/matrix-rtc-0.md) beside
-# urn:tacky:matrix-e2e:0 (matrix.tcl). A MatrixRTC call is a group call to
+# https://ns.another.im/matrix-rtc/0 (docs/protocol/matrix-rtc-0.md) beside
+# https://ns.another.im/matrix-e2e/0 (matrix.tcl). A MatrixRTC call is a group call to
 # the host: `groupcall start|join|leave|decline|set_video|set_mute|set_screen_share|status|
 # participants|list|in_call|get` on a Matrix chat come here (groupcall.tcl
 # routes them by RtcRoute), and the groupcall events carry `-kind
@@ -99,7 +99,7 @@
 # refuse); without tacky::core::net::ws a join fails with <Left>.
 
 namespace eval ::tacky::xmpp::client::matrixrtc {
-    variable NS urn:tacky:matrix-rtc:0
+    variable NS https://ns.another.im/matrix-rtc/0
     variable MODULE matrixrtc
     variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     variable T_MEMBER_A org.matrix.msc3401.call.member
@@ -257,7 +257,7 @@ snit::type tacky_matrixrtc {
         $self Advertise
     }
 
-    # urn:tacky:matrix-rtc:0 in our caps while the matrix module advertises
+    # https://ns.another.im/matrix-rtc/0 in our caps while the matrix module advertises
     # its own (on, and a Matrix gateway there: matrix Advertised, since
     # 1.3.0) and the native part is here; the matrix module calls this when
     # it finds a gateway.

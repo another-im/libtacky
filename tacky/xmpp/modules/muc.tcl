@@ -104,7 +104,7 @@
 #     ;# reason; a room that already exists is an error, and is left
 #   $client muc FindService -command $cb    ;# our server's MUC service, "" if none
 #   $client muc SpaceOf $room               ;# the XEP-0503 space its disco#info names, "" if none
-#   $client muc KindOf $room                ;# the kind its urn:tacky:room:1 form names, "" if none
+#   $client muc KindOf $room                ;# the kind its https://ns.another.im/room/1 form names, "" if none
 #   $client muc RealJid $room $nick         ;# an occupant's real JID, "" when hidden
 #   $client muc MentionIds $room $nick
 #     ;# {occupantId realBareJid} of the occupant here under $nick, for a
@@ -309,7 +309,7 @@ snit::type tacky_muc {
     # Cap on occupants tracked per room; new ones past it are dropped.
     typevariable MaxOccupants 10000
     # A gateway room's own form on its disco#info (LearnKind).
-    typevariable NS_ROOM_KIND urn:tacky:room:1
+    typevariable NS_ROOM_KIND https://ns.another.im/room/1
 
     # Rooms joined hidden (JoinHidden): room -> 1. Kept past the room's
     # state until the events that report it gone are out, so they are
@@ -363,7 +363,7 @@ snit::type tacky_muc {
     # still to go out.
     # XEP-0503: room -> the space its disco#info names, as read (SpaceOf).
     variable SpaceOfRoom -array {}
-    # room -> the kind its urn:tacky:room:1 form names, as read (KindOf).
+    # room -> the kind its https://ns.another.im/room/1 form names, as read (KindOf).
     variable KindOfRoom -array {}
     # room -> the name its disco#info identity gives, as read (NameOf).
     variable NameOfRoom -array {}
@@ -5089,7 +5089,7 @@ snit::type tacky_muc {
             # anything else attached to an earlier message (XEP-0367); since
             # 1.1.9 a XEP-0466 timer negotiation (ephemeral.tcl, through
             # Classify); since 1.2.0 a XEP-0491 app's update or realtime data
-            # (webxdc.tcl, through Classify). (A poll's vote, urn:tacky:poll:0
+            # (webxdc.tcl, through Classify). (A poll's vote, https://ns.another.im/poll/0
             # until 1.2.0, is a reaction since.)
             set hasContent [expr {$nick ne "" && (
                 [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] > 0
@@ -5102,14 +5102,14 @@ snit::type tacky_muc {
             set hasMarker [expr {$nick ne "" && [llength \
                 [xsearch $stanza displayed -ns urn:xmpp:chat-markers:0]] > 0}]
             # An MLS message of the room (mls.tcl): a commit has no body.
-            set hasMls [expr {[llength [xsearch $stanza mls -ns urn:tacky:mls:0]] > 0}]
-            # Since 1.3.0, an occupant's shared pin marker (urn:tacky:pin:0,
+            set hasMls [expr {[llength [xsearch $stanza mls -ns https://ns.another.im/mls/0]] > 0}]
+            # Since 1.3.0, an occupant's shared pin marker (https://ns.another.im/pin/0,
             # chats.tcl), which has no body since then (pin-0.md): Classify
             # gives it to chats or drops it. Before 1.3.0 it went with its
             # fallback body, and a reader of 1.2.x drops the bodiless one
             # live here (it takes it from the room's archive).
             set hasPin [expr {$nick ne "" && [llength \
-                [xsearch $stanza pin -ns urn:tacky:pin:0]] > 0}]
+                [xsearch $stanza pin -ns https://ns.another.im/pin/0]] > 0}]
             if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall
                     || $hasContent || $hasMarker || $hasMls || $hasPin} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
@@ -5432,7 +5432,7 @@ snit::type tacky_muc {
 
     method MembershipNotices {roomJid} {
         if {[info exists Hidden($roomJid)]} { return 0 }
-        # A gateway's room (urn:tacky:room:1, any kind) is told by its
+        # A gateway's room (https://ns.another.im/room/1, any kind) is told by its
         # network's own service messages (a Telegram "joined"), never twice.
         if {[$self KindOf $roomJid] ne ""} { return 0 }
         return [dict get [$self PrivacyOf $roomJid] members_only]
@@ -6555,10 +6555,10 @@ snit::type tacky_muc {
         return $v
     }
 
-    # -- a gateway room's kind (urn:tacky:room:1, since 1.2.0) --------
+    # -- a gateway room's kind (https://ns.another.im/room/1, since 1.2.0) --------
     #
     # A gateway's room may say what it is on the other network in a second
-    # XEP-0128 form on its disco#info, FORM_TYPE urn:tacky:room:1 (a
+    # XEP-0128 form on its disco#info, FORM_TYPE https://ns.another.im/room/1 (a
     # Telegram gateway's: `kind` group, supergroup, forum, channel or
     # gigagroup, and more fields nothing here reads). Only `kind` is kept
     # (ParseRoomInfo), in the account's store (module state muc_kind), so

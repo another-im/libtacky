@@ -83,7 +83,7 @@ namespace eval ::tacky::callinbox {
     variable MAX_BYTES [expr {64 * 1024 * 1024}]
     # The element a sealed page of the account archive is kept in
     # (CallInboxWalk), the archive's <result/>s as they came, in order.
-    variable PAGE_NS urn:tacky:callinbox:0
+    variable PAGE_NS https://ns.another.im/callinbox/0
     # What `seal` knows of each accounts.db inbox: callStore,jid -> {rows
     # bytes seq}, read from the file once per process and kept up to date by
     # `seal` and `remove`.
@@ -380,7 +380,7 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     set res [jid resource $from]
     # Sent quietly (docs/protocol/silent-0.md): the marker beside everything,
     # never inside the encryption.
-    set silent [expr {[xsearch $stanza silent -ns urn:tacky:silent:0 -get node] ne ""
+    set silent [expr {[xsearch $stanza silent -ns https://ns.another.im/silent/0 -get node] ne ""
         || [xsearch $stanza no-notify -ns urn:xmpp:hints -get node] ne ""}]
     # The message's ids, as notify <Notify> names them (a host that also
     # shows pushes tells of one message once): its origin-id or id, and the

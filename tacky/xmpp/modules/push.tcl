@@ -58,7 +58,7 @@ if 0 {
         carry pushModule or apushEncryptionPublicKey (an apush registration;
         the hosts set them) also carries two list-multi fields this module
         fills from the account's own notification policy (notify ownLevel:
-        chats mute/unmute, synced over urn:tacky:mute:0, or a room's
+        chats mute/unmute, synced over https://ns.another.im/mute/0, or a room's
         default of mentions only; a bookmark's XEP-0492 setting only ever
         takes a room off the lists, when it says `always` and nothing here
         set a policy for the room):
@@ -88,7 +88,7 @@ if 0 {
             standard is what `supported` answers (urn:xmpp:push:0 on our
             bare JID), tacky the services of the account's own server
             (search's sweep, `search services`) whose features name
-            urn:tacky:push:*, each with those features alone; {} when there
+            https://ns.another.im/push/*, each with those features alone; {} when there
             is none or the sweep has not answered. The two apart: a server
             with plain XEP-0357 (ejabberd's mod_push, Prosody's
             mod_cloud_notify) and no App Server of ours has `supported` and
@@ -98,7 +98,7 @@ if 0 {
             (since 1.2.17) A target at a public App Server (apushd's public
             path, push.another.im) for an account whose own server is not
             ours: runs the App Server's ad-hoc command
-            urn:tacky:push:register:0 (push-module, node, tag), takes the
+            https://ns.another.im/push/register/0 (push-module, node, tag), takes the
             `secret` it answers (XEP-0357 §5, bound to the module, the node,
             the tag and our domain), and declares the target as set_target
             does, persisted and enabled with every other target on each
@@ -156,7 +156,7 @@ snit::type tacky_push {
     typevariable MUTE_CAP 1000
     # apushd's registration command for a public target (set_public_target).
     typevariable NS_COMMANDS http://jabber.org/protocol/commands
-    typevariable REGISTER_NODE urn:tacky:push:register:0
+    typevariable REGISTER_NODE https://ns.another.im/push/register/0
     typevariable DefaultMuteDebounceMs 2000
 
     variable client
@@ -320,7 +320,7 @@ snit::type tacky_push {
         set tacky {}
         foreach s $services {
             if {[catch {dict get $s jid} sjid]} continue
-            set f [lsearch -all -inline -glob [dict getdef $s features {}] urn:tacky:push:*]
+            set f [lsearch -all -inline -glob [dict getdef $s features {}] https://ns.another.im/push/*]
             if {[llength $f]} { lappend tacky [dict create jid $sjid features $f] }
         }
         dict create standard $Support tacky $tacky

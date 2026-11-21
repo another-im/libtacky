@@ -6,7 +6,7 @@
 #     (Activities' keys), optionally one of the specific activities the XEP
 #     lists under it or `other`, and a free text. -expires (microseconds
 #     since the epoch, in the future; 0 or none for no end) ends it by
-#     itself: urn:tacky:pep-expiry:0 (pepexpiry.tcl). Answers "" once the
+#     itself: https://ns.another.im/pep-expiry/0 (pepexpiry.tcl). Answers "" once the
 #     server has it; a refusal is the error.
 # tacky activity clear -acc $acc
 #     Publish an empty <activity/> (XEP-0108 §4: how an activity ends).

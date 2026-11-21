@@ -285,7 +285,7 @@
 # behind <id>@telegram.example/tg) has its DTLS leg end at the gateway, not
 # at the person, who compares the emoji their own network shows for its key
 # (Telegram's four). The gateway sends those in a session-info,
-#   <sas xmlns='urn:tacky:jingle:gateway-sas:0' network='telegram'>
+#   <sas xmlns='https://ns.another.im/jingle/gateway-sas/0' network='telegram'>
 #     <emoji>..</emoji> (1 to 8 of them)
 #   </sas>
 # which is acknowledged and, once the peer's domain has said it is a
@@ -413,7 +413,7 @@ snit::type tacky_calls {
     typevariable MAX_HELD_STANZAS 64
     # A gateway's SAS (file header, "A gateway's SAS"), and domain -> 1|0:
     # whether its disco#info named it a gateway.
-    typevariable NS_GW_SAS urn:tacky:jingle:gateway-sas:0
+    typevariable NS_GW_SAS https://ns.another.im/jingle/gateway-sas/0
     variable GatewayDomain [dict create]
     # sid -> microseconds: a call this device finished (Finish), kept for
     # two rings, so that its propose coming again -- a stream-management
@@ -533,7 +533,7 @@ snit::type tacky_calls {
     # (matrix-e2ee-design.md §10.2.)
 
     # Whether a peer is a Matrix chat: its domain is a gateway speaking
-    # urn:tacky:matrix-e2e:0. The call tier has no matrix module.
+    # https://ns.another.im/matrix-e2e/0. The call tier has no matrix module.
     method IsMatrixPeer {peer} {
         if {![$client has matrix]} { return 0 }
         expr {![catch {$client matrix IsMatrix [jid bare $peer]} m] && $m == 1}

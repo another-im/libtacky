@@ -119,7 +119,7 @@ snit::type tacky_chats {
     method unpin_message   {args} { $client chatsync unpin_message {*}$args }
     method pinned_messages {args} { $client chatsync pinned_messages {*}$args }
     # A chat's style (wallpaper, accent, dim, blur, a picture), the
-    # account's own, synced the same way (urn:tacky:chatstyle:0,
+    # account's own, synced the same way (https://ns.another.im/chatstyle/0,
     # docs/protocol/chatstyle-0.md; no -jid: the account's default):
     #   chats set_style   -acc A ?-jid J? ?-wallpaper pattern|plain|image|none?
     #                     ?-accent #rrggbb|auto? ?-dim D? ?-blur B? ?-image PATH?
@@ -132,14 +132,14 @@ snit::type tacky_chats {
     method styles      {args} { $client chatsync styles {*}$args }
 
     # =====================================================================
-    # Shared pins (urn:tacky:pin:0, docs/protocol/pin-0.md), since 1.2.3
+    # Shared pins (https://ns.another.im/pin/0, docs/protocol/pin-0.md), since 1.2.3
     # =====================================================================
     #
     # A pin for everyone in the chat, beside the account's own pins above:
     #   chats pin_shared   -acc A -jid J -id ID   -> [SharedPin...]
     #   chats unpin_shared -acc A -jid J -id ID   -> [SharedPin...]
     #   chats shared_pins  -acc A -jid J          -> [SharedPin...]
-    # A message to the chat carries <pin xmlns='urn:tacky:pin:0' id=T
+    # A message to the chat carries <pin xmlns='https://ns.another.im/pin/0' id=T
     # action='pin|unpin'/>, T the id the chat references the message by
     # (message ReferenceId: the room's stanza-id, else the origin-id or our
     # send id). Who may: in a 1:1 chat either party while the subscription
@@ -160,7 +160,7 @@ snit::type tacky_chats {
     # Our markers out: marker id -> {chat target prev to sent}, so a bounce
     # puts the entry back (SharedPinBounced).
     variable SharedOut {}
-    typevariable NS_PIN urn:tacky:pin:0
+    typevariable NS_PIN https://ns.another.im/pin/0
     # Per chat at most this many pins and kept unpins (S2).
     typevariable SHARED_MAX_PINS 50
     typevariable SHARED_MAX_UNPINS 200

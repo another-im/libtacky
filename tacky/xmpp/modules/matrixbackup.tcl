@@ -1,6 +1,6 @@
 # tacky_matrixbackup - server-side key backup for the account's Matrix
 # chats (since 1.3.0): Matrix's m.megolm_backup.v1.curve25519-aes-sha2 on the
-# device, through the gateway of urn:tacky:matrix-e2e:0, which proxies the
+# device, through the gateway of https://ns.another.im/matrix-e2e/0, which proxies the
 # homeserver's /room_keys API (docs/protocol/matrix-e2e-0.md, "Key
 # backup"). Owned by the matrix module (matrix.tcl's component Backup, as
 # matrixcall.tcl's driver is), which hands it every inbound Megolm session it
@@ -12,7 +12,7 @@
 # (tacky::olm backup encrypt: libolm's PkEncryption) and put on the gateway
 # in batches of at most CHUNK_MAX bytes of JSON; the backup's private key
 # lives on the device and travels to the account's other devices only
-# sealed, inside the matrix-secrets item (urn:tacky:matrix-secrets:0, sealed
+# sealed, inside the matrix-secrets item (https://ns.another.im/matrix-secrets/0, sealed
 # to the own devices the user verified, as the cross-signing seeds are), or
 # as the recovery key the user writes down (backup_recovery_key). A device
 # that holds the key restores every session of the rooms it knows from the
@@ -57,8 +57,8 @@
 
 namespace eval ::tacky::xmpp::client::matrixbackup {
     variable MODULE matrixbackup
-    variable NS urn:tacky:matrix-e2e:0
-    variable NS_SECRETS urn:tacky:matrix-secrets:0
+    variable NS https://ns.another.im/matrix-e2e/0
+    variable NS_SECRETS https://ns.another.im/matrix-secrets/0
     variable ALGORITHM m.megolm_backup.v1.curve25519-aes-sha2
     variable MEGOLM m.megolm.v1.aes-sha2
     # At most this much JSON in one <keys/> put (as to-device chunks), and

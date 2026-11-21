@@ -12,7 +12,7 @@
 # unlistings, and the log line of each search is its count of rows.
 
 namespace eval ::tacky::xmpp::directory {
-    variable NS urn:tacky:directory:0
+    variable NS https://ns.another.im/directory/0
     variable NS_SEARCH jabber:iq:search
     variable NS_DATA jabber:x:data
     variable Served

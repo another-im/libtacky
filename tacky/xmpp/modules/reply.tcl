@@ -45,7 +45,7 @@ proc reply::parse {msgNode} {
 # begin the body and every line in them is a `>` line -- so it can hide the
 # quote the reply banner shows and never the sender's own words.
 #
-# A urn:tacky:spans:0 span counts only when it is a hidden link's own
+# A https://ns.another.im/spans/0 span counts only when it is a hidden link's own
 # ` (href)` (content::spans_fallback), and one naming no <body/> never: the
 # namespace marks nothing else, and any other span would hide words every
 # other client shows. Likewise a jabber:x:oob span counts only when its
@@ -57,7 +57,7 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
     foreach fb [xsearch $msgNode fallback -ns urn:xmpp:fallback:0] {
         if {[xsearch $fb -get @for] ni $fors} continue
         set outside [dict exists $fb outside]
-        set spans [expr {[xsearch $fb -get @for] eq "urn:tacky:spans:0"}]
+        set spans [expr {[xsearch $fb -get @for] eq "https://ns.another.im/spans/0"}]
         set oob [expr {[xsearch $fb -get @for] eq "jabber:x:oob"}]
         set bodies [xsearch $fb body]
         if {[llength $bodies] == 0} {

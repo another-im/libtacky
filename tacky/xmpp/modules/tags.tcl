@@ -69,7 +69,7 @@
 # Persistence: the custom list is the installation setting tags_custom, as
 # the XML the PEP item carries once opened, and tags_ts its stamp
 # (microseconds, the last change's, here or on the device that made it):
-#   <tags xmlns='urn:tacky:tags:0'>
+#   <tags xmlns='https://ns.another.im/tags/0'>
 #     <tag id='tdeadbeef' name='Work'>
 #       <kind>chat</kind><bot>0</bot><jid>*@example.com</jid><unread>1</unread>
 #       <muted>0</muted><group>Colleagues</group>...<account>me@example.com</account>...
@@ -84,7 +84,7 @@
 # wins whole, an equal one is ours (last writer wins, as the mute list).
 #
 # Sync is a synced list of pte_seal.tcl's on every account, declared by
-# chatlist.tcl: each account's private PEP node urn:tacky:tags:0 holds the
+# chatlist.tcl: each account's private PEP node https://ns.another.im/tags/0 holds the
 # whole list in one item, sealed to the account's own devices and signed by
 # the publishing one, so the server reads nothing and can plant nothing (read
 # only when signed by this device or one of ours the user verified: pte_seal
@@ -106,7 +106,7 @@
 snit::type tacky_tags {
     option -owner -readonly yes
 
-    typevariable NS urn:tacky:tags:0
+    typevariable NS https://ns.another.im/tags/0
     typevariable CUSTOM_KEY tags_custom
     typevariable TS_KEY tags_ts
     typevariable ACTIVE_KEY tags_active

@@ -1,7 +1,7 @@
 if 0 {
     tacky_polls - polls in a chat, ProcessOne's protocol (urn:fluux:poll:0,
     docs/protocol/poll-fluux-0.md; since 1.2.0, which replaced libtacky's
-    own urn:tacky:poll:0 of 1.1.5, see docs/protocol/poll-0.md).
+    own https://ns.another.im/poll/0 of 1.1.5, see docs/protocol/poll-0.md).
 
     A poll is a message carrying <poll xmlns='urn:fluux:poll:0'/>: a title,
     an optional description, two or more options each with its emoji, and
@@ -679,7 +679,7 @@ snit::type tacky_polls {
     proc Bool {v} { expr {[string is true -strict $v] && $v ? 1 : 0} }
 
     # The emoji of each option: the poll's own, else (a poll of
-    # urn:tacky:poll:0, stored before 1.2.0) the numbered set, "" past it.
+    # https://ns.another.im/poll/0, stored before 1.2.0) the numbered set, "" past it.
     proc OptionEmojis {poll} {
         set n [llength [dict getdef $poll options {}]]
         set emojis [dict getdef $poll emojis {}]

@@ -1,6 +1,6 @@
 # tacky_historyrelay - messages a device cannot read, asked of another
 # device of the account that the user verified, and handed over without a
-# question (urn:tacky:history-relay:0, docs/protocol/history-relay-0.md).
+# question (https://ns.another.im/history-relay/0, docs/protocol/history-relay-0.md).
 # One per account.
 #
 # historytransfer.tcl hands a device everything at once, on the word of two
@@ -18,12 +18,12 @@
 # which OMEMO device the holder is: the asker needs it to seal to, and
 # takes it on no more than that -- the answer's signature is what counts.
 #
-#   asker -> holder   <request xmlns=NS id='R'><sealed xmlns='urn:tacky:sealed:1' .../></request>   (iq set)
-#   holder -> asker   <relay xmlns=NS id='R'><sealed xmlns='urn:tacky:sealed:1' .../></relay>       (the result)
+#   asker -> holder   <request xmlns=NS id='R'><sealed xmlns='https://ns.another.im/sealed/1' .../></request>   (iq set)
+#   holder -> asker   <relay xmlns=NS id='R'><sealed xmlns='https://ns.another.im/sealed/1' .../></relay>       (the result)
 #
 # R is the asker's, 32 hex digits. Both envelopes are pte_seal.tcl's under
 # the context {NS R}, signed by the sender's OMEMO identity. The request
-# is sealed to the holder's seal key alone (urn:tacky:drafts-keys:0,
+# is sealed to the holder's seal key alone (https://ns.another.im/drafts-keys/0,
 # checked under the identity OMEMO pinned for it); the answer to `key`, a
 # one-time X25519 key the asker drew for this request and forgets when it
 # ends, so a kept answer cannot be opened later. The request's text:
@@ -70,8 +70,8 @@
 snit::type tacky_historyrelay {
     option -client -readonly yes
 
-    typevariable NS urn:tacky:history-relay:0
-    typevariable NS_SEALED1 urn:tacky:sealed:1
+    typevariable NS https://ns.another.im/history-relay/0
+    typevariable NS_SEALED1 https://ns.another.im/sealed/1
     typevariable SETTING history_relay
     # The most messages one request names, and the most an answer's text
     # holds before the rest is left for the next request.

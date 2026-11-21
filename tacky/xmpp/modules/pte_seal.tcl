@@ -1,4 +1,4 @@
-# tacky_pte_seal - our own XEP-0477 (PTE) mechanism, urn:tacky:sealed:1: the
+# tacky_pte_seal - our own XEP-0477 (PTE) mechanism, https://ns.another.im/sealed/1: the
 # seal every private node of the account is encrypted under (chatsync.tcl's
 # mute list, pins and drafts; the synced lists below; pubsub.tcl's
 # encryptItem), the keys it is sealed to, and the one way a list of the
@@ -9,8 +9,8 @@
 # our mechanism:
 #
 #   <encrypted xmlns='urn:xmpp:pte:0' by='<account bare JID>'
-#              type='urn:tacky:sealed:1'>
-#     <sealed xmlns='urn:tacky:sealed:1' ts='RFC3339' usec='N'>
+#              type='https://ns.another.im/sealed/1'>
+#     <sealed xmlns='https://ns.another.im/sealed/1' ts='RFC3339' usec='N'>
 #       <payload iv='B64'>B64 of AES-256-GCM(plaintext) || tag</payload>
 #       <key rid='DEVICE'>B64 of the content key sealed to DEVICE</key>...
 #       <sig by='DEVICE'>B64 XEdDSA signature by DEVICE's OMEMO identity</sig>
@@ -24,15 +24,15 @@
 #   Sealing (::xmpp::client::pte_seal::seal): a fresh 32-byte content key
 #   and 12-byte IV; the plaintext (UTF-8) under AES-256-GCM, the associated
 #   data
-#     "urn:tacky:sealed:1" 0x00 <node> 0x00 <item id> 0x00 <stamp in
+#     "https://ns.another.im/sealed/1" 0x00 <node> 0x00 <item id> 0x00 <stamp in
 #     microseconds, decimal>
 #   so neither the node, the item, nor the stamp can be changed; the
-#   content key sealed to each recipient's seal key (urn:tacky:drafts-keys:0,
+#   content key sealed to each recipient's seal key (https://ns.another.im/drafts-keys/0,
 #   below) with tackycrypto box_seal (the push envelope: X25519,
-#   HKDF-SHA256, AES-256-GCM) under the label "urn:tacky:sealed:1 key"; and
+#   HKDF-SHA256, AES-256-GCM) under the label "https://ns.another.im/sealed/1 key"; and
 #   the whole signed by this device's OMEMO identity (omemo sign) over
 #   (::xmpp::client::pte_seal::sigMessage)
-#     "urn:tacky:sealed:1" 0x00 <account bare JID> 0x00
+#     "https://ns.another.im/sealed/1" 0x00 <account bare JID> 0x00
 #       <signing device id, 4 bytes big-endian> <node> 0x00 <item id> 0x00
 #       <stamp in microseconds, decimal> 0x00
 #     and then, each with a 4-byte big-endian length in front: the IV,
@@ -47,7 +47,7 @@
 #   Reading: an item is applied only when the PTE element is well formed
 #   (exactly one mechanism element, `by` a bare JID, a `type`), `by` is this
 #   account's bare JID (pteEnvelope; whatever the server put in the event's
-#   from), `type` is urn:tacky:sealed:1 -- an item under another
+#   from), `type` is https://ns.another.im/sealed/1 -- an item under another
 #   mechanism, OMEMO 2 say, is refused: a ratchet opens it once per device,
 #   and these nodes are read again at every connect -- the signature
 #   verifies under the identity OMEMO holds for the signing device of ours
@@ -101,8 +101,8 @@
 #   Once the user has verified a device of ours, blind trust no longer
 #   covers the others: a new device is then sealed to only once trusted.
 #
-#   urn:tacky:drafts:1, the first <draft/> envelope (the same cipher,
-#   "urn:tacky:drafts:1" in the associated data, the signature and the key
+#   https://ns.another.im/drafts/1, the first <draft/> envelope (the same cipher,
+#   "https://ns.another.im/drafts/1" in the associated data, the signature and the key
 #   label, the chat JID as the context, the body text as the plaintext), is
 #   still opened for chatsync.tcl's drafts, never written. In practice it
 #   finds nothing: v0.9.9-alpha3 to v1.0.0-alpha4 wrote it under older
@@ -111,9 +111,9 @@
 #
 # The keys node:
 #
-#   urn:tacky:drafts-keys:0  one item per device, id = its OMEMO device id,
+#   https://ns.another.im/drafts-keys/0  one item per device, id = its OMEMO device id,
 #     in clear (public keys, signed):
-#       <key xmlns='urn:tacky:drafts-keys:0' device='N'>
+#       <key xmlns='https://ns.another.im/drafts-keys/0' device='N'>
 #         <pub>B64 X25519 public key</pub><sig>B64 XEdDSA signature</sig>
 #       </key>
 #     Each device's seal key, the one every sealed item's content key is
@@ -123,7 +123,7 @@
 #     under, in the module store under `chatsync` (drafts_private_key,
 #     drafts_public_key, drafts_key_devices), where it has been since then.
 #     sig is the device's OMEMO identity key over
-#       "urn:tacky:drafts-keys:0" 0x00 <account bare JID> 0x00
+#       "https://ns.another.im/drafts-keys/0" 0x00 <account bare JID> 0x00
 #         <device id, 4 bytes big-endian> <pub>
 #     (::xmpp::client::pte_seal::keyMessage), so the server cannot slip a key
 #     of its own in: a key is sealed to only when that signature verifies
@@ -134,7 +134,7 @@
 #     answers, or when OMEMO makes its identity
 #     (omemo <IdentityReady>). The node is published XEP-0223 style
 #     (whitelist, persistent) and its namespace is in our caps with +notify,
-#     beside urn:xmpp:pte:0 and urn:tacky:sealed:1 (XEP-0477 §5: the wrapper
+#     beside urn:xmpp:pte:0 and https://ns.another.im/sealed/1 (XEP-0477 §5: the wrapper
 #     and the mechanism we speak).
 #
 # The synced lists (`sync`, tacky_pte_list below): one item, id `current`,
@@ -142,17 +142,17 @@
 # microseconds, so every device carries the same one for the same list. The
 # module that owns the data declares it and serialises it:
 #
-#   urn:tacky:chatpins:0      the chat list's pinned chats (chatlist.tcl)
-#   urn:tacky:tags:0          the installation's custom tags (tags.tcl, on
+#   https://ns.another.im/chatpins/0      the chat list's pinned chats (chatlist.tcl)
+#   https://ns.another.im/tags/0          the installation's custom tags (tags.tcl, on
 #                             every account's node; chatlist.tcl declares it)
-#   urn:tacky:omemo-chats:0   the per-chat OMEMO switch and mode (omemo.tcl)
-#   urn:tacky:omemo-trust:0   the user's OMEMO trust decisions (omemo.tcl),
+#   https://ns.another.im/omemo-chats/0   the per-chat OMEMO switch and mode (omemo.tcl)
+#   https://ns.another.im/omemo-trust/0   the user's OMEMO trust decisions (omemo.tcl),
 #                             merged per device rather than replaced
 #
 # Each is read under -signer verified: an item counts only when this device
 # or another of ours the user verified signed it, never one blind trust
 # alone takes (a device the server added to our list would be one). The
-# auto-download hosts list (urn:tacky:autofetch:0) was one of these until
+# auto-download hosts list (https://ns.another.im/autofetch/0) was one of these until
 # 1.1.5; its node is no longer read or written.
 #
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
@@ -174,9 +174,9 @@
 snit::type tacky_pte_seal {
     option -client -readonly yes
 
-    typevariable NS_SEALED1 urn:tacky:sealed:1
+    typevariable NS_SEALED1 https://ns.another.im/sealed/1
     typevariable NS_PTE urn:xmpp:pte:0
-    typevariable NS_KEYS urn:tacky:drafts-keys:0
+    typevariable NS_KEYS https://ns.another.im/drafts-keys/0
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     # The module store the seal key has always been kept under.
     typevariable STORE chatsync
@@ -285,7 +285,7 @@ snit::type tacky_pte_seal {
     # -- the envelope ----------------------------------------------------
 
     # The PTE item payload for $text in item $itemId of $node: <encrypted
-    # xmlns='urn:xmpp:pte:0' by='<account>' type='urn:tacky:sealed:1'> around
+    # xmlns='urn:xmpp:pte:0' by='<account>' type='https://ns.another.im/sealed/1'> around
     # the <sealed/> envelope, sealed to this device and every own device an
     # item is sealed to and signed by this device's OMEMO identity, stamped
     # $ts (microseconds), with {$node $itemId} as its context so it opens only
@@ -350,7 +350,7 @@ snit::type tacky_pte_seal {
     }
 
     # The text of a sealed envelope: a <sealed/> of a PTE item ($context
-    # {node itemId}) or a <draft/> of urn:tacky:drafts:1 still on a server
+    # {node itemId}) or a <draft/> of https://ns.another.im/drafts/1 still on a server
     # ($context the chat). Verified first (Verify: signed by a device of ours
     # OMEMO would encrypt to; errorcode {TACKY_PTE_SEAL REFUSED}), then opened
     # with this device's key ({TACKY_PTE_SEAL UNREADABLE}, as for no OMEMO
@@ -1151,19 +1151,19 @@ snit::type tacky_pte_list {
 # The cipher, apart from the module so a test can play another device of the
 # account with it. One cipher, two envelopes, told apart by the element's
 # namespace:
-#   urn:tacky:drafts:1  <draft/>, the context a chat JID (the first sealed
+#   https://ns.another.im/drafts/1  <draft/>, the context a chat JID (the first sealed
 #       drafts' envelope, docs/protocol/drafts-1.md); read, never written.
-#   urn:tacky:sealed:1  <sealed/>, the PTE mechanism (pte.tcl): the
+#   https://ns.another.im/sealed/1  <sealed/>, the PTE mechanism (pte.tcl): the
 #       context {node itemId}, so an item opens only in the node and under
 #       the id it was sealed for.
 # The namespace leads the associated data, the signed message and the key
 # label, so an envelope of one kind can never be read as the other.
 namespace eval ::xmpp::client::pte_seal {
-    variable NS_SEALED urn:tacky:drafts:1
-    variable NS_SEALED1 urn:tacky:sealed:1
-    variable NS_KEYS urn:tacky:drafts-keys:0
-    variable LABEL "urn:tacky:drafts:1 key"
-    variable LABEL1 "urn:tacky:sealed:1 key"
+    variable NS_SEALED https://ns.another.im/drafts/1
+    variable NS_SEALED1 https://ns.another.im/sealed/1
+    variable NS_KEYS https://ns.another.im/drafts-keys/0
+    variable LABEL "https://ns.another.im/drafts/1 key"
+    variable LABEL1 "https://ns.another.im/sealed/1 key"
     # The random delay, in milliseconds, before the items are sealed again
     # for a new recipient: {least most}. A test sets {0 0}.
     variable RESEAL_JITTER_MS {500 5000}
@@ -1265,8 +1265,8 @@ proc ::xmpp::client::pte_seal::stampOf {node} {
 # to each {device pub} of $recipients and signed by the OMEMO identity
 # of $h, the publishing device (the omemo module, or a test's peer: what
 # answers account_jid, device_id and sign): a <draft/> of
-# urn:tacky:drafts:1 by default (what the tests play older devices
-# with), a <sealed/> of urn:tacky:sealed:1 when $ns says so.
+# https://ns.another.im/drafts/1 by default (what the tests play older devices
+# with), a <sealed/> of https://ns.another.im/sealed/1 when $ns says so.
 proc ::xmpp::client::pte_seal::seal {context ts text recipients h {ns ""}} {
     variable NS_SEALED
     if {$ns eq ""} { set ns $NS_SEALED }

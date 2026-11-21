@@ -331,7 +331,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- since 1.1): the upload's, the server's error <text/>, the
         -- encryption's; '' when nothing said, and on every row not failed.
         fail_text      TEXT   NOT NULL DEFAULT '',
-        -- 1 on a message sent or received silently (urn:tacky:silent:0,
+        -- 1 on a message sent or received silently (https://ns.another.im/silent/0,
         -- docs/protocol/silent-0.md; SILENT_COLUMNS, since 1.1.4): its
         -- alert is quiet.
         silent         INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1)),
@@ -340,10 +340,10 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- into the media row it names, that row's stamp (the caption row is
         -- then hidden from pages, unread counts and the chat list); our own
         -- media row's caption and album sources still to send (`attach`, a
-        -- Tcl dict); a poll (urn:fluux:poll:0 since 1.2.0, urn:tacky:poll:0
-        -- before), a contact card and spans (urn:tacky:contact:0, spans:0)
+        -- Tcl dict); a poll (urn:fluux:poll:0 since 1.2.0, https://ns.another.im/poll/0
+        -- before), a contact card and spans (https://ns.another.im/contact/0, spans:0)
         -- as Tcl dicts. A store of 1.1.5-rc1 also has
-        -- a `dice` column (urn:tacky:dice:0, gone since 1.1.5): nothing
+        -- a `dice` column (https://ns.another.im/dice/0, gone since 1.1.5): nothing
         -- reads or writes it, and its rows show their body, "🎲 4".
         attach_to      TEXT   NOT NULL DEFAULT '',
         attached_ts    INTEGER NOT NULL DEFAULT 0,
@@ -383,7 +383,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         moderated_by   TEXT   NOT NULL DEFAULT '',
         retract_reason TEXT   NOT NULL DEFAULT '',
         -- The OMEMO device id of our own device that handed the row over
-        -- (urn:tacky:history-transfer:0, historytransfer.tcl;
+        -- (https://ns.another.im/history-transfer/0, historytransfer.tcl;
         -- TRANSFER_COLUMNS, since 1.3.0), 0 on every row this device
         -- received or wrote itself.
         transferred_from INTEGER NOT NULL DEFAULT 0,
@@ -621,7 +621,7 @@ set ::tacky::core::storage::FAIL_COLUMNS {
     fail_text {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's silent (HISTORY_SQL), added in place the same way
-# (1.1.4): a message that came or went with urn:tacky:silent:0's marker
+# (1.1.4): a message that came or went with https://ns.another.im/silent/0's marker
 # (message.tcl IsSilent, the sends' -silent).
 set ::tacky::core::storage::SILENT_COLUMNS {
     silent {INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1))}
@@ -629,7 +629,7 @@ set ::tacky::core::storage::SILENT_COLUMNS {
 # chat_message's caption and content columns (HISTORY_SQL), added in place
 # the same way (1.1.5): XEP-0367 captions folded into the row they name
 # (message.tcl FoldCaption), our own media row's caption and album sources
-# still to send (SendAttachTail), and the urn:tacky content kinds.
+# still to send (SendAttachTail), and our own (ns.another.im) content kinds.
 set ::tacky::core::storage::CONTENT_COLUMNS {
     attach_to   {TEXT NOT NULL DEFAULT ''}
     attached_ts {INTEGER NOT NULL DEFAULT 0}
@@ -752,7 +752,7 @@ set ::tacky::core::storage::EPHEMERAL_INDEX {
         ON chat_message (account_id, chat_jid, timestamp) WHERE eph_ttl != 0 AND eph_expires = 0;
 }
 # Their indexes (chat_message_poll since 1.2.0: a chat's polls, which a
-# close that came before its poll is looked for among). The votes of urn:tacky:poll:0 (1.1.5 to 1.1.21) had a
+# close that came before its poll is looked for among). The votes of https://ns.another.im/poll/0 (1.1.5 to 1.1.21) had a
 # table of their own, poll_vote; since 1.2.0 a poll is urn:fluux:poll:0,
 # whose votes are reactions (message_reaction), and a store that has the
 # table loses it here.
@@ -765,7 +765,7 @@ set ::tacky::core::storage::CONTENT_SQL {
     CREATE INDEX IF NOT EXISTS chat_message_poll
         ON chat_message (account_id, chat_jid, timestamp) WHERE poll != '';
 }
-# Scheduled messages (modules/schedule.tcl, urn:tacky:schedule:0, since
+# Scheduled messages (modules/schedule.tcl, https://ns.another.im/schedule/0, since
 # 1.1.4), made in place like the sticker tables, with no version step: one
 # row per message held at a scheduler (or on its way there), keyed by its
 # chat and its origin-id, which is how the released copy is recognised.
@@ -1794,7 +1794,7 @@ proc ::tacky::core::storage::Migrate {db path} {
                           DROP TABLE mtproto_file_old}
             }
             $db eval $MTPROTO_SQL
-            # A direct chat's ciphertext url (urn:tacky:mtproto-direct:0
+            # A direct chat's ciphertext url (https://ns.another.im/mtproto-direct/0
             # files, 1.2.0).
             if {![$db exists {SELECT 1 FROM pragma_table_info('mtproto_file')
                               WHERE name = 'source'}]} {

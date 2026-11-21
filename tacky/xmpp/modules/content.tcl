@@ -6,7 +6,7 @@
 # builds and parses a message; nothing here touches a client or a store.
 #
 # Public procs:
-#   content::no_push_node kind        -> <no-push xmlns='urn:tacky:push-hint:0'/>
+#   content::no_push_node kind        -> <no-push xmlns='https://ns.another.im/push-hint/0'/>
 #                                        (push-hint-0.md), for beside a
 #                                        message's encryption
 #   content::contact_node card        -> <contact/> of a card {jid name tel}
@@ -22,18 +22,18 @@
 #   content::spans_fallback msgNode body start end
 #                                     -> 1 when body's [start,end) is a hidden
 #                                        link's ` (href)`, the only fallback
-#                                        urn:tacky:spans:0 marks
+#                                        https://ns.another.im/spans/0 marks
 #   content::fallback_node ns         -> the XEP-0428 whole-body fallback for ns
 #   content::parse_markup msgNode body fbRanges
 #                                     -> XEP-0394 marks over the body kept
 #   content::markup_attr node name    -> an attribute, plain or in the markup ns
 
 namespace eval content {
-    variable NS_PUSH urn:tacky:push-hint:0
-    variable NS_CONTACT urn:tacky:contact:0
-    variable NS_LIVE urn:tacky:live-location:0
-    variable NS_SERVICE urn:tacky:service:0
-    variable NS_SPANS urn:tacky:spans:0
+    variable NS_PUSH https://ns.another.im/push-hint/0
+    variable NS_CONTACT https://ns.another.im/contact/0
+    variable NS_LIVE https://ns.another.im/live-location/0
+    variable NS_SERVICE https://ns.another.im/service/0
+    variable NS_SPANS https://ns.another.im/spans/0
 }
 
 # <no-push/>: the push service skips the message (push-hint-0.md). Always

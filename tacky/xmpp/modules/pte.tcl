@@ -9,10 +9,10 @@
 # and what the mechanism's element decrypts to is the item's real payload.
 # `by` and `type` are both required (XEP-0477 §3); a client that reads or
 # writes these advertises urn:xmpp:pte:0 in its disco#info (pte_seal.tcl
-# does, beside urn:tacky:sealed:1, the mechanism of its own it speaks).
+# does, beside https://ns.another.im/sealed/1, the mechanism of its own it speaks).
 #
 # Two mechanisms are spoken here:
-#   urn:tacky:sealed:1  our own (pte_seal.tcl, whose header says it all,
+#   https://ns.another.im/sealed/1  our own (pte_seal.tcl, whose header says it all,
 #       ::xmpp::client::pte_seal): a content key sealed to each own device's
 #       long-lived drafts key and the whole signed by the publishing
 #       device's OMEMO identity. Every device reads it again at every
@@ -34,7 +34,7 @@
 namespace eval ::xmpp::client::pte {
     variable NS urn:xmpp:pte:0
     # The mechanisms spoken here, by their `type`.
-    variable SEALED urn:tacky:sealed:1
+    variable SEALED https://ns.another.im/sealed/1
     variable OMEMO2 urn:xmpp:omemo:2
 }
 

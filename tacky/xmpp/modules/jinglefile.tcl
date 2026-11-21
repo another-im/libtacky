@@ -38,7 +38,7 @@
 #                         <hash algo=sha-256/> (of the wire bytes)</file></description>
 #                       [<security xmlns=jet:0 name=MID cipher=aes-128-gcm-nopadding type=axolotl><encrypted/></security>
 #                       | <security xmlns=jet:0 name=MID cipher=aes-256|aes-128-gcm-nopadding
-#                                   type=urn:tacky:jingle:jet-omemo:2><encrypted xmlns=omemo:2/></security>]
+#                                   type=https://ns.another.im/jingle/jet-omemo/2><encrypted xmlns=omemo:2/></security>]
 #                       <transport xmlns=webrtc-datachannel:1 sctp-port max-message-size>
 #                         <transport xmlns=ice-udp:1 ufrag pwd><fingerprint/><candidate/>...</transport>
 #                       </transport>
@@ -104,7 +104,7 @@
 # ciphertext with its key row for a JET transfer.
 #
 # JET (XEP-0391), under one of two envelopes (JetProfile):
-#   - JET-OMEMO 2, ours (urn:tacky:jingle:jet-omemo:2, written up for the XSF
+#   - JET-OMEMO 2, ours (https://ns.another.im/jingle/jet-omemo/2, written up for the XSF
 #     in docs/proposals/jet-omemo-2.md), when the chat writes OMEMO 2 (omemo
 #     ChatProfiles) and the device advertises it: a fresh key (32 bytes for
 #     AES-256-GCM when the device advertises that cipher, else 16) and a
@@ -154,7 +154,7 @@ snit::type tacky_jinglefile {
     typevariable NS_JET_OMEMO urn:xmpp:jingle:jet-omemo:0
     # JET-OMEMO 2, libtacky's own profile (docs/proposals/jet-omemo-2.md):
     # the transport secret in an OMEMO 2 envelope.
-    typevariable NS_JET_OMEMO2 urn:tacky:jingle:jet-omemo:2
+    typevariable NS_JET_OMEMO2 https://ns.another.im/jingle/jet-omemo/2
     # How far, in seconds, a JET-OMEMO 2 envelope's <time/> may be from the
     # clock here either way (the proposal's section 5.2): a session-initiate
     # is answered as it arrives, so its secret was sealed just before.
@@ -162,7 +162,7 @@ snit::type tacky_jinglefile {
     # A data-channel session's DTLS fingerprint sealed with OMEMO, as a
     # call's is (calls.tcl, "OMEMO-verified DTLS"): advertised by a device
     # that seals its own and wants the peer's sealed.
-    typevariable NS_DTLS_SEAL urn:tacky:jingle:dtls-omemo:0
+    typevariable NS_DTLS_SEAL https://ns.another.im/jingle/dtls-omemo/0
     typevariable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
     typevariable NS_HASHES  urn:xmpp:hashes:2
     typevariable NS_THUMBS  urn:xmpp:thumbs:1

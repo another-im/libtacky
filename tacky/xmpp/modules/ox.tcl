@@ -22,7 +22,7 @@
 #
 # Between the account's own devices the secret key travels as every other
 # secret of the account does: sealed to the user's verified devices on the
-# synced list urn:tacky:openpgp-secret:0 (pte_seal sync, as the Matrix
+# synced list https://ns.another.im/openpgp-secret/0 (pte_seal sync, as the Matrix
 # cross-signing seeds; no second mechanism). The 5 node and its backup code
 # are for a device with no verified sibling online, and for interop with
 # other XEP-0373 clients.
@@ -88,7 +88,7 @@ namespace eval ::tacky::xmpp::client::ox {
     variable NS urn:xmpp:openpgp:0
     variable NODE_LIST urn:xmpp:openpgp:0:public-keys
     variable NODE_SECRET urn:xmpp:openpgp:0:secret-key
-    variable NS_SYNC urn:tacky:openpgp-secret:0
+    variable NS_SYNC https://ns.another.im/openpgp-secret/0
     variable NS_PUBSUB http://jabber.org/protocol/pubsub
     variable MODULE ox
     # XEP-0373 5.4: 24 characters of this alphabet, in six groups of four.
@@ -670,7 +670,7 @@ snit::type tacky_ox {
         set type [xsearch $stanza -get @type]
         if {$type in {error groupchat}} { return 0 }
         set el [OxNode $stanza]
-        if {$el eq "" || [xsearch $stanza mail -ns urn:tacky:mail:0 -get node] ne ""} { return 0 }
+        if {$el eq "" || [xsearch $stanza mail -ns https://ns.another.im/mail/0 -get node] ne ""} { return 0 }
         # A build or a device that cannot open it stores the notice body.
         if {![$self Usable]} { return 0 }
         set own [$self OwnStanza $stanza]
@@ -711,7 +711,7 @@ snit::type tacky_ox {
     method decryptForwarded {node {ts ""}} {
         if {[xsearch $node -get @type] in {error groupchat}} { return $node }
         set el [OxNode $node]
-        if {$el eq "" || [xsearch $node mail -ns urn:tacky:mail:0 -get node] ne "" || ![$self Usable]} {
+        if {$el eq "" || [xsearch $node mail -ns https://ns.another.im/mail/0 -get node] ne "" || ![$self Usable]} {
             return $node
         }
         set verify {}

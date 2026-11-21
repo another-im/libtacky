@@ -1,5 +1,5 @@
 # tacky_mls - Messaging Layer Security (RFC 9420) for a group chat's
-# messages (urn:tacky:mls:0, docs/protocol/mls-0.md). One per account.
+# messages (https://ns.another.im/mls/0, docs/protocol/mls-0.md). One per account.
 # Experimental, since 1.3.0, and only in a build made with WITH_MLS=1.
 #
 # OMEMO wraps a message's key once per device, so a room's message grows
@@ -95,7 +95,7 @@ catch {package require sha256}
 snit::type tacky_mls {
     option -client -readonly yes
 
-    typevariable NS urn:tacky:mls:0
+    typevariable NS https://ns.another.im/mls/0
     typevariable MODULE mls
     # One-time key packages kept published.
     typevariable KP_COUNT 10
@@ -135,7 +135,7 @@ snit::type tacky_mls {
         delay urn:xmpp:delay  addresses http://jabber.org/protocol/address
         occupant-id urn:xmpp:occupant-id:0
         x http://jabber.org/protocol/muc#user  subject jabber:client
-        mls urn:tacky:mls:0  encryption urn:xmpp:eme:0
+        mls https://ns.another.im/mls/0  encryption urn:xmpp:eme:0
         active http://jabber.org/protocol/chatstates
         composing http://jabber.org/protocol/chatstates
         paused http://jabber.org/protocol/chatstates

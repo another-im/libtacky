@@ -21,12 +21,12 @@
 # (omemo trust, which ends blind trust for our devices and syncs through
 # the trust decisions list); another, nothing is verified and <LinkVerifyFailed> says
 # key_mismatch. Only after a match does it publish its claim on the private
-# PEP node urn:tacky:omemo-link:0, item id its own device id:
+# PEP node https://ns.another.im/omemo-link/0, item id its own device id:
 #
-#   <claim xmlns='urn:tacky:omemo-link:0' device='B' fp='FB' for='D'
+#   <claim xmlns='https://ns.another.im/omemo-link/0' device='B' fp='FB' for='D'
 #          mac='M'/>
 #
-# M being base64 of HMAC-SHA-256(secret, "urn:tacky:omemo-link:0" NUL account
+# M being base64 of HMAC-SHA-256(secret, "https://ns.another.im/omemo-link/0" NUL account
 # NUL D NUL B NUL FB). The expectation goes once the claim is published (kept
 # for the next connection when the publish fails), or after OFFER_TTL.
 #
@@ -60,7 +60,7 @@
 snit::type tacky_omemolink {
     option -client -readonly yes
 
-    typevariable NS urn:tacky:omemo-link:0
+    typevariable NS https://ns.another.im/omemo-link/0
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable MODULE omemo_link
     typevariable OFFER_TTL 86400

@@ -1807,7 +1807,7 @@ snit::type tacky_bookmarks {
     # is kept (XEP-0402 4.2). A room with no bookmark is refused: a bookmark
     # is never made just to carry a pin. A pin already as asked sends
     # nothing. The chat list's own pins and their order (chatlist pin,
-    # urn:tacky:chatpins:0) are a separate thing this leaves alone.
+    # https://ns.another.im/chatpins/0) are a separate thing this leaves alone.
     typevariable PIN_NS urn:xmpp:bookmarks-pinning:0
 
     proc PinnedIn {extNode} {

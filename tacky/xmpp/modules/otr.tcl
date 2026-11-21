@@ -13,7 +13,7 @@
 # `type='chat'` to that full JID with XEP-0334's <no-copy/>, <no-store/> and
 # <no-permanent-store/>, XEP-0280's <private/> and XEP-0380's
 # <encryption namespace='urn:xmpp:otr:0' name='OTR'/> beside the OTR body
-# (XEP-0364) and urn:tacky:push-hint:0's <no-push kind='otr'/>, so no
+# (XEP-0364) and https://ns.another.im/push-hint/0's <no-push kind='otr'/>, so no
 # archive keeps it, no carbon copies it to our other devices and no push
 # service hears of it. Nothing else is sent to it: no receipt, no chat marker, no chat
 # state (message.tcl). XEP-0364 carries only the body inside OTR, so a chat
@@ -35,7 +35,7 @@
 # Public API (wire methods; schema module `otr`):
 #   start      -jid FULL|BARE      the entry and the ?OTRv3? query; a bare JID
 #                                  picks the most available resource that
-#                                  announces urn:tacky:otr:0, else the most
+#                                  announces https://ns.another.im/otr/0, else the most
 #                                  available one
 #   accept     -jid FULL           a pending request answered
 #   decline    -jid FULL           a pending request dropped, nothing sent; a
@@ -52,7 +52,7 @@
 #   smp_abort  -jid FULL
 #   resources  -jid BARE           the contact's online full JIDs, best first
 #   pull       -event State -jid FULL
-# Advertised: urn:tacky:otr:0 in disco#info and the caps hash while
+# Advertised: https://ns.another.im/otr/0 in disco#info and the caps hash while
 # otr_enabled is on (docs/protocol/otr-0.md), so a peer's front end can
 # tell before it asks that this device takes the ?OTRv3? query.
 # Events: otr <Request> -jid -name, <State> -jid -state -fingerprint -emoji
@@ -73,9 +73,9 @@
 #   Resend MSG             message.tcl RetrySend for a secret chat
 #   RefuseWrite WHAT       raises {OTR REFUSED secret}
 #   OnSetting KEY VALUE    client.tcl SettingChanged: otr_enabled 0 ends sessions
-#                          and withdraws urn:tacky:otr:0, 1 advertises it
+#                          and withdraws https://ns.another.im/otr/0, 1 advertises it
 #   capable BARE           1 when a device of the contact online has
-#                          urn:tacky:otr:0 in its caps (ChatEntry.otr_capable)
+#                          https://ns.another.im/otr/0 in its caps (ChatEntry.otr_capable)
 #   tagged BARE            1 when a message of the contact carried OTR's
 #                          whitespace tag offering v3 (ChatEntry.otr_tagged)
 #
@@ -142,9 +142,9 @@ namespace eval ::tacky::xmpp::client::otr {
     variable NS_CARBONS urn:xmpp:carbons:2
     variable NS_EME     urn:xmpp:eme:0
     variable NS_OTR     urn:xmpp:otr:0
-    variable NS_PUSH    urn:tacky:push-hint:0
+    variable NS_PUSH    https://ns.another.im/push-hint/0
     # Our announcement that this device speaks OTR v3 (otr-0.md).
-    variable NS_CAPS    urn:tacky:otr:0
+    variable NS_CAPS    https://ns.another.im/otr/0
     variable HINTS {no-copy no-store no-permanent-store}
     variable MODULE otr
     variable KEY_TAG instance_tag
@@ -384,7 +384,7 @@ snit::type tacky_otr {
         dict exists $Tagged $bare
     }
 
-    # The contact's online full JIDs whose caps carry urn:tacky:otr:0, best
+    # The contact's online full JIDs whose caps carry https://ns.another.im/otr/0, best
     # first as Ranked orders them.
     method CapableResources {bare} {
         set bare [jid norm [jid bare $bare]]
@@ -662,7 +662,7 @@ snit::type tacky_otr {
         $client write [j message -to $jid -type chat -id $id {
             # Sent quietly (silent-0.md): the marker beside the OTR body,
             # which no server can read.
-            if {$silent} { j silent -ns urn:tacky:silent:0 }
+            if {$silent} { j silent -ns https://ns.another.im/silent/0 }
             j body -body $body
             j encryption -ns $::tacky::xmpp::client::otr::NS_EME \
                 -namespace $::tacky::xmpp::client::otr::NS_OTR
@@ -1283,7 +1283,7 @@ snit::type tacky_otr {
         if {[jid resource $jid] eq "" && ![string match {*\?join} $jid]} {
             set why [$self RefusalFor $jid/x]
             if {$why ne ""} { $self Refuse $why $jid }
-            # A device that announces OTR first (urn:tacky:otr:0): the
+            # A device that announces OTR first (https://ns.another.im/otr/0): the
             # most available one may be a client that would show the
             # query as text.
             set bare [jid norm [jid bare $jid]]

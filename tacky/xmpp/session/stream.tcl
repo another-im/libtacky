@@ -546,7 +546,7 @@ proc ::tacky::xmpp::session::stream::OnActive {S node} {
 proc ::tacky::xmpp::session::stream::Deliver {S node} {
     if {[dict get $node tag] in {message presence iq}} {
         # A stub the core hands back for a stanza it refused over a parser
-        # cap (a <refused xmlns='urn:tacky:refused:0'/> child, the core's
+        # cap (a <refused xmlns='https://ns.another.im/refused/0'/> child, the core's
         # new_stream reader): the stanza's name, its attributes and the
         # cap, with no tree built. Counted for XEP-0198 so that the server
         # does not resend it (sm::Skipped), noted once, and dropped. Ending
@@ -568,11 +568,11 @@ proc ::tacky::xmpp::session::stream::Deliver {S node} {
 }
 
 # The cap a stub stanza was refused over (its <refused/> child's `cap`), or
-# "" when NODE is an ordinary stanza. urn:tacky:refused:0 is the core's own
+# "" when NODE is an ordinary stanza. https://ns.another.im/refused/0 is the core's own
 # (tacky-core stream/xml.rs NS_REFUSED).
 proc ::tacky::xmpp::session::stream::Refused {node} {
     foreach c [dict get $node children] {
-        if {[dict get $c tag] eq "refused" && [dict get $c ns] eq "urn:tacky:refused:0"} {
+        if {[dict get $c tag] eq "refused" && [dict get $c ns] eq "https://ns.another.im/refused/0"} {
             return [expr {[dict exists $c attrs] ? [dict getdef [dict get $c attrs] cap "?"] : "?"}]
         }
     }

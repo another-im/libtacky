@@ -1,4 +1,4 @@
-# tacky_schedule - scheduled messages, urn:tacky:schedule:0
+# tacky_schedule - scheduled messages, https://ns.another.im/schedule/0
 # (docs/protocol/schedule-0.md).
 #
 # A message written now and sent later by a scheduler: the chat's own domain
@@ -47,7 +47,7 @@
 # twice.
 
 snit::type tacky_schedule {
-    typevariable NS urn:tacky:schedule:0
+    typevariable NS https://ns.another.im/schedule/0
     typevariable NS_FWD urn:xmpp:forward:0
     typevariable NS_INFO http://jabber.org/protocol/disco#info
     typevariable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
@@ -611,7 +611,7 @@ snit::type tacky_schedule {
     # extension's own (too-far, too-many, too-large).
     proc ErrorText {stanza err} {
         foreach c {too-far too-many too-large} {
-            if {[xsearch $stanza error $c -ns urn:tacky:schedule:0 -get node] ne ""} {
+            if {[xsearch $stanza error $c -ns https://ns.another.im/schedule/0 -get node] ne ""} {
                 set own $c
                 break
             }

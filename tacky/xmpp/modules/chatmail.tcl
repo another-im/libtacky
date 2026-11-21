@@ -1,5 +1,5 @@
 # tacky_chatmail - Delta Chat (chatmail) on the device, through a gateway
-# that is the mail edge of the XMPP domain and speaks urn:tacky:mail:0
+# that is the mail edge of the XMPP domain and speaks https://ns.another.im/mail/0
 # (docs/protocol/mail-0.md). The user's bare JID is their mail address; a
 # Delta Chat contact bob@example.org is the JID bob\40example.org@D, a group
 # the room <group id>@D. The gateway is a courier: this module composes and
@@ -15,10 +15,10 @@
 # XEP-0080 places and XEP-0466 timers. Cleartext mail the gateway renders
 # itself; the module only reads its Autocrypt header.
 #
-# Discovery: a gateway is a domain whose disco#info carries urn:tacky:mail:0,
+# Discovery: a gateway is a domain whose disco#info carries https://ns.another.im/mail/0,
 # found among the server's items (search:<Services>) or asked of a subdomain
 # of the account's own domain. A chat with a contact or room there is a
-# mail chat. We advertise urn:tacky:mail:0 while the installation setting
+# mail chat. We advertise https://ns.another.im/mail/0 while the installation setting
 # mail_enabled is not 0.
 #
 # Public API (wire methods; schema module `chatmail`):
@@ -73,7 +73,7 @@
 #   5. No row is deleted: Chat-Delete is a retraction, its content kept.
 
 namespace eval ::tacky::xmpp::client::chatmail {
-    variable NS urn:tacky:mail:0
+    variable NS https://ns.another.im/mail/0
     variable NS_EME urn:xmpp:eme:0
     variable NS_OX urn:xmpp:openpgp:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info

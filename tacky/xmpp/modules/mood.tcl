@@ -10,7 +10,7 @@
 #     <happy><ecstatic xmlns='https://example.org/'/></happy>); NAME an XML
 #     name, URI any namespace but the mood's own. -expires (microseconds
 #     since the epoch, in the future; 0 or none for no end) ends the mood by
-#     itself: urn:tacky:pep-expiry:0 (pepexpiry.tcl). Answers "" once the
+#     itself: https://ns.another.im/pep-expiry/0 (pepexpiry.tcl). Answers "" once the
 #     server has it; a refusal is the error.
 # tacky mood clear -acc $acc
 #     Publish an empty <mood/> (XEP-0107 §4: how a mood is taken back).

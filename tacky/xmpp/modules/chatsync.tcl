@@ -2,7 +2,7 @@
 # the pinned messages and the draft, synced through private PEP nodes
 # (docs/protocol/mute-0.md, pins-0.md, drafts-0.md), each item sealed under
 # our PTE mechanism
-# urn:tacky:sealed:1 (pte_seal.tcl, whose header says how an item is sealed,
+# https://ns.another.im/sealed/1 (pte_seal.tcl, whose header says how an item is sealed,
 # signed and read, and why).
 #
 # None has a XEP, so the namespaces are ours and said so (ROBOTS.md rule 8).
@@ -21,7 +21,7 @@
 #
 # Read, never written: a mute list or pins in clear (a device without OMEMO;
 # while no sealed one has been read or written here), and the sealed <draft
-# xmlns='urn:tacky:drafts:1'/> drafts (pte_seal.tcl) -- a reader that in
+# xmlns='https://ns.another.im/drafts/1'/> drafts (pte_seal.tcl) -- a reader that in
 # practice finds nothing: no tagged release wrote that name, and the drafts
 # of v0.9.9-alpha3 to v1.0.0-alpha4, written under older prefixes that are
 # in their associated data and signature, do not open under it
@@ -33,8 +33,8 @@
 #
 # The nodes:
 #
-#   urn:tacky:mute:0    one item, id `current`, the whole list each time:
-#       <chats xmlns='urn:tacky:mute:0'>
+#   https://ns.another.im/mute/0    one item, id `current`, the whole list each time:
+#       <chats xmlns='https://ns.another.im/mute/0'>
 #         <chat jid='J' muted='0|1' mentions='0|1' until='never|RFC3339'
 #               back='all|mentions|none'/>...
 #       </chats>
@@ -55,12 +55,12 @@
 #     <chats/>, a purge -- is applied only while no stamp is kept here, and
 #     empties the list for the latter two. A PTE element refused or not
 #     readable here changes nothing.
-#   urn:tacky:drafts:0  the drafts node: one item per chat, id = the chat
+#   https://ns.another.im/drafts/0  the drafts node: one item per chat, id = the chat
 #     JID, sealed under PTE, the plaintext
-#       <draft xmlns='urn:tacky:drafts:0' ts='RFC3339' usec='N'><body>text</body></draft>
+#       <draft xmlns='https://ns.another.im/drafts/0' ts='RFC3339' usec='N'><body>text</body></draft>
 #     (the element the first clients published in clear) with the same
 #     stamp as the <sealed/>; the <sealed/>'s is the one read.
-#     The plaintext item itself (<draft xmlns='urn:tacky:drafts:0'/> as
+#     The plaintext item itself (<draft xmlns='https://ns.another.im/drafts/0'/> as
 #     the payload) is never read any more (ignored, logged once a
 #     connection): the server could as well have written it. This device
 #     never writes one; one still on the server goes when the chat's draft
@@ -71,10 +71,10 @@
 #     so two devices editing within one second still agree on which draft is
 #     newer. The newer stamp wins on every device; an equal one is ours.
 #     An item whose id is not a chat JID is ignored.
-#   urn:tacky:pins:0    one item, id `current`, every chat's pinned
+#   https://ns.another.im/pins/0    one item, id `current`, every chat's pinned
 #       messages, the whole list each time, as the mute list (sealed under
 #       PTE, in clear without an OMEMO identity):
-#       <pins xmlns='urn:tacky:pins:0'>
+#       <pins xmlns='https://ns.another.im/pins/0'>
 #         <chat jid='J'><message id='ID' at='RFC3339'><also id='ID2'/>...</message>...</chat>...
 #       </pins>
 #     ID is the message's server stanza-id, else its origin-id, else the
@@ -91,7 +91,7 @@
 #     Last writer wins, under the mute list's stamp rule (setting
 #     chatsync_pins_ts); a chat not listed has none.
 #
-#   urn:tacky:chatstyle:0  (since 1.3.0; docs/protocol/chatstyle-0.md) one
+#   https://ns.another.im/chatstyle/0  (since 1.3.0; docs/protocol/chatstyle-0.md) one
 #     item, id `current`, every chat's style the user chose (wallpaper,
 #     accent, dim, blur, a picture), the whole list each time, kept in step
 #     by pte_seal's synced lists (`pte_seal sync chatstyle`, the pinned
@@ -99,7 +99,7 @@
 #     one of ours the user verified, a newer list replacing the one here
 #     whole. A device without an OMEMO identity neither reads nor writes
 #     it.
-#       <styles xmlns='urn:tacky:chatstyle:0'>
+#       <styles xmlns='https://ns.another.im/chatstyle/0'>
 #         <chat jid='J' wallpaper='pattern|plain|image|none' accent='#rrggbb|auto'
 #               dim='0..1' blur='0..1'>
 #           <image url='aesgcm://...' type='image/jpeg' size='N' width='W'
@@ -159,16 +159,16 @@ snit::type tacky_chatsync {
     option -client -readonly yes
 
 
-    typevariable NS_MUTE  urn:tacky:mute:0
-    typevariable NS_DRAFT urn:tacky:drafts:0
-    typevariable NS_SEALED urn:tacky:drafts:1
-    typevariable NS_PINS urn:tacky:pins:0
+    typevariable NS_MUTE  https://ns.another.im/mute/0
+    typevariable NS_DRAFT https://ns.another.im/drafts/0
+    typevariable NS_SEALED https://ns.another.im/drafts/1
+    typevariable NS_PINS https://ns.another.im/pins/0
     typevariable PINS_KEY chatsync_pins
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable MUTE_ITEM current
     typevariable MUTES_KEY chatsync_mutes
     # node -> the account setting its list's stamp is kept under.
-    typevariable STAMP_KEYS {urn:tacky:mute:0 chatsync_mutes_ts urn:tacky:pins:0 chatsync_pins_ts}
+    typevariable STAMP_KEYS {https://ns.another.im/mute/0 chatsync_mutes_ts https://ns.another.im/pins/0 chatsync_pins_ts}
 
     variable client
     # chat_jid -> {muted M mentions N until U}, U "" | never | epoch seconds
@@ -207,7 +207,7 @@ snit::type tacky_chatsync {
     # 1 once this connection logged that the mute list and the pins went
     # out in clear for want of an OMEMO identity.
     variable PlainLogged 0
-    # 1 once this connection logged a plaintext (urn:tacky:drafts:0)
+    # 1 once this connection logged a plaintext (https://ns.another.im/drafts/0)
     # item ignored.
     variable LegacyLogged 0
     # node (mute, pins) -> what this connection knows of the list on the
@@ -248,8 +248,8 @@ snit::type tacky_chatsync {
     # 5 chats in the reconnect benchmark's resume.
     variable DraftQueue {}
 
-    # -- chat styles (urn:tacky:chatstyle:0) --
-    typevariable NS_STYLE urn:tacky:chatstyle:0
+    # -- chat styles (https://ns.another.im/chatstyle/0) --
+    typevariable NS_STYLE https://ns.another.im/chatstyle/0
     typevariable STYLES_KEY chatsync_styles
     typevariable STYLES_TS_KEY chatsync_styles_ts
     # The bounds (chatstyle-0.md §6): chats with a style, an attribute's
@@ -1244,7 +1244,7 @@ snit::type tacky_chatsync {
         return known
     }
 
-    # -- chat styles (urn:tacky:chatstyle:0, docs/protocol/chatstyle-0.md) --
+    # -- chat styles (https://ns.another.im/chatstyle/0, docs/protocol/chatstyle-0.md) --
     #
     # The style a user chose for a chat (or, under the chat "", for every
     # chat without one), kept in the account's settings (chatsync_styles,
@@ -1785,7 +1785,7 @@ snit::type tacky_chatsync {
 
     # Sealed to our own devices, or not published at all: never in clear.
     # The plaintext is the draft as the first clients wrote it in clear,
-    # <draft xmlns='urn:tacky:drafts:0' ts usec><body/></draft>.
+    # <draft xmlns='https://ns.another.im/drafts/0' ts usec><body/></draft>.
     #
     # The text goes as a body sent does (message.tcl XmlText): the
     # characters XML 1.0 cannot carry (a pasted U+0001) are left out of the
@@ -1915,7 +1915,7 @@ snit::type tacky_chatsync {
             }
             return
         }
-        # The PTE envelope, else the sealed <draft/> of urn:tacky:drafts:1
+        # The PTE envelope, else the sealed <draft/> of https://ns.another.im/drafts/1
         # (docs/protocol/drafts-1.md: still opened, though no release wrote
         # that name): the context is {node chat} for the one, the chat for
         # the other.

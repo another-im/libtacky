@@ -135,7 +135,7 @@
 # (omemo.blind_trust, omemo.enabled.<jid>, omemo.mode.<jid>,
 # omemo.device_label); the switches and modes sync to our other devices, as
 # do trust decisions: two lists of pte_seal.tcl's this module declares
-# (urn:tacky:omemo-chats:0, urn:tacky:omemo-trust:0; below). Device
+# (https://ns.another.im/omemo-chats/0, https://ns.another.im/omemo-trust/0; below). Device
 # lists and bundles are not kept: they are what the server said this
 # connection.
 #
@@ -288,8 +288,8 @@ namespace eval ::xmpp::client::omemo {
 
     # The private nodes the chats' choices and the trust decisions are synced
     # through (pte_seal.tcl).
-    variable NS_CHATS urn:tacky:omemo-chats:0
-    variable NS_TRUST urn:tacky:omemo-trust:0
+    variable NS_CHATS https://ns.another.im/omemo-chats/0
+    variable NS_TRUST https://ns.another.im/omemo-trust/0
     variable TRUST_STATES {trusted untrusted undecided accepted}
 
     # The modules of our rows in the account's store (see the header and where
@@ -322,7 +322,7 @@ namespace eval ::xmpp::client::omemo {
     variable SIGNAL_MODULE omemo_signal
     variable SIGNAL_MAX 4096
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
-    # other devices (urn:tacky:omemo-trust:0).
+    # other devices (https://ns.another.im/omemo-trust/0).
     variable DECISION_MODULE omemo_decision
     # The decisions a compaction dropped go up this long after the last
     # drop, so the device lists that answer one after another at a connect
@@ -975,13 +975,13 @@ namespace eval ::xmpp::client::omemo {
     # claim about the server. PEER_SIGNALS have no content of their own
     # (receipts, markers, chat states). Everything else is content, and comes
     # from the envelope or not at all.
-    # urn:tacky:silent:0 and XEP-0334's proposed <no-notify/> are the
+    # https://ns.another.im/silent/0 and XEP-0334's proposed <no-notify/> are the
     # servers' too (docs/protocol/silent-0.md): a push service decides by
     # them, so they stand beside the ciphertext, and one inside an envelope
     # is not read.
     variable SERVER_SIDE {
         urn:xmpp:hints                        {store no-store no-permanent-store no-copy no-notify}
-        urn:tacky:silent:0                    silent
+        https://ns.another.im/silent/0                    silent
         urn:xmpp:sid:0                        {stanza-id origin-id}
         urn:xmpp:delay                        delay
         urn:xmpp:occupant-id:0                occupant-id
@@ -1033,7 +1033,7 @@ namespace eval ::xmpp::client::omemo {
     # anotherim-desktop (Dino) puts beside a 0.3 ciphertext with the sfs
     # fallback: a pointer, the words the ratchet's; message.tcl folds it
     # only into an encrypted media row of the same sender's device. Since
-    # 1.2.3 a shared pin's <pin/> (urn:tacky:pin:0, chats.tcl): the id of
+    # 1.2.3 a shared pin's <pin/> (https://ns.another.im/pin/0, chats.tcl): the id of
     # the message pinned, which is all it shows the server.
     variable LEGACY_OUTSIDE {
         urn:xmpp:message-correct:0            replace
@@ -1043,10 +1043,10 @@ namespace eval ::xmpp::client::omemo {
         {}                                    thread
         urn:xmpp:sfs:0                        file-sharing
         urn:xmpp:reference:0                  reference
-        urn:tacky:p2p:0                       p2p
+        https://ns.another.im/p2p/0                       p2p
         urn:xmpp:jinglepub:1                  jinglepub
         urn:xmpp:fallback:0                   fallback
-        urn:tacky:pin:0                       pin
+        https://ns.another.im/pin/0                       pin
     }
 
     # XEP-0380's names for the methods a message may say it is encrypted with.
@@ -4968,7 +4968,7 @@ snit::type tacky_omemo {
     # envelope holds $content, a list of nodes, as <content/>: what a 1:1
     # message under mode modern carries, with no body unless $content has
     # one. jinglefile seals two things in it: JET-OMEMO 2's transport secret
-    # (urn:tacky:jingle:jet-omemo:2, docs/proposals/jet-omemo-2.md) and a
+    # (https://ns.another.im/jingle/jet-omemo/2, docs/proposals/jet-omemo-2.md) and a
     # file session's DTLS fingerprint. Raises as encrypt_message does, and
     # {TACKY_OMEMO_TERMINAL MODE} for a chat set to OMEMO 0.3 alone.
     method encrypt_content {peerBare content} {
@@ -8204,10 +8204,10 @@ snit::type tacky_omemo {
     # -- Synced with our other devices: the chats' switches and modes --------
     #
     # The chats with an explicit choice go as one list on our private node
-    # urn:tacky:omemo-chats:0 (pte_seal.tcl), stamped omemo.chats_ts
+    # https://ns.another.im/omemo-chats/0 (pte_seal.tcl), stamped omemo.chats_ts
     # (microseconds): moved past the clock and the last stamp at each change
     # here, taken from a newer list from elsewhere:
-    #   <chats xmlns='urn:tacky:omemo-chats:0'>
+    #   <chats xmlns='https://ns.another.im/omemo-chats/0'>
     #     <chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...
     #   </chats>
     # a <chat/> per chat with an explicit choice (a 1:1 chat's or a room's
@@ -8333,7 +8333,7 @@ snit::type tacky_omemo {
     # What the user decided about a device (trusted after checking it, never
     # blind; untrusted; back to undecided, or to trusted blind from verified,
     # undecided marked blind; or a new key accepted) goes to our
-    # other devices through our private node urn:tacky:omemo-trust:0
+    # other devices through our private node https://ns.another.im/omemo-trust/0
     # (pte_seal.tcl), bound to the key it was about:
     # {jid device} -> {fp F state S ts T done D ?blind 1?}, rows of
     # omemo_decision. Per
@@ -8489,7 +8489,7 @@ snit::type tacky_omemo {
     }
 
     # The list as it goes to the node, every decision each time:
-    #   <decisions xmlns='urn:tacky:omemo-trust:0'>
+    #   <decisions xmlns='https://ns.another.im/omemo-trust/0'>
     #     <device jid='J' id='D' fp='F' state='S' ts='T' ?blind='1'?/>...
     #   </decisions>
     # a <device/> per device decided about: its bare JID and device id, F

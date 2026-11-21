@@ -1,5 +1,5 @@
 # tacky_historytransfer - the end-to-end encrypted history of an account,
-# handed from one of its devices to another (urn:tacky:history-transfer:0,
+# handed from one of its devices to another (https://ns.another.im/history-transfer/0,
 # docs/protocol/history-transfer-0.md). One per account.
 #
 # A device that signs in later cannot read what was encrypted before it had
@@ -47,7 +47,7 @@
 # associated data NS 0x00 S 0x00 <part index>. The parts are uploaded
 # (XEP-0363) one after another and then
 #
-#   sender -> receiver   <ticket xmlns=NS sid='S'><sealed xmlns='urn:tacky:sealed:1' .../></ticket>
+#   sender -> receiver   <ticket xmlns=NS sid='S'><sealed xmlns='https://ns.another.im/sealed/1' .../></ticket>
 #
 # the sealed envelope of pte_seal.tcl under the context {NS S}. The part
 # key is HKDF-SHA256 of the exchange's binding key (Derive) under the
@@ -56,7 +56,7 @@
 #   <transfer xmlns=NS sid='S' key='B64' rows='N'>
 #     <part url='https://...' iv='B64' size='BYTES' rows='N'/>...
 #   </transfer>
-# sealed to the receiver's seal key alone (urn:tacky:drafts-keys:0, checked
+# sealed to the receiver's seal key alone (https://ns.another.im/drafts-keys/0, checked
 # under the identity pinned for R) and signed by the sender's OMEMO
 # identity. The receiver takes a ticket only for the transfer it asked for,
 # from the JID it asked, signed by device D under the key it showed the
@@ -119,8 +119,8 @@
 snit::type tacky_historytransfer {
     option -client -readonly yes
 
-    typevariable NS urn:tacky:history-transfer:0
-    typevariable NS_SEALED1 urn:tacky:sealed:1
+    typevariable NS https://ns.another.im/history-transfer/0
+    typevariable NS_SEALED1 https://ns.another.im/sealed/1
     # Who the transfer's code is for: sas.tcl's table, seven indices.
     typevariable SAS_BYTES 6
     typevariable CONFIRM_TTL_MS 300000

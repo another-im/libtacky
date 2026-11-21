@@ -26,9 +26,9 @@
 # in the account's `setting` bucket (key chatlist_pinned, a list of chat JIDs)
 # with its stamp (chatlist_pinned_ts, microseconds; 0 for pins made before
 # the sync), and goes to the account's other devices through a private PEP
-# node of ours, urn:tacky:chatpins:0, a list pte_seal.tcl keeps in step (no
+# node of ours, https://ns.another.im/chatpins/0, a list pte_seal.tcl keeps in step (no
 # XEP carries a pin for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only):
-#   <chats xmlns='urn:tacky:chatpins:0'><chat jid='J'/>...</chats>
+#   <chats xmlns='https://ns.another.im/chatpins/0'><chat jid='J'/>...</chats>
 # in pin order, first pinned first, sealed and stamped with the list's
 # stamp, and read only when signed by this device or another of ours the
 # user verified (pte_seal -signer verified). Each change here
@@ -43,7 +43,7 @@
 # whose jid is no chat JID is left out, a repeated one kept once.
 #
 # The chat list's tags (tags.tcl, the installation's) are synced on this
-# account's node urn:tacky:tags:0 the same way; this module declares that
+# account's node https://ns.another.im/tags/0 the same way; this module declares that
 # list too, where there is a backend holding them.
 #
 # `marked_unread` (since 1.2.4) is 1 for a chat the user marked unread
@@ -57,8 +57,8 @@
 # mark, so it lives in the account's settings (chatlist_unread, a dict of
 # chat JID -> the microsecond it was made; chatlist_unread_ts the list's
 # stamp) and goes to the account's other devices as the pins do, on a
-# private node of ours, urn:tacky:chatunread:0 (docs/protocol/chatunread-0.md):
-#   <chats xmlns='urn:tacky:chatunread:0'><chat jid='J' ts='T'/>...</chats>
+# private node of ours, https://ns.another.im/chatunread/0 (docs/protocol/chatunread-0.md):
+#   <chats xmlns='https://ns.another.im/chatunread/0'><chat jid='J' ts='T'/>...</chats>
 # sealed, stamped, and a newer list replacing the marks whole. A secret
 # chat's mark is this device's alone, as its pin is.
 #
@@ -79,7 +79,7 @@
 # a bot, an identity client/bot (caps.tcl `bot`: what their devices'
 # caps resolved to, or a disco#info answer of theirs, kept in the
 # store); `channel` is 1 for a room whose disco#info carries the
-# urn:tacky:room:1 form with kind channel (muc.tcl KindOf, kept in the
+# https://ns.another.im/room/1 form with kind channel (muc.tcl KindOf, kept in the
 # store). Both 0 on every other row, a room PM's and a secret chat's
 # among them; a change of either re-emits the row (caps:<Bot>,
 # muc:<Kind>).
@@ -206,7 +206,7 @@ snit::type tacky_chatlist {
         $client bus subscribe $self muc:<Space> [mymethod OnRoomState]
         # Whether the room's space lists it (spaces Verified).
         $client bus subscribe $self spaces:<Verified> [mymethod OnRoomState]
-        # A room's urn:tacky:room:1 kind (`channel`), a contact's bot
+        # A room's https://ns.another.im/room/1 kind (`channel`), a contact's bot
         # identity (`bot`): learnt, kept and told by muc and caps.
         $client bus subscribe $self muc:<Kind> [mymethod OnRoomState]
         # The name a room's disco#info gives, which names a room whose
@@ -224,7 +224,7 @@ snit::type tacky_chatlist {
             -snapshot [mymethod MarksItem] -apply [mymethod ApplyMarksItem]
         set backend [$client cget -owner]
         if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
-            set TagsList [$client pte_seal sync tags -node urn:tacky:tags:0 \
+            set TagsList [$client pte_seal sync tags -node https://ns.another.im/tags/0 \
                 -what tags -list "a tags list" -signer verified -stamp [list $backend tags ts] \
                 -snapshot [list $backend tags snapshot] -apply [list $backend tags applyRemote]]
             $backend tags attach $TagsList
@@ -232,8 +232,8 @@ snit::type tacky_chatlist {
         }
     }
 
-    typevariable NS_PINS urn:tacky:chatpins:0
-    typevariable NS_UNREAD urn:tacky:chatunread:0
+    typevariable NS_PINS https://ns.another.im/chatpins/0
+    typevariable NS_UNREAD https://ns.another.im/chatunread/0
     # The backend whose tags this account syncs, and the list doing it; ""
     # without one (a bare test client).
     variable Backend ""
@@ -822,7 +822,7 @@ snit::type tacky_chatlist {
             dict set entry space_verified [expr {![catch {$client spaces Verified \
                 [regsub {\?join$} $chatJid {}]} v] && $v eq "1"}]
         }
-        # A broadcast channel: the kind its urn:tacky:room:1 form names
+        # A broadcast channel: the kind its https://ns.another.im/room/1 form names
         # (muc KindOf), kept across restarts.
         dict set entry channel [expr {$isRoomEntry
             && ![catch {$client muc KindOf [regsub {\?join$} $chatJid {}]} rk]
@@ -866,7 +866,7 @@ snit::type tacky_chatlist {
             dict set entry matrix $mx
         }
         # Whether the contact announced OTR v3: a device online with
-        # urn:tacky:otr:0 in its caps (otr.tcl capable), or a message of
+        # https://ns.another.im/otr/0 in its caps (otr.tcl capable), or a message of
         # theirs that carried OTR's whitespace tag (otr.tcl tagged).
         set contact [expr {$direct && [string first @ $chatJid] >= 0}]
         dict set entry otr_capable [expr {$contact
@@ -993,7 +993,7 @@ snit::type tacky_chatlist {
     # device's resource; the chats other devices own have no row),
     # `mtproto_ttl`, the chat's self-destruct timer, `mtproto_verified` (the
     # user compared the key), and for a direct chat between two XMPP
-    # devices (urn:tacky:mtproto-direct:0) `mtproto_direct` and
+    # devices (https://ns.another.im/mtproto-direct/0) `mtproto_direct` and
     # `mtproto_device`, the peer device's resource.
     method MakeSecretEntry {chatJid tail tally pins closed {marks {}}} {
         set private [$client privateChat $chatJid]

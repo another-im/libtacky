@@ -1,9 +1,9 @@
 # tacky_matrix - Matrix end-to-end encryption for one account's chats with
-# Matrix users and rooms through a gateway that speaks urn:tacky:matrix-e2e:0
+# Matrix users and rooms through a gateway that speaks https://ns.another.im/matrix-e2e/0
 # (docs/protocol/matrix-e2e-0.md): the XMPP side of tacky::xmpp::matrix
 # (tacky/xmpp/matrix.tcl, the protocol in Tcl) over tacky::olm (vodozemac's
 # Olm, Megolm, SAS and Ed25519). libtacky names no gateway: a chat is a
-# Matrix chat when the domain of its JID advertises urn:tacky:matrix-e2e:0
+# Matrix chat when the domain of its JID advertises https://ns.another.im/matrix-e2e/0
 # and the identity gateway/matrix in its disco#info.
 #
 # The courier model. Every private key -- the Olm account, the Olm sessions,
@@ -16,7 +16,7 @@
 # Matrix chats are ordinary chats: archived, synced, searched and backed up
 # as any chat; their rows carry `encryption matrix` and `sender_fp` the
 # sending device's Ed25519 key. Room events ride on <message> both ways
-# (<event xmlns='urn:tacky:matrix-e2e:0'/>), so carbons give our other
+# (<event xmlns='https://ns.another.im/matrix-e2e/0'/>), so carbons give our other
 # devices our sends and the account's archive keeps the ciphertext; what is
 # addressed to one device rides on <iq> (to-device, the keys, the queue).
 #
@@ -62,11 +62,11 @@
 #   entryOf CHAT            ChatEntry.matrix, "" on a chat that is none
 #   IsMatrix CHAT           1 for a chat through a Matrix gateway
 #   GatewayHas DOMAIN F     the gateway advertises feature F (matrixrtc.tcl
-#                           asks for urn:tacky:matrix-rtc:0); a MatrixRTC
+#                           asks for https://ns.another.im/matrix-rtc/0); a MatrixRTC
 #                           call key out of Olm goes to matrixrtc OnKey, a
 #                           ring or decline out of Megolm to OnRoomEvent
 #   OnSetting KEY VALUE     matrix_e2e_enabled
-#   Advertised              1 while urn:tacky:matrix-e2e:0 is in our caps: on,
+#   Advertised              1 while https://ns.another.im/matrix-e2e/0 is in our caps: on,
 #                           and a gateway registered with or found (matrixrtc.tcl)
 #
 # Storage (module_state, module `matrix`, one row per key, text dicts):
@@ -121,22 +121,22 @@
 #      the gateway's iqs are answered service-unavailable. Unset is 1 since
 #      1.3.0 (0 in 1.2), and on an account whose server has no Matrix
 #      gateway nothing happens either: no device, no keys, no timer, and
-#      neither urn:tacky:matrix-e2e:0 nor MatrixRTC's feature in our caps
+#      neither https://ns.another.im/matrix-e2e/0 nor MatrixRTC's feature in our caps
 #      until a gateway is found through the server's items (the search
 #      walk every connect makes anyway) or the roster's transports (one
 #      disco#info each, shared through `disco ask` for the session), or
 #      was registered with before (Advertised).
 
 namespace eval ::tacky::xmpp::client::matrix {
-    variable NS urn:tacky:matrix-e2e:0
+    variable NS https://ns.another.im/matrix-e2e/0
     variable MODULE matrix
     variable NS_EME urn:xmpp:eme:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
     variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     # The account's own synced lists (pte_seal sync): the cross-signing seeds
     # and the master keys we verified.
-    variable NS_SECRETS urn:tacky:matrix-secrets:0
-    variable NS_VERIFIED urn:tacky:matrix-verified:0
+    variable NS_SECRETS https://ns.another.im/matrix-secrets/0
+    variable NS_VERIFIED https://ns.another.im/matrix-verified/0
     # One-time keys kept on the gateway: topped up to OTK_TARGET when the
     # count falls under OTK_LOW.
     variable OTK_TARGET 50
@@ -231,7 +231,7 @@ snit::type tacky_matrix {
     variable TickTimer ""
     # The Matrix call driver (matrixcall.tcl), "" on a client with no calls.
     variable Driver ""
-    # domain -> 1 when the gateway carries calls (urn:tacky:matrix-e2e:0#calls).
+    # domain -> 1 when the gateway carries calls (https://ns.another.im/matrix-e2e/0#calls).
     variable GwCalls
     # domain -> the features of a gateway that speaks the protocol (its
     # disco#info or the services walk), for GatewayHas.
@@ -427,7 +427,7 @@ snit::type tacky_matrix {
         return 0
     }
 
-    # Whether urn:tacky:matrix-e2e:0 is in our caps: on, and a gateway
+    # Whether https://ns.another.im/matrix-e2e/0 is in our caps: on, and a gateway
     # there (since 1.3.0: on by default, an account with no Matrix gateway
     # advertises nothing of it). MatrixRTC's feature follows (matrixrtc
     # Advertise).
@@ -697,7 +697,7 @@ snit::type tacky_matrix {
     }
 
     # Whether CHAT can be rung: a Matrix 1:1 chat whose gateway carries
-    # calls (the feature `urn:tacky:matrix-e2e:0#calls`), on a client with
+    # calls (the feature `https://ns.another.im/matrix-e2e/0#calls`), on a client with
     # the call module and a media backend that carries audio calls. The
     # chat list's `callable` (chatlist.tcl) reads it beside the peer's caps.
     method Callable {chat} {
@@ -709,7 +709,7 @@ snit::type tacky_matrix {
     }
 
     # Whether the Matrix gateway at DOMAIN advertises FEATURE (since 1.3.0:
-    # urn:tacky:matrix-rtc:0, matrixrtc.tcl).
+    # https://ns.another.im/matrix-rtc/0, matrixrtc.tcl).
     method GatewayHas {domain feature} {
         if {[catch {jid norm $domain} d]} { return 0 }
         expr {[dict getdef $Gw $d 0] eq "1" && $feature in [dict getdef $GwFeat $d {}]}

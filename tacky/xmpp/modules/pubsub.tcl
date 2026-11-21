@@ -107,7 +107,7 @@
 # no host reaches them:
 #     $client pubsub encryptItem $type $node $itemId $payload ?$target?
 #         -> the <encrypted xmlns='urn:xmpp:pte:0'/> to publish as item
-#         $itemId of $node in $payload's place. $type urn:tacky:sealed:1
+#         $itemId of $node in $payload's place. $type https://ns.another.im/sealed/1
 #         seals to the account's own devices (pte_seal sealFor; an error
 #         {TACKY_PTE NO_IDENTITY} without an OMEMO identity); urn:xmpp:omemo:2
 #         encrypts to $target's devices and ours (omemo encrypt_item; $target
@@ -503,7 +503,7 @@ snit::type tacky_pubsub {
 
     method encryptItem {mech node itemId payload {target ""}} {
         switch -- $mech {
-            urn:tacky:sealed:1 {
+            https://ns.another.im/sealed/1 {
                 set enc [$client pte_seal sealFor "$node items" $node $itemId \
                     [clock microseconds] [::tacky::core::xml::write $payload]]
                 if {$enc eq ""} {
@@ -530,7 +530,7 @@ snit::type tacky_pubsub {
         set w [::xmpp::client::pte::unwrap $enc]
         set mech [dict get $w type]
         switch -- $mech {
-            urn:tacky:sealed:1 {
+            https://ns.another.im/sealed/1 {
                 # Our own devices' seal: only on our own service.
                 if {[jid norm $owner] ne [jid norm $me]} {
                     return -code error -errorcode {TACKY_PTE BY} "a sealed item on another account's service"

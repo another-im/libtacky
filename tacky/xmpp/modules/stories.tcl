@@ -26,7 +26,7 @@ if 0 {
     are kept as ours (since 1.3.0): any device online retracts one when it
     expires. Viewed state is the account's
     (since 1.3.0; before, this device's): a sealed list of ours,
-    urn:tacky:stories-viewed:0 (docs/protocol/stories-viewed-0.md, pte_seal
+    https://ns.another.im/stories-viewed/0 (docs/protocol/stories-viewed-0.md, pte_seal
     as the chat list's marks), kept in step with the other devices by
     union, each entry until its story expires.
 
@@ -133,7 +133,7 @@ snit::type tacky_stories {
     # "jid id" -> the expiry (epoch seconds) of a story the account viewed,
     # here or on another device (1 before 1.3.0, read as its Seen expiry).
     variable Viewed {}
-    typevariable NS_VIEWED urn:tacky:stories-viewed:0
+    typevariable NS_VIEWED https://ns.another.im/stories-viewed/0
     variable Loaded 0
     # id -> the `after` that retracts our own story when it expires.
     variable Timers {}
@@ -193,7 +193,7 @@ snit::type tacky_stories {
         }
     }
 
-    # -- the viewed list (urn:tacky:stories-viewed:0, since 1.3.0) --------------
+    # -- the viewed list (https://ns.another.im/stories-viewed/0, since 1.3.0) --------------
 
     method UsesStories {} {
         $self Load

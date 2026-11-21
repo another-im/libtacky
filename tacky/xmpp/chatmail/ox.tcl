@@ -64,7 +64,7 @@ namespace eval ::tacky::xmpp::chatmail::ox {
     variable SIGNCRYPT_MAX 1048576
     variable FALLBACK_BODY "Encrypted message (OpenPGP)"
     # Payload children never taken from inside an <openpgp/>.
-    variable UNSAFE_NS {urn:xmpp:openpgp:0 urn:tacky:mail:0 urn:xmpp:delay urn:xmpp:sid:0
+    variable UNSAFE_NS {urn:xmpp:openpgp:0 https://ns.another.im/mail/0 urn:xmpp:delay urn:xmpp:sid:0
         urn:xmpp:carbons:2 urn:xmpp:forward:0 urn:xmpp:mam:2 eu.siacs.conversations.axolotl
         urn:xmpp:omemo:2 urn:xmpp:eme:0 urn:xmpp:hints http://jabber.org/protocol/muc#user}
 }

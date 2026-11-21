@@ -1,7 +1,7 @@
 # tacky_mtproto - Telegram-style secret chats (MTProto 2.0 end-to-end) over a
 # gateway, for one account: the XMPP side of tacky::xmpp::mtproto
 # (tacky/xmpp/mtproto.tcl, the protocol in Tcl over tacky-crypto's
-# primitives), the twin of otr.tcl. The wire is urn:tacky:mtproto-e2e:0
+# primitives), the twin of otr.tcl. The wire is https://ns.another.im/mtproto-e2e/0
 # (docs/protocol/mtproto-e2e-0.md): every relay stanza is an iq between this
 # device's full JID and the entity that serves the contact (the gateway),
 # so nothing of a secret chat enters an archive, a carbon or an offline
@@ -101,7 +101,7 @@
 #      clear_history` does, its rows moved to the message archive
 #      (messagestore clearChat, ArchiveAll). The peer is still sent what
 #      Telegram's protocol says, and its app deletes as Telegram's do.
-#  11. The direct mode (urn:tacky:mtproto-direct:0, docs/protocol/
+#  11. The direct mode (https://ns.another.im/mtproto-direct/0, docs/protocol/
 #      mtproto-direct-0.md, experimental, since 1.2.0): the same engine and
 #      rows between two XMPP devices, no gateway. The chat JID is local,
 #      <peer bare>/mtproto-<C>, and the chat's `device` is the peer's full
@@ -114,7 +114,7 @@
 #      (both modes), nothing is trusted by itself.
 
 namespace eval ::tacky::xmpp::client::mtproto {
-    variable NS urn:tacky:mtproto-e2e:0
+    variable NS https://ns.another.im/mtproto-e2e/0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
     variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     # The notification text of a secret chat's message (notify.tcl).
@@ -145,7 +145,7 @@ namespace eval ::tacky::xmpp::client::mtproto {
     # end-to-end "Security guidelines", g 3), how far a <message>'s date
     # may be from our clock before ours is taken, and the errors that
     # mean "the peer's device did not take it, ask again later".
-    variable NS_DIRECT urn:tacky:mtproto-direct:0
+    variable NS_DIRECT https://ns.another.im/mtproto-direct/0
     variable DIRECT_P [binary decode hex [string cat \
         C71CAEB9C6B1C9048E6C522F70F13F73980D40238E3E21C14934D037563D930F \
         48198A0AA7C14058229493D22530F4DBFA336F6E0AC925139543AED44CCE7C37 \

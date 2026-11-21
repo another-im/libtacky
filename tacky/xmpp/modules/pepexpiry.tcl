@@ -1,9 +1,9 @@
-# tacky_pep_expiry - urn:tacky:pep-expiry:0, a status that ends by itself.
+# tacky_pep_expiry - https://ns.another.im/pep-expiry/0, a status that ends by itself.
 #
 # libtacky's own extension to the personal-eventing statuses (mood.tcl,
 # activity.tcl): an optional
 #
-#     <expires xmlns='urn:tacky:pep-expiry:0' at='2026-10-21T18:00:00Z'/>
+#     <expires xmlns='https://ns.another.im/pep-expiry/0' at='2026-10-21T18:00:00Z'/>
 #
 # inside the <mood/> or <activity/> payload, `at` a XEP-0082 DateTime. Other
 # clients ignore the element (both XEPs let a payload carry a child of
@@ -38,7 +38,7 @@
 # WHAT US (a `set`'s -expires checked) and pep_own_child CHILD NS are shared.
 
 namespace eval ::tacky_pep_expiry_ns {
-    variable NS urn:tacky:pep-expiry:0
+    variable NS https://ns.another.im/pep-expiry/0
 }
 
 # The <expires/> element for an expiry in microseconds since the epoch.
