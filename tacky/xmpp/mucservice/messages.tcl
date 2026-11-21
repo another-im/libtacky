@@ -216,7 +216,7 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
 # notification to the backend, not waited for.
 proc ::tacky::xmpp::mucservice::Tell {H method args} {
     variable Svc
-    if {![Live $H]} return
+    if {![Live $H] || [Quiet $H]} return
     if {[catch {{*}[dict get $Svc($H) backend] $method {*}$args ::tacky::xmpp::mucservice::Ignore} err]} {
         Log $H warn "backend $method failed: $err"
     }

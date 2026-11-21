@@ -198,4 +198,35 @@ test mucservice-a-room-may-list-its-occupants-in-disco-items {with ROOMINFO item
     list [llength [xsearch [q $none] item]] [lsort [xsearch [q $in] item -gather @jid]] [llength [xsearch [q $out] item]]
 } -result {0 {r1@muc.example.test/Bob r1@muc.example.test/Romeo} 0}
 
+proc coroutines {} { llength [info commands ::tacky::xmpp::mucservice::co*] }
+
+test mucservice-reset-drops-every-session-quietly {reset (the host's stream went) forgets every room with nothing sent, tells the backend left for each session and ends a join waiting on the backend; a join afterwards works} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem delay $::M admit 5000
+    xml "<presence from='bob@example.test/c' to='$R1/Bob' id='jb'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+    settle 100
+    set n [tacky::xmpp::mucservice reset $::H]
+    set sent [gather]
+    tacky::xmpp::mucservice::mem delay $::M admit 0
+    set after [codes [lindex [to [enter $ROMEO Romeo] $ROMEO] end-1]]
+    list $n [llength $sent] [lsort [lmap c [tacky::xmpp::mucservice::mem calls $::M left] { lindex $c 2 }]] \
+        $after [dict get [tacky::xmpp::mucservice status $::H] calls] [coroutines]
+} -result {2 0 {juliet@example.test/b romeo@example.test/a} 110 0 0}
+
+test mucservice-unserve-and-serve-again-leave-nothing-behind {unserve with a backend call out ends its task (nothing sent, no coroutine or call left), and serve on the same handle works again} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem delay $::M admit 5000
+    xml "<presence from='$ROMEO' to='$R1/Romeo' id='j1'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+    settle 100
+    set busy [coroutines]
+    tacky::xmpp::mucservice unserve $::H
+    set sent [gather]
+    set left [list [coroutines] [array size ::tacky::xmpp::mucservice::Wait]]
+    tacky::xmpp::mucservice::mem delay $::M admit 0
+    tacky::xmpp::mucservice serve $::H [tacky::xmpp::mucservice::mem backend $::M]
+    list $busy [llength $sent] $left [codes [lindex [enter $ROMEO Romeo] end-1]]
+} -result {1 0 {0 0} 110}
+
 cleanupTests

@@ -31,7 +31,11 @@
 #       from FULLJID} for room, {from FULLJID} for the others
 #   tacky::xmpp::mucservice unserve H
 #       the handlers and routes as they were before serve; every room's state
-#       forgotten (nothing sent)
+#       forgotten (nothing sent), the tasks under way ended
+#   tacky::xmpp::mucservice reset H -> the number of sessions dropped
+#       for a stream that went (the server took every occupant with it):
+#       every room forgotten with nothing sent, the backend's left told for
+#       each session, the tasks under way ended; the handlers stay
 #   tacky::xmpp::mucservice state H ready|loading ?-viewer JID? ?-text TEXT?
 #       loading: joins, disco, MAM and admin requests to rooms (of that
 #       viewer, or of everyone without -viewer) are answered
@@ -196,6 +200,36 @@ proc ::tacky::xmpp::mucservice::Live {H} {
     expr {[info exists Svc($H)] && [::tacky::xmpp::component::Exists $H]}
 }
 
+# 1 while reset or unserve unwinds H's tasks: nothing is sent or asked.
+proc ::tacky::xmpp::mucservice::Quiet {H} {
+    variable Svc
+    expr {[info exists Svc($H)] && [dict exists $Svc($H) quiet]}
+}
+
+# Every task of H that waits for the backend is resumed with a refusal and
+# runs to its end with nothing sent (Quiet) and every further backend call
+# refused at once, until no call of H is out; then the room queues are
+# empty. Returns the number of calls cut.
+proc ::tacky::xmpp::mucservice::Abort {H} {
+    variable Svc
+    variable Wait
+    variable Q
+    dict set Svc($H) quiet 1
+    set cut 0
+    for {set round 0} {$round < 100} {incr round} {
+        set ts [lmap t [array names Wait] { expr {[dict get $Wait($t) h] eq $H ? $t : [continue]} }]
+        if {![llength $ts]} break
+        foreach t $ts {
+            if {![info exists Wait($t)]} continue
+            incr cut
+            Answer $t {ok 0 condition service-unavailable type cancel text ""}
+        }
+    }
+    foreach k [array names Q] { if {[lindex $k 0] eq $H} { set Q($k) {} } }
+    if {[info exists Svc($H)]} { dict unset Svc($H) quiet }
+    return $cut
+}
+
 proc ::tacky::xmpp::mucservice::Opt {H key} {
     variable Svc
     dict get $Svc($H) opts $key
@@ -206,7 +240,7 @@ proc ::tacky::xmpp::mucservice::Log {H level text} {
 }
 
 proc ::tacky::xmpp::mucservice::Send {H node} {
-    if {![Live $H]} return
+    if {![Live $H] || [Quiet $H]} return
     if {[catch {tacky::xmpp::component send $H $node} err]} { Log $H warn "send: $err" }
 }
 
@@ -352,7 +386,7 @@ proc ::tacky::xmpp::mucservice::Call {H method args} {
     variable Svc
     variable Wait
     variable Tok
-    if {![Live $H]} { return {ok 0 condition service-unavailable type cancel text "the service is gone"} }
+    if {![Live $H] || [Quiet $H]} { return {ok 0 condition service-unavailable type cancel text "the service is gone"} }
     set co [info coroutine]
     set t [incr Tok]
     set Wait($t) [dict create co $co yielded 0 timer "" h $H]
@@ -653,6 +687,8 @@ proc ::tacky::xmpp::mucservice::api::Unserve {H} {
     variable ::tacky::xmpp::mucservice::Q
     variable ::tacky::xmpp::mucservice::ROUTES
     if {![info exists Svc($H)]} return
+    # the tasks under way end (nothing sent), their calls and coroutines gone
+    Abort $H
     set saved [dict get $Svc($H) saved]
     unset Svc($H)
     foreach k [array names R] { if {[lindex $k 0] eq $H} { unset R($k) } }
@@ -672,6 +708,27 @@ proc ::tacky::xmpp::mucservice::api::Unserve {H} {
     catch {::tacky::xmpp::component::disco::RemoveIdentity $H "" conference text}
     catch {::tacky::xmpp::component::disco::RemoveFeature $H "" http://jabber.org/protocol/muc}
     return
+}
+
+# What a host does when its stream went (the server took every occupant
+# with it): every room forgotten, nothing sent; the backend's left told for
+# each session there was; the tasks under way end quietly. The handlers
+# stay, and rooms fill again as sessions join.
+proc ::tacky::xmpp::mucservice::api::Reset {H} {
+    variable ::tacky::xmpp::mucservice::R
+    Check $H
+    Abort $H
+    set n 0
+    foreach k [array names R] {
+        if {[lindex $k 0] ne $H} continue
+        set room [RoomOf $k]
+        dict for {f s} [dict get $R($k) sessions] {
+            Tell $H left $room $f [dict get $s mid]
+            incr n
+        }
+        unset R($k)
+    }
+    return $n
 }
 
 proc ::tacky::xmpp::mucservice::api::Check {H} {
@@ -768,6 +825,7 @@ namespace eval ::tacky::xmpp::mucservice [list namespace ensemble create \
     -command ::tacky::xmpp::mucservice -map {
         serve ::tacky::xmpp::mucservice::api::Serve
         unserve ::tacky::xmpp::mucservice::api::Unserve
+        reset ::tacky::xmpp::mucservice::api::Reset
         state ::tacky::xmpp::mucservice::api::State
         notify ::tacky::xmpp::mucservice::api::Notify
         occupants ::tacky::xmpp::mucservice::api::Occupants
