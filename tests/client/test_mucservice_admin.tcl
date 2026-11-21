@@ -201,6 +201,36 @@ test mucservice-config-changed-notify-is-104 {notify config_changed sends every 
     list [attr $m from] [attr $m type] [codes $m]
 } -result {r1@muc.example.test groupchat {104 173}}
 
+test mucservice-affiliation-changed-notify-bans-and-reshows {notify affiliation_changed outcast takes a joined member out with 301 to every session; member sends its presence again with the new affiliation} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    tacky::xmpp::mucservice notify $::H affiliation_changed $R1 juliet@example.test member
+    set m [gather]
+    tacky::xmpp::mucservice notify $::H affiliation_changed $R1 romeo@example.test outcast -actor Boss
+    set b [gather]
+    list [lsort [lmap n $m { xsearch [item $n] -get @affiliation }]] [lsort [lmap n $b { codes $n }]] \
+        [xsearch [item [lindex [to $b $JULIET] 0]] actor -get @nick]
+} -result {{member member} {{110 301} 301} Boss}
+
+test mucservice-destroyed-notify-ends-the-room {notify destroyed sends every session one unavailable carrying <destroy> with the alternate and the reason, and the service forgets the room} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice notify $::H destroyed $R1 -alternate other@$::D -reason gone
+    set p [lindex [gather] 0]
+    list [attr $p type] [xsearch $p x destroy -get @jid] [xsearch $p x destroy reason -get body] \
+        [dict get [tacky::xmpp::mucservice status $::H] rooms]
+} -result {unavailable other@muc.example.test gone 0}
+
+test mucservice-subject-changed-notify-is-the-subject-message {notify subject_changed sends every session the subject from room/<nick>} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice notify $::H subject_changed $R1 "From outside" -nick Ann
+    set m [lindex [gather] 0]
+    list [attr $m from] [xsearch $m subject -get body]
+} -result {r1@muc.example.test/Ann {From outside}}
+
 # -- XEP-0425 -----------------------------------------------------------------------------------
 
 test mucservice-moderation-is-a-moderators-and-tombstones-the-message {a moderator's XEP-0425 moderate of a message (by stanza-id) is the backend's tombstone and the room's retraction to every session, moderated by the moderator's occupant JID with its occupant id and the reason; a participant's is forbidden} {*}$common -body {
