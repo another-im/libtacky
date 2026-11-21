@@ -158,4 +158,12 @@ test mucservice-context-tells-the-backend-why-and-who {with -context 1 the backe
     list [condition $d] $j $rooms $post $plain
 } -result {{cancel item-not-found} 110 {disco join} {from romeo@example.test/a} 3}
 
+test mucservice-a-mention-of-a-nick-no-occupant-holds-goes-to-the-backend {an XEP-0372 reference to room/nick that no occupant holds is passed on as {kind user nick N}, for a backend whose nicks are room-wide to resolve} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    say $ROMEO "Ann?" c3 "<reference xmlns='urn:xmpp:reference:0' type='mention' uri='xmpp:$R1/Ann%20B' begin='0' end='3'/>"
+    settle 50
+    lindex [lindex [tacky::xmpp::mucservice::mem calls $::M reflected] 0] end
+} -result {{kind user nick {Ann B}}}
+
 cleanupTests

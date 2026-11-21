@@ -228,6 +228,7 @@ proc ::tacky::xmpp::mucservice::Ignore {args} {}
 # (<mention occupantid|jid|mentions/>) and XEP-0372 references of type
 # mention. Each a dict {kind user|everyone|role|affiliation|hat} with, as
 # they apply, mid (an occupant or member the service resolved), occupant_id,
+# nick (a room/nick no occupant holds, for the backend to resolve),
 # role, affiliation, hat, active 1, noping 1; one per target. More than 64
 # is a message mentioning everyone it can, and none are read.
 proc ::tacky::xmpp::mucservice::Mentions {H k node} {
@@ -288,9 +289,9 @@ proc ::tacky::xmpp::mucservice::Mentions {H k node} {
             if {[Getd $m occupant_id] eq "" && [Getd $m mid] ne ""} {
                 dict set m occupant_id [OccupantId $H $room [dict get $m mid]]
             }
-            if {[Getd $m occupant_id] eq ""} continue
+            if {[Getd $m occupant_id] eq "" && [Getd $m nick] eq ""} continue
         }
-        set key [list [dict get $m kind] [Getd $m occupant_id] [Getd $m role] [Getd $m affiliation] [Getd $m hat]]
+        set key [list [dict get $m kind] [Getd $m occupant_id] [Fold [Getd $m nick]] [Getd $m role] [Getd $m affiliation] [Getd $m hat]]
         if {[dict exists $seen $key]} {
             # one per target: the flags of every form kept
             set i [dict get $seen $key]
@@ -335,7 +336,8 @@ proc ::tacky::xmpp::mucservice::MentionJid {k j} {
         set nick [jid resource $j]
         if {$nick eq ""} { return "" }
         set mid [RGet $k [list nicks [Fold $nick]]]
-        if {$mid eq ""} { return "" }
+        # no occupant by that nick: the backend may know it (room-wide nicks)
+        if {$mid eq ""} { return [dict create kind user nick $nick] }
         return [dict create kind user mid $mid]
     }
     set b [Bare $j]
