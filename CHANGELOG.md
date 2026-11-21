@@ -103,7 +103,7 @@ Host-visible
   words.
 
 Protocol
-- Shared pins (urn:tacky:pin:0) go without a body: 1.2.x sent the
+- Shared pins (https://ns.another.im/pin/0) go without a body: 1.2.x sent the
   fallback "pinned a message" (XEP-0428), which clients that do not read
   the namespace showed as a message. Now they show nothing, as for a
   XEP-0444 reaction; <store/> keeps the marker in the archive and
@@ -217,14 +217,14 @@ Matrix (through a gateway)
   Matrix E2EE and MatrixRTC.
 
 MLS rooms (experimental, `WITH_MLS=1`)
-- `urn:tacky:mls:0` (docs/protocol/mls-0.md) over OpenMLS 0.9
+- `https://ns.another.im/mls/0` (docs/protocol/mls-0.md) over OpenMLS 0.9
   (tacky-mls, ext/mls): rooms encrypted for their members' devices,
   welcomes held per sender, key packages renewed, archive messages from
   a leaf not pinned yet sealed until its key comes; wipes retract our
   MLS devices.
 
 Delta Chat and OpenPGP (`WITH_OPENPGP`)
-- Module `chatmail` (urn:tacky:mail:0, the domain's mail gateway:
+- Module `chatmail` (https://ns.another.im/mail/0, the domain's mail gateway:
   SecureJoin, groups, invites) and module `ox` (XEP-0373 key, XEP-0374
   `<signcrypt/>`), over rPGP in tacky-crypto (`tacky::crypto::openpgp`,
   `-format auto|v1|v2`); `tacky::xmpp::chatmail` and `chatmail::ox` for
@@ -234,9 +234,9 @@ Rooms, channels and more
 - XEP-0369 MIX channels (`mix`, MIX-PAM roster annotation); XEP-0503
   spaces; XEP-0463 MUC/Sub without a join; members-only rooms tell who
   joined or left the member list.
-- Chat styles synced and sealed (urn:tacky:chatstyle:0, `chats
+- Chat styles synced and sealed (https://ns.another.im/chatstyle/0, `chats
   set_style`); history transfer and history relay between our own
-  devices (urn:tacky:history-transfer:0, urn:tacky:history-relay:0).
+  devices (https://ns.another.im/history-transfer/0, https://ns.another.im/history-relay/0).
 - Microblog (community feeds, geoloc, XHTML, galleries, paging, kept
   posts) and stories (XEP-0501 node type, views shared by our devices);
   XEP-0482 Jingle invites, XEP-0483 meetings, XEP-0518 payments (incl.
@@ -619,7 +619,7 @@ Host-visible
   apart from the App Servers of ours its server lists, so a host tells
   "no XEP-0357" from "no App Server".
 - `push set_public_target -serviceJid -node -module ?-tag?` registers
-  with a public App Server (its command urn:tacky:push:register:0) and
+  with a public App Server (its command https://ns.another.im/push/register/0) and
   declares the target with the secret it answers; its enable carries
   pushModule, the secret and apushTag only, never the mute lists. A
   refused command names its condition; `remove_target` withdraws it.
@@ -1235,7 +1235,7 @@ Files
 OMEMO
 - Taking back the verification of a device (Verified, then trusted
   blind) reaches the account's other devices: published on
-  urn:tacky:omemo-trust:0 as `undecided` with `blind='1'`; a reader keeps a
+  https://ns.another.im/omemo-trust/0 as `undecided` with `blind='1'`; a reader keeps a
   trusted device trusted blind and its verification dropped, and never
   upgrades from it (an older reader takes it as a plain undecided). A
   decision equal to the kept one is published again when the row's level
@@ -1270,7 +1270,7 @@ Host-visible
   real count), and re-emits the row. The mark goes when the chat is read
   here, when our read point moves past the moment of the mark (another
   device's included), or by `on` false. Synced between the account's
-  devices sealed on a private node, urn:tacky:chatunread:0
+  devices sealed on a private node, https://ns.another.im/chatunread/0
   (docs/protocol/chatunread-0.md); a secret chat's mark stays on the
   device.
 - New setting `retract_hint` (`0` or `1`, unset is `1`): in a chat on
@@ -1308,7 +1308,7 @@ OMEMO
   version the wire used (it said 0.3's for OMEMO 2).
 - Receipts, chat markers and reactions in a 1:1 OMEMO 2 chat are sealed
   only where both our server and the peer's name
-  `urn:tacky:push:sealed-signals:0` (no server does yet); otherwise they
+  `https://ns.another.im/push/sealed-signals/0` (no server does yet); otherwise they
   stay in the clear as before.
 
 ## 1.2.3 — 2026-11-08
@@ -1317,7 +1317,7 @@ Built on 1.2.2 (203bcc86), with the same toolchain. A patch of the 1.2
 line: pinned chats re-arranged and shared pins, "pin for everyone".
 
 Host-visible
-- Shared pins, "pin for everyone" (urn:tacky:pin:0, docs/protocol/pin-0.md):
+- Shared pins, "pin for everyone" (https://ns.another.im/pin/0, docs/protocol/pin-0.md):
   `chats pin_shared`, `unpin_shared`, `shared_pins` and `chats <SharedPins>`
   (type `SharedPin`). In a 1:1 chat either party pins while the
   subscription is mutual, in a room a moderator, admin or owner; anyone
@@ -1331,7 +1331,7 @@ Host-visible
   another 1-based place of the pin list (as ChatEntry.pinned counts), the
   others shifting; a place out of range is clamped to the first or the
   foot. Every pinned row is re-emitted with its place and the new order is
-  synced on urn:tacky:chatpins:0 as a pin is; a move to the same place
+  synced on https://ns.another.im/chatpins/0 as a pin is; a move to the same place
   changes nothing. Fails on a chat with no row and on one not pinned.
 - A secret chat's pin keeps its place among the others through another
   device's list (it went to the foot before), and a pin, unpin or move
@@ -1502,9 +1502,9 @@ sections below):
 - Connection: XEP-0495 Happy Eyeballs (`happy_eyeballs`), XEP-0509 IAP
   (`iap`), Caps 2.0, far fewer requests at a connect.
 - Matrix end-to-end encryption through a gateway that speaks
-  `urn:tacky:matrix-e2e:0` (tacky-olm, vodozemac 0.11.2), experimental and
+  `https://ns.another.im/matrix-e2e/0` (tacky-olm, vodozemac 0.11.2), experimental and
   off unless a host sets `matrix_e2e_enabled`; the gateway ships in 1.3.
-- Polls are ProcessOne's `urn:fluux:poll:0`; `urn:tacky:poll:0` and 1.1.x
+- Polls are ProcessOne's `urn:fluux:poll:0`; `https://ns.another.im/poll/0` and 1.1.x
   votes are gone.
 - XEP-0232 software information (`software_info_public`, off by default).
 - The stranger rule: someone this account wrote to or asked to subscribe
@@ -1711,7 +1711,7 @@ OMEMO
   2026-11-07: the phone, started cold after the desktop verified a
   contact's new device). `omemo pull -event <NewDevice>` at a start
   answered from the store before the session's read of the account's
-  trust list (urn:tacky:omemo-trust:0) brought that decision; a pull
+  trust list (https://ns.another.im/omemo-trust/0) brought that decision; a pull
   while that read is out now waits for it (20 s at most), and a device
   whose key comes in after our other device's decision about it is
   decided at once rather than told and then decided.
@@ -2269,12 +2269,12 @@ Catch-up
   The pass that seals them again for a new device of ours took
   ejabberd's item-not-found (its `<text/>` written first) for a failure,
   never kept the devices it covered, and so ran at every start, 0.5 to
-  5 s after `<Ready>`: 20 gets of urn:tacky nodes and 142 KB of answers
+  5 s after `<Ready>`: 20 gets of our PEP nodes and 142 KB of answers
   per start with a 47 KB trust list, now 9 and 71 KB. The archive's peek
   was, and stays, written ahead of all of them.
 
 Matrix
-- `urn:tacky:matrix-secrets:0` and `urn:tacky:matrix-verified:0` are read
+- `https://ns.another.im/matrix-secrets/0` and `https://ns.another.im/matrix-verified/0` are read
   only when the account speaks Matrix: a gateway registered with or found
   to speak the protocol, or Matrix keys kept. An account without one asks
   nothing of nodes it never had; one that finds a gateway reads them then.
@@ -2452,7 +2452,7 @@ Chat list
   a room PM or a secret chat.
 - A room row says whether the room is a broadcast channel:
   `ChatEntry.channel` is 1 when the room's disco#info carries the
-  `urn:tacky:room:1` form with `kind` channel. A plain room, a group, a
+  `https://ns.another.im/room/1` form with `kind` channel. A plain room, a group, a
   supergroup and a forum are not channels.
 - Both are kept in the account's store, so they hold across restarts
   before any answer comes; a later answer that says otherwise changes them,
@@ -2469,7 +2469,7 @@ Tags
 
 Wire
 - A room's disco#info is read for the gateway's second XEP-0128 form,
-  FORM_TYPE `urn:tacky:room:1`; only its `kind` is kept, for joined and
+  FORM_TYPE `https://ns.another.im/room/1`; only its `kind` is kept, for joined and
   subscribed (MUC/Sub) rooms alike.
 - The synced tags list carries `<bot/>` and `<channel/>` beside `<kind/>`.
 
@@ -2562,22 +2562,22 @@ Built with Rust 1.99.1 (the crates' rust-version 1.91), emsdk 6.0.13 for the
 wasm build, Tcl 9.0 and SQLCipher 4.14.0.
 
 Secret chats
-- OTR stanzas carry `urn:tacky:push-hint:0` `<no-push kind='otr'/>`, so no
+- OTR stanzas carry `https://ns.another.im/push-hint/0` `<no-push kind='otr'/>`, so no
   push service learns when a secret chat talks; OtrState gains `smp` and
   `smp_question`, ChatEntry `otr_fingerprint_changed`.
 - MTProto secret chats directly between two XMPP devices, experimental
-  (`urn:tacky:mtproto-direct:0`): `mtproto start` on an ordinary contact,
+  (`https://ns.another.im/mtproto-direct/0`): `mtproto start` on an ordinary contact,
   `mtproto devices`, `mtproto verify`; ChatEntry `mtproto_direct`,
   `mtproto_direct_capable`, `mtproto_device`, `mtproto_verified`.
 - A direct MTProto chat carries files, stickers and GIFs (AES-256-IGE
   ciphertext on the sender's XEP-0363 service, the media sealed as
   Telegram's apps do); its row is MOSTLY.
 - Signal E2E through a gateway: the design and the module's API stubs; the
-  session layer is not in this release (`urn:tacky:signal-e2e:0`,
+  session layer is not in this release (`https://ns.another.im/signal-e2e/0`,
   docs/protocol/signal-e2e-0.md; WIP).
 - docs/proposals/relayed-e2e.md: the structural split of the relayed
   end-to-end layers assessed, not started.
-- OTR is announced: `urn:tacky:otr:0` in disco#info and caps while
+- OTR is announced: `https://ns.another.im/otr/0` in disco#info and caps while
   otr_enabled is on (docs/protocol/otr-0.md). ChatEntry `otr_capable` (a
   device online announces it) and `otr_tagged` (a message of theirs carried
   OTR's v3 whitespace tag, remembered); `otr start` with a bare JID asks a
@@ -2621,7 +2621,7 @@ OMEMO and media
 - Feature table: XEP-0384, XEP-0420, XEP-0454, XEP-0128 and XEP-0453 MOSTLY;
   XEP-0232 new (WIP); XEP-0448 stays WIP.
 
-Matrix (through a gateway that speaks `urn:tacky:matrix-e2e:0`)
+Matrix (through a gateway that speaks `https://ns.another.im/matrix-e2e/0`)
 - End-to-end encryption on the device: the crate `tacky-olm` (vodozemac's
   Olm, Megolm, SAS and Ed25519 behind a C ABI) bound as `tacky::olm`, the
   protocol package `tacky::xmpp::matrix` and the module `matrix`: DMs and
@@ -2706,13 +2706,13 @@ Connection and trust
 Polls
 - ProcessOne's polls (`urn:fluux:poll:0`, Fluux Messenger's proto-XEP,
   docs/protocol/poll-fluux-0.md) are libtacky's poll protocol and
-  `urn:tacky:poll:0` is gone: `polls send`, `vote` (the voter's XEP-0444
+  `https://ns.another.im/poll/0` is gone: `polls send`, `vote` (the voter's XEP-0444
   reactions on the poll), `close` (`<poll-closed/>` with the tally, checked
   against its poll on receipt), `results` (the `<poll-results/>` IQ);
   Poll gains `allow_multiple`, `hide_results`, `deadline`, `verified` and
   options with counts and voters. Rooms, and 1:1 chats as an extension;
   1.1.x votes are not carried over (see Review). The poll protocol's
-  votes and closes no longer carry `urn:tacky:push-hint:0`.
+  votes and closes no longer carry `https://ns.another.im/push-hint/0`.
 
 Accounts
 - The installation-wide offline mode is gone: the `offline` setting is no
