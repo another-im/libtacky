@@ -103,6 +103,9 @@ namespace eval ::tacky::xmpp::mucservice {
     variable NS_STATES    http://jabber.org/protocol/chatstates
     variable NS_HATS      urn:xmpp:hats:0
     variable NS_NICK      http://jabber.org/protocol/nick
+    variable NS_MENTIONS  urn:xmpp:mentions:0
+    variable NS_MARKUP    urn:xmpp:markup:0
+    variable NS_REFERENCE urn:xmpp:reference:0
     variable NS_MAV       urn:xmpp:muc:affiliations:1
     variable NS_FALLBACK  urn:xmpp:fallback:0
     variable NS_STANZAS   urn:ietf:params:xml:ns:xmpp-stanzas
