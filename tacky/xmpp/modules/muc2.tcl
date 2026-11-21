@@ -256,7 +256,7 @@ proc ::tacky::muc2::invite {token} {
         delay [Int [dict getdef $ta delay 0]] counter [Int [dict getdef $ta counter 0]] \
         uses [Int [dict getdef $ia uses 0]] scope [dict getdef $ia scope ""] \
         grant [dict getdef $ia grant ""] label [dict getdef $ia label ""] \
-        creator [dict getdef $ta creator ""]
+        creator [dict getdef $ta creator ""] revoked [Bool [dict getdef $ia revoked 0]]
 }
 
 proc ::tacky::muc2::room_info {jid stanza} {
@@ -1073,14 +1073,16 @@ snit::type tacky_muc2 {
     # MUC2 one: its <permissions/> are ours there.
     method OnPresence {stanza} {
         if {[xsearch $stanza -get @type] in {unavailable error}} return
-        set from [xsearch $stanza -get @from]
-        if {[catch {jid norm [jid bare $from]} ch] || ![jid valid $ch]} return
-        set c [$self ChannelOf $ch]
-        if {$c eq ""} return
+        # The cheap tests first: most presences are a contact's, with no
+        # muc#user 110 and no <permissions/>, and need no store read.
         set x [lindex [xsearch $stanza x -ns $NS_MUC_USER] 0]
         if {$x eq "" || 110 ni [xsearch $x status -gather @code]} return
         set p [::tacky::muc2::permissions $stanza]
         if {$p eq ""} return
+        set from [xsearch $stanza -get @from]
+        if {[catch {jid norm [jid bare $from]} ch] || ![jid valid $ch]} return
+        set c [$self ChannelOf $ch]
+        if {$c eq ""} return
         $self TellPermissions [dict get $c room] $ch $p 0
     }
 

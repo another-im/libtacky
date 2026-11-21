@@ -688,19 +688,20 @@ test muc2-invite-sends-the-extension-and-reads-the-token \
     } -result {{604800 5} {proj.dev@muc2.test.example.com team} h:1 9c1e Zk3v {xmpp:proj@muc2.test.example.com?join;password=Zk3v} 1 5 user@test.example.com}
 
 test muc2-invites-list-and-revoke-by-id \
-    {invites lists the room's tokens without their text; revoke_invite sends <revoke><invite id/></revoke>} \
+    {invites lists the room's tokens without their text, a revoked one marked; revoke_invite sends <revoke><invite id/></revoke>} \
     {*}$m2_env -body {
         on tokens {apply {{iq p} {
             ok [j tokens -ns $::NS_TOKEN {
                 j token -delay 60 -creator user@test.example.com { j invite -ns $::NS -id a1 -uses 2 -grant member }
+                j token -delay 60 -creator user@test.example.com { j invite -ns $::NS -id a0 -uses 0 -revoked 1 }
             }]
         }}}
         on revoke {apply {{iq p} { ok }}}
         set l [call invites -room $ROOM]
         set r [call revoke_invite -room $ROOM -id a1]
-        list [lmap i $l { list [dict get $i id] [dict get $i token] [dict get $i uses] }] $r \
+        list [lmap i $l { list [dict get $i id] [dict get $i token] [dict get $i uses] [dict get $i revoked] }] $r \
             [xsearch [Payload [asked revoke]] invite -get @id]
-    } -result {{{a1 {} 2}} {} a1}
+    } -result {{{a1 {} 2 0} {a0 {} 0 1}} {} a1}
 
 test muc2-preview-reads-the-room-info-card \
     {preview sends the token of a link and answers the #room-info card} \

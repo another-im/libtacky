@@ -347,7 +347,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc2_overwrite {allow list deny list until int}
         muc2_overwrites {overwrites {list muc2_overwrite}}
         muc2_hat    {hue double position int permissions list}
-        muc2_invite {expire int delay int counter int uses int}
+        muc2_invite {expire int delay int counter int uses int revoked bool}
         muc2_preview {members int online int expire int}
     } \
     -schemas {

@@ -1611,6 +1611,7 @@
         "id": {"type": "string", "doc": "Its id, what revoke_invite takes."},
         "label": {"type": "string", "doc": "The issuer's label."},
         "landing_url": {"type": "string", "doc": "The https landing page carrying the link in its fragment; empty when the room gives none."},
+        "revoked": {"type": "bool", "doc": "Revoked: listed by invites, no longer admitting anyone."},
         "scope": {"type": "jid", "doc": "The channel it opens besides the room; empty for the room alone."},
         "token": {"type": "string", "doc": "The token; only when just made (the room keeps its hash alone)."},
         "uri": {"type": "string", "doc": "The xmpp: link, xmpp:ROOM?join;password=TOKEN; only when just made."},
