@@ -242,4 +242,16 @@ test mucservice-the-backend-may-deliver-an-invite-itself-or-redirect-it {a media
     list [llength $a] [lmap n $b { attr $n to }] [llength [tacky::xmpp::mucservice::mem calls $::M invite]]
 } -result {0 juliet@other.example 2}
 
+test mucservice-an-error-to-the-room-reaches-the-backend-after-the-ghost {an error message or presence bounced to the room takes the session out as a ghost and then reaches the backend's bounced with the stanza as it came} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    xml "<message type='error' from='$ROMEO' to='$R1' id='x'><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>"
+    gather
+    xml "<presence type='error' from='nobody@example.test/z' to='$R1/Nobody'><error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></presence>"
+    gather
+    set calls [tacky::xmpp::mucservice::mem calls $::M bounced]
+    list [llength [tacky::xmpp::mucservice occupants $::H $R1]] [llength [tacky::xmpp::mucservice::mem calls $::M left]] \
+        [lmap c $calls { list [lindex $c 1] [dict get [lindex $c 2] tag] [dict get [::tacky::xmpp::stanza_error [lindex $c 2]] condition] }]
+} -result {0 1 {{r1@muc.example.test message service-unavailable} {r1@muc.example.test presence item-not-found}}}
+
 cleanupTests

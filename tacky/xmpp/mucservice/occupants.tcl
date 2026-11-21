@@ -191,6 +191,7 @@ proc ::tacky::xmpp::mucservice::PresenceIn {H room viewer node} {
         }
         error {
             if {$here && ![BouncedOurs $H $node]} { Ghost $H $k $from }
+            Tell $H bounced $room $node
         }
     }
     Tidy $k
