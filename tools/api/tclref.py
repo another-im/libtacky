@@ -68,6 +68,8 @@ PACKAGES = [
       ('tacky/xmpp/component/README.md', 'Events'),
       ('tacky/xmpp/component/README.md', 'Service discovery'),
       ('tacky/xmpp/component/README.md', 'Ad-hoc commands')]),
+    ('tacky::xmpp::component::lease', 'tacky/xmpp/component',
+     ['tacky/xmpp/component/lease.tcl'], ['tacky/xmpp/component/lease.tcl']),
     ('tacky::xmpp::directory', 'tacky/xmpp/directory',
      ['tacky/xmpp/directory/directory.tcl', 'tacky/xmpp/directory/store.tcl',
       'tacky/xmpp/directory/service.tcl'],

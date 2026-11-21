@@ -16,6 +16,10 @@ package ifneeded tacky::xmpp::client 0.1 \
 # with no client.
 package ifneeded tacky::xmpp::component 0.1 \
     [list source [file join $dir component component.tcl]]
+# The component's lease (component/README.md: The lease): which instance of
+# a component holds its connection; a file or SQLite backend.
+package ifneeded tacky::xmpp::component::lease 0.1 \
+    [list source [file join $dir component lease.tcl]]
 # The people directory (directory/README.md): a component over
 # tacky::xmpp::component with a SQLite store of its own.
 package ifneeded tacky::xmpp::directory 0.1 \
