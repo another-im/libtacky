@@ -3669,6 +3669,7 @@ snit::type tacky_muc {
                 dict set e occupant_id [dict get $r occupant_id]
                 dict set e subscribed [dict get $r subscribed]
                 dict set e hats [dict get $r hats]
+                dict set e left [dict getdef $r left 0]
             }
             lappend candidates $e
         }
@@ -3735,11 +3736,16 @@ snit::type tacky_muc {
         set members [dict get [$self MemberList $roomJid] members]
         set affil [expr {$real ne "" && [dict exists $members $real]
             ? [dict get $members $real] : "none"}]
-        return [$self WithPersonFields $roomJid $real [dict create \
-            nick $nick jid $real role none affiliation $affil \
-            show "" status "" occupant_id "" caps [$self EmptyCaps] \
+        set e [dict create jid $real affiliation $affil]
+        set roster [$self AbsentOf $roomJid]
+        set k [$self AbsentKey $roster $real "" $nick]
+        if {$k ne ""} { set e [dict merge [dict get $roster $k] $e] }
+        set p [dict create nick $nick jid $real role none affiliation $affil \
+            show "" status "" occupant_id "" caps [$self AbsentCaps $roomJid $e] \
             key [expr {$real ne "" ? $real : "nick:$nick"}] \
-            occupant "" present 0 self 0 group absent]]
+            occupant "" present 0 self 0 group absent]
+        if {[dict getdef $e left 0] > 0} { dict set p left [dict get $e left] }
+        return [$self WithPersonFields $roomJid $real $p]
     }
 
     # person -jid $room -occupant $room/$nick ?-occupant_id $id?
@@ -3873,7 +3879,8 @@ snit::type tacky_muc {
     # memory and in the account's store (module state muc_people, by room
     # JID), so `people` lists them across a reconnect and a restart:
     # roomJid -> dict key -> {jid nick occupant_id affiliation subscribed
-    # hats}, the key as a person's (AbsentEntryKey). Learnt from
+    # hats seen left}, the key as a person's (AbsentEntryKey), `left` when
+    # they were last seen leaving (0: never seen here). Learnt from
     #   the affiliation lists, asked once a session where the room lets us
     #       read them (XEP-0045 9.5, 10.5, 10.8: an owner or admin, or a
     #       member of a non-anonymous room; ejabberd refuses anyone else),
@@ -3903,7 +3910,7 @@ snit::type tacky_muc {
                 dict for {k e} $text {
                     if {[catch {
                         set e [dict merge [list jid "" nick "" occupant_id "" affiliation none \
-                            subscribed 0 hats {} seen $now] $e]
+                            subscribed 0 hats {} seen $now left 0] $e]
                     }]} continue
                     dict set Absent($roomJid) $k $e
                 }
@@ -3969,7 +3976,7 @@ snit::type tacky_muc {
             if {!$make || ($real eq "" && $occId eq "" && $nick eq "")} { return 0 }
             if {[dict size $roster] >= $AbsentMax} { return 0 }
             set e [dict create jid "" nick "" occupant_id "" affiliation none \
-                subscribed 0 hats {} seen 0]
+                subscribed 0 hats {} seen 0 left 0]
         } else {
             set e [dict get $roster $k]
             dict unset roster $k
@@ -3983,7 +3990,7 @@ snit::type tacky_muc {
         foreach f {jid nick occupant_id} {
             if {[dict getdef $fields $f ""] ne ""} { dict set e $f [dict get $fields $f] }
         }
-        foreach f {affiliation subscribed hats} {
+        foreach f {affiliation subscribed hats left} {
             if {[dict exists $fields $f]} { dict set e $f [dict get $fields $f] }
         }
         if {[dict get $e affiliation] ni {owner admin member}} { dict set e affiliation none }
@@ -4096,11 +4103,12 @@ snit::type tacky_muc {
         set real [dict get $e jid]
         set p [dict create nick [dict get $e nick] jid $real role none \
             affiliation [dict get $e affiliation] show "" status "" \
-            occupant_id [dict get $e occupant_id] caps [$self EmptyCaps] \
+            occupant_id [dict get $e occupant_id] caps [$self AbsentCaps $roomJid $e] \
             key [AbsentEntryKey $e] occupant "" present 0 self 0 group absent \
             subscribed [expr {[dict getdef $e subscribed 0] ? 1 : 0}]]
         if {[llength [dict getdef $e hats {}]]} { dict set p hats [dict get $e hats] }
         if {[dict getdef $e sender 0]} { dict set p sender 1 }
+        if {[dict getdef $e left 0] > 0} { dict set p left [dict get $e left] }
         return [$self WithPersonFields $roomJid $real $p]
     }
 
@@ -4316,7 +4324,7 @@ snit::type tacky_muc {
         set affil [dict get $gone affiliation]
         if {$affil eq ""} { set affil [dict get $occ affiliation] }
         set fields [dict create jid $real nick $nick occupant_id $occId \
-            hats [dict getdef $shown hats {}]]
+            hats [dict getdef $shown hats {}] left [clock seconds]]
         if {$affil in {owner admin member}} {
             dict set fields affiliation $affil
         } elseif {$affil in {none outcast} && (321 in $codes || 301 in $codes)} {
@@ -6204,8 +6212,9 @@ snit::type tacky_muc {
     }
 
     method EmptyCaps {} {
-        return {kick 0 ban 0 make_moderator 0 grant_voice 0 \
-            revoke_voice 0 grant_membership 0 revoke_membership 0}
+        return {kick 0 ban 0 make_moderator 0 revoke_moderator 0 grant_voice 0 \
+            revoke_voice 0 grant_membership 0 revoke_membership 0 \
+            make_member 0 make_admin 0 make_owner 0 unsubscribe 0}
     }
 
     # Moderation actions the current user (myRole/myAffil) may take against one
@@ -6229,6 +6238,11 @@ snit::type tacky_muc {
         if {$iAdmin && $targetRole ne "moderator"} {
             dict set caps make_moderator 1
         }
+        # An admin's or owner's moderator role is their affiliation's
+        # (XEP-0045 5.1.2): only a lesser moderator can be made a participant.
+        if {$iAdmin && $targetRole eq "moderator" && $targetAffil ni {admin owner}} {
+            dict set caps revoke_moderator 1
+        }
         if {$iModerate && $targetRole eq "visitor"} {
             dict set caps grant_voice 1
         }
@@ -6240,6 +6254,42 @@ snit::type tacky_muc {
         }
         if {$iAdmin && $targetAffil eq "member" && $targetJid ne ""} {
             dict set caps revoke_membership 1
+        }
+        # The owner's lists (XEP-0045 10.4-10.7): admins and owners made
+        # and unmade, by bare JID, ourselves aside (WithCaps).
+        if {$myAffil eq "owner" && $targetJid ne ""} {
+            if {$targetAffil in {admin owner}} { dict set caps make_member 1 }
+            if {$targetAffil ne "admin"} { dict set caps make_admin 1 }
+            if {$targetAffil ne "owner"} { dict set caps make_owner 1 }
+        }
+        return $caps
+    }
+
+    # What we may do to someone not in the room (an absent person of
+    # `people` or `person`): the affiliation caps, as for an occupant, from
+    # our own standing in the room while we are in it (nothing from
+    # outside it); none of the role caps, which take an occupant; and
+    # `unsubscribe` where the room does MUC/Sub, they are subscribed by a
+    # JID the room shows us and we moderate it (ejabberd takes a
+    # moderator's, admin's or owner's <unsubscribe jid/>).
+    method AbsentCaps {roomJid e} {
+        set caps [$self EmptyCaps]
+        if {![info exists Rooms($roomJid)] || ![dict get $Rooms($roomJid) joined]} {
+            return $caps
+        }
+        set myRole [$self MyOccupantField $roomJid role]
+        set myAffil [$self MyOccupantField $roomJid affiliation]
+        set real [dict getdef $e jid ""]
+        if {$real eq "" || $real eq [lindex [$self Myself $roomJid] 0]} { return $caps }
+        set caps [$self OccupantCaps $myRole $myAffil [dict create role none \
+            affiliation [dict getdef $e affiliation none] jid $real]]
+        foreach k {kick make_moderator revoke_moderator grant_voice revoke_voice} {
+            dict set caps $k 0
+        }
+        if {[dict getdef $e subscribed 0]
+                && ($myRole eq "moderator" || $myAffil in {owner admin})
+                && "urn:xmpp:mucsub:0" in [dict get [$self InfoOf $roomJid] features]} {
+            dict set caps unsubscribe 1
         }
         return $caps
     }

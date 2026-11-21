@@ -1594,12 +1594,13 @@
       "fields": {
         "affiliation": {"type": "string", "required": true, "doc": "owner, admin, member, none (or \"\" where the room said none)."},
         "also": {"type": "list<string>", "doc": "Since 1.3.0. The other nicks the same person is in the room under (another device: the same real JID, or the same occupant id where the room vouches for ids), merged into this entry, the first of them by group and nick (ours: our own nick); absent when none."},
-        "caps": {"type": "OccupantCaps", "required": true, "doc": "What we may do to them, as for an occupant; all false for ourselves and the absent."},
+        "caps": {"type": "OccupantCaps", "required": true, "doc": "What we may do to them, as for an occupant; all false for ourselves. For the absent (since 1.3.0; all false before) the affiliation caps by their real JID while we are in the room -- ban, grant_membership, revoke_membership, make_member, make_admin, make_owner -- and `unsubscribe`; never a role cap."},
         "group": {"type": "string", "required": true, "doc": "`moderator`, `participant`, `visitor`, `other` (no role yet) or `absent` (someone not in the room)."},
         "hats": {"type": "list<Hat>", "doc": "Since 1.3.0. The XEP-0317 hats they wear, as Occupant.hats; for the absent, the hats they wore when last seen here. Absent when none."},
         "jid": {"type": "jid", "required": true, "doc": "Their bare real JID, \"\" where the room shows none."},
         "key": {"type": "string", "required": true, "doc": "The same for one person across reads: their bare real JID, else (since 1.3.0) `occ:<id>`, the occupant id the room vouches for, else `nick:<nick>` (for an absent sender of muc person, the nick they wrote under)."},
         "keys": {"type": "OmemoMemberKeys", "doc": "Their OMEMO keys as room_status counts them, for a member of a room that can use OMEMO; {} for anyone else, ourselves included."},
+        "left": {"type": "int", "doc": "Since 1.3.0, the absent only: when this device last saw them leave the room, Unix seconds; absent when it never did (someone a list or the subscribers name, or a sender)."},
         "nick": {"type": "string", "required": true, "doc": "Their nick; for the absent (since 1.3.0) the nick a list, their last stay or their messages give, \"\" when none does (a member the lists name without one; before 1.3.0 always \"\"); for an absent sender of `person`, the nick they wrote under."},
         "occupant": {"type": "jid", "required": true, "doc": "room/nick, \"\" for the absent."},
         "occupant_id": {"type": "string", "doc": "As Occupant.occupant_id; for the absent (since 1.3.0) the id they last had here or wrote under, only where the room vouches for occupant ids, else \"\"."},
@@ -1713,17 +1714,22 @@
       }
     },
     "OccupantCaps": {
-      "doc": "What we may do to an occupant.",
+      "doc": "What we may do to an occupant (or, since 1.3.0, to an absent person of `muc people`), from our own role and affiliation in the room and theirs (XEP-0045 5, 8, 9, 10): a host shows the verbs these allow and nothing else. The affiliation caps need their real bare JID.",
       "kind": "object",
       "open": true,
       "fields": {
-        "ban": {"type": "bool", "required": true},
-        "grant_membership": {"type": "bool", "required": true},
-        "grant_voice": {"type": "bool", "required": true},
-        "kick": {"type": "bool", "required": true},
-        "make_moderator": {"type": "bool", "required": true},
-        "revoke_membership": {"type": "bool", "required": true},
-        "revoke_voice": {"type": "bool", "required": true}
+        "ban": {"type": "bool", "required": true, "doc": "`affiliation outcast`: we are an admin or owner above them."},
+        "grant_membership": {"type": "bool", "required": true, "doc": "`affiliation member` for someone with none: we are an admin or owner."},
+        "grant_voice": {"type": "bool", "required": true, "doc": "`role participant` for a visitor: we moderate."},
+        "kick": {"type": "bool", "required": true, "doc": "`kick`: we moderate and they are no admin or owner."},
+        "make_admin": {"type": "bool", "doc": "Since 1.3.0. `affiliation admin`: we own the room and they are no admin."},
+        "make_member": {"type": "bool", "doc": "Since 1.3.0. `affiliation member` for an admin or owner (grant_membership is for someone with no affiliation): we own the room."},
+        "make_moderator": {"type": "bool", "required": true, "doc": "`role moderator` for someone who is none: we are an admin or owner."},
+        "make_owner": {"type": "bool", "doc": "Since 1.3.0. `affiliation owner`: we own the room and they do not."},
+        "revoke_membership": {"type": "bool", "required": true, "doc": "`affiliation none` for a member: we are an admin or owner."},
+        "revoke_moderator": {"type": "bool", "doc": "Since 1.3.0. `role participant` for a moderator who is no admin or owner (their moderator role is their affiliation's): we are an admin or owner."},
+        "revoke_voice": {"type": "bool", "required": true, "doc": "`role visitor` for a participant: we moderate."},
+        "unsubscribe": {"type": "bool", "doc": "Since 1.3.0, the absent of `muc people` only: `mucsub unsubscribe_user` -- they are subscribed to the room (MUC/Sub) by a JID it shows us and we moderate it."}
       }
     },
     "OmemoChatState": {

@@ -7665,6 +7665,108 @@ test muc-people-a-leave-is-a-sighting \
         expr {[clock seconds] - [dict get [muc_people_stored room@muc.example.com] nick:ghost seen] < 60}
     } -result 1
 
+# -- The absent's caps and when they left (1.3.0) ----------------------------
+
+# {ban grant_membership revoke_membership make_member make_admin make_owner
+#  kick make_moderator revoke_moderator unsubscribe} of the person under $key.
+proc muc_people_caps {key} {
+    set caps [dict get [muc_people_entry $key] caps]
+    lmap k {ban grant_membership revoke_membership make_member make_admin make_owner
+            kick make_moderator revoke_moderator unsubscribe} { dict get $caps $k }
+}
+
+test muc-people-absent-caps-for-an-owner {an owner may ban, unmake or promote an absent member or admin the lists name by JID, and move no role} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner \
+            -features $::muc_private_features
+        muc_members_answer owner { j item -jid paris@verona.lit -affiliation owner }
+        muc_members_answer admin { j item -jid tybalt@capulet.lit -affiliation admin }
+        muc_members_answer member { j item -jid benvolio@montague.lit -affiliation member }
+        list [muc_people_caps benvolio@montague.lit] [muc_people_caps tybalt@capulet.lit] \
+            [muc_people_caps paris@verona.lit]
+    } -result {{1 0 1 0 1 1 0 0 0 0} {1 0 0 1 0 1 0 0 0 0} {0 0 0 1 1 0 0 0 0 0}}
+
+test muc-people-absent-caps-for-an-admin {an admin may ban or unmake an absent member, nothing of an admin, and never make admins or owners} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -role moderator -affiliation admin \
+            -features $::muc_private_features
+        muc_members_answer owner {}
+        muc_members_answer admin { j item -jid tybalt@capulet.lit -affiliation admin }
+        muc_members_answer member { j item -jid benvolio@montague.lit -affiliation member }
+        list [muc_people_caps benvolio@montague.lit] [muc_people_caps tybalt@capulet.lit]
+    } -result {{1 0 1 0 0 0 0 0 0 0} {0 0 0 0 0 0 0 0 0 0}}
+
+test muc-people-absent-caps-for-a-member {a plain member may do nothing to the absent} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -features $::muc_private_features
+        muc_members_answer owner {}
+        muc_members_answer admin {}
+        muc_members_answer member { j item -jid benvolio@montague.lit -affiliation member }
+        muc_people_caps benvolio@montague.lit
+    } -result {0 0 0 0 0 0 0 0 0 0}
+
+test muc-occupant-caps-owner-lists {an owner may make an occupant with a JID an admin or owner, or a member of an admin, and unmake a lesser moderator; nothing by affiliation without a JID} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner
+        c.conn feed [muc_presence from room@muc.example.com/tybalt \
+            role moderator affiliation admin self 0 jid tybalt@capulet.lit/sword]
+        c.conn feed [muc_presence from room@muc.example.com/mercutio \
+            role moderator affiliation member self 0 jid mercutio@verona.lit/wit]
+        c.conn feed [muc_presence from room@muc.example.com/hidden \
+            role participant affiliation none self 0]
+        set out {}
+        foreach nick {tybalt mercutio hidden} {
+            set caps [dict get [c muc occupant -jid room@muc.example.com -nick $nick] caps]
+            lappend out [lmap k {make_member make_admin make_owner revoke_moderator kick} {
+                dict get $caps $k
+            }]
+        }
+        set out
+    } -result {{1 0 1 0 0} {0 1 1 1 1} {0 0 0 0 1}}
+
+test muc-people-absent-left-is-when-seen-leaving {an absent member seen leaving says when; one the lists name alone does not} \
+    {*}$muc_people_env -body {
+        c muc SetPeopleTimes 0 60000
+        muc_join room@muc.example.com me -role moderator -affiliation owner \
+            -features $::muc_private_features
+        muc_members_answer owner {}
+        muc_members_answer admin {}
+        muc_members_answer member { j item -jid benvolio@montague.lit -affiliation member }
+        c.conn feed [muc_presence from room@muc.example.com/juliet self 0 \
+            role participant affiliation member jid juliet@capulet.lit/balcony]
+        muc_people_leave juliet {} member juliet@capulet.lit/balcony
+        update idletasks
+        set juliet [muc_people_entry juliet@capulet.lit]
+        set benvolio [muc_people_entry benvolio@montague.lit]
+        list [expr {[clock seconds] - [dict get $juliet left] < 60}] [dict exists $benvolio left] \
+            [expr {[dict get [muc_people_stored room@muc.example.com] juliet@capulet.lit left] > 0}]
+    } -result {1 0 1}
+
+test muc-people-subscriber-caps-unsubscribe {an owner moderating a MUC/Sub room may unsubscribe an absent subscriber the room names by JID (and ban or promote them); a plain member may do nothing} \
+    {*}$muc_people_sub_env -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner \
+            -features [list {*}$::muc_ejabberd_features muc_nonanonymous]
+        update idletasks
+        mockmucsub::answer_subscribers room@muc.example.com {
+            {jid dave@example.com nick dave events {messages}}
+        }
+        update idletasks
+        set asOwner [muc_people_caps dave@example.com]
+        mockmucsub::subscribe other@muc.example.com me
+        muc_join other@muc.example.com me -features [list {*}$::muc_ejabberd_features muc_nonanonymous]
+        update idletasks
+        mockmucsub::answer_subscribers other@muc.example.com {
+            {jid dave@example.com nick dave events {messages}}
+        }
+        update idletasks
+        set plain [lmap p [dict get [c muc people -jid other@muc.example.com] people] {
+            if {[dict get $p key] ne "dave@example.com"} continue
+            lmap k {ban grant_membership make_owner unsubscribe} { dict get $p caps $k }
+        }]
+        list $asOwner $plain
+    } -result {{1 1 0 0 1 1 0 0 0 1} {{0 0 0 0}}}
+
 # -- person: who sent a message, as one of the room's people ----------------
 
 # An occupant of room@muc.example.com with an occupant id, come or gone.

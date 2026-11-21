@@ -1,5 +1,23 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- `muc people` says what we may do to someone not in the room: an absent
+  person's `caps` (all false before) carry the affiliation verbs our own
+  standing allows by their real JID while we are in the room -- `ban`,
+  `grant_membership`, `revoke_membership` and the owner's new
+  `make_member`, `make_admin` and `make_owner` -- and `unsubscribe` for a
+  MUC/Sub subscriber of a room we moderate; never a role verb. An
+  occupant's caps gain the same three and `revoke_moderator` (a moderator
+  who is no admin or owner, XEP-0045 5.1.2). A member seen leaving says
+  when (`left`, Unix seconds, kept in the store); one a list or the
+  subscribers name alone has none.
+
+Tests
+- test_muc: the absent's caps for an owner, an admin and a member, an
+  owner's caps on occupants, `left`, a subscriber's `unsubscribe`.
+
 ## 1.3.0-beta1 — 2026-11-21
 
 The 1.3 line's first beta: develop (1.2.25, 420aac60, and what came
