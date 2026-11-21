@@ -662,7 +662,7 @@ test mix-a-refused-archive-reaches-the-onerror \
 
 test mix-omemo-is-refused-in-a-channel \
     {switching OMEMO on in a MIX channel's chat is refused with words saying so} \
-    {*}$mix_env -body {
+    -constraints omemoBuilt {*}$mix_env -body {
         joined
         catch {tacky omemo set_enabled -acc $::acc -jid $::CH?join -value 1} err
         set err
@@ -825,7 +825,9 @@ test mix-invite-asks-the-channel-and-messages-the-invitee \
     {invite asks the channel for an invitation (<invite/>, an iq get) and sends it to the invitee in a message of ours in their chat} \
     {*}$mix_env -body {
         joined
-        tacky omemo set_enabled -acc $::acc -jid cat@shakespeare.example -value 0
+        if {[testConstraint omemoBuilt]} {
+            tacky omemo set_enabled -acc $::acc -jid cat@shakespeare.example -value 0
+        }
         set m [mark]
         set r [call invite -channel $::CH -invitee Cat@Shakespeare.example]
         set out [lindex [written message $m] 0]
