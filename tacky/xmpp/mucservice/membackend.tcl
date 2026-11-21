@@ -15,7 +15,8 @@
 #       refused to disco when serve's -context 1 says the purpose; invite_relay 0
 #       and invite_to J: the invite answer {relay 0} or {to J}; ban_status T:
 #       set_affiliation outcast answers {status T}; list_extra NODES:
-#       affiliations answers {items .. extra NODES})
+#       affiliations answers {items .. extra NODES}; author_defer 1: an
+#       unknown id's author is {defer 1})
 #   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R?
 #       an XMPP member's affiliation (none forgets it)
 #   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
@@ -359,7 +360,7 @@ proc ::tacky::xmpp::mucservice::mem::M_post {m room mid kind stanza {ctx {}}} {
     dict create id $id
 }
 
-proc ::tacky::xmpp::mucservice::mem::M_author {m room id} {
+proc ::tacky::xmpp::mucservice::mem::M_author {m room id {ctx {}}} {
     set r [R $m $room]
     foreach a [lreverse [dict get $r archive]] {
         if {[dict get $a id] eq $id || [dict get $a cid] eq $id} { return [dict create mid [dict get $a mid]] }
@@ -367,6 +368,7 @@ proc ::tacky::xmpp::mucservice::mem::M_author {m room id} {
             if {[dict get $c tag] eq "origin-id" && [G $c {attrs id}] eq $id} { return [dict create mid [dict get $a mid]] }
         }
     }
+    if {[G $r {info author_defer} 0]} { return {defer 1} }
     return {}
 }
 

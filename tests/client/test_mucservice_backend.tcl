@@ -93,4 +93,13 @@ test mucservice-a-role-change-names-its-occupant-by-jid {a muc#admin role item w
     lsort [lmap n $out { codes $n }]
 } -result {{} {110 307} 307}
 
+test mucservice-author-names-the-asker-and-may-defer-to-post {with -context 1 author gets {from FULLJID}; an author answer {defer 1} for an id it cannot place lets the correction through to post instead of item-not-found} {*}$common -body {
+    up -context 1
+    enter $ROMEO Romeo
+    set e [lindex [say $ROMEO fixed c1 "<replace xmlns='urn:xmpp:message-correct:0' id='old-xid'/>"] 0]
+    tacky::xmpp::mucservice::mem room $::M $R1 {author_defer 1}
+    set ok [say $ROMEO fixed c2 "<replace xmlns='urn:xmpp:message-correct:0' id='old-xid'/>"]
+    list [condition $e] [brief $ok] [lindex [lindex [tacky::xmpp::mucservice::mem calls $::M author] 0] end]
+} -result {{cancel item-not-found} {{message groupchat r1@muc.example.test/Romeo romeo@example.test/a body}} {from romeo@example.test/a}}
+
 cleanupTests

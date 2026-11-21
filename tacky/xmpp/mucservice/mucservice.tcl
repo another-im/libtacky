@@ -26,9 +26,11 @@
 #       `{*}CMD ROOMJID -> 0|1`, which local@D are rooms (default: all);
 #       -max-occupants bounds the occupants shown without a session (0: no
 #       bound), the least recently active going first; -context 1 gives
-#       the backend's room, post, invite and moderate one more argument,
+#       the backend's room, post, invite, moderate, affiliations and author one
+#       more argument,
 #       a dict: {purpose join|disco|items|message|admin|owner|mam|vcard|refresh
-#       from FULLJID} for room, {from FULLJID} for the others; -judge
+#       from FULLJID} for room, {from FULLJID} for the others (author
+#       too; in user scope the viewer is the bare JID of from); -judge
 #       backend leaves the rights of speaking, the subject, private messages,
 #       invites, moderation and muc#admin (lists and changes) to the
 #       backend's verdict, its refusal in its words

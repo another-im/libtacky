@@ -128,13 +128,15 @@ proc ::tacky::xmpp::mucservice::Sender {H k from} {
         affiliation [dict get $e affiliation] joined 0
 }
 
-# The occupant-id that wrote message ID of the room, "" unknown.
-proc ::tacky::xmpp::mucservice::AuthorOf {H k id} {
+# The occupant-id that wrote message ID of the room, "" unknown, or
+# {defer} when the backend leaves the check to its post.
+proc ::tacky::xmpp::mucservice::AuthorOf {H k id {from ""}} {
     set r [RGet $k [list recent $id]]
     if {$r ne ""} { return [dict get $r oid] }
-    set a [Call $H author [RoomOf $k] $id]
+    set a [Call $H author [RoomOf $k] $id {*}[Cx $H from $from]]
     if {![dict get $a ok] || [dict get $a value] eq ""} { return "" }
     set v [dict get $a value]
+    if {[string is true -strict [AnswerKey $v defer]]} { return {{defer}} }
     if {[Getd $v occupant_id] ne ""} { return [dict get $v occupant_id] }
     if {[Getd $v mid] ne ""} { return [OccupantId $H [RoomOf $k] [dict get $v mid]] }
     return ""
@@ -181,9 +183,9 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
                 ? [xsearch $node replace -ns $NS_CORRECT -get @id]
                 : [xsearch $node retract -ns $NS_RETRACT -get @id]}]
             if {$target eq ""} { Fail bad-request -text "Name the message." }
-            set author [AuthorOf $H $k $target]
+            set author [AuthorOf $H $k $target $from]
             if {$author eq ""} { Fail item-not-found -text "No such message in this room." }
-            if {$author ne $oid} { Fail forbidden -text "That message is not yours." }
+            if {$author ne "{defer}" && $author ne $oid} { Fail forbidden -text "That message is not yours." }
         }
     }
     # The room's own identity elements, never the client's.
