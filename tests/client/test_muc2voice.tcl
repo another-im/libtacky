@@ -197,11 +197,13 @@ proc voice_defaults {} {
         if {$to ni [list $::VC $::VC2]} { return {error item-not-found} }
         ok [j query -ns http://jabber.org/protocol/disco#info {
             j identity -category conference -type audio-video -name Lounge
-            foreach f [list $::NS urn:xmpp:occupant-id:0 urn:xmpp:spaces:0] { j feature -var $f }
+            foreach f [list $::M2 $::NS urn:xmpp:occupant-id:0 urn:xmpp:spaces:0] { j feature -var $f }
+            j #as-is [form ${::M2}#channel [list kind voice room $::ROOM]]
             j #as-is [form ${::NS}#info [list voice#room $::ROOM voice#transport livekit \
                 voice#participants 2 voice#max 25 voice#video 1 voice#screen 1 voice#stage 0 voice#e2ee $::E2EE]]
         }]
     }}}
+    on destroy {apply {{iq p} { ok }}}
     on pubsub:subscribe {apply {{iq p} {
         ok [j pubsub -ns http://jabber.org/protocol/pubsub {
             j subscription -node $::NODE -jid user@test.example.com -subscription subscribed
@@ -607,5 +609,60 @@ test muc2voice-groupcall-invite-sends-voice-to-the-contact \
         set m [lindex [lmap s [c.conn get_written] { if {[dict get $s tag] ne "message"} continue; set s }] end]
         list [xsearch $m -get @to] [xsearch $m invite voice -get @channel] [xsearch $m invite -get @multi]
     } -result [list friend@test.example.com $VC true]
+
+# -- out of the room: out of its call ----------------------------------------------------------
+
+# Our call in VC ended: the reason <Left> gave, LiveKit's leave, the <leave/>
+# to the channel, and <State> ended.
+proc voice_ended {} {
+    set left [lmap e [emitted <Left>] { if {[dict get $e -jid] ne $::VC} continue; dict get $e -reason }]
+    set toVc [llength [lmap i [dict getdef $::seen leave {}] { if {[xsearch $i -get @to] ne $::VC} continue; set i }]]
+    set ended [llength [lmap e [emitted <State>] { if {[dict get $e -phase] ne "ended"} continue; set e }]]
+    list $left [llength [::vc::lk::calls session leave]] $toVc $ended [c groupcall in_call -jid $::VC]
+}
+
+proc mcmd {} { list -command [list apply {{r} {}}] -onerror [list apply {{e} { set ::merr $e }}] }
+
+test muc2voice-leaving-the-room-leaves-its-call \
+    {muc2 leave of the channel's room ends our voice call at once: <Left>, LiveKit's leave, <leave/> to the channel, <State> ended} \
+    {*}$vc_env -body {
+        joined
+        c muc2 leave -room $ROOM {*}[mcmd]
+        pump
+        voice_ended
+    } -result {{{we left the room}} 1 1 1 0}
+
+test muc2voice-destroying-the-room-leaves-its-call \
+    {muc2 destroy of the channel's room ends our voice call at once} \
+    {*}$vc_env -body {
+        joined
+        c muc2 destroy -room $ROOM {*}[mcmd]
+        pump
+        voice_ended
+    } -result {{{the room was destroyed}} 1 1 1 0}
+
+test muc2voice-removing-the-voice-channel-leaves-its-call-and-no-other \
+    {the voice channel removed (muc2 delete_channel, <ChannelsChanged> -removed) ends our call there; another channel's removal leaves it alone} \
+    {*}$vc_env -body {
+        joined
+        c bus publish muc2:<ChannelsChanged> -room $ROOM -changed {} -removed [list dev@muc2.test.example.com]
+        pump
+        set a [c groupcall in_call -jid $VC]
+        c muc2 delete_channel -jid $VC {*}[mcmd]
+        pump
+        list $a [voice_ended]
+    } -result {1 {{{the channel was removed}} 1 1 1 0}}
+
+test muc2voice-being-put-out-of-the-room-leaves-its-call \
+    {the room's MUC face putting us out (an involuntary <Left> with 307) ends our call; a voluntary leave of the lobby's chat does not} \
+    {*}$vc_env -body {
+        joined
+        c bus publish muc:<Left> -jid $ROOM -nick me -involuntary 0 -codes {}
+        pump
+        set a [c groupcall in_call -jid $VC]
+        c bus publish muc:<Left> -jid $ROOM -nick me -involuntary 1 -codes {307}
+        pump
+        list $a [voice_ended]
+    } -result {1 {{{the room put us out}} 1 1 1 0}}
 
 cleanupTests

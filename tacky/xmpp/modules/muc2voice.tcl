@@ -80,6 +80,11 @@ if 0 {
         livekit.tcl's hooks (Live, SelfKey, PeerJid, JoinE2ee, LeaveSignal,
         StateExtra, ...)
         OnMessage STANZA  1 for a channel's <moved/>, taken
+        OutOfRoom ROOM WHY ?CHANNELS?   our calls there left at once: on muc2
+                          <Left> (our leave, a destroy answered), <RoomChanged>
+                          -gone, <ChannelsChanged> -removed (that channel),
+                          the room's MUC face putting us out (301, 307, 321)
+                          or destroyed
         OnEvent STANZA    the occupancy node's notifications (pubsub kind)
         Learn JID STANZA  a channel's disco#info
 
@@ -271,6 +276,13 @@ snit::type tacky_muc2voice {
         catch {$client pubsub kind $KIND [mymethod OnEvent]}
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Closing> [mymethod OnClosing]
+        # Out of the room, or the channel gone: out of its call at once,
+        # not when the service's reconciliation drops us (OutOfRoom).
+        $client bus subscribe $self muc2:<Left> [mymethod OnRoomLeft]
+        $client bus subscribe $self muc2:<RoomChanged> [mymethod OnRoomChanged]
+        $client bus subscribe $self muc2:<ChannelsChanged> [mymethod OnChannelsChanged]
+        $client bus subscribe $self muc:<Left> [mymethod OnMucLeft]
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnMucDestroyed]
     }
 
     destructor {
@@ -435,6 +447,66 @@ snit::type tacky_muc2voice {
         lassign $a - url token identity
         if {[dict exists $Calls $jid]} { dict set Calls $jid identity $identity }
         $self Connect $jid $url $token
+    }
+
+    # =====================================================================
+    # Out of the room: out of its call
+    # =====================================================================
+
+    # Every call of ours (asking or in) in a channel of ROOM left, REASON on
+    # <Left>; with CHANNELS, only in those.
+    method OutOfRoom {room reason {channels ""}} {
+        if {[catch {jid norm [jid bare $room]} room]} return
+        foreach jid [lsort -unique [concat [dict keys $Calls] [dict keys $Sess]]] {
+            if {$channels ne ""} {
+                if {$jid ni $channels} continue
+            } elseif {$jid ne $room && [$self RoomOfChannel $jid] ne $room} {
+                continue
+            }
+            jlog inform "muc2voice: $jid: $reason; out of its call"
+            if {[dict exists $Sess $jid]} {
+                $self Leave $jid $reason
+            } else {
+                $self LeavePending $jid
+            }
+        }
+    }
+
+    # muc2 <Left>: our leave of the room, or its destruction answered.
+    method OnRoomLeft {args} {
+        $self OutOfRoom [dict getdef $args -room ""] "we left the room"
+    }
+
+    method OnRoomChanged {args} {
+        if {![dict getdef $args -gone 0]} return
+        $self OutOfRoom [dict getdef $args -room ""] "the room was destroyed"
+    }
+
+    method OnChannelsChanged {args} {
+        set removed {}
+        foreach ch [dict getdef $args -removed {}] {
+            if {![catch {jid norm $ch} ch]} { lappend removed $ch }
+        }
+        if {![llength $removed]} return
+        $self OutOfRoom [dict getdef $args -room ""] "the channel was removed" $removed
+    }
+
+    # The room's MUC face put us out (kicked 307, banned 301, membership
+    # taken 321) or was destroyed: so is our membership, and the call goes.
+    method OnMucLeft {args} {
+        if {![dict getdef $args -involuntary 0]} return
+        set codes [dict getdef $args -codes {}]
+        if {![llength [lmap c {301 307 321} { if {$c ni $codes} continue; set c }]]} return
+        $self OutOfRoom [$self RoomOfChannel [dict getdef $args -jid ""]] "the room put us out"
+    }
+
+    method OnMucDestroyed {args} {
+        set jid [dict getdef $args -jid ""]
+        if {[catch {jid norm $jid} jid]} return
+        set room [$self RoomOfChannel $jid]
+        # A text channel destroyed alone is no room destroyed.
+        if {$room ne $jid} return
+        $self OutOfRoom $room "the room was destroyed"
     }
 
     method OnClosing {args} {
