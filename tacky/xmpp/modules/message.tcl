@@ -2123,18 +2123,13 @@ snit::type tacky_message {
             # down to where the walks before it, dropped, began proving
             # (provenFrom): their pages proved their spans for every chat
             # too, and nothing took their brackets back. The rooms bracket
-            # themselves. Collected before any delete: the removal writes
-            # to the table this cursor is reading.
+            # themselves. The chats are those with a row the archive gave
+            # (newestArchived's), all swept in one statement.
             set from [dict getdef $acc sweepFloor ""]
             if {$from eq ""} { set from [dict get $acc floor] }
             set origin [dict getdef $acc provenFrom ""]
             if {$origin ne "" && ($from eq "" || $origin < $from)} { set from $origin }
-            if {$from ne ""} {
-                foreach {jid _} [$messagestore newestArchived] {
-                    if {[string match {*\?join} $jid]} continue
-                    $messagestore hole removeBetween $jid $from 9223372036854775807
-                }
-            }
+            if {$from ne ""} { $messagestore hole removeAboveArchived $from }
             if {[dict getdef $acc anchorTs ""] ne ""} { $self WalkFrontier clear }
         }
         if {$complete && [dict exists $acc run]
