@@ -270,3 +270,17 @@ perf::case O04 {2000 message keys counted as unheard -- N = devices with an unhe
     ::bencho::down
 }
 
+# O05: n bundle fetches queued, each asked for again urgently (a send
+# waiting on it), then each completed in turn (the queue drained).
+perf::case O05 {bundle fetches queued, each asked again urgently, then drained -- N = fetches in the queue} \
+    {small 50 big 3000 insane 50000} {
+    ::bencho::up
+} {
+    for {set i 0} {$i < $n} {incr i} { c omemo FetchBundle q$i@verona.lit 1 legacy }
+    for {set i 0} {$i < $n} {incr i} { c omemo FetchBundle q$i@verona.lit 1 legacy {} 1 }
+    for {set i [expr {$n - 1}]} {$i >= 0} {incr i -1} {
+        c omemo TakeBundleWaiters [list q$i@verona.lit 1 legacy]
+    }
+} {
+    ::bencho::down
+}

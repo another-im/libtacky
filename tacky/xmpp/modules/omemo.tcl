@@ -1221,7 +1221,17 @@ snit::type tacky_omemo {
     variable BundleWaiters
     variable BundleTimers
     variable BundlesOf {}
+    # The queue, front first: the urgent ones, the latest first, then the
+    # others in the order asked. BundleUrgent is a stack of {key seq}, its
+    # end the front; BundleUrgentAt key -> the seq of its live entry there
+    # (an entry whose seq is not is stale, skipped at the pop); BundleQueue
+    # key -> 1 the others, in order. A dict and a stack rather than one
+    # list, which was searched at every duplicate fetch and every
+    # completion, and copied at every urgent one.
     variable BundleQueue {}
+    variable BundleUrgent {}
+    variable BundleUrgentAt {}
+    variable BundleSeq 0
     # {jid device profile} -> the earliest clock-ms a heal may run again, kept
     # across reconnects (HEAL_WINDOW_MS).
     variable HealAt
@@ -2024,6 +2034,8 @@ snit::type tacky_omemo {
         set RoomsDirty {}
         set BundlesOf {}
         set BundleQueue {}
+        set BundleUrgent {}
+        set BundleUrgentAt {}
         set LabelFixed 0
         set mamHadOmemo 0
         set PostponedRepublish 0
@@ -2867,28 +2879,68 @@ snit::type tacky_omemo {
         set key [list $jid $dev $p]
         if {[dict exists $BundleWaiters $key]} {
             dict lappend BundleWaiters $key $cb
-            set at [lsearch -exact $BundleQueue $key]
-            if {$urgent && $at > 0} {
-                set BundleQueue [linsert [lreplace $BundleQueue $at $at] 0 $key]
+            # Queued (not on the wire yet): an urgent ask moves it to the front.
+            if {$urgent && ([dict exists $BundleQueue $key] || [dict exists $BundleUrgentAt $key])} {
+                $self QueueBundle $key 1
             }
             return
         }
         dict set BundleWaiters $key [list $cb]
         dict incr BundlesOf $jid
-        if {$urgent} {
-            set BundleQueue [linsert $BundleQueue 0 $key]
-        } else {
-            lappend BundleQueue $key
-        }
+        $self QueueBundle $key $urgent
         $self PumpBundleFetches
+    }
+
+    # $key into the bundle queue: at its front when $urgent, else at its end.
+    method QueueBundle {key urgent} {
+        if {$urgent} {
+            dict unset BundleQueue $key
+            set seq [incr BundleSeq]
+            dict set BundleUrgentAt $key $seq
+            lappend BundleUrgent [list $key $seq]
+            # The stale entries go once they outnumber the live ones, so
+            # asks again cannot grow the stack.
+            if {[llength $BundleUrgent] > 2 * [dict size $BundleUrgentAt]} {
+                set BundleUrgent [lmap e $BundleUrgent {
+                    if {[dict getdef $BundleUrgentAt [lindex $e 0] ""] ne [lindex $e 1]} continue
+                    set e
+                }]
+            }
+        } else {
+            dict set BundleQueue $key 1
+        }
+    }
+
+    # $key out of the bundle queue, wherever it is (a stale stack entry stays
+    # behind for the pop to skip).
+    method UnqueueBundle {key} {
+        dict unset BundleQueue $key
+        dict unset BundleUrgentAt $key
+    }
+
+    # The front of the bundle queue, taken off it; "" when it is empty.
+    method PopBundle {} {
+        while {[llength $BundleUrgent]} {
+            lassign [lpop BundleUrgent] key seq
+            if {[dict getdef $BundleUrgentAt $key ""] eq $seq} {
+                dict unset BundleUrgentAt $key
+                return $key
+            }
+        }
+        # The first key, read without holding the dict (an unset under its
+        # `dict for` would copy it).
+        set key ""
+        dict for {k -} $BundleQueue { set key $k; break }
+        if {$key ne ""} { dict unset BundleQueue $key }
+        return $key
     }
 
     # Send queued fetches while there is room; one is on the wire while its
     # deadline runs.
     method PumpBundleFetches {} {
-        while {[llength $BundleQueue]
-                && [dict size $BundleTimers] < $::xmpp::client::omemo::MAX_BUNDLE_FETCHES} {
-            set BundleQueue [lassign $BundleQueue key]
+        while {[dict size $BundleTimers] < $::xmpp::client::omemo::MAX_BUNDLE_FETCHES} {
+            set key [$self PopBundle]
+            if {$key eq ""} break
             $self SendBundleFetch {*}$key
         }
     }
@@ -2907,8 +2959,7 @@ snit::type tacky_omemo {
             after cancel [dict get $BundleTimers $key]
             dict unset BundleTimers $key
         }
-        set at [lsearch -exact $BundleQueue $key]
-        if {$at >= 0} { set BundleQueue [lreplace $BundleQueue $at $at] }
+        $self UnqueueBundle $key
         $self PumpBundleFetches
         if {![dict exists $BundleWaiters $key]} { return [list] }
         set waiters [dict get $BundleWaiters $key]

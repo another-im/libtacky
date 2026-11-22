@@ -597,4 +597,53 @@ test perf-o04-a-message-keyed-counts-in-place \
             [dict exists $u [list other3@verona.lit 1]]
     } -result {1 2 50 0}
 
+# O05 ---- the bundle queue ----------------------------------------------------------
+
+test perf-o05-urgent-fetches-go-first-without-copying-the-queue \
+    {an urgent bundle fetch goes ahead of those waiting, the latest first, one asked for again urgently moves to the front, and none of it copies the queue of those waiting} \
+    {*}$::po::common -body {
+        set cl [::po::client]
+        $cl clear
+        set max $::xmpp::client::omemo::MAX_BUNDLE_FETCHES
+        for {set i 0} {$i < $max + 3} {incr i} { $cl omemo FetchBundle q$i@verona.lit 1 legacy }
+        set v [::po::var $cl BundleQueue]
+        set a [::po::object $v]
+        $cl omemo FetchBundle u1@verona.lit 1 legacy {} 1
+        $cl omemo FetchBundle u2@verona.lit 1 legacy {} 1
+        # Waiting already: an urgent ask moves it up; one on the wire stays.
+        $cl omemo FetchBundle q[expr {$max + 2}]@verona.lit 1 legacy {} 1
+        $cl omemo FetchBundle q0@verona.lit 1 legacy {} 1
+        set b [::po::object $v]
+        ::po::settle $cl
+        set order [lmap s [$cl written] {
+            if {[dict get $s tag] ne "iq"
+                    || ![string match *bundles* [xsearch $s pubsub items -get @node]]} continue
+            jid bare [xsearch $s -get @to]
+        }]
+        list [expr {$a eq $b}] [lrange $order $max [expr {$max + 4}]]
+    } -result [list 1 [list q10@verona.lit u2@verona.lit u1@verona.lit q8@verona.lit q9@verona.lit]]
+
+test perf-o05-urgent-asks-again-do-not-grow-the-queue \
+    {two waiting fetches asked for again urgently 500 times each leave the queue no longer than a few entries, and the last asked still goes first} \
+    {*}$::po::common -body {
+        set cl [::po::client]
+        $cl clear
+        set max $::xmpp::client::omemo::MAX_BUNDLE_FETCHES
+        for {set i 0} {$i < $max + 3} {incr i} { $cl omemo FetchBundle q$i@verona.lit 1 legacy }
+        set a q[expr {$max + 1}]@verona.lit
+        set b q[expr {$max + 2}]@verona.lit
+        for {set i 0} {$i < 500} {incr i} {
+            $cl omemo FetchBundle $a 1 legacy {} 1
+            $cl omemo FetchBundle $b 1 legacy {} 1
+        }
+        set held [llength [set [::po::var $cl BundleUrgent]]]
+        ::po::settle $cl
+        set order [lmap s [$cl written] {
+            if {[dict get $s tag] ne "iq"
+                    || ![string match *bundles* [xsearch $s pubsub items -get @node]]} continue
+            jid bare [xsearch $s -get @to]
+        }]
+        list [expr {$held <= 5}] [lrange $order $max end]
+    } -result [list 1 [list q10@verona.lit q9@verona.lit q8@verona.lit]]
+
 cleanupTests
