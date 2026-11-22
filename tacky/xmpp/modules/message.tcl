@@ -371,6 +371,10 @@ snit::type tacky_message {
     # the next stream's joins fill it again.
     variable RoomWalkStart {}
     variable RoomWalkQueue {}
+    # Each room in that line -> its newest stored stamp ("" for none), read
+    # when PumpRoomWalks first weighs the room: the order it picks by, read
+    # once a room rather than for every room in line at every pick.
+    variable RoomWalkTs {}
     # Rooms that put us out after rows came in that the room did not send
     # us as an occupant (OnMucLeft): room chat jid -> the last time it was
     # heard so (muc HeardAt, microseconds), where its next walk starts
@@ -797,6 +801,7 @@ snit::type tacky_message {
         catch {dict unset JoinHistory [jid norm [jid bare $opts(-jid)]]}
         set chatJid $opts(-jid)?join
         dict unset RoomWalkQueue $chatJid
+        dict unset RoomWalkTs $chatJid
         if {[dict exists $RoomWalkStart $chatJid]} {
             # Its peek out held the line (PumpRoomWalks): no longer.
             dict unset RoomWalkStart $chatJid
@@ -2450,8 +2455,16 @@ snit::type tacky_message {
         while {[dict size $RoomWalking] < $MaxRoomWalks && [dict size $RoomWalkQueue]} {
             set next ""
             set nextTs ""
+            # Each room's stamp read once (RoomWalkTs): the order is a
+            # heuristic, and asking the store for every room in line at
+            # every pick made a connect's picks quadratic in its rooms.
             dict for {chatJid _} $RoomWalkQueue {
-                set ts [$messagestore maxTimestamp $chatJid]
+                if {[dict exists $RoomWalkTs $chatJid]} {
+                    set ts [dict get $RoomWalkTs $chatJid]
+                } else {
+                    set ts [$messagestore maxTimestamp $chatJid]
+                    dict set RoomWalkTs $chatJid $ts
+                }
                 if {$next eq "" || ($ts ne "" && ($nextTs eq "" || $ts > $nextTs))} {
                     set next $chatJid
                     set nextTs $ts
@@ -2459,6 +2472,7 @@ snit::type tacky_message {
             }
             set start [dict get $RoomWalkQueue $next]
             dict unset RoomWalkQueue $next
+            dict unset RoomWalkTs $next
             $self DoMucWalk $next $start
         }
     }
@@ -2492,6 +2506,7 @@ snit::type tacky_message {
     method DropRoomWalks {} {
         set RoomWalkStart {}
         set RoomWalkQueue {}
+        set RoomWalkTs {}
     }
 
     # Whether the room's walk running now follows a peek that reached
