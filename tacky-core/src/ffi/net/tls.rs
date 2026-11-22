@@ -767,6 +767,48 @@ mod tests {
         let _ = std::fs::remove_file(ca);
     }
 
+    /// Megabytes of ciphertext fed in one go are taken in a record at a
+    /// time while reads make room, and what rustls took is dropped from
+    /// the front of the queue by moves that add up to no more than what
+    /// was fed, not the rest moved down after every record (2026-11-22,
+    /// N04: some 250 moves of what remained per megabyte, quadratic in
+    /// the feed).
+    #[test]
+    fn a_big_feed_is_taken_in_with_moves_bounded_by_the_feed() {
+        let p = peer(&["localhost"]);
+        let ca = pem_file(&p, "bigfeed");
+        let t = new("localhost", Some(&ca)).unwrap();
+        let mut s = server(&p);
+        assert_eq!(shuttle(t, &mut s, usize::MAX), TACKY_NET_TLS_OK);
+        let big: Vec<u8> = (0..4_000_000u32).map(|i| (i % 251) as u8).collect();
+        s.set_buffer_limit(None);
+        s.writer().write_all(&big).unwrap();
+        s.send_close_notify();
+        let mut wire = Vec::new();
+        while s.wants_write() {
+            s.write_tls(&mut wire).unwrap();
+        }
+        assert_eq!(feed(t, &wire), TACKY_NET_TLS_OK);
+        let mut out = Vec::new();
+        let rc = loop {
+            let mut buf = vec![0u8; 5000];
+            let mut got = 0;
+            // SAFETY: live handle, writable buffer.
+            let rc = unsafe { tacky_net_tls_read(t, buf.as_mut_ptr(), buf.len(), &mut got) };
+            if rc != TACKY_NET_TLS_OK {
+                break rc;
+            }
+            out.extend_from_slice(&buf[..got]);
+        };
+        assert_eq!(rc, TACKY_NET_TLS_EOF);
+        assert!(out == big, "{} bytes of {}", out.len(), big.len());
+        // SAFETY: live handle.
+        let shifted = unsafe { (*t).inner.shifted };
+        assert!(shifted <= wire.len(), "{shifted} bytes moved for {} fed", wire.len());
+        unsafe { tacky_net_tls_destroy(t) };
+        let _ = std::fs::remove_file(ca);
+    }
+
     #[test]
     fn a_ca_file_anchor_is_trusted_and_nothing_else_is() {
         let p = peer(&["localhost"]);

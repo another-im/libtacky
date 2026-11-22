@@ -30,8 +30,13 @@ pub(crate) struct Tls {
     conn: ClientConnection,
     server_name: String,
     /// Ciphertext fed and not yet taken in by rustls (its plaintext
-    /// buffer was full).
+    /// buffer was full): `inbuf[inpos..]`, the bytes before `inpos`
+    /// taken and not yet dropped (`pump`).
     inbuf: Vec<u8>,
+    inpos: usize,
+    /// Bytes moved down by dropping taken ones, for the tests' bound.
+    #[cfg(test)]
+    pub(crate) shifted: usize,
     /// Plaintext bytes rustls holds, as its last `IoState` said and the
     /// reads since then left.
     plain: usize,
@@ -96,6 +101,9 @@ pub(crate) fn new(
         conn,
         server_name: server_name.to_owned(),
         inbuf: Vec::new(),
+        inpos: 0,
+        #[cfg(test)]
+        shifted: 0,
         plain: 0,
         peer_closed: false,
         eof: false,
@@ -136,20 +144,29 @@ impl Tls {
     /// the socket if that came and every byte before it is in.
     fn pump(&mut self) -> Result<(), String> {
         self.check()?;
-        while !self.inbuf.is_empty() {
-            let mut rd: &[u8] = &self.inbuf;
-            match self.conn.read_tls(&mut rd) {
-                // close_notify received: whatever follows it is not
-                // part of the connection.
-                Ok(0) => self.inbuf.clear(),
-                Ok(n) => {
-                    self.inbuf.drain(..n);
-                }
-                // Its plaintext buffer is full: the rest waits for a read.
-                Err(_) if self.plain > 0 => return Ok(()),
-                Err(e) => return self.fail(format!("tls: {e}")),
+        // rustls takes a record or so (about 4 KiB) per read_tls, and
+        // takes none while its plaintext buffer is full: what it took is
+        // passed over by `inpos` and dropped from the front once at least
+        // half the buffer is taken, rather than the rest moved down after
+        // every read (a megabyte fed at once was some 250 moves of what
+        // remained, and as many again while reads made room).
+        let took = self.take_in();
+        if self.inpos == self.inbuf.len() {
+            self.inbuf.clear();
+            self.inpos = 0;
+        } else if self.inpos > 0 && self.inpos >= self.inbuf.len() / 2 {
+            #[cfg(test)]
+            {
+                self.shifted += self.inbuf.len() - self.inpos;
             }
-            self.process()?;
+            self.inbuf.drain(..self.inpos);
+            self.inpos = 0;
+        }
+        took?;
+        if self.inpos < self.inbuf.len() {
+            // Its plaintext buffer is full: the rest, and the end after
+            // it, wait for a read.
+            return Ok(());
         }
         if self.eof && !self.eof_told {
             // An empty read is how rustls learns the transport ended --
@@ -167,6 +184,25 @@ impl Tls {
                 Err(_) if self.plain > 0 => {}
                 Err(e) => return self.fail(format!("tls: {e}")),
             }
+        }
+        Ok(())
+    }
+
+    /// The ciphertext loop of `pump`: `inbuf[inpos..]` to rustls,
+    /// `inpos` past every byte it took (or that follows a close_notify).
+    fn take_in(&mut self) -> Result<(), String> {
+        while self.inpos < self.inbuf.len() {
+            let mut rd: &[u8] = &self.inbuf[self.inpos..];
+            match self.conn.read_tls(&mut rd) {
+                // close_notify received: whatever follows it is not
+                // part of the connection.
+                Ok(0) => self.inpos = self.inbuf.len(),
+                Ok(n) => self.inpos += n,
+                // Its plaintext buffer is full: the rest waits for a read.
+                Err(_) if self.plain > 0 => return Ok(()),
+                Err(e) => return self.fail(format!("tls: {e}")),
+            }
+            self.process()?;
         }
         Ok(())
     }
