@@ -167,4 +167,12 @@ perf::case Q07 {20 occupants seen only by presence leave the room -- N = rows in
     benchq::author destroy
 }
 
+# Q08
+perf::case Q08 {the room's media page and its counts -- N = rows in the room (account: 20k/400k/1M rows)} $sizes {
+    benchq::up $n; reps $n
+} {
+    benchq::qs mediaRows $benchq::chat "" 50
+    benchq::qs mediaCounts $benchq::chat
+}
+
 benchq::down

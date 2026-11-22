@@ -4342,41 +4342,53 @@ snit::type tacky_messagestore {
     # newest page, else the stamp to page back from. A sticker (sticker 1,
     # whose media is `image` from its mime) is no media the chat shared:
     # neither here nor in mediaCounts (anotherim-js #37).
+    # The chat and the bound are stated only when given: an optional
+    # `($chatJid IS NULL OR chat_jid=$chatJid)` kept the planner to the
+    # account's range of chat_message_media, so one chat's page read and
+    # sorted every media row of the account; stated, the chat's rows are
+    # walked newest first and the walk stops at the page's end.
     method mediaRows {chatJid kind limit {before ""}} {
         set limit [expr {max([Int $limit], 0)}]
-        if {$chatJid eq ""} { unset chatJid }
         if {$kind eq ""} { unset kind }
-        if {$before ne ""} { set beforeTs [Int $before] }
-        lmap row [Rows $db {SELECT COLS FROM chat_message
+        set sql {SELECT COLS FROM chat_message
             WHERE account_id=$account AND kind='message' AND retracted=0 AND media != ''
-              AND sticker=0 AND ($chatJid IS NULL OR chat_jid=$chatJid)
+              AND sticker=0
               AND ($kind IS NULL
                    OR ($kind='media' AND (instr(' '||media||' ', ' image ') > 0
                                        OR instr(' '||media||' ', ' video ') > 0))
-                   OR instr(' '||media||' ', ' '||$kind||' ') > 0)
-              AND ($beforeTs IS NULL OR timestamp < $beforeTs)
-            ORDER BY timestamp DESC LIMIT $limit}] { $self RowToDict $row }
+                   OR instr(' '||media||' ', ' '||$kind||' ') > 0)}
+        if {$chatJid ne ""} { append sql { AND chat_jid=$chatJid} }
+        if {$before ne ""} {
+            set beforeTs [Int $before]
+            append sql { AND timestamp < $beforeTs}
+        }
+        append sql { ORDER BY timestamp DESC LIMIT $limit}
+        lmap row [Rows $db $sql] { $self RowToDict $row }
     }
 
     # kind -> count over the rows mediaRows pages, every kind present (0
-    # when none) plus `media`, the image-or-video union.
+    # when none) plus `media`, the image-or-video union. Counted per
+    # distinct `media` set in the statement (a handful of them), the chat
+    # stated plainly as in mediaRows, rather than every row's set read out.
     method mediaCounts {chatJid} {
-        if {$chatJid eq ""} { unset chatJid }
         set kinds {image video audio file webxdc link}
         set out [dict create]
         foreach k $kinds { dict set out $k 0 }
         set media 0
-        foreach kindSet [$db eval {SELECT media FROM chat_message
+        set sql {SELECT media, COUNT(*) FROM chat_message
                 WHERE account_id=$account AND kind='message' AND retracted=0 AND media != ''
-                  AND sticker=0 AND ($chatJid IS NULL OR chat_jid=$chatJid)}] {
+                  AND sticker=0}
+        if {$chatJid ne ""} { append sql { AND chat_jid=$chatJid} }
+        append sql { GROUP BY media}
+        foreach {kindSet n} [$db eval $sql] {
             set visual 0
             foreach word [split $kindSet " "] {
                 if {$word in $kinds} {
-                    dict incr out $word
+                    dict incr out $word $n
                     if {$word in {image video}} { set visual 1 }
                 }
             }
-            if {$visual} { incr media }
+            if {$visual} { incr media $n }
         }
         dict set out media $media
         return $out

@@ -280,4 +280,38 @@ test perf-q07-rows-stored-quietly-still-keep-their-sender \
         lsort [dict keys [tacky author get -acc $acc -chat $room?join]]
     } -result {room@muc.example.com/quiet room@muc.example.com/talker}
 
+# Q08: the media browser
+
+test perf-q08-one-chats-media-reads-that-chat-alone \
+    {a chat's media page and counts cost the same beside 3,000 media rows of another chat as beside 30} \
+    {*}$q_common -body {
+        set sizes {}
+        foreach n {30 3000} {
+            set mine m$n@example.com
+            q_fill $mine 10 1000000000 media image
+            store store [list [q_msg chat_jid $mine timestamp 5000000000 server_id $mine-v media "video link"]]
+            q_fill o$n@example.com $n 1000000000 media image
+            set page {}; set counts {}
+            lappend sizes [q_ops [q_db] {
+                set page [store mediaRows $mine "" 3]
+                set older [store mediaRows $mine media 3 [dict get [lindex $page end] timestamp]]
+                set counts [store mediaCounts $mine]
+            }]
+        }
+        list [q_flat {*}$sizes] \
+            [lmap r [concat $page $older] { expr {([dict get $r timestamp] - 1000000000) / 1000000}}] \
+            $counts [dict get [store mediaCounts ""] image]
+    } -result {flat {4000 9 8 7 6 5} {image 10 video 1 audio 0 file 0 webxdc 0 link 1 media 11} 3050}
+
+test perf-q08-a-chats-media-page-stops-at-its-end \
+    {a chat's media page walks chat_message_media from the bound and stops at the page's end} \
+    {*}$q_common -body {
+        q_fill m@example.com 3000 1000000000 media image
+        set out {}
+        foreach before {"" 2500000000} {
+            lappend out [q_flat 0 [q_ops [q_db] { store mediaRows m@example.com "" 3 $before }]]
+        }
+        set out
+    } -result {flat flat}
+
 cleanupTests
