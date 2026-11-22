@@ -211,4 +211,31 @@ test perf-w-transfer-lookup-asks-by-the-id-indexes \
             [dict get [store transferLookup bob@example.com bob@example.com-s1 "" ""] body]
     } -result {flat first b1}
 
+# W05 CapOrphanReactions
+
+test perf-w-an-orphan-reaction-under-the-caps-reads-no-chat \
+    {a reaction to a message not stored costs the same in a chat of 3,000 rows as in one of 30 while the caps are not reached} \
+    {*}$pw_common -body {
+        set i 0
+        set cost [pw_flat {pw_fill bob@example.com $n {} [expr {$n * 100000}]} {
+            incr i
+            store applyReaction bob@example.com nosuch$i carol@example.com carol 0 👍 [expr {1000 + $i}]
+        }]
+        list $cost [[pw_db] onecolumn {SELECT COUNT(*) FROM message_reaction}]
+    } -result {flat 2}
+
+test perf-w-the-orphan-caps-still-hold \
+    {past a reactor's cap of orphans the oldest goes; a reaction whose target is stored is no orphan and stays} \
+    {*}$pw_common -body {
+        pw_fill bob@example.com 3
+        store applyReaction bob@example.com bob@example.com-s1 carol@example.com carol 0 ❤️ 1
+        for {set i 0} {$i < 102} {incr i} {
+            store applyReaction bob@example.com nosuch$i carol@example.com carol 0 👍 [expr {1000 + $i}]
+        }
+        set db [pw_db]
+        list [$db onecolumn {SELECT COUNT(*) FROM message_reaction}] \
+            [$db onecolumn {SELECT COUNT(*) FROM message_reaction WHERE target_id='bob@example.com-s1'}] \
+            [$db onecolumn {SELECT COUNT(*) FROM message_reaction WHERE target_id IN ('nosuch0', 'nosuch1')}]
+    } -result {101 1 0}
+
 cleanupTests

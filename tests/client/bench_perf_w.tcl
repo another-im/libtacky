@@ -136,3 +136,12 @@ perf::case W04 {adoptAllTransferred of 50 rows with placeholders, then 50 transf
     for {set i 0} {$i < 50} {incr i} { ::pwb::ms transferLookup contact1@example.com nosuch$i nosuchorigin$i contact1@example.com }
 } { ::pwb::done }
 
+# W05
+perf::case W05 {50 reactions to messages not stored, in one chat -- N = rows in the account, the chat holding N/50 (N = 20k) or N/500} $pwb_sizes {
+    set a [::pwb::store $n]
+} {
+    for {set i 0} {$i < 50} {incr i} {
+        ::pwb::ms applyReaction contact1@example.com nosuch$i carol@example.com carol 0 👍 [expr {1000 + $i}]
+    }
+} { ::pwb::done }
+
