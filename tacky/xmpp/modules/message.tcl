@@ -1190,7 +1190,7 @@ snit::type tacky_message {
             # that came in.
             set newestTs [tcl::mathfunc::max 0 {*}[dict values $newest]]
             lassign [$self StoredCursorBelow [dict keys $newest] \
-                [expr {$anchorTs - $ReorderMarginUs}]] rChat rSid rTs
+                [expr {$anchorTs - $ReorderMarginUs}] $newest] rChat rSid rTs
             if {$anchorTs == $newestTs && $rSid ne ""} {
                 dict set acc reorder [list $rChat $rSid $rTs]
             }
@@ -1471,8 +1471,8 @@ snit::type tacky_message {
             set from [expr {min($from, [dict get $acc suspectTs] - $AnchorMarginUs)}]
         }
         set from [expr {max($from, 0)}]
-        lassign [$self StoredCursorBelow [dict keys [dict getdef $acc newest {}]] $from] \
-            chat sid ts
+        lassign [$self StoredCursorBelow [dict keys [dict getdef $acc newest {}]] $from \
+                [dict getdef $acc newest {}]] chat sid ts
         if {$sid ne ""} {
             dict unset acc start
             dict set acc after $sid
@@ -1662,15 +1662,35 @@ snit::type tacky_message {
     # (CatchupFromStart, MucWalkStart). A row held as retracted is left
     # out, as ProbeIds leaves it (a moderated row's id is the one the
     # archive dropped).
-    method StoredCursorBelow {chats ts} {
+    #
+    # $newest, when given, is the chat -> newest archived stamp map the
+    # chats came from (messagestore newestArchived, read just before): no
+    # row archivedIdsBelow finds in a chat is newer than its entry there,
+    # so the chats are asked newest first and the asking stops at the
+    # first whose entry is below the best row found, rather than asking
+    # every chat of the store. The answer is the one asking all of them in
+    # $chats' order gives: of rows with one stamp, the chat first there.
+    method StoredCursorBelow {chats ts {newest ""}} {
         set best {}
         set bestTs ""
+        # A chat the map does not name (every chat, with no map) has no
+        # bound: asked first, in $chats' order.
+        set order {}
+        set i 0
         foreach jid $chats {
+            lappend order [list $i $jid [dict getdef $newest $jid 9223372036854775807]]
+            incr i
+        }
+        set bestAt ""
+        foreach entry [lsort -integer -decreasing -index 2 $order] {
+            lassign $entry at jid bound
+            if {$bestTs ne "" && $bound < $bestTs} break
             lassign [$messagestore archivedIdsBelow $jid [expr {$ts + 1}] 1] sid sts
             if {$sid eq ""} continue
-            if {$bestTs eq "" || $sts > $bestTs} {
+            if {$bestTs eq "" || $sts > $bestTs || ($sts == $bestTs && $at < $bestAt)} {
                 set best [list $jid $sid $sts]
                 set bestTs $sts
+                set bestAt $at
             }
         }
         return $best
