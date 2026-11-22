@@ -1190,6 +1190,55 @@ test omemo-undecryptable-keytransport-does-not-heal {an unreadable key transport
 
 # ---- MAM --------------------------------------------------------------------------
 
+# XEP-0384 §6. Two devices that fetched juliet's bundle and drew the same
+# one-time pre-key (each draws one at random, 1 in 100 for a pair), their
+# key exchanges read in the account's catch-up walk: the second opens as
+# the first did, and only once the walk settles is the pre-key gone. Until
+# 1.3.0-beta6 the first used it up and the second device's whole backlog
+# read as crypto (the catch-up rig on ejabberd, 2026-11-22). The second
+# device is romeo's other one, a key of its own.
+proc ::test::omemo::twoOnOnePrekey {{three 0}} {
+    variable JBARE; variable ROMEO
+    ::test::omemo::romeoLearnsJuliet
+    set dev [c omemo device_id]
+    set bundle [::xmpp::client::omemo::bundleFromNode \
+        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
+    set ::omemo_test_peer_prekey [dict get [lindex [dict get $bundle prekeys] 0] id]
+    set out [list [::test::omemo::romeoSends "from the garden"]]
+    foreach {v d text} {::R2 5151 "from the orchard" ::R3 6161 "from the wall"} {
+        if {$v eq "::R3" && !$three} break
+        set $v [omemo_peer $ROMEO $d]
+        [set $v] set_device_list $JBARE legacy [list $dev]
+        [set $v] set_device_list $ROMEO legacy [list $d]
+        [set $v] set_bundle $JBARE $dev $bundle
+        lappend out [::test::omemo::romeoSends $text legacy [set $v]]
+    }
+    unset ::omemo_test_peer_prekey
+    return $out
+}
+
+test omemo-walk-holds-a-prekey-two-senders-drew {two devices' key exchanges on one one-time pre-key, read in the account's catch-up walk, both open; once the walk settles a third on it does not} \
+    {*}$common -body {
+        ::test::omemo::up
+        lassign [::test::omemo::twoOnOnePrekey 1] first second third
+        c emit message <CatchupStarted> -jid ""
+        set a [c omemo decryptForwarded $first]
+        set b [c omemo decryptForwarded $second]
+        c emit message <CatchupDone> -jid "" -count 2
+        set c3 [c omemo decryptForwarded $third]
+        list [xsearch $a body -get body] [xsearch $b body -get body] [dict getdef $b omemo_unreadable ""] \
+            [expr {[dict get $b sender_fp] eq [$::R2 fingerprint]}] [dict getdef $c3 omemo_unreadable ""]
+    } -result {{from the garden} {from the orchard} {} 1 crypto}
+
+test omemo-no-walk-a-prekey-two-senders-drew-opens-once {outside a catch-up walk the first key exchange on a pre-key uses it up, as before: the second device's is unreadable (crypto)} \
+    {*}$common -body {
+        ::test::omemo::up
+        lassign [::test::omemo::twoOnOnePrekey] first second
+        set a [c omemo decryptForwarded $first]
+        set b [c omemo decryptForwarded $second]
+        list [xsearch $a body -get body] [dict getdef $b omemo_unreadable ""]
+    } -result {{from the garden} crypto}
+
 test omemo-mam-decrypts-forwarded {decryptForwarded yields a plaintext stanza that keeps stanza-id} \
     {*}$common -body {
         ::test::omemo::up

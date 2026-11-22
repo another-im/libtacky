@@ -12,6 +12,8 @@
  *   tacky::omemo::ratchet store to_bytes | refill_prekeys |
  *                        rotate_signed_prekey | forget_previous_signed_prekey |
  *                        free  STORE
+ *   tacky::omemo::ratchet store hold_spent_prekeys STORE BOOL
+ *                        -> {held N changed 0|1}  (since 1.3.0-beta6)
  *   tacky::omemo::ratchet store identity | bundle  STORE ?-profile PROFILE?
  *   tacky::omemo::ratchet store sign STORE BYTES ?-profile PROFILE?   -> SIG
  *   tacky::omemo::ratchet fingerprint KEY ?-profile PROFILE?          -> 64 hex digits
@@ -461,6 +463,30 @@ StoreForgetCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     rc = tacky_omemo_store_forget_previous_signed_prekey(store, &forgotten);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, Tcl_NewBooleanObj(forgotten));
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet store hold_spent_prekeys STORE BOOL
+ *   -> {held N changed 0|1} */
+static int
+StoreHoldCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_store_t *store;
+    int on = 0, changed = 0, rc;
+    size_t held = 0;
+    Tcl_Obj *out;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "store on");
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (Tcl_GetBooleanFromObj(interp, objv[2], &on) != TCL_OK) return TCL_ERROR;
+    rc = tacky_omemo_store_hold_spent_prekeys(store, on, &held, &changed);
+    if (rc != 0) return fail(interp, objv, rc);
+    out = Tcl_NewListObj(0, NULL);
+    Tcl_ListObjAppendElement(NULL, out, Tcl_NewStringObj("held", -1));
+    Tcl_ListObjAppendElement(NULL, out, Tcl_NewWideIntObj((Tcl_WideInt) held));
+    Tcl_ListObjAppendElement(NULL, out, Tcl_NewStringObj("changed", -1));
+    Tcl_ListObjAppendElement(NULL, out, Tcl_NewBooleanObj(changed));
+    Tcl_SetObjResult(interp, out);
     return TCL_OK;
 }
 
@@ -1008,6 +1034,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::store::refill_prekeys",       StoreRefillCmd},
         {"::tacky::omemo::ratchet::store::rotate_signed_prekey", StoreRotateCmd},
         {"::tacky::omemo::ratchet::store::forget_previous_signed_prekey", StoreForgetCmd},
+        {"::tacky::omemo::ratchet::store::hold_spent_prekeys", StoreHoldCmd},
         {"::tacky::omemo::ratchet::store::sign",                 StoreSignCmd},
         {"::tacky::omemo::ratchet::fingerprint",                 FingerprintCmd},
         {"::tacky::omemo::ratchet::verify",                      VerifyCmd},

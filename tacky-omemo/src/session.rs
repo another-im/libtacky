@@ -731,7 +731,9 @@ impl State {
     fn respond<P: Profile>(store: &mut Store, message: &PreKeyMessage) -> Result<Self, Error> {
         let signed = store.signed_prekey(message.signed_prekey_id).ok_or(Error::Prekey)?.clone();
         let prekey = match message.prekey_id {
-            Some(id) => Some(store.take_prekey(id).ok_or(Error::Prekey)?),
+            // A pre-key held as spent (the host's catch-up, XEP-0384 §6)
+            // opens one key exchange per base key.
+            Some(id) => Some(store.take_prekey_for(id, message.signed_prekey_id, &message.base)?),
             // Nothing is consumed, so the store remembers the base key
             // instead, for as long as the signed pre-key lives.
             None => {
@@ -1153,6 +1155,43 @@ mod tests {
             let (next, prekey) = a.encrypt_key(&alice, b"four").unwrap();
             assert!(!prekey);
             assert_eq!(*b.decrypt_key(&mut bob, &next, false).unwrap().key_material, b"four");
+        }
+    }
+
+    // XEP-0384 §6: two senders that fetched one bundle and picked the same
+    // one-time pre-key, read in the archive's catch-up. Without the hold
+    // the second is lost (2026-11-22, the catch-up rig: a second OMEMO
+    // contact's whole backlog unreadable, crypto); held, both open, a
+    // repeat of either key exchange is still refused, and once the hold
+    // ends the pre-key is gone for good.
+    #[test]
+    fn a_prekey_two_senders_picked_opens_for_both_while_held() {
+        for hold in [false, true] {
+            let mut bob = Store::generate().unwrap();
+            let bundle = bundle_of(&bob, true);
+            let (carol, dave) = (Store::generate().unwrap(), Store::generate().unwrap());
+            let (first, _) = Omemo::initiate(&carol, &bundle).unwrap().encrypt_key(&carol, b"carol").unwrap();
+            let (second, _) = Omemo::initiate(&dave, &bundle).unwrap().encrypt_key(&dave, b"dave").unwrap();
+            assert!(!bob.hold_spent_prekeys(hold));
+            let (_, unwrapped) = Omemo::accept(&mut bob, &first).unwrap();
+            assert_eq!(unwrapped.used_prekey, bundle.prekey.map(|(id, _)| id));
+            assert!(bob.bundle().prekeys.iter().all(|(id, _)| Some(*id) != unwrapped.used_prekey), "out of the bundle");
+            if !hold {
+                assert_eq!(Omemo::accept(&mut bob, &second).unwrap_err(), Error::Prekey);
+                continue;
+            }
+            let (_, unwrapped) = Omemo::accept(&mut bob, &second).unwrap();
+            assert_eq!(*unwrapped.key_material, b"dave");
+            assert_eq!(Omemo::accept(&mut bob.clone(), &first).unwrap_err(), Error::State, "a replay");
+            let mut kept = Store::from_bytes(&bob.to_bytes()).unwrap();
+            assert_eq!(kept.spent_prekeys(), 1, "kept in the record");
+            assert!(bob.hold_spent_prekeys(false));
+            assert_eq!(bob.spent_prekeys(), 0);
+            let third = Store::generate().unwrap();
+            let (late, _) = Omemo::initiate(&third, &bundle).unwrap().encrypt_key(&third, b"late").unwrap();
+            assert_eq!(Omemo::accept(&mut bob, &late).unwrap_err(), Error::Prekey, "released");
+            assert_eq!(*Omemo::accept(&mut kept, &late).unwrap().1.key_material, b"late", "a record read back still holds it");
+            assert_eq!(kept.spent_prekeys(), 1);
         }
     }
 

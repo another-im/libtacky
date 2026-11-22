@@ -57,6 +57,15 @@ Fixes
   nick; never the nick's own words), in MUC, MUC2 channels, MUC/Sub
   deliveries and the archive's catch-up alike. Since 1.2.2 no occupant
   counted. An occupant whose JID the room hides is no contact.
+- OMEMO: two contacts (or two devices) that fetched our bundle and drew
+  the same one-time pre-key, read in the account's catch-up, both open:
+  the pre-key leaves the bundle at the first, but its secret is held until
+  the catch-up walk settles (XEP-0384 §6), one key exchange per base key.
+  Each sender draws one of the 100 at random, so 1 pair in 100 lost the
+  second sender's whole backlog to "could not decrypt" (crypto).
+  `tacky::omemo::ratchet store hold_spent_prekeys` and the C ABI's
+  `tacky_omemo_store_hold_spent_prekeys` (tacky-omemo); the store's record
+  keeps the held pre-keys (fields 7 and 8; an older reader ignores them).
 
 Build
 - The LiveKit client is its own crate, `tacky-livekit` (from

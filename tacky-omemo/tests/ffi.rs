@@ -480,7 +480,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 39);
+    assert_eq!(defined.len(), 40);
     assert_eq!(defined, declared);
 }
 
@@ -553,6 +553,15 @@ fn signing_and_forgetting_through_the_abi() {
         assert_eq!(tacky_omemo_store_forget_previous_signed_prekey(bob, &mut forgotten), 0);
         assert_eq!(forgotten, 1);
         assert_eq!(tacky_omemo_store_forget_previous_signed_prekey(bob, null_mut()), TACKY_OMEMO_E_NULL);
+        // Spent pre-keys held, then wiped: nothing held yet, so nothing changed.
+        let (mut held, mut changed) = (7usize, 7);
+        assert_eq!(tacky_omemo_store_hold_spent_prekeys(bob, 1, &mut held, &mut changed), 0);
+        assert_eq!((held, changed), (0, 0));
+        assert_eq!(tacky_omemo_store_hold_spent_prekeys(bob, 0, &mut held, &mut changed), 0);
+        assert_eq!((held, changed), (0, 0));
+        assert_eq!(tacky_omemo_store_hold_spent_prekeys(bob, 1, null_mut(), &mut changed), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_hold_spent_prekeys(bob, 1, &mut held, null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_hold_spent_prekeys(null_mut(), 1, &mut held, &mut changed), TACKY_OMEMO_E_NULL);
         tacky_omemo_store_free(alice);
         tacky_omemo_store_free(bob);
     }

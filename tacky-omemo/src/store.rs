@@ -17,6 +17,14 @@
 //! length; it keeps one rotation, one refill and one count for the host,
 //! and XEP-0384 says nothing against it (picomemo, built for one profile
 //! at a time, has no opinion).
+//!
+//! A one-time pre-key a key exchange used leaves the bundle at once. Its
+//! secret goes with it, unless the host holds spent pre-keys
+//! ([`Store::hold_spent_prekeys`]) while it reads the archive's catch-up:
+//! XEP-0384 §6 has the deletion postponed until after the catch-up, since
+//! two senders that fetched the same bundle may have picked the same
+//! pre-key, and the one read second would otherwise be lost. A held
+//! pre-key opens one key exchange per base key, never the same one twice.
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -30,6 +38,11 @@ pub const PREKEYS: usize = 100;
 /// How many base keys of key exchanges without a one-time pre-key a store
 /// remembers ([`Store::note_accepted_base`]), oldest forgotten first.
 pub const MAX_ACCEPTED_BASES: usize = 2000;
+
+/// How many spent one-time pre-keys a store holds at most while the host
+/// holds them ([`Store::hold_spent_prekeys`]), the oldest wiped first: a
+/// bundle's worth.
+pub const MAX_SPENT_PREKEYS: usize = PREKEYS;
 
 /// A one-time pre-key.
 #[derive(Debug, Clone, PartialEq, Eq, Zeroize)]
@@ -88,6 +101,17 @@ pub struct Store {
     /// made. An entry goes with its signed pre-key, and the oldest past
     /// [`MAX_ACCEPTED_BASES`].
     accepted: Vec<(u32, Key)>,
+    /// The one-time pre-keys key exchanges used while the host held them
+    /// ([`Store::hold_spent_prekeys`]), oldest first: out of the bundle,
+    /// their secrets kept for another sender's key exchange made against
+    /// the same bundle, until the host lets them go. At most
+    /// [`MAX_SPENT_PREKEYS`].
+    spent: Vec<PreKey>,
+    /// Whether a pre-key a key exchange uses now is held (`spent`) rather
+    /// than wiped. Kept in the record, so a store the host reads back (its
+    /// own undo of a refused message, an app killed in the catch-up) holds
+    /// as the one it replaces did, until the host lets go.
+    holding: bool,
 }
 
 impl Store {
@@ -96,7 +120,7 @@ impl Store {
     pub fn generate() -> Result<Self, Error> {
         let identity = KeyPair::generate()?;
         let signed = SignedPreKey::generate(1, &identity)?;
-        let mut store = Store { identity, signed, previous: None, prekeys: Vec::with_capacity(PREKEYS), next_id: 2, accepted: Vec::new() };
+        let mut store = Store { identity, signed, previous: None, prekeys: Vec::with_capacity(PREKEYS), next_id: 2, accepted: Vec::new(), spent: Vec::new(), holding: false };
         store.refill_prekeys()?;
         Ok(store)
     }
@@ -170,10 +194,55 @@ impl Store {
     }
 
     /// Remove and return the one-time pre-key `id`: a pre-key message used
-    /// it, and it is never used again. `None` when it is gone already.
+    /// it, and it is never offered again. `None` when it is gone already.
+    /// While the host holds spent pre-keys it is kept among them, and one
+    /// held already is returned again (the caller notes the base key, so
+    /// one key exchange is not taken twice: [`Store::take_prekey_for`]).
     pub fn take_prekey(&mut self, id: u32) -> Option<KeyPair> {
-        let index = self.prekeys.iter().position(|prekey| prekey.id == id)?;
-        Some(self.prekeys.remove(index).pair)
+        if let Some(index) = self.prekeys.iter().position(|prekey| prekey.id == id) {
+            let prekey = self.prekeys.remove(index);
+            if self.holding {
+                if self.spent.len() >= MAX_SPENT_PREKEYS {
+                    self.spent.remove(0);
+                }
+                self.spent.push(prekey.clone());
+            }
+            return Some(prekey.pair.clone());
+        }
+        self.spent.iter().find(|prekey| prekey.id == id).map(|prekey| prekey.pair.clone())
+    }
+
+    /// [`Store::take_prekey`] for a key exchange with base key `base`
+    /// against the signed pre-key `signed_prekey_id`: a pre-key held as
+    /// spent, or taken while the host holds them, has the base key noted,
+    /// and a base key noted before is [`Error::State`] (the same key
+    /// exchange again, a replay). [`Error::Prekey`] when there is no such
+    /// pre-key.
+    pub fn take_prekey_for(&mut self, id: u32, signed_prekey_id: u32, base: &Key) -> Result<KeyPair, Error> {
+        let held = self.holding || self.spent.iter().any(|prekey| prekey.id == id);
+        let pair = self.take_prekey(id).ok_or(Error::Prekey)?;
+        if held {
+            self.note_accepted_base(signed_prekey_id, base)?;
+        }
+        Ok(pair)
+    }
+
+    /// Hold the one-time pre-keys key exchanges use from now on (`on`), or
+    /// stop and wipe every one held (XEP-0384 §6: while the archive's
+    /// catch-up is read, and until it is over). Whether the record changed,
+    /// for the host to keep it.
+    pub fn hold_spent_prekeys(&mut self, on: bool) -> bool {
+        self.holding = on;
+        if on || self.spent.is_empty() {
+            return false;
+        }
+        self.spent.clear();
+        true
+    }
+
+    /// How many spent one-time pre-keys are held.
+    pub fn spent_prekeys(&self) -> usize {
+        self.spent.len()
     }
 
     /// The signed pre-key `id`: the current one or the previous.
@@ -207,6 +276,10 @@ impl Store {
         //   5  next id                    uint32
         //   6  accepted base key, repeated message: 1 signed pre-key id, 2 base key
         //      (absent from records before 2026-10-07, read as none)
+        //   7  held spent one-time pre-key, repeated message: 1 id, 2 secret
+        //      (since 1.3.0-beta6; absent, read as none)
+        //   8  holding                    uint32 1 while spent pre-keys are
+        //                                 held (since 1.3.0-beta6; absent: 0)
         let mut store = Writer::new();
         store.bytes(1, &self.identity.secret).bytes(2, &self.signed.to_bytes());
         if let Some(previous) = &self.previous {
@@ -223,6 +296,14 @@ impl Store {
             message.uint(1, (*id).into()).bytes(2, base);
             store.bytes(6, &message.finish());
         }
+        for prekey in &self.spent {
+            let mut message = Writer::new();
+            message.uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
+            store.bytes(7, &message.finish_secret());
+        }
+        if self.holding {
+            store.uint(8, 1);
+        }
         store.finish_secret()
     }
 
@@ -237,13 +318,11 @@ impl Store {
     /// else of such a record reads as it did.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let fields = protobuf::fields(bytes)?;
-        let prekeys = crate::read_repeated(&fields, 4, |value| match value {
-            Value::Bytes(message) => {
-                let fields = protobuf::fields(message)?;
-                Ok(PreKey { id: id(protobuf::uint(&fields, 1)?)?, pair: KeyPair::from_secret(array(protobuf::bytes(&fields, 2)?)?) })
-            }
-            Value::Varint(_) => Err(Error::Encoding),
-        })?;
+        let prekeys = crate::read_repeated(&fields, 4, PreKey::from_field)?;
+        let spent = crate::read_repeated(&fields, 7, PreKey::from_field)?;
+        if spent.len() > MAX_SPENT_PREKEYS {
+            return Err(Error::Encoding);
+        }
         let accepted = crate::read_repeated(&fields, 6, |value| match value {
             Value::Bytes(message) => {
                 let fields = protobuf::fields(message)?;
@@ -262,6 +341,12 @@ impl Store {
             prekeys,
             next_id: id(protobuf::uint(&fields, 5)?)?,
             accepted,
+            spent,
+            holding: match protobuf::uint(&fields, 8)? {
+                None | Some(0) => false,
+                Some(1) => true,
+                Some(_) => return Err(Error::Encoding),
+            },
         };
         store.check()?;
         Ok(store)
@@ -269,7 +354,7 @@ impl Store {
 
     /// What [`Store::from_bytes`] asks of a record beyond its encoding.
     fn check(&self) -> Result<(), Error> {
-        let mut ids: Vec<u32> = self.prekeys.iter().map(|prekey| prekey.id).chain(std::iter::once(&self.signed).chain(&self.previous).map(|signed| signed.id)).collect();
+        let mut ids: Vec<u32> = self.prekeys.iter().chain(&self.spent).map(|prekey| prekey.id).chain(std::iter::once(&self.signed).chain(&self.previous).map(|signed| signed.id)).collect();
         ids.sort_unstable();
         let unique = ids.windows(2).all(|pair| pair[0] != pair[1]);
         if !unique || ids.first() == Some(&0) || ids.last().is_some_and(|&last| self.next_id <= last) {
@@ -294,6 +379,8 @@ impl Store {
             prekeys: prekey.map(|(id, pair)| PreKey { id, pair }).into_iter().collect(),
             next_id: 1000,
             accepted: Vec::new(),
+            spent: Vec::new(),
+            holding: false,
         }
     }
 
@@ -312,6 +399,20 @@ impl Store {
         let id = self.next_id;
         self.next_id = id.wrapping_add(1).max(1);
         id
+    }
+}
+
+impl PreKey {
+    /// A one-time pre-key's nested message (fields 4 and 7 of
+    /// [`Store::to_bytes`]).
+    fn from_field(value: &Value) -> Result<Self, Error> {
+        match value {
+            Value::Bytes(message) => {
+                let fields = protobuf::fields(message)?;
+                Ok(PreKey { id: id(protobuf::uint(&fields, 1)?)?, pair: KeyPair::from_secret(array(protobuf::bytes(&fields, 2)?)?) })
+            }
+            Value::Varint(_) => Err(Error::Encoding),
+        }
     }
 }
 
@@ -406,6 +507,58 @@ mod tests {
         // The rotation that forgets a signed pre-key forgets its base keys.
         store.rotate_signed_prekey().unwrap();
         assert_eq!(store.accepted.len(), 1);
+    }
+
+    /// Held spent pre-keys: kept while held, returned again, at most a
+    /// bundle's worth (the oldest wiped first), in the record, and wiped
+    /// when the hold ends; not held, a used pre-key is gone.
+    #[test]
+    fn spent_prekeys_are_held_until_released() {
+        let mut store = Store::generate().unwrap();
+        let first = store.bundle().prekeys[0].0;
+        let pair = store.take_prekey(first).unwrap();
+        assert_eq!(store.take_prekey(first), None, "not held: gone");
+        store.refill_prekeys().unwrap();
+        assert!(!store.hold_spent_prekeys(true));
+        let held = store.bundle().prekeys[0].0;
+        let pair = (pair, store.take_prekey(held).unwrap());
+        assert!(store.bundle().prekeys.iter().all(|(id, _)| *id != held), "out of the bundle");
+        assert_eq!(store.take_prekey(held).as_ref(), Some(&pair.1), "held: there again");
+        assert_eq!(store.take_prekey_for(held, store.signed.id, &[7; 32]).unwrap(), pair.1);
+        assert_eq!(store.take_prekey_for(held, store.signed.id, &[7; 32]), Err(Error::State), "one key exchange once");
+        let back = Store::from_bytes(&store.to_bytes()).unwrap();
+        assert_eq!((back.spent_prekeys(), back.holding), (1, true), "the record holds as the store did");
+        for _ in 0..MAX_SPENT_PREKEYS + 5 {
+            store.refill_prekeys().unwrap();
+            let id = store.bundle().prekeys[0].0;
+            store.take_prekey(id).unwrap();
+        }
+        assert_eq!(store.spent_prekeys(), MAX_SPENT_PREKEYS);
+        assert_eq!(store.take_prekey(held), None, "the oldest wiped first");
+        assert!(store.hold_spent_prekeys(false));
+        assert!(!store.hold_spent_prekeys(false), "nothing more to wipe");
+        assert_eq!(store.spent_prekeys(), 0);
+        let back = Store::from_bytes(&store.to_bytes()).unwrap();
+        assert_eq!((back.spent_prekeys(), back.holding), (0, false));
+    }
+
+    /// A record holding more spent pre-keys than a store keeps, or one
+    /// whose id another key has, is not a store.
+    #[test]
+    fn a_record_of_too_many_spent_prekeys_is_refused() {
+        let mut store = Store::generate().unwrap();
+        store.hold_spent_prekeys(true);
+        let id = store.bundle().prekeys[0].0;
+        store.take_prekey(id).unwrap();
+        let mut twice = store.clone();
+        twice.prekeys.push(twice.spent[0].clone());
+        assert_eq!(Store::from_bytes(&twice.to_bytes()), Err(Error::Encoding));
+        let mut many = store.clone();
+        while many.spent.len() <= MAX_SPENT_PREKEYS {
+            let next = PreKey { id: many.take_id(), pair: KeyPair::generate().unwrap() };
+            many.spent.push(next);
+        }
+        assert_eq!(Store::from_bytes(&many.to_bytes()), Err(Error::Encoding));
     }
 
     /// The bytes hold every secret of the device, and are of a type that

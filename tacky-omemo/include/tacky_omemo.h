@@ -192,6 +192,19 @@ int tacky_omemo_store_rotate_signed_prekey(tacky_omemo_store_t *store);
 int tacky_omemo_store_forget_previous_signed_prekey(tacky_omemo_store_t *store,
                                                     int *forgotten);
 
+/* Hold the one-time pre-keys key exchanges use from now on (`on` 1), or
+ * stop holding and wipe every one held (`on` 0). A used pre-key leaves the
+ * bundle either way; held, its secret stays for another sender's key
+ * exchange against the same bundle (XEP-0384 §6: postponed deletion while
+ * the archive's catch-up is read), one key exchange per base key (another
+ * of the same base key is TACKY_OMEMO_E_STATE), at most 100, the oldest
+ * wiped first. The held ones and the holding are kept in the store's
+ * bytes: a store read back holds as the one it was made from did.
+ * `*held` is how many are held after the call, `*changed` 1 when the
+ * record changed (persist the store). Since 1.3.0-beta6. */
+int tacky_omemo_store_hold_spent_prekeys(tacky_omemo_store_t *store, int on,
+                                         size_t *held, int *changed);
+
 /* The fingerprint of a raw identity key, as clients show it: 64 lowercase
  * hex digits, not NUL-terminated. Either profile's key: the hex of its 32
  * bytes (an OMEMO 2 key's fingerprint is the Ed25519 key's hex). */

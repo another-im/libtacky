@@ -477,6 +477,11 @@ snit::type omemo_test_peer {
         set free [lmap k $pks { if {[dict get $k id] in $taken} continue; set k }]
         if {![llength $free]} { set free $pks }
         set pk [lindex $free [expr {int(rand() * [llength $free])}]]
+        # A test that wants that draw (two senders on one pre-key) names
+        # the id.
+        if {[info exists ::omemo_test_peer_prekey]} {
+            foreach k $pks { if {[dict get $k id] == $::omemo_test_peer_prekey} { set pk $k } }
+        }
         dict lappend ::omemo_test_peer_taken $ident [dict get $pk id]
         set s [tacky::omemo::ratchet session initiate $Store \
             -identity [::xmpp::client::omemo::raw [dict get $b identity_key]] \

@@ -344,6 +344,21 @@ pub unsafe extern "C" fn tacky_omemo_store_forget_previous_signed_prekey(store: 
     })
 }
 
+/// Hold spent one-time pre-keys, or stop and wipe them.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_store_hold_spent_prekeys`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_store_hold_spent_prekeys(store: *mut Store, on: c_int, held: *mut usize, changed: *mut c_int) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store, not in use elsewhere, and a writable `held` and `changed`.
+        let (store, held, changed) = unsafe { (get_mut(store)?, get_mut(held)?, get_mut(changed)?) };
+        *changed = store.hold_spent_prekeys(on != 0).into();
+        *held = store.spent_prekeys();
+        Ok(())
+    })
+}
+
 /// The fingerprint of an identity key, 64 hex digits.
 ///
 /// # Safety

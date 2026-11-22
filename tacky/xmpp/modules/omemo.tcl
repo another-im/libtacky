@@ -2021,7 +2021,27 @@ snit::type tacky_omemo {
     }
 
     method OnCatchupStarted {args} {
-        if {[dict getdef $args -jid ""] eq ""} { set AccountWalk 1 }
+        if {[dict getdef $args -jid ""] ne ""} return
+        set AccountWalk 1
+        $self HoldSpentPrekeys 1
+    }
+
+    # XEP-0384 §6: a one-time pre-key a key exchange read in the account's
+    # catch-up uses leaves the bundle, but its secret is held until the
+    # walk settles, so another sender's key exchange made against the same
+    # bundle with the same pre-key (each picks one at random: BundleOpts)
+    # still opens when the walk comes to it. Until 1.3.0-beta6 the pre-key
+    # was gone with the first, and the second sender's whole backlog read
+    # as crypto (the catch-up rig, 2026-11-22: catchup1's 30 to 500
+    # messages, one run in about twelve). Released, the held ones are
+    # wiped; a record kept while held keeps them until then (ratchet).
+    method HoldSpentPrekeys {on} {
+        if {$Keys eq ""} return
+        if {[catch {tacky::omemo::ratchet store hold_spent_prekeys $Keys $on} r]} {
+            jlog warn "OMEMO: spent pre-keys not [expr {$on ? "held" : "released"}]: $r"
+            return
+        }
+        if {[dict get $r changed]} { $self Save ratchet }
     }
 
     # The account walk settled (its <CatchupDone> for -jid ""): what its pages
@@ -2034,6 +2054,7 @@ snit::type tacky_omemo {
     method OnCatchupDone {args} {
         if {[dict getdef $args -jid ""] ne "" || !$AccountWalk} return
         set AccountWalk 0
+        $self HoldSpentPrekeys 0
         $self FlushPostponed
     }
 

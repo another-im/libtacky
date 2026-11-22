@@ -68,6 +68,7 @@ is an ensemble over `store`, `session`, `payload`, `fingerprint`, `verify` and
 | `tacky::omemo::ratchet store bundle STORE ?-profile PROFILE?` | `{identity KEY signed_prekey {id N key KEY signature SIG} prekeys {{id N key KEY} ...}}`, the pre-keys at most 100; under `v2` the identity's Ed25519 form and the signature Ed25519 over the raw key (no 0x05), the keys and ids the same as `legacy`'s |
 | `tacky::omemo::ratchet store refill_prekeys STORE` | how many pre-keys were made to bring them back to 100; republish the bundle when it is not 0 |
 | `tacky::omemo::ratchet store rotate_signed_prekey STORE` | empty; the old signed pre-key is kept for one more rotation |
+| `tacky::omemo::ratchet store hold_spent_prekeys STORE BOOL` | `{held N changed 0\|1}`: 1 holds the one-time pre-keys key exchanges use from now on, out of the bundle but their secrets kept for another sender's key exchange against the same bundle, one per base key (a repeat is STATE), at most 100; 0 stops and wipes them. For the archive's catch-up (XEP-0384 §6); `changed` 1 means persist the store. Since 1.3.0-beta6 |
 | `tacky::omemo::ratchet store forget_previous_signed_prekey STORE` | 1 when there was a previous signed pre-key to forget, else 0: call it once messages made against the bundle before the last rotation have had time to arrive, so the old key's secret lives for that window rather than until the next rotation |
 | `tacky::omemo::ratchet store sign STORE BYTES ?-profile PROFILE?` | SIG: over BYTES with the identity key, as that profile signs its signed pre-key (XEP-0384's Sig(IK, data); `legacy`: libsignal's XEdDSA, `v2`: Ed25519 under the Ed25519 form). ENCODING for 32 bytes, or 33 beginning 0x05, under either profile: a key as one profile or the other encodes it, which would read as a signed pre-key of ours (a signature of either profile verifies as the other's) |
 | `tacky::omemo::ratchet fingerprint KEY ?-profile PROFILE?` | 64 lowercase hex digits, as clients show it: the key's bytes in hex under either profile (`v2`: the Ed25519 key's) |
@@ -100,8 +101,8 @@ devices': `fingerprint [tacky::omemo::ratchet store identity $store]` is our own
 | `tacky::omemo::ratchet session free SESSION` | empty |
 
 What to persist when (the ABI's rule): the store after `accept`,
-`refill_prekeys`, `rotate_signed_prekey`, `forget_previous_signed_prekey`
-and a `decrypt_key` of a pre-key message; the session after every
+`refill_prekeys`, `rotate_signed_prekey`, `forget_previous_signed_prekey`,
+a `hold_spent_prekeys` that says `changed 1`, and a `decrypt_key` of a pre-key message; the session after every
 `encrypt_key` and `decrypt_key`. After `accept` or a `decrypt_key` of a
 pre-key message, write the store and the session in one transaction: the
 store alone leaves the peer's repeated pre-key messages refused (PREKEY),

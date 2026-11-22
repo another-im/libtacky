@@ -173,6 +173,12 @@ In short:
   every id, signed pre-keys whose signatures verify. The previous signed
   pre-key can be forgotten before the next rotation
   (`forget_previous_signed_prekey`).
+- A used one-time pre-key leaves the bundle at once; its secret too, unless
+  the host holds spent pre-keys (`hold_spent_prekeys`) while it reads the
+  archive's catch-up, as XEP-0384 §6 recommends: two senders that fetched
+  the same bundle may have picked the same pre-key. A held one opens one
+  key exchange per base key, at most 100 are held, and they are wiped when
+  the host stops holding.
 - Our heartbeat wraps empty key material. picomemo's wraps 32 zero bytes.
   Either is accepted; what marks a heartbeat is the missing `<payload>`.
 

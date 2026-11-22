@@ -39,7 +39,7 @@ namespace import ::tacky::omemo::ratchet::*
 puts "-- package and command surface"
 check "package version" {[package present tacky::omemo] eq "0.2"}
 check "tacky::omemo::ratchet is an ensemble of six" {[namespace ensemble exists ::tacky::omemo::ratchet] && [lsort [namespace eval ::tacky::omemo::ratchet {namespace export}]] eq {fingerprint identity_convert payload session store verify}}
-check "store has ten subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle forget_previous_signed_prekey free from_bytes identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
+check "store has eleven subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle forget_previous_signed_prekey free from_bytes hold_spent_prekeys identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
 check "session has fifteen" {[lsort [info commands ::tacky::omemo::ratchet::session::*]] eq [lsort [lmap c {accept decrypt_key encrypt_key free from_bytes initiate lookahead prekey_identity prekey_lookahead profile remote_identity restart restart_pending to_bytes wants_heartbeat} {string cat ::tacky::omemo::ratchet::session:: $c}]]}
 check "payload has two" {[lsort [info commands ::tacky::omemo::ratchet::payload::*]] eq {::tacky::omemo::ratchet::payload::open ::tacky::omemo::ratchet::payload::seal}}
 check "the long names work" {[string length [::tacky::omemo::ratchet::fingerprint [string repeat \x09 32]]] == 64}
@@ -48,6 +48,7 @@ set arities {
     {store new x} {store from_bytes} {store to_bytes} {store free} {store identity}
     {store bundle} {store refill_prekeys} {store rotate_signed_prekey} {store sign x}
     {store forget_previous_signed_prekey} {session prekey_identity}
+    {store hold_spent_prekeys x} {store hold_spent_prekeys x 1 2}
     {fingerprint} {verify a b}
     {session initiate x} {session accept x} {session encrypt_key a b} {session decrypt_key a b c}
     {session wants_heartbeat} {session remote_identity} {session to_bytes}
@@ -66,7 +67,7 @@ check "every command refuses a wrong number of arguments" {$wrong eq {}}
 foreach call {
     {store to_bytes nope} {store free nope} {store identity nope} {store bundle nope}
     {store refill_prekeys nope} {store rotate_signed_prekey nope} {store sign nope x}
-    {store forget_previous_signed_prekey nope}
+    {store forget_previous_signed_prekey nope} {store hold_spent_prekeys nope 1}
     {session accept nope x} {session wants_heartbeat nope} {session remote_identity nope}
     {session to_bytes nope} {session free nope}
 } { lappend names [errname [list tacky::omemo::ratchet {*}$call]] }
@@ -177,6 +178,45 @@ check "errorcode {TACKY tacky::omemo -9 PREKEY}" {$::errorCode eq {TACKY tacky::
 check "refill makes the one" {[store refill_prekeys $bob] == 1}
 check "Bob's session knows Alice" {[session remote_identity $b_] eq $ika}
 check "open: the text" {[payload open [dict get $accepted key_material] [dict get $sealed iv] [dict get $sealed ciphertext]] eq $text}
+
+# Two senders who picked the same one-time pre-key of one bundle while the
+# receiver reads its catch-up (XEP-0384 §6): held, the second opens too;
+# not held, the second is PREKEY.
+proc same_prekey_pair {receiver} {
+    set bundle [store bundle $receiver]
+    set pk [lindex [dict get $bundle prekeys] 3]
+    set out {}
+    foreach who {one two} {
+        set st [store new]
+        set s [session initiate $st -identity [dict get $bundle identity] \
+            -signed_prekey [dict get $bundle signed_prekey] -prekey $pk]
+        lappend out [dict get [session encrypt_key $s $st [string repeat x 32]] bytes]
+        session free $s
+        store free $st
+    }
+    return $out
+}
+set carol [store new]
+lassign [same_prekey_pair $carol] first other
+check "hold_spent_prekeys 1: {held 0 changed 0}" {[store hold_spent_prekeys $carol 1] eq {held 0 changed 0}}
+set one [session accept $carol $first]
+check "held: a second sender's key exchange on the same pre-key opens" {[errname {set two [session accept $carol $other]}] eq "OK" && [dict get $two used_prekey] == [dict get $one used_prekey]}
+check "the pre-key has left the bundle all the same" {[dict get $one used_prekey] ni [lmap p [dict get [store bundle $carol] prekeys] {dict get $p id}]}
+check "the same key exchange again is STATE" {[errname {session accept $carol $first}] eq "STATE"}
+set kept [store to_bytes $carol]
+set back [store from_bytes $kept]
+check "the held pre-key is in the store's bytes" {[store to_bytes $back] eq $kept}
+check "hold_spent_prekeys 0: {held 0 changed 1}, the held one wiped" {[store hold_spent_prekeys $carol 0] eq {held 0 changed 1} && [store to_bytes $carol] ne $kept}
+check "and the second sender's is PREKEY from then on" {[errname {session accept $carol $other}] eq "PREKEY"}
+foreach h [list [dict get $one session] [dict get $two session]] { session free $h }
+store free $back
+set dave [store new]
+lassign [same_prekey_pair $dave] first other
+set one [session accept $dave $first]
+check "not held: the second sender's is PREKEY, as before" {[errname {session accept $dave $other}] eq "PREKEY"}
+session free [dict get $one session]
+store free $dave
+store free $carol
 
 # Alice again before Bob answers: still pre-key messages, the same base key.
 set second [session encrypt_key $a $alice [utf8 second]]
