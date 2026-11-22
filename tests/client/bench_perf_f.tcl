@@ -66,5 +66,55 @@ perf::case F01 "file read -path of a sparse file in 1 MiB ranges, the whole file
     file delete -- $path
 }
 
+# F02
+
+# A step that throws leaves the walk marked running with no next step: a
+# walk that has not moved for a while is reported, not waited on forever.
+proc pf_drain_sweeps {c} {
+    set still 0
+    while {[$c file Sweeping]} {
+        update
+        if {[incr still] > 1000000} { error "the walk did not finish" }
+    }
+}
+
+# N shares in the history, one in five with its file on disk and its key
+# row (sealed already): a sealing walk over them settles nothing.
+perf::case F02 "sealing walk over the history's OMEMO shares, one in five with its file on disk and sealed already -- N = shares in the history (files = N/5)" \
+    {small 500 big 10000 insane 100000} {
+    set c [pf_client]
+    set acc [$c account_id]
+    set dir [file join [$c cget -data-dir] attachments]
+    file mkdir $dir
+    set iv [string repeat i 12]; set key [string repeat k 32]
+    set rows {}
+    set ops {}
+    for {set i 0} {$i < $n} {incr i} {
+        set url [aesgcm_url https://up.test.example.com/s$n/f$i.png $iv $key]
+        # A second apart: id-less rows of one sender within a second of
+        # each other are checked against each other as duplicates, which
+        # made the setup quadratic (100,000 rows did not file in 10 min).
+        lappend rows [dict create timestamp [expr {$i * 1000000 + 10}] \
+            chat_jid peer$n@test.example.com from_jid peer$n@test.example.com body "" \
+            server_id "" own_id "" raw_xml "" \
+            attachments [list [dict create url $url type image name f$i.png size "" mime image/png]]]
+        if {$i % 5 == 0} {
+            set hash [$c file UrlHash $url]
+            set fh [open [file join $dir $hash.png] wb]; puts -nonewline $fh x; close $fh
+            lappend ops [::tacky::core::storage::op_module_put_text $acc attachment_key $hash \
+                [list [binary encode base64 $iv] [binary encode base64 $key]]]
+        }
+        if {[llength $rows] >= 500} {
+            $c message messagestore store $rows
+            set rows {}
+        }
+    }
+    if {[llength $rows]} { $c message messagestore store $rows }
+    [$c store] commit $ops
+} {
+    $c file SweepStart seal
+    pf_drain_sweeps $c
+}
+
 file delete -force -- $::pf_work
 exit 0

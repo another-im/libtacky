@@ -2130,12 +2130,19 @@ snit::type tacky_file {
 
     variable SweepJob ""      ;# the `after` of the next SweepStep, or ""
     variable SweepMode ""     ;# seal | unseal while a walk runs, else ""
-    variable SweepQueue {}    ;# {hash url ...} still to walk
+    variable SweepQueue {}    ;# {hash url ...} the walk's entries
+    variable SweepAt 0        ;# index in SweepQueue of the next hash
+    variable SweepFiles {}    ;# hash -> its files, listed once by the first step
+    variable SweepListed 0    ;# whether SweepFiles holds that listing
     variable SweepCount 0     ;# files settled by this walk
     variable SweepTotal 0     ;# entries the walk began with
     variable SweepDone 0      ;# entries walked so far
     typevariable SWEEP_STEP_FILES 4
     typevariable SWEEP_STEP_BYTES 33554432
+    # Entries looked at per step, settled or not: a history of thousands of
+    # shares whose files are gone or sealed already otherwise ran whole in
+    # one turn of the event loop (a store read per sealed one).
+    typevariable SWEEP_STEP_ENTRIES 256
 
     # Start a walk in $mode, replacing one in progress.
     method SweepStart {mode} {
@@ -2154,6 +2161,9 @@ snit::type tacky_file {
         }
         set SweepMode $mode
         set SweepQueue $queue
+        set SweepAt 0
+        set SweepFiles {}
+        set SweepListed 0
         set SweepCount 0
         set SweepTotal [expr {[llength $queue] / 2}]
         set SweepDone 0
@@ -2172,6 +2182,9 @@ snit::type tacky_file {
         set SweepJob ""
         set SweepMode ""
         set SweepQueue {}
+        set SweepAt 0
+        set SweepFiles {}
+        set SweepListed 0
     }
 
     # Whether a walk is still running (a test seam, and the host's patience).
@@ -2190,11 +2203,22 @@ snit::type tacky_file {
         }
         set files 0
         set bytes 0
-        while {[llength $SweepQueue] && $files < $SWEEP_STEP_FILES
-                && $bytes < $SWEEP_STEP_BYTES} {
-            set SweepQueue [lassign $SweepQueue hash url]
+        set seen 0
+        set end [llength $SweepQueue]
+        if {!$SweepListed && $SweepAt < $end} {
+            set SweepFiles [$self AttachListing]
+            set SweepListed 1
+        }
+        while {$SweepAt < $end && $files < $SWEEP_STEP_FILES
+                && $bytes < $SWEEP_STEP_BYTES && $seen < $SWEEP_STEP_ENTRIES} {
+            # An index, not a pop: popping copied the rest of the queue per
+            # entry.
+            set hash [lindex $SweepQueue $SweepAt]
+            set url [lindex $SweepQueue $SweepAt+1]
+            incr SweepAt 2
             incr SweepDone
-            set full [$self CachedFile $hash]
+            incr seen
+            set full [$self SweepFile $hash]
             if {$full eq ""} {
                 # Unsealing, a key row whose file is gone keys nothing: a
                 # new download keeping decrypted lands plaintext. Dropped,
@@ -2224,7 +2248,7 @@ snit::type tacky_file {
             }
         }
         $self EmitSweep
-        if {[llength $SweepQueue]} {
+        if {$SweepAt < $end} {
             set SweepJob [after idle [mymethod SweepStep]]
             return
         }
@@ -2255,6 +2279,42 @@ snit::type tacky_file {
             }
         }
         return $out
+    }
+
+    # The attachments directory read once, as CachedFile would find each
+    # hash's file in it: hash -> its names, the bare hash first.
+    method AttachListing {} {
+        set dir [file join [$self Root -data-dir] attachments]
+        set out [dict create]
+        foreach f [glob -nocomplain -directory $dir -- *] {
+            set tail [file tail $f]
+            set dot [string first . $tail]
+            if {$dot < 0} {
+                dict set out $tail [linsert [dict getdef $out $tail {}] 0 $f]
+            } else {
+                dict lappend out [string range $tail 0 $dot-1] $f
+            }
+        }
+        return $out
+    }
+
+    # CachedFile for the walk, from its listing rather than a directory read
+    # per entry (thousands of entries times thousands of files). A listed
+    # file is checked still there. A hash with no file listed has none,
+    # sealing: a file landing during the walk lands under the mode the walk
+    # serves (p2p_land, the downloads ask OnTheFly then) and a flip of the
+    # mode ends the walk. Unsealing, a miss drops the key row, so it is
+    # looked up on disk again first.
+    method SweepFile {hash} {
+        if {![dict exists $SweepFiles $hash]} {
+            if {$SweepMode eq "unseal"} { return [$self CachedFile $hash] }
+            return ""
+        }
+        foreach f [dict get $SweepFiles $hash] {
+            if {[string match *.part $f] || [string match *.dec $f]} continue
+            if {[file isfile $f]} { return $f }
+        }
+        return [$self CachedFile $hash]
     }
 
     # The cached file for a hash, whatever its extension, or "".

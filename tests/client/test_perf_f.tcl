@@ -145,5 +145,78 @@ test perf-f01-a-range-of-a-plain-cached-download-is-read-without-reading-it-whol
         lappend res sealed=$sealed sealed_same=[expr {$got eq [pf_expected $::pf_bytes]}]
     } -result {plain=1 same=1 whole_reads=1 sealed=1 sealed_same=1}
 
+# F02: the attachment walk
+
+# N messages of the account, each with an OMEMO share of its own whose file
+# was never downloaded.
+proc pf_store_shares {n} {
+    set iv [string repeat i 12]; set key [string repeat k 32]
+    set rows {}
+    for {set i 0} {$i < $n} {incr i} {
+        set url [aesgcm_url https://up.test.example.com/share/f$i.png $iv $key]
+        lappend rows [dict create timestamp [expr {$i + 10}] \
+            chat_jid peer@test.example.com from_jid peer@test.example.com body "" \
+            server_id "" own_id "" raw_xml "" \
+            attachments [list [dict create url $url type image name f$i.png size "" mime image/png]]]
+    }
+    $::_client message messagestore store $rows
+}
+
+proc pf_sweep_events {} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq "file" && [lindex $e 1] eq "<Sweep>"} { lappend out [lrange $e 2 end] }
+    }
+    return $out
+}
+
+test perf-f02-the-seal-walk-reads-the-directory-once-and-steps-through-its-entries \
+    {a sealing walk over 600 shares, one with a plaintext file, finds the file without a directory read per share, and looks at no more than 256 shares a step} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        keep_decrypted 1
+        pf_drain_sweeps
+        set enc [::tacky::omemo::media_encrypt $::png8]
+        set url [aesgcm_url https://up.test.example.com/share/kept.png [dict get $enc iv] [dict get $enc key]]
+        pf_land $url [dict get $enc ct]
+        $::_client message messagestore store [list [dict create timestamp 1 \
+            chat_jid peer@test.example.com from_jid peer@test.example.com body "" \
+            server_id "" own_id "" raw_xml "" \
+            attachments [list [dict create url $url type image name kept.png size "" mime image/png]]]]
+        pf_store_shares 600
+        set full [$::_client file AttachPath $url]
+        set before [expr {[pf_readb $full] eq $::png8}]
+        set ::_emitted {}
+        set globs [pf_calls ::tacky_file::Snit_methodCachedFile {
+            keep_decrypted 0
+            pf_drain_sweeps
+        }]
+        set ev [pf_sweep_events]
+        set last [lindex $ev end]
+        list plain_before=$before sealed=[expr {[pf_readb $full] eq [dict get $enc ct]}] \
+            keyrow=[expr {[$::_client file AttachKeyRow [$::_client file UrlHash $url]] ne {}}] \
+            directory_reads=$globs steps=[llength $ev] \
+            done=[dict get $last -done]/[dict get $last -total] \
+            flag=[[$::_client store] module_get_text [$::_client account_id] file sealed]
+    } -result {plain_before=1 sealed=1 keyrow=1 directory_reads=0 steps=3 done=601/601 flag=1}
+
+test perf-f02-an-unseal-walk-still-drops-the-key-row-of-a-file-that-is-gone \
+    {unsealing, a key row whose file is gone is dropped and one whose file is there is unsealed, as before the listing} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set shares {}
+        foreach name {a.png b.png} {
+            set enc [::tacky::omemo::media_encrypt $::png8]
+            set url [aesgcm_url https://up.test.example.com/share/$name [dict get $enc iv] [dict get $enc key]]
+            pf_land $url [dict get $enc ct]
+            lappend shares $url
+        }
+        lassign $shares gone kept
+        file delete -- [$::_client file AttachPath $gone]
+        keep_decrypted 1
+        pf_drain_sweeps
+        list gone_row=[expr {[$::_client file AttachKeyRow [$::_client file UrlHash $gone]] eq {}}] \
+            kept_row=[expr {[$::_client file AttachKeyRow [$::_client file UrlHash $kept]] eq {}}] \
+            kept_plain=[expr {[pf_readb [$::_client file AttachPath $kept]] eq $::png8}]
+    } -result {gone_row=1 kept_row=1 kept_plain=1}
+
 file delete -force -- $::pf_dir
 cleanupTests
