@@ -1307,11 +1307,12 @@ test file-autofetch-policy-values {anyone admits a stranger; everyone, an unknow
         set out
     } -result {{anyone anyone stranger=1 friend=1 {}} {everyone contacts stranger=0 friend=1 autofetch-blocked} {EVERYONE contacts stranger=0 friend=1 autofetch-blocked} {always contacts stranger=0 friend=1 autofetch-blocked} {{} contacts stranger=0 friend=1 autofetch-blocked} {contacts contacts stranger=0 friend=1 autofetch-blocked} {never never stranger=0 friend=0 autofetch-blocked}}
 
-# A room's sender is room/nick, never a roster item; and since 1.2.2 a
-# room's occupant is no contact whoever the room says is behind the nick
-# (the user, 2026-11-08: a room's pictures and stickers are not fetched by
-# themselves), ourselves excepted. A room's private message comes from the
-# same room/nick.
+# A room's sender is room/nick, never a roster item: judged by the real JID
+# the room shows behind the nick (since 1.3.0-beta6; the user, 2026-11-22:
+# "in MUCs, even from my contacts I don't receive images automatically,
+# and that's a bug"; from 1.2.2 no occupant counted), never by the nick
+# itself. A room's private message comes from the same room/nick. More in
+# test_file_senders.tcl.
 proc af_occupant {room nick {real ""} {self 0}} {
     set item [list -role participant -affiliation member]
     if {$real ne ""} { lappend item -jid $real }
@@ -1323,7 +1324,7 @@ proc af_occupant {room nick {real ""} {self 0}} {
     }]
 }
 
-test file-autofetch-room-occupant-no-contact {contacts policy admits no room occupant, a roster contact by the real JID the room gave neither; our own nick is ourselves} \
+test file-autofetch-room-occupant-who-is-a-contact {contacts policy admits a room occupant whose real JID the room shows to be a mutual contact, and our own nick; an anonymous occupant, a stranger, a nick no one holds and the room itself are refused} \
     {*}$file_env -body {
         af_policy contacts
         af_contact friend@test.example.com both
@@ -1340,7 +1341,7 @@ test file-autofetch-room-occupant-no-contact {contacts policy admits no room occ
              gone=[$::_client file AutofetchAllowed $room/nobody] \
              room=[$::_client file AutofetchAllowed $room] \
              direct=[$::_client file AutofetchAllowed friend@test.example.com/phone]
-    } -result {friend=0 self=1 anonymous=0 stranger=0 gone=0 room=0 direct=1}
+    } -result {friend=1 self=1 anonymous=0 stranger=0 gone=0 room=0 direct=1}
 
 # Since 1.2.2 a service of our own server counts as a contact (the user,
 # 2026-11-08): no localpart, no resource, the account's domain or a

@@ -93,8 +93,9 @@ namespace eval ::tacky::core::wire {
         }
         file {
             accept cancel decline describe download export get_thumbnail keep
-            plain_copy read request_direct set_thumbnail slot transfer_done
-            transfer_progress uncache upload
+            plain_copy read request_direct sender_admitted set_thumbnail slot
+            transfer_done transfer_progress trust_sender trusted_senders
+            uncache untrust_sender upload
         }
         gateway {
             prompt register registration resolve translate unregister
@@ -452,9 +453,13 @@ namespace eval ::tacky::core::wire {
         file/plain_copy {acc}
         file/read {acc}
         file/request_direct {acc chat}
+        file/sender_admitted {acc from}
         file/set_thumbnail {acc data}
         file/slot {acc mime name personal size}
+        file/trust_sender {acc}
+        file/trusted_senders {acc}
         file/uncache {acc}
+        file/untrust_sender {acc}
         file/upload {acc encrypt id path personal}
         gateway/prompt {acc jid}
         gateway/register {acc form jid}
@@ -1242,9 +1247,13 @@ namespace eval ::tacky::core::wire {
         file/plain_copy {acc jid}
         file/read {acc jid}
         file/request_direct {acc jid chat jid}
+        file/sender_admitted {acc jid from jid}
         file/set_thumbnail {acc jid}
         file/slot {acc jid}
+        file/trust_sender {acc jid jid jid room jid}
+        file/trusted_senders {acc jid}
         file/uncache {acc jid}
+        file/untrust_sender {acc jid jid jid room jid}
         file/upload {acc jid peer jid}
         gateway/prompt {acc jid jid jid}
         gateway/register {acc jid jid jid}

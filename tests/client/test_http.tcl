@@ -540,6 +540,22 @@ sticker-both=
 sticker-to=to@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)
 sticker-from=from@example.org is not a mutual contact (attachment_autofetch_stickers is contacts)}
 
+# Since 1.3.0-beta6 a sender the user trusts for auto-download (file
+# trust_sender) passes `contacts` as a contact does, a file's and a
+# sticker's alike (file.tcl AdmitsSender).
+test http-download-auto-trusted-sender {a sender trusted for auto-download passes the contacts policy for a file and a sticker; untrusted again, refused} \
+    {*}$plainEnv -body {
+        tacky account add -acc user@example.com
+        until {[[the_backend] account exists -acc user@example.com]}
+        set c [[the_backend] client user@example.com]
+        set u https://upload.example.com/x.png
+        $c file trust_sender -jid stranger@example.org
+        set res [list [[the_backend] http AutofetchRefusal user@example.com $u stranger@example.org/phone] \
+            [[the_backend] http StickerRefusal user@example.com $u stranger@example.org]]
+        $c file untrust_sender -jid stranger@example.org
+        lappend res [[the_backend] http AutofetchRefusal user@example.com $u stranger@example.org/phone]
+    } -result {{} {} {stranger@example.org/phone is not a mutual contact (attachment_autofetch is contacts)}}
+
 # --- an automatic sticker fetch (attachment_autofetch_stickers) -----------------
 
 # The sticker catalogue's service on our own server counts as a contact

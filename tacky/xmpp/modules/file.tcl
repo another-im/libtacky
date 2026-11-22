@@ -108,13 +108,15 @@ catch {package require tacky::crypto}
 # (AutofetchRefusal: a sender the policy admits, wherever the url is -- a
 # stranger's file never comes by itself under the default `contacts`, not
 # even from our own server, a contact is a mutual one (subscription both,
-# since 1.2.5), and a room's occupant is no contact --
+# since 1.2.5), a room's occupant counts as the contact the room shows
+# behind the nick or the -occupant_id (since 1.3.0-beta6), and a sender
+# the user trusts for auto-download counts as a contact (SenderTrusted) --
 # and a host that is our own server's or allowed by
 # attachment_autofetch_foreign); one the user asked for is never gated. Either gate ends the transfer `idle`.
 #
 # Public API:
 #   $client file download [-url U] [-path P] [-command {cb $localPath}] \
-#       [-auto 0|1] [-from JID]     ;# "" on failure, and for ciphertext
+#       [-auto 0|1] [-from JID] [-occupant_id ID]  ;# "" on failure, and for ciphertext
 #   $client file read     -url U | -path P [-offset N] [-length N]  ;# the plaintext bytes
 #   $client file describe [-url U] [-path P]   ;# what is on disk, no transfer:
 #       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
@@ -185,6 +187,14 @@ snit::type tacky_file {
     typevariable BACKSTOP_MS [expr {6 * 3600 * 1000}]
     typevariable AUTOFETCH_DEFAULT contacts
     typevariable AUTOFETCH_MAX_DEFAULT 5242880
+    # The trusted senders (SenderTrusted): their node, the most entries, an
+    # occupant id's and a nick's most characters.
+    typevariable NS_SENDERS https://ns.another.im/autofetch-senders/0
+    typevariable SENDERS_MAX 500
+    typevariable SENDER_ATTR_MAX 128
+    # The setting's text last parsed, and its entries (TrustedSenders).
+    variable SendersRaw ""
+    variable SendersList {}
 
     variable client
     variable ServiceJid  ""   ;# discovered upload component ("" = none/unknown)
@@ -250,6 +260,17 @@ snit::type tacky_file {
         $client caps addFeature urn:xmpp:hashes:2
         foreach algo [hash_algos] {
             $client caps addFeature urn:xmpp:hash-function-text-names:$algo
+        }
+        # The trusted senders, kept in step with the account's other
+        # devices (pte_seal sync), read at <Ready> once the account has a
+        # list (-lazy), else when another device's comes as an event.
+        if {[catch {
+            $client pte_seal sync autofetch-senders -node $NS_SENDERS -what "trusted senders" \
+                -list "a trusted senders list" -signer verified -stamp [mymethod sendersTs] \
+                -snapshot [mymethod SendersItem] -apply [mymethod ApplySendersItem] \
+                -lazy [mymethod UsesSenders]
+        } err]} {
+            jlog debug "file: trusted senders not synced: $err"
         }
         # Plaintext OMEMO files from a keep-decrypted spell, sealed once.
         if {[catch {$self SealOnce} err]} {
@@ -735,12 +756,23 @@ snit::type tacky_file {
     # sender chose, so under "anyone" a stranger's message reports our IP on
     # arrival. Callers exempt the user's own sends by omitting -auto. This is
     # the sender half of the gate (AutofetchRefusal), wherever the url is.
-    method AutofetchAllowed {from} {
+    # $occId is the message's occupant id in a room (the row's), "" elsewhere.
+    method AutofetchAllowed {from {occId ""}} {
         switch -- [$self AutofetchPolicy] {
             never { return 0 }
             anyone { return 1 }
-            default { return [$self SenderIsContact $from 1] }
+            default { return [$self AdmitsSender $from $occId] }
         }
+    }
+
+    # Whether the `contacts` policy admits $from (attachment_autofetch's and
+    # attachment_autofetch_stickers', here and in http.tcl): a mutual
+    # contact, ourselves or our own server's service (SenderIsContact), or
+    # a sender the user trusts for auto-download (since 1.3.0-beta6,
+    # SenderTrusted): "treat as a contact for auto-download", so it follows
+    # the same policy -- `never` refuses them too.
+    method AdmitsSender {from {occId ""}} {
+        expr {[$self SenderIsContact $from 1 $occId] || [$self SenderTrusted $from $occId]}
     }
 
     # A sender with a subscription either way, or our own account (a file
@@ -749,39 +781,321 @@ snit::type tacky_file {
     # contacts should work if it's mutual contact"), as `attachment_autofetch`
     # and `attachment_autofetch_stickers` judge (AutofetchAllowed, http.tcl
     # AutofetchRefusal and StickerRefusal; the user on stickers: "yes,
-    # stickers too"). A room's occupant
-    # is no contact, whoever is behind the nick (the user, 2026-11-08:
-    # auto-download is from contacts, and a room's pictures and stickers are
-    # not fetched by themselves): room/nick of a room we know -- joined, joining or
-    # bookmarked -- counts only when the room told us the nick is ourselves,
-    # and a room's private message is the same room/nick. Until 1.2.2 an
-    # occupant whose real JID the room showed counted as that contact.
+    # stickers too"). In a room we know -- joined, joining, subscribed or
+    # bookmarked -- the sender is room/nick, and is judged by the real JID
+    # behind it where the room shows one (muc SenderRealJid: by $occId, the
+    # message's occupant id, learnt or here now, else the occupant here
+    # under the nick), never by the nick: an occupant who is a contact
+    # counts as that contact (since 1.3.0-beta6; the user, 2026-11-22: "in
+    # MUCs, even from my contacts I don't receive images automatically, and
+    # that's a bug"; from 1.2.2 to 1.3.0-beta5 no occupant counted but
+    # ourselves). A room's private message is the same room/nick. An
+    # occupant of an anonymous room, or one whose JID the room hid from us,
+    # is no contact.
     # A service of our own server counts as a contact (since 1.2.2; the
     # user, 2026-11-08): a JID with no localpart and no resource whose
     # domain is the account's or a subdomain of it (pubsub.example.org, the
     # sticker catalogue's service, and a pack sheet served from there);
     # another server's service is not, nor a user of ours who is no contact.
-    method SenderIsContact {from {mutual 0}} {
+    method SenderIsContact {from {mutual 0} {occId ""}} {
         if {$from eq "" || ![jid valid $from]} { return 0 }
         if {[$self OwnService $from]} { return 1 }
         set subscribed [expr {$mutual ? {both} : {to from both}}]
         set bare [jid norm [jid bare $from]]
-        set self [jid norm [jid bare [$client cget -jid]]]
-        if {$bare eq $self} { return 1 }
+        set me [jid norm [jid bare [$client cget -jid]]]
+        if {$bare eq $me} { return 1 }
+        if {[$self IsRoom $bare]} {
+            set bare [$self RoomSenderJid $from $occId]
+            if {$bare eq ""} { return 0 }
+            if {$bare eq $me} { return 1 }
+        }
+        return [expr {[$client roster subscription -jid $bare] in $subscribed}]
+    }
+
+    # Whether $bare is a room we know: joined, joining, subscribed or
+    # bookmarked (muc IsKnown, message IsKnownRoom).
+    method IsRoom {bare} {
         set room 0
         catch {set room [$client muc IsKnown $bare]}
         if {!$room} { catch {set room [$client message IsKnownRoom $bare]} }
-        if {$room} {
-            set nick [jid resource $from]
-            if {$nick eq ""
-                    || [catch {$client muc occupant -jid $bare -nick $nick} occ]
-                    || $occ eq "" || [dict getdef $occ jid ""] eq ""
-                    || ![jid valid [dict get $occ jid]]} {
-                return 0
-            }
-            return [expr {[jid norm [jid bare [dict get $occ jid]]] eq $self}]
+        return $room
+    }
+
+    # The real bare JID behind room/nick $from (muc SenderRealJid), "" when
+    # the room shows none.
+    method RoomSenderJid {from occId} {
+        set real ""
+        catch {
+            set real [$client muc SenderRealJid [jid bare $from] [jid resource $from] $occId]
         }
-        return [expr {[$client roster subscription -jid $bare] in $subscribed}]
+        if {$real eq "" || ![jid valid $real]} { return "" }
+        return [jid norm [jid bare $real]]
+    }
+
+    # -- trusted senders (since 1.3.0-beta6) ------------------------------
+    #
+    # The people whose files come by themselves as a contact's do, without
+    # being on the roster (the user, 2026-11-22: "we should have an option
+    # to whitelist a sender (basically we can virtually add them to
+    # contacts)"): "treat as a contact for auto-download", so they follow
+    # attachment_autofetch and attachment_autofetch_stickers exactly as a
+    # contact does -- `never` refuses them too, the host and size rules
+    # apply. This is per sender, not per server: no host list comes back
+    # (the user, 2026-10-27).
+    #
+    # An entry is the person's bare JID ({jid J}) wherever the JID is
+    # known: a 1:1 stranger, or a room's occupant whose real JID the room
+    # shows (muc SenderRealJid), who is then trusted in every room and in
+    # a 1:1 chat alike. A room's occupant whose JID the room hides is kept
+    # by the occupant id that room vouches for ({room R occupant_id O nick
+    # N}, the nick for the list's reader only): trusted in that room alone,
+    # under any nick, and not at all in a room that vouches for no ids
+    # (refused; nothing there tells one person from the next holder of a
+    # nick). A message judged by an entry of the second kind must carry
+    # the occupant id (file download / http download -occupant_id).
+    #
+    # Kept in the account's settings (autofetch_senders, the entries;
+    # autofetch_senders_ts, the stamp in microseconds) and synced to the
+    # account's other devices as a list of pte_seal's on the private node
+    # https://ns.another.im/autofetch-senders/0 (docs/protocol/
+    # autofetch-senders-0.md): sealed, signed by this device or one of ours
+    # the user verified, the newer list replacing the one here whole. A
+    # device without an OMEMO identity keeps its list to itself.
+
+    # The entries, in the order trusted.
+    method TrustedSenders {} {
+        if {[catch {$client setting get -key autofetch_senders} raw]} { return {} }
+        if {$raw ne $SendersRaw} {
+            set SendersRaw $raw
+            set SendersList [SendersParse $raw]
+        }
+        return $SendersList
+    }
+
+    # The list's stamp, 0 for none.
+    method sendersTs {} {
+        if {[catch {$client setting get -key autofetch_senders_ts} ts]
+                || ![string is entier -strict $ts] || $ts < 0} {
+            return 0
+        }
+        return $ts
+    }
+
+    # Whether the user trusts $from for auto-download: its bare JID listed;
+    # in a room the real JID the room shows behind room/nick listed, or the
+    # message's occupant id $occId listed for that room.
+    method SenderTrusted {from {occId ""}} {
+        if {$from eq "" || ![jid valid $from]} { return 0 }
+        set list [$self TrustedSenders]
+        if {![llength $list]} { return 0 }
+        set bare [jid norm [jid bare $from]]
+        if {[$self IsRoom $bare]} {
+            set real [$self RoomSenderJid $from $occId]
+            if {$real ne "" && [SendersFind $list [dict create jid $real]] >= 0} { return 1 }
+            if {$occId eq ""} { return 0 }
+            return [expr {[SendersFind $list [dict create room $bare occupant_id $occId]] >= 0}]
+        }
+        return [expr {[SendersFind $list [dict create jid $bare]] >= 0}]
+    }
+
+    # The entry -jid, or -room with -occupant_id (and -nick), names: the
+    # real JID's entry where the room shows one for that id. An error for
+    # arguments that name nobody, a room's own JID, or an occupant of a
+    # room that vouches for no occupant ids.
+    method SenderEntry {verb opts} {
+        set jid [dict getdef $opts -jid ""]
+        set room [dict getdef $opts -room ""]
+        set occ [dict getdef $opts -occupant_id ""]
+        if {$room ne "" || $occ ne ""} {
+            if {$room eq "" || $occ eq "" || ![jid valid $room]} {
+                error "file $verb: -room and -occupant_id go together"
+            }
+            set room [jid norm [jid bare $room]]
+            if {[string length $occ] > $SENDER_ATTR_MAX} {
+                error "file $verb: -occupant_id is too long"
+            }
+            set real ""
+            catch {set real [$client muc SenderRealJid $room "" $occ]}
+            if {$real ne "" && [jid valid $real]} {
+                return [dict create jid [jid norm [jid bare $real]]]
+            }
+            if {$verb eq "trust_sender"
+                    && ([catch {$client muc TrustsOccupantId $room} ok] || !$ok)} {
+                error "file $verb: $room vouches for no occupant ids"
+            }
+            set nick [string range [dict getdef $opts -nick ""] 0 $SENDER_ATTR_MAX-1]
+            return [dict create room $room occupant_id $occ nick $nick]
+        }
+        if {$jid eq "" || ![jid valid $jid]} { error "file $verb needs -jid, or -room and -occupant_id" }
+        set bare [jid norm [jid bare $jid]]
+        if {[$self IsRoom $bare] && [jid resource $jid] ne ""} {
+            error "file $verb: $jid is a room's occupant; name them by -room and -occupant_id"
+        }
+        if {[$self IsRoom $bare]} { error "file $verb: $bare is a room" }
+        return [dict create jid $bare]
+    }
+
+    tackymethod trusted_senders {args} {
+        return [$self SendersView]
+    }
+
+    # The list as the wire has it (TrustedSender): every field, "" where
+    # the entry has none.
+    method SendersView {} {
+        lmap e [$self TrustedSenders] {
+            dict create jid [dict getdef $e jid ""] room [dict getdef $e room ""] \
+                occupant_id [dict getdef $e occupant_id ""] nick [dict getdef $e nick ""]
+        }
+    }
+
+    # trust_sender -jid J | -room R -occupant_id O ?-nick N?: the sender's
+    # files come by themselves as a contact's do. The list.
+    tackymethod trust_sender {args} {
+        set entry [$self SenderEntry trust_sender $args]
+        set list [$self TrustedSenders]
+        set at [SendersFind $list $entry]
+        if {$at >= 0} {
+            # The same occupant under a newer nick: the name the list shows.
+            if {[dict exists $entry room] && [dict get $entry nick] ne ""
+                    && [dict get [lindex $list $at] nick] ne [dict get $entry nick]} {
+                lset list $at $entry
+                $self SendersChangedHere $list
+            }
+            return [$self SendersView]
+        }
+        if {[llength $list] >= $SENDERS_MAX} {
+            error "file trust_sender: at most $SENDERS_MAX trusted senders"
+        }
+        lappend list $entry
+        $self SendersChangedHere $list
+        return [$self SendersView]
+    }
+
+    # untrust_sender -jid J | -room R -occupant_id O: no longer. For an
+    # occupant whose real JID the room shows, that JID's entry and the
+    # occupant id's both go. The list.
+    tackymethod untrust_sender {args} {
+        set entry [$self SenderEntry untrust_sender $args]
+        set drop [list $entry]
+        if {[dict exists $entry jid] && [dict exists $args -room]} {
+            lappend drop [dict create room [jid norm [jid bare [dict get $args -room]]] \
+                occupant_id [dict get $args -occupant_id]]
+        }
+        set list [$self TrustedSenders]
+        set kept [lmap e $list {
+            set gone 0
+            foreach d $drop { if {[SendersSame $e $d]} { set gone 1 } }
+            expr {$gone ? [continue] : $e}
+        }]
+        if {[llength $kept] != [llength $list]} { $self SendersChangedHere $kept }
+        return [$self SendersView]
+    }
+
+    # sender_admitted -from F ?-occupant_id O?: whether the `contacts`
+    # policy admits F's files (AdmitsSender): a mutual contact, ourselves,
+    # a service of our own server or a trusted sender, a room's occupant by
+    # the real JID the room shows or by the message's occupant id.
+    tackymethod sender_admitted {args} {
+        set from [dict getdef $args -from ""]
+        return [expr {[$self AdmitsSender $from [dict getdef $args -occupant_id ""]] ? 1 : 0}]
+    }
+
+    # A change made here: stamped past the clock and the list's stamp,
+    # kept, told and published.
+    method SendersChangedHere {list} {
+        set now [clock microseconds]
+        set ts [$self sendersTs]
+        $self SetSenders $list [expr {$now > $ts ? $now : $ts + 1}]
+        catch {$client pte_seal publish autofetch-senders}
+    }
+
+    method SetSenders {list ts} {
+        $client setting set -key autofetch_senders -value $list
+        $client setting set -key autofetch_senders_ts -value $ts
+        $client emit file <TrustedSenders> -senders [$self SendersView]
+    }
+
+    # The account uses the list: read its node at <Ready> (-lazy).
+    method UsesSenders {} {
+        expr {[$self sendersTs] > 0}
+    }
+
+    # {ts xml}: what goes to the node.
+    method SendersItem {} {
+        set list [$self TrustedSenders]
+        list [$self sendersTs] [::tacky::core::xml::write [j senders -ns $NS_SENDERS {
+            foreach e $list {
+                if {[dict exists $e jid]} {
+                    j sender -jid [dict get $e jid]
+                } else {
+                    j sender -room [dict get $e room] -occupant-id [dict get $e occupant_id] \
+                        -nick [dict get $e nick]
+                }
+            }
+        }]]
+    }
+
+    # A newer list from another device: it replaces this one whole. An
+    # entry that names no JID or room and id is left out, a repeated one
+    # kept once, past SENDERS_MAX none; an error for XML that is no such
+    # list.
+    method ApplySendersItem {ts xml from} {
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "senders" || [dict get $node ns] ne $NS_SENDERS} {
+            error "not a list of $NS_SENDERS"
+        }
+        set list {}
+        xsearch $node sender -script e {
+            if {[llength $list] >= $SENDERS_MAX} break
+            set jid [xsearch $e -get @jid]
+            set room [xsearch $e -get @room]
+            set occ [xsearch $e -get @occupant-id]
+            if {$jid ne ""} {
+                if {![jid valid $jid] || [jid resource $jid] ne ""} continue
+                set entry [dict create jid [jid norm $jid]]
+            } elseif {$room ne "" && $occ ne "" && [jid valid $room]
+                    && [string length $occ] <= $SENDER_ATTR_MAX} {
+                set entry [dict create room [jid norm [jid bare $room]] occupant_id $occ \
+                    nick [string range [xsearch $e -get @nick] 0 $SENDER_ATTR_MAX-1]]
+            } else {
+                continue
+            }
+            if {[SendersFind $list $entry] < 0} { lappend list $entry }
+        }
+        if {![string is entier -strict $ts] || $ts <= [$self sendersTs]} return
+        $self SetSenders $list $ts
+    }
+
+    # The entries kept as text (the setting), each a dict; what is no
+    # entry left out.
+    proc SendersParse {raw} {
+        if {$raw eq "" || [catch {llength $raw}]} { return {} }
+        set out {}
+        foreach e $raw {
+            if {[catch {dict size $e}]} continue
+            if {[dict exists $e jid] || ([dict exists $e room] && [dict exists $e occupant_id])} {
+                if {[dict exists $e room] && ![dict exists $e nick]} { dict set e nick "" }
+                lappend out $e
+            }
+        }
+        return $out
+    }
+
+    proc SendersSame {a b} {
+        if {[dict exists $a jid] || [dict exists $b jid]} {
+            return [expr {[dict getdef $a jid ""] eq [dict getdef $b jid ""]}]
+        }
+        expr {[dict get $a room] eq [dict get $b room]
+              && [dict get $a occupant_id] eq [dict get $b occupant_id]}
+    }
+
+    proc SendersFind {list entry} {
+        set i 0
+        foreach e $list {
+            if {[SendersSame $e $entry]} { return $i }
+            incr i
+        }
+        return -1
     }
 
     # A service of our own server (SenderIsContact): no localpart, no
@@ -797,18 +1111,19 @@ snit::type tacky_file {
 
     # Why an automatic fetch of $url sent by $from is not made, "" when it
     # is. "never" refuses all. Otherwise the sender must be one the policy
-    # admits -- under `contacts` a mutual contact (since 1.2.5), or
-    # ourselves, never a room's occupant; under `anyone` any sender --
+    # admits -- under `contacts` a mutual contact (since 1.2.5), ourselves,
+    # a room's occupant the room shows to be one of those, or a trusted
+    # sender (AdmitsSender, since 1.3.0-beta6); under `anyone` any sender --
     # wherever the url is (the user, 2026-10-27: "strangers never
     # auto-download"; until then a url on our own server came from anyone),
     # and the url's host our own server's (the account's domain or a
     # subdomain: the upload service, a gateway such as tg.example.org)
     # unless `attachment_autofetch_foreign` allows any.
-    method AutofetchRefusal {url from} {
+    method AutofetchRefusal {url from {occId ""}} {
         if {[$self AutofetchPolicy] eq "never"} {
             return autofetch-blocked
         }
-        if {![$self AutofetchAllowed $from]} { return autofetch-blocked }
+        if {![$self AutofetchAllowed $from $occId]} { return autofetch-blocked }
         if {![$self AutofetchHostAllowed $url]} { return autofetch-foreign }
         return ""
     }
@@ -888,7 +1203,8 @@ snit::type tacky_file {
     }
 
     method download {args} {
-        array set opts {-url "" -path "" -command "" -onerror "" -auto 0 -from ""}
+        array set opts {-url "" -path "" -command "" -onerror "" -auto 0 -from ""
+            -occupant_id ""}
         array set opts $args
         set url $opts(-url)
         set cmd $opts(-command)
@@ -974,6 +1290,7 @@ snit::type tacky_file {
             $self AddWaiter $id $cmd $err
             dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
             dict set Transfers($id) from $opts(-from)
+            dict set Transfers($id) occupant_id $opts(-occupant_id)
             if {$opts(-auto) && [$self AutofetchPolicy] eq "never"} {
                 $self Terminal $id idle autofetch-blocked
                 return
@@ -1021,7 +1338,7 @@ snit::type tacky_file {
         # Gated below the on-disk lookups: tightening the policy must not blank
         # an image already fetched.
         if {$opts(-auto)} {
-            set refusal [$self AutofetchRefusal $url $opts(-from)]
+            set refusal [$self AutofetchRefusal $url $opts(-from) $opts(-occupant_id)]
             if {$refusal ne ""} {
                 set id [$self NewTransfer download $srcKey]
                 $self AddWaiter $id $cmd $err
@@ -1037,6 +1354,7 @@ snit::type tacky_file {
         $self AddWaiter $id $cmd $err
         dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
         dict set Transfers($id) from $opts(-from)
+        dict set Transfers($id) occupant_id $opts(-occupant_id)
         set DownloadByUrl($srcKey) $id
         set fetchUrl $url
         set parsed [aesgcm_parse $url]
@@ -1175,7 +1493,8 @@ snit::type tacky_file {
         set t $Transfers($id)
         set u [dict get $answer url]
         if {[dict get $t auto]} {
-            set refusal [$self AutofetchRefusal $u [dict get $t from]]
+            set refusal [$self AutofetchRefusal $u [dict get $t from] \
+                [dict getdef $t occupant_id ""]]
             if {$refusal ne ""} {
                 $self Terminal $id idle $refusal
                 return

@@ -369,6 +369,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         file/export             string
         file/plain_copy         string
         file/get_thumbnail      {dict {data base64 mime string width int height int}}
+        file/trusted_senders    {list {dict {}}}
+        file/trust_sender       {list {dict {}}}
+        file/untrust_sender     {list {dict {}}}
+        file/sender_admitted    bool
         message/search          {dict {messages {list message} complete bool last int last_chat_jid string last_id string}}
         muc/join                {dict {}}
         muc/get_list            {list {dict {}}}
@@ -717,6 +721,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/<Tail>          {dict {timestamp int}}
         message/<Blocked>       {dict {from string reason string}}
         file/<Sweep>            {dict {done int total int}}
+        file/<TrustedSenders>   {dict {senders {list {dict {}}}}}
         file/<Update>           {dict {id int direction string state string loaded int total int url string localpath string encrypted bool error string transport string peer string message int verified bool}}
         message/<UploadNeeded>  {dict {timestamp int path string}}
         file/<Transfer>         {dict {headers {map string} timeout_ms int max_bytes int}}

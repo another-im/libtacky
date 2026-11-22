@@ -14,6 +14,27 @@ Host-visible
   `moderate`; event `<Moved>`. Types GroupcallVoice and Muc2VoiceInfo;
   GroupcallState gains `voice` and `e2ee`, GroupcallStateParticipant
   `voice` and `occupant_id`, a `call_invite` message `voice`.
+- Trusted senders (since 1.3.0-beta6): `file trust_sender`,
+  `untrust_sender` and `trusted_senders` keep the people whose files and
+  stickers come by themselves as a mutual contact's do, without adding
+  them to the roster ("treat as a contact for auto-download": the same
+  policies, so `never` refuses them too). A bare JID, or a room's
+  occupant whose JID the room hides by the occupant id that room vouches
+  for; event `file <TrustedSenders>`; synced to the account's other
+  devices on the sealed private node `https://ns.another.im/autofetch-senders/0`
+  (docs/protocol/autofetch-senders-0.md). `file sender_admitted` answers
+  the sender half of the auto-download gate for a host's own judgement.
+- `file download` and `http download` take `-occupant_id`, the room
+  message's occupant id, for an automatic download's sender.
+
+Fixes
+- A room's file or sticker from a mutual contact comes by itself again,
+  as in a one-to-one chat: a room's occupant is judged by the real JID the
+  room shows behind them (by the message's occupant id, the JID learnt
+  with it or the occupant now under it, else the occupant now under the
+  nick; never the nick's own words), in MUC, MUC2 channels, MUC/Sub
+  deliveries and the archive's catch-up alike. Since 1.2.2 no occupant
+  counted. An occupant whose JID the room hides is no contact.
 
 Build
 - The LiveKit client is its own crate, `tacky-livekit` (from
