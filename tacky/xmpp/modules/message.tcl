@@ -544,6 +544,13 @@ snit::type tacky_message {
     # {chatJid id ...}, demoted if the answer says the ids were not its own.
     variable ProvisionalSids {}
     typevariable MaxProvisionalSids 1000
+    # A room's archived messages that carry an occupant id, read before the
+    # room vouched for ids or ours there was known (ArchivedOwnOrHold):
+    # room chat -> {serverId occupantId ownId ...}, at most
+    # MaxProvisionalOwn a room. Kept over a reconnect: the rows stay
+    # filed as they were until the room's ids are in.
+    variable ProvisionalOwn {}
+    typevariable MaxProvisionalOwn 1000
     # Chats (-> 1) where an archive copy carrying another copy's stanza-id
     # was filed before that copy (RearchivedRow): where the scan for it
     # runs.
@@ -591,6 +598,9 @@ snit::type tacky_message {
         $client bus subscribe $self muc:<Destroyed> [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Subject> [mymethod OnMucSubject]
         $client bus subscribe $self muc:<RoomInfo> [mymethod OnMucRoomInfo]
+        # A MUC2 room's native join says our occupant id in all its
+        # channels (MyOccupantIdFor).
+        $client bus subscribe $self muc2:<Joined> [mymethod SettleProvisionalOwn]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
         $client bus subscribe $self message:<Status> [mymethod OnOwnStatus]
         $client bus subscribe $self omemo:<SessionReady> \
@@ -8926,6 +8936,8 @@ snit::type tacky_message {
         }
         # A read held while we were not in the room (RoomDisplayed).
         if {![catch {jid norm [jid bare $roomJid]} room]} { $self ReleaseRoomMarker $room }
+        # Our occupant id there is in now (ArchivedOwnOrHold).
+        $self SettleProvisionalOwn
         $self DoMucCatchup ${roomJid}?join
     }
 
@@ -9928,6 +9940,7 @@ snit::type tacky_message {
         dict set RoomFeatures $room [dict get $info features]
         $self SettleProvisionalSids $room
         $self ReleaseRoomMarker $room
+        $self SettleProvisionalOwn
     }
 
     # XEP-0359 §3.1: a <stanza-id by=X/> is X's word only when X says it
@@ -11698,9 +11711,18 @@ snit::type tacky_message {
         return [$client muc my_nick -jid $roomJid]
     }
 
+    # A MUC2 channel's is its room's, one for all its channels (the MUC2
+    # design §3.2): what the room's native join said, where the channel's
+    # own self-presence has not said it yet and the channel vouches for ids.
     method MyOccupantIdFor {roomJid} {
         if {[$self MixChannel $roomJid]} { return [$client mix ParticipantIdOf $roomJid] }
-        return [$client muc my_occupant_id -jid $roomJid]
+        set mine [$client muc my_occupant_id -jid $roomJid]
+        if {$mine eq "" && [$client has muc2]
+                && ![catch {$client muc TrustsOccupantId $roomJid} t] && $t
+                && ![catch {$client muc2 OwnOccupantId $roomJid} o]} {
+            set mine $o
+        }
+        return $mine
     }
 
     # Whether $roomJid is a XEP-0369 channel the account is in (mix.tcl):
@@ -12965,6 +12987,9 @@ snit::type tacky_message {
                 }
             }
             if {$known ne "" && ![dict get $known sealed]} {
+                # A room's row of ours filed as another's before the room
+                # vouched for our occupant id (ArchivedOwnOrHold).
+                if {[IsRoomChatJid $chatJid]} { $self ArchivedOwnOrHold $chatJid $serverId $msgNode }
                 return [dict create verdict duplicate timestamp $ts \
                     stored_ts [dict get $known timestamp] clock $tsClock \
                     sid_filled 0 sealed 0]
@@ -13009,7 +13034,11 @@ snit::type tacky_message {
             if {[IsRoomChatJid $chatJid]} {
                 set ownId [$self PendingOwnIdOf $chatJid $msgNode]
                 if {$ownId eq ""} { set ownId [$self ArchivedOwnIdOf $chatJid $msgNode] }
-                if {$ownId ne ""} { lappend idArgs -own_id $ownId }
+                if {$ownId ne ""} {
+                    lappend idArgs -own_id $ownId
+                } else {
+                    $self ArchivedOwnOrHold $chatJid $serverId $msgNode
+                }
             }
             set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
             # A peer's 1:1 message whose row took another id by our account
@@ -13203,6 +13232,92 @@ snit::type tacky_message {
         set id [xsearch $msgNode -get @id]
         if {$id eq ""} { set id [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] }
         return $id
+    }
+
+    # A room's archived message that ArchivedOwnIdOf could not call ours
+    # because the room had not vouched for occupant ids yet (its
+    # disco#info not in: a gateway still loading answers `wait`) or our
+    # own id there was not known yet (the page read before our 110
+    # self-presence, or a MUC2 channel's before its room's join): its
+    # archive id, the id it carries and its own id are held
+    # (ProvisionalOwn) until both are in (SettleProvisionalOwn), and the
+    # row is ours then if the id is ours, as its live copy would have been
+    # (issue #50: a message written from another client of the account
+    # while this one was away showed as someone else's). Where both are
+    # in already, a row of ours the archive names again (a page read
+    # before, its copy a duplicate now) is made ours (RemarkArchivedOwn).
+    # The nick never decides: only the id the room vouches for does.
+    method ArchivedOwnOrHold {chatJid serverId msgNode} {
+        if {$serverId eq "" || [xsearch $msgNode -get @type] ne "groupchat"} return
+        regsub {\?join$} $chatJid {} room
+        if {[$self MixChannel $room]} return
+        set raw [stanza_occupant_id $msgNode]
+        if {$raw eq ""} return
+        set ownId [xsearch $msgNode -get @id]
+        if {$ownId eq ""} { set ownId [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] }
+        if {$ownId eq ""} return
+        set occ [$self OccupantIdOf $msgNode]
+        set myOcc [expr {[catch {$self MyOccupantIdFor $room} o] ? "" : $o}]
+        if {$occ ne "" && $myOcc ne ""} {
+            if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
+            return
+        }
+        # A room that answered without the feature vouches for none.
+        if {![catch {$client muc RoomInfoOf $room} info] && [dict getdef $info fetched 0]
+                && ![$client muc TrustsOccupantId $room]} return
+        set held [dict getdef $ProvisionalOwn $chatJid {}]
+        if {[llength $held] >= 3 * $MaxProvisionalOwn} return
+        dict set ProvisionalOwn $chatJid [list {*}$held $serverId $raw $ownId]
+    }
+
+    # The same for a room's live copy (muc.tcl OnGroupchatMessage: the
+    # history its join replays, our other device's message): its row is
+    # found by the room's stanza-id on it.
+    method RoomCopyOwnOrHold {chatJid stanza} {
+        regsub {\?join$} $chatJid {} room
+        foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
+            if {[jid matches-bare [xsearch $sid -get @by] $room]} {
+                $self ArchivedOwnOrHold $chatJid [xsearch $sid -get @id] $stanza
+                return
+            }
+        }
+    }
+
+    # The rooms whose ids came in since (the room's disco#info answered,
+    # our self-presence, a MUC2 room's native join): each held message
+    # (ArchivedOwnOrHold) of a room that vouches for occupant ids now and
+    # whose id there is ours becomes ours; one of a room that still waits
+    # stays held, one of a room that vouches for none is let go.
+    method SettleProvisionalOwn {args} {
+        dict for {chatJid held} $ProvisionalOwn {
+            regsub {\?join$} $chatJid {} room
+            if {[catch {$client muc TrustsOccupantId $room} trusted]} { set trusted 0 }
+            if {!$trusted} {
+                if {![catch {$client muc RoomInfoOf $room} info] && [dict getdef $info fetched 0]} {
+                    dict unset ProvisionalOwn $chatJid
+                }
+                continue
+            }
+            set myOcc [expr {[catch {$self MyOccupantIdFor $room} o] ? "" : $o}]
+            if {$myOcc eq ""} continue
+            dict unset ProvisionalOwn $chatJid
+            foreach {serverId occ ownId} $held {
+                if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
+            }
+        }
+    }
+
+    # The row of a room's archived message $serverId, filed as another's,
+    # made ours: own id $ownId and occupant id $occ, outgoing, not unread;
+    # the host hears it as a patch of the row (<Edited>) and the chat's
+    # tail again. Nothing when no such row is another's, or a row of the
+    # chat holds that own id already.
+    method RemarkArchivedOwn {chatJid serverId ownId occ} {
+        set ts [$messagestore markArchivedOwn $chatJid $serverId $ownId $occ]
+        if {$ts eq ""} return
+        jlog debug "MAM: $chatJid's archived '$serverId' is ours by our occupant id"
+        $self EmitMessagePatch $chatJid $ts
+        $self EmitTail $chatJid
     }
 
     # Whether a room's copy of a message ($chatJid room?join; its reflection
