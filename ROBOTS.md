@@ -1890,6 +1890,17 @@ A participant's screen is the ParticipantUpdate track with source 3,
 unmuted (`TheirScreen`); its video goes to the state's `screen`, found
 through the subscriber offer's msid track sid (`MsidTrack`).
 
+**The LiveKit engine (2026-11-22).** The SFU half of a call
+(WebSocket, session, pcs, tracks, mute, camera, screen share, deafening,
+speakers, the subscription gate, `<State>`) is `tacky/xmpp/modules/livekit.tcl`,
+a snit macro (`livekit_engine NS`) that matrixrtc.tcl and muc2voice.tcl each
+expand, keeping their own `Sess` and constants (NS) and answering its hooks
+(`Live`, `SelfKey`, `PeerJid`, `LeftMember`, `JoinE2ee`, `SessJoined`,
+`SessPeers`, `TickHook`, `LeaveSignal`, `LeaveDone`, `GetKeys`, `StateExtra`, ...,
+listed in its header). It sorts before both module files, so it is defined
+first. A MUC2 voice channel uses it through `tacky::livekit` alone, so a
+`WITH_MATRIXRTC=0` build keeps voice channels.
+
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt

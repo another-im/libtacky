@@ -15,10 +15,15 @@
 # handed to the others over Olm to-device messages. This module does the
 # Matrix half: the membership (both generations, read and written), the
 # focus, the token, the ring, the key policy's actions, the rows and the
-# host's events. The native half is tacky::matrixrtc (the LiveKit client's
-# binding ext/livekit under that name, over the crate tacky-livekit): the LiveKit signalling codec and state machine
-# (`session`), the frame cryptor and key ring (`cryptor`) and the key
-# policy (`policy`), driven from here; the SFU's WebSocket is
+# host's events. The SFU half (the WebSocket, the session, the two pcs,
+# the tracks, mute, camera, screen share, speakers, <State>) is livekit.tcl's
+# engine, expanded here (livekit_engine) and shared with muc2voice.tcl's
+# voice channels, this module answering its hooks (the members, the frame
+# E2EE, the key policy's tick, the leave). The native half is
+# tacky::matrixrtc (the LiveKit client's binding ext/livekit under that
+# name, over the crate tacky-livekit): the LiveKit signalling codec and
+# state machine (`session`), the frame cryptor and key ring (`cryptor`) and
+# the key policy (`policy`), driven from here; the SFU's WebSocket is
 # tacky::core::net::ws, the PeerConnections tacky::media's. The frames are
 # encrypted through tacky::media::e2ee (media_e2ee.tcl) on every backend:
 # the cryptor's frame function on the pcs where the backend takes one
@@ -230,8 +235,126 @@ snit::type tacky_matrixrtc {
         cancel_instance_timers $selfns
     }
 
-    proc J {cmd args} { tailcall ::tacky::xmpp::matrix::$cmd {*}$args }
-    proc V {name} { set ::tacky::xmpp::client::matrixrtc::$name }
+    # =====================================================================
+    # The LiveKit client half (livekit.tcl) and what it asks of us
+    # =====================================================================
+
+    livekit_engine ::tacky::xmpp::client::matrixrtc
+
+    method Kind {jid} { return matrixrtc }
+    method LogTag {} { return matrixrtc }
+
+    # Our member key (user|device), our LiveKit identity when the SFU names
+    # none (user:device), our nick (the Matrix user).
+    method SelfKey {jid} {
+        lassign [$self Me] me dev
+        return $me|$dev
+    }
+    method SelfIdentity {jid} { join [$self Me] : }
+    method MeNick {jid} { lindex [$self Me] 0 }
+
+    # A member's JID: the Matrix user's at the gateway.
+    method PeerJid {jid m} { MxidJid [dict get $m user] [$self Gateway $jid] }
+
+    # A member gone (KEY user|device): {user identity peer}, its identity
+    # from what the room still holds of it, else user:device.
+    method LeftMember {jid key} {
+        lassign [split $key |] user dev
+        set m [dict getdef [$self MembersOf $jid] $key ""]
+        set identity [expr {$m eq "" ? "$user:$dev" : [IdentityOf $m]}]
+        list $user $identity [MxidJid $user [$self Gateway $jid]]
+    }
+
+    # The frame E2EE at the JoinResponse (SELF our identity): 0 when the
+    # device cannot encrypt (Element encrypts every call's frames).
+    method JoinE2ee {jid e me} {
+        # The frame E2EE: our cryptor through the backend's frame hook, or
+        # the backend's own cryptor; neither is no call (Element encrypts
+        # every call's frames).
+        set c [$self Lk cryptor new -keyring-size 256 -key-size 128 -ratchet-window 8]
+        dict set Sess $jid cryptor $c
+        set mode ""
+        catch {
+            package require tacky::media::e2ee
+            set mode [::tacky::media::e2ee::open $jid -self $me \
+                -cryptor [list ::tacky::xmpp::client::matrixrtc::Cryptor $c $me] \
+                -on-state [mymethod OnFrameState] -emit [list $client emit calls] \
+                -ratchet-window 8 -failure-tolerance 10 -key-ring-size 256]
+        } err
+        if {$mode eq ""} {
+            $self Fail $jid no-e2ee "this device's media cannot encrypt a MatrixRTC call"
+            return 0
+        }
+        dict set Sess $jid e2ee $mode
+        if {$mode ne "transform"} {
+            # The backend's cryptor does the work; ours is not needed.
+            catch {$self Lk cryptor free $c}
+            dict set Sess $jid cryptor ""
+        }
+        if {[dict getdef $e sif_trailer ""] ne ""} {
+            $self E2ee sif $jid [dict get $e sif_trailer]
+        }
+        foreach {identity index key} [dict getdef [dict get $Sess $jid] pending_keys {}] {
+            $self E2ee set_key $jid $identity $index $key
+        }
+        dict set Sess $jid pending_keys {}
+        dict set Sess $jid policy [$self Lk policy new [clock milliseconds]]
+        return 1
+    }
+
+    method SessJoined {jid} {
+        $self SaveRow $jid
+        $self SettleRows $jid joined
+    }
+
+    method SessPeers {jid} { $self PolicyMembership $jid }
+
+    method TickHook {jid now} {
+        if {[dict get $Sess $jid policy] ne ""} {
+            $self RunKeyActions $jid [$self Lk policy tick [dict get $Sess $jid policy] $now]
+        }
+    }
+
+    # Leaving: our membership's leave, and the delayed leave cancelled.
+    method LeaveSignal {jid s} {
+        set sent [expr {[dict get $s event_id] ne ""}]
+        if {$sent || [dict get $s delay_id] ne ""} {
+            lassign [$self LeaveContent $jid] content opts
+            dict set Sess $jid left_sent 1
+            $self Send $jid [$self MemberType $jid] $content $opts [myproc Ignore]
+        }
+        if {[dict get $s delay_id] ne ""} {
+            $self Iq set [$self Gateway $jid] [j delayed -ns $::tacky::xmpp::client::matrixrtc::NS \
+                -id [dict get $s delay_id] -action cancel] [myproc Ignore]
+        }
+    }
+
+    # Out: the call's row in the chat, and our module_state row gone.
+    method LeaveDone {jid s reason} {
+        set since [dict get $s since]
+        set declined [expr {$reason eq "declined"}]
+        if {($since > 0 || $declined) && [$client has message]} {
+            set call [dict create state [expr {$declined ? "declined" : "ended"}] \
+                direction [expr {[dict get $s ours] ? "out" : "in"}] \
+                duration_ms [expr {$declined || $since <= 0 ? 0 : ([clock microseconds] - $since) / 1000}] \
+                video [dict get $s video] sid [$self InviteId $jid] reason ""]
+            catch {$client message log_call -chat [$self ChatOf $jid] -call $call}
+        }
+        $self ForgetRow $jid
+    }
+
+    method GetKeys {} { dict keys $Ev }
+
+    # The members who declined our ring, at the gateway.
+    method StateExtra {jid st} {
+        if {![dict exists $Sess $jid]} { return $st }
+        set declined {}
+        foreach who [dict keys [dict getdef [dict get $Sess $jid] declined {}]] {
+            lappend declined [MxidJid $who [$self Gateway $jid]]
+        }
+        dict set st declined $declined
+        return $st
+    }
 
     # =====================================================================
     # Predicates and settings
@@ -308,57 +431,10 @@ snit::type tacky_matrixrtc {
     method Me {} { list [[$self Matrix] OwnMxid] [[$self Matrix] OwnDevice] }
 
     # =====================================================================
-    # The seam: tacky::matrixrtc, tacky::core::net::ws, tacky::media
+    # The seam: tacky::matrixrtc, the LiveKit client livekit.tcl drives
     # =====================================================================
 
     method Lk {args} { ::tacky::matrixrtc {*}$args }
-
-    method WsConnect {url cmd ev} {
-        set net [$self Net]
-        set opts {}
-        if {[dict get $net proxy] ne ""} { lappend opts -proxy [dict get $net proxy] }
-        if {[dict get $net cafile] ne ""} { lappend opts -cafile [dict get $net cafile] }
-        if {[llength [dict get $net overrides]]} { lappend opts -overrides [dict get $net overrides] }
-        ::tacky::core::net::ws::connect $url {*}$opts \
-            -timeout $::tacky::xmpp::client::matrixrtc::WS_TIMEOUT_MS -command $cmd -event $ev
-    }
-
-    # How the account reaches the SFU and the JWT service, as its XMPP
-    # stream reaches its server: its route (the SOCKS5 proxy its proxy, Tor
-    # or I2P setting makes, account.tcl Route; "" for direct), the PEM
-    # anchors it trusts beside the platform's (-tls-ca, the first) and the
-    # certificates its user accepted (CERTPIN, -tls-overrides). With a route
-    # nothing is dialled around it. {proxy P cafile F overrides L}.
-    method Net {} {
-        set net [dict create proxy "" cafile "" overrides {}]
-        if {![catch {$client cget -proxy} route]} { dict set net proxy $route }
-        if {![catch {$client cget -tls-ca} ca]} { dict set net cafile [lindex $ca 0] }
-        if {![catch {$client cget -tls-overrides} ov]} { dict set net overrides $ov }
-        return $net
-    }
-
-    method Media {args} { ::tacky::media {*}$args }
-
-    # Whether the media backend can carry an encrypted call: it hands us
-    # its frames (frameTransform) or encrypts them itself (frameCryptor);
-    # tacky::media::e2ee picks.
-    method FrameCapable {} {
-        if {[catch {package require tacky::media::e2ee}]} { return 0 }
-        expr {[::tacky::media::e2ee::mode -cryptor [expr {$Native ? "lk" : ""}]] ne ""}
-    }
-
-    # tacky::media::e2ee's verb on JID's call; a call whose frame E2EE is
-    # not open (keys before the JoinResponse are kept by OnKey) is logged.
-    method E2ee {verb jid args} {
-        if {[catch {::tacky::media::e2ee::$verb $jid {*}$args} err]} {
-            jlog warn "matrixrtc: $jid: frame e2ee $verb: $err"
-            return 0
-        }
-        return 1
-    }
-
-    # Our own participant id in the SFU's room (the JoinResponse's).
-    method SelfId {jid} { dict getdef [dict get $Sess $jid] self_identity "" }
 
     # =====================================================================
     # Pure: membership, hashes, focus, contents
@@ -527,81 +603,6 @@ snit::type tacky_matrixrtc {
     proc IdentityOf {m} {
         if {[dict get $m gen] eq "B"} { return [RtcIdentity [dict get $m user] [dict get $m id]] }
         return "[dict get $m user]:[dict get $m device]"
-    }
-
-    # Whether URL may be a focus or a JWT service: SCHEME, no credentials,
-    # a host that is no address of this machine or a private network's
-    # unless PRIVATE.
-    proc UrlOk {url schemes private} {
-        if {![regexp -nocase {^([a-z]+)://([^/?#]*)} $url -> scheme auth]} { return 0 }
-        if {[string tolower $scheme] ni $schemes} { return 0 }
-        if {[string first @ $auth] >= 0 || $auth eq ""} { return 0 }
-        if {$private} { return 1 }
-        set host [string tolower $auth]
-        if {[regexp {^\[([^\]]*)\]} $host -> h6]} {
-            set host $h6
-        } else {
-            regsub {:[0-9]+$} $host {} host
-        }
-        if {$host in {localhost ip6-localhost} || [string match *.localhost $host]
-                || [string match *.local $host] || [string match *.internal $host]} { return 0 }
-        if {[regexp {^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$} $host -> a b]} {
-            if {$a in {0 10 127} || $a >= 224} { return 0 }
-            if {$a == 169 && $b == 254} { return 0 }
-            if {$a == 172 && $b >= 16 && $b <= 31} { return 0 }
-            if {$a == 192 && $b == 168} { return 0 }
-            if {$a == 100 && $b >= 64 && $b <= 127} { return 0 }
-            return 1
-        }
-        if {[string first : $host] >= 0} {
-            if {$host in {::1 ::}} { return 0 }
-            if {[regexp -nocase {^(fc|fd|fe8|fe9|fea|feb|ff)} $host]} { return 0 }
-            if {[string match -nocase ::ffff:* $host]} { return 0 }
-        }
-        return 1
-    }
-
-    # The JoinResponse's ICE servers ({urls {U ..} username N credential C}
-    # each, as RTCIceServer has them) as tacky::media takes them: one
-    # stun:, stuns:, turn: or turns: URL per entry, a TURN server's
-    # username and credential percent-encoded into it (turn:N:C@host:port
-    # ?transport=udp; the remote backend moves them out again for the
-    # page). Another scheme, or a URL with credentials of its own, is
-    # left out; 64 at most (tacky_media.h).
-    proc IceUrls {servers} {
-        set out {}
-        foreach srv $servers {
-            if {[catch {dict get $srv urls} urls]} continue
-            set user [dict getdef $srv username ""]
-            set pass [dict getdef $srv credential ""]
-            foreach url $urls {
-                if {![regexp -nocase {^(stuns?|turns?):(?://)?([^@/?#[:space:]]+)(\?transport=(?:udp|tcp))?$} \
-                        $url -> scheme hostport query]} continue
-                set scheme [string tolower $scheme]
-                set userinfo ""
-                if {$scheme in {turn turns} && $user ne ""} {
-                    set userinfo "[PctEncode $user]:[PctEncode $pass]@"
-                }
-                if {$scheme in {stun stuns}} { set query "" }
-                lappend out "$scheme:$userinfo$hostport$query"
-                if {[llength $out] >= 64} { return $out }
-            }
-        }
-        return $out
-    }
-
-    # TEXT's UTF-8 bytes outside RFC 3986's unreserved set as %XX
-    # (extdisco.tcl's UrlEncode).
-    proc PctEncode {text} {
-        set out ""
-        foreach c [split [encoding convertto utf-8 $text] ""] {
-            if {[regexp {[A-Za-z0-9._~-]} $c]} {
-                append out $c
-            } else {
-                append out [format "%%%02X" [scan $c %c]]
-            }
-        }
-        return $out
     }
 
     # The focus for a call in a room whose live members are LIVE (oldest
@@ -1340,12 +1341,6 @@ snit::type tacky_matrixrtc {
         }] [mymethod OnRoomState $jid $n]
     }
 
-    # The session JID still the one generation N started (a callback for
-    # an earlier one is dropped).
-    method Current {jid n} {
-        expr {[dict exists $Sess $jid] && [dict get $Sess $jid gen_n] == $n}
-    }
-
     method OnRoomState {jid n verdict answer} {
         if {![$self Current $jid $n]} return
         if {$verdict eq "ok"} {
@@ -1675,202 +1670,8 @@ snit::type tacky_matrixrtc {
     }
 
     # =====================================================================
-    # The SFU: WebSocket and signalling
+    # A call's frames: their state, and the keys that came
     # =====================================================================
-
-    method Connect {jid url jwt {reconnect 0}} {
-        set s [dict get $Sess $jid]
-        set n [dict get $s gen_n]
-        dict set Sess $jid jwt $jwt
-        dict set Sess $jid sfu $url
-        if {[dict get $s lk] eq ""} {
-            dict set Sess $jid lk [$self Lk session new -protocol [V PROTOCOL] -sdk tacky \
-                -version [package present tacky::xmpp::client] -auto-subscribe 1]
-        }
-        set lk [dict get $Sess $jid lk]
-        set opts {}
-        # The session resumes with the sid of its own Joined.
-        if {$reconnect} { lappend opts -reconnect 1 }
-        set wsUrl [$self Lk session connect_url $lk $url $jwt {*}$opts]
-        if {[dict get $s state] eq "joining"} { dict set Sess $jid state connecting }
-        $self Touch $jid
-        if {[info commands ::tacky::core::net::ws::connect] eq ""} {
-            $self Fail $jid "" "this build has no WebSocket client"
-            return
-        }
-        if {[catch {$self WsConnect $wsUrl [mymethod OnWsOpen $jid $n] [mymethod OnWsEvent $jid $n]} h]} {
-            $self Fail $jid "" "the call's server could not be reached: $h"
-            return
-        }
-        dict set Sess $jid ws $h
-    }
-
-    # tacky::core::net::ws's answer to the dial: {ok 1 ...} or {ok 0 kind K
-    # error E} (H gone). An answer for a socket no longer the session's
-    # (a resume dialled since) is nothing.
-    method OnWsOpen {jid n h r} {
-        if {![$self Current $jid $n] || [dict get $Sess $jid ws] ne $h} return
-        if {![dict getdef $r ok 0]} {
-            dict set Sess $jid ws ""
-            $self WsLost $jid [dict getdef $r error "no connection"]
-            return
-        }
-        $self Flush $jid
-        $self ArmTick $jid
-    }
-
-    # The socket's events: binary frames for the session; `error` says what
-    # ended it and `close` (always last, H gone after it) ends it.
-    method OnWsEvent {jid n h ev} {
-        if {![$self Current $jid $n] || [dict get $Sess $jid ws] ne $h} return
-        switch -- [dict get $ev type] {
-            binary {
-                set events [$self Lk session feed [dict get $Sess $jid lk] [dict get $ev data]]
-                foreach e $events { $self OnLk $jid $e }
-                if {[dict exists $Sess $jid]} { $self Flush $jid }
-            }
-            error {
-                dict set Sess $jid ws_error [dict get $ev error]
-            }
-            close {
-                set why [dict getdef $Sess $jid ws_error ""]
-                if {$why eq ""} { set why [dict getdef $ev reason ""] }
-                if {$why eq ""} { set why "closed ([dict getdef $ev code 1006])" }
-                dict set Sess $jid ws_error ""
-                $self WsLost $jid $why
-            }
-        }
-    }
-
-    # The session's queued frames to the SFU.
-    method Flush {jid} {
-        set s [dict get $Sess $jid]
-        if {[dict get $s lk] eq "" || [dict get $s ws] eq ""} return
-        foreach frame [$self Lk session out [dict get $s lk]] {
-            if {[catch {[dict get $s ws] send -binary $frame} err]} {
-                jlog inform "matrixrtc: a frame to $jid's SFU not sent: $err"
-            }
-        }
-    }
-
-    method ArmTick {jid} {
-        set t [dict get $Sess $jid tick]
-        if {$t ne ""} { after cancel $t }
-        dict set Sess $jid tick [after [V TICK_MS] [mymethod Tick $jid [dict get $Sess $jid gen_n]]]
-    }
-
-    method Tick {jid n} {
-        if {![$self Current $jid $n]} return
-        dict set Sess $jid tick ""
-        set now [clock milliseconds]
-        set s [dict get $Sess $jid]
-        if {[dict get $s lk] ne ""} {
-            foreach e [$self Lk session tick [dict get $s lk] $now] { $self OnLk $jid $e }
-        }
-        if {![dict exists $Sess $jid]} return
-        if {[dict get $Sess $jid policy] ne ""} {
-            $self RunKeyActions $jid [$self Lk policy tick [dict get $Sess $jid policy] $now]
-        }
-        if {![dict exists $Sess $jid]} return
-        $self CryptorEvents $jid $now
-        $self RetryHeld $jid
-        $self Flush $jid
-        $self ArmTick $jid
-    }
-
-    # A WebSocket gone: resumed with the session's sid after the next
-    # back-off delay, while RESUME_BUDGET_MS since the drop allows it (an
-    # SFU restarting takes seconds; tries at once would all miss it).
-    method WsLost {jid why} {
-        set s [dict get $Sess $jid]
-        dict set Sess $jid ws ""
-        if {[dict get $s state] eq "leaving"} return
-        if {[dict get $s state] eq "connecting" && [dict get $s sid] eq ""} {
-            $self Fail $jid "" "the call's server dropped us ($why)"
-            return
-        }
-        if {[dict get $s resume] ne ""} return
-        set now [clock milliseconds]
-        set lost [dict get $s lost_at]
-        if {$lost eq ""} {
-            set lost $now
-            dict set Sess $jid lost_at $now
-        }
-        set tries [dict get $s tries]
-        set delays [V RESUME_DELAYS_MS]
-        set delay [lindex $delays [expr {min($tries, [llength $delays] - 1)}]]
-        if {$now - $lost + $delay > [V RESUME_BUDGET_MS]} {
-            $self Fail $jid "" "the call's server could not be reached again ($why)"
-            return
-        }
-        dict set Sess $jid tries [expr {$tries + 1}]
-        dict set Sess $jid state resuming
-        $self Touch $jid
-        jlog inform "matrixrtc: $jid's SFU connection lost ($why); resuming in $delay ms"
-        dict set Sess $jid resume [after $delay [mymethod Resume $jid [dict get $s gen_n]]]
-    }
-
-    method Resume {jid n} {
-        if {![$self Current $jid $n]} return
-        dict set Sess $jid resume ""
-        if {[dict get $Sess $jid state] ne "resuming"} return
-        $self Connect $jid [dict get $Sess $jid sfu] [dict get $Sess $jid jwt] 1
-    }
-
-    # One event of the LiveKit session.
-    method OnLk {jid e} {
-        if {![dict exists $Sess $jid]} return
-        switch -- [dict get $e type] {
-            Joined           { $self OnJoined $jid $e }
-            Reconnected      {
-                dict set Sess $jid state joined
-                dict set Sess $jid tries 0
-                dict set Sess $jid lost_at ""
-                $self Touch $jid
-            }
-            SubscriberOffer  { $self OnSubscriberOffer $jid [dict get $e sdp] }
-            PublisherAnswer  {
-                $self MediaCatch $jid setRemoteDescription [$self Pc $jid pub] -sdp [dict get $e sdp] -type answer
-            }
-            Trickle          { $self OnTrickle $jid $e }
-            ParticipantUpdate { $self OnParticipants $jid [dict getdef $e participants [list $e]] }
-            TrackPublished {
-                # Our track's sid at the SFU, for its mute (SetVideo, SetMute).
-                set sid [dict getdef [dict getdef $e track {}] sid ""]
-                if {$sid ne ""} { dict set Sess $jid published [dict get $e cid] $sid }
-            }
-            Speakers         { $self OnSpeakers $jid [dict getdef $e speakers {}] }
-            TrackUnpublished - Quality - Pong {}
-            RefreshToken     { dict set Sess $jid jwt [dict get $e jwt] }
-            Leave {
-                switch -- [dict getdef $e action DISCONNECT] {
-                    RESUME    { $self WsLost $jid "the server asked us to resume" }
-                    RECONNECT {
-                        # A full rejoin: a new token, a new session.
-                        $self Teardown $jid 1
-                        dict set Sess $jid state joining
-                        dict set Sess $jid sid ""
-                        $self FetchToken $jid
-                    }
-                    default { $self Leave $jid "the call's server ended the call" }
-                }
-            }
-            Timeout { $self WsLost $jid "the call's server stopped answering" }
-            default { jlog debug "matrixrtc: LiveKit [dict get $e type] ignored" }
-        }
-    }
-
-    method Pc {jid which} { dict getdef [dict get $Sess $jid pcs] $which "" }
-
-    # The pc a page's report names by its sid ("<jid>#sub" or "#pub"),
-    # for calls.tcl RemotePc; "" when none.
-    method RemotePc {sid} {
-        set i [string last # $sid]
-        if {$i < 0} { return "" }
-        set jid [string range $sid 0 [expr {$i - 1}]]
-        if {![dict exists $Sess $jid]} { return "" }
-        return [$self Pc $jid [string range $sid [expr {$i + 1}] end]]
-    }
 
     # tacky::media::e2ee: a participant's frames went bad (decryptionFailed,
     # missingKey) or came back (ok), as the host's or the page's cryptor
@@ -1896,34 +1697,6 @@ snit::type tacky_matrixrtc {
         }
     }
 
-    # Our cryptor's reports (transform mode; a host's or a page's cryptor
-    # reports frameCryptorState itself): an index of a participant's that
-    # failed past the tolerance is decryptionFailed, a bound track whose
-    # participant's key has not come in KEY_WAIT_MS is missingKey, fed to
-    # tacky::media::e2ee as the backend's state would be.
-    method CryptorEvents {jid now} {
-        set s [dict get $Sess $jid]
-        if {[dict get $s e2ee] ne "transform" || [dict get $s cryptor] eq ""} return
-        if {[catch {$self Lk cryptor events [dict get $s cryptor]} events]} { set events {} }
-        foreach e $events {
-            if {[dict getdef $e type ""] ne "undecryptable"} continue
-            set who [dict getdef $e participant ""]
-            if {$who eq ""} continue
-            catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
-                track "" participant $who state decryptionFailed]}
-        }
-        if {![dict exists $Sess $jid]} return
-        dict for {who since} [dict get $Sess $jid key_wait] {
-            if {[dict exists [dict get $Sess $jid got_keys] $who]} {
-                dict unset Sess $jid key_wait $who
-            } elseif {$now - $since >= [V KEY_WAIT_MS]} {
-                dict unset Sess $jid key_wait $who
-                catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
-                    track "" participant $who state missingKey]}
-            }
-        }
-    }
-
     # A participant's key came (transform mode): frames that were bad are
     # taken to be good again, the cryptor saying so anew if they are not.
     method KeyCame {jid identity} {
@@ -1934,471 +1707,6 @@ snit::type tacky_matrixrtc {
             catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
                 track "" participant $identity state ok]}
         }
-    }
-
-    # Every call left, REASON on <Left>: what account.tcl asks (through
-    # groupcall LeaveAll) when the account's connections move behind a
-    # proxy, which a call's media could not follow.
-    method LeaveAll {reason} {
-        foreach jid [dict keys $Sess] { catch {$self Leave $jid $reason} }
-    }
-
-    method MediaCatch {jid args} {
-        if {[catch {$self Media {*}$args} err]} {
-            jlog warn "matrixrtc: $jid: tacky::media [lindex $args 0]: $err"
-            return 0
-        }
-        return 1
-    }
-
-    # In the call: the two PeerConnections, our tracks, the frame
-    # function, and the keys.
-    method OnJoined {jid e} {
-        set s [dict get $Sess $jid]
-        dict set Sess $jid sid [dict getdef $e sid ""]
-        set me [dict getdef $e identity ""]
-        if {$me eq ""} { set me [join [$self Me] :] }
-        dict set Sess $jid self_identity $me
-        # LiveKit's RTCIceServer dicts as the backends take ICE servers:
-        # stun:/turn: URLs, a TURN server's credentials in the URL.
-        set ice [IceUrls [dict getdef $e ice_servers {}]]
-        # The frame E2EE: our cryptor through the backend's frame hook, or
-        # the backend's own cryptor; neither is no call (Element encrypts
-        # every call's frames).
-        set c [$self Lk cryptor new -keyring-size 256 -key-size 128 -ratchet-window 8]
-        dict set Sess $jid cryptor $c
-        set mode ""
-        catch {
-            package require tacky::media::e2ee
-            set mode [::tacky::media::e2ee::open $jid -self $me \
-                -cryptor [list ::tacky::xmpp::client::matrixrtc::Cryptor $c $me] \
-                -on-state [mymethod OnFrameState] -emit [list $client emit calls] \
-                -ratchet-window 8 -failure-tolerance 10 -key-ring-size 256]
-        } err
-        if {$mode eq ""} {
-            $self Fail $jid no-e2ee "this device's media cannot encrypt a MatrixRTC call"
-            return
-        }
-        dict set Sess $jid e2ee $mode
-        if {$mode ne "transform"} {
-            # The backend's cryptor does the work; ours is not needed.
-            catch {$self Lk cryptor free $c}
-            dict set Sess $jid cryptor ""
-        }
-        if {[dict getdef $e sif_trailer ""] ne ""} {
-            $self E2ee sif $jid [dict get $e sif_trailer]
-        }
-        foreach {identity index key} [dict getdef [dict get $Sess $jid] pending_keys {}] {
-            $self E2ee set_key $jid $identity $index $key
-        }
-        dict set Sess $jid pending_keys {}
-        dict set Sess $jid policy [$self Lk policy new [clock milliseconds]]
-        set pcs {}
-        foreach which {sub pub} {
-            set pc $self/[string map {/ _ @ _} $jid]/$which
-            # -sid and -emit are for the remote backend (the page reports
-            # under the sid, calls.tcl RemotePc finds the pc by it); -sfu
-            # tells the host and the page which leg of the SFU this pc is
-            # (the publisher sends our tracks only, the subscriber receives
-            # everyone's and sends nothing).
-            if {![$self MediaCatch $jid createPeer $pc -command [mymethod OnMedia $jid $which] \
-                    -ice-servers $ice -sid "$jid#$which" -emit [list $client emit calls] \
-                    -video [expr {$which eq "pub" && [dict get $s video]}] \
-                    -sfu [expr {$which eq "pub" ? "publisher" : "subscriber"}]]} {
-                $self Fail $jid "" "the call's media could not start"
-                return
-            }
-            dict set pcs $which $pc
-            # VP8 and Opus first (design section 9, risk 4); a backend
-            # with one codec per kind refuses, the host's and the page's
-            # choose their own.
-            dict for {kind codecs} [V CODECS] {
-                catch {$self Media setCodecPreference $pc -kind $kind -codecs $codecs}
-            }
-        }
-        dict set Sess $jid pcs $pcs
-        set pub [dict get $pcs pub]
-        # Our microphone and camera on the publisher's two tracks, as
-        # calls.tcl attaches a 1:1 call's (AttachMedia, AttachVideoSender).
-        set camera [dict get $Sess $jid camera]
-        Publish [list $self MediaCatch $jid] $pub [dict get $s video] $camera \
-            [$self MicOpts] [$self CameraId]
-        $self E2ee bind $jid $pub audio -direction send
-        # A microphone muted while joining starts muted (SetMute).
-        set muted [dict get $Sess $jid muted]
-        if {$muted} { $self MicGain $jid $pub 0 }
-        $self Lk session add_track [dict get $Sess $jid lk] -cid audio -kind audio -source microphone \
-            {*}[expr {$muted ? {-muted 1} : {}}]
-        if {[dict get $s video]} {
-            $self E2ee bind $jid $pub video -direction send
-            $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
-                -muted [expr {!$camera}]
-        }
-        $self MediaCatch $jid setLocalDescription $pub -type offer
-        dict set Sess $jid state joined
-        dict set Sess $jid tries 0
-        dict set Sess $jid lost_at ""
-        dict set Sess $jid since [clock microseconds]
-        $self SaveRow $jid
-        $self SettleRows $jid joined
-        $self OnParticipants $jid [dict getdef $e participants {}]
-        $client emit groupcall <Joined> -jid $jid -chat [$self ChatOf $jid] -kind matrixrtc \
-            -focus [$self FocusView $jid]
-        # The members already in: peers, and the keys.
-        set live [$self Live $jid]
-        lassign [$self Me] me dev
-        foreach {k m} $live {
-            if {$k ne "$me|$dev"} { $self PeerJoined $jid $k $m }
-        }
-        $self PolicyMembership $jid
-        $self Touch $jid
-    }
-
-    # Our side of the call on the publisher PC through MEDIA (a
-    # tacky::media prefix): the microphone on a sendonly audio track with
-    # MIC's options (attachAudio's), and for a VIDEO call the camera CAM on
-    # a sendonly video track, disabled at once unless CAMERA is on.
-    proc Publish {media pc video camera mic cam} {
-        {*}$media addTrack $pc audio -kind audio -direction sendonly
-        {*}$media attachAudio $pc audio {*}$mic
-        if {!$video} return
-        {*}$media addTrack $pc video -kind video -direction sendonly
-        {*}$media attachVideoSender $pc video -device-id $cam
-        if {!$camera} { {*}$media setVideoEnabled $pc -on 0 }
-    }
-
-    # The microphone's and the speakers' attachAudio options: the host's
-    # preferred devices and gains, as calls.tcl's AttachMedia has them.
-    method MicOpts {} {
-        set backend [$client cget -owner]
-        set opts {}
-        foreach {opt kind} {-input capture -output playback} {
-            set v ""
-            catch {set v [$backend audio get_preferred_device -kind $kind]}
-            lappend opts $opt $v
-        }
-        foreach {opt kind} {-input-volume capture -output-volume playback} {
-            if {![catch {$backend audio get_volume -kind $kind} v]} { lappend opts $opt $v }
-        }
-        return $opts
-    }
-
-    # The host's preferred camera, "" for the backend's default.
-    method CameraId {} {
-        set cam ""
-        catch {set cam [[$client cget -owner] video get_preferred_camera]}
-        return $cam
-    }
-
-    method OnSubscriberOffer {jid sdp} {
-        dict set Sess $jid sub_sdp $sdp
-        set pc [$self Pc $jid sub]
-        if {$pc eq ""} return
-        if {[$self MediaCatch $jid setRemoteDescription $pc -sdp $sdp -type offer]} {
-            $self MediaCatch $jid setLocalDescription $pc -type answer
-        }
-    }
-
-    method OnTrickle {jid e} {
-        set which [expr {[dict get $e target] == 1 ? "sub" : "pub"}]
-        set pc [$self Pc $jid $which]
-        if {$pc eq "" || [catch {J jparse [dict get $e candidate]} c]} return
-        set cand [J jval $c candidate]
-        if {$cand eq ""} return
-        $self MediaCatch $jid addRemoteCandidate $pc -candidate $cand -mid [J jval $c sdpMid]
-    }
-
-    # tacky::media's events of our two pcs.
-    method OnMedia {jid which ev} {
-        if {![dict exists $Sess $jid]} return
-        set lk [dict get $Sess $jid lk]
-        switch -- [dict get $ev type] {
-            localDescription {
-                if {$which eq "pub"} {
-                    $self CameraOffered $jid [dict get $ev sdp]
-                    $self Lk session offer $lk [dict get $ev sdp]
-                } else {
-                    $self Lk session answer $lk [dict get $ev sdp]
-                }
-            }
-            iceCandidate {
-                set c [J jtext [J jobj candidate [J jstr [dict get $ev candidate]] \
-                    sdpMid [J jstr [dict get $ev mid]]]]
-                $self Lk session trickle $lk [expr {$which eq "sub" ? 1 : 0}] $c
-            }
-            track {
-                if {$which eq "sub"} { $self OnTrack $jid $ev }
-            }
-            videoChannel { $self OnVideoChannel $jid $which $ev }
-            connectionState {
-                if {[dict get $ev state] eq "failed"} { $self WsLost $jid "the media connection failed" }
-            }
-            error {
-                # The page could not add the camera it was asked for
-                # (<MediaAddVideo>: getUserMedia refused): AddCamera's.
-                if {$which eq "pub" && [dict get $Sess $jid adding] ne ""} {
-                    $self CameraFailed $jid [dict getdef $ev reason ""]
-                }
-            }
-            frameCryptorState {
-                catch {::tacky::media::e2ee::frame_state $jid $ev}
-            }
-        }
-        $self Flush $jid
-    }
-
-    # A participant's track on the subscriber pc: the speakers or a video
-    # channel, and the cryptor told whose frames these are (the offer's
-    # msid names LiveKit's participant sid|track sid).
-    method OnTrack {jid ev} {
-        set identity [$self TrackIdentity $jid $ev]
-        if {$identity eq "" || ![$self IdentityLive $jid $identity]} {
-            # Its participant not known yet (the track can come before the
-            # SFU's ParticipantUpdate or the member's Matrix membership):
-            # held, HOLD_MAX at most, until both are there or HOLD_MS ran
-            # out (RetryHeld). Someone with no membership in the Matrix
-            # room, or a track nobody's, is never played, never keyed (§8).
-            if {[llength [dict get $Sess $jid held]] >= [V HOLD_MAX]} {
-                jlog inform "matrixrtc: a track of '$identity' in $jid's call not played: too many held"
-                return
-            }
-            dict set Sess $jid held [linsert [dict get $Sess $jid held] end \
-                [list [expr {[clock milliseconds] + [V HOLD_MS]}] $ev]]
-            return
-        }
-        $self PlayTrack $jid $ev $identity
-    }
-
-    # The participant of a subscribed track: the subscriber offer's msid
-    # names its LiveKit sid, the SFU's ParticipantUpdate its identity; ""
-    # while either is missing.
-    method TrackIdentity {jid ev} {
-        set psid [MsidParticipant [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
-        if {$psid eq ""} { return "" }
-        dict getdef [dict get $Sess $jid identities] $psid ""
-    }
-
-    # A track of a live member: the cryptor told whose frames these are,
-    # then the speakers or a video channel.
-    method PlayTrack {jid ev identity} {
-        set pc [$self Pc $jid sub]
-        set track [dict get $ev track]
-        if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity \
-                -mid [dict getdef $ev mid ""]]} return
-        if {[dict get $Sess $jid e2ee] eq "transform" && ![dict exists [dict get $Sess $jid got_keys] $identity]
-                && ![dict exists [dict get $Sess $jid key_wait] $identity]} {
-            dict set Sess $jid key_wait $identity [clock milliseconds]
-        }
-        dict set Sess $jid track_ids $track $identity
-        if {[dict get $ev kind] eq "audio"} {
-            $self MediaCatch $jid attachAudio $pc $track
-        } else {
-            # Their camera's stream or their shared screen's, as the SFU
-            # named the track's source.
-            set field [expr {[$self TrackSource $jid $ev] eq "screen" ? "screens" : "streams"}]
-            dict set Sess $jid track_src $track $field
-            $self MediaCatch $jid attachVideoReceiver $pc $track
-            # A backend with no video channel (the page: it reports each
-            # track with calls media_track and renders it itself) has the
-            # track's own id for the participant's tile.
-            if {[catch {::tacky::media capability videoChannel} vc] || !$vc} {
-                dict set Sess $jid $field $identity $track
-                $self Touch $jid
-            }
-        }
-    }
-
-    # A frame channel came up: a participant's video on the subscriber
-    # (the host's participants[].stream: a frame stream's name, or on the
-    # host backend its track id), or our own self-view on the publisher
-    # (the state's preview).
-    method OnVideoChannel {jid which ev} {
-        set view [dict filter [dict getdef $ev channel {}] key name id]
-        if {$which eq "pub"} {
-            if {[dict getdef $ev direction ""] eq "preview"} { dict set Sess $jid preview $view }
-            $self Touch $jid
-            return
-        }
-        set identity [dict getdef [dict get $Sess $jid track_ids] [dict getdef $ev track ""] ""]
-        if {$identity eq ""} { set identity [$self TrackIdentity $jid $ev] }
-        if {$identity eq ""} return
-        set field [dict getdef [dict get $Sess $jid track_src] [dict getdef $ev track ""] ""]
-        if {$field eq ""} { set field [expr {[$self TrackSource $jid $ev] eq "screen" ? "screens" : "streams"}] }
-        dict set Sess $jid $field $identity [dict getdef $view name [dict getdef $view id ""]]
-        $self Touch $jid
-    }
-
-    # What a subscribed track shows, `screen` or `camera`: the offer's msid
-    # names its LiveKit track sid, the SFU's ParticipantUpdate its source.
-    method TrackSource {jid ev} {
-        set tsid [MsidTrack [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
-        dict getdef [dict get $Sess $jid lktracks] $tsid camera
-    }
-
-    # IDENTITY's shared screen is the SFU's track TSID now ("" for none):
-    # a change is groupcall <ScreenShare> for that member, and its end takes
-    # their screen's stream away.
-    method TheirScreen {jid identity tsid} {
-        set was [dict exists [dict get $Sess $jid sharing] $identity]
-        set now [expr {$tsid ne ""}]
-        if {$now} { dict set Sess $jid sharing $identity $tsid } else { dict unset Sess $jid sharing $identity }
-        if {$was == $now} return
-        if {!$now} { dict unset Sess $jid screens $identity }
-        foreach {k m} [$self Live $jid] {
-            if {[IdentityOf $m] ne $identity} continue
-            $client emit groupcall <ScreenShare> -jid $jid -nick [dict get $m user] \
-                -peer [MxidJid [dict get $m user] [$self Gateway $jid]] -sid $identity \
-                -enabled $now -self 0 -kind matrixrtc
-            break
-        }
-        $self Touch $jid
-    }
-
-    # The held tracks again: played once their participant is a live
-    # member, dropped when their time ran out.
-    method RetryHeld {jid} {
-        if {![dict exists $Sess $jid]} return
-        set held [dict get $Sess $jid held]
-        if {![llength $held]} return
-        dict set Sess $jid held {}
-        set now [clock milliseconds]
-        foreach h $held {
-            lassign $h deadline ev
-            if {![dict exists $Sess $jid] || [dict get $Sess $jid pcs] eq ""} return
-            set identity [$self TrackIdentity $jid $ev]
-            if {$identity ne "" && [$self IdentityLive $jid $identity]} {
-                $self PlayTrack $jid $ev $identity
-            } elseif {$now >= $deadline} {
-                jlog inform "matrixrtc: a track of '$identity', who is not in $jid's call, not played"
-            } else {
-                dict set Sess $jid held [linsert [dict get $Sess $jid held] end $h]
-            }
-        }
-    }
-
-    # The track sid the subscriber offer's m-line MID names in its a=msid:
-    # the stream id's "<participant sid>|<track sid>" second half, else the
-    # msid's track id.
-    proc MsidTrack {sdp mid} {
-        set cur ""
-        foreach line [split [string map {"\r" ""} $sdp] "\n"] {
-            if {[string match m=* $line]} { set cur ""; continue }
-            if {[regexp {^a=mid:(.*)$} $line -> m]} { set cur $m; continue }
-            if {$cur eq $mid && [regexp {^a=msid:([^ ]+)(?: ([^ ]+))?} $line -> stream track]} {
-                set parts [split $stream |]
-                if {[llength $parts] > 1} { return [lindex $parts 1] }
-                return $track
-            }
-        }
-        return ""
-    }
-
-    # The participant sid the subscriber offer's m-line MID names in its
-    # a=msid (LiveKit's stream id is "<participant sid>|<track sid>").
-    proc MsidParticipant {sdp mid} {
-        set cur ""
-        foreach line [split [string map {"\r" ""} $sdp] "\n"] {
-            if {[string match m=* $line]} { set cur ""; continue }
-            if {[regexp {^a=mid:(.*)$} $line -> m]} { set cur $m; continue }
-            if {$cur eq $mid && [regexp {^a=msid:([^ ]+)} $line -> stream]} {
-                return [lindex [split $stream |] 0]
-            }
-        }
-        return ""
-    }
-
-    # The SFU's participants: sid -> identity, and who among them has no
-    # Matrix membership (not subscribed, no key).
-    method OnParticipants {jid list} {
-        foreach p $list {
-            set sid [dict getdef $p sid ""]
-            set identity [dict getdef $p identity ""]
-            if {$sid eq "" || $identity eq ""} continue
-            if {[dict getdef $p state ""] eq "DISCONNECTED"} {
-                dict unset Sess $jid identities $sid
-                dict unset Sess $jid mutes $identity
-                $self TheirScreen $jid $identity ""
-                continue
-            }
-            dict set Sess $jid identities $sid $identity
-            # Their microphone's and camera's mute, as their tracks say; a
-            # shared screen (TrackSource SCREEN_SHARE) is a track of its
-            # own, apart from the camera's mute.
-            set mute {audio_muted 0 video_muted 0}
-            set screen ""
-            foreach t [dict getdef $p tracks {}] {
-                set src [expr {[dict getdef $t source 0] == [V SRC_SCREEN] ? "screen" : "camera"}]
-                if {[dict getdef $t sid ""] ne ""} { dict set Sess $jid lktracks [dict get $t sid] $src }
-                if {$src eq "screen"} {
-                    if {![dict getdef $t muted 0]} { set screen [dict getdef $t sid ""] }
-                    continue
-                }
-                if {[dict getdef $t muted 0]} {
-                    dict set mute [expr {[dict getdef $t kind audio] eq "video" ? "video_muted" : "audio_muted"}] 1
-                }
-            }
-            dict set Sess $jid mutes $identity $mute
-            if {$identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
-                $self TheirScreen $jid $identity $screen
-            }
-            if {![$self IdentityLive $jid $identity] && $identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
-                set sids {}
-                foreach t [dict getdef $p tracks {}] { lappend sids [dict getdef $t sid ""] }
-                if {[llength $sids]} {
-                    $self Lk session subscribe [dict get $Sess $jid lk] $sids 0
-                    dict set Sess $jid unsubscribed $identity $sids
-                }
-                jlog inform "matrixrtc: $identity is in $jid's SFU room with no membership; not subscribed"
-            }
-        }
-        $self RetryHeld $jid
-        $self Touch $jid
-    }
-
-    # Members whose membership came after the SFU named them: their tracks
-    # subscribed after all, and any of theirs held played.
-    method Resubscribe {jid} {
-        if {![dict exists $Sess $jid] || [dict get $Sess $jid lk] eq ""} return
-        dict for {identity sids} [dict get $Sess $jid unsubscribed] {
-            if {![$self IdentityLive $jid $identity]} continue
-            dict unset Sess $jid unsubscribed $identity
-            $self Lk session subscribe [dict get $Sess $jid lk] $sids 1
-            jlog inform "matrixrtc: $identity is a member of $jid's call now; subscribed"
-        }
-        $self RetryHeld $jid
-        $self Flush $jid
-    }
-
-    method IdentityLive {jid identity} {
-        foreach {k m} [$self Live $jid] {
-            if {[IdentityOf $m] eq $identity} { return 1 }
-        }
-        return 0
-    }
-
-    method PeerJoined {jid key m} {
-        if {[dict exists [dict get $Sess $jid peers] $key]} return
-        dict set Sess $jid peers $key 1
-        $client emit groupcall <PeerJoined> -jid $jid -nick [dict get $m user] \
-            -peer [MxidJid [dict get $m user] [$self Gateway $jid]] -sid [IdentityOf $m] \
-            -video [expr {[dict get $m intent] eq "video"}] -kind matrixrtc
-        $self Resubscribe $jid
-    }
-
-    method PeerLeft {jid key reason} {
-        if {![dict exists [dict get $Sess $jid peers] $key]} return
-        dict unset Sess $jid peers $key
-        lassign [split $key |] user dev
-        set m [dict getdef [$self MembersOf $jid] $key ""]
-        set identity [expr {$m eq "" ? "$user:$dev" : [IdentityOf $m]}]
-        if {[dict get $Sess $jid cryptor] ne ""} {
-            catch {$self Lk cryptor drop [dict get $Sess $jid cryptor] $identity}
-        }
-        dict unset Sess $jid got_keys $identity
-        dict unset Sess $jid peer_keys $identity
-        foreach k {key_wait resent unsubscribed streams mutes sharing screens} { dict unset Sess $jid $k $identity }
-        $client emit groupcall <PeerLeft> -jid $jid -nick $user \
-            -peer [MxidJid $user [$self Gateway $jid]] -sid $identity -reason $reason -kind matrixrtc
     }
 
     # =====================================================================
@@ -2538,127 +1846,8 @@ snit::type tacky_matrixrtc {
     }
 
     # =====================================================================
-    # Leaving
+    # Declining
     # =====================================================================
-
-    # groupcall leave.
-    method LeaveVerb {args} {
-        array set opts {-jid ""}
-        array set opts $args
-        if {$opts(-jid) eq ""} return
-        $self Leave [Bare $opts(-jid)] left
-        return
-    }
-
-    # A join or a call that cannot go on: a <Warning> (CODE the warning's
-    # code, "" for none), then out.
-    method Fail {jid code why} {
-        if {![dict exists $Sess $jid]} return
-        jlog inform "matrixrtc: $jid: $why"
-        dict set Sess $jid warning $why
-        $client emit groupcall <Warning> -jid $jid -reason $why -kind matrixrtc \
-            {*}[expr {$code eq "" ? {} : [list -code $code]}]
-        if {[dict get $Sess $jid ours] && [dict get $Sess $jid state] eq "joining"} {
-            $client emit groupcall <StartFailed> -chat [$self ChatOf $jid] -reason $why -kind matrixrtc
-        }
-        $self Leave $jid $why
-    }
-
-    method Leave {jid reason} {
-        if {![dict exists $Sess $jid]} return
-        set s [dict get $Sess $jid]
-        if {[dict get $s state] eq "leaving"} return
-        dict set Sess $jid state leaving
-        set sent [expr {[dict get $s event_id] ne ""}]
-        if {$sent || [dict get $s delay_id] ne ""} {
-            lassign [$self LeaveContent $jid] content opts
-            dict set Sess $jid left_sent 1
-            $self Send $jid [$self MemberType $jid] $content $opts [myproc Ignore]
-        }
-        if {[dict get $s delay_id] ne ""} {
-            $self Iq set [$self Gateway $jid] [j delayed -ns $::tacky::xmpp::client::matrixrtc::NS \
-                -id [dict get $s delay_id] -action cancel] [myproc Ignore]
-        }
-        if {[dict get $s lk] ne ""} {
-            catch {$self Lk session leave [dict get $s lk]}
-            catch {$self Flush $jid}
-        }
-        foreach k [dict keys [dict get $s peers]] { $self PeerLeft $jid $k "session ended" }
-        $self Teardown $jid
-        set since [dict get $s since]
-        set declined [expr {$reason eq "declined"}]
-        if {($since > 0 || $declined) && [$client has message]} {
-            set call [dict create state [expr {$declined ? "declined" : "ended"}] \
-                direction [expr {[dict get $s ours] ? "out" : "in"}] \
-                duration_ms [expr {$declined || $since <= 0 ? 0 : ([clock microseconds] - $since) / 1000}] \
-                video [dict get $s video] sid [$self InviteId $jid] reason ""]
-            catch {$client message log_call -chat [$self ChatOf $jid] -call $call}
-        }
-        $self ForgetRow $jid
-        set st [$self StateOf $jid]
-        dict set st phase ended
-        dict set st reason [expr {$reason eq "left" ? "" : $reason}]
-        dict set st participants {}
-        dict unset Sess $jid
-        $self SendState $st
-        dict set Sent $jid ended
-        $client emit groupcall <Left> -jid $jid -chat [$self ChatOf $jid] -reason $reason -kind matrixrtc
-        $self Touch $jid
-    }
-
-    # Everything native of the session closed: the SFU's socket, the
-    # pcs, the session, the cryptor and the policy, the keys and the
-    # token. REJOIN (a full reconnect the SFU asked for) keeps the delayed
-    # leave's restart and the membership's refresh running.
-    method Teardown {jid {rejoin 0}} {
-        set s [dict get $Sess $jid]
-        set timers [expr {$rejoin ? {resume tick} : {restart refresh resume tick}}]
-        foreach t $timers {
-            if {[dict get $s $t] ne ""} { after cancel [dict get $s $t] }
-            dict set Sess $jid $t ""
-        }
-        if {[dict get $s ws] ne ""} { catch {[dict get $s ws] close} }
-        # The frame hooks off before the pcs close; the adapter's close
-        # releases the hooks' contexts and frees our cryptor.
-        if {[dict getdef $s e2ee ""] ne ""} {
-            catch {::tacky::media::e2ee::close $jid}
-        } elseif {[dict get $s cryptor] ne ""} {
-            catch {$self Lk cryptor free [dict get $s cryptor]}
-        }
-        dict for {which pc} [dict get $s pcs] { catch {$self Media closePeer $pc} }
-        foreach {kind h} [list session [dict get $s lk] policy [dict get $s policy]] {
-            if {$h ne ""} { catch {$self Lk $kind free $h} }
-        }
-        foreach k {ws lk cryptor policy e2ee} { dict set Sess $jid $k "" }
-        # A full rejoin keeps the members' keys (in memory, as ever): they
-        # are set in the new frame E2EE at its JoinResponse, since nobody
-        # sends them again for our reconnect to the SFU.
-        set pending {}
-        if {$rejoin} {
-            dict for {identity ks} [dict getdef $s peer_keys {}] {
-                dict for {index key} $ks { lappend pending $identity $index $key }
-            }
-        } else {
-            dict set Sess $jid peer_keys {}
-            dict set Sess $jid got_keys {}
-        }
-        dict set Sess $jid pending_keys $pending
-        dict set Sess $jid pcs {}
-        dict set Sess $jid keys {}
-        dict set Sess $jid jwt ""
-        dict set Sess $jid identities {}
-        foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes
-                screen sharing screens lktracks track_src} { dict set Sess $jid $k {} }
-        if {[dict get $s level_timer] ne ""} { after cancel [dict get $s level_timer] }
-        dict set Sess $jid level_timer ""
-        dict set Sess $jid level_sent ""
-        # A full rejoin comes back without our shared screen: said so.
-        if {$rejoin && [dict getdef [dict get $s screen] on 0]} {
-            lassign [$self Me] me
-            $client emit groupcall <ScreenShare> -jid $jid -nick $me -peer [jid bare [$client cget -jid]] \
-                -sid [dict getdef $s self_identity ""] -enabled 0 -self 1 -kind matrixrtc
-        }
-    }
 
     # groupcall decline of a Matrix ring: the row declined, and the room
     # told with MSC4310's decline (org.matrix.msc4310.rtc.decline,
@@ -2689,285 +1878,9 @@ snit::type tacky_matrixrtc {
         }
     }
 
-    # groupcall set_video: our camera on or off.
-    method SetVideo {args} {
-        array set opts {-jid "" -on 1}
-        array set opts $args
-        set jid [Bare $opts(-jid)]
-        if {![dict exists $Sess $jid]} return
-        set on [expr {$opts(-on) ? 1 : 0}]
-        set pc [$self Pc $jid pub]
-        if {[dict get $Sess $jid adding] ne ""} {
-            # The camera being added (AddCamera): what it comes up as.
-            dict set Sess $jid adding $on
-            return
-        }
-        if {$on && ![dict get $Sess $jid video] && $pc ne ""} {
-            $self AddCamera $jid $pc
-            return
-        }
-        dict set Sess $jid camera $on
-        if {$pc ne ""} { $self MediaCatch $jid setVideoEnabled $pc -on $on }
-        # The others told through the SFU, as LiveKit's clients mute a
-        # camera (the track stays published).
-        set sid [dict getdef [dict get $Sess $jid published] video ""]
-        if {$sid ne "" && [dict get $Sess $jid lk] ne ""} {
-            catch {$self Lk session mute [dict get $Sess $jid lk] $sid [expr {!$on}]}
-            $self Flush $jid
-        }
-        $self Touch $jid
-        return
-    }
-
-    # The camera on in a call joined without video: a sendonly video
-    # track on the publisher, our camera on it, its frames through the
-    # call's E2EE, and the publisher's new offer. Only on a backend that
-    # renegotiates a pc that is up (webrtc, the page: it adds the camera
-    # on <MediaAddVideo>); another warns and stays without. Since 1.3.0
-    # the track is announced to the SFU, and the state's video and camera
-    # turned on, only once the publisher's offer carries the video
-    # (CameraOffered; the session sends that offer once the SFU published
-    # the track): until then `adding` holds the camera wanted (set_video
-    # meanwhile changes it). A backend that reports a failure instead
-    # (the page's getUserMedia refused, `calls media_failed`), or an offer
-    # with no video in it, leaves the camera off with a <Warning>
-    # (CameraFailed).
-    method AddCamera {jid pc} {
-        if {[dict getdef [dict get $Sess $jid screen] native 0]} {
-            # The native backends' pc has one video sender, the screen's.
-            dict set Sess $jid warning "this device's media sends one video at a time: the shared screen holds it"
-            $client emit groupcall <Warning> -jid $jid -reason [dict get $Sess $jid warning] -kind matrixrtc
-            $self Touch $jid
-            return
-        }
-        if {[catch {::tacky::media capability renegotiate} can] || !$can} {
-            dict set Sess $jid warning "this device's media cannot add the camera to a call under way"
-            $client emit groupcall <Warning> -jid $jid -reason [dict get $Sess $jid warning] \
-                -kind matrixrtc
-            $self Touch $jid
-            return
-        }
-        if {![$self MediaCatch $jid addTrack $pc video -kind video -direction sendonly]} return
-        dict set Sess $jid adding 1
-        $self MediaCatch $jid attachVideoSender $pc video -device-id [$self CameraId]
-        $self E2ee bind $jid $pc video -direction send
-        $self MediaCatch $jid setLocalDescription $pc -type offer
-    }
-
-    # The publisher's offer SDP while a camera is being added: with a
-    # video line that sends (one more than a shared screen's), the camera
-    # is in (the track announced to the SFU ahead of this offer, muted
-    # when set_video turned it off meanwhile); without, the backend did
-    # not add it.
-    method CameraOffered {jid sdp} {
-        set want [dict get $Sess $jid adding]
-        if {$want eq ""} return
-        # A screen shared already sends one video line of its own.
-        if {[SdpVideoSends $sdp] <= [dict getdef [dict get $Sess $jid screen] on 0]} {
-            $self CameraFailed $jid ""
-            return
-        }
-        dict set Sess $jid adding ""
-        dict set Sess $jid video 1
-        dict set Sess $jid camera $want
-        if {!$want} { $self MediaCatch $jid setVideoEnabled [$self Pc $jid pub] -on 0 }
-        $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
-            -muted [expr {!$want}]
-        $self Touch $jid
-    }
-
-    method CameraFailed {jid reason} {
-        dict set Sess $jid adding ""
-        dict set Sess $jid camera 0
-        set w "the camera could not be added to the call"
-        if {$reason ne ""} { append w ": $reason" }
-        dict set Sess $jid warning $w
-        $client emit groupcall <Warning> -jid $jid -reason $w -kind matrixrtc
-        $self Touch $jid
-    }
-
-    # How many of an SDP's m=video lines send: a port, not inactive or
-    # recvonly.
-    proc SdpVideoSends {sdp} {
-        set n 0
-        set in 0
-        foreach line [split [string map {"\r" ""} $sdp] \n] {
-            if {[string match m=* $line]} {
-                if {$in} { incr n }
-                set in [expr {[string match m=video* $line] && [lindex [split $line] 1] ne "0"}]
-            } elseif {$in && $line in {a=inactive a=recvonly}} {
-                set in 0
-            }
-        }
-        if {$in} { incr n }
-        return $n
-    }
-
-    # groupcall set_mute (since 1.3.0): our microphone off or on. The
-    # backend's capture gain goes to zero where it owns the microphone
-    # (audioVolume; the host's and the page's mute their own track by the
-    # state's `muted`), and the others are told through the SFU, as
-    # LiveKit's clients mute a microphone (MuteTrackRequest on our audio
-    # track, which stays published). Muted while joining, the microphone
-    # starts muted (OnJoined).
-    method SetMute {args} {
-        array set opts {-jid "" -enabled 1}
-        array set opts $args
-        set jid [Bare $opts(-jid)]
-        if {![dict exists $Sess $jid]} return
-        set on [expr {$opts(-enabled) ? 1 : 0}]
-        if {[dict get $Sess $jid muted] == $on} return
-        dict set Sess $jid muted $on
-        set pc [$self Pc $jid pub]
-        if {$pc ne ""} { $self MicGain $jid $pc [expr {!$on}] }
-        set sid [dict getdef [dict get $Sess $jid published] audio ""]
-        if {$sid ne "" && [dict get $Sess $jid lk] ne ""} {
-            catch {$self Lk session mute [dict get $Sess $jid lk] $sid $on}
-            $self Flush $jid
-        }
-        $self Touch $jid
-        return
-    }
-
-    # The publisher's capture gain: the host's volume, or zero.
-    method MicGain {jid pc on} {
-        if {[catch {::tacky::media capability audioVolume} can] || !$can} return
-        set v 0.0
-        if {$on && [catch {[$client cget -owner] audio get_volume -kind capture} v]} { set v 1.0 }
-        $self MediaCatch $jid setAudioVolume $pc -kind capture -volume $v
-    }
-
-    # groupcall set_screen_share: our screen shared as one more video track
-    # on the publisher, announced to the SFU with LiveKit's TrackSource
-    # SCREEN_SHARE (the others' clients lay it out as a screen), its frames
-    # through the call's E2EE as the camera's; off takes it down. The
-    # pixels are the media backend's: the page's getDisplayMedia
-    # (<MediaAddScreen>, <MediaRemoveScreen>), or on webrtc the screen
-    # device (`screenCapture`: the desktop portal) on the publisher's one
-    # video sender, so there only in a call whose camera was never on, and
-    # off is the track muted at the SFU and the screen let go (that pc keeps
-    # its tracks). The host app's pcs do not renegotiate: refused.
-    method SetScreenShare {args} {
-        array set opts {-jid "" -enabled 1}
-        array set opts $args
-        set jid [Bare $opts(-jid)]
-        if {![dict exists $Sess $jid] || [dict get $Sess $jid state] ne "joined"} {
-            error "set_screen_share: not in a call in $jid"
-        }
-        set on [expr {$opts(-enabled) ? 1 : 0}]
-        set sh [dict get $Sess $jid screen]
-        if {[dict getdef $sh on 0] == $on} return
-        set pc [$self Pc $jid pub]
-        set lk [dict get $Sess $jid lk]
-        set native [expr {[::tacky::media backend] in {webrtc datachannel}}]
-        if {$on} {
-            if {[catch {::tacky::media capability renegotiate} can] || !$can} {
-                error "set_screen_share: this device's media cannot add a screen to a call under way"
-            }
-            if {$native} {
-                if {[catch {::tacky::media capability screenCapture} cap] || !$cap} {
-                    error "set_screen_share: this media backend captures no screen"
-                }
-                if {[dict get $Sess $jid video]} {
-                    error "set_screen_share: this device's media sends one video per call, the camera's"
-                }
-            }
-            if {$native && [dict getdef $sh track 0]} {
-                # The screen's track is still there from before: the
-                # screen again on its sender, unmuted.
-                $self MediaCatch $jid setVideoDevice $pc -id screen
-                $self MediaCatch $jid setVideoEnabled $pc -on 1
-                set tsid [dict getdef [dict get $Sess $jid published] screen ""]
-                if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 0} }
-            } else {
-                if {![$self MediaCatch $jid addTrack $pc screen -kind video -direction sendonly]} {
-                    error "set_screen_share: the screen could not be added"
-                }
-                $self MediaCatch $jid attachVideoSender $pc screen -device-id screen
-                $self E2ee bind $jid $pc screen -direction send
-                dict unset Sess $jid published screen
-                $self Lk session add_track $lk -cid screen -name screen -kind video -source screen_share -muted 0
-                $self MediaCatch $jid setLocalDescription $pc -type offer
-            }
-            dict set Sess $jid screen [dict create on 1 track 1 native $native]
-        } else {
-            set tsid [dict getdef [dict get $Sess $jid published] screen ""]
-            if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 1} }
-            if {$native} {
-                # The sender stays (the pc keeps its tracks): muted, and the
-                # screen let go for the camera's device, which stays off.
-                $self MediaCatch $jid setVideoEnabled $pc -on 0
-                $self MediaCatch $jid setVideoDevice $pc -id [$self CameraId]
-                dict set Sess $jid screen [dict create on 0 track 1 native 1]
-            } else {
-                $self MediaCatch $jid removeTrack $pc screen
-                catch {$self E2ee unbind $jid $pc screen}
-                dict unset Sess $jid published screen
-                dict set Sess $jid screen {}
-            }
-        }
-        $self Flush $jid
-        lassign [$self Me] me
-        $client emit groupcall <ScreenShare> -jid $jid -nick $me -peer [jid bare [$client cget -jid]] \
-            -sid [$self SelfId $jid] -enabled $on -self 1 -kind matrixrtc
-        $self Touch $jid
-        return
-    }
-
-    # The SFU's speakers (SpeakersChanged: the participants whose level
-    # changed, theirs per mille and whether they speak), kept per LiveKit
-    # sid and said as groupcall <AudioLevels> at most once in LEVEL_MS:
-    # ours (our sid at the SFU) and every live member's who speaks; one
-    # left out is silent.
-    method OnSpeakers {jid list} {
-        foreach sp $list {
-            set sid [dict getdef $sp sid ""]
-            if {$sid eq ""} continue
-            set level [expr {[dict getdef $sp active 0] ? [dict getdef $sp level 0] / 1000.0 : 0.0}]
-            if {$level <= 0} {
-                dict unset Sess $jid speakers $sid
-            } else {
-                dict set Sess $jid speakers $sid [expr {$level > 1 ? 1.0 : $level}]
-            }
-        }
-        if {[dict get $Sess $jid level_timer] eq ""} {
-            dict set Sess $jid level_timer [after [V LEVEL_MS] [mymethod SayLevels $jid [dict get $Sess $jid gen_n]]]
-        }
-    }
-
-    method SayLevels {jid n} {
-        if {![$self Current $jid $n]} return
-        dict set Sess $jid level_timer ""
-        set s [dict get $Sess $jid]
-        set own [format %.2f [dict getdef [dict get $s speakers] [dict get $s sid] 0]]
-        set levels {}
-        set seen {}
-        dict for {psid level} [dict get $s speakers] {
-            set identity [dict getdef [dict get $s identities] $psid ""]
-            if {$identity eq "" || $identity eq [dict getdef $s self_identity ""]} continue
-            foreach {k m} [$self Live $jid] {
-                if {[IdentityOf $m] ne $identity || [dict get $m user] in $seen} continue
-                lappend seen [dict get $m user]
-                lappend levels [dict create nick [dict get $m user] \
-                    jid [MxidJid [dict get $m user] [$self Gateway $jid]] level [format %.2f $level]]
-            }
-        }
-        set said [list $own $levels]
-        if {[dict get $s level_sent] eq $said} return
-        dict set Sess $jid level_sent $said
-        $client emit groupcall <AudioLevels> -jid $jid -kind matrixrtc -self $own -levels $levels
-    }
-
     # =====================================================================
     # The host's view
     # =====================================================================
-
-    method InCall {args} {
-        array set opts {-jid ""}
-        array set opts $args
-        if {$opts(-jid) eq "" || [catch {Bare $opts(-jid)} jid]} { return 0 }
-        dict exists $Sess $jid
-    }
 
     # Whether anyone is in the chat's call ("" while we do not know).
     method Liveness {jid {chat ""}} {
@@ -2977,159 +1890,6 @@ snit::type tacky_matrixrtc {
         expr {[llength [$self Live $jid]] > 0}
     }
 
-    method Status {args} {
-        array set opts {-jid ""}
-        array set opts $args
-        set jid [Bare $opts(-jid)]
-        set count [expr {[llength [$self Live $jid]] / 2}]
-        dict create active [expr {$count > 0}] \
-            joined [expr {[dict exists $Sess $jid] && [dict get $Sess $jid state] eq "joined"}] \
-            count $count mode sfu kind matrixrtc
-    }
-
-    method Participants {args} {
-        array set opts {-jid ""}
-        array set opts $args
-        set jid [Bare $opts(-jid)]
-        lassign [$self Me] me dev
-        set out {}
-        foreach {k m} [$self Live $jid] {
-            if {$k eq "$me|$dev"} continue
-            set in [expr {[dict exists $Sess $jid] && [dict exists [dict get $Sess $jid peers] $k]}]
-            lappend out [dict create nick [dict get $m user] \
-                jid [MxidJid [dict get $m user] [$self Gateway $jid]] sid [IdentityOf $m] \
-                state [expr {$in ? "active" : "none"}] audio 1 \
-                video [expr {[dict get $m intent] eq "video"}] preparing 0]
-        }
-        return $out
-    }
-
-    method List {args} {
-        set out {}
-        foreach jid [lsort [dict keys $Sess]] {
-            set s [dict get $Sess $jid]
-            if {[dict get $s state] ne "joined"} continue
-            lappend out [dict create jid $jid chat [$self ChatOf $jid] hosted 0 \
-                count [expr {[llength [$self Live $jid]] / 2}] video [dict get $s video] \
-                mode sfu preview {} kind matrixrtc focus [$self FocusView $jid]]
-        }
-        return $out
-    }
-
-    method Get {args} {
-        array set opts {-jid "" -chat ""}
-        array set opts $args
-        if {$opts(-jid) ne ""} {
-            set jids [list [Bare $opts(-jid)]]
-        } else {
-            set jids [lsort -unique [concat [dict keys $Sess] [dict keys $Ev] [dict keys $Sent]]]
-        }
-        set out {}
-        foreach jid $jids {
-            if {$opts(-chat) ne "" && [Bare $opts(-chat)] ne $jid} continue
-            set st [$self StateOf $jid]
-            if {$st eq ""} continue
-            lappend out $st
-        }
-        return $out
-    }
-
-    # The focus as the host sees it: {type T url U}, "" before it is chosen.
-    method FocusView {jid} {
-        if {![dict exists $Sess $jid]} { return "" }
-        set f [dict get $Sess $jid focus]
-        if {$f eq ""} { return "" }
-        if {[dict get $f gen] eq "A"} {
-            set url [dict get $Sess $jid sfu]
-            if {$url eq ""} { set url [dict get $f livekit_service_url] }
-            return [dict create type livekit url $url]
-        }
-        dict create type m.livekit url [dict get $f url] server_name [dict get $f server_name]
-    }
-
-    # The chat's call in one snapshot (GroupcallState), "" when nothing
-    # is to be shown.
-    method StateOf {jid} {
-        lassign [$self Me] me dev
-        set live [$self Live $jid]
-        set count [expr {[llength $live] / 2}]
-        set in [dict exists $Sess $jid]
-        if {!$in && !$count} { return "" }
-        set people {}
-        foreach {k m} $live {
-            if {$k eq "$me|$dev"} continue
-            set identity [IdentityOf $m]
-            set leg expected
-            set enc 0
-            set stream ""
-            set screen ""
-            set mute {audio_muted 0 video_muted 0}
-            if {$in} {
-                set s [dict get $Sess $jid]
-                if {[dict exists [dict get $s peers] $k]} { set leg connecting }
-                if {$identity in [dict values [dict get $s identities]]} { set leg active }
-                set enc [dict exists [dict get $s got_keys] $identity]
-                set stream [dict getdef [dict get $s streams] $identity ""]
-                set screen [dict getdef [dict get $s screens] $identity ""]
-                set mute [dict getdef [dict get $s mutes] $identity $mute]
-            }
-            lappend people [dict create nick [dict get $m user] \
-                jid [MxidJid [dict get $m user] [$self Gateway $jid]] joined 1 \
-                video [expr {[dict get $m intent] eq "video"}] leg $leg reason "" warning "" \
-                stream $stream screen $screen encrypted $enc {*}$mute]
-        }
-        set phase idle
-        set video 0
-        set camera 0
-        set muted 0
-        set since 0
-        set warning ""
-        set preview {}
-        set declined {}
-        set sharing 0
-        if {$in} {
-            set s [dict get $Sess $jid]
-            set sharing [dict getdef [dict get $s screen] on 0]
-            foreach who [dict keys [dict getdef $s declined {}]] {
-                lappend declined [MxidJid $who [$self Gateway $jid]]
-            }
-            set phase [expr {[dict get $s state] eq "joined" ? "live" : "joining"}]
-            set video [dict get $s video]
-            set camera [dict get $s camera]
-            set muted [dict get $s muted]
-            set since [dict get $s since]
-            set warning [dict get $s warning]
-            set preview [dict get $s preview]
-        }
-        dict create jid $jid chat [$self ChatOf $jid] hosted 0 phase $phase reason "" \
-            warning $warning since $since video $video camera $camera muted $muted preview $preview \
-            count $count participants $people kind matrixrtc focus [$self FocusView $jid] \
-            declined $declined screen $sharing
-    }
-
-    method Touch {jid} {
-        if {[dict exists $Dirty $jid]} return
-        dict set Dirty $jid [after idle [mymethod FlushState $jid]]
-    }
-
-    method FlushState {jid} {
-        dict unset Dirty $jid
-        set st [$self StateOf $jid]
-        if {$st eq ""} {
-            if {![dict exists $Sent $jid]} return
-            dict unset Sent $jid
-            return
-        }
-        if {[dict exists $Sent $jid] && [dict get $Sent $jid] eq $st} return
-        dict set Sent $jid $st
-        $self SendState $st
-    }
-
-    method SendState {st} {
-        set flags {}
-        dict for {k v} $st { lappend flags -$k $v }
-        $client emit groupcall <State> {*}$flags
-    }
 }
 
 # tacky::media::e2ee's cryptor (its -cryptor prefix) over tacky::matrixrtc's
