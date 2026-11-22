@@ -4221,11 +4221,14 @@ snit::type tacky_messagestore {
     # The plain chats (no `?join`, no resource) holding an invite to the
     # chat's own JID: a room taken for a contact (interop vm/batch-2, issue
     # 28).
+    # The invite rows by chat_message_invite_room (`invite_room != ''`
+    # stated; else the planner walked the account), in chat order as before.
     method selfInviteChats {} {
-        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+        Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_invite_room
             WHERE account_id=$account AND kind='message' AND invite != ''
-              AND invite_room=chat_jid AND chat_jid NOT LIKE '%?join'
-              AND chat_jid NOT LIKE '%/%'}
+              AND invite_room != '' AND invite_room=chat_jid AND chat_jid NOT LIKE '%?join'
+              AND chat_jid NOT LIKE '%/%'
+            ORDER BY chat_jid}
     }
 
     # Whether $chatJid holds invites to itself and nothing else: no row of
@@ -4272,22 +4275,36 @@ snit::type tacky_messagestore {
     # The plain chats holding a XEP-0158 challenge from their own JID (a
     # room's, filed as a contact's message): TidyRoomChats' candidates
     # beside the self-invite chats (since 1.2.15).
+    # Off chat_message_self_challenge, whose condition the statement
+    # states word for word (storage.tcl SWEEP_INDEX): every incoming row's
+    # stanza was read for it before, once a client run.
     method selfChallengeChats {} {
-        $db eval {SELECT DISTINCT chat_jid FROM chat_message
-            WHERE account_id=$account AND kind='message' AND own_id = ''
+        Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_self_challenge
+            WHERE account_id=$account AND kind = 'message' AND own_id = ''
               AND from_jid = chat_jid AND instr(raw_xml, 'urn:xmpp:captcha') > 0
-              AND chat_jid NOT LIKE '%?join' AND chat_jid NOT LIKE '%/%'}
+              AND chat_jid NOT LIKE '%?join' AND chat_jid NOT LIKE '%/%'
+            ORDER BY chat_jid}
     }
 
     # The plain chats whose JID is also a room's with rows here (a
     # room?join chat of the same bare JID): TidyRoomChats' candidates
-    # beside the bookmarked rooms (since 1.2.20).
+    # beside the bookmarked rooms (since 1.2.20). Chat by chat down the
+    # primary key (newestArchived says how), each plain one asked for its
+    # room's chat and a message of its own by the key: the DISTINCT over
+    # the account read every row of it once a client run.
     method plainChatsOfRooms {} {
-        $db eval {SELECT c FROM (SELECT DISTINCT chat_jid AS c FROM chat_message
-                WHERE account_id=$account AND kind='message')
-            WHERE c NOT LIKE '%?join' AND c NOT LIKE '%/%'
-              AND c || '?join' IN (SELECT DISTINCT chat_jid FROM chat_message
-                WHERE account_id=$account AND chat_jid LIKE '%?join')}
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                UNION ALL
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT jid FROM chats
+            WHERE jid IS NOT NULL AND jid NOT LIKE '%?join' AND jid NOT LIKE '%/%'
+              AND EXISTS (SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid = chats.jid || '?join')
+              AND EXISTS (SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid = chats.jid AND kind='message')}
     }
 
     # The invite rows of $chatJid to its own JID, each as the row dict

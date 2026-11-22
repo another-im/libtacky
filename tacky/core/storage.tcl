@@ -730,6 +730,10 @@ set ::tacky::core::storage::MESSAGE_ID_INDEX {
 #                           (1.3.0) has it made again (Migrate)
 #   chat_message_call       callRows (the call log's pages, newest first,
 #                           stopping at the page's end), callLogged
+#   chat_message_self_challenge  selfChallengeChats (once a client run,
+#                           TidyRoomChats): the rows of a room's XEP-0158
+#                           challenge filed as a contact's, a handful;
+#                           without it every incoming row's stanza was read
 set ::tacky::core::storage::SWEEP_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_attach
         ON chat_message (account_id, timestamp) WHERE attach != '';
@@ -748,6 +752,10 @@ set ::tacky::core::storage::SWEEP_INDEX {
           AND retracted = 0 AND unreadable = '' AND notice = '' AND transferred_from = 0;
     CREATE INDEX IF NOT EXISTS chat_message_call
         ON chat_message (account_id, timestamp) WHERE call != '';
+    CREATE INDEX IF NOT EXISTS chat_message_self_challenge
+        ON chat_message (account_id, chat_jid)
+        WHERE kind = 'message' AND own_id = '' AND from_jid = chat_jid
+          AND instr(raw_xml, 'urn:xmpp:captcha') > 0;
 }
 set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_expires

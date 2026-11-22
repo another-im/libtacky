@@ -109,3 +109,15 @@ perf::case W02 {unreadableList 50 (a history relay pump), 200 placeholders -- N 
     ::pwb::rows $a contact2@example.com 200 1700000000000000 {unreadable crypto encryption omemo}
 } { ::pwb::ms unreadableList 50 } { ::pwb::done }
 
+# W03
+perf::case W03 {TidyRoomChats' three candidate lists, 4 candidate rows -- N = rows in the account (over 50 chats at N = 20k, else 500; a tenth rooms)} $pwb_sizes {
+    set a [::pwb::store $n]
+    ::pwb::rows $a hall@muc.example.com 2 1700000000000000 {invite {kind room} invite_room hall@muc.example.com}
+    ::pwb::rows $a cap@muc.example.com 1 1700000000000000 {raw_xml "<message><captcha xmlns='urn:xmpp:captcha'/></message>"}
+    ::pwb::rows $a room9@muc.example.com 1 1700000000000000 {}
+} {
+    ::pwb::ms selfInviteChats
+    ::pwb::ms selfChallengeChats
+    ::pwb::ms plainChatsOfRooms
+} { ::pwb::done }
+

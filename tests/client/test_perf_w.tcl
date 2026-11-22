@@ -136,4 +136,46 @@ test perf-w-unreadable-list-reads-the-placeholders-not-the-account \
         list $cost $got
     } -result {flat {{bob@example.com bob@example.com-s2 bob@example.com-o2 bob@example.com} {bob@example.com bob@example.com-s1 bob@example.com-o1 bob@example.com} {bob@example.com bob@example.com-s0 bob@example.com-o0 bob@example.com}}}
 
+# W03 TidyRoomChats' candidates
+
+proc pw_tidy_rows {} {
+    # A room's invites to itself in a plain chat of its JID.
+    pw_fill room@muc.example.com 2 {invite {kind room} invite_room room@muc.example.com} 100
+    # A room's captcha filed as a contact's message.
+    pw_fill cap@muc.example.com 1 {raw_xml "<message><captcha xmlns='urn:xmpp:captcha'/></message>"} 100
+    # A plain chat beside its room's chat, and one with holes alone.
+    pw_fill hall@muc.example.com 1 {} 100
+    pw_fill hall@muc.example.com?join 1 {from_jid hall@muc.example.com/nick} 100
+    pw_fill gone@muc.example.com 1 {kind hole id {}} 100
+    pw_fill gone@muc.example.com?join 1 {from_jid gone@muc.example.com/nick} 100
+}
+
+test perf-w-tidy-candidates-read-their-rows-not-the-account \
+    {selfInviteChats, selfChallengeChats and plainChatsOfRooms (once a client run) cost the same beside 3,000 incoming rows as beside 30, and name the same chats} \
+    {*}$pw_common -body {
+        pw_tidy_rows
+        set got x
+        set cost [pw_flat {pw_fill bob@example.com $n {} [expr {$n * 100000}]} {
+            set got [list [store selfInviteChats] [store selfChallengeChats] [store plainChatsOfRooms]]
+        }]
+        list $cost $got
+    } -result {flat {room@muc.example.com cap@muc.example.com hall@muc.example.com}}
+
+test perf-w-the-challenge-index-holds-the-challenges-alone \
+    {chat_message_self_challenge holds a room's captcha filed as a contact's message, not the contact's own words nor our sends} \
+    {*}$pw_common -body {
+        pw_tidy_rows
+        pw_fill bob@example.com 50
+        pw_fill bob@example.com 1 {own_id w1 raw_xml "<message><captcha xmlns='urn:xmpp:captcha'/></message>"} 9000000
+        [pw_db] eval {SELECT COUNT(*) FROM chat_message INDEXED BY chat_message_self_challenge
+            WHERE account_id=1 AND kind = 'message' AND own_id = '' AND from_jid = chat_jid
+              AND instr(raw_xml, 'urn:xmpp:captcha') > 0}
+    } -result 1
+
+test perf-w-an-older-store-gets-the-challenge-index \
+    {a store from before chat_message_self_challenge gets it at its next open} -body {
+        pw_reopened {DROP INDEX chat_message_self_challenge} \
+            {SELECT COUNT(*) FROM sqlite_master WHERE name = 'chat_message_self_challenge'}
+    } -result 1
+
 cleanupTests
