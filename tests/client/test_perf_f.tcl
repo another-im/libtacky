@@ -285,5 +285,33 @@ test perf-f05-a-full-ledger-drops-its-oldest-without-listing-its-keys \
         list keys_listed=$lists [dict keys [set [$::_client info vars Ledger]]]
     } -result {keys_listed=0 {peer@test.example.com/c peer@test.example.com/d peer@test.example.com/e}}
 
+# F10: a frame with no null or surrogate is not read as one string
+
+test perf-f10-a-plain-frame-is-dispatched-without-the-null-and-surrogate-passes \
+    {dispatch takes the null and surrogate passes only for a frame whose text could carry one, and dispatches the same} \
+    -setup {
+        set ::pf_calls_seen {}
+        if {[llength [info commands ::tacky::backend]]} {
+            rename ::tacky::backend ::pf_saved_backend
+        }
+        proc ::tacky::backend {args} { lappend ::pf_calls_seen $args }
+    } -cleanup {
+        rename ::tacky::backend {}
+        if {[llength [info commands ::pf_saved_backend]]} {
+            rename ::pf_saved_backend ::tacky::backend
+        }
+    } -body {
+        set passes [pf_calls ::tacky::core::wire::unnull {
+            ::tacky::core::wire::dispatch {["account","exists",{"acc":"a@b"}]}
+        }]
+        set passes2 [pf_calls ::tacky::core::wire::unnull {
+            ::tacky::core::wire::dispatch {["account","exists",{"acc":"a@b","x":null}]}
+            ::tacky::core::wire::dispatch {["account","exists",{"acc":"a\ud800@b"}]}
+            ::tacky::core::wire::dispatch {["account","exists",{"acc":"a\uDBFFz@b"}]}
+        }]
+        list plain=$passes others=$passes2 $::pf_calls_seen
+    } -result [list plain=0 others=3 [list {account exists -acc a@b} {account exists -acc a@b} \
+        [list account exists -acc a�@b] [list account exists -acc a�z@b]]]
+
 file delete -force -- $::pf_dir
 cleanupTests

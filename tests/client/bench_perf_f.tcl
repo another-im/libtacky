@@ -204,5 +204,20 @@ perf::case F06 "hash_file_check of a sparse file whose share names sha-256 twice
     file delete -- $path
 }
 
+# F10
+
+perf::case F10 "dispatch of setting get frames, 64 MiB of frames in all (64 MiB/N frames) -- N = bytes of the string each frame carries" \
+    {small 1024 big 65536 insane 4194304} {
+    # Only the dispatcher is measured: the backend answers nothing.
+    catch {rename ::tacky::backend {}}
+    proc ::tacky::backend {args} {}
+    set frame [format {["setting","get",{"key":"%s"}]} [string repeat a $n]]
+    set count [expr {(64 << 20) / $n}]
+} {
+    for {set i 0} {$i < $count} {incr i} {
+        ::tacky::core::wire::dispatch $frame
+    }
+}
+
 file delete -force -- $::pf_work
 exit 0

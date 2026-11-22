@@ -1162,13 +1162,21 @@ proc unnull {parts} {
 #   ["chatlist","search",{"acc":"a@b"},5] -> backend chatlist search -acc a@b (token 5)
 proc dispatch {msg} {
     variable null_mark
-    set parts [unnull [::tacky::core::json::parse -null $null_mark $msg]]
-    # A lone UTF-16 surrogate (JSON.stringify writes one for a string cut
-    # with .slice, and tcllib's parser decodes `\ud83d` to it) is no
-    # character: stored, it made every reply and event that later carried the
-    # text unencodable.
-    if {[regexp {[\uD800-\uDFFF]} $parts]} {
-        set parts [scrub_surrogates $parts]
+    set parts [::tacky::core::json::parse -null $null_mark $msg]
+    # Both looks below read the parsed frame as one string, which makes a
+    # copy of all of it: taken only when the text itself could have given a
+    # null or a surrogate (the word null, a \u escape of one, or one as a
+    # character), which a host's frame almost never does.
+    if {[string first null $msg] >= 0
+            || [regexp -nocase {\\u[d][89a-f]|[\uD800-\uDFFF]} $msg]} {
+        set parts [unnull $parts]
+        # A lone UTF-16 surrogate (JSON.stringify writes one for a string cut
+        # with .slice, and tcllib's parser decodes `\ud83d` to it) is no
+        # character: stored, it made every reply and event that later carried
+        # the text unencodable.
+        if {[regexp {[\uD800-\uDFFF]} $parts]} {
+            set parts [scrub_surrogates $parts]
+        }
     }
     set module [lindex $parts 0]
     set method [lindex $parts 1]
