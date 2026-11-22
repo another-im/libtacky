@@ -791,7 +791,7 @@ snit::type tacky_muc2voice {
             camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \
             screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} \
-            watch {} watch_told {} screen_sids {}]
+            watch {} watch_told {} screen_sids {} gated {} screen_last {}]
         $self Touch $jid
         if {[dict get $c ours]} {
             $client emit groupcall <Started> -jid $jid -chat $jid -kind $KIND -focus [$self FocusView $jid]

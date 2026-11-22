@@ -720,10 +720,15 @@ snit::macro livekit_engine {ns} {
         set pc [$self Pc $jid sub]
         set track [dict get $ev track]
         # A screen nobody asked to watch (SCREEN_OPT_IN), come before the
-        # SFU had our unsubscription: not played.
+        # SFU had our unsubscription: not played, kept for a watch (the
+        # SFU's later subscription reuses its transceiver, and the media
+        # says no new track for it).
         if {[V SCREEN_OPT_IN] && [$self TrackSource $jid $ev] eq "screen"
                 && ![dict exists [$self SG $jid watch] $identity]} {
             jlog debug "[$self LogTag]: $identity's screen in $jid not played: not watched"
+            set kept [dict getdef [$self SG $jid gated] $identity {}]
+            set kept [lmap e $kept { if {[dict get $e track] eq $track} continue; set e }]
+            dict set Sess $jid gated $identity [lrange [linsert $kept end $ev] end-3 end]
             return
         }
         if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity \
@@ -846,6 +851,8 @@ snit::macro livekit_engine {ns} {
     method ScreenStream {jid identity} {
         if {![V SCREEN_OPT_IN] || ![dict exists [$self SG $jid watch] $identity]} return
         set stream [dict getdef [dict get $Sess $jid screens] $identity ""]
+        # Kept for a watch again: its track stays on the subscriber pc.
+        if {$stream ne ""} { dict set Sess $jid screen_last $identity $stream }
         if {$stream eq "" || [dict getdef [$self SG $jid watch_told] $identity ""] eq $stream} return
         dict set Sess $jid watch_told $identity $stream
         $client emit groupcall <StreamWatch> -jid $jid -nick [dict get $Sess $jid watch $identity] \
@@ -905,7 +912,17 @@ snit::macro livekit_engine {ns} {
             $self Lk session subscribe [dict get $Sess $jid lk] $sids 1
             $self Flush $jid
         }
-        # Its video may be up already (a resume): said at once.
+        # Its tracks come back on the transceivers they had: those held
+        # back played now, or the stream watched before shown again.
+        set kept [dict getdef [$self SG $jid gated] $identity {}]
+        dict unset Sess $jid gated $identity
+        foreach ev $kept {
+            if {[dict get $Sess $jid pcs] ne ""} { $self PlayTrack $jid $ev $identity }
+        }
+        if {![llength $kept] && [dict exists [$self SG $jid screen_last] $identity]
+                && [dict getdef [dict get $Sess $jid screens] $identity ""] eq ""} {
+            dict set Sess $jid screens $identity [dict get $Sess $jid screen_last $identity]
+        }
         $self ScreenStream $jid $identity
         $self Touch $jid
         return
@@ -977,7 +994,9 @@ snit::macro livekit_engine {ns} {
                 # The sharer gone: their screen no longer watched, nothing
                 # left to unsubscribe.
                 $self WatchOff $jid $identity "" 0
-                if {[dict exists $Sess $jid screen_sids]} { dict unset Sess $jid screen_sids $identity }
+                foreach k {screen_sids gated screen_last} {
+                    if {[dict exists $Sess $jid $k]} { dict unset Sess $jid $k $identity }
+                }
                 $self TheirScreen $jid $identity ""
                 continue
             }
@@ -1085,7 +1104,7 @@ snit::macro livekit_engine {ns} {
         dict unset Sess $jid got_keys $identity
         dict unset Sess $jid peer_keys $identity
         $self WatchOff $jid $identity "" 0
-        foreach k {key_wait resent unsubscribed streams mutes sharing screens audio_sids screen_sids} {
+        foreach k {key_wait resent unsubscribed streams mutes sharing screens audio_sids screen_sids gated screen_last} {
             if {[dict exists $Sess $jid $k]} { dict unset Sess $jid $k $identity }
         }
         $client emit groupcall <PeerLeft> -jid $jid -nick $user \
@@ -1190,7 +1209,9 @@ snit::macro livekit_engine {ns} {
         # told each watch's end already).
         foreach identity [dict keys [$self SG $jid watch]] { $self WatchOff $jid $identity "" 0 }
         foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes
-                screen sharing screens lktracks track_src watch watch_told screen_sids} { dict set Sess $jid $k {} }
+                screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last} {
+            dict set Sess $jid $k {}
+        }
         if {[dict exists $Sess $jid audio_sids]} { dict set Sess $jid audio_sids {} }
         if {[dict get $s level_timer] ne ""} { after cancel [dict get $s level_timer] }
         dict set Sess $jid level_timer ""

@@ -785,7 +785,7 @@ test muc2voice-a-shared-screen-is-not-subscribed-until-watched \
         joined [list [bob]]
         set subs [::vc::lk::calls session subscribe]
         bob_track 3 TS-b video
-        list $subs [share_ev] [bob_row] [watch_ev] [llength [mockmedia::calls attachVideoReceiver]]
+        list $subs [share_ev] [bob_row] [watch_ev] [llength [mockmedia::calls AttachVideoReceiver]]
     } -result {{{lk1 {TS-b TSA-b} 0}} {{bob 1}} {0 0} {} 0}
 
 test muc2voice-watch-stream-subscribes-the-screen-and-says-its-stream \
@@ -801,6 +801,24 @@ test muc2voice-watch-stream-subscribes-the-screen-and-says-its-stream \
         pump
         lappend a [lindex [::vc::lk::calls session subscribe] end] [lindex [watch_ev] end] [bob_row]
     } -result {{lk1 {TS-b TSA-b} 1} {} {1 0} {{bob 1 1 muc2voice}} {1 1} {lk1 {TS-b TSA-b} 0} {bob 0 0 muc2voice} {0 0}}
+
+test muc2voice-a-screen-held-back-plays-once-watched-and-again-when-rewatched \
+    {a screen track that came before our unsubscription, not played, is played on watch_stream without a new track (the SFU reuses its transceiver): <StreamWatch> -watching 1 with its stream; unwatched and watched again, the same stream is shown again at once} \
+    {*}$vc_env -body {
+        joined [list [bob]]
+        bob_track 3 TS-b video
+        set a [list [llength [mockmedia::calls AttachVideoReceiver]]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        lappend a [llength [mockmedia::calls AttachVideoReceiver]] [watch_ev] [bob_row]
+        set s1 [dict get [lindex [emitted <StreamWatch>] end] -stream]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 0
+        pump
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        lappend a [llength [mockmedia::calls AttachVideoReceiver]] [lindex [watch_ev] end] [bob_row] \
+            [expr {[dict get [lindex [emitted <StreamWatch>] end] -stream] eq $s1}]
+    } -result {0 1 {{bob 1 1 muc2voice}} {1 1} 1 {bob 1 1 muc2voice} {1 1} 1}
 
 test muc2voice-a-watch-ends-when-the-share-stops \
     {bob stopping his share (its track muted) ends the watch: <StreamWatch> -watching 0 before <ScreenShare> off, his screen tracks unsubscribed; sharing again (unmuted, or a new track) is not watched and a new screen track is unsubscribed as it comes} \
