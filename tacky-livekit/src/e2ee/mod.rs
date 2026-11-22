@@ -74,7 +74,18 @@ impl Default for Options {
 
 struct KeySet {
     material: Zeroizing<Vec<u8>>,
-    key: Zeroizing<Vec<u8>>,
+    /// The AES key derived from the material, set up once for every frame
+    /// under it: the key schedule and GHASH key were made per frame,
+    /// fifty times a second per track, until 2026-11-22 (N07). Wipes
+    /// itself when dropped.
+    cipher: tacky_crypto::aes::GcmKey,
+}
+
+impl KeySet {
+    /// The set for `material` and the AES key derived from it.
+    fn new(material: Zeroizing<Vec<u8>>, key: &[u8]) -> Result<Self, Error> {
+        Ok(KeySet { material, cipher: tacky_crypto::aes::GcmKey::new(key)? })
+    }
 }
 
 struct Ring {
@@ -183,10 +194,11 @@ impl Cryptor {
             return Err(Error::Argument);
         }
         let key = frame::derive_key(material, &self.options.salt, self.key_bytes)?;
+        let set = KeySet::new(Zeroizing::new(material.to_vec()), &key)?;
         let local = participant.is_none();
         let ring = self.ring(participant)?;
         if let Some(slot) = ring.slots.get_mut(i) {
-            *slot = Some(KeySet { material: Zeroizing::new(material.to_vec()), key });
+            *slot = Some(set);
         }
         ring.reset(i);
         if !local {
@@ -223,8 +235,9 @@ impl Cryptor {
         let set = ring.slot(i).ok_or(Error::State)?;
         let material = frame::ratchet(&set.material, &salt)?;
         let key = frame::derive_key(&material, &salt, key_bytes)?;
+        let set = KeySet::new(material.clone(), &key)?;
         if let Some(slot) = ring.slots.get_mut(i) {
-            *slot = Some(KeySet { material: material.clone(), key });
+            *slot = Some(set);
         }
         ring.reset(i);
         Ok(material)
@@ -294,7 +307,7 @@ impl Cryptor {
             }
         };
         let iv = frame::iv(ssrc, rtp_timestamp, count);
-        let out = frame::encrypt(&set.key, u8::try_from(index).unwrap_or(0), codec, keyframe, &iv, data)?;
+        let out = frame::encrypt_with(&set.cipher, u8::try_from(index).unwrap_or(0), codec, keyframe, &iv, data)?;
         self.send_counts.insert(ssrc, count.wrapping_add(1));
         Ok(Outcome::Frame(out))
     }
@@ -330,7 +343,7 @@ impl Cryptor {
             self.failed(participant, index);
             return Err(Error::State);
         };
-        match frame::decrypt(&set.key, codec, keyframe, data) {
+        match frame::decrypt_with(&set.cipher, codec, keyframe, data) {
             Ok(plain) => {
                 ring.reset(index);
                 return Ok(Outcome::Frame(plain));
@@ -342,9 +355,11 @@ impl Cryptor {
         for _ in 0..window {
             material = frame::ratchet(&material, &salt)?;
             let key = frame::derive_key(&material, &salt, key_bytes)?;
-            if let Ok(plain) = frame::decrypt(&key, codec, keyframe, data) {
+            // A key the cipher refused fails the frame, as its decrypt did.
+            let Ok(cipher) = tacky_crypto::aes::GcmKey::new(&key) else { continue };
+            if let Ok(plain) = frame::decrypt_with(&cipher, codec, keyframe, data) {
                 if let Some(slot) = ring.slots.get_mut(index) {
-                    *slot = Some(KeySet { material, key });
+                    *slot = Some(KeySet { material, cipher });
                 }
                 ring.current = index;
                 ring.reset(index);

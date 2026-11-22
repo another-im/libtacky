@@ -129,10 +129,37 @@ pub fn encrypt(
     iv: &[u8; IV_LENGTH],
     frame: &[u8],
 ) -> Result<Vec<u8>, Error> {
+    encrypt_by(|aad, body| tacky_crypto::aes::gcm_seal(key, iv, aad, body), key_index, codec, keyframe, iv, frame)
+}
+
+/// [`encrypt`] under a key set up once ([`Cryptor`](super::Cryptor) keeps
+/// one per slot): the same frame, without the key schedule made again for
+/// every frame.
+pub fn encrypt_with(
+    cipher: &tacky_crypto::aes::GcmKey,
+    key_index: u8,
+    codec: Codec,
+    keyframe: bool,
+    iv: &[u8; IV_LENGTH],
+    frame: &[u8],
+) -> Result<Vec<u8>, Error> {
+    encrypt_by(|aad, body| cipher.seal(iv, aad, body), key_index, codec, keyframe, iv, frame)
+}
+
+/// [`encrypt`]'s body, `seal` (the additional data, the plaintext) the
+/// AES-GCM under the key and IV.
+fn encrypt_by(
+    seal: impl FnOnce(&[u8], &[u8]) -> Result<Vec<u8>, tacky_crypto::Error>,
+    key_index: u8,
+    codec: Codec,
+    keyframe: bool,
+    iv: &[u8; IV_LENGTH],
+    frame: &[u8],
+) -> Result<Vec<u8>, Error> {
     let (n, nalu) = unencrypted_bytes(codec, keyframe, frame)?;
     let (header, body) = frame.split_at_checked(n).ok_or(Error::Encoding)?;
     let header = if nalu { nalu::normalize_start_codes(header) } else { header.to_vec() };
-    let mut rest = tacky_crypto::aes::gcm_seal(key, iv, &header, body)?;
+    let mut rest = seal(&header, body)?;
     rest.extend_from_slice(iv);
     rest.extend_from_slice(&[IV_LENGTH as u8, key_index]);
     let rest = if nalu { nalu::escape(&rest) } else { rest };
@@ -146,6 +173,22 @@ pub fn encrypt(
 /// header and trailer, or whose trailer names another IV length than 12, is
 /// [`Error::Encoding`]; a tag that does not verify is [`Error::Crypto`].
 pub fn decrypt(key: &[u8], codec: Codec, keyframe: bool, frame: &[u8]) -> Result<Vec<u8>, Error> {
+    decrypt_by(|iv, aad, sealed| tacky_crypto::aes::gcm_open(key, iv, aad, sealed), codec, keyframe, frame)
+}
+
+/// [`decrypt`] under a key set up once, as [`encrypt_with`].
+pub fn decrypt_with(cipher: &tacky_crypto::aes::GcmKey, codec: Codec, keyframe: bool, frame: &[u8]) -> Result<Vec<u8>, Error> {
+    decrypt_by(|iv, aad, sealed| cipher.open(iv, aad, sealed), codec, keyframe, frame)
+}
+
+/// [`decrypt`]'s body, `open` (the IV, the additional data, ciphertext and
+/// tag) the AES-GCM under the key.
+fn decrypt_by(
+    open: impl FnOnce(&[u8], &[u8], &[u8]) -> Result<Vec<u8>, tacky_crypto::Error>,
+    codec: Codec,
+    keyframe: bool,
+    frame: &[u8],
+) -> Result<Vec<u8>, Error> {
     let (n, nalu) = unencrypted_bytes(codec, keyframe, frame)?;
     let (header, data) = frame.split_at_checked(n).ok_or(Error::Encoding)?;
     let unescaped;
@@ -161,7 +204,7 @@ pub fn decrypt(key: &[u8], codec: Codec, keyframe: bool, frame: &[u8]) -> Result
     if tail.first() != Some(&(IV_LENGTH as u8)) {
         return Err(Error::Encoding);
     }
-    let plain = Zeroizing::new(tacky_crypto::aes::gcm_open(key, iv, header, sealed)?);
+    let plain = Zeroizing::new(open(iv, header, sealed)?);
     let mut out = header.to_vec();
     out.extend_from_slice(&plain);
     Ok(out)

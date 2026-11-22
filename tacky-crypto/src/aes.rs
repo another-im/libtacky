@@ -110,6 +110,91 @@ pub fn gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Result<V
     }))
 }
 
+/// AES-GCM under one key, set up once: the key schedule and the GHASH key
+/// H are made by [`GcmKey::new`] and serve every [`GcmKey::seal`] and
+/// [`GcmKey::open`] after, where [`gcm_seal`] and [`gcm_open`] make them
+/// again on every call. For a key that seals many short messages (a call's
+/// media frames, fifty a second per track under one key). The same cipher
+/// as those two, byte for byte, for 12-byte nonces; any other nonce is
+/// [`Error::Length`]. Wiped when dropped, as aes-gcm's state wipes itself
+/// (the key schedule by aes's `zeroize`, H by polyval's).
+pub struct GcmKey(GcmKeyed);
+
+/// The three AES sizes as three types, [`GcmKey`]'s choice made once.
+enum GcmKeyed {
+    Aes128(AesGcm<::aes::Aes128, U12>),
+    Aes192(AesGcm<::aes::Aes192, U12>),
+    Aes256(AesGcm<::aes::Aes256, U12>),
+}
+
+impl std::fmt::Debug for GcmKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Nothing of the key.
+        f.debug_struct("GcmKey").finish_non_exhaustive()
+    }
+}
+
+impl GcmKey {
+    /// The key (16, 24 or 32 bytes) set up; [`Error::Length`] for any
+    /// other length.
+    pub fn new(key: &[u8]) -> Result<GcmKey, Error> {
+        keyed!(key, |aes| Ok(GcmKey(aes.into_keyed())))
+    }
+
+    /// [`gcm_seal`] under this key.
+    pub fn seal(&self, nonce: &[u8], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+        let nonce = nonce12(nonce)?;
+        let payload = Payload { msg: plaintext, aad };
+        match &self.0 {
+            GcmKeyed::Aes128(c) => c.encrypt(nonce, payload),
+            GcmKeyed::Aes192(c) => c.encrypt(nonce, payload),
+            GcmKeyed::Aes256(c) => c.encrypt(nonce, payload),
+        }
+        .or(Err(Error::Length))
+    }
+
+    /// [`gcm_open`] under this key: a tag that does not verify, or a
+    /// `sealed` shorter than the tag, is [`Error::Invalid`].
+    pub fn open(&self, nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error> {
+        let nonce = nonce12(nonce)?;
+        let payload = Payload { msg: sealed, aad };
+        match &self.0 {
+            GcmKeyed::Aes128(c) => c.decrypt(nonce, payload),
+            GcmKeyed::Aes192(c) => c.decrypt(nonce, payload),
+            GcmKeyed::Aes256(c) => c.decrypt(nonce, payload),
+        }
+        .or(Err(Error::Invalid))
+    }
+}
+
+/// A 12-byte nonce as aes-gcm takes it; [`Error::Length`] for another.
+fn nonce12(nonce: &[u8]) -> Result<&GenericArray<u8, U12>, Error> {
+    if nonce.len() == 12 { Ok(GenericArray::from_slice(nonce)) } else { Err(Error::Length) }
+}
+
+/// [`GcmKey`]'s variant for whichever AES `keyed!` picked.
+trait IntoGcmKeyed {
+    fn into_keyed(self) -> GcmKeyed;
+}
+
+impl IntoGcmKeyed for ::aes::Aes128 {
+    fn into_keyed(self) -> GcmKeyed {
+        GcmKeyed::Aes128(AesGcm::from(self))
+    }
+}
+
+impl IntoGcmKeyed for ::aes::Aes192 {
+    fn into_keyed(self) -> GcmKeyed {
+        GcmKeyed::Aes192(AesGcm::from(self))
+    }
+}
+
+impl IntoGcmKeyed for ::aes::Aes256 {
+    fn into_keyed(self) -> GcmKeyed {
+        GcmKeyed::Aes256(AesGcm::from(self))
+    }
+}
+
 /// AES-GCM fed in pieces, with no associated data: a file too large to
 /// hold whole (an attachment of hundreds of megabytes, XEP-0454 or a direct
 /// transfer's JET), sealed or opened a buffer at a time in place, the tag
@@ -734,6 +819,32 @@ mod tests {
         }
         assert!(GcmStream::new(&[0; 32], &[0; 8], true).is_err());
         assert!(GcmStream::new(&[0; 20], &[0; 12], true).is_err());
+    }
+
+    /// A key set up once seals and opens as the one-call functions do,
+    /// byte for byte, at every key size, and refuses what they refuse.
+    #[test]
+    fn a_gcm_key_set_up_once_is_the_one_call_cipher() {
+        for key_len in [16, 24, 32] {
+            let key: Vec<u8> = (0..key_len as u8).collect();
+            let g = GcmKey::new(&key).unwrap();
+            for (i, len) in [0usize, 1, 15, 16, 17, 100, 1000].into_iter().enumerate() {
+                let nonce = [i as u8; 12];
+                let aad = vec![0xaa; i * 3];
+                let plain: Vec<u8> = (0..len).map(|b| b as u8).collect();
+                let sealed = gcm_seal(&key, &nonce, &aad, &plain).unwrap();
+                assert_eq!(g.seal(&nonce, &aad, &plain).unwrap(), sealed);
+                assert_eq!(g.open(&nonce, &aad, &sealed).unwrap(), plain);
+                let mut forged = sealed.clone();
+                forged[0] ^= 1;
+                assert_eq!(g.open(&nonce, &aad, &forged), Err(Error::Invalid));
+                assert_eq!(g.open(&nonce, &aad, &sealed[..sealed.len().min(15)]), Err(Error::Invalid));
+            }
+            assert_eq!(g.seal(&[0; 16], b"", b"x"), Err(Error::Length));
+            assert_eq!(g.open(&[0; 8], b"", &[0; 32]), Err(Error::Length));
+        }
+        assert!(GcmKey::new(&[0; 20]).is_err());
+        assert_eq!(format!("{:?}", GcmKey::new(&[7; 16]).unwrap()), "GcmKey { .. }");
     }
 
     #[test]
