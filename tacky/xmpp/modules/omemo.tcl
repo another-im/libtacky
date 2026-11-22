@@ -1369,6 +1369,11 @@ snit::type tacky_omemo {
     #                sent (or left out no one)
     #   shown        the OmemoRoomStatus last emitted
     variable Rooms {}
+    # Rooms whose <TrustList> and <RoomStatus> wait for the idle flush
+    # (RoomChanged): room -> 1 when its members' lists are warmed first; and
+    # the flush's `after idle`.
+    variable RoomsDirty {}
+    variable RoomsFlushToken ""
     # The bare JIDs the last encrypt_message left out (last_left_out).
     variable LastLeftOut {}
     # While message.tcl files an archive page (its PageMemo): room JID ->
@@ -1468,6 +1473,7 @@ snit::type tacky_omemo {
         after cancel $DecisionRetryToken
         after cancel $DecisionCompactToken
         after cancel $PullHoldToken
+        after cancel $RoomsFlushToken
         if {$UnheardToken ne ""} {
             after cancel $UnheardToken
             $self StoreUnheard
@@ -1483,6 +1489,8 @@ snit::type tacky_omemo {
     method CloseKeys {} {
         dict for {key sess} $Sessions { catch {tacky::omemo::ratchet session free $sess} }
         set Sessions {}
+        # What waits for idle was of these keys (FlushRooms).
+        set RoomsDirty {}
         if {$Keys ne ""} { catch {tacky::omemo::ratchet store free $Keys} }
         set Keys ""
         set Device 0
@@ -1990,6 +1998,7 @@ snit::type tacky_omemo {
                 Rooms Bundles LegacyTold DownDomains DownVotes OwnInFlight ListAt UnlistedAsked UnheardTold} {
             set $v [dict create]
         }
+        set RoomsDirty {}
         set BundleQueue {}
         set LabelFixed 0
         set mamHadOmemo 0
@@ -2425,14 +2434,14 @@ snit::type tacky_omemo {
             # of ours added or removed, or one our prune took off, is every
             # send's recipient or no longer one (before 1.1.5 a host saw
             # neither until it reconnected).
-            if {$changed} { $self EmitTrustList $jid }
+            if {$changed} { $self EmitTrustList $jid 1 }
             # Our own devices are recipients of every send: wake parked sends.
             $client bus publish omemo:<SelfReady>
             return
         }
         if {$changed} {
             $client bus publish omemo:<Devicelist> -jid $jid -devices $devices
-            $self EmitTrustList $jid
+            $self EmitTrustList $jid 1
         }
         set after [$self ChatState $jid]
         if {$after ne $before} {
@@ -2469,7 +2478,7 @@ snit::type tacky_omemo {
             set gone 1
         }
         if {![dict size [dict get $Provisional $jid]]} { dict unset Provisional $jid }
-        if {$gone} { $self EmitTrustList $jid }
+        if {$gone} { $self EmitTrustList $jid 1 }
     }
 
     # Fetch the bundles of the listed devices we have no session with and
@@ -2970,7 +2979,7 @@ snit::type tacky_omemo {
         dict unset RefusedBundles $k
         $self DropRefusal $jid $dev $p
         # A device seen for the first time got a trust row.
-        if {[$self Fingerprint $jid $dev] ne $before} { $self EmitTrustList $jid }
+        if {[$self Fingerprint $jid $dev] ne $before} { $self EmitTrustList $jid 1 }
         jlog debug "OMEMO bundle fetch $jid/$dev ($p): ok"
         return 1
     }
@@ -4632,15 +4641,51 @@ snit::type tacky_omemo {
         $self EmitTrustList $jid
     }
 
-    # <TrustList> for $jid, and for each room it reads.
-    method EmitTrustList {jid} {
+    # <TrustList> for $jid, and for each room it reads. $defer 1 (a list or
+    # a bundle in, nothing decided) has each room's told once at idle
+    # (RoomChanged): a room's list is every member's devices, and joining a
+    # room of M members brings M lists, which told one by one were M lists
+    # of up to M members each. A key or trust that changed is told at once.
+    method EmitTrustList {jid {defer 0}} {
         $client emit omemo <TrustList> -jid $jid -trustList [$self trust_list -jid $jid]
         # A trust decision or a list moves the versions a send would use.
         $self RefreshChatState $jid
         foreach room [$self RoomsOf $jid] {
-            if {[dict exists $Rooms $room]} {
+            if {![dict exists $Rooms $room]} continue
+            if {$defer} {
+                $self RoomChanged $room
+            } else {
                 $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
                 $self EmitRoomStatus $room
+            }
+        }
+    }
+
+    # $room's <TrustList> and status told at idle, once for a burst of
+    # changes (muc's PeopleChanged does the same for its people); $warm 1
+    # has its members' lists fetched first (OnMucMembers).
+    method RoomChanged {room {warm 0}} {
+        dict set RoomsDirty $room [expr {$warm || [dict getdef $RoomsDirty $room 0]}]
+        if {$RoomsFlushToken eq ""} {
+            set RoomsFlushToken [after idle [mymethod FlushRooms]]
+        }
+    }
+
+    method FlushRooms {} {
+        set RoomsFlushToken ""
+        set dirty $RoomsDirty
+        set RoomsDirty {}
+        dict for {room warm} $dirty {
+            # Left meanwhile: nothing to tell (OnMucLeft drops it too).
+            if {![dict exists $Rooms $room]} continue
+            if {[catch {
+                if {$warm && $Keys ne "" && ![llength [$self RoomReasons $room]]} {
+                    foreach jid [$self RoomMembers $room] { $self WarmMember $jid }
+                }
+                $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
+                $self EmitRoomStatus $room
+            } err]} {
+                jlog warn "OMEMO $room: its trust list and status not told: $err"
             }
         }
     }
@@ -6409,17 +6454,16 @@ snit::type tacky_omemo {
     # already (a contact read for a 1:1, a room joined earlier) has no list
     # fetch to tell it, and a host that asked before the join holds the
     # empty list of a room with no members yet; a settled list wakes the
-    # room's parked sends.
+    # room's parked sends. The fetches and what is told wait for idle
+    # (RoomChanged): a join brings one change per occupant's presence, and
+    # each walked every member. A send woken meanwhile fetches the lists it
+    # lacks itself (PlanRoom).
     method OnMucMembers {args} {
         set room [roomOf [dict get $args -jid]]
         if {$room eq ""} return
         $self RoomEntry $room
         set m [$self MemberList $room]
-        if {$Keys ne "" && ![llength [$self RoomReasons $room]]} {
-            foreach jid [$self RoomMembers $room] { $self WarmMember $jid }
-        }
-        $self EmitRoomStatus $room
-        $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
+        $self RoomChanged $room 1
         if {[dict get $m list] ni {none pending}} { $self WakeRoom $room }
     }
 
@@ -6427,6 +6471,7 @@ snit::type tacky_omemo {
         set room [roomOf [dict get $args -jid]]
         if {$room eq ""} return
         dict unset Rooms $room
+        dict unset RoomsDirty $room
         # Left on purpose: the occupant-ids it vouched for are of no more use
         # (a room that put us out is rejoined, and keeps them).
         if {![string is true -strict [dict getdef $args -involuntary 0]]} {
