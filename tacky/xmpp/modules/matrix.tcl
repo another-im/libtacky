@@ -196,15 +196,22 @@ snit::type tacky_matrix {
     # module_state key -> its value (a text dict), the whole module's rows.
     variable St
     # Indexes over St's keys, kept by PutOp, DelOp and Load (St's only
-    # writers), so that one user's devices or Olm sessions are not a glob
-    # over every row of the state (10^4 to 10^6 of them) per lookup (Keys):
+    # writers), so that one user's devices, one curve's Olm sessions or one
+    # room's sessions are not a glob over every row of the state (10^4 to
+    # 10^6 of them) per lookup (Keys, and the reverse lookups below):
     #   Ns     NS -> {KEY 1} for every key NS/... (`Keys NS/*`)
     #   Sub    NS/PREFIX -> {KEY 1} for the namespaces of SubNs: KEY
     #          under every PREFIX of its rest that a "/" ends, so a device
     #          id or session id holding a slash is found as a glob found it
     #          (`Keys NS/PREFIX/*`)
+    #   Ed, Curve   a device/ row's ed25519 / curve25519 key -> {KEY 1}
+    #   Sfx    a megolm_in/ key's last part (after its last "/") -> {KEY 1}
+    #          (RoomOfSession)
     variable Ns {}
     variable Sub {}
+    variable Ed {}
+    variable Curve {}
+    variable Sfx {}
     typevariable SubNs {device olm megolm_in pending}
     # The Olm account's handle, "" until made or read.
     variable Acc ""
@@ -342,9 +349,9 @@ snit::type tacky_matrix {
             if {[catch {encoding convertfrom utf-8 $v} text]} continue
             dict set St $k $text
         }
-        # The indexes, as IndexKey would make them, inline (a method call
-        # per row was most of a large state's load), each bucket appended
-        # to as a list: it is made a dict when first used.
+        # The indexes, as IndexKey and IndexDevice would make them, inline
+        # (a method call per row was most of a large state's load), each
+        # bucket appended to as a list: it is made a dict when first used.
         dict for {k v} $St {
             set i [string first / $k]
             if {$i < 0} continue
@@ -354,6 +361,12 @@ snit::type tacky_matrix {
             set p $i
             while {[set p [string first / $k $p+1]] >= 0} {
                 dict lappend Sub [string range $k 0 $p-1] $k 1
+            }
+            if {$ns eq "device"} {
+                if {![catch {dict get $v ed25519} pub]} { dict lappend Ed $pub $k 1 }
+                if {![catch {dict get $v curve25519} pub]} { dict lappend Curve $pub $k 1 }
+            } elseif {$ns eq "megolm_in"} {
+                dict lappend Sfx [string range $k [string last / $k]+1 end] $k 1
             }
         }
         dict for {k v} $St {
@@ -401,21 +414,25 @@ snit::type tacky_matrix {
 
     # The ops that write KEY (or delete it, value "" with -delete).
     method PutOp {key value} {
-        if {![dict exists $St $key]} {
+        if {[dict exists $St $key]} {
+            $self IndexDevice $key [dict get $St $key] 0
+        } else {
             $self IndexKey $key 1
         }
         dict set St $key $value
+        $self IndexDevice $key $value 1
         ::tacky::core::storage::op_module_put_text $accountId $::tacky::xmpp::client::matrix::MODULE $key $value
     }
     method DelOp {key} {
         if {[dict exists $St $key]} {
+            $self IndexDevice $key [dict get $St $key] 0
             $self IndexKey $key 0
         }
         dict unset St $key
         ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::matrix::MODULE $key
     }
 
-    # KEY into (ON 1) or out of (0) the key indexes Ns and Sub.
+    # KEY into (ON 1) or out of (0) the key indexes Ns, Sub and Sfx.
     method IndexKey {key on} {
         set i [string first / $key]
         if {$i < 0} return
@@ -426,6 +443,17 @@ snit::type tacky_matrix {
             while {[set p [string first / $key $p+1]] >= 0} {
                 Mark Sub [list [string range $key 0 $p-1]] $key $on
             }
+        }
+        if {$ns eq "megolm_in"} {
+            Mark Sfx [list [string range $key [string last / $key]+1 end]] $key $on
+        }
+    }
+
+    # A device/ row KEY of VALUE into (ON 1) or out of (0) Ed and Curve.
+    method IndexDevice {key value on} {
+        if {![string match device/* $key]} return
+        foreach {f var} {ed25519 Ed curve25519 Curve} {
+            if {![catch {dict get $value $f} pub]} { Mark $var [list $pub] $key $on }
         }
     }
 
@@ -1735,10 +1763,43 @@ snit::type tacky_matrix {
 
     # The device of MXID whose Curve25519 key is CURVE: {dev record} or {}.
     method DeviceByCurve {mxid curve} {
-        foreach {dev d} [$self DevicesOf $mxid] {
-            if {[dict get $d curve25519] eq $curve} { return [list $dev $d] }
+        if {[regexp {[][*?\\]} $mxid]} {
+            # Not a prefix (Keys globs it): as DevicesOf has it.
+            foreach {dev d} [$self DevicesOf $mxid] {
+                if {[dict get $d curve25519] eq $curve} { return [list $dev $d] }
+            }
+            return {}
         }
-        return {}
+        # The first of MXID's devices in key order, as DevicesOf lists them.
+        set pre device/$mxid/
+        set best ""
+        foreach k [dict keys [dict getdef $Curve $curve {}]] {
+            if {[string equal -length [string length $pre] $pre $k]
+                    && ($best eq "" || [string compare $k $best] < 0)} {
+                set best $k
+            }
+        }
+        if {$best eq ""} { return {} }
+        list [lindex [split $best /] end] [$self Get $best]
+    }
+
+    # The users (user/ rows) DeviceByCurve may find a device of CURVE for,
+    # sorted: those one of whose devices has that key, and any whose
+    # mxid DevicesOf would glob.
+    method UsersByCurve {curve} {
+        set out {}
+        foreach k [dict keys [dict getdef $Curve $curve {}]] {
+            set rest [string range $k 7 end]
+            set p -1
+            while {[set p [string first / $rest $p+1]] >= 0} {
+                set u [string range $rest 0 $p-1]
+                if {[dict exists $St user/$u]} { dict set out $u 1 }
+            }
+        }
+        foreach uk [lsearch -all -inline -regexp [dict keys [dict getdef $Ns user {}]] {[][*?\\]}] {
+            dict set out [string range $uk 5 end] 1
+        }
+        lmap uk [lsort [lmap u [dict keys $out] { string cat user/ $u }]] { string range $uk 5 end }
     }
 
     # An Olm message: the session found (or made from a pre-key message),
@@ -1922,8 +1983,9 @@ snit::type tacky_matrix {
             # The device the key claims, when we know it by both its keys,
             # names the sender; never for a backup's copy, which vouches for
             # nothing.
-            foreach uk [expr {$backup ? {} : [$self Keys user/*]}] {
-                set u [string range $uk 5 end]
+            # (The users one of whose devices has the key, in user/ row
+            # order: the others find none.)
+            foreach u [expr {$backup ? {} : [$self UsersByCurve $senderKey]}] {
                 set f [$self DeviceByCurve $u $senderKey]
                 if {[llength $f] && [dict get [lindex $f 1] ed25519] eq $senderEd} {
                     set senderMxid $u; set senderDev [lindex $f 0]; break
@@ -4100,7 +4162,8 @@ snit::type tacky_matrix {
 
     # The room an inbound session SID is of, "" when it is not here.
     method RoomOfSession {sid} {
-        foreach k [$self Keys megolm_in/*] {
+        # Only the keys of SID's last part (Sfx), not every session's.
+        foreach k [lsort [dict keys [dict getdef $Sfx [lindex [split $sid /] end] {}]]] {
             if {[string range $k end-[string length $sid] end] eq "/$sid"} {
                 return [string range $k 10 end-[expr {[string length $sid] + 1}]]
             }
@@ -4508,9 +4571,9 @@ snit::type tacky_matrix {
     # user with a verified master key.
     method senderUntrusted {fromJid fp} {
         if {$fp eq ""} { return 0 }
-        foreach k [$self Keys device/*] {
+        # The first device/ row (in key order) of that ed25519 key (Ed).
+        foreach k [lrange [lsort [dict keys [dict getdef $Ed $fp {}]]] 0 0] {
             set d [$self Get $k]
-            if {[dict get $d ed25519] ne $fp} continue
             if {[dict get $d trust] eq "blocked"} { return 1 }
             set mxid [join [lrange [split $k /] 1 end-1] /]
             if {[dict get $d trust] ne "verified" && [dict getdef [$self Get user/$mxid] verified 0]} { return 1 }

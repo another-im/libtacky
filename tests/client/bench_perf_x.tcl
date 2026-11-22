@@ -84,3 +84,18 @@ perf::case X01b "matrix module load -- N = state rows (N/4 users of 4 rows each)
     c.matrix Load
 }
 
+# X02 ---------------------------------------------------------------------
+
+perf::case X02 "Matrix senderUntrusted and RoomOfSession, 50 lookups each -- N = Matrix users in the state (state rows = 4xN)" \
+    {small 500 big 12500 insane 250000} {
+    set c [px_client]
+    px_matrix $c $n 1
+    expr {srand(7)}
+    set picks [lmap i [lrepeat 50 0] { expr {int(rand() * $n)} }]
+} {
+    foreach i $picks {
+        $c matrix senderUntrusted x E$i
+        $c matrix RoomOfSession S$i
+    }
+}
+

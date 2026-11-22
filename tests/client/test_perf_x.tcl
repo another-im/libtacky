@@ -102,4 +102,164 @@ test perf-x01-a-users-devices-and-a-rooms-trust-are-read-off-an-index-not-a-glob
         lappend out $same [c matrix Keys device/@ann:x.org/*]
     } -result {1 1 1 1 1 {{} A B a b} mixed 1 {device/@ann:x.org/ device/@ann:x.org/A device/@ann:x.org/a}}
 
+# The lookups as they were (b6a88d6f), over MOD's keys by a glob.
+namespace eval ::perfx::old {
+    proc devicesOf {mod mxid} {
+        set out {}
+        foreach k [$mod Keys \[d\]evice/$mxid/*] { lappend out [lindex [split $k /] end] [$mod Get $k] }
+        return $out
+    }
+    proc deviceByCurve {mod mxid curve} {
+        foreach {dev d} [devicesOf $mod $mxid] {
+            if {[dict get $d curve25519] eq $curve} { return [list $dev $d] }
+        }
+        return {}
+    }
+    proc senderUntrusted {mod fp} {
+        if {$fp eq ""} { return 0 }
+        foreach k [$mod Keys {[d]evice/*}] {
+            set d [$mod Get $k]
+            if {[dict get $d ed25519] ne $fp} continue
+            if {[dict get $d trust] eq "blocked"} { return 1 }
+            set mxid [join [lrange [split $k /] 1 end-1] /]
+            if {[dict get $d trust] ne "verified" && [dict getdef [$mod Get user/$mxid] verified 0]} { return 1 }
+            return 0
+        }
+        return 0
+    }
+    proc roomOfSession {mod sid} {
+        foreach k [$mod Keys {[m]egolm_in/*}] {
+            if {[string range $k end-[string length $sid] end] eq "/$sid"} {
+                return [string range $k 10 end-[expr {[string length $sid] + 1}]]
+            }
+        }
+        return ""
+    }
+}
+
+test perf-x01-b-a-new-module-over-the-same-store-answers-as-the-glob-from-the-indexes-load-built \
+    {the state of the tests above (slashes in device and session ids, an empty device id, a shared ed25519 key, rows taken out) read back by a new module: Keys, DevicesOf, senderUntrusted, DeviceByCurve and RoomOfSession answer what the glob over every row answers, and still walk only their own rows} \
+    {*}$::mxg::common -body {
+        ::perfx::fill c 3000
+        set ops {}
+        foreach {dev trust} {B verified A unverified a/b blocked "" unverified} {
+            lappend ops [c matrix PutOp device/@ann:x.org/$dev \
+                [dict create ed25519 E-$dev curve25519 C-$dev trust $trust verified_by ""]]
+        }
+        lappend ops [c matrix PutOp device/@ann:x.org/a [dict create ed25519 SHARED curve25519 CC trust verified verified_by ""]] \
+            [c matrix PutOp device/@zed:x.org/Z [dict create ed25519 SHARED curve25519 CZ trust blocked verified_by ""]] \
+            [c matrix PutOp device/@amy:x.org/P [dict create ed25519 EP curve25519 CC trust verified verified_by ""]] \
+            [c matrix PutOp user/@amy:x.org [dict create verified 1]] \
+            [c matrix PutOp megolm_in/!w:x.org/ab/cd+ef [dict create first_index 0]] \
+            [c matrix PutOp megolm_in/!v:x.org/cd+ef [dict create first_index 0]] \
+            [c matrix PutOp olm/C-B/x/y [dict create last_used 0]]
+        [c store] commit $ops
+        [c store] commit [list [c matrix DelOp device/@ann:x.org/B] [c matrix DelOp megolm_in/!r9:x.org/S9] \
+            [c matrix DelOp olm/C7/s7]]
+        # A new module over the same store, as a restart builds it.
+        c matrix destroy
+        set m [tacky_matrix c.matrix2 -client c]
+        set bad {}
+        foreach p {device/* device/@ann:x.org/* device/@ann:x.org/a/* device//* olm/* olm/C-B/* olm/C-B/x/*
+                olm/C7/* megolm_in/* megolm_in/!w:x.org/* megolm_in/!w:x.org/ab/* megolm_in/!r9:x.org/* user/* nope/*} {
+            if {[$m Keys $p] ne [$m Keys \[[string index $p 0]\][string range $p 1 end]]} { lappend bad $p }
+        }
+        foreach u {@ann:x.org @amy:x.org @zed:x.org @u5:x.org @nobody:x.org} {
+            if {[$m DevicesOf $u] ne [::perfx::old::devicesOf $m $u]} { lappend bad devices $u }
+            foreach cv {CC CZ C-a/b C-B C5 none} {
+                if {[$m DeviceByCurve $u $cv] ne [::perfx::old::deviceByCurve $m $u $cv]} { lappend bad curve $u $cv }
+            }
+        }
+        foreach fp {SHARED EP E-a/b E-B E-A E5 none ""} {
+            if {[$m senderUntrusted x $fp] ne [::perfx::old::senderUntrusted $m $fp]} { lappend bad trust $fp }
+        }
+        foreach sid {cd+ef ab/cd+ef S9 S17 w:x.org/ab/cd+ef none ""} {
+            if {[$m RoomOfSession $sid] ne [::perfx::old::roomOfSession $m $sid]} { lappend bad room $sid }
+        }
+        set walks {}
+        foreach s {
+            {$m DevicesOf @ann:x.org} {$m Keys olm/C5/*} {$m DeviceByCurve @amy:x.org CC}
+            {$m senderUntrusted x SHARED} {$m RoomOfSession S17}
+        } {
+            lappend walks [expr {[lindex [::perfx::scanned $s] 1] < 100}]
+        }
+        list $bad $walks [$m RoomOfSession cd+ef] [$m senderUntrusted x SHARED]
+    } -cleanup [concat {catch {c.matrix2 destroy};} [dict get $::mxg::common -cleanup]] \
+    -result {{} {1 1 1 1 1} !v:x.org 0}
+
+# X02 ---- the reverse lookups ------------------------------------------------------
+
+test perf-x02-a-rows-sender-trust-a-curve-and-a-sessions-room-are-found-without-walking-every-row \
+    {senderUntrusted, DeviceByCurve and RoomOfSession over a state of 3000 users find their row through an index; two devices of one ed25519 key: the first in key order decides, as the walk had it; a session id with slashes finds its room} \
+    {*}$::mxg::common -body {
+        ::perfx::fill c 3000
+        [c store] commit [list \
+            [c matrix PutOp device/@zed:x.org/Z [dict create ed25519 SHARED curve25519 CZ trust blocked verified_by ""]] \
+            [c matrix PutOp device/@amy:x.org/Y [dict create ed25519 SHARED curve25519 CY trust unverified verified_by ""]] \
+            [c matrix PutOp user/@amy:x.org [dict create verified 1]] \
+            [c matrix PutOp device/@amy:x.org/Q [dict create ed25519 EQ curve25519 CC trust verified verified_by ""]] \
+            [c matrix PutOp device/@amy:x.org/P [dict create ed25519 EP curve25519 CC trust verified verified_by ""]] \
+            [c matrix PutOp megolm_in/!w:x.org/ab/cd+ef [dict create first_index 0]]]
+        set out {}
+        foreach {s want} {
+            {c matrix senderUntrusted x SHARED} 1
+            {c matrix senderUntrusted x EQ} 0
+            {c matrix senderUntrusted x nobody} 0
+            {c matrix DeviceByCurve @amy:x.org CC} {P}
+            {c matrix DeviceByCurve @zed:x.org CC} {}
+            {c matrix RoomOfSession ab/cd+ef} !w:x.org
+            {c matrix RoomOfSession cd+ef} !w:x.org/ab
+            {c matrix RoomOfSession S17} !r17:x.org
+            {c matrix RoomOfSession none} {}
+        } {
+            lassign [::perfx::scanned $s] r n
+            lappend out [expr {[lindex $r 0] eq $want && $n < 100}]
+        }
+        # The shared key's first row in key order is @amy's: unverified on a
+        # verified user. Blocked, @zed's would have answered the same; trust
+        # it and the answer turns.
+        c matrix Put device/@amy:x.org/Y [dict create ed25519 SHARED curve25519 CY trust verified verified_by ""]
+        lappend out [c matrix senderUntrusted x SHARED]
+        c matrix Del device/@amy:x.org/Y
+        lappend out [c matrix senderUntrusted x SHARED]
+    } -result {1 1 1 1 1 1 1 1 1 0 1}
+
+# A forwarded room key's sender as OnRoomKey and OnMegolm name it: the
+# first user whose device has both keys, over USERS.
+proc ::perfx::sender {users curve ed} {
+    foreach u $users {
+        set f [c matrix DeviceByCurve $u $curve]
+        if {[llength $f] && [dict get [lindex $f 1] ed25519] eq $ed} { return [list $u [lindex $f 0]] }
+    }
+    return {}
+}
+
+test perf-x02-b-a-forwarded-keys-sender-is-the-one-every-user-row-would-name \
+    {over 3000 users, the sender of a curve25519/ed25519 pair found among the few users UsersByCurve names is the one the walk over every user/ row found (a DeviceByCurve, a glob over the state, per user): an mxid with a "/" (whose devices a shorter mxid's glob also takes in), an mxid with a glob character, a key two users' devices share, unknown keys} \
+    {*}$::mxg::common -body {
+        ::perfx::fill c 3000
+        set ops {}
+        foreach {key val} {
+            user/@a {verified 0}
+            user/@a/b:x.org {verified 0}
+            device/@a/b:x.org/D {ed25519 EX curve25519 CX trust unverified verified_by ""}
+            user/@c/d:x.org {verified 0}
+            device/@c/d:x.org/E {ed25519 EY curve25519 CY trust unverified verified_by ""}
+            user/@g*:x.org {verified 0}
+            device/@gz:x.org/G {ed25519 EG curve25519 CG trust unverified verified_by ""}
+            user/@p:x.org {verified 0}
+            device/@p:x.org/P {ed25519 E5 curve25519 C5 trust unverified verified_by ""}
+        } { lappend ops [c matrix PutOp $key $val] }
+        [c store] commit $ops
+        set all [lmap uk [c matrix Keys {[u]ser/*}] { string range $uk 5 end }]
+        set out {}
+        foreach {curve ed} {CX EX CY EY CG EG C5 E5 C5 EP C17 E17 CX EY none none} {
+            set old [::perfx::sender $all $curve $ed]
+            set users [c matrix UsersByCurve $curve]
+            lappend out [expr {[::perfx::sender $users $curve $ed] eq $old && [llength $users] <= 3}]
+        }
+        lappend out [::perfx::sender [c matrix UsersByCurve CX] CX EX] [::perfx::sender [c matrix UsersByCurve CY] CY EY] \
+            [::perfx::sender [c matrix UsersByCurve CG] CG EG]
+    } -result {1 1 1 1 1 1 1 1 {@a D} {@c/d:x.org E} {@g*:x.org G}}
+
 cleanupTests
