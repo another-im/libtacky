@@ -115,6 +115,15 @@ snit::type tacky_matrixbackup {
     variable Refused 0
     # The sessions of the put in flight: {room sid first ...}.
     variable Inflight {}
+    # The matrix module's megolm_in/ keys that may not be on the backup at
+    # version TodoV, sorted ("" TodoV: to be listed again): a Pump takes the
+    # next batch off its head rather than walking every session each time
+    # (O(S^2) over an upload). Noted adds a stored session; any key is
+    # checked again (IsUp) before it goes.
+    variable Todo {}
+    variable TodoV ""
+    # version -> how many up/ markers of it are not `bad` (Status).
+    variable UpN {}
     variable Backoff 0
     variable RetryTimer ""
     # room/sid -> when it was last asked for a placeholder.
@@ -139,6 +148,7 @@ snit::type tacky_matrixbackup {
                 if {![catch {encoding convertfrom utf-8 $v} text]} { dict set St $k $text }
             }
         }
+        dict for {k v} $St { $self CountUp $v 1 $k }
         if {[$self B off 0]} { set State off }
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
@@ -157,10 +167,13 @@ snit::type tacky_matrixbackup {
 
     method Get {key {default ""}} { dict getdef $St $key $default }
     method PutOp {key value} {
+        if {[dict exists $St $key]} { $self CountUp [dict get $St $key] -1 $key }
+        $self CountUp $value 1 $key
         dict set St $key $value
         ::tacky::core::storage::op_module_put_text $accountId $::tacky::xmpp::client::matrixbackup::MODULE $key $value
     }
     method DelOp {key} {
+        if {[dict exists $St $key]} { $self CountUp [dict get $St $key] -1 $key }
         dict unset St $key
         ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::matrixbackup::MODULE $key
     }
@@ -175,9 +188,25 @@ snit::type tacky_matrixbackup {
     }
     method SetB {args} { $store commit [list [$self SetBOp {*}$args]] }
 
+    # An up/ marker KEY of VALUE counted in (BY 1) or out (-1) of UpN.
+    method CountUp {value by key} {
+        if {![string match up/* $key] || [catch {dict getdef $value bad 0} bad] || $bad} return
+        set v [dict getdef $value v ""]
+        if {[dict incr UpN $v $by] <= 0} { dict unset UpN $v }
+    }
+
     # The ops forgetting every session marker (a new version, or none).
     method ForgetMarksOps {} {
+        set TodoV ""
         lmap k [lsort [dict keys $St up/*]] { $self DelOp $k }
+    }
+
+    # A megolm_in/ KEY into Todo, in its place.
+    method TodoAdd {key} {
+        if {$TodoV eq ""} return
+        set i [lsearch -sorted -bisect $Todo $key]
+        if {$i >= 0 && [lindex $Todo $i] eq $key} return
+        set Todo [linsert $Todo[set Todo ""] $i+1 $key]
     }
 
     method Secret {} {
@@ -467,9 +496,14 @@ snit::type tacky_matrixbackup {
             set rec [$matrix Get megolm_in/$room/$sid]
             if {$rec ne "" && [$self B version] ne ""} {
                 $self Put up/$room/$sid [dict create v [$self B version] first [dict getdef $rec first_index 0]]
+            } else {
+                $self TodoAdd megolm_in/$room/$sid
             }
             return
         }
+        # (One from the backup, marked up above, stays out of Todo: an
+        # insertion each would cost a restore of S sessions O(S^2).)
+        $self TodoAdd megolm_in/$room/$sid
         if {$State eq "ready"} { $self Later Pump }
     }
 
@@ -521,13 +555,22 @@ snit::type tacky_matrixbackup {
         set size 16
         set Inflight {}
         set bad {}
-        foreach k [$matrix Keys megolm_in/*] {
-            if {[$self IsUp $k $v]} continue
+        if {$TodoV ne $v} {
+            set Todo [$matrix Keys megolm_in/*]
+            set TodoV $v
+        }
+        # Todo's head, in order: the keys that went (up, marked bad, gone)
+        # leave it, the put's stay until they are found up.
+        set kept {}
+        set pos 0
+        foreach k $Todo {
+            if {![$matrix Has $k] || [$self IsUp $k $v]} { incr pos; continue }
             lassign [SplitKey $k] room sid
-            if {$room eq "" || $sid eq ""} continue
+            if {$room eq "" || $sid eq ""} { incr pos; continue }
             if {[catch {$self KeyData $room $sid [$matrix Get $k] $pub} r]} {
                 jlog inform "matrix: a session of $room is not backed up: $r"
                 lappend bad [$self PutOp up/$room/$sid [dict create v $v first 0 bad 1]]
+                incr pos
                 continue
             }
             lassign $r first kbd
@@ -537,7 +580,10 @@ snit::type tacky_matrixbackup {
             set rooms [${M}::jput $rooms $room sessions $sid $kbd]
             incr size $n
             lappend Inflight $room $sid $first
+            lappend kept $k
+            incr pos
         }
+        set Todo [lreplace $Todo[set Todo ""] 0 $pos-1 {*}$kept]
         if {[llength $bad]} { $store commit $bad }
         if {![llength $Inflight]} {
             if {$Busy eq "uploading"} { set Busy "" }
@@ -795,17 +841,11 @@ snit::type tacky_matrixbackup {
 
     method Status {} {
         set v [$self B version]
-        set up 0
-        if {$v ne ""} {
-            foreach k [dict keys $St up/*] {
-                set m [dict get $St $k]
-                if {[dict get $m v] eq $v && ![dict getdef $m bad 0]} { incr up }
-            }
-        }
+        set up [expr {$v ne "" ? [dict getdef $UpN $v 0] : 0}]
         set s [expr {![$matrix Enabled] ? "off" : ($State eq "ready" && $Busy ne "" ? $Busy : $State)}]
         dict create enabled [expr {![$self B off 0] && [$matrix Enabled]}] state $s \
             version [expr {$State eq "ready" || $Theirs eq "" ? $v : $Theirs}] \
-            backed_up $up total [llength [$matrix Keys megolm_in/*]] \
+            backed_up $up total [$matrix KeyCount megolm_in] \
             key_held [expr {[$self Secret] ne ""}] error $Error
     }
 

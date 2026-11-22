@@ -262,6 +262,46 @@ test perf-x02-b-a-forwarded-keys-sender-is-the-one-every-user-row-would-name \
             [::perfx::sender [c matrix UsersByCurve CG] CG EG]
     } -result {1 1 1 1 1 1 1 1 {@a D} {@c/d:x.org E} {@g*:x.org G}}
 
+# X06 ---- the key backup -----------------------------------------------------------
+
+proc ::mxg::bk_sessions {} {
+    set n 0
+    dict for {room ss} [dict getdef $::mxg::BkKeys $::mxg::BkCur {}] { incr n [dict size $ss] }
+    return $n
+}
+
+test perf-x06-a-backup-pump-with-every-session-up-looks-at-none-of-them \
+    {with 2000 more sessions all marked on the backup, a pump looks at none of them (it checked every one each time) and the status counts them without a walk; a new session still goes up} \
+    {*}[::mxg::makeEnv {} {set ::mxg::BackupOn 1}] -constraints olmBinding -body {
+        ::mxg::up c
+        ::mxg::pump
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "hello"
+        ::mxg::pump
+        set B [set [lindex [c.matrix info vars Backup] 0]]
+        set v [dict get [c matrix backup_status] version]
+        set mops {}
+        set bops {}
+        for {set i 0} {$i < 2000} {incr i} {
+            lappend mops [c matrix PutOp megolm_in/!f$i:x.org/F$i [dict create first_index 0]]
+            lappend bops [$B PutOp up/!f$i:x.org/F$i [dict create v $v first 0]]
+        }
+        [c store] commit $mops
+        [c store] commit $bops
+        set ::perfx::isUp 0
+        trace add execution ::tacky_matrixbackup::Snit_methodIsUp enter {apply {args { incr ::perfx::isUp }}}
+        $B Pump
+        trace remove execution ::tacky_matrixbackup::Snit_methodIsUp enter {apply {args { incr ::perfx::isUp }}}
+        set looked $::perfx::isUp
+        lassign [::perfx::scanned {c matrix backup_status}] st n
+        set before [::mxg::bk_sessions]
+        c message send -chat $::mxg::BOBJID -body "a new session"
+        ::mxg::pump
+        list [expr {$looked < 10}] [expr {$n < 100}] [dict get $st total] [dict get $st backed_up] \
+            [expr {[::mxg::bk_sessions] - $before}] \
+            [expr {[dict get [c matrix backup_status] backed_up] == [dict get [c matrix backup_status] total]}]
+    } -result {1 1 2001 2001 1 1}
+
 # ---- shared by X03 and X04: the MUC service's rig ----------------------------------
 
 # The rig of mucservice_rig.tcl, in a namespace of its own (its global

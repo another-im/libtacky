@@ -501,6 +501,10 @@ snit::type tacky_matrix {
         }
         lsort [dict keys $St $pattern]
     }
+    # How many keys NS/... St holds (Ns), for a count with no list.
+    method KeyCount {ns} {
+        dict size [dict getdef $Ns $ns {}]
+    }
 
     # The `account` row's field F.
     method A {f {default ""}} { dict getdef [$self Get account] $f $default }
