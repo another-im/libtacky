@@ -3663,7 +3663,7 @@ snit::type tacky_muc {
         dict for {nick occ} $occs {
             lappend present [$self PresentPerson $roomJid $nick $occ ""]
         }
-        set present [lsort -command [mymethod ComparePeople] $present]
+        set present [SortPeople $present]
         # One person once: by real JID, else by the occupant id the room
         # vouches for; our own row is the one kept of ours.
         set primary [dict create]
@@ -3758,7 +3758,7 @@ snit::type tacky_muc {
             dict set e occupant_id $occId
             lappend absent [$self AbsentFrom $roomJid $e]
         }
-        lappend people {*}[lsort -command [mymethod CompareAbsent] $absent]
+        lappend people {*}[SortAbsent $absent]
         set groups [dict create]
         foreach p $people { dict incr groups [dict get $p group] }
         dict create list [dict get $m list] groups $groups \
@@ -3933,13 +3933,17 @@ snit::type tacky_muc {
         return ""
     }
 
-    method ComparePeople {a b} {
-        set c [expr {[dict get $GroupRank [dict get $a group]]
-            - [dict get $GroupRank [dict get $b group]]}]
-        if {$c} { return $c }
-        set c [string compare -nocase [dict get $a nick] [dict get $b nick]]
-        if {$c} { return $c }
-        string compare [dict get $a nick] [dict get $b nick]
+    # The present by group (GroupRank), then nick without case, then
+    # nick. Sorted in C: each person carries its keys and lsort's stable
+    # passes go from the last key to the first (a comparison through a
+    # method call cost a room of thousands its `people` in comparisons).
+    proc SortPeople {present} {
+        set rows [lmap p $present {
+            list [dict get $GroupRank [dict get $p group]] [dict get $p nick] $p
+        }]
+        set rows [lsort -index 1 $rows]
+        set rows [lsort -index 1 -nocase $rows]
+        lmap r [lsort -index 0 -integer $rows] { lindex $r 2 }
     }
 
     method WithPersonFields {roomJid real p} {
@@ -4195,15 +4199,17 @@ snit::type tacky_muc {
         return [$self WithPersonFields $roomJid $real $p]
     }
 
-    # The absent by name: nick, else JID, without case; then JID and nick.
-    method CompareAbsent {a b} {
-        set na [expr {[dict get $a nick] ne "" ? [dict get $a nick] : [dict get $a jid]}]
-        set nb [expr {[dict get $b nick] ne "" ? [dict get $b nick] : [dict get $b jid]}]
-        set c [string compare -nocase $na $nb]
-        if {$c} { return $c }
-        set c [string compare [dict get $a jid] [dict get $b jid]]
-        if {$c} { return $c }
-        string compare [dict get $a nick] [dict get $b nick]
+    # The absent by name: nick, else JID, without case; then JID and
+    # nick. Sorted in C as SortPeople is.
+    proc SortAbsent {absent} {
+        set rows [lmap a $absent {
+            set nick [dict get $a nick]
+            set real [dict get $a jid]
+            list [expr {$nick ne "" ? $nick : $real}] $real $nick $a
+        }]
+        set rows [lsort -index 2 $rows]
+        set rows [lsort -index 1 $rows]
+        lmap r [lsort -index 0 -nocase $rows] { lindex $r 3 }
     }
 
     # The room's recent senders in the local archive, newest first, as

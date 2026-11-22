@@ -326,4 +326,122 @@ test perf-r03-a-presence-past-the-cap-is-dropped-and-the-rest-kept \
         list [lsort [dict keys [dict get [set $ov] $ch]]] [dict get [set $ov] other@mix.example.com]
     } -result {{1/r 2/r 3/r} {}}
 
+# R04
+# -- R04: `people` sorted in C, in upstream's order -------------------------
+
+# Upstream's comparators (muc.tcl before round R), the order held to.
+set pr_rank {moderator 0 participant 1 visitor 2 other 3 absent 4}
+proc pr_compare_people {a b} {
+    set c [expr {[dict get $::pr_rank [dict get $a group]]
+        - [dict get $::pr_rank [dict get $b group]]}]
+    if {$c} { return $c }
+    set c [string compare -nocase [dict get $a nick] [dict get $b nick]]
+    if {$c} { return $c }
+    string compare [dict get $a nick] [dict get $b nick]
+}
+proc pr_compare_absent {a b} {
+    set na [expr {[dict get $a nick] ne "" ? [dict get $a nick] : [dict get $a jid]}]
+    set nb [expr {[dict get $b nick] ne "" ? [dict get $b nick] : [dict get $b jid]}]
+    set c [string compare -nocase $na $nb]
+    if {$c} { return $c }
+    set c [string compare [dict get $a jid] [dict get $b jid]]
+    if {$c} { return $c }
+    string compare [dict get $a nick] [dict get $b nick]
+}
+
+# A random nick of up to $max characters (at least $min): case pairs, case
+# folds beyond ASCII (ß/ẞ, σ/ς/Σ, ı/İ, é/É), astral characters, digits,
+# punctuation.
+set pr_chars [list a A b B z Z é É ß ẞ σ ς Σ ı İ i I ǅ ǆ Ǆ \U1F600 \U1D400 0 9 _ - . " " ~ ä Ä ж Ж]
+proc pr_nick {min max} {
+    set n [expr {$min + int(rand() * ($max - $min + 1))}]
+    set s ""
+    for {set i 0} {$i < $n} {incr i} {
+        append s [lindex $::pr_chars [expr {int(rand() * [llength $::pr_chars])}]]
+    }
+    return $s
+}
+
+test perf-r04-people-sorts-without-a-tcl-comparison \
+    {`people` over a room of 200 occupants and 100 absent members sorts with no -command comparator (one Tcl call per comparison)} \
+    {*}$pr_env -body {
+        pr_join $pr_room me
+        for {set i 0} {$i < 200} {incr i} {
+            c.conn feed [pr_presence $pr_room o$i]
+        }
+        for {set i 0} {$i < 100} {incr i} {
+            c.muc AbsentPut $pr_room [dict create jid a$i@example.com nick a$i affiliation member]
+        }
+        set ::pr_sorts {}
+        trace add execution lsort enter {apply {{cmd op} { lappend ::pr_sorts $cmd }}}
+        try {
+            set people [dict get [c muc people -jid $pr_room] people]
+        } finally {
+            trace remove execution lsort enter {apply {{cmd op} { lappend ::pr_sorts $cmd }}}
+        }
+        list [llength $people] \
+            [llength [lsearch -all -inline $::pr_sorts {*-command*}]]
+    } -result {301 0}
+
+test perf-r04-people-keeps-upstreams-order \
+    {`people` over random nicks (case pairs, non-ASCII, astral) in every role, and random absent members (some named by JID alone, some sharing a nick), lists the present and the absent each in the order upstream's comparators give} \
+    {*}$pr_env -body {
+        expr {srand(4711)}
+        # Non-anonymous: the absent keep their JIDs (AbsentHideJids).
+        pr_join $pr_room me participant member {} \
+            {http://jabber.org/protocol/muc muc_nonanonymous}
+        set roles {moderator participant visitor}
+        set seen {me 1}
+        set fed 0
+        while {$fed < 250} {
+            set nick [pr_nick 1 5]
+            if {[dict exists $seen $nick] || ![jid valid $pr_room/$nick]
+                    || [string trim $nick] ne $nick} continue
+            dict set seen $nick 1
+            c.conn feed [pr_presence $pr_room $nick \
+                role [lindex $roles [expr {int(rand() * 3)}]]]
+            incr fed
+        }
+        for {set i 0} {$i < 150} {incr i} {
+            set nick [expr {rand() < 0.2 ? "" : rand() < 0.3 ? "Twin" : [pr_nick 1 4]}]
+            c.muc AbsentPut $pr_room [dict create \
+                jid [expr {rand() < 0.5 ? "M" : "m"}]$i@example.com \
+                nick $nick affiliation member]
+        }
+        set people [dict get [c muc people -jid $pr_room] people]
+        set present [lmap p $people { if {![dict get $p present]} continue; set p }]
+        set absent [lmap p $people { if {[dict get $p present]} continue; set p }]
+        # An absent one under the nick of someone here is that one (people).
+        list [llength $present] [expr {[llength $absent] > 120}] \
+            [expr {$present eq [lsort -command pr_compare_people $present]}] \
+            [expr {$absent eq [lsort -command pr_compare_absent $absent]}] \
+            [expr {[lsort -unique [lmap p $present { dict get $p group }]] eq {moderator participant visitor}}]
+    } -result {251 1 1 1 1}
+
+test perf-r04-the-sorts-match-the-comparators-ties-and-all \
+    {SortPeople and SortAbsent order 300 random lists, ties included (equal keys keep their order, as lsort's stable merge does), exactly as upstream's comparators} \
+    {*}$pr_env -body {
+        expr {srand(1147)}
+        set groups {moderator participant visitor other}
+        set bad {}
+        for {set round 0} {$round < 300} {incr round} {
+            set n [expr {int(rand() * 40)}]
+            set ps {}
+            set as {}
+            for {set i 0} {$i < $n} {incr i} {
+                lappend ps [dict create i $i nick [pr_nick 0 3] \
+                    group [lindex $groups [expr {int(rand() * 4)}]]]
+                lappend as [dict create i $i nick [expr {rand() < 0.3 ? "" : [pr_nick 0 3]}] \
+                    jid [expr {rand() < 0.2 ? "" : "[pr_nick 0 2]@x"}]]
+            }
+            if {[::tacky_muc::SortPeople $ps] ne [lsort -command pr_compare_people $ps]} {
+                lappend bad people $ps
+            }
+            if {[::tacky_muc::SortAbsent $as] ne [lsort -command pr_compare_absent $as]} {
+                lappend bad absent $as
+            }
+        }
+        lrange $bad 0 3
+    } -result {}
+
 cleanupTests

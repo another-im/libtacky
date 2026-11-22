@@ -171,3 +171,16 @@ perf::case R03 {a MIX channel's flood: N participants join (an event each) and c
     benchr::down
 }
 
+# R04
+perf::case R04 {people of a room -- N = occupants in the room (no absent)} \
+    {small 300 big 10000 insane 100000} {
+    benchr::up
+    set room big@muc.example.com
+    benchr::enter $room
+    benchr::fill $room $n
+    if {$n <= 300} { set perf::reps 10 }
+} {
+    c muc people -jid $room
+} {
+    benchr::down
+}
