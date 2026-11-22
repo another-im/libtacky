@@ -139,3 +139,35 @@ perf::case R02 {a room's flood: N occupants come in, then half of them (members)
     benchr::down
 }
 
+# R03
+perf::case R03 {a MIX channel's flood: N participants join (an event each) and come online -- N = participants in the one channel} \
+    {small 300 big 5000 insane 50000} {
+    benchr::up
+    set keep [list $::tacky_mix::MaxParticipants $::tacky_mix::MaxOnline]
+    set ::tacky_mix::MaxParticipants [expr {max($::tacky_mix::MaxParticipants, $n)}]
+    set ::tacky_mix::MaxOnline [expr {max($::tacky_mix::MaxOnline, $n)}]
+    set ch coven@mix.example.com
+    set events {}
+    set pres {}
+    for {set i 0} {$i < $n} {incr i} {
+        lappend events [j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mix:nodes:participants {
+                j item -id $i {
+                    j participant -ns urn:xmpp:mix:core:1 {
+                        j nick -body n$i
+                        j jid -body p$i@example.com
+                    }
+                }
+            }
+        }]
+        lappend pres [dict create participant $i channel $ch resource r \
+            jid p$i@example.com/r nick n$i type available show "" status ""]
+    }
+} {
+    foreach e $events { c.mix OnNodeEvent $ch $e }
+    foreach p $pres { c.mix NotePresence $ch $p }
+} {
+    lassign $keep ::tacky_mix::MaxParticipants ::tacky_mix::MaxOnline
+    benchr::down
+}
+

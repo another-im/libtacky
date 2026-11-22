@@ -263,4 +263,67 @@ test perf-r02-a-private-rooms-members-come-in-in-place \
             [dict get $R($pr_room) members m9@example.com] [llength [lsort -unique $ptrs]]
     } -result {150 member 1}
 
+# R03
+# -- R03: a MIX channel's participants and presences in place --------------
+
+proc pr_participants_event {ids} {
+    j event -ns http://jabber.org/protocol/pubsub#event {
+        j items -node urn:xmpp:mix:nodes:participants {
+            foreach id $ids {
+                j item -id $id {
+                    j participant -ns urn:xmpp:mix:core:1 {
+                        j nick -body n$id
+                        j jid -body p$id@example.com
+                    }
+                }
+            }
+        }
+    }
+}
+
+test perf-r03-a-channels-participants-and-presences-change-in-place \
+    {200 participants joining a MIX channel one event each, 200 presences and 50 leaving change its participants and presences as one value each: never copied whole for one of them} \
+    {*}$pr_env -body {
+        set ch coven@mix.example.com
+        set pv [pr_var mix Participants]
+        set ov [pr_var mix Online]
+        set pp {}
+        set op {}
+        for {set i 0} {$i < 200} {incr i} {
+            c.mix OnNodeEvent $ch [pr_participants_event [list $i]]
+            if {$i} { lappend pp [pr_ptr [dict get [set $pv] $ch]] }
+        }
+        for {set i 0} {$i < 250} {incr i} {
+            set n [expr {$i < 200 ? $i : $i - 200}]
+            c.mix NotePresence $ch [dict create participant $n channel $ch resource r \
+                jid p$n@example.com/r nick n$n show "" status "" \
+                type [expr {$i < 200 ? "available" : "unavailable"}]]
+            if {$i} { lappend op [pr_ptr [dict get [set $ov] $ch]] }
+        }
+        list [dict size [dict get [set $pv] $ch]] [dict size [dict get [set $ov] $ch]] \
+            [dict get [set $ov] $ch 120/r nick] \
+            [llength [lsort -unique $pp]] [llength [lsort -unique $op]]
+    } -result {200 150 n120 1 1}
+
+test perf-r03-a-presence-past-the-cap-is-dropped-and-the-rest-kept \
+    {at MaxOnline a new presence is dropped and the channel's presences stay as they were; an unavailable one of a channel never seen leaves it empty} \
+    {*}$pr_env -body {
+        set ch coven@mix.example.com
+        set ov [pr_var mix Online]
+        set keep $::tacky_mix::MaxOnline
+        set ::tacky_mix::MaxOnline 3
+        try {
+            foreach n {1 2 3 4} {
+                c.mix NotePresence $ch [dict create participant $n channel $ch resource r \
+                    jid p$n@example.com/r nick n$n show "" status "" type available]
+            }
+            c.mix NotePresence other@mix.example.com [dict create participant 9 \
+                channel other@mix.example.com resource r jid "" nick "" show "" status "" \
+                type unavailable]
+        } finally {
+            set ::tacky_mix::MaxOnline $keep
+        }
+        list [lsort [dict keys [dict get [set $ov] $ch]]] [dict get [set $ov] other@mix.example.com]
+    } -result {{1/r 2/r 3/r} {}}
+
 cleanupTests

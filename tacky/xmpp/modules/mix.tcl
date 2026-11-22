@@ -765,8 +765,12 @@ snit::type tacky_mix {
             set node [xsearch $items -get @node]
             switch -- $node {
                 urn:xmpp:mix:nodes:participants {
+                    set parsed [::tacky::mix::parse_participants $items]
                     set list [dict getdef $Participants $channel {}]
-                    foreach p [::tacky::mix::parse_participants $items] {
+                    # Changed in place: with Participants' reference
+                    # still on it, each event copied the whole list.
+                    if {[dict exists $Participants $channel]} { dict set Participants $channel {} }
+                    foreach p $parsed {
                         set id [dict get $p id]
                         if {$id eq ""} continue
                         if {[dict getdef $p retracted 0]} {
@@ -818,15 +822,18 @@ snit::type tacky_mix {
         if {[dict get $p participant] eq "" || [dict get $p channel] eq ""
                 || [jid norm [dict get $p channel]] ne $channel} return
         set key [dict get $p participant]/[dict get $p resource]
-        set online [dict getdef $Online $channel {}]
         set avail [expr {[dict get $p type] eq "available"}]
+        if {$avail && ![dict exists $Online $channel $key]
+                && [dict size [dict getdef $Online $channel {}]] >= $MaxOnline} return
+        # Changed in place: a local copy of the channel's presences with
+        # Online's reference still on it copied them all for each one.
         if {$avail} {
-            if {[dict size $online] >= $MaxOnline && ![dict exists $online $key]} return
-            dict set online $key $p
+            dict set Online $channel $key $p
+        } elseif {[dict exists $Online $channel]} {
+            dict unset Online $channel $key
         } else {
-            dict unset online $key
+            dict set Online $channel {}
         }
-        dict set Online $channel $online
         $client emit mix <PresenceChanged> -acc [$self Me] -channel $channel \
             -participant [dict get $p participant] -available $avail \
             -jid [dict get $p jid] -nick [dict get $p nick] -resource [dict get $p resource] \
