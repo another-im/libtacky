@@ -3568,13 +3568,17 @@ snit::type tacky_file {
         }
         $self ThumbIndex
         set ops [$self ThumbForget $hash]
-        # Oldest first, until the new one fits.
-        set order [lsort -integer -index 1 [lmap h [array names ThumbMeta] {
-            list $h [lindex $ThumbMeta($h) 1]
-        }]]
-        foreach entry $order {
-            if {$ThumbBytes + $n <= $FILE_THUMB_CACHE_BYTES} break
-            lappend ops {*}[$self ThumbForget [lindex $entry 0]]
+        # Oldest first, until the new one fits. Sorted only when something
+        # must go: a sort of the whole index per thumbnail made filling a
+        # cache of thousands quadratic.
+        if {$ThumbBytes + $n > $FILE_THUMB_CACHE_BYTES} {
+            set order [lsort -integer -index 1 [lmap h [array names ThumbMeta] {
+                list $h [lindex $ThumbMeta($h) 1]
+            }]]
+            foreach entry $order {
+                if {$ThumbBytes + $n <= $FILE_THUMB_CACHE_BYTES} break
+                lappend ops {*}[$self ThumbForget [lindex $entry 0]]
+            }
         }
         set stamp [clock seconds]
         set acc [$client account_id]

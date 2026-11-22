@@ -143,5 +143,31 @@ perf::case F03 "chunked decoder over a 64 MiB body fed in 64 KiB reads -- N = ch
     unset reads
 }
 
+# F04
+
+perf::case F04 "200 set_thumbnail calls of 200 bytes, the cache under its bound -- N = thumbnails already cached" \
+    {small 500 big 10000 insane 100000} {
+    set c [pf_client]
+    set acc [$c account_id]
+    set data [string repeat t 200]
+    set ops {}
+    set now [clock seconds]
+    for {set i 0} {$i < $n} {incr i} {
+        set hash [$c file UrlHash /t$n/$i.png]
+        lappend ops [::tacky::core::storage::op_module_put $acc thumbnail $hash \
+                [encoding convertto utf-8 "image/webp 8 8"]\n$data] \
+            [::tacky::core::storage::op_module_put_text $acc thumbnail_meta $hash "200 $now"]
+    }
+    [$c store] commit $ops
+    unset ops
+    # The index read again with them in it.
+    set [$c file info vars ThumbLoaded] 0
+    $c file get_thumbnail -path /t$n/0.png
+} {
+    for {set i 0} {$i < 200} {incr i} {
+        $c file set_thumbnail -path /new$n/$i.png -data $data
+    }
+}
+
 file delete -force -- $::pf_work
 exit 0

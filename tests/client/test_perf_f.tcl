@@ -218,5 +218,33 @@ test perf-f02-an-unseal-walk-still-drops-the-key-row-of-a-file-that-is-gone \
             kept_plain=[expr {[pf_readb [$::_client file AttachPath $kept]] eq $::png8}]
     } -result {gone_row=1 kept_row=1 kept_plain=1}
 
+# F04: the thumbnail cache sorts only to evict
+
+test perf-f04-a-thumbnail-that-fits-sorts-nothing \
+    {set_thumbnail under the cache's bound sorts no index; over it the oldest still go first} \
+    {*}$file_env -body {
+        set sorts [pf_calls lsort {
+            for {set i 0} {$i < 20} {incr i} {
+                $::_client file set_thumbnail -path /p/$i.png -data [string repeat x 100]
+            }
+        } {lsort -integer -index 1 *}]
+        # Over the bound: the one that makes room goes (all are as old).
+        set saved $::tacky_file::FILE_THUMB_CACHE_BYTES
+        try {
+            set ::tacky_file::FILE_THUMB_CACHE_BYTES 2200
+            set evicting [pf_calls lsort {
+                $::_client file set_thumbnail -path /p/new.png -data [string repeat y 300]
+            } {lsort -integer -index 1 *}]
+        } finally {
+            set ::tacky_file::FILE_THUMB_CACHE_BYTES $saved
+        }
+        set kept 0
+        for {set i 0} {$i < 20} {incr i} {
+            if {[dict get [$::_client file get_thumbnail -path /p/$i.png] data] ne ""} { incr kept }
+        }
+        list sorts=$sorts evicting=$evicting kept=$kept \
+            new=[string length [dict get [$::_client file get_thumbnail -path /p/new.png] data]]
+    } -result {sorts=0 evicting=1 kept=19 new=300}
+
 file delete -force -- $::pf_dir
 cleanupTests
