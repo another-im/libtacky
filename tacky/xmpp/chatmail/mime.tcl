@@ -254,14 +254,19 @@ proc ::tacky::xmpp::chatmail::mime::QpDecode {bytes} {
             set soft 1
             set line [string range $line 0 end-1]
         }
-        set n [string length $line]
-        for {set i 0} {$i < $n} {incr i} {
-            set c [string index $line $i]
-            if {$c eq "=" && $i + 2 < $n + 1 && [string is xdigit -strict [string range $line [expr {$i+1}] [expr {$i+2}]]]} {
-                append out [binary decode hex [string range $line [expr {$i+1}] [expr {$i+2}]]]
-                incr i 2
+        # By the "=" in the line, not a character at a time (bodies run to
+        # MAX_BYTES): the two characters after each are its hex (one at the
+        # line's end; a next "=" among them is no hex), else it is kept.
+        set segs [split $line =]
+        append out [lindex $segs 0]
+        set last [expr {[llength $segs] - 1}]
+        for {set i 1} {$i <= $last} {incr i} {
+            set seg [lindex $segs $i]
+            if {([string length $seg] >= 2 || $i == $last)
+                    && [string is xdigit -strict [set h [string range $seg 0 1]]]} {
+                append out [binary decode hex $h] [string range $seg 2 end]
             } else {
-                append out $c
+                append out = $seg
             }
         }
         if {!$soft} { append out "\r\n" }
@@ -338,31 +343,36 @@ proc ::tacky::xmpp::chatmail::mime::Entity {bytes depth countVar defaultType} {
     return $e
 }
 
-# A multipart body's parts, between "--B" lines up to "--B--".
+# A multipart body's parts, between "--B" lines up to "--B--": a line
+# (split on LF) that is "--B" or "--B--" once CR, space and tab are taken
+# off its end. Only the lines that begin with "--B" are looked at, found
+# by `string first`, and a part is the range of the body between two; the
+# body is not split into lines and joined again at every level (bodies run
+# to MAX_BYTES).
 proc ::tacky::xmpp::chatmail::mime::SplitParts {body boundary} {
-    set lines [split $body "\n"]
     set parts {}
-    set cur {}
-    set in 0
     set delim "--$boundary"
-    foreach line $lines {
-        set l [string trimright $line "\r \t"]
-        if {$l eq "$delim--"} {
-            if {$in} { lappend parts [join $cur "\n"] }
-            set in 0
-            set cur {}
-            break
-        }
-        if {$l eq $delim} {
-            if {$in} { lappend parts [join $cur "\n"] }
-            set in 1
-            set cur {}
-            continue
-        }
-        if {$in} { lappend cur $line }
+    set n [string length $body]
+    # Where the current part begins (-1: before the first delimiter).
+    set from -1
+    set at 0
+    set closed 0
+    while {[set at [string first $delim $body $at]] >= 0} {
+        if {$at > 0 && [string index $body $at-1] ne "\n"} { incr at; continue }
+        set end [string first "\n" $body $at]
+        if {$end < 0} { set end $n }
+        set l [string trimright [string range $body $at $end-1] "\r \t"]
+        if {$l ne $delim && $l ne "$delim--"} { incr at; continue }
+        # The part runs to the LF before this line (none for a part with
+        # no line).
+        if {$from >= 0} { lappend parts [string range $body $from $at-2] }
+        if {$l ne $delim} { set closed 1; break }
+        set from [expr {$end + 1}]
+        set at $from
     }
-    # An unterminated last part counts (mail software truncates).
-    if {$in && [llength $cur]} { lappend parts [join $cur "\n"] }
+    # An unterminated last part counts (mail software truncates): the
+    # lines after the last delimiter, when it was not the body's last.
+    if {!$closed && $from >= 0 && $from <= $n} { lappend parts [string range $body $from end] }
     # The line end before a delimiter belongs to it (RFC 2046 5.1.1).
     lmap p $parts { regsub {\r?\n?$} $p "" }
 }

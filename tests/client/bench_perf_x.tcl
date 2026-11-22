@@ -187,3 +187,17 @@ perf::case X06 "Matrix key backup: a second pump and the status, every session a
     $B Status
 }
 
+# X10 ---------------------------------------------------------------------
+
+perf::case X10 "chatmail MIME: parse of a multipart message of 3 quoted-printable parts -- N = message size in MiB" \
+    {small 1 big 16 insane 256} {
+    set line "[string repeat "abcdefghij" 7]=3D"
+    set part [string repeat "$line\r\n" [expr {($n << 20) / 3 / 75}]]
+    set head "Content-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+    set msg "Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\npreamble\r\n"
+    for {set i 0} {$i < 3} {incr i} { append msg "--B\r\n$head$part" }
+    append msg "--B--\r\n"
+    set ::tacky::xmpp::chatmail::mime::MAX_BYTES [expr {[string length $msg] + 1}]
+} {
+    ::tacky::xmpp::chatmail::mime::parse $msg
+}

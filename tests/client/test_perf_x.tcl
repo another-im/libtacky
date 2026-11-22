@@ -492,4 +492,102 @@ test perf-x05-a-burst-of-events-is-delivered-without-slicing-the-queue-per-event
         list [llength $::perfx::seen] $inOrder [expr {$::perfx::slices < 50}]
     } -result {2000 1 1}
 
+# X10 ---- the MIME reader ----------------------------------------------------------
+
+# The readers as they were (b6a88d6f), to hold the new ones to.
+namespace eval ::perfx::old {
+    proc QpDecode {bytes} {
+        set out ""
+        foreach line [split [string map {"\r\n" "\n"} $bytes] "\n"] {
+            set soft 0
+            set line [string trimright $line " \t"]
+            if {[string index $line end] eq "="} {
+                set soft 1
+                set line [string range $line 0 end-1]
+            }
+            set n [string length $line]
+            for {set i 0} {$i < $n} {incr i} {
+                set c [string index $line $i]
+                if {$c eq "=" && $i + 2 < $n + 1 && [string is xdigit -strict [string range $line [expr {$i+1}] [expr {$i+2}]]]} {
+                    append out [binary decode hex [string range $line [expr {$i+1}] [expr {$i+2}]]]
+                    incr i 2
+                } else {
+                    append out $c
+                }
+            }
+            if {!$soft} { append out "\r\n" }
+        }
+        if {[string range $out end-1 end] eq "\r\n"} { set out [string range $out 0 end-2] }
+        return $out
+    }
+    proc SplitParts {body boundary} {
+        set lines [split $body "\n"]
+        set parts {}
+        set cur {}
+        set in 0
+        set delim "--$boundary"
+        foreach line $lines {
+            set l [string trimright $line "\r \t"]
+            if {$l eq "$delim--"} {
+                if {$in} { lappend parts [join $cur "\n"] }
+                set in 0
+                set cur {}
+                break
+            }
+            if {$l eq $delim} {
+                if {$in} { lappend parts [join $cur "\n"] }
+                set in 1
+                set cur {}
+                continue
+            }
+            if {$in} { lappend cur $line }
+        }
+        if {$in && [llength $cur]} { lappend parts [join $cur "\n"] }
+        lmap p $parts { regsub {\r?\n?$} $p "" }
+    }
+    # A random string of N pieces drawn from PIECES.
+    proc random {pieces n} {
+        set s ""
+        for {set i 0} {$i < $n} {incr i} {
+            append s [lindex $pieces [expr {int(rand() * [llength $pieces])}]]
+        }
+        return $s
+    }
+}
+
+test perf-x10-quoted-printable-and-multipart-read-as-before-on-random-input \
+    {3000 random bodies each (soft breaks, escapes cut short, "=" at line ends, CRLF and LF, delimiter lines with padding, near-delimiters, a close, none, an unterminated part): QpDecode and SplitParts answer what the old readers answered} \
+    -body {
+        expr {srand(20261122)}
+        set M ::tacky::xmpp::chatmail::mime
+        set qp {a b = =3D =3 =4g =A0 =0d =\n =\r\n " " \t \r \n \r\n x== =F}
+        set mp {a " " \t \r \n \r\n --B --B-- --Bx -- B - "\n--B\n" "\r\n--B\r\n" "\n--B  \t\r\n" "\n--B--\n" "--B\r" x}
+        set bad {}
+        for {set i 0} {$i < 3000} {incr i} {
+            set s [::perfx::old::random $qp [expr {int(rand() * 30)}]]
+            if {[${M}::QpDecode $s] ne [::perfx::old::QpDecode $s]} { lappend bad qp $s }
+            set s [::perfx::old::random $mp [expr {int(rand() * 30)}]]
+            if {[${M}::SplitParts $s B] ne [::perfx::old::SplitParts $s B]} { lappend bad mp $s }
+        }
+        set bad
+    } -result {}
+
+test perf-x10-a-long-body-is-read-by-its-escapes-and-delimiters-not-by-its-bytes \
+    {a quoted-printable body of 3000 lines of 70 characters takes Tcl commands by its lines, not its characters; a multipart body of three parts over 3000 lines takes them by its delimiter lines (it split and joined every line); both answer as the old readers} \
+    -body {
+        set M ::tacky::xmpp::chatmail::mime
+        set line [string repeat "abcdefghij" 7]
+        set body [string repeat "$line=3D\r\n" 3000]
+        set c0 [info cmdcount]
+        set q [${M}::QpDecode $body]
+        set qn [expr {[info cmdcount] - $c0}]
+        set part [string repeat "$line\r\n" 1000]
+        set mp "preamble\r\n--B\r\n$part--B\r\n$part--B\r\n$part--B--\r\nepilogue"
+        set c0 [info cmdcount]
+        set parts [${M}::SplitParts $mp B]
+        set pn [expr {[info cmdcount] - $c0}]
+        list [expr {$qn < 3000 * 50}] [expr {$q eq [::perfx::old::QpDecode $body]}] \
+            [expr {$pn < 500}] [llength $parts] [expr {$parts eq [::perfx::old::SplitParts $mp B]}]
+    } -result {1 1 1 3 1}
+
 cleanupTests
