@@ -4671,6 +4671,8 @@ snit::type tacky_muc {
             dict set Rooms($roomJid) myOccupantId $occId
         }
 
+        set joining [expr {![dict get $Rooms($roomJid) joined]}]
+
         # Nick may have been rewritten by service (status 210)
         dict set Rooms($roomJid) nick $nick
         dict set Rooms($roomJid) occupants $nick $occupant
@@ -4745,13 +4747,8 @@ snit::type tacky_muc {
         $self emit muc <Presence> -jid $roomJid -nick $nick \
             -occupant [$self WithCaps $roomJid $occupant]
 
-        # Every occupant's caps are relative to my role/affiliation, which may
-        # have just changed; refresh them all.
-        dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
-            if {$onick eq $nick} continue
-            $self emit muc <Presence> -jid $roomJid -nick $onick \
-                -occupant [$self WithCaps $roomJid $occ]
-        }
+        # The join's roster came before the room said what we are in it.
+        $self RetellCaps $roomJid $joining
         $self PublishStanza $roomJid $nick 1 $stanza
     }
 
@@ -4795,7 +4792,32 @@ snit::type tacky_muc {
         }
         $self emit muc <Presence> -jid $roomJid -nick $nick \
             -occupant [$self WithCaps $roomJid $occupant]
+        # Ours without 110 (a role or affiliation change some servers send
+        # so) moves the others' caps all the same.
+        if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) joined]
+                && $nick eq [dict get $Rooms($roomJid) nick]} {
+            $self RetellCaps $roomJid
+        }
         $self PublishStanza $roomJid $nick 0 $stanza
+    }
+
+    # Every occupant's caps are relative to my nick, role and affiliation:
+    # all are told again when what they are reckoned from (CapsStanding)
+    # is not what they were last told under, or when $all. Not on every
+    # reflection of our presence: a change of our show or status comes
+    # back from each room we are in, and telling a host every occupant of
+    # every room again for it cost a presence per occupant each time.
+    method RetellCaps {roomJid {all 0}} {
+        if {![info exists Rooms($roomJid)]} return
+        set standing [$self CapsStanding $roomJid]
+        if {!$all && $standing eq [dict getdef $Rooms($roomJid) capsStanding ""]} return
+        dict set Rooms($roomJid) capsStanding $standing
+        set nick [dict get $Rooms($roomJid) nick]
+        dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
+            if {$onick eq $nick} continue
+            $self emit muc <Presence> -jid $roomJid -nick $onick \
+                -occupant [$self WithCaps $roomJid $occ]
+        }
     }
 
     method OnUnavailable {roomJid nick stanza mucX} {
@@ -6291,6 +6313,18 @@ snit::type tacky_muc {
             return [dict get [dict get $occs $nick] $field]
         }
         return ""
+    }
+
+    # What the caps WithCaps gives the other occupants of $jid depend on
+    # of ourselves: {nick moderator? affiliation}, the affiliation only
+    # where it grants anything (admin, owner: OccupantCaps), so a change
+    # that leaves every occupant's caps as they were reads as none.
+    method CapsStanding {jid} {
+        if {![info exists Rooms($jid)]} { return "" }
+        set affil [$self MyOccupantField $jid affiliation]
+        list [dict get $Rooms($jid) nick] \
+            [expr {[$self MyOccupantField $jid role] eq "moderator"}] \
+            [expr {$affil in {admin owner} ? $affil : ""}]
     }
 
     method AffilLevel {affiliation} {
