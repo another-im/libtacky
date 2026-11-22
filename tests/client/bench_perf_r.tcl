@@ -114,3 +114,28 @@ perf::case R01 {our status change reflected by every room we are in -- N = occup
     benchr::down
 }
 
+# R02
+perf::case R02 {a room's flood: N occupants come in, then half of them (members) leave -- N = occupants in the one room} \
+    {small 300 big 10000 insane 100000} {
+    benchr::up
+    set keepMax $::tacky_muc::MaxOccupants
+    set ::tacky_muc::MaxOccupants [expr {max($keepMax, 2 * $n)}]
+    set room flood@muc.example.com
+    benchr::enter $room
+    set ins {}
+    set outs {}
+    for {set i 0} {$i < $n} {incr i} {
+        lappend ins [benchr::presence $room o$i affiliation member jid u$i@example.com/r]
+        if {$i % 2} {
+            lappend outs [benchr::presence $room o$i affiliation member \
+                jid u$i@example.com/r type unavailable]
+        }
+    }
+} {
+    foreach p $ins { c.conn feed $p }
+    foreach p $outs { c.conn feed $p }
+} {
+    set ::tacky_muc::MaxOccupants $keepMax
+    benchr::down
+}
+

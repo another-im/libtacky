@@ -200,4 +200,67 @@ test perf-r01-a-demotion-during-our-nick-change-tells-every-occupant-again \
         }
     } -result {6 0}
 
+# R02
+# -- R02: the room's occupants, members and absent, in place -----------------
+
+test perf-r02-a-join-flood-and-its-leaves-change-the-occupants-in-place \
+    {300 occupants coming in, 30 renaming themselves (303) and 150 leaving change the room's occupants as one value: never copied whole for one of them (a copy is a new object)} \
+    {*}$pr_env -body {
+        pr_join $pr_room me
+        c.conn feed [pr_presence $pr_room o0 jid o0@example.com/r]
+        set ptrs [list [pr_occs_ptr $pr_room]]
+        for {set i 1} {$i < 300} {incr i} {
+            c.conn feed [pr_presence $pr_room o$i jid o$i@example.com/r]
+            lappend ptrs [pr_occs_ptr $pr_room]
+        }
+        set in [llength [c muc occupants -jid $pr_room]]
+        for {set i 0} {$i < 30} {incr i} {
+            c.conn feed [pr_presence $pr_room o$i jid o$i@example.com/r \
+                type unavailable codes 303 newnick n$i]
+            lappend ptrs [pr_occs_ptr $pr_room]
+            c.conn feed [pr_presence $pr_room n$i jid o$i@example.com/r]
+            lappend ptrs [pr_occs_ptr $pr_room]
+        }
+        for {set i 100} {$i < 250} {incr i} {
+            c.conn feed [pr_presence $pr_room o$i jid o$i@example.com/r type unavailable]
+            lappend ptrs [pr_occs_ptr $pr_room]
+        }
+        set nicks [lmap o [c muc occupants -jid $pr_room] { dict get $o nick }]
+        list $in [llength $nicks] [expr {"n7" in $nicks && "o7" ni $nicks && "o120" ni $nicks}] \
+            [llength [lsort -unique $ptrs]]
+    } -result {301 151 1 1}
+
+test perf-r02-members-leaving-change-the-roster-of-the-absent-in-place \
+    {120 members leaving put each in the room's roster of the absent, changed as one value: never copied whole for one of them} \
+    {*}$pr_env -body {
+        pr_join $pr_room me
+        for {set i 0} {$i < 120} {incr i} {
+            c.conn feed [pr_presence $pr_room m$i affiliation member jid m$i@example.com/r]
+        }
+        upvar #0 [pr_var muc Absent] A
+        set ptrs {}
+        for {set i 0} {$i < 120} {incr i} {
+            c.conn feed [pr_presence $pr_room m$i affiliation member jid m$i@example.com/r \
+                type unavailable]
+            if {$i} { lappend ptrs [pr_ptr $A($pr_room)] }
+        }
+        list [dict size $A($pr_room)] [dict get $A($pr_room) m77@example.com nick] \
+            [llength [lsort -unique $ptrs]]
+    } -result {120 m77 1}
+
+test perf-r02-a-private-rooms-members-come-in-in-place \
+    {in a members-only non-anonymous room, 150 members coming in are each added to its members as one value: never copied whole for one of them} \
+    {*}$pr_env -body {
+        pr_join $pr_room me participant member {} {http://jabber.org/protocol/muc
+            muc_membersonly muc_nonanonymous}
+        upvar #0 [pr_var muc Rooms] R
+        set ptrs {}
+        for {set i 0} {$i < 150} {incr i} {
+            c.conn feed [pr_presence $pr_room m$i affiliation member jid m$i@example.com/r]
+            if {$i} { lappend ptrs [pr_ptr [dict get $R($pr_room) members]] }
+        }
+        list [dict size [dict get $R($pr_room) members]] \
+            [dict get $R($pr_room) members m9@example.com] [llength [lsort -unique $ptrs]]
+    } -result {150 member 1}
+
 cleanupTests

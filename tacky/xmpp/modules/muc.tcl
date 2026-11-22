@@ -1504,17 +1504,17 @@ snit::type tacky_muc {
         set home [$self MembersHome $roomJid]
         if {$home eq ""} { return 0 }
         upvar 0 ${home}($roomJid) room
-        set members [dict get $room members]
+        # Read and written in place: a local copy of the members alive
+        # across the write would copy them all for each one a join adds.
         if {$affil in {owner admin member}} {
-            if {[dict exists $members $real] && [dict get $members $real] eq $affil} {
+            if {[dict exists $room members $real] && [dict get $room members $real] eq $affil} {
                 return 0
             }
             dict set room members $real $affil
             return 1
         }
-        if {![dict exists $members $real]} { return 0 }
-        dict unset members $real
-        dict set room members $members
+        if {![dict exists $room members $real]} { return 0 }
+        dict unset room members $real
         jlog debug "$roomJid: $real is no longer a member ($affil)"
         return 1
     }
@@ -4059,8 +4059,11 @@ snit::type tacky_muc {
                 subscribed 0 hats {} seen 0 left 0]
         } else {
             set e [dict get $roster $k]
-            dict unset roster $k
         }
+        # The roster changes in place, Absent's own reference let go
+        # until it is put back below: with two, each leave copied it whole.
+        set Absent($roomJid) {}
+        if {$k ne ""} { dict unset roster $k }
         set was $e
         # Seen now (AbsentExpire); a move of `seen` alone is no change, and
         # is written at most once a day.
@@ -4762,22 +4765,24 @@ snit::type tacky_muc {
     }
 
     method OnOccupantPresence {roomJid nick stanza mucX} {
-        set occs [dict get $Rooms($roomJid) occupants]
-        if {![dict exists $occs $nick]
-            && [dict size $occs] >= $MaxOccupants} {
+        # No local holds the occupants across the write below: a second
+        # reference to them makes `dict set` copy every occupant for each
+        # presence, a join of N then N*N/2 entries copied.
+        set known [dict exists $Rooms($roomJid) occupants $nick]
+        if {!$known && [dict size [dict get $Rooms($roomJid) occupants]] >= $MaxOccupants} {
             jlog debug "muc: $roomJid at occupant cap\
                 ($MaxOccupants); dropping $nick"
             return
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
-        if {![dict exists $occs $nick]} {
+        if {!$known} {
             dict set HereSince($roomJid) $nick [clock microseconds]
         } elseif {[dict get $Rooms($roomJid) joined]
-                && [dict get $occs $nick affiliation] ne ""} {
+                && [dict get $Rooms($roomJid) occupants $nick affiliation] ne ""} {
             # An occupant's affiliation changed while we are in (a join's
             # own presences are first seen, never a change).
             $self AffiliationMembership $roomJid $nick [$self OccupantRealJid $occupant] \
-                [MemberClass [dict get $occs $nick affiliation]] \
+                [MemberClass [dict get $Rooms($roomJid) occupants $nick affiliation]] \
                 [dict get $occupant affiliation] $stanza \
                 [xsearch $mucX item actor -get @nick]
         }
@@ -4868,9 +4873,7 @@ snit::type tacky_muc {
             }
             jlog debug "$roomJid: we left $nick (an earlier join's); the join as\
                 [dict get $Rooms($roomJid) nick] stands"
-            set occs [dict get $Rooms($roomJid) occupants]
-            dict unset occs $nick
-            dict set Rooms($roomJid) occupants $occs
+            dict unset Rooms($roomJid) occupants $nick
             # Out of that stay, not renamed in it: the occupants it showed
             # are no roster of ours, and the join's own come after.
             if {303 ni $codes} {
@@ -4909,10 +4912,8 @@ snit::type tacky_muc {
             if {!$isSelf && [dict get $Rooms($roomJid) joined]} {
                 $self UnavailableMembership $roomJid $nick $occupant $codes $mucX $stanza
             }
-            # Remove old nick from occupants
-            set occs [dict get $Rooms($roomJid) occupants]
-            dict unset occs $nick
-            dict set Rooms($roomJid) occupants $occs
+            # Remove old nick from occupants (in place, as below)
+            dict unset Rooms($roomJid) occupants $nick
 
             if {$newNick ne "" && [jid valid $roomJid/$newNick]} {
                 if {$isSelf} {
@@ -4929,11 +4930,10 @@ snit::type tacky_muc {
             if {$isSelf} return
         }
 
-        # Remove from occupants
-        set occs [dict get $Rooms($roomJid) occupants]
-        set prev [dict getdef $occs $nick $occupant]
-        dict unset occs $nick
-        dict set Rooms($roomJid) occupants $occs
+        # Remove from occupants, in place: a copy of them held here would
+        # have the write copy the whole room for each occupant leaving.
+        set prev [dict getdef [dict get $Rooms($roomJid) occupants] $nick $occupant]
+        dict unset Rooms($roomJid) occupants $nick
 
         # Kicked (307)
         if {307 in $codes && !(333 in $codes)} {
@@ -6204,11 +6204,10 @@ snit::type tacky_muc {
         }
         if {!$isPresence} return
 
-        set occs [dict get $SubRooms($room) occupants]
         set occupant [$self ParseItem $mucX $nick $stanza]
         if {[xsearch $stanza -get @type] eq "unavailable"} {
-            dict unset occs $nick
-            dict set SubRooms($room) occupants $occs
+            # In place: no local holds the occupants (OnOccupantPresence).
+            dict unset SubRooms($room) occupants $nick
             if {307 in $codes && !(333 in $codes)} {
                 $self emit muc <Kicked> -jid $room -nick $nick -actor $actor -reason $reason
             }
@@ -6221,10 +6220,11 @@ snit::type tacky_muc {
                 -codes $codes -occupant [$self Shown $room $occupant]
             return
         }
-        if {![dict exists $occs $nick] && [dict size $occs] >= $MaxOccupants} return
-        if {[dict exists $occs $nick] && [dict get $occs $nick affiliation] ne ""} {
+        set known [dict exists $SubRooms($room) occupants $nick]
+        if {!$known && [dict size [dict get $SubRooms($room) occupants]] >= $MaxOccupants} return
+        if {$known && [dict get $SubRooms($room) occupants $nick affiliation] ne ""} {
             $self AffiliationMembership $room $nick [$self OccupantRealJid $occupant] \
-                [MemberClass [dict get $occs $nick affiliation]] $affil $stanza $actor
+                [MemberClass [dict get $SubRooms($room) occupants $nick affiliation]] $affil $stanza $actor
         }
         dict set SubRooms($room) occupants $nick $occupant
         $self NoteOccupant $room $occupant
