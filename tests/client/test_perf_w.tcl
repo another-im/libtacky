@@ -238,4 +238,25 @@ test perf-w-the-orphan-caps-still-hold \
             [$db onecolumn {SELECT COUNT(*) FROM message_reaction WHERE target_id IN ('nosuch0', 'nosuch1')}]
     } -result {101 1 0}
 
+# W06 the XEP-0466 sweep
+
+test perf-w-the-expiry-sweep-reads-the-live-countdowns \
+    {with preserve_history on, ephemeralNext and ephemeralDue cost the same beside 3,000 ended (retracted) rows as beside 30, and answer the live one} \
+    {*}$pw_common -body {
+        set now [clock microseconds]
+        set live [expr {$now + 3600000000}]
+        pw_fill bob@example.com 1 [list eph_ttl 60 eph_expires $live] 5
+        set got x
+        set cost [pw_flat {pw_fill old$n@example.com $n {eph_ttl 60 eph_expires 1000 retracted 1}} {
+            set got [list [store ephemeralNext] [store ephemeralDue $now]]
+        }]
+        list $cost [expr {[lindex $got 0] == $live}] [lindex $got 1]
+    } -result {flat 1 {}}
+
+test perf-w-an-older-store-gets-the-live-countdown-index \
+    {a store from before chat_message_eph_live gets it at its next open} -body {
+        pw_reopened {DROP INDEX chat_message_eph_live} \
+            {SELECT COUNT(*) FROM sqlite_master WHERE name = 'chat_message_eph_live'}
+    } -result 1
+
 cleanupTests

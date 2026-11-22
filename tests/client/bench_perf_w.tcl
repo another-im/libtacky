@@ -145,3 +145,16 @@ perf::case W05 {50 reactions to messages not stored, in one chat -- N = rows in 
     }
 } { ::pwb::done }
 
+# W06
+perf::case W06 {ephemeralNext and ephemeralDue, one live countdown -- N = rows in the account, N/10 of them expired and kept (retracted)} $pwb_sizes {
+    set a [::pwb::store $n]
+    set db [::pwb::st db]
+    $db eval {UPDATE chat_message SET eph_ttl=60, eph_expires=1000, retracted=1 WHERE rowid % 10 = 0}
+    set now [clock microseconds]
+    ::pwb::rows $a contact3@example.com 1 1700000000000000 [list eph_ttl 60 eph_expires [expr {$now + 3600000000}]]
+    set perf::reps 5
+} {
+    ::pwb::ms ephemeralNext
+    ::pwb::ms ephemeralDue $now
+} { ::pwb::done }
+

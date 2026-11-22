@@ -757,9 +757,16 @@ set ::tacky::core::storage::SWEEP_INDEX {
         WHERE kind = 'message' AND own_id = '' AND from_jid = chat_jid
           AND instr(raw_xml, 'urn:xmpp:captcha') > 0;
 }
+# chat_message_eph_live (since 1.3.0-beta6): the countdowns still to end with
+# `preserve_history` on, where an ended row is retracted and keeps its
+# eph_expires (messagestore expireRow): ephemeralNext and ephemeralDue read
+# it there, where chat_message_eph_expires had them walk, row by row, every
+# message that ever expired, at every arm and sweep.
 set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_expires
         ON chat_message (account_id, eph_expires) WHERE eph_expires != 0;
+    CREATE INDEX IF NOT EXISTS chat_message_eph_live
+        ON chat_message (account_id, eph_expires) WHERE eph_expires != 0 AND retracted = 0;
     CREATE INDEX IF NOT EXISTS chat_message_eph_unstarted
         ON chat_message (account_id, chat_jid, timestamp) WHERE eph_ttl != 0 AND eph_expires = 0;
 }

@@ -1556,12 +1556,18 @@ snit::type tacky_messagestore {
 
     # The soonest end of a running countdown in microseconds, "" for none.
     # With `preserve_history` on an ended row is retracted, not deleted
-    # (expireRow), so a retracted row's end is no longer waited for.
+    # (expireRow), so a retracted row's end is no longer waited for: the
+    # statement says `retracted = 0` itself then, which chat_message_eph_live
+    # serves (storage.tcl EPHEMERAL_INDEX), where `$keep = 0 OR ...` read
+    # every row that ever expired.
     method ephemeralNext {} {
-        set keep [$self preserving]
+        if {[$self preserving]} {
+            return [Hinted onecolumn $db {SELECT MIN(eph_expires)
+                FROM chat_message INDEXED BY chat_message_eph_live
+                WHERE account_id=$account AND eph_expires != 0 AND retracted = 0}]
+        }
         One $db {SELECT MIN(eph_expires) FROM chat_message
-            WHERE account_id=$account AND eph_expires != 0
-              AND ($keep = 0 OR retracted = 0)}
+            WHERE account_id=$account AND eph_expires != 0}
     }
 
     # The rows whose countdown ended by $now, as {chat_jid timestamp id}
@@ -1569,15 +1575,23 @@ snit::type tacky_messagestore {
     # server's, else the origin-id, else ours).
     method ephemeralDue {now} {
         set now [Int $now]
-        set keep [$self preserving]
         set out {}
-        $db eval {SELECT chat_jid, timestamp, server_id, origin_id, own_id FROM chat_message
-            WHERE account_id=$account AND eph_expires != 0 AND eph_expires <= $now
-              AND ($keep = 0 OR retracted = 0)
-            ORDER BY eph_expires} r {
+        set body {
             set id [expr {$r(server_id) ne "" ? $r(server_id)
                 : ($r(origin_id) ne "" ? $r(origin_id) : $r(own_id))}]
             lappend out [list $r(chat_jid) $r(timestamp) $id]
+        }
+        # As ephemeralNext: the live rows' index when ended ones stay.
+        if {[$self preserving]} {
+            Hinted eval $db {SELECT chat_jid, timestamp, server_id, origin_id, own_id
+                FROM chat_message INDEXED BY chat_message_eph_live
+                WHERE account_id=$account AND eph_expires != 0 AND retracted = 0
+                  AND eph_expires <= $now
+                ORDER BY eph_expires} r $body
+        } else {
+            $db eval {SELECT chat_jid, timestamp, server_id, origin_id, own_id FROM chat_message
+                WHERE account_id=$account AND eph_expires != 0 AND eph_expires <= $now
+                ORDER BY eph_expires} r $body
         }
         return $out
     }
