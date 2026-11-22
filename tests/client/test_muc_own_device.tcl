@@ -189,3 +189,204 @@ test mod-our-occupant-id-outranks-the-real-jid \
         mod_message new occ-other m1 "id says no"
         lindex [mod_row "id says no"] 0
     } -result 0
+
+# The room's archive (issue #50): a message our other client wrote while
+# this one was away -- under our nick, with the occupant id of our own
+# self-presence (status 110) -- comes in a page of the room's archive and
+# is ours as its live copy would be, in whatever order the page, our
+# presence and the room's disco#info answer come.
+
+# The newest MAM query to $room: {iq queryid}, or "" when none went out.
+proc mod_archive_query {room} {
+    set found ""
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st query -ns urn:xmpp:mam:2] ne ""
+                && [xsearch $st -get @to] eq $room} { set found $st }
+    }
+    return $found
+}
+
+# The room's archive answering its newest query with $items, each
+# {nick occ sid body}: the message $body from $nick under the occupant id
+# $occ ("" for none), archive id $sid (the room's stanza-id too).
+proc mod_archive {items {room ""}} {
+    if {$room eq ""} { set room $::ROOM }
+    set iq [mod_archive_query $room]
+    if {$iq eq ""} { error "no MAM query to $room was written" }
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    foreach item $items {
+        lassign $item nick occ sid body
+        $::_client mam onResultMessage [j message -from $room {
+            j result -ns urn:xmpp:mam:2 -id $sid -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-11-20T10:00:0[incr ::mod_sec]Z
+                    j message -type groupchat -id tg-$sid -from $room/$nick {
+                        j body -body $body
+                        j stanza-id -ns urn:xmpp:sid:0 -by $room -id $sid
+                        if {$occ ne ""} { j occupant-id -ns $::NS_OCC -id $occ }
+                    }
+                }
+            }
+        }]
+    }
+    $::_client iq feed [j iq -type result -id [xsearch $iq -get @id] -from $room {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm {
+                j first -body [lindex $items 0 2]
+                j last -body [lindex $items end 2]
+            }
+        }
+    }]
+}
+set ::mod_sec 0
+
+# A page of the room's history asked by the host (the chat opened).
+proc mod_history {{chat ""}} {
+    if {$chat eq ""} { set chat $::ROOM?join }
+    $::_client message history -chat $chat -limit 50 -thread "" -command {set ::mod_page}
+}
+
+# is_outgoing of the row with $body in $chat, or "missing".
+proc mod_own {body {chat ""}} {
+    if {$chat eq ""} { set chat $::ROOM?join }
+    foreach m [dict get [$::_client message messagestore get latest $chat] messages] {
+        if {[dict getdef $m content body ""] eq $body} { return [dict get $m is_outgoing] }
+    }
+    return missing
+}
+
+set mod_archive_common [tacky_env -mock conn -account $acc -bound-jid $acc/res -extra-setup {
+    $::_client conn fire_ready 0
+}]
+
+test mod-archive-our-occupant-id-after-our-presence-is-ours \
+    {a page of the room's archive after our self-presence: the message from our nick with our occupant id is ours, one from another occupant id under our nick is not} \
+    {*}$mod_archive_common -body {
+        mod_join me occ-me $FEATURES
+        mod_archive {{me occ-me S1 "from my phone"} {me occ-other S2 "under our nick"}}
+        list [mod_own "from my phone"] [mod_own "under our nick"]
+    } -result {1 0}
+
+test mod-archive-read-before-the-room-vouched-is-ours-once-it-does \
+    {the room's disco#info answered wait (a gateway still loading), our presence came, then the archive page: the message with our occupant id is another's until the room answers with the feature, then ours; another occupant's stays theirs} \
+    {*}$mod_archive_common -body {
+        set saved $::tacky_muc::InfoRetryMs
+        set ::tacky_muc::InfoRetryMs {20 20}
+        try {
+            mod_join me occ-me error
+            mod_archive {{me occ-me S1 "from my phone"} {bob occ-bob S2 "from bob"}}
+            set before [mod_own "from my phone"]
+            set ::waited 0
+            after 60 {set ::waited 1}
+            vwait ::waited
+            mod_info_answer $::FEATURES
+            list $before [mod_own "from my phone"] [mod_own "from bob"] \
+                [$::_client message messagestore unreadCount $::ROOM?join]
+        } finally {
+            set ::tacky_muc::InfoRetryMs $saved
+        }
+    } -result {0 1 0 1}
+
+test mod-archive-read-before-our-presence-is-ours-once-it-comes \
+    {the room answered, our join's presence not in yet when the host's history page comes: the message with our occupant id is ours once our self-presence says the id, a stranger's under our nick never} \
+    {*}$mod_archive_common -body {
+        $::_client muc join -jid $::ROOM -nick me
+        mod_info_answer $::FEATURES
+        mod_history
+        mod_archive {{me occ-me S1 "from my phone"} {me occ-other S2 "someone before us"}}
+        set before [list [mod_own "from my phone"] [mod_own "someone before us"]]
+        mod_presence me 1 occ-me
+        list $before [mod_own "from my phone"] [mod_own "someone before us"]
+    } -result {{0 0} 1 0}
+
+test mod-archive-copy-of-a-row-filed-as-anothers-makes-it-ours \
+    {a row of ours filed as another's in an earlier run (nothing held of it now), its copy in the catch-up page after our self-presence makes it ours} \
+    {*}$mod_archive_common -body {
+        $::_client muc join -jid $::ROOM -nick me
+        mod_info_answer $::FEATURES
+        mod_history
+        mod_archive {{me occ-me S1 "from my phone"}}
+        # What a restart forgets.
+        set [$::_client message info vars ProvisionalOwn] {}
+        mod_presence me 1 occ-me
+        set before [mod_own "from my phone"]
+        mod_archive {{me occ-me S1 "from my phone"}}
+        list $before [mod_own "from my phone"]
+    } -result {0 1}
+
+test mod-archive-a-room-that-stamps-no-ids-leaves-history-by-nick-alone-anothers \
+    {a room whose answer lists no occupant ids: an archived message from our nick carrying our presence's id is not ours, before or after the presence} \
+    {*}$mod_archive_common -body {
+        $::_client muc join -jid $::ROOM -nick me
+        mod_info_answer [list http://jabber.org/protocol/muc urn:xmpp:sid:0 urn:xmpp:mam:2]
+        mod_history
+        mod_archive {{me occ-me S1 "claims to be us"}}
+        mod_presence me 1 occ-me
+        mod_archive {{me occ-me S1 "claims to be us"} {me occ-me S2 "claims again"}}
+        list [mod_own "claims to be us"] [mod_own "claims again"]
+    } -result {0 0}
+
+# A MUC2 room's channel (the MUC2 design §3.2): our occupant id is one for
+# all the room's channels, and the room's native join says it.
+set M2ROOM proj@muc2.example.com
+set M2DEV proj.dev@muc2.example.com
+
+test mod-archive-muc2-channel-read-before-our-presence-is-ours-by-the-rooms-join \
+    {a MUC2 channel joined, its presence not in yet, its archive page read: the message with our occupant id is ours once the room's native join says the id, another's stays theirs} \
+    {*}$mod_archive_common -body {
+        $::_client muc2 join -room $::M2ROOM -nick me -command {set ::m2joined}
+        set native ""
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st join -ns https://ns.another.im/muc2/0] ne ""} {
+                set native $st
+            }
+        }
+        $::_client muc join -jid $::M2DEV -nick me
+        set q ""
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::M2DEV
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+        }
+        $::_client conn feed [j iq -type result -from $::M2DEV -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name dev
+                foreach f [list {*}$::FEATURES https://ns.another.im/muc2/0] { j feature -var $f }
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/muc2/0#channel }
+                    j field -var room { j value -body $::M2ROOM }
+                    j field -var kind { j value -body text }
+                }
+            }
+        }]
+        set chat $::M2DEV?join
+        mod_history $chat
+        mod_archive {{me occ-me D1 "from my phone"} {bob occ-bob D2 "from bob"}} $::M2DEV
+        set before [mod_own "from my phone" $chat]
+        $::_client iq feed [j iq -type result -from $::M2ROOM -id [xsearch $native -get @id] {
+            j joined -ns https://ns.another.im/muc2/0 {
+                j nick -ns http://jabber.org/protocol/nick -body me
+                j occupant-id -ns $::NS_OCC -id occ-me
+            }
+        }]
+        list $before [mod_own "from my phone" $chat] [mod_own "from bob" $chat]
+    } -result {0 1 0}
+
+test mod-join-history-before-the-room-vouched-is-ours-once-it-does \
+    {the history the join replays (delayed) while the room's disco#info is still out: the message from our nick with our occupant id is ours once the room answers with the feature, another occupant's under its own id stays theirs} \
+    {*}$mod_archive_common -body {
+        set saved $::tacky_muc::InfoRetryMs
+        set ::tacky_muc::InfoRetryMs {20 20}
+        try {
+            mod_join me occ-me error
+            mod_message me occ-me h1 "said while away" 1
+            mod_message bob occ-bob h2 "bob said" 1
+            set before [mod_own "said while away"]
+            set ::waited 0
+            after 60 {set ::waited 1}
+            vwait ::waited
+            mod_info_answer $::FEATURES
+            list $before [mod_own "said while away"] [mod_own "bob said"]
+        } finally {
+            set ::tacky_muc::InfoRetryMs $saved
+        }
+    } -result {0 1 0}

@@ -5683,6 +5683,11 @@ snit::type tacky_muc {
                 && [$client message NickIsOurs ${roomJid}?join $stanza]}]
         }
         $client message ingestLive ${roomJid}?join $stanza $isOwn
+        # One with an occupant id that could not be told ours yet (the
+        # room's answer, or our id, not in): held until they are.
+        if {!$isOwn && ($occ eq "" || $myOcc eq "")} {
+            catch {$client message RoomCopyOwnOrHold ${roomJid}?join $stanza}
+        }
     }
 
     # Whether a room's message from $nick is ours by the real JID the room

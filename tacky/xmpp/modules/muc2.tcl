@@ -668,6 +668,18 @@ snit::type tacky_muc2 {
         expr {$c eq "" ? $jid : [dict get $c room]}
     }
 
+    # Our occupant id in the room a room's or channel's JID belongs to, as
+    # the room's native join this session said it (one for all its
+    # channels, the MUC2 design §3.2), "" when not joined natively.
+    # message.tcl's MyOccupantIdFor asks it for a channel whose own
+    # self-presence has not said it.
+    method OwnOccupantId {jid} {
+        if {[catch {jid norm [jid bare $jid]} jid]} { return "" }
+        set room [$self RoomOf $jid]
+        if {![dict exists $Joined $room]} { return "" }
+        dict getdef [dict get $Joined $room] occupant_id ""
+    }
+
     method IsMuc2Room {room} {
         if {[catch {jid norm $room} room]} { return 0 }
         set c [$self ChannelOf $room]
