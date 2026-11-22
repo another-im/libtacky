@@ -199,7 +199,45 @@ namespace eval ::test::catchup_hist {
                 if {$exchange} { converse $u }
             }
         }
+        set full [[tacky client $ME] cget -jid]
         tacky account disable -acc $ME
+        # The session gone at the server before the backlog is written. A
+        # message routed to it while it closes is that session's: ejabberd
+        # files it in the archive only as the session takes it (a session
+        # stuck behind an unread socket never does: the walk ends short)
+        # and hands it to the next session as a live message, filed at its
+        # arrival, out of the archive's order. Through the proxy the drop
+        # cases dial by, the stream's close reaches the server only as this
+        # interpreter's event loop forwards it, so under load the backlog's
+        # first rounds went to it (2026-11-22, loaded ejabberd rigs: about
+        # 100 rows of each chat out of order, or the newest 100 to 200
+        # missing).
+        gone $first $full
+    }
+
+    # Until the server has ended the recipient's session $full: its link
+    # through the proxy (the drop cases') ended both ways, and a request
+    # from sender $u to that resource answered with an error, which the
+    # server gives once no session of it takes stanzas (RFC 6120
+    # 10.5.3.2), or bounces as the closing one ends. A result would be the
+    # signed-out recipient answering.
+    proc gone {u full} {
+        variable HOST
+        variable Proxy
+        variable TIMEOUT
+        if {$Proxy ne ""} {
+            $Proxy drain $TIMEOUT
+            if {![$Proxy idle]} { error "the proxied stream did not end after the account's disable" }
+        }
+        if {[jid resource $full] eq ""} { error "no resource of the recipient to ask after: '$full'" }
+        set ::test::catchup_hist::goneType ""
+        [tacky client $u@$HOST] iq request -type get -to $full \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command {apply {{st} { set ::test::catchup_hist::goneType [xsearch $st -get @type] }}}
+        waitUntil {$::test::catchup_hist::goneType ne ""} $TIMEOUT
+        if {$::test::catchup_hist::goneType ne "error"} {
+            error "$full answered after the account's disable ($::test::catchup_hist::goneType)"
+        }
     }
 
     # One OMEMO message from sender $u, read by the recipient while

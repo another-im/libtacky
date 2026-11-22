@@ -111,6 +111,8 @@ namespace eval ::test::senders_int {
             tacky file untrust_sender -acc $JULIET -jid $ROMEO
             lappend out untrusted=[admitted $row]
             server_befriend $ROMEO $JULIET
+            # Mutual once juliet's client has the roster push of it.
+            server_await_both $ROMEO $JULIET
             lappend out contact=[admitted $row]
             set occ [dict get $row occupant_id]
             tacky muc leave -acc $ROMEO -jid $ROOM

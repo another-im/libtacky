@@ -297,6 +297,24 @@ proc server_befriend {a b {timeout 10000}} {
     }
 }
 
+# After server_befriend: until both clients' rosters say `both`.
+# server_befriend returns once each side has approved, before the roster
+# pushes of the approvals reach the clients (Prosody sends the last one
+# after its answer), so a check of the other as a contact waits here.
+proc server_await_both {a b {timeout 10000}} {
+    set ns ::test::helpers::awaitboth
+    set deadline [expr {[clock milliseconds] + $timeout}]
+    foreach {acc peer} [list $a $b $b $a] {
+        while {[tacky roster subscription -acc $acc -jid $peer] ne "both"} {
+            if {[clock milliseconds] > $deadline} {
+                error "$acc never had $peer as both ways subscribed"
+            }
+            after 50 [list set ${ns}(tick) 1]
+            vwait ${ns}(tick)
+        }
+    }
+}
+
 # After server_befriend: once both rosters say `both`, $a and $b each send
 # the other their presence again, directed (the client does not repeat
 # the broadcast one the stream carries already), each followed by a ping
@@ -313,15 +331,7 @@ proc server_befriend {a b {timeout 10000}} {
 proc server_resend_presence {a b {timeout 10000}} {
     set ns ::test::helpers::resend
     set deadline [expr {[clock milliseconds] + $timeout}]
-    foreach {acc peer} [list $a $b $b $a] {
-        while {[tacky roster subscription -acc $acc -jid $peer] ne "both"} {
-            if {[clock milliseconds] > $deadline} {
-                error "$acc never had $peer as both ways subscribed"
-            }
-            after 50 [list set ${ns}(tick) 1]
-            vwait ${ns}(tick)
-        }
-    }
+    server_await_both $a $b $timeout
     foreach {acc peer} [list $a $b $b $a] {
         set c [tacky client $acc]
         set st [$c presence ownStanza]
@@ -418,6 +428,12 @@ snit::type TcpProxy {
             after 20 [list set $tick 1]
             vwait $tick
         }
+    }
+
+    # Whether no connection is being forwarded (none accepted yet, or the
+    # last one ended).
+    method idle {} {
+        expr {$clientSock eq "" && $serverSock eq ""}
     }
 
     # The connection goes silent both ways and stays open, as a phone's

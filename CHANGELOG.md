@@ -84,6 +84,17 @@ Build
   `libtacky_livekit.a` and its object carries `Tackylivekit_Init` and
   `Tackymatrixrtc_Init`; fuzz targets `livekit_signal`, `livekit_frame`.
 
+Tests
+- integration/test_catchup_history.tcl waits for the server to end the
+  recipient's session before the senders write its backlog (through the
+  drop cases' proxy, its close reached the server only as the test's event
+  loop forwarded it; ejabberd then filed the messages routed to the dying
+  session late and handed them to the next session live: rows out of
+  order, or the newest missing, under load). integration/test_file_senders.tcl
+  waits for both rosters' `both` after `server_befriend` (Prosody pushes
+  the last one after its answer); helper `server_await_both`.
+
+
 ## 1.3.0-beta5 — 2026-11-22
 
 The 1.3 line's fifth beta: module `muc2`, the client of a MUC2 service
