@@ -139,6 +139,12 @@ int tacky_crypto_digest_finish(tacky_crypto_digest_t *ctx,
                                uint8_t *out, size_t out_len);
 void tacky_crypto_digest_free(tacky_crypto_digest_t *ctx);
 
+/* A second context fed what `ctx` was, to be updated and finished (or
+ * freed) on its own; `ctx` goes on unchanged. NULL for a NULL `ctx` or one
+ * whose update was refused. For a constant prefix hashed once and
+ * finished under many suffixes (hashcash_solve's tries). */
+tacky_crypto_digest_t *tacky_crypto_digest_copy(const tacky_crypto_digest_t *ctx);
+
 /* An HMAC fed in pieces, as the digest above. _new copies the key, and
  * returns NULL for an unknown hash or a NULL key with a length. */
 tacky_crypto_hmac_t *tacky_crypto_hmac_new(int hash, const uint8_t *key, size_t key_len);

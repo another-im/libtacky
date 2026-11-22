@@ -296,6 +296,22 @@ pub unsafe extern "C" fn tacky_crypto_digest_finish(ctx: *mut Stream<hash::Diges
     unsafe { finish(ctx, out, out_len, hash::Digest::finish) }
 }
 
+/// Copy a streaming digest; null for a null context or one whose update
+/// was refused (its finish reports why).
+///
+/// # Safety
+/// As the header states for `tacky_crypto_digest_copy`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_crypto_digest_copy(ctx: *const Stream<hash::Digest>) -> *mut Stream<hash::Digest> {
+    guarded(ptr::null_mut(), || {
+        // SAFETY: the header asks for a live context, only read here.
+        match unsafe { ctx.as_ref() } {
+            Some(Stream(Ok(digest))) => Box::into_raw(Box::new(Stream(Ok(digest.copy())))),
+            _ => ptr::null_mut(),
+        }
+    })
+}
+
 /// Free an abandoned streaming digest.
 ///
 /// # Safety

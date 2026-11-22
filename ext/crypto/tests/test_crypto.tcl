@@ -103,6 +103,20 @@ set c4 [tacky::crypto::hashcash_solve gosplan.ee 1234]
 check "difficulty 4 is solved" {[string match "*1234" [::sha2::sha256 -hex "gosplan.ee$c4"]]}
 puts "     difficulty 4 in [expr {[clock milliseconds] - $t0}] ms (counter $c4)"
 
+# N08
+# The prefix is hashed once and each try finishes a copy of its state with
+# the counter's digits (2026-11-22, N08): prefixes about SHA-256's 64-byte
+# block and its 55-byte padding edge, and a JID's longest, and counters
+# whose digit count changes, give what tcllib computes over the whole.
+foreach plen {0 1 55 56 63 64 65 119 3071} {
+    set prefix [string range [string repeat "conference.example.org/" 200] 0 [expr {$plen - 1}]]
+    foreach start {0 95 9999999999990 9223372036854770000} {
+        set c [tacky::crypto::hashcash_solve $prefix 3 $start 100000]
+        check "a $plen-byte prefix from $start: the counter found the server would accept" \
+            {$c >= $start && [string match "*3" [::sha2::sha256 -hex "$prefix$c"]]}
+    }
+}
+
 # -- box_open, fpush's label: a small-order ephemeral key -------------------------------
 # An all-zero X25519 point makes an all-zero shared secret whatever our key;
 # the envelope is refused before any key is derived from it.

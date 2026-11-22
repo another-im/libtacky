@@ -106,6 +106,33 @@ fn streams_fed_in_pieces_equal_one_call() {
     }
 }
 
+#[test]
+fn a_digest_copy_finishes_apart_from_its_original() {
+    let mut out = [0u8; 64];
+    unsafe {
+        let base = tacky_crypto_digest_new(TACKY_CRYPTO_SHA512);
+        tacky_crypto_digest_update(base, b"a".as_ptr(), 1);
+        let copy = tacky_crypto_digest_copy(base);
+        assert!(!copy.is_null());
+        tacky_crypto_digest_update(copy, b"bc".as_ptr(), 2);
+        assert_eq!(tacky_crypto_digest_finish(copy, out.as_mut_ptr(), 64), 0);
+        assert_eq!(out[..], hex("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+                                 2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"));
+        // The original still holds "a" alone.
+        tacky_crypto_digest_update(base, b"bc".as_ptr(), 2);
+        assert_eq!(tacky_crypto_digest_finish(base, out.as_mut_ptr(), 64), 0);
+        assert_eq!(out[..], hex("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+                                 2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"));
+
+        // Nothing to copy: a null context, or one a refused update poisoned.
+        assert!(tacky_crypto_digest_copy(null()).is_null());
+        let poisoned = tacky_crypto_digest_new(TACKY_CRYPTO_SHA256);
+        tacky_crypto_digest_update(poisoned, null(), 2);
+        assert!(tacky_crypto_digest_copy(poisoned).is_null());
+        tacky_crypto_digest_free(poisoned);
+    }
+}
+
 // The contexts are boxed by `_new` and unboxed exactly once, by `_finish` or
 // `_free`, and these tests never touch one after that. A double free would
 // abort the test binary on glibc's checks; a leak shows under valgrind.
@@ -371,7 +398,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_crypto.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_crypto_")).collect();
-    assert_eq!(defined.len(), 28 + 25);
+    assert_eq!(defined.len(), 29 + 25);
     assert_eq!(defined, declared);
 }
 

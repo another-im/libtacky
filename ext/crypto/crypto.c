@@ -639,7 +639,7 @@ HashcashSolveCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     Tcl_Size prefixLen, suffixLen, i;
     Tcl_WideInt start = 0, max = 1000000;
     unsigned char want[64], digest[32];
-    unsigned char *buf;
+    tacky_crypto_digest_t *base;
     uint64_t counter, tries;
     (void) cd;
 
@@ -663,15 +663,33 @@ HashcashSolveCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
         else if (c >= 'A' && c <= 'F') want[i] = (unsigned char) (c - 'A' + 10);
         else return fail(interp, TACKYCRYPTO_E_ARG, "hashcash_solve: the suffix is not hex");
     }
-    buf = (unsigned char *) Tcl_Alloc((size_t) prefixLen + 21);
-    memcpy(buf, prefix, (size_t) prefixLen);
+    /* The prefix is hashed once (a prefix may be 3071 bytes, 48 SHA-256
+     * blocks) and each try finishes a copy of that state with the
+     * counter's decimal digits alone: the same digest as hashing the two
+     * together, without rehashing the prefix or formatting the counter
+     * through snprintf every try. */
+    if ((base = tacky_crypto_digest_new(TACKY_CRYPTO_SHA256)) == NULL) {
+        return fail(interp, TACKYCRYPTO_E_CRYPTO, "digest failed");
+    }
+    tacky_crypto_digest_update(base, (const uint8_t *) prefix, (size_t) prefixLen);
     counter = (uint64_t) start;
     for (tries = 0; tries < (uint64_t) max; tries++) {
-        int n = snprintf((char *) buf + prefixLen, 21, "%llu", (unsigned long long) counter);
-        int hit = 1;
-        if (tacky_crypto_digest(TACKY_CRYPTO_SHA256, buf, (size_t) prefixLen + (size_t) n,
-                                digest, sizeof digest) != 0) {
-            Tcl_Free((char *) buf);
+        /* The counter in decimal, as "%llu", written from the right. */
+        char digits[20];
+        int n = 0, hit = 1;
+        uint64_t v = counter;
+        tacky_crypto_digest_t *each;
+        do {
+            digits[sizeof digits - 1 - n++] = (char) ('0' + (int) (v % 10));
+            v /= 10;
+        } while (v != 0);
+        if ((each = tacky_crypto_digest_copy(base)) == NULL) {
+            tacky_crypto_digest_free(base);
+            return fail(interp, TACKYCRYPTO_E_CRYPTO, "digest failed");
+        }
+        tacky_crypto_digest_update(each, (const uint8_t *) digits + sizeof digits - n, (size_t) n);
+        if (tacky_crypto_digest_finish(each, digest, sizeof digest) != 0) {
+            tacky_crypto_digest_free(base);
             return fail(interp, TACKYCRYPTO_E_CRYPTO, "digest failed");
         }
         /* Hex digit 63 - j of the digest against suffix digit len - 1 - j. */
@@ -682,14 +700,14 @@ HashcashSolveCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
             if (have != want[suffixLen - 1 - i]) { hit = 0; break; }
         }
         if (hit) {
-            Tcl_Free((char *) buf);
+            tacky_crypto_digest_free(base);
             Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) counter));
             return TCL_OK;
         }
         if (counter == UINT64_MAX) break;
         counter++;
     }
-    Tcl_Free((char *) buf);
+    tacky_crypto_digest_free(base);
     return fail(interp, TACKYCRYPTO_E_NOTFOUND, "hashcash_solve: no match within max_iterations");
 }
 

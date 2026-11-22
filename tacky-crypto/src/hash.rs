@@ -84,11 +84,17 @@ impl Hash {
 trait Streaming: Send {
     fn update(&mut self, data: &[u8]);
     fn finish(self: Box<Self>) -> Vec<u8>;
+    /// A second state fed what this one was, wiped when dropped as this one is.
+    fn copy(&self) -> Box<dyn Streaming>;
 }
 
-impl<T: Update + FixedOutputReset + Send> Streaming for Wiped<T> {
+impl<T: Update + FixedOutputReset + Clone + Send + 'static> Streaming for Wiped<T> {
     fn update(&mut self, data: &[u8]) {
         Update::update(&mut self.0, data);
+    }
+
+    fn copy(&self) -> Box<dyn Streaming> {
+        Box::new(Wiped(self.0.clone()))
     }
 
     /// Finished in place (`FixedOutputReset`), so the state is never moved
@@ -143,6 +149,10 @@ impl Running {
     fn finish(self) -> Vec<u8> {
         self.state.finish()
     }
+
+    fn copy(&self) -> Running {
+        Running { hash: self.hash, state: self.state.copy() }
+    }
 }
 
 /// The hash alone: an HMAC's state is derived from its key, and a debug
@@ -190,6 +200,13 @@ impl Digest {
     /// The digest of everything fed so far.
     pub fn finish(self) -> Vec<u8> {
         self.0.finish()
+    }
+
+    /// A second digest fed what this one was, to go on from there apart:
+    /// a constant prefix hashed once and finished under many suffixes
+    /// (the hashcash solver's tries).
+    pub fn copy(&self) -> Self {
+        Digest(self.0.copy())
     }
 }
 
@@ -388,6 +405,35 @@ mod tests {
                 digest.update(piece);
             }
             assert_eq!(digest.finish(), hex(expected), "{hash:?}");
+        }
+    }
+
+    /// A copy goes on from where the original was, mid-block included, and
+    /// neither disturbs the other: the original finished after its copies
+    /// is still the digest of what it alone was fed.
+    #[test]
+    fn digest_copy_goes_on_apart() {
+        let hashes = [
+            Hash::Sha1,
+            Hash::Sha256,
+            Hash::Sha512,
+            Hash::Sha3_256,
+            Hash::Sha3_512,
+            Hash::Blake2b256,
+            Hash::Blake2b512,
+        ];
+        for hash in hashes {
+            for cut in [0, 1, 63, 64, 65, 135, 200] {
+                let prefix = vec![b'p'; cut];
+                let mut base = Digest::new(hash);
+                base.update(&prefix);
+                for suffix in [&b""[..], b"7", b"123456789012345678901234567890"] {
+                    let mut copy = base.copy();
+                    copy.update(suffix);
+                    assert_eq!(copy.finish(), digest(hash, &[&prefix[..], suffix].concat()), "{hash:?} {cut}");
+                }
+                assert_eq!(base.finish(), digest(hash, &prefix), "{hash:?} {cut}");
+            }
         }
     }
 
