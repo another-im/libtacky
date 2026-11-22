@@ -3097,7 +3097,9 @@ snit::type tacky_messagestore {
     # would sit after messages that were handed over since, at the end of
     # the day's chat, with nothing unreadable near it. With none left the
     # row goes. Answers the row's stamp now, "" when it went.
-    proc SettleRun {db account jid runTs lo hi} {
+    # $held, when given, is the counts the row holds now: a run in place
+    # with the same counts is not written again.
+    proc SettleRun {db account jid runTs lo hi {held ""}} {
         set stats [dict create first_ts 0 last_ts 0 not_for_us 0 crypto 0 unknown_sender 0 last_from ""]
         set n 0
         $db eval {SELECT timestamp, from_jid, reason FROM chat_unreadable_msg
@@ -3121,6 +3123,7 @@ snit::type tacky_messagestore {
         if {$runTs < $last || $runTs - $last > 16} {
             set rowTs [BumpTs $db $account $jid $last 1]
         }
+        if {$rowTs == $runTs && $held ne "" && $held eq $stats} { return $rowTs }
         $db eval {UPDATE chat_message SET timestamp=$rowTs, unreadable_run=$stats
             WHERE account_id=$account AND chat_jid=$jid AND timestamp=$runTs AND unreadable='run'}
         return $rowTs
@@ -3128,19 +3131,23 @@ snit::type tacky_messagestore {
 
     # Every run row settled (SettleRun): for runs a build before 1.3.0's
     # last fixes left at their old stamps. Answers the chats whose run moved
-    # or went.
+    # or went. Run on every <Ready>: the runs found by the unreadable rows'
+    # index (the statement states its `unreadable != ''`, as sealedRows
+    # does; `unreadable='run'` alone read every row of the account), each
+    # with its counts in the one read, and a run already in place and
+    # counted right is not written again.
     method settleRuns {} {
         set moved {}
         $db transaction {
-            foreach {jid ts} [$db eval {SELECT chat_jid, timestamp FROM chat_message
-                    WHERE account_id=$account AND kind='message' AND unreadable='run'}] {
+            foreach {jid ts stats} [Hinted eval $db {SELECT chat_jid, timestamp, unreadable_run
+                    FROM chat_message INDEXED BY chat_message_unreadable
+                    WHERE account_id=$account AND kind='message'
+                      AND unreadable != '' AND unreadable='run'}] {
                 # The run's day is the day of the messages it counts, which
                 # its own stamp may have left: read it off its record.
-                set stats [One $db {SELECT unreadable_run FROM chat_message
-                    WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}]
                 set at [expr {[catch {dict get $stats last_ts} v] || $v eq "" ? $ts : $v}]
                 lassign [DayBounds $at] lo hi
-                if {[SettleRun $db $account $jid $ts $lo $hi] ne $ts} { dict set moved $jid 1 }
+                if {[SettleRun $db $account $jid $ts $lo $hi $stats] ne $ts} { dict set moved $jid 1 }
             }
         }
         dict keys $moved

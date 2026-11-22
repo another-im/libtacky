@@ -1,0 +1,105 @@
+# Benchmarks for the message store's sweeps and writes (the performance
+# audit of 2026-11-22, W01-W12), one perf::case each (perfbench.tcl):
+#
+#   docker/run.sh bash -c 'cd /src/tests/client && PERF_SIZE=small tclsh9.0 bench_perf_w.tcl'
+#
+# Each measurement builds an account's store of N message rows on disk under
+# a raw key (SQLCipher, as a real one is), over 50 chats (small) or 500
+# (big, insane; a tenth of them rooms), each row a plain message with its
+# ids and a stanza of a few hundred bytes, plus the few rows the case is
+# about; the store goes under PERF_DIR (default _build/perf-w of the tree,
+# not /tmp) and is removed after. Only entry points both trees have are
+# driven: where the fix gave a call a chat to narrow it to (attachWaiting)
+# or a new statement (hole removeAboveArchived), the case calls what the
+# tree has, as its caller there does. W11 also prints the export's peak
+# RSS to stderr (`bench: W11 ... rss_mb`).
+set pwb_here [file dirname [file normalize [info script]]]
+set pwb_root [file dirname [file dirname $pwb_here]]
+lappend auto_path [file join $pwb_root tacky] {*}[glob -nocomplain -type d [file join $pwb_root _build ext *]] \
+    $pwb_here [file join $pwb_root tests driver]
+package require tacky::xmpp::client
+source [file join $pwb_here perfbench.tcl]
+
+namespace eval ::pwb {
+    variable dir [perf::env PERF_DIR [file join $::pwb_root _build perf-w]]
+    variable seq 0
+    variable path ""
+    proc say {args} { puts stderr "bench: [join $args]" }
+
+    # A fresh keyed store of $n message rows: ::pwb::st (tacky_store) and
+    # ::pwb::ms (its messagestore, no client: preserve_history on).
+    proc store {n {key ""}} {
+        variable dir
+        variable key0
+        if {$key eq ""} { set key [::tacky::core::keyring::random 32] }
+        set key0 $key
+        variable seq
+        variable path
+        file mkdir $dir
+        set path [file join $dir w-[pid]-[incr seq].aps]
+        foreach f [glob -nocomplain $path*] { file delete $f }
+        tacky_store create ::pwb::st -path $path -rawkey $key
+        set a [st account_id juliet@example.com]
+        tacky_messagestore create ::pwb::ms -store ::pwb::st -account $a
+        variable chats {}
+        set nc [expr {$n <= 20000 ? 50 : 500}]
+        for {set c 0} {$c < $nc} {incr c} {
+            lappend chats [expr {$c % 10 == 9 ? "room$c@muc.example.com?join" : "contact$c@example.com"}]
+        }
+        set db [st db]
+        set base 1600000000000000
+        $db transaction {
+            for {set i 0} {$i < $n} {incr i} {
+                set chat [lindex $chats [expr {$i % $nc}]]
+                set ts [expr {$base + $i * 1000}]
+                set from [expr {[string match *?join $chat] ? "[string range $chat 0 end-5]/nick[expr {$i % 13}]" : $chat}]
+                set sid s$i
+                set oid o$i
+                set id m$i
+                set body "message $i [string repeat x 60]"
+                set raw "<message xmlns='jabber:client' from='$from' id='$oid'><body>$body</body><origin-id xmlns='urn:xmpp:sid:0' id='$oid'/><stanza-id xmlns='urn:xmpp:sid:0' id='$sid'/>[string repeat r 150]</message>"
+                $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id, origin_id, raw_xml, id)
+                    VALUES ($a, $chat, $ts, $from, $body, $sid, $oid, $raw, $id)}
+            }
+        }
+        return $a
+    }
+
+    # Rows of $chat with $cols over the plain ones, stamps from $ts0.
+    proc rows {a chat k ts0 cols} {
+        set db [st db]
+        variable seq
+        $db transaction {
+            for {set i 0} {$i < $k} {incr i} {
+                set row [dict create from_jid $chat body x server_id x[incr seq] origin_id y$seq id z$seq raw_xml "<message/>"]
+                dict for {c v} $cols { dict set row $c [string map [list %i $i] $v] }
+                set names {}; set vals {}
+                dict for {c v} $row { set v_$c $v; lappend names $c; lappend vals "\$v_$c" }
+                set ts [expr {$ts0 + $i}]
+                $db eval "INSERT INTO chat_message(account_id, chat_jid, timestamp, [join $names ,])
+                    VALUES (\$a, \$chat, \$ts, [join $vals ,])"
+            }
+        }
+    }
+
+    proc done {} {
+        variable path
+        catch {::pwb::ms destroy}
+        catch {::pwb::st destroy}
+        foreach f [glob -nocomplain $path*] { catch {file delete $f} }
+    }
+}
+
+set pwb_sizes {small 20000 big 400000 insane 2000000}
+
+# W01
+perf::case W01 {settleRuns at <Ready>, 20 runs in place -- N = rows in the account (over 50 chats at N = 20k, else 500; a tenth rooms)} $pwb_sizes {
+    set a [::pwb::store $n]
+    for {set d 0} {$d < 20} {incr d} {
+        ::pwb::ms absorbUnreadable contact1@example.com \
+            [dict create timestamp [expr {1700000000000000 + $d * 86400000000}] server_id u$d origin_id v$d \
+                from_jid contact1@example.com] not_for_us
+    }
+    ::pwb::ms settleRuns
+} { ::pwb::ms settleRuns } { ::pwb::done }
+
