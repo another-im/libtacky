@@ -1,0 +1,112 @@
+# Benchmarks of worker M's findings of the performance audit of 2026-11-22
+# (perfbench.tcl): the catch-up's room line, waiting XEP-0490 items, the
+# stored cursor of a walk from a stamp, a page's fault undo, held signals,
+# the stranger rule, body links, the bounded memories and the reconnect
+# brackets (message.tcl). Run directly, from tests/client:
+#
+#   PERF_SIZE=small tclsh9.0 bench_perf_m.tcl
+#
+# The account's store is a file on disk under a raw key (SQLCipher), as a
+# real one is, under _build/perf_m/. Every entry point driven exists in the
+# tree before the fixes too.
+
+# What tests/run.tcl gives a suite: the packages of this tree.
+set ::pm_here [file dirname [file normalize [info script]]]
+set ::pm_root [file dirname [file dirname $::pm_here]]
+foreach d [list [file join $::pm_root tacky] \
+        {*}[lsort [glob -nocomplain -type d [file join $::pm_root _build ext *]]] \
+        $::pm_here [file join $::pm_root tests driver]] {
+    lappend auto_path $d
+}
+cd $::pm_here
+source [file join $::pm_here perfbench.tcl]
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set ::pm_work [file join $::pm_root _build perf_m [pid]-[clock microseconds]]
+file mkdir $::pm_work
+set ::acc user@test.example.com
+# Each run's setup names its rows afresh (perfbench runs a case several
+# times on the one client).
+set ::pm_seq 0
+
+proc pm_client {} {
+    if {[info exists ::_client] && $::_client ne ""} { return $::_client }
+    set env [tacky_env -mock conn -backend-client [list \
+        -host test.example.com -username user -password pass -resource res \
+        -store-path [file join $::pm_work store.aps] -rawkey [::tacky::crypto::random 32] \
+        -data-dir [file join $::pm_work data]] \
+        -extra-setup {set ::_client c}]
+    uplevel #0 [dict get $env -setup]
+    return $::_client
+}
+proc pm_var {name} { lindex [$::_client message info vars $name] 0 }
+
+# The rows a run of case $tag stored, gone, so the next run's store is
+# the same size.
+proc pm_drop_rows {tag} {
+    [[$::_client message messagestore cget -store] db] eval {
+        DELETE FROM chat_message WHERE chat_jid LIKE $tag || '-%'}
+}
+
+# Rows in bulk, one transaction: {chat ts serverId ...}.
+proc pm_rows {rows} {
+    set db [[$::_client message messagestore cget -store] db]
+    set accId [$::_client message messagestore cget -account]
+    $db transaction {
+        foreach {chat ts sid} $rows {
+            set id pm-$chat-$ts
+            set from $chat/x
+            $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid, from_jid, body,
+                    server_id, kind, id)
+                VALUES ($accId, $ts, $chat, $from, 'bench row', $sid, 'message', $id)}
+        }
+    }
+}
+
+proc pm_stamp {s} {
+    clock format [expr {1704067200 + $s}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1
+}
+proc pm_result {id from stamp body} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type chat -from $from -to $::acc -id o-$id {
+                j body -body $body
+                j nick -ns http://jabber.org/protocol/nick -body N
+            }
+        }
+    }
+}
+
+# M01
+
+perf::case M01 "PumpRoomWalks draining the room walks' line, DoMucWalk stubbed -- N = queued rooms (3 stored rows each)" \
+    {small 20 big 300 insane 3000} {
+    set c [pm_client]
+    incr ::pm_seq
+    set rows {}
+    set q {}
+    for {set i 0} {$i < $n} {incr i} {
+        set r m01-$n-$::pm_seq-room$i@muc.example.com?join
+        foreach k {0 1 2} { lappend rows $r [expr {1000000000 + $i * 1000000 + $k}] m01-$n-$::pm_seq-$i-$k }
+        dict set q $r [dict create mode after value x sweepFloor 0 peeked 0]
+    }
+    pm_rows $rows
+    rename ::tacky_message::Snit_methodDoMucWalk ::tacky_message::Snit_methodDoMucWalk.real
+    proc ::tacky_message::Snit_methodDoMucWalk {type selfns win self roomChatJid start} {}
+    set [pm_var Live] 1
+    set [pm_var RoomWalksHeld] 0
+    set [pm_var CatchupInFlight] {}
+    set [pm_var RoomWalkStart] {}
+    set [pm_var RoomWalkQueue] $q
+} {
+    $c message PumpRoomWalks
+} {
+    rename ::tacky_message::Snit_methodDoMucWalk {}
+    rename ::tacky_message::Snit_methodDoMucWalk.real ::tacky_message::Snit_methodDoMucWalk
+    pm_drop_rows m01
+}
+
+catch {file delete -force -- $::pm_work}
