@@ -820,6 +820,91 @@ test muc2voice-a-screen-held-back-plays-once-watched-and-again-when-rewatched \
             [expr {[dict get [lindex [emitted <StreamWatch>] end] -stream] eq $s1}]
     } -result {0 1 {{bob 1 1 muc2voice}} {1 1} 1 {bob 1 1 muc2voice} {1 1} 1}
 
+test muc2voice-a-share-restarted-on-a-new-track-never-names-the-old-stream \
+    {watched, unwatched, the share stopped (its track gone) and started on a new track: watching again names no stream until the new track plays, then <StreamWatch> 1 with the new one; a share stopped by a mute and started again on its own track shows the stream it had at once} \
+    {*}$vc_env -body {
+        joined [list [bob]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        bob_track 3 TS-b video
+        c groupcall watch_stream -jid $VC -nick bob -enabled 0
+        pump
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 0]]]
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 1 0 TS-c]]]
+        set n [llength [emitted <StreamWatch>]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        set a [list [llength [lrange [emitted <StreamWatch>] $n end]] [bob_row]]
+        bob_track 4 TS-c video
+        lappend a [lmap e [lrange [emitted <StreamWatch>] $n end] { list [dict get $e -watching] [dict get $e -stream] }]
+        # Stopped by a mute, started again on TS-c itself.
+        c groupcall watch_stream -jid $VC -nick bob -enabled 0
+        pump
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 1 1 TS-c]]]
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 1 0 TS-c]]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        lappend a [lrange [lindex [emitted <StreamWatch>] end] 0 end] [bob_row]
+        lmap x $a { string map [list $::VC VC] $x }
+    } -result {0 {1 0} {{1 /tmp/tv-mock2.sock}} {-acc user@test.example.com -jid VC -nick bob -watching 1 -stream /tmp/tv-mock2.sock -kind muc2voice} {1 1}}
+
+test muc2voice-watch-stream-takes-the-occupant-id-exactly \
+    {two members named bob: -occupant_id watches the one it names (the second), -nick the first; a wrong occupant id is not-sharing} \
+    {*}$vc_env -body {
+        set ::ITEMS [list $::ME me occ-bob bob occ-bob2 bob]
+        set bob2 [dict create sid PA-b2 identity occ-bob2 tracks [list [dict create sid TS-2 kind video source 3]]]
+        joined [list [bob 0] $bob2]
+        c groupcall watch_stream -jid $VC -occupant_id occ-bob2 -enabled 1
+        pump
+        set a [list [lindex [::vc::lk::calls session subscribe] end]]
+        lappend a [catch {c groupcall watch_stream -jid $VC -nick bob -enabled 1} e] $e
+        lappend a [catch {c groupcall watch_stream -jid $VC -occupant_id occ-nobody -enabled 1} e] $e
+        lappend a [catch {c groupcall watch_stream -jid $VC -enabled 1} e] $e
+        set rows [dict get [lindex [c groupcall get -jid $VC] 0] participants]
+        lappend a [lmap r $rows { list [dict get $r occupant_id] [dict get $r watching] }]
+        lmap x $a { string map [list $::VC VC] $x }
+    } -result {{lk1 TS-2 1} 1 {watch_stream: not-sharing: bob shares no screen in VC} 1 {watch_stream: not-sharing: occ-nobody shares no screen in VC} 1 {watch_stream: -occupant_id or -nick required} {{occ-bob 0} {occ-bob2 1}}}
+
+test muc2voice-a-soft-resume-keeps-the-watch \
+    {the SFU's socket dropped and the session resumed on a second socket, the same session (Reconnected, bob named again with his screen): the watch, its stream and his screen's subscription stay, and no <StreamWatch> 0 is said} \
+    {*}$vc_env -body {
+        set saved $::tacky::xmpp::client::muc2voice::RESUME_DELAYS_MS
+        set ::tacky::xmpp::client::muc2voice::RESUME_DELAYS_MS {20 40}
+        try {
+            joined [list [bob]]
+            c groupcall watch_stream -jid $VC -nick bob -enabled 1
+            pump
+            bob_track 3 TS-b video
+            set n [llength [::vc::lk::calls session subscribe]]
+            set conn [lindex $::vc::ws::Conns end]
+            {*}[dict get [dict get $conn opts] -event] [dict get $conn handle] [dict create type close code 1006 reason gone]
+            after 80 {set ::resumed 1}
+            vwait ::resumed
+            pump
+            ::vc::sfu [dict create type Reconnected]
+            ::vc::sfu [dict create type ParticipantUpdate participants [list [bob]]]
+            list [llength $::vc::ws::Conns] [llength [::vc::lk::calls session new]] \
+                [lrange [::vc::lk::calls session subscribe] $n end] [watch_ev] [bob_row] \
+                [dict get [lindex [c groupcall get -jid $VC] 0] phase]
+        } finally {
+            set ::tacky::xmpp::client::muc2voice::RESUME_DELAYS_MS $saved
+        }
+    } -result {2 1 {} {{bob 1 1 muc2voice}} {1 1} live}
+
+test muc2voice-a-screen-republished-while-watched-stays-watched \
+    {bob's screen published again on a new track while we watch it: the new track is not unsubscribed, no <ScreenShare> or <StreamWatch> 0 is said, and once it plays <StreamWatch> 1 names its stream} \
+    {*}$vc_env -body {
+        joined [list [bob]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        bob_track 3 TS-b video
+        set n [llength [::vc::lk::calls session subscribe]]
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 1 0 TS-c]]]
+        bob_track 4 TS-c video
+        list [lrange [::vc::lk::calls session subscribe] $n end] [share_ev] \
+            [lmap e [emitted <StreamWatch>] { list [dict get $e -watching] [dict get $e -stream] }] [bob_row]
+    } -result {{} {{bob 1}} {{1 /tmp/tv-mock1.sock} {1 /tmp/tv-mock2.sock}} {1 1}}
+
 test muc2voice-a-watch-ends-when-the-share-stops \
     {bob stopping his share (its track muted) ends the watch: <StreamWatch> -watching 0 before <ScreenShare> off, his screen tracks unsubscribed; sharing again (unmuted, or a new track) is not watched and a new screen track is unsubscribed as it comes} \
     {*}$vc_env -body {

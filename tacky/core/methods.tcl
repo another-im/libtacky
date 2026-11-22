@@ -487,7 +487,7 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {acc jid on}
         groupcall/start {acc chat}
         groupcall/status {acc jid}
-        groupcall/watch_stream {acc enabled jid nick}
+        groupcall/watch_stream {acc enabled jid}
         historyrelay/ask {acc}
         historytransfer/cancel {acc id}
         historytransfer/confirm {acc id}

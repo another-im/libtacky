@@ -21,7 +21,8 @@ Host-visible
   are unsubscribed until then, microphones and cameras still come by
   themselves), event `<StreamWatch>` says the watched screen plays and
   when the watch ends, and GroupcallStateParticipant gains `watching`;
-  `<ScreenShare>` still says each share. Installation setting
+  `<ScreenShare>` still says each share; `watch_stream` names the
+  sharer by `-occupant_id`, or by `-nick`. Installation setting
   `matrix_rtc_private_focus` 1 also lets a voice channel's SFU on a
   private or loopback host be dialled over plain `ws:` (a test rig).
 - `calls accept` of a ringing one-to-one call and `calls start` first
@@ -41,6 +42,8 @@ Host-visible
   message's occupant id, for an automatic download's sender.
 
 Fixes
+- A MatrixRTC member's shared screen's sound (LiveKit's source 4,
+  SCREEN_SHARE_AUDIO) muted no longer counts as their `audio_muted`.
 - A call's server named by a numeric host other than a dotted quad
   (`127.1`, `2130706433`, `0x7f.1`, `[0:0:0:0:0:0:0:1]`, an IPv4-mapped
   IPv6 address) counts as the private or loopback address it is, so it

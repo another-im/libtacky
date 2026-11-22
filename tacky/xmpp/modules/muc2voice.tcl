@@ -65,7 +65,7 @@ if 0 {
     channel's voice#video and our video permission allow), set_mute,
     set_screen_share (screen_share), status, participants, list, in_call,
     get, invite (a direct XEP-0482 invite with <voice/>), watch_stream
-    (since 1.3.0-beta6: a member's shared screen is watched by choice, as
+    -occupant_id ID or -nick N (since 1.3.0-beta6: a member's shared screen is watched by choice, as
     Discord's "Watch": its tracks unsubscribed at the SFU until then, while
     microphones and cameras come by themselves; <ScreenShare> still says a
     share started or stopped, <StreamWatch> -watching 1 -stream S once the

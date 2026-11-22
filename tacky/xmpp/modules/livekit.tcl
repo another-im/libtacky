@@ -726,9 +726,10 @@ snit::macro livekit_engine {ns} {
         if {[V SCREEN_OPT_IN] && [$self TrackSource $jid $ev] eq "screen"
                 && ![dict exists [$self SG $jid watch] $identity]} {
             jlog debug "[$self LogTag]: $identity's screen in $jid not played: not watched"
+            set tsid [MsidTrack [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
             set kept [dict getdef [$self SG $jid gated] $identity {}]
-            set kept [lmap e $kept { if {[dict get $e track] eq $track} continue; set e }]
-            dict set Sess $jid gated $identity [lrange [linsert $kept end $ev] end-3 end]
+            set kept [lmap e $kept { if {[dict get [lindex $e 1] track] eq $track} continue; set e }]
+            dict set Sess $jid gated $identity [lrange [linsert $kept end [list $tsid $ev]] end-3 end]
             return
         }
         if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity \
@@ -796,6 +797,7 @@ snit::macro livekit_engine {ns} {
         if {!$now} {
             $self WatchOff $jid $identity
             dict unset Sess $jid screens $identity
+            $self ScreenForget $jid $identity
         }
         foreach {k m} [$self Live $jid] {
             if {[IdentityOf $m] ne $identity} continue
@@ -838,6 +840,25 @@ snit::macro livekit_engine {ns} {
         $self TheirScreen $jid $identity $tsid
     }
 
+    # A share stopped: what is kept for a watch again (the held-back
+    # tracks, the last stream) only of IDENTITY's screen tracks still
+    # published (a share stopped by a mute keeps its track, and starts
+    # again on it); those of a track gone are dropped, so a share started
+    # on a new track never names the old one's stream.
+    method ScreenForget {jid identity} {
+        if {![V SCREEN_OPT_IN]} return
+        set ssids [dict getdef [$self SG $jid screen_sids] $identity {}]
+        set kept [lmap e [dict getdef [$self SG $jid gated] $identity {}] {
+            if {[lindex $e 0] ni $ssids} continue
+            set e
+        }]
+        if {[llength $kept]} { dict set Sess $jid gated $identity $kept } else {
+            if {[dict exists $Sess $jid gated]} { dict unset Sess $jid gated $identity }
+        }
+        lassign [dict getdef [$self SG $jid screen_last] $identity {}] ltsid
+        if {$ltsid ni $ssids && [dict exists $Sess $jid screen_last]} { dict unset Sess $jid screen_last $identity }
+    }
+
     # SIDS without IDENTITY's screen tracks while nobody watches them (what
     # a resubscription may ask for).
     method Gated {jid identity sids} {
@@ -851,8 +872,12 @@ snit::macro livekit_engine {ns} {
     method ScreenStream {jid identity} {
         if {![V SCREEN_OPT_IN] || ![dict exists [$self SG $jid watch] $identity]} return
         set stream [dict getdef [dict get $Sess $jid screens] $identity ""]
-        # Kept for a watch again: its track stays on the subscriber pc.
-        if {$stream ne ""} { dict set Sess $jid screen_last $identity $stream }
+        # Kept for a watch again of the same track (its sid): it stays on
+        # the subscriber pc.
+        if {$stream ne ""} {
+            dict set Sess $jid screen_last $identity \
+                [list [dict getdef [dict get $Sess $jid sharing] $identity ""] $stream]
+        }
         if {$stream eq "" || [dict getdef [$self SG $jid watch_told] $identity ""] eq $stream} return
         dict set Sess $jid watch_told $identity $stream
         $client emit groupcall <StreamWatch> -jid $jid -nick [dict get $Sess $jid watch $identity] \
@@ -879,29 +904,37 @@ snit::macro livekit_engine {ns} {
         $self Touch $jid
     }
 
-    # groupcall watch_stream (a type with SCREEN_OPT_IN): the member NICK's
-    # shared screen watched (its tracks subscribed: the video, and its
-    # sound unless we are deafened) or no longer.
+    # groupcall watch_stream (a type with SCREEN_OPT_IN): the shared screen
+    # of the member KEY (-occupant_id, a voice channel's key: exact), else
+    # of the first with NICK (-nick), watched (its tracks subscribed: the
+    # video, and its sound unless we are deafened) or no longer.
     method WatchStream {args} {
-        array set opts {-jid "" -nick "" -enabled 1}
+        array set opts {-jid "" -nick "" -occupant_id "" -enabled 1}
         array set opts $args
         set jid [Bare $opts(-jid)]
         if {![dict exists $Sess $jid]} { error "watch_stream: not in a call in $jid" }
         set identity ""
+        set nick $opts(-nick)
         foreach {k m} [$self Live $jid] {
-            if {$k ne [$self SelfKey $jid] && [dict get $m user] eq $opts(-nick)} { set identity [IdentityOf $m]; break }
+            if {$k eq [$self SelfKey $jid]} continue
+            if {$opts(-occupant_id) ne "" ? $k eq $opts(-occupant_id) : [dict get $m user] eq $opts(-nick)} {
+                set identity [IdentityOf $m]
+                set nick [dict get $m user]
+                break
+            }
         }
+        set who [expr {$opts(-occupant_id) ne "" ? $opts(-occupant_id) : $opts(-nick)}]
         set on [expr {$opts(-enabled) ? 1 : 0}]
         if {!$on} {
-            if {$identity ne ""} { $self WatchOff $jid $identity $opts(-nick) }
+            if {$identity ne ""} { $self WatchOff $jid $identity $nick }
             return
         }
         if {$identity eq "" || ![dict exists [dict get $Sess $jid sharing] $identity]} {
             return -code error -errorcode {TACKY GROUPCALL NOT_SHARING} \
-                "watch_stream: not-sharing: $opts(-nick) shares no screen in $jid"
+                "watch_stream: not-sharing: $who shares no screen in $jid"
         }
         if {[dict exists [$self SG $jid watch] $identity]} return
-        dict set Sess $jid watch $identity $opts(-nick)
+        dict set Sess $jid watch $identity $nick
         set sids [dict getdef [$self SG $jid screen_sids] $identity {}]
         if {[dict getdef [dict get $Sess $jid] deaf 0]} {
             # Deafened: the screen's sound stays off (SetDeafen turns it on).
@@ -912,16 +945,23 @@ snit::macro livekit_engine {ns} {
             $self Lk session subscribe [dict get $Sess $jid lk] $sids 1
             $self Flush $jid
         }
-        # Its tracks come back on the transceivers they had: those held
-        # back played now, or the stream watched before shown again.
-        set kept [dict getdef [$self SG $jid gated] $identity {}]
+        # Its tracks come back on the transceivers they had: those of the
+        # screen shared now (its track sid) held back played now, or the
+        # stream watched before of that same track shown again; a share
+        # stopped and started on a new track waits for that track.
+        set tsid [dict get $Sess $jid sharing $identity]
+        set kept [lmap e [dict getdef [$self SG $jid gated] $identity {}] {
+            if {[lindex $e 0] ne $tsid} continue
+            lindex $e 1
+        }]
         dict unset Sess $jid gated $identity
         foreach ev $kept {
             if {[dict get $Sess $jid pcs] ne ""} { $self PlayTrack $jid $ev $identity }
         }
-        if {![llength $kept] && [dict exists [$self SG $jid screen_last] $identity]
+        lassign [dict getdef [$self SG $jid screen_last] $identity {}] ltsid lstream
+        if {![llength $kept] && $ltsid eq $tsid && $lstream ne ""
                 && [dict getdef [dict get $Sess $jid screens] $identity ""] eq ""} {
-            dict set Sess $jid screens $identity [dict get $Sess $jid screen_last $identity]
+            dict set Sess $jid screens $identity $lstream
         }
         $self ScreenStream $jid $identity
         $self Touch $jid
