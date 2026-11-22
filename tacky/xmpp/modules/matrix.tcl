@@ -195,6 +195,17 @@ snit::type tacky_matrix {
     variable Crypto 0
     # module_state key -> its value (a text dict), the whole module's rows.
     variable St
+    # Indexes over St's keys, kept by PutOp, DelOp and Load (St's only
+    # writers), so that one user's devices or Olm sessions are not a glob
+    # over every row of the state (10^4 to 10^6 of them) per lookup (Keys):
+    #   Ns     NS -> {KEY 1} for every key NS/... (`Keys NS/*`)
+    #   Sub    NS/PREFIX -> {KEY 1} for the namespaces of SubNs: KEY
+    #          under every PREFIX of its rest that a "/" ends, so a device
+    #          id or session id holding a slash is found as a glob found it
+    #          (`Keys NS/PREFIX/*`)
+    variable Ns {}
+    variable Sub {}
+    typevariable SubNs {device olm megolm_in pending}
     # The Olm account's handle, "" until made or read.
     variable Acc ""
     # gateway domain -> 1 (speaks the protocol, gateway/matrix) | 0 | asked
@@ -331,6 +342,20 @@ snit::type tacky_matrix {
             if {[catch {encoding convertfrom utf-8 $v} text]} continue
             dict set St $k $text
         }
+        # The indexes, as IndexKey would make them, inline (a method call
+        # per row was most of a large state's load), each bucket appended
+        # to as a list: it is made a dict when first used.
+        dict for {k v} $St {
+            set i [string first / $k]
+            if {$i < 0} continue
+            set ns [string range $k 0 $i-1]
+            dict lappend Ns $ns $k 1
+            if {$ns ni $SubNs} continue
+            set p $i
+            while {[set p [string first / $k $p+1]] >= 0} {
+                dict lappend Sub [string range $k 0 $p-1] $k 1
+            }
+        }
         dict for {k v} $St {
             if {[string match room/* $k] && ![catch {dict get $v jid} j] && $j ne ""
                     && ![dict getdef $v alt 0]} {
@@ -376,12 +401,47 @@ snit::type tacky_matrix {
 
     # The ops that write KEY (or delete it, value "" with -delete).
     method PutOp {key value} {
+        if {![dict exists $St $key]} {
+            $self IndexKey $key 1
+        }
         dict set St $key $value
         ::tacky::core::storage::op_module_put_text $accountId $::tacky::xmpp::client::matrix::MODULE $key $value
     }
     method DelOp {key} {
+        if {[dict exists $St $key]} {
+            $self IndexKey $key 0
+        }
         dict unset St $key
         ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::matrix::MODULE $key
+    }
+
+    # KEY into (ON 1) or out of (0) the key indexes Ns and Sub.
+    method IndexKey {key on} {
+        set i [string first / $key]
+        if {$i < 0} return
+        set ns [string range $key 0 $i-1]
+        Mark Ns [list $ns] $key $on
+        if {$ns in $SubNs} {
+            set p $i
+            while {[set p [string first / $key $p+1]] >= 0} {
+                Mark Sub [list [string range $key 0 $p-1]] $key $on
+            }
+        }
+    }
+
+    # KEY set in (ON 1) or taken out of (0) the bucket at PATH of the
+    # caller's index variable VAR; an emptied bucket goes.
+    proc Mark {var path key on} {
+        upvar 1 $var idx
+        if {$on} {
+            dict set idx {*}$path $key 1
+        } elseif {[dict exists $idx {*}$path $key]} {
+            dict unset idx {*}$path $key
+            while {[llength $path] && ![dict size [dict get $idx {*}$path]]} {
+                dict unset idx {*}$path
+                set path [lrange $path 0 end-1]
+            }
+        }
     }
     method Put {key value} { $store commit [list [$self PutOp $key $value]] }
     method Del {key} { $store commit [list [$self DelOp $key]] }
@@ -394,9 +454,23 @@ snit::type tacky_matrix {
         foreach {k v} $args { lappend ops [$self PutOp $k $v] }
         $store commit $ops
     }
-    # The keys of St matching the glob PATTERN, sorted: filtered by `dict
-    # keys` itself, not a script run once per key of the whole state.
+    # The keys of St matching the glob PATTERN, sorted. NS/* and
+    # NS/PREFIX/* (a namespace of SubNs) with no glob character in NS or
+    # PREFIX are read off the indexes; any other pattern is filtered by
+    # `dict keys` itself, over the whole state.
     method Keys {pattern} {
+        if {[string range $pattern end-1 end] eq "/*"} {
+            set body [string range $pattern 0 end-2]
+            if {![regexp {[][*?\\]} $body]} {
+                set i [string first / $body]
+                if {$i < 0} {
+                    return [lsort [dict keys [dict getdef $Ns $body {}]]]
+                }
+                if {[string range $body 0 $i-1] in $SubNs} {
+                    return [lsort [dict keys [dict getdef $Sub $body {}]]]
+                }
+            }
+        }
         lsort [dict keys $St $pattern]
     }
 

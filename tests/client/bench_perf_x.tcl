@@ -1,0 +1,86 @@
+# Benchmarks of worker X's findings of the performance audit of 2026-11-22
+# (perfbench.tcl): the Matrix module's state lookups and reverse lookups,
+# the MUC service's sessions and occupant ids, the component's event
+# queue, the Matrix key backup's pump and the chatmail MIME reader. Run
+# directly, from tests/client:
+#
+#   PERF_SIZE=small tclsh9.0 bench_perf_x.tcl
+#
+# The account's store is a file on disk under a raw key (SQLCipher), as a
+# real one is, under _build/perf_x/.
+
+set ::px_here [file dirname [file normalize [info script]]]
+set ::px_root [file dirname [file dirname $::px_here]]
+foreach d [list [file join $::px_root tacky] \
+        {*}[lsort [glob -nocomplain -type d [file join $::px_root _build ext *]]] \
+        $::px_here [file join $::px_root tests driver]] {
+    lappend auto_path $d
+}
+cd $::px_here
+source [file join $::px_here perfbench.tcl]
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::xmpp::component
+package require tacky::xmpp::mucservice
+package require tacky::xmpp::chatmail
+
+set ::px_work [file join $::px_root _build perf_x [pid]-[clock microseconds]]
+
+# The client, made once on first use: an account whose store is on disk.
+proc px_client {} {
+    if {[info exists ::_client] && $::_client ne ""} { return $::_client }
+    file mkdir $::px_work
+    set env [tacky_env -mock conn -backend-client [list \
+        -host test.example.com -username user -password pass -resource res \
+        -store-path [file join $::px_work store.aps] -rawkey [::tacky::crypto::random 32] \
+        -data-dir [file join $::px_work data]] \
+        -extra-setup {set ::_client c}]
+    uplevel #0 [dict get $env -setup]
+    return $::_client
+}
+
+# ---- shared by X01 and X02 -----------------------------------------------------
+
+# A Matrix state of N users: each a user row, one device, one Olm session
+# and one inbound Megolm session (4N rows), written in one transaction,
+# and a room of the first M of them.
+proc px_matrix {c n m} {
+    set ops {}
+    for {set i 0} {$i < $n} {incr i} {
+        lappend ops [$c matrix PutOp device/@u$i:x.org/D$i \
+            [dict create ed25519 E$i curve25519 C$i trust unverified verified_by ""]]
+        lappend ops [$c matrix PutOp user/@u$i:x.org [dict create verified 0]]
+        lappend ops [$c matrix PutOp olm/C$i/s$i [dict create last_used $i]]
+        lappend ops [$c matrix PutOp megolm_in/!r$i:x.org/S$i [dict create first_index 0]]
+    }
+    set members [dict create]
+    for {set i 0} {$i < $m} {incr i} { dict set members @u$i:x.org join }
+    lappend ops [$c matrix PutOp room/!big:x.org [dict create jid big@mx.example encrypted 1 members $members]]
+    [$c store] commit $ops
+}
+
+# X01 ---------------------------------------------------------------------
+
+perf::case X01 "Matrix ChatTrust of one room (DevicesOf per member, as a send's plan) -- N = Matrix users in the state (state rows = 4xN, room members = N/10)" \
+    {small 500 big 12500 insane 250000} {
+    set c [px_client]
+    px_matrix $c $n [expr {$n / 10}]
+} {
+    $c matrix ChatTrust !big:x.org
+}
+
+# The module's state read back as an account's start does (Load): the
+# rows, and the indexes built over them where the tree has them.
+perf::case X01b "matrix module load -- N = state rows (N/4 users of 4 rows each)" \
+    {small 2000 big 50000 insane 1000000} {
+    set c [px_client]
+    if {[incr ::px_rows($n)] == 1} { px_matrix $c [expr {$n / 4}] 1 }
+    # As a new module's: nothing read yet.
+    foreach v {St Ns Sub Ed Curve Sfx JidRoom} {
+        foreach var [c.matrix info vars $v] { if {[namespace tail $var] eq $v} { set $var {} } }
+    }
+} {
+    c.matrix Load
+}
+
