@@ -178,4 +178,37 @@ test perf-w-an-older-store-gets-the-challenge-index \
             {SELECT COUNT(*) FROM sqlite_master WHERE name = 'chat_message_self_challenge'}
     } -result 1
 
+# W04 adoptTransferred, transferLookup
+
+proc pw_handed {ts sid oid} {
+    dict merge [::tacky_backup::EmptyRow] [dict create chat_jid bob@example.com timestamp $ts \
+        from_jid bob@example.com body handed server_id $sid origin_id $oid encryption omemo kind message]
+}
+
+test perf-w-adopt-transferred-finds-placeholders-by-their-ids \
+    {a row handed over looks for its placeholder by the id indexes: the same cost in a chat of 3,000 rows as in one of 30, and the placeholder still goes} \
+    {*}$pw_common -body {
+        set i 0
+        set got {}
+        set cost [pw_flat {pw_fill bob@example.com $n {encryption omemo} [expr {$n * 100000}]} {
+            incr i
+            pw_fill bob@example.com 1 [list unreadable crypto encryption omemo server_id ph$i origin_id pho$i] \
+                [expr {500000000 + $i}]
+            lappend got [expr {[store adoptTransferred [pw_handed [expr {600000000 + $i}] ph$i pho$i] 7] ne ""}]
+        }]
+        list $cost $got [[pw_db] onecolumn {SELECT COUNT(*) FROM chat_message WHERE unreadable='crypto'}]
+    } -result {flat {1 1} 0}
+
+test perf-w-transfer-lookup-asks-by-the-id-indexes \
+    {transferLookup costs the same for an id the chat lacks in a chat of 3,000 rows as in one of 30, and still finds the oldest row of an id} \
+    {*}$pw_common -body {
+        set cost [pw_flat {pw_fill bob@example.com $n {encryption omemo} [expr {$n * 100000}]} {
+            store transferLookup bob@example.com nosuch nosuchorigin bob@example.com
+        }]
+        pw_fill bob@example.com 1 {encryption omemo server_id "" origin_id dup body second} 900000000
+        pw_fill bob@example.com 1 {encryption omemo server_id "" origin_id dup body first} 800000000
+        list $cost [dict get [store transferLookup bob@example.com "" dup bob@example.com] body] \
+            [dict get [store transferLookup bob@example.com bob@example.com-s1 "" ""] body]
+    } -result {flat first b1}
+
 cleanupTests

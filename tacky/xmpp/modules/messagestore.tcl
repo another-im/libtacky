@@ -3189,16 +3189,18 @@ snit::type tacky_messagestore {
         $db transaction {
             if {[IsDeleted $db $account $jid $serverId [dict get $row own_id] $originId \
                     $from [dict get $row from_resource] [dict get $row body]]} { return "" }
-            # The placeholder a live copy this device could not read left.
+            # The placeholder a live copy this device could not read left,
+            # found by the id's partial index (`!= ''` stated; without it
+            # each row handed over walked the chat, twice).
             if {$serverId ne ""} {
                 $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
                     AND kind='message' AND unreadable IN ('not_for_us', 'crypto')
-                    AND server_id=$serverId}
+                    AND server_id != '' AND server_id=$serverId}
             }
             if {$originId ne ""} {
                 $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
                     AND kind='message' AND unreadable IN ('not_for_us', 'crypto')
-                    AND origin_id=$originId AND from_jid=$from}
+                    AND origin_id != '' AND origin_id=$originId AND from_jid=$from}
             }
             if {[IsDuplicate $db $account $jid $row] ne ""} { return "" }
             # Counted in a run: by its stanza-id, or without one by its
@@ -3261,11 +3263,14 @@ snit::type tacky_messagestore {
         if {$chatJid in [::tacky_backup::SecretChats $db $account] || [$self OtrOnly $chatJid]} { return "" }
         set now [clock microseconds]
         set cols $::tacky_backup::RowColumns
+        # Each id by its partial index (`!= ''` stated), the oldest match
+        # first as the walk down the chat found it before.
         set bys {}
-        if {$serverId ne ""} { lappend bys {server_id=$serverId} }
+        if {$serverId ne ""} { lappend bys {server_id != '' AND server_id=$serverId} }
         if {$originId ne ""} {
-            lappend bys [expr {$serverId ne "" ? {server_id='' AND origin_id=$originId AND from_jid=$from}
-                                              : {origin_id=$originId AND from_jid=$from}}]
+            lappend bys [expr {$serverId ne ""
+                ? {server_id='' AND origin_id != '' AND origin_id=$originId AND from_jid=$from}
+                : {origin_id != '' AND origin_id=$originId AND from_jid=$from}}]
         }
         foreach by $bys {
             set out ""
@@ -3274,7 +3279,7 @@ snit::type tacky_messagestore {
                   AND kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
                   AND notice='' AND call='' AND server_status=''
                   AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
-                LIMIT 1" r {
+                ORDER BY +timestamp LIMIT 1" r {
                 set out [dict create]
                 foreach c $cols { dict set out $c $r($c) }
             }

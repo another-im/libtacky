@@ -121,3 +121,18 @@ perf::case W03 {TidyRoomChats' three candidate lists, 4 candidate rows -- N = ro
     ::pwb::ms plainChatsOfRooms
 } { ::pwb::done }
 
+# W04
+perf::case W04 {adoptAllTransferred of 50 rows with placeholders, then 50 transferLookup misses, in one chat -- N = rows in the account, the chat holding N/50 (N = 20k) or N/500} $pwb_sizes {
+    set a [::pwb::store $n]
+    ::pwb::rows $a contact1@example.com 50 1700000000000000 {unreadable crypto encryption omemo server_id ph%i origin_id pho%i}
+    set handed {}
+    for {set i 0} {$i < 50} {incr i} {
+        lappend handed [dict merge [::tacky_backup::EmptyRow] [dict create chat_jid contact1@example.com \
+            timestamp [expr {1700000001000000 + $i}] from_jid contact1@example.com body handed \
+            server_id ph$i origin_id pho$i encryption omemo kind message]]
+    }
+} {
+    ::pwb::ms adoptAllTransferred $handed 7
+    for {set i 0} {$i < 50} {incr i} { ::pwb::ms transferLookup contact1@example.com nosuch$i nosuchorigin$i contact1@example.com }
+} { ::pwb::done }
+
