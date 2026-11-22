@@ -507,4 +507,52 @@ test perf-w-the-streamed-export-writes-the-document-it-wrote-whole \
         pw_fixed_export $pw_root
     } -result {874087 ce6a49cd0f2a6f76b0dd4a77e3404cad4ffcdee0690bf386dfd82dc4a8dfb491}
 
+# W12 purgeKept
+
+test perf-w-purge-kept-asks-for-the-urls-in-one-pass \
+    {turning preserve_history off reads the live rows once for every file the kept forms named rather than once a file, and still leaves out a url a live row shows, even within another} \
+    {*}$pw_common -body {
+        set db [pw_db]
+        set a [pw_acc]
+        set urls {}
+        for {set i 0} {$i < 20} {incr i} { lappend urls https://up.example.com/f$i.png }
+        set i 0
+        foreach u $urls {
+            set atts [list [dict create url $u]]
+            incr i
+            $db eval {INSERT INTO message_revision(account_id, chat_jid, target_ts, ts, kind, body, attachments)
+                VALUES ($a, 'bob@example.com', $i, 1, 'edit', '', $atts)}
+        }
+        # Live rows showing f0 as a file and f1 inside a longer url (showsUrl's
+        # instr finds it); f2 only on a retracted row.
+        pw_fill bob@example.com 1 [list attachments [list [dict create url https://up.example.com/f0.png]]] 10
+        pw_fill bob@example.com 1 [list attachments [list [dict create url https://up.example.com/f1.png.thumb]]] 20
+        pw_fill bob@example.com 1 [list retracted 1 attachments [list [dict create url https://up.example.com/f2.png]]] 30
+        trace add execution [namespace which ::tacky_messagestore::Snit_methodshowsUrl] enter {apply {args { incr ::calls }}}
+        set ::calls 0
+        set got [store purgeKept]
+        trace remove execution [namespace which ::tacky_messagestore::Snit_methodshowsUrl] enter {apply {args { incr ::calls }}}
+        list $::calls [llength $got] [expr {"https://up.example.com/f0.png" in $got}] \
+            [expr {"https://up.example.com/f1.png" in $got}] [expr {"https://up.example.com/f2.png" in $got}] \
+            [$db onecolumn {SELECT COUNT(*) FROM message_revision}]
+    } -result {0 18 0 0 1 0}
+
+test perf-w-purge-kept-asks-for-a-few-urls-in-one-pass-too \
+    {with three files named, purgeKept still reads the live rows once, not once a file} \
+    {*}$pw_common -body {
+        set db [pw_db]
+        set a [pw_acc]
+        foreach i {1 2 3} {
+            set atts [list [dict create url https://up.example.com/g$i.png]]
+            $db eval {INSERT INTO message_revision(account_id, chat_jid, target_ts, ts, kind, body, attachments)
+                VALUES ($a, 'bob@example.com', $i, 1, 'edit', '', $atts)}
+        }
+        pw_fill bob@example.com 1 [list attachments [list [dict create url https://up.example.com/g2.png]]] 10
+        trace add execution [namespace which ::tacky_messagestore::Snit_methodshowsUrl] enter {apply {args { incr ::calls }}}
+        set ::calls 0
+        set got [store purgeKept]
+        trace remove execution [namespace which ::tacky_messagestore::Snit_methodshowsUrl] enter {apply {args { incr ::calls }}}
+        list $::calls [lsort $got]
+    } -result {0 {https://up.example.com/g1.png https://up.example.com/g3.png}}
+
 cleanupTests

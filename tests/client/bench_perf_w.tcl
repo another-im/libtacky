@@ -254,3 +254,21 @@ perf::case W11 {a sealed backup export of the account (peak RSS on stderr) -- N 
     ::pwb::done
 }
 
+# W12
+perf::case W12 {purgeKept with 300 kept files, a third still shown -- N = rows in the account, N/20 of them with a file} $pwb_sizes {
+    set a [::pwb::store $n]
+    set db [::pwb::st db]
+    $db transaction {
+        for {set i 0} {$i < 300} {incr i} {
+            set u https://up.example.com/k$i/file.jpg
+            set atts [list [dict create url $u]]
+            $db eval {INSERT INTO message_revision(account_id, chat_jid, target_ts, ts, kind, attachments)
+                VALUES ($a, 'contact1@example.com', $i, 1, 'edit', $atts)}
+            if {$i % 3 == 0} {
+                $db eval {UPDATE chat_message SET attachments=$atts WHERE rowid = $i * 50 + 1}
+            }
+        }
+        $db eval {UPDATE chat_message SET attachments='{url https://up.example.com/other/x.jpg}'
+            WHERE rowid % 20 = 0 AND attachments = ''}
+    }
+} { ::pwb::ms purgeKept } { ::pwb::done }

@@ -2770,9 +2770,7 @@ snit::type tacky_messagestore {
                     if {$u ne ""} { dict set cand $u 1 }
                 }
             }
-            foreach u [dict keys $cand] {
-                if {![$self showsUrl $u]} { lappend urls $u }
-            }
+            set urls [$self UnshownUrlsExact [dict keys $cand]]
             $db eval {DELETE FROM message_revision WHERE account_id=$account}
             $db eval {DELETE FROM message_archive WHERE account_id=$account}
             set purged [$db changes]
@@ -2785,6 +2783,32 @@ snit::type tacky_messagestore {
     method showsUrl {url} {
         $db exists {SELECT 1 FROM chat_message WHERE account_id=$account
             AND retracted=0 AND instr(attachments, $url) > 0}
+    }
+
+    # Of $urls (distinct, none ""), those showsUrl says no live row shows,
+    # in their order. One pass over the account's rows with files, each
+    # row's attachments searched for every url (temp.tacky_unshown holds
+    # them): showsUrl's own test, so the answer is the same, where a query
+    # per url read the whole account each time (purgeKept: once per file
+    # any revision or cleared row named). UnshownUrls, deleteRows', looks a
+    # url up among the attachments' values instead.
+    method UnshownUrlsExact {urls} {
+        if {![llength $urls]} { return {} }
+        $db eval {CREATE TEMP TABLE IF NOT EXISTS tacky_unshown (u TEXT PRIMARY KEY)}
+        try {
+            $db eval {DELETE FROM temp.tacky_unshown}
+            foreach u $urls { $db eval {INSERT OR IGNORE INTO temp.tacky_unshown(u) VALUES ($u)} }
+            # chat_message first (CROSS JOIN): the account's rows read once.
+            set shown [dict create]
+            foreach u [$db eval {SELECT DISTINCT c.u FROM chat_message m CROSS JOIN temp.tacky_unshown c
+                    WHERE m.account_id=$account AND m.retracted=0 AND m.attachments != ''
+                      AND instr(m.attachments, c.u) > 0}] {
+                dict set shown $u 1
+            }
+        } finally {
+            $db eval {DELETE FROM temp.tacky_unshown}
+        }
+        lmap u $urls { expr {[dict exists $shown $u] ? [continue] : $u} }
     }
 
     # Record the form $kind at $ts of the row at $targetTs, after the form
