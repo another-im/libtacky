@@ -218,4 +218,66 @@ test perf-q05-get-around-picks-as-it-did \
         lappend out [dict get [store get around nobody@example.com 4500 2] anchor]
     } -result {1000 1000 1000 2000 2000 3000 5000 5000 1000 3000 2000 {}}
 
+# Q07: authors when an occupant leaves
+
+set q_author_common [tacky_env -mock conn -account user@test.example.com]
+
+test perf-q07-a-lurker-leaving-does-not-read-the-room \
+    {a presence-only occupant leaving costs the same in a room of 3,000 rows as in one of 30} \
+    {*}$q_author_common -body {
+        set acc user@test.example.com
+        set db [[$::_client store] db]
+        set sizes {}
+        foreach n {30 3000} {
+            set room room$n@muc.example.com
+            set batch {}
+            for {set i 0} {$i < $n} {incr i} {
+                lappend batch [dict create timestamp [expr {1000000000 + $i * 1000}] \
+                    chat_jid $room?join from_jid $room/talker[expr {$i % 7}] from_resource "" \
+                    body "m$i" server_id s$i own_id "" raw_xml "" server_status ""]
+            }
+            $::_client message messagestore store $batch
+            tacky author get -acc $acc -chat $room?join
+            foreach k {lurker1 lurker2} {
+                $::_client emit muc <Presence> -jid $room -nick $k -occupant {}
+            }
+            update
+            set ops [q_ops $db {
+                $::_client emit muc <Unavailable> -jid $room -nick lurker1 -reason "" -codes {} -occupant {}
+                $::_client emit muc <Unavailable> -jid $room -nick lurker2 -reason "" -codes {} -occupant {}
+            }]
+            lappend sizes $ops
+            lappend names [llength [dict keys [tacky author get -acc $acc -chat $room?join]]]
+        }
+        list $names [q_flat {*}$sizes]
+    } -result {{7 7} flat}
+
+# A row no <Inserted> told (a history transfer's) still keeps its sender
+# when it goes; one the store dropped again lets it go.
+test perf-q07-rows-stored-quietly-still-keep-their-sender \
+    {an occupant leaving stays for rows a transfer stored, and goes when those rows went again} \
+    {*}$q_author_common -body {
+        set acc user@test.example.com
+        set room room@muc.example.com
+        set ms [list $::_client message messagestore]
+        {*}$ms store [list [dict create timestamp 1000000 chat_jid $room?join \
+            from_jid $room/talker from_resource "" body hi server_id s0 own_id "" raw_xml "" server_status ""]]
+        tacky author get -acc $acc -chat $room?join
+        foreach k {quiet gone other} {
+            $::_client emit muc <Presence> -jid $room -nick $k -occupant {}
+        }
+        foreach {ts nick} {2000000 quiet 3000000 gone} {
+            {*}$ms adoptAllTransferred [list [dict merge [::tacky_backup::EmptyRow] \
+                [dict create timestamp $ts chat_jid $room?join from_jid $room/$nick \
+                    body "from $nick" server_id s$ts origin_id o$ts encryption omemo]]] 777
+        }
+        # Another leave brings the set up to date first.
+        $::_client emit muc <Unavailable> -jid $room -nick other -reason "" -codes {} -occupant {}
+        [[$::_client store] db] eval {DELETE FROM chat_message WHERE server_id = 's3000000'}
+        foreach k {quiet gone} {
+            $::_client emit muc <Unavailable> -jid $room -nick $k -reason "" -codes {} -occupant {}
+        }
+        lsort [dict keys [tacky author get -acc $acc -chat $room?join]]
+    } -result {room@muc.example.com/quiet room@muc.example.com/talker}
+
 cleanupTests

@@ -149,4 +149,22 @@ perf::case Q05 {get around the room's middle row -- N = rows in the room (accoun
     benchq::qs get around $benchq::chat $mid 50
 }
 
+# Q07
+perf::case Q07 {20 occupants seen only by presence leave the room -- N = rows in the room (account: 20k/400k/1M rows)} $sizes {
+    benchq::up $n; reps $n
+    tacky_author create ::benchq::author -client ::benchq::client
+    benchq::author get -chat $benchq::chat
+    set ::benchq::round 0
+} {
+    set r [incr ::benchq::round]
+    for {set i 0} {$i < 20} {incr i} {
+        benchq::author OnMucPresence -jid $benchq::room -nick lurker$r-$i -occupant {}
+    }
+    for {set i 0} {$i < 20} {incr i} {
+        benchq::author OnMucUnavailable -jid $benchq::room -nick lurker$r-$i
+    }
+} {
+    benchq::author destroy
+}
+
 benchq::down

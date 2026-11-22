@@ -47,6 +47,12 @@ snit::type tacky_author {
     # audit of 2026-10-08, S32).
     variable PresenceOnly
 
+    # dict chatJid -> {authors {from_jid 1 ...} mark $mark}: a tracked
+    # room's senders the store holds, as of `mark` (messagestore
+    # authorsSince), for OccupantsGone. Asked again it reads only the rows
+    # stored since, where every leave of a lurker read the whole chat.
+    variable Written
+
     # dict chatJid -> dict from_jid -> name: entries made since the last
     # FlushPending, told by it as one <Changed> per chat.
     variable Pending
@@ -57,6 +63,7 @@ snit::type tacky_author {
         set client $options(-client)
         set State [dict create]
         set PresenceOnly [dict create]
+        set Written [dict create]
         set Pending [dict create]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
         $client bus subscribe $self <Ready>           [mymethod OnFreshSession]
@@ -106,7 +113,8 @@ snit::type tacky_author {
             # A row with no author (a notice the store keeps, a bridge's
             # message) or one that is no JID names nobody; it must not take
             # the whole table down with it, and with it a mention's notice.
-            foreach f [$client message messagestore authors $chatJid] {
+            dict unset Written $chatJid
+            foreach f [dict keys [$self AuthorsOf $chatJid {}]] {
                 if {$f eq "" || [catch {jid resource $f} nick]} continue
                 dict unset present $f
                 if {[dict exists $d $f]} continue
@@ -229,13 +237,37 @@ snit::type tacky_author {
                 }
             }
             if {![llength $gone]} continue
-            set authors [$client message messagestore authors $chatJid]
+            set authors [$self AuthorsOf $chatJid $gone]
             foreach f $gone {
                 dict unset PresenceOnly $chatJid $f
-                if {$f in $authors} continue
+                if {[dict exists $authors $f]} continue
                 if {[dict exists $State $chatJid]} { dict unset State $chatJid $f }
             }
         }
+    }
+
+    # The senders the store holds for $chatJid, as a dict from_jid -> 1:
+    # the set Written keeps, brought up to date by the rows stored since
+    # its mark. The set only grows; a row deleted since could leave a
+    # sender in it the store no longer has, so when one of $check (the
+    # occupants about to go) is in it, it is read whole again. One that is
+    # not needs no such care: no row of it was there at the mark, nor came
+    # after.
+    method AuthorsOf {chatJid check} {
+        set mark ""
+        set known [dict create]
+        if {[dict exists $Written $chatJid]} {
+            set known [dict get $Written $chatJid authors]
+            set mark [dict get $Written $chatJid mark]
+            foreach f $check {
+                if {[dict exists $known $f]} { set mark ""; break }
+            }
+        }
+        set got [$client message messagestore authorsSince $chatJid $mark]
+        if {[dict get $got full]} { set known [dict create] }
+        foreach f [dict get $got authors] { dict set known $f 1 }
+        dict set Written $chatJid [dict create authors $known mark [dict get $got mark]]
+        return $known
     }
 
     # Rows stored in a chat (messagestore:<Inserted>): a sender of a message

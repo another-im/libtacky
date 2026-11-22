@@ -4596,6 +4596,37 @@ snit::type tacky_messagestore {
               AND from_jid != ''}
     }
 
+    # `authors` kept up by its caller (author.tcl), reading only the rows
+    # stored since it last asked: {full 0|1 authors $list mark $mark}. With
+    # the `mark` an earlier answer gave, `authors` are the senders of the
+    # chat's rows stored since (full 0), else the chat's every sender (full
+    # 1: no mark, or the marked row is gone). The mark is the newest row
+    # with an id, as {rowid id}: while that row stands, every row stored
+    # later has a greater rowid (SQLite gives a new row the largest rowid
+    # plus one), whatever path stored it -- a transfer's or an import's
+    # rows too, which tell nobody; the id, random and never reused, tells
+    # the row apart from one given its rowid after it went. NOT INDEXED
+    # keeps the walk on the rowids: by the chat's key it read the chat.
+    method authorsSince {chatJid mark} {
+        set full 1
+        if {[llength $mark] == 2} {
+            lassign $mark since sinceId
+            set since [Int $since]
+            set full [expr {![Exists $db {SELECT 1 FROM chat_message
+                WHERE rowid = $since AND id = $sinceId}]}]
+        }
+        set newMark [$db eval {SELECT rowid, id FROM chat_message
+            WHERE id != '' ORDER BY rowid DESC LIMIT 1}]
+        if {$full} {
+            set authors [$self authors $chatJid]
+        } else {
+            set authors [$db eval {SELECT DISTINCT from_jid FROM chat_message NOT INDEXED
+                WHERE rowid > $since AND account_id=$account AND chat_jid=$chatJid
+                  AND kind='message' AND from_jid != ''}]
+        }
+        dict create full $full authors $authors mark $newMark
+    }
+
     # The archive cursor for a MAM page: mode `before` (first citizen at or
     # after ts), `after` (last citizen at or before ts), `first` (the
     # oldest). `first` takes `?-thread $scope?` as the page calls do, so a
