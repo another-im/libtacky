@@ -233,3 +233,20 @@ perf::case O02 {200 contacts' device lists (both profiles) at login -- N = store
     ::bencho::down
 }
 
+# O03: n presences of a public room's occupants (no OMEMO there), handed
+# to OMEMO's handler of muc:<Presence> as muc tells them: its share alone.
+perf::case O03 {OMEMO's handling of a public room's occupant presences -- N = presences} \
+    {small 500 big 20000 insane 200000} {
+    ::bencho::up
+    ::bencho::enter $::bencho::PUBLIC
+    c conn feed [::bencho::presence me user@test.example.com/res none 1]
+    ::bencho::settle
+} {
+    for {set i 0} {$i < $n} {incr i} {
+        c omemo OnMucPresence -jid $::bencho::ROOM \
+            -occupant [dict create nick p$i jid p$i@verona.lit/r occupant_id occ$i]
+    }
+} {
+    ::bencho::down
+}
+

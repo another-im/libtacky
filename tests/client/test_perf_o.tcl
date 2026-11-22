@@ -521,4 +521,62 @@ test perf-o02-a-list-tells-its-own-jids-waiting-devices-alone \
         list [expr {$costSmall == $costBig}] $small $big
     } -result [list 1 [list [list [list romeo@montague.lit 4242]] 1] [list [list [list romeo@montague.lit 4242]] 1]]
 
+# O03 ---- the store not read again for what is known ------------------------------
+
+test perf-o03-a-missing-session-is-read-from-the-store-once \
+    {a device with no session costs one read of the store, not one per ask, and the session made later is found} \
+    {*}$::po::common -body {
+        set cl [::po::client]
+        set reads [::po::calls [$cl store] "* module_get * session/*" {
+            foreach i {1 2 3} { set s [$cl omemo Session $::po::ROMEO $::po::RDEV legacy] }
+        }]
+        ::po::romeoOffers legacy
+        catch {$cl omemo encrypt $::po::ROMEO warm-up}
+        ::po::settle $cl
+        $cl omemo encrypt $::po::ROMEO hi
+        list $reads $s [expr {[$cl omemo Session $::po::ROMEO $::po::RDEV legacy] ne ""}]
+    } -result {1 {} 1}
+
+test perf-o03-a-room-status-reads-each-setting-once \
+    {a room's status and its chat state read blind trust once each, not once per member's device} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join $::t::PRIVATE [::t::bigRoom 10]
+        set st {}
+        set reads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
+            set st [c omemo room_status -jid $::t::ROOM]
+            set chat [c omemo chat_state -jid $::t::ROOM]
+        }]
+        list [expr {$reads <= 2}] [llength [dict get $st members]] [dict get $st eligible] \
+            [dict get $chat profiles] [dict get $chat legacy_jids]
+    } -result {1 10 1 {} {m0@verona.lit m1@verona.lit m2@verona.lit m3@verona.lit m4@verona.lit m5@verona.lit m6@verona.lit m7@verona.lit m8@verona.lit m9@verona.lit}}
+
+test perf-o03-presences-in-a-public-room-read-nothing \
+    {a room's occupants' presences cost OMEMO one read of the gateway row at most, public or private, not one each} \
+    {*}$::t::common -body {
+        ::t::up
+        set occs {}
+        for {set i 0} {$i < 40} {incr i} { lappend occs [list p$i p$i@verona.lit/r none occ-p$i] }
+        ::t::join $::t::PUBLIC {}
+        set public [::po::calls [c store] "* module_get_text * omemo_muc gateway/*" {
+            foreach o $occs {
+                lassign $o nick real affil occ
+                c conn feed [::t::presence $nick $real $affil $occ]
+            }
+        }]
+        c muc leave -jid $::t::ROOM
+        ::t::settle
+        set ::t::ROOM lab2@chat.capulet.lit
+        ::t::join $::t::PRIVATE {}
+        set private [::po::calls [c store] "* module_get_text * omemo_muc gateway/*" {
+            foreach o $occs {
+                lassign $o nick real affil occ
+                c conn feed [::t::presence $nick $real member $occ]
+            }
+        }]
+        set eligible [dict get [c omemo room_status -jid $::t::ROOM] eligible]
+        set ::t::ROOM lab@chat.capulet.lit
+        list [expr {$public <= 1}] [expr {$private <= 1}] $eligible
+    } -result {1 1 1}
+
 cleanupTests

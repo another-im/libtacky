@@ -1155,6 +1155,11 @@ snit::type tacky_omemo {
     # {jid device profile} -> the session, as read from the store or made this
     # run: the store's row is the session, this its cache.
     variable Sessions {}
+    # {jid device profile} -> 1: no row in the store either, as last read
+    # (Session): a list's warm-up asks for every listed device. A session
+    # row is only made from Sessions (SetSession takes the key out), or
+    # moved by LoadDevices, or put back by a rollback, which empty it.
+    variable NoSession {}
     # jid -> device -> its row (the device/ rows), read with the identity and
     # written through.
     variable Devs {}
@@ -1381,6 +1386,10 @@ snit::type tacky_omemo {
     # the flush's `after idle`.
     variable RoomsDirty {}
     variable RoomsFlushToken ""
+    # room -> whether a gateway serves it, as its omemo_muc row says
+    # (IsGatewayRoom); written through by SetRoomMemory, dropped on a
+    # rollback.
+    variable GatewayOf {}
     # The bare JIDs the last encrypt_message left out (last_left_out).
     variable LastLeftOut {}
     # While message.tcl files an archive page (its PageMemo): room JID ->
@@ -1496,6 +1505,7 @@ snit::type tacky_omemo {
     method CloseKeys {} {
         dict for {key sess} $Sessions { catch {tacky::omemo::ratchet session free $sess} }
         set Sessions {}
+        set NoSession {}
         # What waits for idle was of these keys (FlushRooms).
         set RoomsDirty {}
         if {$Keys ne ""} { catch {tacky::omemo::ratchet store free $Keys} }
@@ -1651,6 +1661,9 @@ snit::type tacky_omemo {
     method OnRolledBack {} {
         dict for {key sess} $Sessions { catch {tacky::omemo::ratchet session free $sess} }
         set Sessions {}
+        set NoSession {}
+        # The room rows the burst wrote are gone with it.
+        set GatewayOf {}
         if {$Keys eq "" || $accountJid eq ""} return
         if {[catch {
             set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE ratchet]
@@ -1670,6 +1683,7 @@ snit::type tacky_omemo {
 
     method LoadDevices {} {
         set Devs {}
+        set NoSession {}
         # Rows an older build keyed by a wire spelling (SenderOf kept the
         # case until 1.2.0) are merged under the prepared JID once: the row
         # there, or the older of the two when both exist, keeps the pin,
@@ -3521,13 +3535,15 @@ snit::type tacky_omemo {
     }
 
     # Blind Trust Before Verification in one predicate: once the user verified
-    # a device of a peer, the rest are not trusted on sight.
-    method Usable {jid dev verified} {
+    # a device of a peer, the rest are not trusted on sight. $blind: the
+    # setting, when the caller read it already.
+    method Usable {jid dev verified {blind ""}} {
         switch -- [$self trustOf $jid $dev] {
             trusted { return 1 }
             untrusted - compromised { return 0 }
         }
-        expr {[$self blind_trust] && !$verified}
+        if {$blind eq ""} { set blind [$self blind_trust] }
+        expr {$blind && !$verified}
     }
 
     # Whether the user verified a device of $jid: one trusted blind does not
@@ -3642,9 +3658,12 @@ snit::type tacky_omemo {
     method Session {jid dev {p legacy}} {
         set key [list $jid $dev $p]
         if {[dict exists $Sessions $key]} { return [dict get $Sessions $key] }
-        if {$Keys eq ""} { return "" }
+        if {$Keys eq "" || [dict exists $NoSession $key]} { return "" }
         set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE session/$p/$jid/$dev]
-        if {$bytes eq ""} { return "" }
+        if {$bytes eq ""} {
+            dict set NoSession $key 1
+            return ""
+        }
         if {[catch {tacky::omemo::ratchet session from_bytes $bytes} sess]} {
             jlog warn "OMEMO $p session with $jid/$dev does not load ($sess); taken as none"
             return ""
@@ -3660,6 +3679,7 @@ snit::type tacky_omemo {
         if {[dict exists $Sessions $key] && [dict get $Sessions $key] ne $sess} {
             tacky::omemo::ratchet session free [dict get $Sessions $key]
         }
+        dict unset NoSession $key
         if {$sess eq ""} { dict unset Sessions $key } else { dict set Sessions $key $sess }
     }
 
@@ -6324,6 +6344,19 @@ snit::type tacky_omemo {
     method SetRoomMemory {key value} {
         if {[$self RoomMemory $key] eq $value} return
         $self PutText $::xmpp::client::omemo::MUC_MODULE $key $value
+        if {[string match gateway/* $key]} {
+            dict set GatewayOf [string range $key [string length gateway/] end] $value
+        }
+    }
+
+    # The gateway/ row of $room ("" for none, else 0 or 1), read once: every
+    # presence of every room asks it (OnMucPresence, RoomReasons). Its one
+    # writer is SetRoomMemory, which keeps it; a rollback drops it.
+    method GatewayMemory {room} {
+        if {![dict exists $GatewayOf $room]} {
+            dict set GatewayOf $room [$self RoomMemory gateway/$room]
+        }
+        dict get $GatewayOf $room
     }
 
     # Why a room cannot use OMEMO, as words ({} when it can):
@@ -6354,7 +6387,7 @@ snit::type tacky_omemo {
 
     # Whether a gateway serves $room, as last known (RoomGateway).
     method IsGatewayRoom {room} {
-        expr {[$self RoomMemory gateway/$room] eq "1"}
+        expr {[$self GatewayMemory $room] eq "1"}
     }
 
     # Whether OMEMO is on for a room: eligible, and not switched off. On by
@@ -6391,7 +6424,7 @@ snit::type tacky_omemo {
 
     method OnRoomGateway {room gateway} {
         set gateway [expr {$gateway ? 1 : 0}]
-        set before [$self RoomMemory gateway/$room]
+        set before [$self GatewayMemory $room]
         if {$before eq $gateway} return
         set was [$self IsRoomEnabled $room]
         $self SetRoomMemory gateway/$room $gateway
@@ -6747,7 +6780,7 @@ snit::type tacky_omemo {
         }
         # Never encrypted before the room's service has said whether it is a
         # gateway (RoomGateway, asked when the room described itself).
-        if {[$self RoomMemory gateway/$room] eq ""} {
+        if {[$self GatewayMemory $room] eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "whether a gateway serves $room is not known yet"
         }
@@ -6869,14 +6902,19 @@ snit::type tacky_omemo {
         set reasons [$self RoomReasons $room]
         set st [expr {[dict exists $Rooms $room] ? [dict get $Rooms $room] : {}}]
         set enabled [$self IsRoomEnabled $room]
-        set members [lmap m [$self RoomMembers $room] { $self MemberKeys $room $m }]
-        set members [lsort -command [list apply {{a b} {
-            set c [expr {[dict get $b attention] - [dict get $a attention]}]
-            if {$c} { return $c }
-            string compare [dict get $a jid] [dict get $b jid]
-        }}] $members]
-        set attention 0
-        foreach k $members { incr attention [dict get $k attention] }
+        # Those needing attention first, each part by JID: RoomMembers comes
+        # sorted, so a stable split is that order (a comparison per pair, a
+        # Tcl lambda each, was most of a big room's status).
+        set first {}
+        set rest {}
+        # The setting read once, not per member's device (Usable).
+        set blind [$self blind_trust]
+        foreach m [$self RoomMembers $room] {
+            set k [$self MemberKeys $room $m $blind]
+            if {[dict get $k attention]} { lappend first $k } else { lappend rest $k }
+        }
+        set attention [llength $first]
+        set members [list {*}$first {*}$rest]
         return [dict create \
             jid         $room \
             eligible    [expr {![llength $reasons]}] \
@@ -6899,7 +6937,7 @@ snit::type tacky_omemo {
     # attention: it did, or no device of theirs would be encrypted
     # to, or an undecided one would hold a send up, or a key of theirs is
     # compromised.
-    method MemberKeys {room member} {
+    method MemberKeys {room member {blind ""}} {
         set k [dict create jid $member keys 0 trusted 0 undecided 0 \
             untrusted 0 compromised 0]
         set usable 0
@@ -6911,7 +6949,7 @@ snit::type tacky_omemo {
                 set trust [dict get $row trust]
                 dict incr k keys
                 dict incr k $trust
-                if {[$self Usable $member [dict get $row device] $verified]} {
+                if {[$self Usable $member [dict get $row device] $verified $blind]} {
                     incr usable
                 } elseif {$trust eq "undecided"} {
                     incr held
@@ -7942,21 +7980,23 @@ snit::type tacky_omemo {
         set ps [$self ModeProfiles $chat]
         set used {}
         set legacyJids {}
+        # The setting read once, not per device (Usable).
+        set blind [$self blind_trust]
         foreach peer $peers {
             if {$peer eq $accountJid} continue
             set verified [$self AnyVerified $peer]
             set v2 [dict getdef $Lists [list $peer v2] {}]
             set devs [lsort -unique [concat $v2 [dict getdef $Lists [list $peer legacy] {}]]]
             foreach dev $devs {
-                if {![$self Usable $peer $dev $verified]} continue
-                if {$dev ni $v2 && $peer ni $legacyJids} { lappend legacyJids $peer }
+                if {![$self Usable $peer $dev $verified $blind]} continue
+                if {$dev ni $v2} { dict set legacyJids $peer 1 }
                 set p [$self DeviceProfile $peer $dev $ps]
                 if {$p ne "" && $p ni $used} { lappend used $p }
             }
         }
         dict set out profiles [lmap p $::xmpp::client::omemo::PROFILES {
             if {$p ni $used} continue; set p }]
-        dict set out legacy_jids [lsort $legacyJids]
+        dict set out legacy_jids [lsort [dict keys $legacyJids]]
         return $out
     }
 
