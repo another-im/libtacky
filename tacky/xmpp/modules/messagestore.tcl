@@ -3299,14 +3299,19 @@ snit::type tacky_messagestore {
                 WHERE account_id=$account AND (server_id != '' OR origin_id != '')
                   AND reason != 'unknown_sender'
                 ORDER BY timestamp DESC LIMIT $page OFFSET $at}
-            {SELECT chat_jid, server_id, origin_id, from_jid FROM chat_message
-                WHERE account_id=$account AND kind='message' AND unreadable IN ('not_for_us', 'crypto')
+            {SELECT chat_jid, server_id, origin_id, from_jid
+                FROM chat_message INDEXED BY chat_message_unreadable
+                WHERE account_id=$account AND kind='message'
+                  AND unreadable != '' AND unreadable IN ('not_for_us', 'crypto')
                   AND (server_id != '' OR origin_id != '')
                 ORDER BY timestamp DESC LIMIT $page OFFSET $at}
         } {
+            # The placeholders by the unreadable rows' index, its condition
+            # stated: `unreadable IN (...)` alone read and sorted every row
+            # of the account at each page a relay asked for.
             set at 0
             while {[llength $out] < $limit} {
-                set rows [$db eval $sql]
+                set rows [Hinted eval $db $sql]
                 foreach {chat sid oid from} $rows {
                     if {![dict exists $skip $chat]} {
                         dict set skip $chat [expr {$chat in $secret || [$self OtrOnly $chat]}]

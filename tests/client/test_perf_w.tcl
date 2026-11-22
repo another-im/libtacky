@@ -125,4 +125,15 @@ test perf-w-settle-runs-still-moves-a-stale-run \
         list [store settleRuns] [dict get [store runOf bob@example.com 1000000] timestamp] [store settleRuns]
     } -result {bob@example.com 2000000 {}}
 
+# W02 unreadableList
+
+test perf-w-unreadable-list-reads-the-placeholders-not-the-account \
+    {unreadableList (each history relay pump) pages the placeholders off their index: the same cost beside 3,000 rows as beside 30, the same answer, newest first} \
+    {*}$pw_common -body {
+        pw_fill bob@example.com 3 {unreadable not_for_us encryption omemo} 5000000
+        set got x
+        set cost [pw_flat {pw_fill other$n@example.com $n} { set got [store unreadableList 10] }]
+        list $cost $got
+    } -result {flat {{bob@example.com bob@example.com-s2 bob@example.com-o2 bob@example.com} {bob@example.com bob@example.com-s1 bob@example.com-o1 bob@example.com} {bob@example.com bob@example.com-s0 bob@example.com-o0 bob@example.com}}}
+
 cleanupTests

@@ -103,3 +103,9 @@ perf::case W01 {settleRuns at <Ready>, 20 runs in place -- N = rows in the accou
     ::pwb::ms settleRuns
 } { ::pwb::ms settleRuns } { ::pwb::done }
 
+# W02
+perf::case W02 {unreadableList 50 (a history relay pump), 200 placeholders -- N = rows in the account (over 50 chats at N = 20k, else 500; a tenth rooms)} $pwb_sizes {
+    set a [::pwb::store $n]
+    ::pwb::rows $a contact2@example.com 200 1700000000000000 {unreadable crypto encryption omemo}
+} { ::pwb::ms unreadableList 50 } { ::pwb::done }
+
