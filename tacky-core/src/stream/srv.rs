@@ -167,10 +167,24 @@ pub fn ranked(
     lookup: &mut impl FnMut(&str) -> Result<Vec<SrvRecord>, String>,
     random: &mut impl FnMut(u32) -> u32,
 ) -> Vec<(u16, Candidate)> {
+    let [(first, _), (second, _)] = names(domain);
+    let answers = [lookup(&first), lookup(&second)];
+    rank(domain, answers, random)
+}
+
+/// [`ranked`] from the two names' answers, already had, in the order of
+/// [`names`]: what the resolvers below hand in after asking both names at
+/// once, so the answers go through the very rules the one-at-a-time
+/// [`ranked`] applies.
+fn rank(
+    domain: &str,
+    answers: [Result<Vec<SrvRecord>, String>; 2],
+    random: &mut impl FnMut(u32) -> u32,
+) -> Vec<(u16, Candidate)> {
     let mut records = Vec::new();
     let mut no_service = false;
-    for (name, direct_tls) in names(domain) {
-        if let Ok(mut found) = lookup(&name) {
+    for ((_, direct_tls), answer) in names(domain).into_iter().zip(answers) {
+        if let Ok(mut found) = answer {
             // A "." is judged per name: under _xmpp-client the domain
             // offers no XMPP, under _xmpps-client only no direct TLS.
             let dot = !found.is_empty() && found.iter().all(|r| r.target == ".");
@@ -234,11 +248,37 @@ pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Candidate> {
     resolve_with_ranked(domain, lookup).into_iter().map(|(_, c)| c).collect()
 }
 
-/// [`resolve_ranked`] with `lookup` in place of the system's resolver.
+/// [`resolve_ranked`] with `lookup` in place of the system's resolver,
+/// the two names asked at once as the system's are.
 #[doc(hidden)]
 pub fn resolve_with_ranked(domain: &str, lookup: &SrvLookup) -> Vec<(u16, Candidate)> {
     let mut rng = random_below;
-    ranked(domain, &mut |name| (lookup.0)(name), &mut rng)
+    rank(domain, both(domain, |name| (lookup.0)(name)), &mut rng)
+}
+
+/// Both names of `domain` asked through a blocking `lookup` at once, the
+/// first on a thread of its own and the second on this one, the answers in
+/// the order of [`names`]. One after the other, a domain whose resolver is
+/// slow or silent cost the two waits added up (twice [`LOOKUP_TIMEOUT`],
+/// on Android twice its 2 s) before the first dial; together it costs the
+/// longer of them.
+fn both<F>(domain: &str, lookup: F) -> [Result<Vec<SrvRecord>, String>; 2]
+where
+    F: Fn(&str) -> Result<Vec<SrvRecord>, String> + Sync,
+{
+    let [(first, _), (second, _)] = names(domain);
+    let lookup = &lookup;
+    std::thread::scope(|scope| {
+        let spawned = std::thread::Builder::new().name("tacky-srv".into()).spawn_scoped(scope, || lookup(&first));
+        let later = lookup(&second);
+        let earlier = match spawned {
+            Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            // No thread to be had: the first name after the second, as
+            // before.
+            Err(_) => lookup(&first),
+        };
+        [earlier, later]
+    })
 }
 
 /// Look the domain up with the system's resolver and answer what to dial;
@@ -254,7 +294,7 @@ pub fn resolve_ranked(domain: &str) -> Vec<(u16, Candidate)> {
     #[cfg(target_os = "android")]
     if android::available() {
         let mut rng = random_below;
-        return ranked(domain, &mut android::lookup, &mut rng);
+        return rank(domain, both(domain, android::lookup), &mut rng);
     }
     resolve_from(domain, system_conf())
 }
@@ -456,7 +496,7 @@ fn resolv_conf(data: &[u8]) -> Result<ResolverConf, String> {
 /// current-thread runtime of its own, built for this domain's two queries
 /// and dropped with them, which is what 0.24's synchronous resolver did
 /// inside. The lookups and the resolver's background tasks are on that one
-/// runtime, so `block_on` drives both.
+/// runtime, so `block_on` drives both, the two queries joined.
 fn resolve_from(domain: &str, conf: Result<ResolverConf, String>) -> Vec<(u16, Candidate)> {
     let mut rng = random_below;
     let (runtime, resolver) = match system_resolver(conf) {
@@ -465,11 +505,36 @@ fn resolve_from(domain: &str, conf: Result<ResolverConf, String>) -> Vec<(u16, C
         // the fallback, at once.
         Err(_) => return vec![(0, fallback(domain))],
     };
-    let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
-        let answer = runtime.block_on(resolver.srv_lookup(name)).map_err(|e| e.to_string())?;
+    // Both names at once on the one runtime: the two queries are in
+    // flight together, so a slow or silent resolver costs one
+    // LOOKUP_TIMEOUT rather than two in a row.
+    use std::future::Future;
+    use std::task::Poll;
+    let [(first, _), (second, _)] = names(domain);
+    async fn lookup(resolver: &TokioResolver, name: &str) -> Result<Vec<SrvRecord>, String> {
+        let answer = resolver.srv_lookup(name).await.map_err(|e| e.to_string())?;
         Ok(srv_records(answer.answers()))
-    };
-    ranked(domain, &mut lookup, &mut rng)
+    }
+    let mut ask_first = std::pin::pin!(lookup(&resolver, &first));
+    let mut ask_second = std::pin::pin!(lookup(&resolver, &second));
+    let (mut earlier, mut later) = (None, None);
+    // tokio::join! without tokio's macros: each polled until it is done,
+    // never again after.
+    runtime.block_on(std::future::poll_fn(|cx| {
+        if earlier.is_none() {
+            if let Poll::Ready(r) = ask_first.as_mut().poll(cx) {
+                earlier = Some(r);
+            }
+        }
+        if later.is_none() {
+            if let Poll::Ready(r) = ask_second.as_mut().poll(cx) {
+                later = Some(r);
+            }
+        }
+        if earlier.is_some() && later.is_some() { Poll::Ready(()) } else { Poll::Pending }
+    }));
+    let answers = [earlier, later].map(|a| a.unwrap_or_else(|| Err("not asked".to_owned())));
+    rank(domain, answers, &mut rng)
 }
 
 /// The machine's stub resolver (`conf`, its configuration as read), with
@@ -855,6 +920,13 @@ mod tests {
     /// (owner name, then priority, weight, port and target), NXDOMAIN for
     /// any other name; every name asked is kept.
     fn name_server(records: Vec<(&'static str, u16, u16, u16, &'static str)>) -> (u16, Arc<Mutex<Vec<String>>>) {
+        name_server_holding(records, false)
+    }
+
+    /// [`name_server`], and with `hold` it answers no query until a second
+    /// has come in (or 3 s have passed): a resolver that asks the two
+    /// names one after the other has its first query time out unanswered.
+    fn name_server_holding(records: Vec<(&'static str, u16, u16, u16, &'static str)>, hold: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
         use hickory_resolver::proto::op::{Message, ResponseCode};
         use hickory_resolver::proto::rr::rdata::SRV;
         use hickory_resolver::proto::rr::{Name, RData, Record};
@@ -865,8 +937,8 @@ mod tests {
         let seen = asked.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 1500];
-            while let Ok((n, from)) = sock.recv_from(&mut buf) {
-                let query = Message::from_vec(&buf[..n]).unwrap();
+            let answer = |query: &[u8]| {
+                let query = Message::from_vec(query).unwrap();
                 let mut answer = Message::response(query.metadata.id, query.metadata.op_code);
                 answer.metadata.recursion_desired = true;
                 answer.metadata.recursion_available = true;
@@ -882,7 +954,21 @@ mod tests {
                 if answer.answers.is_empty() {
                     answer.metadata.response_code = ResponseCode::NXDomain;
                 }
-                sock.send_to(&answer.to_vec().unwrap(), from).unwrap();
+                answer.to_vec().unwrap()
+            };
+            while let Ok((n, from)) = sock.recv_from(&mut buf) {
+                let first = (buf[..n].to_vec(), from);
+                let mut held = vec![first];
+                if hold {
+                    sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                    if let Ok((n, from)) = sock.recv_from(&mut buf) {
+                        held.push((buf[..n].to_vec(), from));
+                    }
+                    sock.set_read_timeout(None).unwrap();
+                }
+                for (query, from) in held {
+                    sock.send_to(&answer(&query), from).unwrap();
+                }
             }
         });
         (port, asked)
@@ -923,5 +1009,99 @@ mod tests {
         assert_eq!(names, ["_xmpp-client._tcp.example.test.", "_xmpps-client._tcp.example.test."]);
         assert_eq!(rtargets(&resolve_from("half.test", Ok(resolver_at(port)))), ["starttls xmpp.half.test:5222"]);
         assert_eq!(rtargets(&resolve_from("nothing.test", Ok(resolver_at(port)))), ["starttls nothing.test:5222"]);
+    }
+
+    /// N02 (2026-11-22): the two names are asked at once, so a resolver
+    /// that is slow to answer costs the longer of the two waits, not their
+    /// sum. The name server here holds every query until a second one has
+    /// come in: asked one after the other, `_xmpps-client` went unanswered
+    /// until the resolver sent it again, and so did `_xmpp-client` (each
+    /// name asked twice, seconds spent); asked together, each is asked
+    /// once and both answer, ranked exactly as before.
+    #[test]
+    fn the_resolver_asks_both_names_at_once() {
+        let (port, asked) = name_server_holding(
+            vec![
+                ("_xmpps-client._tcp.example.test.", 5, 0, 5223, "tls.example.test."),
+                ("_xmpp-client._tcp.example.test.", 10, 0, 5222, "xmpp.example.test."),
+                ("_xmpp-client._tcp.example.test.", 1, 0, 15222, "fast.example.test."),
+            ],
+            true,
+        );
+        assert_eq!(
+            rtargets(&resolve_from("example.test", Ok(resolver_at(port)))),
+            ["starttls fast.example.test:15222", "direct-tls tls.example.test:5223", "starttls xmpp.example.test:5222"]
+        );
+        let mut names = asked.lock().unwrap().clone();
+        names.sort();
+        assert_eq!(names, ["_xmpp-client._tcp.example.test.", "_xmpps-client._tcp.example.test."], "each asked once");
+    }
+
+    /// The same through a scripted lookup (a test's, Android's blocking
+    /// one): both calls are in flight together, and their answers go
+    /// through the same rules as [`ranked`]'s one at a time -- the `.`
+    /// under `_xmpp-client` included.
+    #[test]
+    fn a_scripted_lookup_is_asked_for_both_names_at_once() {
+        use std::sync::Condvar;
+        let state = Arc::new((Mutex::new((0usize, 0usize, Vec::new())), Condvar::new()));
+        let seen = state.clone();
+        let lookup = SrvLookup(Arc::new(move |name: &str| {
+            let (lock, cv) = &*seen;
+            let mut g = lock.lock().unwrap();
+            g.0 += 1;
+            g.1 = g.1.max(g.0);
+            g.2.push(name.to_owned());
+            cv.notify_all();
+            // Wait for the other name, a while at most: one after the
+            // other, the first call waits it out alone.
+            let (mut g, _) = cv.wait_timeout_while(g, Duration::from_secs(2), |g| g.0 < 2 && g.1 < 2).unwrap();
+            g.0 -= 1;
+            drop(g);
+            Ok(if name.starts_with("_xmpps-") {
+                vec![rec(0, 0, 5223, "tls.example.test.")]
+            } else {
+                vec![rec(1, 0, 5222, "xmpp.example.test.")]
+            })
+        }));
+        assert_eq!(
+            rtargets(&resolve_with_ranked("example.test", &lookup)),
+            ["direct-tls tls.example.test:5223", "starttls xmpp.example.test:5222"]
+        );
+        let g = state.0.lock().unwrap();
+        assert_eq!(g.1, 2, "the two lookups were never in flight together");
+        let mut names = g.2.clone();
+        names.sort();
+        assert_eq!(names, ["_xmpp-client._tcp.example.test.", "_xmpps-client._tcp.example.test."]);
+        drop(g);
+        // A "." under _xmpp-client still means no service.
+        let dot = SrvLookup(Arc::new(|name: &str| Ok(if name.starts_with("_xmpps-") { Vec::new() } else { vec![rec(0, 0, 0, ".")] })));
+        assert!(resolve_with_ranked("example.test", &dot).is_empty());
+    }
+
+    /// `rank` over the answers had is `ranked` over a lookup that gives
+    /// them, record for record, for the same random draws: the ordering
+    /// and the per-name rules are one code.
+    #[test]
+    fn ranking_answers_had_equals_ranking_as_they_are_looked_up() {
+        let tls = vec![rec(0, 3, 5223, "a."), rec(0, 7, 5223, "b."), rec(2, 0, 5223, "c.")];
+        let tcp = vec![rec(0, 5, 5222, "d."), rec(1, 0, 5222, "e."), rec(0, 0, 0, "zero.")];
+        for seed in 0..20u32 {
+            let draws = |seed: u32| {
+                let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+                move |bound: u32| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    if bound == 0 { 0 } else { x % (bound + 1) }
+                }
+            };
+            let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
+                Ok(if name.starts_with("_xmpps-") { tls.clone() } else { tcp.clone() })
+            };
+            let one_by_one = ranked("example.test", &mut lookup, &mut draws(seed));
+            let together = rank("example.test", [Ok(tls.clone()), Ok(tcp.clone())], &mut draws(seed));
+            assert_eq!(one_by_one, together, "seed {seed}");
+        }
     }
 }
