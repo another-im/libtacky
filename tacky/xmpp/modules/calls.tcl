@@ -5,7 +5,7 @@
 # discovery.
 #
 # tacky calls start  -acc $jid -to <bare jid> ?-command $cb?   ;# returns sid
-# tacky calls accept -acc $jid -sid $sid
+# tacky calls accept -acc $jid -sid $sid   ;# leaves a group or voice call we are in first (OneCall)
 # tacky calls reject -acc $jid -sid $sid ?-reason decline?
 # tacky calls hangup -acc $jid -sid $sid ?-reason success?
 #
@@ -494,6 +494,9 @@ snit::type tacky_calls {
         if {[$self IsMatrixPeer $bare] && ![$client matrix Callable $bare]} {
             error "start: $bare is a Matrix chat whose gateway takes no calls"
         }
+        # One call on one microphone: a group or voice call we are in goes
+        # first (OneCall).
+        $self OneCall "another call was started"
         set sid [$self NewSid]
         set wantVideo [expr {$opts(-video) ? 1 : 0}]
         dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo]
@@ -872,6 +875,13 @@ snit::type tacky_calls {
         calls_require_media accept
         set call [dict get $Calls $opts(-sid)]
         set state [dict get $call state]
+        # Answering is the user's choice, from whichever path (a host's
+        # button, a notification's Answer, a headset or the car): a group or
+        # voice call we are in goes first, so one microphone carries one
+        # call (OneCall).
+        if {$state eq "ringing" && [dict get $call group] eq ""} {
+            $self OneCall "another call was answered"
+        }
         if {$state eq "ringing" && [dict exists $call invite]} {
             # An XEP-0482 invite to a direct Jingle session: our <accept/>
             # with its <jingle sid/>, and its initiate comes as after a
@@ -893,6 +903,18 @@ snit::type tacky_calls {
         # If session-initiate already landed, HandleSessionInitiate did
         # all the work; nothing left to do here.
         return
+    }
+
+    # The account's live group calls left (groupcall LeaveAll: a Muji call's
+    # farewell, a MatrixRTC or MUC2 voice call's <leave/> and LiveKit leave,
+    # <Left> with REASON and <State> ended), before a one-to-one call is
+    # answered or started. A client without groupcall (the call tier) has
+    # none.
+    method OneCall {reason} {
+        if {![$client has groupcall]} return
+        if {[catch {$client groupcall LeaveAll $reason} err]} {
+            jlog warn "calls: the group calls were not left: $err"
+        }
     }
 
     tackymethod reject {args} {

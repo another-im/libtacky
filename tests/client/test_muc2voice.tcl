@@ -665,4 +665,51 @@ test muc2voice-being-put-out-of-the-room-leaves-its-call \
         list $a [voice_ended]
     } -result {1 {{{the room put us out}} 1 1 1 0}}
 
+# -- one call on one microphone ------------------------------------------------------------------
+
+proc ring_in {sid} {
+    c.conn feed [j message -from peer@example.com/phone -to user@test.example.com -type chat {
+        j propose -ns urn:xmpp:jingle-message:0 -id $sid {
+            j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+        }
+    }]
+    pump
+}
+
+proc proceed_sent {sid} {
+    llength [lmap w [c.conn get_written] {
+        if {[dict get $w tag] ne "message" || [xsearch $w proceed -get @id] ne $sid} continue
+        set w
+    }]
+}
+
+test muc2voice-answering-a-call-leaves-the-voice-call-first \
+    {calls accept of a one-to-one call while in a voice channel leaves the voice call first (<Left>, LiveKit's leave, <leave/>, <State> ended), then answers} \
+    {*}$vc_env -body {
+        joined
+        ring_in v1-call
+        set a [c groupcall in_call -jid $VC]
+        c calls accept -sid v1-call
+        pump
+        list $a [voice_ended] [proceed_sent v1-call]
+    } -result {1 {{{another call was answered}} 1 1 1 0} 1}
+
+test muc2voice-answering-a-call-with-no-group-call-is-unchanged \
+    {calls accept with no group or voice call answers as before: a proceed, nothing left} \
+    {*}$vc_env -body {
+        ring_in v2-call
+        c calls accept -sid v2-call
+        pump
+        list [proceed_sent v2-call] [llength [emitted <Left>]] [llength [::vc::lk::calls session leave]]
+    } -result {1 0 0}
+
+test muc2voice-starting-a-call-leaves-the-voice-call-first \
+    {calls start of a one-to-one call while in a voice channel leaves the voice call first} \
+    {*}$vc_env -body {
+        joined
+        c calls start -to peer@example.com
+        pump
+        lindex [voice_ended] 0
+    } -result {{another call was started}}
+
 cleanupTests
