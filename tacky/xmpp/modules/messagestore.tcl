@@ -2349,6 +2349,38 @@ snit::type tacky_messagestore {
               AND server_id != '' AND server_id=$serverId ORDER BY +timestamp LIMIT 1}
     }
 
+    # serverIdTs of each {chat serverId} pair of the flat list $pairs, in
+    # their order, a statement per 50 pairs: each pair looked up by the
+    # server_id index as serverIdTs is (message.tcl ResolvePendingMds, after
+    # every catch-up page). Not one statement for all: its cost per pair
+    # grows with its length (5,000 pairs in one took twice what 5,000
+    # serverIdTs did, 50 at a time a ninth), and the full chunks share one
+    # cached statement.
+    method serverIdTsMany {pairs} {
+        set out {}
+        for {set o 0} {$o < [llength $pairs]} {incr o 100} {
+            set rows {}
+            set i 0
+            foreach {c s} [lrange $pairs $o [expr {$o + 99}]] {
+                set c$i $c
+                set s$i $s
+                lappend rows "($i, \$c$i, \$s$i)"
+                incr i
+            }
+            set chunk [lrepeat $i ""]
+            $db eval "WITH p(i, chat, sid) AS (VALUES [join $rows {, }])
+                SELECT p.i AS i, (SELECT timestamp FROM chat_message
+                        WHERE account_id=\$account AND chat_jid=p.chat AND kind='message'
+                          AND server_id != '' AND server_id=p.sid
+                        ORDER BY +timestamp LIMIT 1) AS ts
+                    FROM p" {
+                lset chunk $i $ts
+            }
+            lappend out {*}$chunk
+        }
+        return $out
+    }
+
     # The row an archive copy names by its stanza-id $serverId alone, read
     # before anything else of the copy is (message.tcl ParseResultNode): a
     # page walked a second time, and the walk coming to the rows the

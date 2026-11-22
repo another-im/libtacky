@@ -141,4 +141,90 @@ test perf-m01-a-room-left-and-queued-again-is-weighed-anew \
         list $first [pm_pump 1]
     } -result {{a 3} {b 1}}
 
+# M02
+# ---- M02: the XEP-0490 items still waiting --------------------------------
+
+proc pm_mds_event {itemId sid} {
+    $::_client conn feed [j message -from $::acc {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mds:displayed:0 {
+                j item -id $itemId {
+                    j displayed -ns urn:xmpp:mds:displayed:0 {
+                        j stanza-id -ns urn:xmpp:sid:0 -by $::acc -id $sid
+                    }
+                }
+            }
+        }
+    }]
+}
+
+proc pm_read {chat} { dict get [tacky message own_read -acc $::acc -chat $chat] timestamp }
+
+# The SQL statements $script runs on the account's store.
+proc pm_statements {script} {
+    set db [[$::_client message messagestore cget -store] db]
+    set ::pm::stmts 0
+    $db trace {apply {{sql} { incr ::pm::stmts }}}
+    try {
+        uplevel 1 $script
+    } finally {
+        $db trace {}
+    }
+    return $::pm::stmts
+}
+
+test perf-m02-the-waiting-items-are-looked-for-fifty-at-a-time \
+    {after a page the waiting XEP-0490 items are looked for in a statement per fifty, not one each, and those still unanswered keep waiting} \
+    {*}$pm_common -body {
+        set out {}
+        foreach {from to} {0 5 5 50 50 120} {
+            for {set i $from} {$i < $to} {incr i} { pm_mds_event peer$i@example.com never$i }
+            lappend out [pm_statements { $::_client message ResolvePendingMds }]
+        }
+        lappend out [dict size [set [pm_var MdsPending]]]
+    } -result {1 1 3 120}
+
+test perf-m02-an-item-resolves-whichever-way-its-row-came \
+    {a waiting item is answered at the next page by a row stored since by any path -- stored directly, handed over by a history transfer that told nobody -- though that page brought nothing of its chat} \
+    {*}$pm_common -body {
+        pm_mds_event bob@example.com b1
+        pm_mds_event carol@example.com c1
+        pm_mds_event dave@example.com d1
+        # Stored by the store's own `store` (any module's path).
+        $::_client message messagestore store [list [pm_msg chat_jid bob@example.com \
+            from_jid bob@example.com/pc timestamp 2000000 server_id b1]]
+        # Handed over by another device of ours (historytransfer,
+        # historyrelay): no messagestore:<Inserted>, and a transfer that
+        # fails midway sends no <CatchupDone> either.
+        $::_client message messagestore adoptAllTransferred [list [dict merge \
+            [::tacky_backup::EmptyRow] [dict create chat_jid carol@example.com timestamp 3000000 \
+                from_jid carol@example.com body x server_id c1 origin_id oc1 \
+                encryption omemo kind message]]] 7
+        set before [list [pm_read bob@example.com] [pm_read carol@example.com]]
+        $::_client message CatchupPage [dict create complete 1 messages [list \
+            [pm_result z1 zed@example.com/x [pm_stamp 9] other to $::acc]]] ""
+        list $before [pm_read bob@example.com] [pm_read carol@example.com] [pm_read dave@example.com] \
+            [dict keys [set [pm_var MdsPending]]]
+    } -result {{0 0} 2000000 3000000 0 dave@example.com}
+
+test perf-m02-a-confirmed-send-answers-a-waiting-item \
+    {an item naming our own message, still pending here, is answered when the archive's copy confirms it} \
+    {*}$pm_common -body {
+        $::_client message messagestore store [list [pm_msg chat_jid erin@example.com \
+            from_jid $::acc/res own_id own1 origin_id own1 server_status pending timestamp 4000000 body mine]]
+        pm_mds_event erin@example.com e1
+        set before [pm_read erin@example.com]
+        $::_client message CatchupPage [dict create complete 1 messages [list \
+            [j result -ns urn:xmpp:mam:2 -id e1 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [pm_stamp 4]
+                    j message -type chat -from $::acc/res -to erin@example.com -id own1 {
+                        j body -body mine
+                        j origin-id -ns urn:xmpp:sid:0 -id own1
+                    }
+                }
+            }]]] ""
+        list $before [expr {[pm_read erin@example.com] > 0}] [dict exists [set [pm_var MdsPending]] erin@example.com]
+    } -result {0 1 0}
+
 cleanupTests

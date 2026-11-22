@@ -10129,6 +10129,8 @@ snit::type tacky_message {
     # a catch-up page, one chat's after a live message stored there: each
     # that resolves now moves the read point and is forgotten; one that
     # still does not waits for the next.
+    # A statement per 50 of them (messagestore serverIdTsMany, MdsTs's
+    # lookup), not a query per kept item after every page.
     method ResolvePendingMds {{only ""}} {
         if {$only ne ""} {
             if {![dict exists $MdsPending $only]} return
@@ -10136,8 +10138,7 @@ snit::type tacky_message {
         } else {
             set pending $MdsPending
         }
-        dict for {chatJid sid} $pending {
-            set ts [$self MdsTs $chatJid $sid]
+        foreach {chatJid sid} $pending ts [$messagestore serverIdTsMany $pending] {
             if {$ts eq ""} continue
             dict unset MdsPending $chatJid
             $self AdvanceOwnRead $chatJid $ts

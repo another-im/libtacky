@@ -109,4 +109,27 @@ perf::case M01 "PumpRoomWalks draining the room walks' line, DoMucWalk stubbed -
     pm_drop_rows m01
 }
 
+# M02
+
+perf::case M02 "20 catch-up pages of 50 results of one chat beside waiting XEP-0490 items of other chats -- N = waiting items" \
+    {small 20 big 300 insane 5000} {
+    set c [pm_client]
+    incr ::pm_seq
+    tacky setting set -key messages_from_strangers -value 1
+    set p {}
+    for {set i 0} {$i < $n} {incr i} { dict set p m02-$n-$::pm_seq-peer$i@example.com never$i }
+    set [pm_var MdsPending] $p
+    set pages {}
+    for {set pg 0} {$pg < 20} {incr pg} {
+        set page {}
+        for {set i 0} {$i < 50} {incr i} {
+            set k [expr {$pg * 50 + $i}]
+            lappend page [pm_result m02-$n-$::pm_seq-$k alice@example.com/x [pm_stamp [expr {$::pm_seq * 100000 + $k}]] "m $k"]
+        }
+        lappend pages [dict create complete 0 messages $page]
+    }
+} {
+    foreach page $pages { $c message CatchupPage $page "" }
+}
+
 catch {file delete -force -- $::pm_work}
