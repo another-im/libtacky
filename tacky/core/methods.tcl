@@ -105,7 +105,7 @@ namespace eval ::tacky::core::wire {
         }
         groupcall {
             decline get in_call invite join leave list participants set_mute
-            set_screen_share set_video start status
+            set_screen_share set_video start status watch_stream
         }
         historyrelay {
             ask
@@ -487,6 +487,7 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {acc jid on}
         groupcall/start {acc chat}
         groupcall/status {acc jid}
+        groupcall/watch_stream {acc enabled jid nick}
         historyrelay/ask {acc}
         historytransfer/cancel {acc id}
         historytransfer/confirm {acc id}
@@ -979,6 +980,7 @@ namespace eval ::tacky::core::wire {
         groupcall/set_screen_share {enabled bool}
         groupcall/set_video {on bool}
         groupcall/start {video bool}
+        groupcall/watch_stream {enabled bool}
         historytransfer/part_failed {index int}
         historytransfer/part_fetched {index int}
         historytransfer/part_uploaded {index int}
@@ -1281,6 +1283,7 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {acc jid jid jid}
         groupcall/start {acc jid chat jid}
         groupcall/status {acc jid jid jid}
+        groupcall/watch_stream {acc jid jid jid}
         historyrelay/ask {acc jid}
         historytransfer/cancel {acc jid}
         historytransfer/confirm {acc jid}

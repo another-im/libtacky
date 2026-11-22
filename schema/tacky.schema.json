@@ -809,13 +809,14 @@
         "sas": {"type": "list<int>", "doc": "Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls <Security> gives them, sealed or not. Absent before."},
         "sas_emoji": {"type": "list<string>", "doc": "Since 1.0.7. The SAS as emoji (calls <Security> sas_emoji)."},
         "sas_names": {"type": "list<string>", "doc": "Since 1.0.7. The SAS emoji's names (calls <Security> sas_names)."},
-        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays."},
+        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays. Since 1.3.0-beta6 a MUC2 voice channel's call's too, only while we watch it (`watching`)."},
         "stream": {"type": "string", "required": true, "doc": "Their incoming video: a frame stream's name, or on the host backend the track's id, or (since 1.3.0, a MatrixRTC call) on the page the track id it reported with calls media_track; `\"\"` without."},
         "trust": {"type": "string", "doc": "Since 1.0.7. With `omemo`, that device's trust (calls <Security> trust); `\"\"` with `none`."},
         "video": {"type": "bool", "required": true, "doc": "They announced a video content."},
         "video_muted": {"type": "bool", "doc": "Since 1.3.0. They turned their camera off, as audio_muted says it of the microphone."},
         "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: their occupancy item (muted, deafened, by a moderator or themselves, camera, screen, hand, speaker)."},
-        "warning": {"type": "string", "required": true, "doc": "The leg's last calls <Warning>, cleared when its media comes up again."}
+        "warning": {"type": "string", "required": true, "doc": "The leg's last calls <Warning>, cleared when its media comes up again."},
+        "watching": {"type": "bool", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: we watch their shared screen (groupcall watch_stream); their `screen` is empty otherwise."}
       }
     },
     "GroupcallStatus": {
@@ -6632,6 +6633,18 @@
             "jid": {"type": "jid", "required": true, "doc": "The call's room (bare JID), as <Started>, <Changed>, <Invited> or a `call_invite` message's `room` named it."}
           },
           "reply": "GroupcallStatus"
+        },
+        "watch_stream": {
+          "kind": "request",
+          "doc": "Watch a member's shared screen in a MUC2 voice channel's call, or stop (since 1.3.0-beta6; Discord's \"Watch\"): a voice channel shows a screen only to whoever asks, while microphones and cameras come by themselves. Enabled, the member's screen tracks (its video and its sound, the sound not while deafened) are subscribed at the call's server, and <StreamWatch> -watching 1 names its stream once it plays; disabled, they are unsubscribed and <StreamWatch> -watching 0. A watch lasts until it is stopped, the share ends, the member or we leave, or a full rejoin; several screens may be watched at once. Errors: outside a call we are in, on another call (`watch_stream: a MUC2 voice channel's call only`), and `not-sharing` ({TACKY GROUPCALL NOT_SHARING}) when the member shares no screen.",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "Watch (1) or stop (0)."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID."},
+            "nick": {"type": "string", "required": true, "doc": "The sharer's nick, as their <State> row and <ScreenShare> name them."}
+          },
+          "reply": "string"
         }
       },
       "events": {
@@ -6722,13 +6735,13 @@
           }
         },
         "ScreenShare": {
-          "doc": "Someone in a MatrixRTC call started or stopped sharing a screen (since 1.3.0): ours after set_screen_share, a participant's as the call's server says their screen-share track came, went or was muted. Their screen's stream is GroupcallStateParticipant.screen once it plays.",
+          "doc": "Someone in a MatrixRTC call started or stopped sharing a screen (since 1.3.0): ours after set_screen_share, a participant's as the call's server says their screen-share track came, went or was muted. Their screen's stream is GroupcallStateParticipant.screen once it plays. In a MUC2 voice channel's call (since 1.3.0-beta6) it fires as well, watched or not, and the screen plays only once watched (watch_stream, <StreamWatch>).",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "enabled": {"type": "bool", "required": true, "doc": "Sharing (1) or stopped (0)."},
             "jid": {"type": "jid", "required": true, "doc": "The call's id."},
-            "kind": {"type": "string", "doc": "`matrixrtc`."},
+            "kind": {"type": "string", "doc": "`matrixrtc`, or (since 1.3.0-beta6) `muc2voice`."},
             "nick": {"type": "string", "required": true, "doc": "Their Matrix user id (ours for our own)."},
             "peer": {"type": "jid", "required": true, "doc": "Their Matrix user's JID at the gateway (bare); our own bare JID for ours."},
             "self": {"type": "bool", "required": true, "doc": "It is our own screen."},
@@ -6780,6 +6793,18 @@
             "video": {"type": "bool", "required": true, "doc": "We joined with video."},
             "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: our own voice state, the occupancy item's with our own self_mute, self_deaf and hand as we set them (set_mute, muc2voice set_deafen, set_hand)."},
             "warning": {"type": "string", "required": true, "doc": "The call's last <Warning>, `\"\"` when none."}
+          }
+        },
+        "StreamWatch": {
+          "doc": "A member's shared screen is watched or no longer (since 1.3.0-beta6, a MUC2 voice channel's call; watch_stream): watching 1 once its video plays, with the stream the host renders (the participant row's `screen`); watching 0 when the watch ends: we stopped it, the member stopped sharing (then also <ScreenShare> off), left, or we left the call or rejoined it.",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID."},
+            "kind": {"type": "string", "doc": "`muc2voice`."},
+            "nick": {"type": "string", "required": true, "doc": "The sharer's nick."},
+            "stream": {"type": "string", "required": true, "doc": "Their screen's incoming video, as GroupcallStateParticipant.screen names it; `\"\"` with watching 0."},
+            "watching": {"type": "bool", "required": true, "doc": "Watching (1) or no longer (0)."}
           }
         },
         "VideoPreview": {

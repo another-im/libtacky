@@ -39,6 +39,7 @@
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
 # tacky groupcall set_mute     -acc A -jid $room -enabled 0|1   ;# since 1.3.0
 # tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1   ;# since 1.3.0, MatrixRTC
+# tacky groupcall watch_stream -acc A -jid $channel -nick N -enabled 0|1   ;# since 1.3.0-beta6, MUC2 voice
 # tacky groupcall invite       -acc A -jid $room -to $bareJid
 # tacky groupcall status       -acc A -jid $room   ;# GroupcallStatus
 # tacky groupcall participants -acc A -jid $room   ;# list<GroupcallParticipant>
@@ -48,9 +49,9 @@
 #
 # Events (schema/tacky.schema.json, module groupcall): <Changed> <Started>
 # <StartFailed> <Joined> <PeerJoined> <PeerLeft> <Left> <Warning> <Invited>
-# <VideoPreview> <State> <AudioLevels>. <Changed> is room-level and fires for every room
-# we are in, in the call or not: what a "call in progress - join" banner
-# watches. The per-leg media state is the calls module's (<Active>,
+# <VideoPreview> <State> <AudioLevels> <ScreenShare> <StreamWatch>.
+# <Changed> is room-level and fires for every room we are in, in the call
+# or not: what a "call in progress - join" banner watches. The per-leg media state is the calls module's (<Active>,
 # <Ended>, <Failed>, <Warning>, <VideoTrack>, <VideoPreview>, <VideoEnded>),
 # keyed by the sid <PeerJoined> handed out. <AudioLevels> (since 1.3.0) is
 # the speaking indicator, at most four a second while we are in a call
@@ -595,6 +596,20 @@ snit::type tacky_groupcall {
             return [$client [$self Route $opts(-jid)] SetScreenShare -jid $opts(-jid) -enabled $opts(-enabled)]
         }
         error "set_screen_share: a Muji call shares the screen on each leg (calls set_screen_share)"
+    }
+
+    # Watch a member's shared screen, or stop (since 1.3.0-beta6): a MUC2
+    # voice channel's call shows a screen only to whoever asks
+    # (muc2voice.tcl, livekit.tcl WatchStream); <StreamWatch> tells it.
+    tackymethod watch_stream {args} {
+        array set opts {-jid "" -nick "" -enabled 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { error "watch_stream: -jid required" }
+        if {$opts(-nick) eq ""} { error "watch_stream: -nick required" }
+        if {[$self Route $opts(-jid)] ne "muc2voice"} {
+            error "watch_stream: a MUC2 voice channel's call only; other calls show every shared screen"
+        }
+        return [$client muc2voice WatchStream -jid $opts(-jid) -nick $opts(-nick) -enabled $opts(-enabled)]
     }
 
     # The video module's hook after the preferred camera changes. The legs

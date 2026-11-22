@@ -744,4 +744,139 @@ test muc2voice-every-spelling-of-a-loopback-address-is-private \
         }
     } -result {0 0 0 0 0 0 0 0 1 1 1}
 
+# -- watching a shared screen by choice (since 1.3.0-beta6) ----------------------------------
+
+# Bob at the SFU with his microphone, camera, and (SCREEN 1) a shared screen
+# with its sound; MUTED 1 for a stopped share (the track kept, muted).
+proc bob {{screen 1} {muted 0} {ssid TS-b}} {
+    set t [list [dict create sid TR-b kind audio source 2] [dict create sid TV-b kind video source 1]]
+    if {$screen} {
+        lappend t [dict create sid $ssid kind video source 3 muted $muted] \
+            [dict create sid TSA-b kind audio source 4 muted $muted]
+    }
+    dict create sid PA-b identity occ-bob tracks $t
+}
+
+# A subscribed track of Bob's arriving on the subscriber pc: the offer's
+# m-line MID names his participant sid and TSID.
+proc bob_track {mid tsid kind} {
+    set sub [lindex [mockmedia::calls CreatePeer] 0 0]
+    ::vc::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=$kind 9 x 0\r\na=mid:$mid\r\na=msid:PA-b|$tsid $tsid\r\n"]
+    ::tacky::media::emit $sub track track tr$mid kind $kind mid $mid
+    pump
+}
+
+proc bob_row {} {
+    set p [lindex [dict get [lindex [c groupcall get -jid $::VC] 0] participants] 0]
+    list [dict get $p watching] [expr {[dict get $p screen] ne ""}]
+}
+
+proc watch_ev {} {
+    lmap e [emitted <StreamWatch>] {
+        list [dict get $e -nick] [dict get $e -watching] [expr {[dict get $e -stream] ne ""}] [dict get $e -kind]
+    }
+}
+
+proc share_ev {} { lmap e [emitted <ScreenShare>] { list [dict get $e -nick] [dict get $e -enabled] } }
+
+test muc2voice-a-shared-screen-is-not-subscribed-until-watched \
+    {bob's screen tracks (its video and its sound) are unsubscribed at the SFU as they appear, his microphone and camera left alone; <ScreenShare> says he shares, his row says not watching and no screen, and a screen track come before the SFU had the unsubscription is not played} \
+    {*}$vc_env -body {
+        joined [list [bob]]
+        set subs [::vc::lk::calls session subscribe]
+        bob_track 3 TS-b video
+        list $subs [share_ev] [bob_row] [watch_ev] [llength [mockmedia::calls attachVideoReceiver]]
+    } -result {{{lk1 {TS-b TSA-b} 0}} {{bob 1}} {0 0} {} 0}
+
+test muc2voice-watch-stream-subscribes-the-screen-and-says-its-stream \
+    {watch_stream -enabled 1 subscribes bob's screen tracks; once its video plays <StreamWatch> -watching 1 names its stream, his row says watching with the screen; -enabled 0 unsubscribes them, <StreamWatch> -watching 0 with no stream, and the row has no screen} \
+    {*}$vc_env -body {
+        joined [list [bob]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        set a [list [lindex [::vc::lk::calls session subscribe] end] [watch_ev] [bob_row]]
+        bob_track 3 TS-b video
+        lappend a [watch_ev] [bob_row]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 0
+        pump
+        lappend a [lindex [::vc::lk::calls session subscribe] end] [lindex [watch_ev] end] [bob_row]
+    } -result {{lk1 {TS-b TSA-b} 1} {} {1 0} {{bob 1 1 muc2voice}} {1 1} {lk1 {TS-b TSA-b} 0} {bob 0 0 muc2voice} {0 0}}
+
+test muc2voice-a-watch-ends-when-the-share-stops \
+    {bob stopping his share (its track muted) ends the watch: <StreamWatch> -watching 0 before <ScreenShare> off, his screen tracks unsubscribed; sharing again (unmuted, or a new track) is not watched and a new screen track is unsubscribed as it comes} \
+    {*}$vc_env -body {
+        joined [list [bob]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        bob_track 3 TS-b video
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 1 1]]]
+        set order [lmap e $::_emitted { if {[lindex $e 1] ni {<StreamWatch> <ScreenShare>}} continue; lindex $e 1 }]
+        set a [list [lrange $order end-1 end] [lindex [watch_ev] end] [lindex [share_ev] end] \
+            [lindex [::vc::lk::calls session subscribe] end]]
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 1 0 TS-c]]]
+        lappend a [lindex [share_ev] end] [lindex [::vc::lk::calls session subscribe] end] [bob_row]
+    } -result {{<StreamWatch> <ScreenShare>} {bob 0 0 muc2voice} {bob 0} {lk1 {TS-b TSA-b} 0} {bob 1} {lk1 TS-c 0} {0 0}}
+
+test muc2voice-a-watch-ends-when-the-sharer-or-we-leave \
+    {bob leaving the channel (his occupancy item retracted) ends the watch of his screen with <StreamWatch> -watching 0; so does our own leave} \
+    {*}$vc_env -body {
+        set ::ITEMS [list $::ME me occ-bob bob occ-ann ann]
+        set ann [dict create sid PA-a identity occ-ann tracks [list [dict create sid TS-a kind video source 3]]]
+        joined [list [bob] $ann]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        c groupcall watch_stream -jid $VC -nick ann -enabled 1
+        pump
+        notify $VC {} [list occ-bob]
+        set a [watch_ev]
+        c groupcall leave -jid $VC
+        pump
+        list $a [watch_ev]
+    } -result {{{bob 0 0 muc2voice}} {{bob 0 0 muc2voice} {ann 0 0 muc2voice}}}
+
+test muc2voice-watch-stream-refuses-no-screen-and-another-call \
+    {watch_stream for a member who shares no screen is not-sharing; outside the call, and on a chat that is no voice channel, it is an error; -enabled 0 for a screen not watched is nothing} \
+    {*}$vc_env -body {
+        joined [list [bob 0]]
+        set a [list [catch {c groupcall watch_stream -jid $VC -nick bob -enabled 1} e o] $e [dict get $o -errorcode]]
+        lappend a [catch {c groupcall watch_stream -jid $VC -nick bob -enabled 0} e] $e
+        lappend a [catch {c groupcall watch_stream -jid $VC2 -nick bob -enabled 1} e] $e
+        lappend a [catch {c groupcall watch_stream -jid room@conference.test.example.com -nick bob -enabled 1} e] $e
+        lappend a [watch_ev]
+    } -result [list 1 "watch_stream: not-sharing: bob shares no screen in $VC" {TACKY GROUPCALL NOT_SHARING} \
+        0 {} 1 "watch_stream: not in a call in $VC2" \
+        1 {watch_stream: a MUC2 voice channel's call only; other calls show every shared screen} {}]
+
+test muc2voice-deafened-a-watched-screen-comes-without-its-sound \
+    {watching while deafened subscribes the screen's video alone; undeafening subscribes the sound of a watched screen with the rest, but never that of a screen not watched} \
+    {*}$vc_env -body {
+        set ::ITEMS [list $::ME me occ-bob bob occ-ann ann]
+        set ann [dict create sid PA-a identity occ-ann tracks [list [dict create sid TA-a kind audio source 2] \
+            [dict create sid TS-a kind video source 3] [dict create sid TSA-a kind audio source 4]]]
+        joined [list [bob] $ann]
+        c muc2voice set_deafen -jid $VC -enabled 1
+        pump
+        set n [llength [::vc::lk::calls session subscribe]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        set a [lrange [::vc::lk::calls session subscribe] $n end]
+        set n [llength [::vc::lk::calls session subscribe]]
+        c muc2voice set_deafen -jid $VC -enabled 0
+        pump
+        list $a [lsort [lrange [::vc::lk::calls session subscribe] $n end]]
+    } -result {{{lk1 TS-b 1}} {{lk1 TA-a 1} {lk1 {TR-b TSA-b} 1}}}
+
+test muc2voice-a-rejoin-watches-nobody \
+    {a full rejoin the SFU asks for ends every watch (<StreamWatch> -watching 0), and bob's screen in the new session is unsubscribed again} \
+    {*}$vc_env -body {
+        joined [list [bob]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        ::vc::sfu [dict create type Leave action RECONNECT]
+        pump
+        set a [watch_ev]
+        set n [llength [::vc::lk::calls session subscribe]]
+        ::vc::sfu [dict create type Joined sid PA-me identity $ME ice_servers {} participants [list [bob]]]
+        list $a [lrange [::vc::lk::calls session subscribe] $n end] [bob_row]
+    } -result {{{bob 0 0 muc2voice}} {{lk2 {TS-b TSA-b} 0}} {0 0}}
+
 cleanupTests

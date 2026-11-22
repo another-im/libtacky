@@ -64,7 +64,13 @@ if 0 {
     <Started>), leave, set_video (the camera: LiveKit's camera source, as the
     channel's voice#video and our video permission allow), set_mute,
     set_screen_share (screen_share), status, participants, list, in_call,
-    get, invite (a direct XEP-0482 invite with <voice/>); its events carry
+    get, invite (a direct XEP-0482 invite with <voice/>), watch_stream
+    (since 1.3.0-beta6: a member's shared screen is watched by choice, as
+    Discord's "Watch": its tracks unsubscribed at the SFU until then, while
+    microphones and cameras come by themselves; <ScreenShare> still says a
+    share started or stopped, <StreamWatch> -watching 1 -stream S once the
+    watched screen plays and -watching 0 when the watch ends, and each
+    <State> row says `watching`); its events carry
     `-kind muc2voice` and the `-focus` {type livekit url}. Every participant
     row of <State> carries `voice` (GroupcallVoice: the occupancy item's
     flags) and `occupant_id`; the state itself our own `voice` and `e2ee`.
@@ -74,8 +80,8 @@ if 0 {
     Internal (groupcall.tcl, client.tcl, message.tcl, muc2.tcl):
         Handles JID       1 when groupcall's verbs on JID are ours: a channel
                           known as voice (muc2 ChannelOf, or its disco#info)
-        Start JoinVerb LeaveVerb SetVideo SetMute SetScreenShare Status
-        Participants List InCall Get Liveness Invite LeaveAll
+        Start JoinVerb LeaveVerb SetVideo SetMute SetScreenShare WatchStream
+        Status Participants List InCall Get Liveness Invite LeaveAll
                           groupcall's verbs on a voice channel
         livekit.tcl's hooks (Live, SelfKey, PeerJid, JoinE2ee, LeaveSignal,
         StateExtra, ...)
@@ -121,6 +127,10 @@ namespace eval ::tacky::xmpp::client::muc2voice {
     variable CODECS {video {vp8} audio {opus}}
     variable LEVEL_MS 250
     variable SRC_SCREEN 3
+    variable SRC_SCREEN_AUDIO 4
+    # A participant's shared screen is watched by choice (livekit.tcl
+    # WatchStream): yes, as Discord's "Watch" (since 1.3.0-beta6)
+    variable SCREEN_OPT_IN 1
 }
 namespace eval ::tacky::muc2voice {
     variable NS https://ns.another.im/muc2/voice/0
@@ -780,7 +790,8 @@ snit::type tacky_muc2voice {
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb [dict get $c verb] sid "" \
             camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \
-            screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {}]
+            screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} \
+            watch {} watch_told {} screen_sids {}]
         $self Touch $jid
         if {[dict get $c ours]} {
             $client emit groupcall <Started> -jid $jid -chat $jid -kind $KIND -focus [$self FocusView $jid]

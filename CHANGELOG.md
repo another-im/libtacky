@@ -15,7 +15,13 @@ Host-visible
   GroupcallState gains `voice` and `e2ee`, GroupcallStateParticipant
   `voice` and `occupant_id`, a `call_invite` message `voice`.
   A voice call is left at once when we leave the room, it is destroyed,
-  the channel is removed or the room puts us out. Installation setting
+  the channel is removed or the room puts us out. Another member's
+  shared screen in a voice call is watched by choice, as Discord's
+  "Watch": `groupcall watch_stream` subscribes it at the SFU (its tracks
+  are unsubscribed until then, microphones and cameras still come by
+  themselves), event `<StreamWatch>` says the watched screen plays and
+  when the watch ends, and GroupcallStateParticipant gains `watching`;
+  `<ScreenShare>` still says each share. Installation setting
   `matrix_rtc_private_focus` 1 also lets a voice channel's SFU on a
   private or loopback host be dialled over plain `ws:` (a test rig).
 - `calls accept` of a ringing one-to-one call and `calls start` first

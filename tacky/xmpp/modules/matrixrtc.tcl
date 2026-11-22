@@ -171,6 +171,10 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     variable LEVEL_MS 250
     # LiveKit's TrackSource SCREEN_SHARE (tacky-livekit's track_source).
     variable SRC_SCREEN 3
+    variable SRC_SCREEN_AUDIO 4
+    # A participant's shared screen is watched by choice (livekit.tcl
+    # WatchStream): no, every screen comes by itself
+    variable SCREEN_OPT_IN 0
     variable HttpHandle ""
 }
 
