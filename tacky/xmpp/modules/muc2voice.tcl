@@ -68,7 +68,7 @@ if 0 {
     -occupant_id ID or -nick N (since 1.3.0-beta6: a member's shared screen is watched by choice, as
     Discord's "Watch": its tracks unsubscribed at the SFU until then, while
     microphones and cameras come by themselves; <ScreenShare> still says a
-    share started or stopped, <StreamWatch> -watching 1 -stream S once the
+    share started or stopped, <StreamWatch> -nick N -occupant_id ID -watching 1 -stream S once the
     watched screen plays and -watching 0 when the watch ends, and each
     <State> row says `watching`); its events carry
     `-kind muc2voice` and the `-focus` {type livekit url}. Every participant

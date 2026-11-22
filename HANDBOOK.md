@@ -2566,8 +2566,8 @@ Events:
                        preview: GroupcallPreview, reason: string, since: timestamp_us, video: bool,
                        warning: string, declined?: [jid], e2ee?: string, focus?: GroupcallFocus,
                        kind?: string, muted?: bool, screen?: bool, voice?: GroupcallVoice}
-    groupcall <StreamWatch> {acc: jid, jid: jid, nick: string, stream: string, watching: bool,
-                             kind?: string}
+    groupcall <StreamWatch> {acc: jid, jid: jid, nick: string, occupant_id: string, stream: string,
+                             watching: bool, kind?: string}
     groupcall <VideoPreview> {acc: jid, jid: jid, chat?: jid, id?: string, name?: string}
     groupcall <Warning> {acc: jid, jid: jid, reason: string, code?: string, kind?: string}
 

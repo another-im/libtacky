@@ -600,7 +600,8 @@ snit::type tacky_groupcall {
 
     # Watch a member's shared screen, or stop (since 1.3.0-beta6): a MUC2
     # voice channel's call shows a screen only to whoever asks
-    # (muc2voice.tcl, livekit.tcl WatchStream); <StreamWatch> tells it.
+    # (muc2voice.tcl, livekit.tcl WatchStream); <StreamWatch> tells it,
+    # naming the sharer by nick and occupant id.
     # The member is -occupant_id (exact, as the <State> rows carry it), or
     # -nick (the first member with it).
     tackymethod watch_stream {args} {

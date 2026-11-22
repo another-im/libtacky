@@ -773,6 +773,7 @@ proc bob_row {} {
 
 proc watch_ev {} {
     lmap e [emitted <StreamWatch>] {
+        if {[dict get $e -occupant_id] ne "occ-[dict get $e -nick]"} { error "StreamWatch -occupant_id: $e" }
         list [dict get $e -nick] [dict get $e -watching] [expr {[dict get $e -stream] ne ""}] [dict get $e -kind]
     }
 }
@@ -846,10 +847,10 @@ test muc2voice-a-share-restarted-on-a-new-track-never-names-the-old-stream \
         pump
         lappend a [lrange [lindex [emitted <StreamWatch>] end] 0 end] [bob_row]
         lmap x $a { string map [list $::VC VC] $x }
-    } -result {0 {1 0} {{1 /tmp/tv-mock2.sock}} {-acc user@test.example.com -jid VC -nick bob -watching 1 -stream /tmp/tv-mock2.sock -kind muc2voice} {1 1}}
+    } -result {0 {1 0} {{1 /tmp/tv-mock2.sock}} {-acc user@test.example.com -jid VC -nick bob -occupant_id occ-bob -watching 1 -stream /tmp/tv-mock2.sock -kind muc2voice} {1 1}}
 
 test muc2voice-watch-stream-takes-the-occupant-id-exactly \
-    {two members named bob: -occupant_id watches the one it names (the second), -nick the first; a wrong occupant id is not-sharing} \
+    {two members named bob: -occupant_id watches the one it names (the second), -nick the first; a wrong occupant id is not-sharing; <StreamWatch> names the watched one by their occupant id} \
     {*}$vc_env -body {
         set ::ITEMS [list $::ME me occ-bob bob occ-bob2 bob]
         set bob2 [dict create sid PA-b2 identity occ-bob2 tracks [list [dict create sid TS-2 kind video source 3]]]
@@ -862,8 +863,12 @@ test muc2voice-watch-stream-takes-the-occupant-id-exactly \
         lappend a [catch {c groupcall watch_stream -jid $VC -enabled 1} e] $e
         set rows [dict get [lindex [c groupcall get -jid $VC] 0] participants]
         lappend a [lmap r $rows { list [dict get $r occupant_id] [dict get $r watching] }]
+        c groupcall watch_stream -jid $VC -occupant_id occ-bob2 -enabled 0
+        pump
+        set e [lindex [emitted <StreamWatch>] end]
+        lappend a [list [dict get $e -nick] [dict get $e -occupant_id] [dict get $e -watching]]
         lmap x $a { string map [list $::VC VC] $x }
-    } -result {{lk1 TS-2 1} 1 {watch_stream: not-sharing: bob shares no screen in VC} 1 {watch_stream: not-sharing: occ-nobody shares no screen in VC} 1 {watch_stream: -occupant_id or -nick required} {{occ-bob 0} {occ-bob2 1}}}
+    } -result {{lk1 TS-2 1} 1 {watch_stream: not-sharing: bob shares no screen in VC} 1 {watch_stream: not-sharing: occ-nobody shares no screen in VC} 1 {watch_stream: -occupant_id or -nick required} {{occ-bob 0} {occ-bob2 1}} {bob occ-bob2 0}}
 
 test muc2voice-a-soft-resume-keeps-the-watch \
     {the SFU's socket dropped and the session resumed on a second socket, the same session (Reconnected, bob named again with his screen): the watch, its stream and his screen's subscription stay, and no <StreamWatch> 0 is said} \

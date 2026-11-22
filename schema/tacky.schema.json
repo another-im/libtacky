@@ -6804,6 +6804,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID."},
             "kind": {"type": "string", "doc": "`muc2voice`."},
             "nick": {"type": "string", "required": true, "doc": "The sharer's nick, as their <State> row names them."},
+            "occupant_id": {"type": "string", "required": true, "doc": "The sharer's occupant id, as their <State> row's occupant_id: the tile the stream belongs to when two members share a nick."},
             "stream": {"type": "string", "required": true, "doc": "Their screen's incoming video, as GroupcallStateParticipant.screen names it; `\"\"` with watching 0."},
             "watching": {"type": "bool", "required": true, "doc": "Watching (1) or no longer (0)."}
           }

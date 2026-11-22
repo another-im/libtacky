@@ -19,7 +19,7 @@ Host-visible
   shared screen in a voice call is watched by choice, as Discord's
   "Watch": `groupcall watch_stream` subscribes it at the SFU (its tracks
   are unsubscribed until then, microphones and cameras still come by
-  themselves), event `<StreamWatch>` says the watched screen plays and
+  themselves), event `<StreamWatch>` (nick and occupant id) says the watched screen plays and
   when the watch ends, and GroupcallStateParticipant gains `watching`;
   `<ScreenShare>` still says each share; `watch_stream` names the
   sharer by `-occupant_id`, or by `-nick`. Installation setting

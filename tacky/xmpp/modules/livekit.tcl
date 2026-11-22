@@ -820,6 +820,8 @@ snit::macro livekit_engine {ns} {
     # they were, and the tracks of a screen (SCREEN_SHARE, its
     # SCREEN_SHARE_AUDIO) are unsubscribed at the SFU as they appear
     # (ScreenGate), until the user watches that member (WatchStream):
+    # <StreamWatch> names them by nick and by occupant id (their identity,
+    # a voice channel's key);
     # then subscribed, and once their video plays groupcall <StreamWatch>
     # -watching 1 with its stream. Its end (unwatched, the share stopped,
     # the sharer gone, our leave or a full rejoin) is <StreamWatch>
@@ -880,7 +882,7 @@ snit::macro livekit_engine {ns} {
         }
         if {$stream eq "" || [dict getdef [$self SG $jid watch_told] $identity ""] eq $stream} return
         dict set Sess $jid watch_told $identity $stream
-        $client emit groupcall <StreamWatch> -jid $jid -nick [dict get $Sess $jid watch $identity] \
+        $client emit groupcall <StreamWatch> -jid $jid -nick [dict get $Sess $jid watch $identity] -occupant_id $identity \
             -watching 1 -stream $stream -kind [$self Kind $jid]
     }
 
@@ -899,7 +901,7 @@ snit::macro livekit_engine {ns} {
             catch {$self Lk session subscribe [dict get $Sess $jid lk] $ssids 0}
             $self Flush $jid
         }
-        $client emit groupcall <StreamWatch> -jid $jid -nick $nick -watching 0 -stream "" \
+        $client emit groupcall <StreamWatch> -jid $jid -nick $nick -occupant_id $identity -watching 0 -stream "" \
             -kind [$self Kind $jid]
         $self Touch $jid
     }
