@@ -617,7 +617,10 @@ snit::type tacky_client {
                 dict unset Ledger $from
                 dict set Ledger $from $stanza
                 if {[dict size $Ledger] > $LEDGER_MAX} {
-                    dict unset Ledger [lindex [dict keys $Ledger] 0]
+                    # The oldest key alone: [dict keys] listed them all,
+                    # per presence once the ledger is full.
+                    dict for {oldest -} $Ledger break
+                    dict unset Ledger $oldest
                 }
             }
             unavailable - error {

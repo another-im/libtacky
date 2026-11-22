@@ -169,5 +169,24 @@ perf::case F04 "200 set_thumbnail calls of 200 bytes, the cache under its bound 
     }
 }
 
+# F05
+
+perf::case F05 "presences of new full JIDs into a presence ledger full at its cap of 5000 -- N = presences fed" \
+    {small 1000 big 50000 insane 500000} {
+    set c [pf_client]
+    for {set i 0} {$i < 5000} {incr i} {
+        $c LedgerNote [dict create tag presence ns jabber:client \
+            attrs [dict create from fill$i@test.example.com/r] children {} text ""]
+    }
+    set stanzas [lmap i [lsearch -all [lrepeat $n x] x] {
+        dict create tag presence ns jabber:client \
+            attrs [dict create from p$n-$i@test.example.com/r] children {} text ""
+    }]
+} {
+    foreach s $stanzas { $c LedgerNote $s }
+} {
+    unset stanzas
+}
+
 file delete -force -- $::pf_work
 exit 0

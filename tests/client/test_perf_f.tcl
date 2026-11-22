@@ -246,5 +246,25 @@ test perf-f04-a-thumbnail-that-fits-sorts-nothing \
             new=[string length [dict get [$::_client file get_thumbnail -path /p/new.png] data]]
     } -result {sorts=0 evicting=1 kept=19 new=300}
 
+# F05: the presence ledger evicts its oldest without listing it
+
+test perf-f05-a-full-ledger-drops-its-oldest-without-listing-its-keys \
+    {past LEDGER_MAX the oldest presence goes, and the ledger's keys are never listed for it} \
+    {*}$file_env -body {
+        set saved $::tacky_client::LEDGER_MAX
+        set ::tacky_client::LEDGER_MAX 3
+        try {
+            set lists [pf_calls dict {
+                foreach r {a b c d e} {
+                    $::_client LedgerNote [dict create tag presence ns jabber:client \
+                        attrs [dict create from peer@test.example.com/$r] children {} text ""]
+                }
+            } {dict keys *}]
+        } finally {
+            set ::tacky_client::LEDGER_MAX $saved
+        }
+        list keys_listed=$lists [dict keys [set [$::_client info vars Ledger]]]
+    } -result {keys_listed=0 {peer@test.example.com/c peer@test.example.com/d peer@test.example.com/e}}
+
 file delete -force -- $::pf_dir
 cleanupTests
