@@ -298,11 +298,24 @@ proc ::tacky::xmpp::component::lease::Deliver {L} {
     variable Leases
     if {![info exists Leases($L)]} return
     S $L deliver ""
+    # Read through a cursor (ehead), as component.tcl's Deliver: a pop held
+    # the queue while the event was delivered, and each event queued
+    # meanwhile copied the rest of it.
     while {[info exists Leases($L)]} {
-        set q [G $L events]
-        if {![llength $q]} return
-        S $L events [lrange $q 1 end]
-        lassign [lindex $q 0] event info
+        set i [dict getdef $Leases($L) ehead 0]
+        if {$i >= [llength [G $L events]]} {
+            S $L events {}
+            S $L ehead 0
+            return
+        }
+        set item [lindex [G $L events] $i]
+        incr i
+        if {$i >= 64 && 2 * $i >= [llength [G $L events]]} {
+            S $L events [lrange [G $L events] $i end]
+            set i 0
+        }
+        S $L ehead $i
+        lassign $item event info
         if {[catch {{*}[G $L cmd] $L $event $info} msg opts]} {
             catch {{*}[interp bgerror {}] $msg $opts}
         }

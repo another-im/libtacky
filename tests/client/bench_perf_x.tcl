@@ -145,3 +145,19 @@ perf::case X04 "MUC service: the mentions of 100 reflected groupchat messages --
     for {set i 0} {$i < 100} {incr i} { ::tacky::xmpp::mucservice::Mentions $H $k $node }
 }
 
+# X05 ---------------------------------------------------------------------
+
+perf::case X05 "component: an event burst, each of the first N delivered queuing one more -- N = events queued (2xN delivered)" \
+    {small 100 big 10000 insane 200000} {
+    set H [tacky::xmpp::component new -domain x.example.test -secret s -host 127.0.0.1 -port 1 \
+        -command [list apply {{n h ev} {
+            if {[dict getdef $ev type ""] ne "perf"} return
+            if {[incr ::px_n] <= $n} { ::tacky::xmpp::component::Emit $h [dict create type perf] }
+            if {$::px_n == 2 * $n} { set ::px_done 1 }
+        }} $n]]
+    set ::px_n 0
+} {
+    for {set i 0} {$i < $n} {incr i} { ::tacky::xmpp::component::Emit $H [dict create type perf] }
+    vwait ::px_done
+}
+

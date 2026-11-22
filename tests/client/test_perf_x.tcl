@@ -412,4 +412,44 @@ test perf-x04-a-message-with-no-mention-asks-no-occupant-id \
             [lmap m $ms { list [dict get $m kind] [dict getdef $m mid ""] }]
     } -result {0 {{} {} {} {} {}} 1 {{user u7@example.test}}}
 
+# X05 ---- the component's event queue ----------------------------------------------
+
+namespace eval ::perfx {
+    variable slices 0
+    proc onLrange {cmd op} {
+        variable slices
+        if {![catch {llength [lindex $cmd 1]} n] && $n > 100} { incr slices }
+    }
+}
+
+test perf-x05-a-burst-of-events-is-delivered-without-slicing-the-queue-per-event \
+    {1000 events queued, each of the first 1000 delivered queuing one more: all 2000 reach the handler in order, the queue sliced a few times (it was sliced, and its rest copied, per event)} \
+    -body {
+        set ::perfx::seen {}
+        set ::perfx::n 0
+        set H [tacky::xmpp::component new -domain x.example.test -secret s -host 127.0.0.1 -port 1 \
+            -command {apply {{h ev} {
+                if {[dict getdef $ev type ""] ne "perf"} return
+                lappend ::perfx::seen [dict get $ev i]
+                if {[incr ::perfx::n] <= 1000} {
+                    ::tacky::xmpp::component::Emit $h [dict create type perf i [expr {999 + $::perfx::n}]]
+                }
+                if {$::perfx::n == 2000} { set ::perfx::done 1 }
+            }}}]
+        for {set i 0} {$i < 1000} {incr i} {
+            ::tacky::xmpp::component::Emit $H [dict create type perf i $i]
+        }
+        set ::perfx::slices 0
+        trace add execution ::lrange enter ::perfx::onLrange
+        after 5000 {set ::perfx::done 0}
+        vwait ::perfx::done
+        trace remove execution ::lrange enter ::perfx::onLrange
+        tacky::xmpp::component destroy $H
+        set inOrder 1
+        for {set i 0} {$i < 2000} {incr i} {
+            if {[lindex $::perfx::seen $i] != $i} { set inOrder 0; break }
+        }
+        list [llength $::perfx::seen] $inOrder [expr {$::perfx::slices < 50}]
+    } -result {2000 1 1}
+
 cleanupTests

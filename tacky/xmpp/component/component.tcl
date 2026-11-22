@@ -567,8 +567,10 @@ proc ::tacky::xmpp::component::Warm {H node} {
                 }
                 return 1
             }
-            lappend held $node
-            Set $H held $held
+            unset held
+            # appended in place: a copy of what is held per message held
+            # was O(n^2) up to -warming-hold
+            dict lappend ::tacky::xmpp::component::State($H) held $node
             return 1
         }
         presence {
@@ -683,14 +685,30 @@ proc ::tacky::xmpp::component::Queue {H item} {
     }
 }
 
+# The queue is read through a cursor (ehead), not popped: a pop
+# (`lrange $q 1 end`) held the queue's storage while the item was
+# delivered, so every event a handler queued meanwhile copied all the rest
+# of it, O(n^2) over a burst. The read part goes once it is half the
+# queue. A delivery nested in a handler (one that enters the event loop)
+# carries on from the same cursor, in order.
 proc ::tacky::xmpp::component::Deliver {H} {
     if {![Exists $H]} return
     Set $H deliver ""
     while {[Exists $H]} {
-        set q [Get $H events]
-        if {![llength $q]} return
-        Set $H events [lrange $q 1 end]
-        lassign [lindex $q 0] kind a b
+        set i [Get $H ehead 0]
+        if {$i >= [llength [Get $H events]]} {
+            Set $H events {}
+            Set $H ehead 0
+            return
+        }
+        set item [lindex [Get $H events] $i]
+        incr i
+        if {$i >= 64 && 2 * $i >= [llength [Get $H events]]} {
+            Set $H events [lrange [Get $H events] $i end]
+            set i 0
+        }
+        Set $H ehead $i
+        lassign $item kind a b
         if {$kind eq "ev"} {
             set code [catch {{*}[Get $H cmd] $H $a} msg opts]
         } else {
