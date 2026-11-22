@@ -24,7 +24,8 @@
 #       -command CB ?-onerror ECB?
 #         -> {status N body TEXT url U}
 #   tacky http download -id ID -url U ?-path FILE? ?-max_bytes N? ?-headers {...}?
-#       ?-timeout_ms MS? ?-acc JID? ?-auto 0|1? ?-from JID? ?-sticker 0|1?
+#       ?-timeout_ms MS? ?-acc JID? ?-auto 0|1? ?-from JID? ?-occupant_id ID?
+#       ?-sticker 0|1?
 #       -command CB ?-onerror ECB?
 #         -> {status N size N url U path FILE data BYTES}
 #   tacky http cancel   -id ID
@@ -51,7 +52,10 @@
 #   request follows any, ten deep. `-auto 1` marks an automatic fetch: the
 #   sender (-from) must be one `attachment_autofetch` admits (under
 #   contacts, the default, a contact or ourselves, wherever the URL is; a
-#   room's occupant is no contact; anyone admits any sender), and the URL and
+#   room's occupant (-from room/nick, -occupant_id the message's) as the
+#   contact the room shows behind them, and a sender the user trusts for
+#   auto-download as a contact, since 1.3.0-beta6 (file.tcl AdmitsSender);
+#   anyone admits any sender), and the URL and
 #   every redirect must be the account's domain or below it unless
 #   `attachment_autofetch_foreign` allows any host (MEDIA.md §5.4, the gate
 #   file.tcl applies to its own downloads), and a refused hop is never
@@ -188,7 +192,7 @@ snit::type tacky_http {
 
     method download {args} {
         array set o [$self Options download {-url "" -path "" -max_bytes 0 -headers {}
-            -timeout_ms 0 -acc "" -auto 0 -from "" -sticker 0 -id ""} $args]
+            -timeout_ms 0 -acc "" -auto 0 -from "" -occupant_id "" -sticker 0 -id ""} $args]
         if {$o(-id) eq ""} { error "http download: -id is required" }
         $self Check download o
         if {![string is integer -strict $o(-max_bytes)] || $o(-max_bytes) < 0} {
@@ -205,13 +209,13 @@ snit::type tacky_http {
         set max $o(-max_bytes)
         if {$o(-auto) && $o(-sticker)} {
             if {$o(-acc) eq ""} { error "http download: -auto needs -acc" }
-            set why [$self StickerRefusal $o(-acc) $o(-url) $o(-from)]
+            set why [$self StickerRefusal $o(-acc) $o(-url) $o(-from) $o(-occupant_id)]
             if {$why ne ""} { error "autofetch refused: $why" }
             set rule [list -public 1]
             set max [expr {$max == 0 ? $STICKER_MAX : min($max, $STICKER_MAX)}]
         } elseif {$o(-auto)} {
             if {$o(-acc) eq ""} { error "http download: -auto needs -acc" }
-            set why [$self AutofetchRefusal $o(-acc) $o(-url) $o(-from)]
+            set why [$self AutofetchRefusal $o(-acc) $o(-url) $o(-from) $o(-occupant_id)]
             if {$why ne ""} { error "autofetch refused: $why" }
             set rule [list -redirect-allowed [mymethod AutofetchHop $o(-acc)]]
             # Beyond the account's own server, public-only (file.tcl
@@ -489,12 +493,14 @@ snit::type tacky_http {
     # "" when it is: the gate file.tcl's AutofetchRefusal keeps for `file
     # download -auto`. `attachment_autofetch` never refuses all; otherwise
     # the sender must be one the policy admits -- under `contacts` (the
-    # default) a mutual contact (subscription both, since 1.2.5) or
-    # ourselves, which only the account's client can tell, so without a
+    # default) a mutual contact (subscription both, since 1.2.5),
+    # ourselves, or a trusted sender (since 1.3.0-beta6; in a room the
+    # occupant judged by the real JID the room shows, file.tcl
+    # AdmitsSender), which only the account's client can tell, so without a
     # client built or a sender named it is refused -- wherever the url is,
     # and the url on the account's own server (its domain or below) unless
     # `attachment_autofetch_foreign` allows any.
-    method AutofetchRefusal {acc url from} {
+    method AutofetchRefusal {acc url from {occId ""}} {
         set v ""
         catch {set v [$options(-owner) setting get -key attachment_autofetch]}
         set policy [tacky_autofetch_policy $v]
@@ -503,7 +509,7 @@ snit::type tacky_http {
             set client ""
             catch {set client [$options(-owner) account live_client -acc $acc]}
             if {$from eq "" || $client eq ""
-                    || [catch {$client file SenderIsContact $from 1} is] || !$is} {
+                    || [catch {$client file AdmitsSender $from $occId} is] || !$is} {
                 return "[expr {$from eq "" ? "no sender named" : "$from is not a mutual contact"}]\
                     (attachment_autofetch is contacts)"
             }
@@ -520,7 +526,7 @@ snit::type tacky_http {
     # too) a mutual contact (subscription both, since 1.2.5) or ourselves
     # wherever the URL is, anyone any sender, never none; https only (an
     # aesgcm:// share is fetched by its https form). The dial to the public internet only is the transfer's.
-    method StickerRefusal {acc url from} {
+    method StickerRefusal {acc url from {occId ""}} {
         set v ""
         catch {set v [$options(-owner) setting get -key attachment_autofetch_stickers]}
         set policy [tacky_autofetch_policy $v]
@@ -533,7 +539,7 @@ snit::type tacky_http {
         set client ""
         catch {set client [$options(-owner) account live_client -acc $acc]}
         if {$from eq "" || $client eq ""
-                || [catch {$client file SenderIsContact $from 1} is] || !$is} {
+                || [catch {$client file AdmitsSender $from $occId} is] || !$is} {
             return "[expr {$from eq "" ? "no sender named" : "$from is not a mutual contact"}]\
                 (attachment_autofetch_stickers is contacts)"
         }

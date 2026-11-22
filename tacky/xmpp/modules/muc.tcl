@@ -114,6 +114,10 @@
 #   $client muc KnownOccupantId $room $realBareJid
 #     ;# the occupant id the room last vouched for them, "" if unknown: a
 #     ;# mention of someone not here
+#   $client muc SenderRealJid $room $nick $occupantId
+#     ;# the real bare JID behind a room message's sender, "" when the room
+#     ;# shows none: by the occupant id (learnt, or the occupant here under
+#     ;# it), else the occupant here under $nick; never the nick's words
 #   $client muc NickOfMention $room $occupantId $realBareJid
 #     ;# the nick of the occupant here a XEP-0513 mention names, by the
 #     ;# occupant id the room vouches for or else by real JID; "" if none
@@ -3879,6 +3883,34 @@ snit::type tacky_muc {
             muc_occupant [list $roomJid $occId]]}
         dict set KnownOccupants($roomJid) $occId $real
         return $real
+    }
+
+    # The real bare JID behind a room message's sender (room/$nick, the
+    # message's occupant id $occId as the row keeps it: one the room
+    # vouched for), for a judgement about the person -- file.tcl's
+    # auto-download gate, since 1.3.0-beta6. By the occupant id when the
+    # message carried one: the real JID learnt for it (LearnOccupant), else
+    # the occupant here now under that id where the room vouches for ids;
+    # without an id, the occupant here now under the nick. "" when the room
+    # shows no real JID for them (an anonymous room, a semi-anonymous one
+    # where we are no moderator, an id never seen with a JID). Never the
+    # nick's own words, and never a nick whose occupant carries another id.
+    method SenderRealJid {roomJid nick occId} {
+        set roomJid [jid norm $roomJid]
+        set occs [$self OccupantsOf $roomJid]
+        if {$occId ne ""} {
+            set real [$self OccupantJid $roomJid $occId]
+            if {$real ne ""} { return $real }
+            if {![$self TrustsOccupantId $roomJid]} { return "" }
+            dict for {n occ} $occs {
+                if {[dict getdef $occ occupant_id ""] eq $occId} {
+                    return [$self OccupantRealJid $occ]
+                }
+            }
+            return ""
+        }
+        if {$nick eq "" || ![dict exists $occs $nick]} { return "" }
+        return [$self OccupantRealJid [dict get $occs $nick]]
     }
 
     # The occupant id the room vouched for $real's bare JID, as the roster
