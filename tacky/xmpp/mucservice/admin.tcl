@@ -73,7 +73,7 @@ proc ::tacky::xmpp::mucservice::AdminGetting {H req room} {
                 set it [list -role $role -affiliation [dict get $e affiliation] -nick [dict get $e nick]]
                 set j [Getd $e jid]
                 if {$j eq ""} {
-                    dict for {f s} [RGet $k sessions] { if {[dict get $s mid] eq $mid} { set j $f; break } }
+                    set j [lindex [MidSessions $k $mid] 0]
                 }
                 # a real JID only to whom presence would show it
                 if {$j ne "" && [SeesJid $k $from $mid]} { lappend it -jid $j }

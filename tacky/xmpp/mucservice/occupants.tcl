@@ -49,6 +49,45 @@ proc ::tacky::xmpp::mucservice::MidOf {k full} {
     dict get $s mid
 }
 
+# The room's sessions are written through these two alone, which keep its
+# `bymid` (mid -> {full 1}, each in the sessions' own order) beside them:
+# an occupant's sessions are then a lookup, not a walk over the room's
+# every session (a presence to S sessions walked them S times).
+proc ::tacky::xmpp::mucservice::SessionSet {k from s} {
+    set was [MidOf $k $from]
+    RSet $k [list sessions $from] $s
+    set mid [dict get $s mid]
+    if {$was eq $mid} return
+    if {$was ne ""} { BymidUnset $k $was $from }
+    if {$was eq ""} {
+        RSet $k [list bymid $mid $from] 1
+    } else {
+        # A session that keeps its place among the sessions but changes
+        # occupant: its new occupant's list again in the sessions' order.
+        set l {}
+        dict for {f sv} [RGet $k sessions] {
+            if {[dict get $sv mid] eq $mid} { dict set l $f 1 }
+        }
+        RSet $k [list bymid $mid] $l
+    }
+}
+
+proc ::tacky::xmpp::mucservice::SessionUnset {k from} {
+    set mid [MidOf $k $from]
+    RUnset $k [list sessions $from]
+    if {$mid ne ""} { BymidUnset $k $mid $from }
+}
+
+proc ::tacky::xmpp::mucservice::BymidUnset {k mid from} {
+    RUnset $k [list bymid $mid $from]
+    if {![dict size [RGet $k [list bymid $mid]]]} { RUnset $k [list bymid $mid] }
+}
+
+# Occupant MID's sessions (full JIDs) in the order the room holds them.
+proc ::tacky::xmpp::mucservice::MidSessions {k mid} {
+    dict keys [RGet $k [list bymid $mid]]
+}
+
 # Whether the receiver TO (a session) may see occupant MID's real JID:
 # its own always; else what the backend said of the receiver (its member
 # dict's sees_jids), and when it said nothing a non-anonymous room or a
@@ -89,7 +128,7 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
         set real $to
     } elseif {$real eq ""} {
         # an XMPP member's first session
-        dict for {f s} [RGet $k sessions] { if {[dict get $s mid] eq $mid} { set real $f; break } }
+        set real [lindex [MidSessions $k $mid] 0]
     }
     set see [expr {$real ne "" && [SeesJid $k $to $mid]}]
     j presence {*}$attrs {
@@ -311,7 +350,7 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
     dict set e status [xsearch $node status -get body]
     RSet $k [list occ $mid] $e
     RSet $k [list nicks [Fold $got]] $mid
-    RSet $k [list sessions $from] [dict create mid $mid nick $got]
+    SessionSet $k $from [dict create mid $mid nick $got]
     # XEP-0463: the lists' version first when asked.
     set mav ""
     set mx [lindex [xsearch $x mav -ns $NS_MAV] 0]
@@ -433,7 +472,7 @@ proc ::tacky::xmpp::mucservice::ForgetViewer {H k viewer} {
     set mids {}
     dict for {f s} [RGet $k sessions] {
         if {[Bare $f] ne $viewer} continue
-        RUnset $k [list sessions $f]
+        SessionUnset $k $f
         lappend mids [dict get $s mid]
     }
     foreach mid [lsort -unique $mids] { Gone $H $k $mid {} }
@@ -445,7 +484,7 @@ proc ::tacky::xmpp::mucservice::Leave {H k from say {status ""}} {
     set mid [MidOf $k $from]
     if {$mid eq ""} return
     if {$say} { Send $H [OccPresence $H $k $mid $from -type unavailable -codes {110}] }
-    RUnset $k [list sessions $from]
+    SessionUnset $k $from
     catch {Call $H left [RoomOf $k] $from $mid}
     Gone $H $k $mid {}
 }
@@ -455,7 +494,7 @@ proc ::tacky::xmpp::mucservice::Ghost {H k from} {
     set mid [MidOf $k $from]
     if {$mid eq ""} return
     Log $H debug "[RoomOf $k]: $from bounced a stanza, out of the room"
-    RUnset $k [list sessions $from]
+    SessionUnset $k $from
     catch {Call $H left [RoomOf $k] $from $mid}
     Gone $H $k $mid {333}
 }
@@ -463,9 +502,7 @@ proc ::tacky::xmpp::mucservice::Ghost {H k from} {
 # MID's last session may have left: when none is left, its unavailable to
 # the others and it is no occupant any more.
 proc ::tacky::xmpp::mucservice::Gone {H k mid codes} {
-    dict for {f s} [RGet $k sessions] {
-        if {[dict get $s mid] eq $mid} return
-    }
+    if {[llength [MidSessions $k $mid]]} return
     set e [RGet $k [list occ $mid]]
     if {$e eq ""} return
     Broadcast $H $k $mid -type unavailable -codes $codes -entry $e
@@ -482,9 +519,7 @@ proc ::tacky::xmpp::mucservice::Remove {H k mid codes args} {
     if {$aff ne ""} { dict set e affiliation $aff }
     Broadcast $H $k $mid -type unavailable -codes $codes -entry $e \
         -actor [Getd $args -actor] -reason [Getd $args -reason] -status [Getd $args -status]
-    dict for {f s} [RGet $k sessions] {
-        if {[dict get $s mid] eq $mid} { RUnset $k [list sessions $f] }
-    }
+    foreach f [MidSessions $k $mid] { SessionUnset $k $f }
     RUnset $k [list occ $mid]
     if {[RGet $k [list nicks [Fold [dict get $e nick]]]] eq $mid} { RUnset $k [list nicks [Fold [dict get $e nick]]] }
 }
@@ -527,9 +562,7 @@ proc ::tacky::xmpp::mucservice::Renamed {H k mid new {asker ""} {id ""}} {
     RUnset $k [list nicks [Fold $old]]
     RSet $k [list occ $mid nick] $new
     RSet $k [list nicks [Fold $new]] $mid
-    dict for {f s} [RGet $k sessions] {
-        if {[dict get $s mid] eq $mid} { RSet $k [list sessions $f nick] $new }
-    }
+    foreach f [MidSessions $k $mid] { RSet $k [list sessions $f nick] $new }
     foreach to [Sessions $k] {
         set own [expr {[MidOf $k $to] eq $mid}]
         set c [expr {$own ? ($to eq $asker ? {110 210} : {110}) : {}}]

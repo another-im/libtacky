@@ -902,8 +902,7 @@ proc ::tacky::xmpp::mucservice::api::Occupants {H room args} {
     set k [K $H [Bare $room] $viewer]
     set out {}
     dict for {mid e} [RGet $k occ] {
-        set s {}
-        dict for {f sv} [RGet $k sessions] { if {[dict get $sv mid] eq $mid} { lappend s $f } }
+        set s [MidSessions $k $mid]
         lappend out [dict create mid $mid nick [dict get $e nick] jid [Getd $e jid] \
             affiliation [dict get $e affiliation] role [dict get $e role] sessions $s]
     }
@@ -916,11 +915,8 @@ proc ::tacky::xmpp::mucservice::api::Sessions {H room args} {
     Check $H
     set k [K $H [Bare $room] [Bare [Getd $args -viewer]]]
     set mid [Getd $args -mid]
-    set out {}
-    dict for {f s} [RGet $k sessions] {
-        if {$mid eq "" || [dict get $s mid] eq $mid} { lappend out $f }
-    }
-    return $out
+    if {$mid ne ""} { return [MidSessions $k $mid] }
+    ::tacky::xmpp::mucservice::Sessions $k
 }
 
 # Every session and room of VIEWER forgotten with nothing sent to it (its

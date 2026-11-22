@@ -262,4 +262,114 @@ test perf-x02-b-a-forwarded-keys-sender-is-the-one-every-user-row-would-name \
             [::perfx::sender [c matrix UsersByCurve CG] CG EG]
     } -result {1 1 1 1 1 1 1 1 {@a D} {@c/d:x.org E} {@g*:x.org G}}
 
+# ---- shared by X03 and X04: the MUC service's rig ----------------------------------
+
+# The rig of mucservice_rig.tcl, in a namespace of its own (its global
+# `iq` would shadow the client's).
+namespace eval ::perfx::muc {
+    variable D muc.example.test
+    variable ROOM r1@muc.example.test
+    variable H ""
+    variable M ""
+    proc onEvent {h ev} {}
+    proc settle {ms} {
+        set ::perfx::muc::settled 0
+        after $ms {set ::perfx::muc::settled 1}
+        vwait ::perfx::muc::settled
+    }
+    proc up {} {
+        variable D
+        variable ROOM
+        variable H
+        variable M
+        fakepeer create ::perfx::muc::peer -domain $D -component-secret s3cret
+        set H [tacky::xmpp::component new -domain $D -secret s3cret -host 127.0.0.1 \
+            -port [peer port] -command ::perfx::muc::onEvent -backoff {50}]
+        set M [tacky::xmpp::mucservice::mem new]
+        tacky::xmpp::mucservice::mem room $M $ROOM {name "Room One"}
+        tacky::xmpp::mucservice::mem member $M $ROOM owner@example.test owner
+        tacky::xmpp::mucservice serve $H [tacky::xmpp::mucservice::mem backend $M]
+        tacky::xmpp::component connect $H
+        peer wait ready 2000
+        settle 50
+        peer forget
+    }
+    proc cleanup {} {
+        variable H
+        variable M
+        catch {tacky::xmpp::mucservice unserve $H}
+        catch {tacky::xmpp::component destroy $H}
+        catch {peer destroy}
+        catch {tacky::xmpp::mucservice::mem destroy $M}
+    }
+    proc xml {s} { peer send-xml $s }
+    proc gather {{ms 250}} {
+        set out {}
+        while 1 {
+            set e [peer wait stanza $ms]
+            if {$e eq ""} break
+            lappend out [lindex $e 1]
+        }
+        return $out
+    }
+}
+
+namespace eval ::perfx {
+    # N users in room r1, each with one session.
+    proc crowd {n} {
+        for {set i 0} {$i < $n} {incr i} {
+            muc::xml "<presence from='u$i@example.test/r' to='$muc::ROOM/U$i' id='j$i'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+        }
+        muc::gather 400
+    }
+}
+
+# X03 ---- an occupant's sessions -------------------------------------------------
+
+namespace eval ::perfx {
+    variable walked 0
+    proc onRGet {cmd code result op} {
+        variable walked
+        if {[lindex $cmd 2] eq "sessions"} { incr walked [dict size $result] }
+    }
+    # The session entries SCRIPT fetched whole (RGet K sessions).
+    proc walked {script} {
+        variable walked 0
+        trace add execution ::tacky::xmpp::mucservice::RGet leave ::perfx::onRGet
+        try {
+            uplevel 1 $script
+        } finally {
+            trace remove execution ::tacky::xmpp::mucservice::RGet leave ::perfx::onRGet
+        }
+        return $walked
+    }
+}
+
+test perf-x03-a-status-change-walks-the-sessions-once-not-once-per-session \
+    {30 occupants of one session each: the presence of one the backend gave no JID goes to all 30 as before (its session's JID where the room shows it), fetching the room's sessions about once a receiver (each receiver's presence fetched them all and walked them to the occupant's first session); a leave and a kick take its sessions out of the index too} \
+    -cleanup ::perfx::muc::cleanup -body {
+        namespace upvar ::perfx::muc H H ROOM ROOM
+        ::perfx::muc::up
+        ::perfx::crowd 30
+        set k [::tacky::xmpp::mucservice::K $H $ROOM ""]
+        # An occupant the backend names no JID for (the memory backend
+        # names one): its sessions say it.
+        ::tacky::xmpp::mucservice::RSet $k [list occ u28@example.test jid] ""
+        set n [::perfx::walked {
+            foreach to [::tacky::xmpp::mucservice::Sessions $k] {
+                lappend ps [::tacky::xmpp::mucservice::OccPresence $H $k u28@example.test $to]
+            }
+        }]
+        set jids [lsort -unique [lmap p $ps { xsearch $p x item -get @jid }]]
+        ::perfx::muc::xml "<presence from='u28@example.test/r' to='$ROOM/U28' type='unavailable'/>"
+        ::perfx::muc::gather
+        set kicked [::tacky::xmpp::mucservice::MidOf $k u4@example.test/r]
+        ::tacky::xmpp::mucservice::Remove $H $k u4@example.test 307
+        list [expr {$n <= 2 * 30}] [llength $ps] $jids \
+            [tacky::xmpp::mucservice sessions $H $ROOM -mid u28@example.test] \
+            [tacky::xmpp::mucservice sessions $H $ROOM -mid u4@example.test] $kicked \
+            [tacky::xmpp::mucservice sessions $H $ROOM -mid u5@example.test] \
+            [llength [tacky::xmpp::mucservice sessions $H $ROOM]]
+    } -result {1 30 {{} u28@example.test/r} {} {} u4@example.test u5@example.test/r 28}
+
 cleanupTests

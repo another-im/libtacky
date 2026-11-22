@@ -483,8 +483,7 @@ proc ::tacky::xmpp::mucservice::Private {H k from node} {
     set probe $out
     dict set probe attrs to $room/[RGet $k [list occ $target nick]]
     V $H post $room $mid pm $probe {*}[Cx $H from $from]
-    dict for {f sv} [RGet $k sessions] {
-        if {[dict get $sv mid] ne $target} continue
+    foreach f [MidSessions $k $target] {
         dict set out attrs to $f
         Send $H $out
     }

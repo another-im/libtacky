@@ -99,3 +99,39 @@ perf::case X02 "Matrix senderUntrusted and RoomOfSession, 50 lookups each -- N =
     }
 }
 
+# ---- shared by X03 and X04: a served MUC room ----------------------------------
+
+# A MUC service on a component that never connects (nothing is sent), its
+# room r1 holding N occupants of one session each, written into the
+# room's state as joins leave it.
+proc px_room {n} {
+    set H [tacky::xmpp::component new -domain muc.example.test -secret s -host 127.0.0.1 -port 1 \
+        -command {apply {args {}}}]
+    tacky::xmpp::mucservice serve $H {apply {args {}}}
+    set k [::tacky::xmpp::mucservice::K $H r1@muc.example.test ""]
+    set setSession [expr {[llength [info commands ::tacky::xmpp::mucservice::SessionSet]]
+        ? "::tacky::xmpp::mucservice::SessionSet" : ""}]
+    for {set i 0} {$i < $n} {incr i} {
+        # No JID from the backend: a presence names the occupant's session.
+        ::tacky::xmpp::mucservice::RSet $k [list occ u$i@example.test] [dict create nick U$i jid "" \
+            affiliation none role participant hats {} last 0 virtual 0 show "" status "" protected 0 seesjids ""]
+        ::tacky::xmpp::mucservice::RSet $k [list nicks u$i] u$i@example.test
+        set s [dict create mid u$i@example.test nick U$i]
+        if {$setSession ne ""} {
+            $setSession $k u$i@example.test/r $s
+        } else {
+            ::tacky::xmpp::mucservice::RSet $k [list sessions u$i@example.test/r] $s
+        }
+    }
+    list $H $k
+}
+
+# X03 -------------------------------------------------------------------------
+
+perf::case X03 "MUC service: the last-joined occupant's presence broadcast to the room -- N = sessions in the room (one per occupant)" \
+    {small 50 big 2000 insane 20000} {
+    lassign [px_room $n] H k
+} {
+    ::tacky::xmpp::mucservice::Broadcast $H $k u[expr {$n - 1}]@example.test
+}
+
