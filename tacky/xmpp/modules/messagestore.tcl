@@ -1916,17 +1916,28 @@ snit::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid
               AND (NOT $bySender OR sender_id=$senderId)
               AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
-                    AND m.chat_jid=$chatJid AND m.server_id=r.target_id)
+                    AND m.chat_jid=$chatJid AND m.server_id != '' AND m.server_id=r.target_id)
               AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
-                    AND m.chat_jid=$chatJid AND m.origin_id=r.target_id)
+                    AND m.chat_jid=$chatJid AND m.origin_id != '' AND m.origin_id=r.target_id)
               AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
-                    AND m.chat_jid=$chatJid AND m.own_id=r.target_id)
+                    AND m.chat_jid=$chatJid AND m.own_id != '' AND m.own_id=r.target_id)
               AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
                     AND m.chat_jid=$chatJid AND m.wire_id != '' AND m.wire_id=r.target_id)
             ORDER BY ts DESC}
     }
+    # OrphanReactions names each id only where the row has one (`!= ''`),
+    # which takes the id's partial index: without it every reaction of the
+    # chat walked the chat's rows, three times, twice per orphan filed. A
+    # reaction with an empty target_id (only a backup import files one) so
+    # counts as an orphan now, where a row with that id empty matched it.
+    # The orphans are looked for only when the reactions they are among
+    # (the reactor's, the chat's) are over the cap at all, as
+    # addPendingPatch counts first.
     proc CapOrphanReactions {db account chatJid senderId perSender perChat} {
         foreach {cap who} [list $perSender $senderId $perChat ""] {
+            if {[$db onecolumn {SELECT COUNT(*) FROM message_reaction
+                    WHERE account_id=$account AND chat_jid=$chatJid
+                      AND ($who = '' OR sender_id=$who)}] <= $cap} continue
             foreach {target sender} [lrange [OrphanReactions $db $account $chatJid $who] [expr {2 * $cap}] end] {
                 $db eval {DELETE FROM message_reaction WHERE account_id=$account
                     AND chat_jid=$chatJid AND target_id=$target AND sender_id=$sender}
