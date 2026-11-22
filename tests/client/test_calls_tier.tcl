@@ -106,6 +106,20 @@ proc tier_answer_extdisco {} {
         -to user@test.example.com/res -id $id {
         j services -ns urn:xmpp:extdisco:2
     }]
+    # A server with no services has the call tier walk the domain for a
+    # MUC2 service that offers them (extdisco.tcl): the domain lists none.
+    set id ""
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "iq"
+                && [xsearch $w query -ns http://jabber.org/protocol/disco#items -get node] ne ""} {
+            set id [xsearch $w -get @id]
+        }
+    }
+    if {$id eq ""} return
+    c.conn feed [j iq -type result -from test.example.com \
+        -to user@test.example.com/res -id $id {
+        j query -ns http://jabber.org/protocol/disco#items
+    }]
 }
 
 # The JMI action of a written message, its sid, and whether it announced an
