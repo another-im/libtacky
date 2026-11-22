@@ -191,6 +191,9 @@ namespace eval ::tacky::core::wire {
             permissions preview revoke_invite room rooms services set_nick
             set_overwrites set_subscription summary update_channel update_room
         }
+        muc2voice {
+            channel moderate set_deafen set_hand unwatch watch
+        }
         mucsub {
             subscribe subscribe_user subscribed subscribers subscriptions
             supported unsubscribe unsubscribe_user
@@ -711,6 +714,12 @@ namespace eval ::tacky::core::wire {
         muc2/summary {acc room}
         muc2/update_channel {acc jid}
         muc2/update_room {acc room}
+        muc2voice/channel {acc jid}
+        muc2voice/moderate {acc action jid occupant_id}
+        muc2voice/set_deafen {acc enabled jid}
+        muc2voice/set_hand {acc jid raised}
+        muc2voice/unwatch {acc jid}
+        muc2voice/watch {acc jid}
         mucsub/subscribe {acc jid nick}
         mucsub/subscribe_user {acc jid nick user_jid}
         mucsub/subscribed {acc jid}
@@ -1023,6 +1032,9 @@ namespace eval ::tacky::core::wire {
         muc2/summary {since dict}
         muc2/update_channel {hats list position int}
         muc2/update_room {public bool}
+        muc2voice/moderate {until int value bool}
+        muc2voice/set_deafen {enabled bool}
+        muc2voice/set_hand {raised bool}
         mucsub/subscribe {events list}
         nick/set {bookmarks bool}
         omemo/accept_identity {device int}
@@ -1485,6 +1497,12 @@ namespace eval ::tacky::core::wire {
         muc2/summary {acc jid room jid}
         muc2/update_channel {acc jid jid jid}
         muc2/update_room {acc jid room jid}
+        muc2voice/channel {acc jid jid jid}
+        muc2voice/moderate {acc jid jid jid to jid}
+        muc2voice/set_deafen {acc jid jid jid}
+        muc2voice/set_hand {acc jid jid jid}
+        muc2voice/unwatch {acc jid jid jid}
+        muc2voice/watch {acc jid jid jid}
         mucsub/subscribe {acc jid jid jid}
         mucsub/subscribe_user {acc jid jid jid user_jid jid}
         mucsub/subscribed {acc jid jid jid}

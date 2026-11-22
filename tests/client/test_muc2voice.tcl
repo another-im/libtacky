@@ -1,0 +1,582 @@
+# MUC2 voice channels, the client side (since 1.3.0,
+# tacky/xmpp/modules/muc2voice.tcl, the MUC2 service's
+# docs/protocol/muc2-voice-0.md): groupcall's verbs on a voice channel
+# routed here, the <join/> IQ and its token, the occupancy node as the
+# subscription gate, <state/>, <moderate/>, <leave/>, <moved/>, XEP-0482
+# invites with <voice/>, and the SFU half livekit.tcl's engine over
+# tacky::livekit alone (no MatrixRTC module needed): against an in-process
+# fake of the component and stubs of the native parts.
+#
+#   tacky::livekit         session stub recording every call (::vc::lk),
+#                          feed answering the events a test queued
+#   tacky::core::net::ws   connect recording its URL (::vc::ws)
+#   tacky::media           mockmedia
+# protocols: livekit
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mockmedia
+
+# ---- the native stubs -------------------------------------------------------------
+
+namespace eval ::vc::lk { variable Log {}; variable Feed {}; variable Seq 0 }
+proc ::vc::lk::calls {kind sub} {
+    set out {}
+    foreach e $::vc::lk::Log {
+        if {[lindex $e 0] eq $kind && [lindex $e 1] eq $sub} { lappend out [lrange $e 2 end] }
+    }
+    return $out
+}
+namespace eval ::tacky::livekit {}
+proc ::tacky::livekit::session {sub args} {
+    lappend ::vc::lk::Log [list session $sub {*}$args]
+    switch -- $sub {
+        new { return lk[incr ::vc::lk::Seq] }
+        connect_url { lassign $args h base jwt; return "$base/rtc?access_token=$jwt" }
+        feed { set e $::vc::lk::Feed; set ::vc::lk::Feed {}; return $e }
+        out - tick { return {} }
+        default { return "" }
+    }
+}
+proc ::tacky::livekit::cryptor {sub args} {
+    lappend ::vc::lk::Log [list cryptor $sub {*}$args]
+    return cr[incr ::vc::lk::Seq]
+}
+proc ::tacky::livekit::policy {sub args} {
+    lappend ::vc::lk::Log [list policy $sub {*}$args]
+    return {}
+}
+namespace eval ::tacky::livekit { namespace export session cryptor policy; namespace ensemble create }
+package provide tacky::livekit 0.1
+
+namespace eval ::vc::ws { variable Conns {}; variable Seq 0 }
+namespace eval ::tacky::core::net::ws {}
+proc ::tacky::core::net::ws::connect {url args} {
+    set h ::vc::ws::h[incr ::vc::ws::Seq]
+    lappend ::vc::ws::Conns [dict create url $url handle $h opts $args]
+    proc $h {sub args} {}
+    after idle [list {*}[dict get $args -command] $h [dict create ok 1]]
+    return $h
+}
+# The SFU's next frame: these LiveKit session events.
+proc ::vc::sfu {args} {
+    set ::vc::lk::Feed $args
+    set c [lindex $::vc::ws::Conns end]
+    {*}[dict get [dict get $c opts] -event] [dict get $c handle] [dict create type binary data FRAME]
+    pump
+}
+
+set vc_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222 -username user -password pass -resource res
+    -owner ::tacky
+} -bound-jid user@test.example.com/res -extra-setup {
+    fake_reset
+    mockmedia::reset
+    ::tacky::media open mock
+    set ::vc::lk::Log {}
+    set ::vc::lk::Seq 0
+    set ::vc::ws::Conns {}
+    [c cget -owner] setting set -key matrix_rtc_private_focus -value ""
+    # The room's channel list as a host reads it first (muc2 channels):
+    # both voice channels known as such, so groupcall routes them here.
+    foreach ch [list $::VC $::VC2] { c muc2 KeepChannel $ch [list room $::ROOM kind voice] }
+} -extra-cleanup {
+    catch {[c cget -owner] setting set -key matrix_rtc_private_focus -value ""}
+}]
+
+set NS https://ns.another.im/muc2/voice/0
+set NODE https://ns.another.im/muc2/voice/0#participants
+set M2 https://ns.another.im/muc2/0
+set ROOM proj@muc2.test.example.com
+set VC lounge@muc2.test.example.com
+set VC2 afk@muc2.test.example.com
+set ME occ-me
+set SFU wss://sfu.example.org
+
+# -- the fake component ---------------------------------------------------------
+#
+# ::handlers: TAG -> a lambda {iq payload} answering {result NODE} or {error
+# CONDITION ?TEXT? ?EXTRA?}; TAG the payload's name, a pubsub's
+# pubsub:<child>, a disco's info/items. ::seen: TAG -> the iqs asked.
+
+proc fake_reset {} {
+    set ::handlers {}
+    set ::answered {}
+    set ::seen {}
+    voice_defaults
+}
+
+proc on {tag lambda} { dict set ::handlers $tag $lambda }
+proc ok {{node ""}} { list result $node }
+proc Payload {iq} { lindex [dict get $iq children] 0 }
+
+proc TagOf {iq} {
+    set p [Payload $iq]
+    if {$p eq ""} { return "" }
+    set tag [dict get $p tag]
+    if {$tag eq "pubsub"} { return pubsub:[dict get [lindex [dict get $p children] 0] tag] }
+    if {$tag eq "query"} { return [lindex [split [dict get $p ns] #] end] }
+    return $tag
+}
+
+proc fake_run {} {
+    for {set round 0} {$round < 20} {incr round} {
+        set todo {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] ne "iq" || [xsearch $st -get @type] ni {get set}} continue
+            set id [xsearch $st -get @id]
+            if {$id in $::answered} continue
+            lappend ::answered $id
+            lappend todo $st
+        }
+        if {![llength $todo]} return
+        foreach st $todo {
+            set tag [TagOf $st]
+            dict lappend ::seen $tag $st
+            if {[dict exists $::handlers $tag]} {
+                set a [{*}[dict get $::handlers $tag] $st [Payload $st]]
+            } else {
+                set a {error feature-not-implemented}
+            }
+            Reply $st $a
+        }
+    }
+}
+
+proc Reply {iq answer} {
+    lassign $answer kind node text extra
+    set to [xsearch $iq -get @to]
+    set id [xsearch $iq -get @id]
+    if {$kind eq "result"} {
+        c.conn feed [j iq -type result -from $to -id $id { if {$node ne ""} { j #as-is $node } }]
+        return
+    }
+    set cond $node
+    c.conn feed [j iq -type error -from $to -id $id {
+        j error -type cancel {
+            j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$text ne ""} { j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text }
+            if {$extra ne ""} { j #as-is $extra }
+        }
+    }]
+}
+
+proc pump {} {
+    for {set i 0} {$i < 6} {incr i} { fake_run; update }
+    fake_run
+}
+
+proc asked {tag} { lindex [dict getdef $::seen $tag {}] end }
+proc nasked {tag} { llength [dict getdef $::seen $tag {}] }
+
+proc form {type fields} {
+    j x -ns jabber:x:data -type result {
+        j field -var FORM_TYPE -type hidden { j value -body $type }
+        foreach {var vals} $fields { j field -var $var { foreach v $vals { j value -body $v } } }
+    }
+}
+
+# A participant item's node.
+proc item {occ nick args} {
+    j item -id $occ {
+        j participant -ns $::NS -nick $nick -since 2026-11-22T10:00:00Z {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+            foreach f $args { j {*}$f -ns $::NS }
+        }
+    }
+}
+
+# The component's default answers: a voice channel's disco#info (E2EE
+# $::E2EE), the occupancy ($::ITEMS: {occ nick ..}), <join/> with a token.
+proc voice_defaults {} {
+    set ::E2EE none
+    set ::ITEMS [list $::ME me occ-bob bob]
+    set ::URL $::SFU
+    on info {apply {{iq p} {
+        set to [xsearch $iq -get @to]
+        if {$to ni [list $::VC $::VC2]} { return {error item-not-found} }
+        ok [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type audio-video -name Lounge
+            foreach f [list $::NS urn:xmpp:occupant-id:0 urn:xmpp:spaces:0] { j feature -var $f }
+            j #as-is [form ${::NS}#info [list voice#room $::ROOM voice#transport livekit \
+                voice#participants 2 voice#max 25 voice#video 1 voice#screen 1 voice#stage 0 voice#e2ee $::E2EE]]
+        }]
+    }}}
+    on pubsub:subscribe {apply {{iq p} {
+        ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j subscription -node $::NODE -jid user@test.example.com -subscription subscribed
+        }]
+    }}}
+    on pubsub:items {apply {{iq p} {
+        ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node $::NODE { foreach {o n} $::ITEMS { j #as-is [item $o $n] } }
+        }]
+    }}}
+    on join {apply {{iq p} {
+        ok [j join -ns $::NS -url $::URL -token JWT-V -identity $::ME \
+            -expires 2026-11-22T10:10:00Z -e2ee none]
+    }}}
+    on state {apply {{iq p} { ok }}}
+    on leave {apply {{iq p} { ok }}}
+    on moderate {apply {{iq p} { ok }}}
+}
+
+# Our join of the voice channel through groupcall, the SFU's JoinResponse
+# naming PARTICIPANTS ({sid identity ?tracks?} ..).
+proc joined {{participants {}} {video 0}} {
+    c groupcall join -jid $::VC -video $video
+    pump
+    ::vc::sfu [dict create type Joined sid PA-me identity $::ME ice_servers {} participants $participants]
+}
+
+proc emitted {event {kind ""}} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "groupcall" && [lindex $e 0] ne "muc2voice"} continue
+        if {[lindex $e 1] ne $event} continue
+        lappend out [lrange $e 2 end]
+    }
+    return $out
+}
+
+# The occupancy notification of the channel FROM: items and retracts.
+proc notify {from items {retracts {}}} {
+    c.conn feed [j message -from $from -to user@test.example.com/res -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node $::NODE {
+                foreach {o n} $items { j #as-is [item $o $n] }
+                foreach r $retracts { j retract -id $r }
+            }
+        }
+    }]
+    pump
+}
+
+# -- the parsers ------------------------------------------------------------------
+
+test muc2voice-an-item-is-parsed-into-its-flags \
+    {participant reads the nick, since, client and server flags with their moderator (a server mute per source: the microphone's, the camera's, the screen's), the hand's time and the stage flag; an occupant-id naming another than the item id is no item} \
+    -body {
+        set i [item occ-a ann {self-mute} {server-mute -media camera -by occ-mod} {server-mute -by occ-mod} {camera} {hand -since 2026-11-22T10:01:00Z}]
+        set p [::tacky::muc2voice::participant $i]
+        set bad [j item -id occ-a { j participant -ns $::NS -nick x { j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-b } }]
+        list [dict get $p occupant_id] [dict get $p nick] [expr {[dict get $p since] > 0}] \
+            [dict get $p self_mute] [dict get $p self_deaf] [dict get $p server_mute] [dict get $p server_mute_by] \
+            [dict get $p camera] [dict get $p screen] [dict get $p hand] [expr {[dict get $p hand_since] > [dict get $p since]}] \
+            [dict get $p server_mute_camera] [dict get $p server_mute_screen] \
+            [::tacky::muc2voice::participant $bad]
+    } -result {occ-a ann 1 1 0 1 occ-mod 1 0 1 1 1 0 {}}
+
+test muc2voice-a-join-answer-and-an-info-form-are-read \
+    {answer reads url, token, identity, expires and e2ee; info reads the #info form and refuses a disco#info without the voice feature} \
+    -body {
+        set a [::tacky::muc2voice::answer [j iq -type result { j join -ns $::NS -url wss://x -token T -identity I -expires 2026-11-22T10:10:00Z -e2ee none }]]
+        set q [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type audio-video -name L
+            j feature -var $::NS
+            j #as-is [form ${::NS}#info {voice#room r@s voice#max 9 voice#video 1 voice#screen 0 voice#e2ee none}]
+        }]
+        set i [::tacky::muc2voice::info $q]
+        set none [::tacky::muc2voice::info [j query -ns http://jabber.org/protocol/disco#info { j feature -var x }]]
+        list [dict get $a url] [dict get $a token] [dict get $a identity] [expr {[dict get $a expires] > 0}] [dict get $a e2ee] \
+            [dict get $i name] [dict get $i room] [dict get $i max] [dict get $i video] [dict get $i screen] \
+            [dict get $i transport] [dict get $i e2ee] $none
+    } -result {wss://x T I 1 none L r@s 9 1 0 livekit none {}}
+
+# -- routing ------------------------------------------------------------------------
+
+test muc2voice-groupcall-routes-a-voice-channel-of-the-rooms-list-here \
+    {a channel the room's space node lists as kind voice is muc2voice's: groupcall status says kind muc2voice and sfu; a text channel stays Muji's} \
+    {*}$vc_env -body {
+        on pubsub:items {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    foreach {jid kind} [list $::VC voice dev@muc2.test.example.com text] {
+                        j item -id $jid {
+                            j conference -ns urn:xmpp:bookmarks:1 -name $jid {
+                                j extensions { j channel -ns $::M2 -kind $kind }
+                            }
+                        }
+                    }
+                }
+            }]
+        }}}
+        c muc2 channels -room $ROOM -command [list apply {{r} {}}] -onerror [list apply {{e} {}}]
+        pump
+        set s [c groupcall status -jid $VC]
+        list [c groupcall Route $VC] [c groupcall Route dev@muc2.test.example.com] \
+            [dict get $s kind] [dict get $s mode] [c muc2 ChannelOf $VC]
+    } -result {muc2voice {} muc2voice sfu {room proj@muc2.test.example.com kind voice}}
+
+# -- joining ---------------------------------------------------------------------------
+
+test muc2voice-a-join-asks-the-token-and-dials-the-sfu-with-it \
+    {join reads the channel's disco#info, subscribes to and reads its occupancy, asks <join/> (no attribute) of the channel and dials the token's SFU URL with it; the JoinResponse is <Joined> with kind muc2voice and the focus, our <state/> goes out, and no MatrixRTC session is made} \
+    {*}$vc_env -body {
+        joined
+        set j [Payload [asked join]]
+        set e [lindex [emitted <Joined>] 0]
+        list [llength [lmap i [dict getdef $::seen info {}] { if {[xsearch $i -get @to] ne $::VC} continue; set i }]] \
+            [xsearch [asked pubsub:subscribe] -get @to] [xsearch [Payload [asked pubsub:subscribe]] subscribe -get @node] \
+            [xsearch [asked join] -get @to] [dict get $j ns] [dict size [dict get $j attrs]] \
+            [dict get [lindex $::vc::ws::Conns 0] url] [dict get $e -kind] [dict get $e -focus] \
+            [nasked state] [llength [dict get [Payload [asked state]] children]] [c groupcall in_call -jid $VC] \
+            [expr {![c has matrixrtc] || ![c matrixrtc InCall -jid $VC]}]
+    } -result [list 1 $VC $NODE $VC $NS 0 $SFU/rtc?access_token=JWT-V muc2voice [list type livekit url $SFU] 1 0 1 1]
+
+test muc2voice-an-encrypted-channel-is-refused-before-any-join \
+    {a channel whose voice#e2ee is mls is refused: a <Warning> with code no-e2ee and <Left>, no <join/>, no SFU dialled} \
+    {*}$vc_env -body {
+        set ::E2EE mls
+        c groupcall join -jid $VC
+        pump
+        set w [lindex [emitted <Warning>] 0]
+        list [dict get $w -code] [dict get $w -kind] [llength [emitted <Left>]] [nasked join] [llength $::vc::ws::Conns] \
+            [c groupcall in_call -jid $VC]
+    } -result {no-e2ee muc2voice 1 0 0 0}
+
+test muc2voice-a-full-channel-is-said-with-its-condition \
+    {a <join/> refused not-allowed with <channel-full/> is a <Warning> code channel-full in words, then <Left>; start's is <StartFailed> too} \
+    {*}$vc_env -body {
+        on join {apply {{iq p} { list error not-allowed "" [j channel-full -ns $::NS] }}}
+        c groupcall start -chat $VC
+        pump
+        set w [lindex [emitted <Warning>] 0]
+        list [dict get $w -code] [dict get $w -reason] [llength [emitted <StartFailed>]] [llength [emitted <Left>]] \
+            [llength $::vc::ws::Conns]
+    } -result {channel-full {The voice channel is full} 1 1 0}
+
+test muc2voice-a-refusal-for-a-non-member-or-a-ban-says-so \
+    {a <join/> refused forbidden with <not-member/> or <banned/> is a <Warning> whose code is the app condition, in words} \
+    {*}$vc_env -body {
+        set out {}
+        foreach app {not-member banned} {
+            set ::_emitted {}
+            on join [list apply {{app iq p} { list error forbidden "" [j $app -ns $::NS] }} $app]
+            c groupcall join -jid $VC
+            pump
+            set w [lindex [emitted <Warning>] 0]
+            lappend out [dict get $w -code] [dict get $w -reason]
+        }
+        set out
+    } -result {not-member {Only the room's members join its voice channels} banned {We are banned from this voice channel}}
+
+test muc2voice-a-channel-without-a-media-server-is-not-joined \
+    {voice#transport none (no LiveKit configured) is refused before any <join/>, with code sfu-down} \
+    {*}$vc_env -body {
+        on info {apply {{iq p} {
+            ok [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type audio-video -name Lounge
+                j feature -var $::NS
+                j #as-is [form ${::NS}#info [list voice#room $::ROOM voice#transport none voice#e2ee none]]
+            }]
+        }}}
+        c groupcall join -jid $VC
+        pump
+        list [dict get [lindex [emitted <Warning>] 0] -code] [nasked join]
+    } -result {sfu-down 0}
+
+test muc2voice-a-token-for-a-private-or-plain-sfu-is-refused \
+    {a token naming ws: or a loopback SFU is refused (focus-untrusted) unless matrix_rtc_private_focus is 1} \
+    {*}$vc_env -body {
+        set out {}
+        foreach url {ws://sfu.example.org wss://127.0.0.1:7880} {
+            set ::_emitted {}
+            set ::URL $url
+            c groupcall join -jid $VC
+            pump
+            lappend out [dict get [lindex [emitted <Warning>] 0] -code] [llength $::vc::ws::Conns]
+        }
+        [c cget -owner] setting set -key matrix_rtc_private_focus -value 1
+        c groupcall join -jid $VC
+        pump
+        lappend out [llength $::vc::ws::Conns]
+    } -result {focus-untrusted 0 focus-untrusted 0 1}
+
+# -- the occupancy gate --------------------------------------------------------------------
+
+test muc2voice-a-participant-not-in-the-occupancy-is-not-subscribed \
+    {someone at the SFU whose identity is no occupancy item is unsubscribed; once the component publishes their item, their tracks are subscribed and they are a peer} \
+    {*}$vc_env -body {
+        joined [list [dict create sid PA-me identity $ME] [dict create sid PA-b identity occ-bob] \
+            [dict create sid PA-x identity occ-x tracks [list [dict create sid TR-x kind audio source 2]]]]
+        set before [::vc::lk::calls session subscribe]
+        set peersBefore [lmap e [emitted <PeerJoined>] { dict get $e -sid }]
+        notify $VC [list occ-x xavier]
+        set after [::vc::lk::calls session subscribe]
+        list $before [lrange $after 1 end] $peersBefore [lmap e [emitted <PeerJoined>] { dict get $e -sid }]
+    } -result {{{lk1 TR-x 0}} {{lk1 TR-x 1}} occ-bob {occ-bob occ-x}}
+
+test muc2voice-an-occupancy-notification-from-elsewhere-is-not-taken \
+    {a notification of the node from another JID than the channel changes nothing; the channel's own retract makes the participant leave} \
+    {*}$vc_env -body {
+        joined
+        notify evil@elsewhere.example [list occ-x xavier]
+        set a [lmap e [emitted <PeerJoined>] { dict get $e -sid }]
+        notify $VC {} [list occ-bob]
+        list $a [lmap e [emitted <PeerLeft>] { dict get $e -sid }] \
+            [lmap p [c groupcall participants -jid $VC] { dict get $p sid }]
+    } -result {occ-bob occ-bob {}}
+
+test muc2voice-the-state-rows-carry-the-voice-flags \
+    {groupcall get's participant rows carry occupant_id and voice from the item, and the call's own voice and e2ee none} \
+    {*}$vc_env -body {
+        set ::ITEMS {}
+        joined
+        notify $VC {}
+        c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NODE {
+                    j #as-is [item occ-bob bob {server-mute -by occ-mod} {screen}]
+                    j #as-is [item $::ME me]
+                }
+            }
+        }]
+        pump
+        set st [lindex [c groupcall get -jid $VC] 0]
+        set p [lindex [dict get $st participants] 0]
+        list [dict get $st kind] [dict get $st e2ee] [dict get $st voice occupant_id] [dict get $st count] \
+            [dict get $p nick] [dict get $p occupant_id] [dict get $p voice server_mute] \
+            [dict get $p voice server_mute_by] [dict get $p voice screen] [dict get $p jid]
+    } -result {muc2voice none occ-me 2 bob occ-bob 1 occ-mod 1 {}}
+
+test muc2voice-watch-follows-a-channel-without-joining \
+    {watch subscribes and reads the occupancy, answering its rows with nicks; groupcall get then shows the channel idle with its participants} \
+    {*}$vc_env -body {
+        set ::ITEMS {occ-bob bob occ-ann ann}
+        set ::got NONE
+        c muc2voice watch -jid $VC -command [list apply {{r} { set ::got $r }}]
+        pump
+        set st [lindex [c groupcall get -jid $VC] 0]
+        list [lmap r $::got { dict get $r nick }] [dict get $st phase] [dict get $st count] \
+            [c pubsub subscribed $VC $NODE] [c groupcall in_call -jid $VC]
+    } -result {{bob ann} idle 2 muc2voice 0}
+
+# -- our state, moderation, leaving ---------------------------------------------------------
+
+test muc2voice-mute-deafen-and-hand-say-our-whole-state \
+    {set_mute, muc2voice set_deafen and set_hand each send <state/> with every flag that is on; deafening unsubscribes every participant's audio at the SFU and undeafening subscribes it again} \
+    {*}$vc_env -body {
+        joined [list [dict create sid PA-b identity occ-bob tracks [list [dict create sid TR-b kind audio source 2] \
+            [dict create sid TV-b kind video source 1]]]]
+        c groupcall set_mute -jid $VC -enabled 1
+        pump
+        c muc2voice set_deafen -jid $VC -enabled 1
+        pump
+        c muc2voice set_hand -jid $VC -raised 1
+        pump
+        set deaf [::vc::lk::calls session subscribe]
+        c muc2voice set_deafen -jid $VC -enabled 0
+        pump
+        set states [lmap s [lrange [dict get $::seen state] 1 end] { lmap c [dict get [Payload $s] children] { dict get $c tag } }]
+        list $states $deaf [lindex [::vc::lk::calls session subscribe] end] \
+            [dict get [lindex [c groupcall get -jid $VC] 0] voice self_deaf]
+    } -result {{self-mute {self-mute self-deaf} {self-mute self-deaf hand} {self-mute hand}} {{lk1 TR-b 0}} {lk1 TR-b 1} 0}
+
+test muc2voice-moderate-sends-one-action-and-says-a-refusal-in-words \
+    {moderate sends <moderate occupant-id/> with the action's element (server-mute value 0, ban until, move to, ban value 0, server-mute media screen); a refusal reaches -onerror in words} \
+    {*}$vc_env -body {
+        set ::err ""
+        set opts [list -command [list apply {{r} {}}] -onerror [list apply {{e} { set ::err $e }}]]
+        c muc2voice moderate -jid $VC -occupant_id occ-bob -action server_mute -value 0 {*}$opts
+        c muc2voice moderate -jid $VC -occupant_id occ-bob -action ban -until 1795341600000000 {*}$opts
+        c muc2voice moderate -jid $VC -occupant_id occ-bob -action move -to $VC2 {*}$opts
+        c muc2voice moderate -jid $VC -occupant_id occ-bob -action ban -value 0 {*}$opts
+        c muc2voice moderate -jid $VC -occupant_id occ-bob -action server_mute -media screen {*}$opts
+        pump
+        set got [lmap s [dict get $::seen moderate] {
+            set m [Payload $s]
+            set ch [lindex [dict get $m children] 0]
+            list [xsearch $m -get @occupant-id] [dict get $ch tag] [dict get $ch attrs]
+        }]
+        on moderate {apply {{iq p} { list error forbidden }}}
+        c muc2voice moderate -jid $VC -occupant_id occ-bob -action disconnect {*}$opts
+        pump
+        list $got $::err
+    } -result [list [list {occ-bob server-mute {value 0}} {occ-bob ban {until 2026-11-22T10:00:00Z}} [list occ-bob move [list to $VC2]] {occ-bob ban {value 0}} {occ-bob server-mute {media screen}}] {We may not do that to that member}]
+
+test muc2voice-a-server-mute-mutes-us-and-keeps-our-unmute-out \
+    {our own item server-muted mutes our microphone, and set_mute 0 is refused while it lasts} \
+    {*}$vc_env -body {
+        joined
+        notify $VC {}
+        c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NODE { j #as-is [item $::ME me {server-mute -by occ-mod}] }
+            }
+        }]
+        pump
+        set muted [dict get [lindex [c groupcall get -jid $VC] 0] muted]
+        list $muted [catch {c groupcall set_mute -jid $VC -enabled 0} e] $e
+    } -result {1 1 {set_mute: a moderator muted us in this voice channel}}
+
+test muc2voice-leave-tells-the-sfu-and-the-channel \
+    {leave sends LiveKit's leave and a courtesy <leave/>, and <Left> carries kind muc2voice} \
+    {*}$vc_env -body {
+        joined
+        c groupcall leave -jid $VC
+        pump
+        list [llength [::vc::lk::calls session leave]] [nasked leave] [xsearch [asked leave] -get @to] \
+            [dict get [lindex [emitted <Left>] 0] -kind] [c groupcall in_call -jid $VC]
+    } -result [list 1 1 $VC muc2voice 0]
+
+test muc2voice-a-rejoin-the-sfu-asks-for-takes-a-new-token \
+    {a LiveKit leave with action RECONNECT asks the channel for a new token with another <join/> and dials again} \
+    {*}$vc_env -body {
+        joined
+        ::vc::sfu [dict create type Leave action RECONNECT]
+        pump
+        list [nasked join] [llength $::vc::ws::Conns]
+    } -result {2 2}
+
+# -- moved, invites -----------------------------------------------------------------------------
+
+test muc2voice-a-move-takes-us-to-the-other-channel \
+    {a <moved to/> headline from the channel of our call is <Moved>, <Left> and a join of the channel named; one from another JID is not taken} \
+    {*}$vc_env -body {
+        joined
+        c.conn feed [j message -from evil@muc2.test.example.com -to user@test.example.com/res -type headline {
+            j moved -ns $::NS -to $::VC2
+        }]
+        pump
+        set a [llength [emitted <Moved>]]
+        c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+            j moved -ns $::NS -to $::VC2 -by occ-mod
+        }]
+        pump
+        set m [lindex [emitted <Moved>] 0]
+        list $a [dict get $m -to] [dict get $m -by] [llength [emitted <Left>]] [xsearch [asked join] -get @to] \
+            [c groupcall in_call -jid $VC] [c groupcall in_call -jid $VC2]
+    } -result [list 0 $VC2 occ-mod 1 $VC2 0 1]
+
+test muc2voice-an-invite-with-voice-is-a-call-row-naming-the-channel \
+    {an XEP-0482 invite with <voice channel/> is a call_invite row with voice and room the channel, and joining from it goes to the channel's <join/>} \
+    {*}$vc_env -body {
+        c.conn feed [j message -from friend@test.example.com/pc -to user@test.example.com/res -type chat -id inv1 {
+            j body -body "Come to voice"
+            j invite -ns urn:xmpp:call-invites:0 -id i-1 -video false { j voice -ns $::NS -channel $::VC }
+        }]
+        pump
+        set ::rows {}
+        c message history -chat friend@test.example.com -limit 5 -command [list apply {{r} { set ::rows $r }}]
+        pump
+        set row [lindex $::rows end]
+        set cnt [dict get $row content]
+        c groupcall join -chat friend@test.example.com -message_id [dict get $row id]
+        pump
+        list [dict get $cnt type] [dict get $cnt room] [dict get $cnt voice] [xsearch [asked join] -get @to]
+    } -result [list call_invite $VC 1 $VC]
+
+test muc2voice-groupcall-invite-sends-voice-to-the-contact \
+    {groupcall invite on a voice channel sends the contact an XEP-0482 <invite/> with <voice channel/>} \
+    {*}$vc_env -body {
+        joined
+        # The contact's chat in the clear (its OMEMO would wait for keys).
+        c omemo set_enabled -jid friend@test.example.com -value 0
+        c groupcall invite -jid $VC -to friend@test.example.com
+        pump
+        set m [lindex [lmap s [c.conn get_written] { if {[dict get $s tag] ne "message"} continue; set s }] end]
+        list [xsearch $m -get @to] [xsearch $m invite voice -get @channel] [xsearch $m invite -get @multi]
+    } -result [list friend@test.example.com $VC true]
+
+cleanupTests

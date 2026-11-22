@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+Host-visible
+- Module `muc2voice` and groupcall on a MUC2 voice channel
+  (`https://ns.another.im/muc2/voice/0`, the MUC2 service's muc2-voice-0):
+  `start`, `join`, `leave`, `set_mute`, `set_video` (camera),
+  `set_screen_share`, `status`, `participants`, `list`, `get` and
+  `invite` on the channel's JID, events with `kind` `muc2voice`; the call
+  runs on the LiveKit client (`tacky::livekit`) and needs no MatrixRTC;
+  `muc2voice watch`/`unwatch` (the occupancy node, the sidebar's who is in
+  voice), `channel` (its `#info` form), `set_deafen`, `set_hand`,
+  `moderate`; event `<Moved>`. Types GroupcallVoice and Muc2VoiceInfo;
+  GroupcallState gains `voice` and `e2ee`, GroupcallStateParticipant
+  `voice` and `occupant_id`, a `call_invite` message `voice`.
+
 Build
 - The LiveKit client is its own crate, `tacky-livekit` (from
   tacky-matrixrtc: the signalling, the frame cryptor, the key policy, the

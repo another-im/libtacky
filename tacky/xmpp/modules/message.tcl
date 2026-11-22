@@ -4917,6 +4917,16 @@ snit::type tacky_message {
                     dict set content sid [dict get $inv sid]
                     return $content
                 }
+                # A MUC2 voice channel's (since 1.3.0): whether anyone is in
+                # it as its occupancy says, once followed (muc2voice watch).
+                if {[dict getdef $inv voice 0]} {
+                    dict set content voice 1
+                    if {[$client has muc2voice]
+                            && ![catch {$client muc2voice Liveness $room} live] && $live ne ""} {
+                        dict set content live $live
+                    }
+                    return $content
+                }
                 # Whether anyone is in the call: known only once its room
                 # has answered, so absent until then.
                 set live [$self CallLive [dict get $row chat_jid] [dict get $row timestamp] $room]
@@ -16146,6 +16156,15 @@ proc ParseCallInvite {msgNode} {
     set inv [lindex [xsearch $msgNode invite -ns urn:xmpp:call-invites:0] 0]
     if {$inv eq ""} { return "" }
     set video [expr {[xsearch $inv -get @video] in {true 1}}]
+    # Since 1.3.0, "come to voice": a MUC2 voice channel's <voice channel/>
+    # (the MUC2 service's muc2-voice-0), a call row naming the channel with
+    # `voice` 1, joined through muc2voice (groupcall join).
+    set ch [xsearch $inv voice -ns https://ns.another.im/muc2/voice/0 -get @channel]
+    if {$ch ne ""} {
+        if {![jid valid $ch] || [jid username $ch] eq "" || [jid resource $ch] ne ""} { return "" }
+        return [dict create kind call room [jid norm $ch] id [xsearch $inv -get @id] \
+            video $video voice 1]
+    }
     set room [xsearch $inv muji -ns urn:xmpp:jingle:muji:0 -get @room]
     if {$room eq ""} {
         # Since 1.3.0, an invite to a direct Jingle session (XEP-0482

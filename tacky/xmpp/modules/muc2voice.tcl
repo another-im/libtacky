@@ -1,0 +1,985 @@
+if 0 {
+    tacky_muc2voice - the voice channels of a MUC2 service, the client side
+    (https://ns.another.im/muc2/voice/0; the wire is the MUC2 service's
+    docs/protocol/muc2-voice-0.md, the MUC2 design section 7), since 1.3.0.
+
+    A voice channel is a JID of its own on a MUC2 service, its disco#info a
+    conference/audio-video identity with the feature
+    https://ns.another.im/muc2/voice/0 and the form #info (voice#room,
+    voice#transport livekit, voice#participants, voice#max, voice#video,
+    voice#screen, voice#stage, voice#e2ee). Its call is a group call to the
+    host: groupcall's verbs on the channel's JID come here (groupcall.tcl
+    Route -> Handles), and the call is held on a LiveKit SFU the component
+    names with the token:
+
+      join     <join/> to the channel -> <join url token identity room
+               expires e2ee/>; the SFU half is livekit.tcl's engine,
+               expanded here (one WebSocket, two pcs, publisher and
+               subscriber, camera and screen share, the speakers) over the
+               native tacky::livekit alone, so a build without MatrixRTC
+               has voice channels; the token's identity (our occupant id)
+               is our key in the call
+      members  the channel's occupancy node (NS#participants on the
+               channel's JID, published by the component alone, item id =
+               occupant id), subscribed and read on watch, on a join and
+               after every <Ready>; its notifications are taken from the
+               channel's bare JID alone (the pubsub module's kind
+               muc2voice). They are the subscription gate: a participant at
+               the SFU whose identity is no item is neither subscribed nor
+               played (livekit.tcl OnParticipants, OnTrack)
+      state    <state/> with <self-mute/>, <self-deaf/>, <hand/>: the whole
+               of what we say of ourselves, at the join and on set_mute,
+               set_deafen and set_hand
+      leave    LiveKit's leave and a courtesy <leave/>
+      moderate <moderate occupant-id/> with one action, for a moderator
+      moved    a <moved to by/> headline from the channel of our call (to
+               our bare JID): out of it, and into the channel named when it
+               is of the same room
+      invite   XEP-0482 <invite/> with a <voice channel/> child (message.tcl
+               ParseCallInvite makes it a call row naming the channel)
+
+    Frame E2EE: a channel whose voice#e2ee is not `none` (MLS frame keys
+    are not built yet) is refused with a <Warning> (code no-e2ee), as an
+    encrypted MatrixRTC call is on a backend without the frame hook: never
+    joined in the clear. The SFU's URL must be wss: and public, unless the
+    installation's matrix_rtc_private_focus is 1 (a test rig), as for a
+    Matrix call's focus.
+
+    Tacky API (module muc2voice; every method takes -acc):
+        muc2voice watch -jid C               -> list<GroupcallVoice>: the
+            channel's occupancy, subscribed (kept across sessions) and read;
+            groupcall <State> (phase idle) and <Changed> follow it from then on
+        muc2voice unwatch -jid C             -> ""
+        muc2voice channel -jid C             -> Muc2VoiceInfo: its #info form
+        muc2voice set_deafen -jid C -enabled B  -> "": nobody's sound reaches
+            us (their audio unsubscribed at the SFU), said in <state/>
+        muc2voice set_hand -jid C -raised B  -> "": the hand, said in <state/>
+        muc2voice moderate -jid C -occupant_id ID -action A ?-value B?
+            ?-media M? ?-until US? ?-to C2?  -> "" (<moderate/>; A one of
+            server_mute, server_deaf, disconnect, ban, move, speaker;
+            -value 0 lifts a mute, a deafening, a ban or a speaker)
+
+    groupcall on a voice channel: start and join join (start says
+    <Started>), leave, set_video (the camera: LiveKit's camera source, as the
+    channel's voice#video and our video permission allow), set_mute,
+    set_screen_share (screen_share), status, participants, list, in_call,
+    get, invite (a direct XEP-0482 invite with <voice/>); its events carry
+    `-kind muc2voice` and the `-focus` {type livekit url}. Every participant
+    row of <State> carries `voice` (GroupcallVoice: the occupancy item's
+    flags) and `occupant_id`; the state itself our own `voice` and `e2ee`.
+
+    Events: muc2voice <Moved> -jid C -to C2 -by ID: the component moved us.
+
+    Internal (groupcall.tcl, client.tcl, message.tcl, muc2.tcl):
+        Handles JID       1 when groupcall's verbs on JID are ours: a channel
+                          known as voice (muc2 ChannelOf, or its disco#info)
+        Start JoinVerb LeaveVerb SetVideo SetMute SetScreenShare Status
+        Participants List InCall Get Liveness Invite LeaveAll
+                          groupcall's verbs on a voice channel
+        livekit.tcl's hooks (Live, SelfKey, PeerJid, JoinE2ee, LeaveSignal,
+        StateExtra, ...)
+        OnMessage STANZA  1 for a channel's <moved/>, taken
+        OnEvent STANZA    the occupancy node's notifications (pubsub kind)
+        Learn JID STANZA  a channel's disco#info
+
+    Client-supplied identity is never taken: answers are matched by the iq
+    module to the channel asked, notifications come only from a node we
+    hold on the channel's bare JID, a <moved/> only from the channel of our
+    call (bare), and an item whose occupant-id names another than its item
+    id is dropped. No real JID is read from an item; the rows' `jid` is "".
+
+    The parsers, pure procs over node dicts:
+    ::tacky::muc2voice::info QUERY       -> the #info form's dict, "" for none
+    ::tacky::muc2voice::participant ITEM -> {occupant_id ID nick N since US
+                                            self_mute .. server_mute
+                                            server_mute_camera
+                                            server_mute_screen .. speaker ..},
+                                            "" for none
+    ::tacky::muc2voice::answer IQ        -> {url U token T identity I expires US
+                                            e2ee E} of a <join/> result
+}
+
+namespace eval ::tacky {}
+# The LiveKit engine's constants for a voice call (livekit.tcl), as
+# matrixrtc.tcl's are for a Matrix call.
+namespace eval ::tacky::xmpp::client::muc2voice {
+    variable WS_TIMEOUT_MS 10000
+    variable RESUME_DELAYS_MS {500 1000 2000 4000 7000}
+    variable RESUME_BUDGET_MS 30000
+    variable TICK_MS 1000
+    variable PROTOCOL 17
+    variable HOLD_MS 10000
+    variable HOLD_MAX 32
+    variable KEY_WAIT_MS 10000
+    variable RESEND_MS 10000
+    variable CODECS {video {vp8} audio {opus}}
+    variable LEVEL_MS 250
+    variable SRC_SCREEN 3
+}
+namespace eval ::tacky::muc2voice {
+    variable NS https://ns.another.im/muc2/voice/0
+    variable NODE https://ns.another.im/muc2/voice/0#participants
+    variable NS_OCC urn:xmpp:occupant-id:0
+    variable NS_INFO http://jabber.org/protocol/disco#info
+    variable NS_PUBSUB http://jabber.org/protocol/pubsub
+    variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
+    variable NS_INVITES urn:xmpp:call-invites:0
+    variable FLAGS {self-mute self_mute self-deaf self_deaf camera camera screen screen speaker speaker}
+}
+
+proc ::tacky::muc2voice::info {query} {
+    variable NS
+    if {[dict get $query tag] ne "query"} {
+        set query [lindex [xsearch $query query -ns $::tacky::muc2voice::NS_INFO] 0]
+        if {$query eq ""} { return "" }
+    }
+    set features [xsearch $query feature -gather @var]
+    if {$NS ni $features} { return "" }
+    set f [dict getdef [::tacky::muc2::forms $query] ${NS}#info {}]
+    set one [list apply {{f var def} {
+        set v [dict getdef $f $var {}]
+        expr {[llength $v] ? [lindex $v 0] : $def}
+    }} $f]
+    set name ""
+    foreach i [xsearch $query identity] {
+        if {[xsearch $i -get @category] eq "conference"} { set name [xsearch $i -get @name]; break }
+    }
+    dict create name $name room [{*}$one voice#room ""] \
+        transport [{*}$one voice#transport livekit] \
+        participants [::tacky::muc2::Int [{*}$one voice#participants 0]] \
+        max [::tacky::muc2::Int [{*}$one voice#max 0]] \
+        video [::tacky::muc2::Bool [{*}$one voice#video 0]] \
+        screen [::tacky::muc2::Bool [{*}$one voice#screen 0]] \
+        stage [::tacky::muc2::Bool [{*}$one voice#stage 0]] \
+        e2ee [{*}$one voice#e2ee none]
+}
+
+proc ::tacky::muc2voice::participant {item} {
+    variable NS
+    variable NS_OCC
+    variable FLAGS
+    set id [xsearch $item -get @id]
+    if {$id eq "" || [string length $id] > 256} { return "" }
+    set p [lindex [xsearch $item participant -ns $NS] 0]
+    if {$p eq ""} { return "" }
+    set occ [xsearch $p occupant-id -ns $NS_OCC -get @id]
+    # The item is the occupant's: an occupant-id naming another is no item.
+    if {$occ ne "" && $occ ne $id} { return "" }
+    set out [dict create occupant_id $id nick [xsearch $p -get @nick] \
+        since [::tacky::muc2::stamp [xsearch $p -get @since]]]
+    foreach {tag key} $FLAGS {
+        dict set out $key [expr {[llength [xsearch $p $tag -ns $NS]] > 0}]
+    }
+    # A server mute per source: no media the microphone, camera, screen.
+    foreach k {server_mute server_mute_camera server_mute_screen} { dict set out $k 0 }
+    dict set out server_mute_by ""
+    foreach n [xsearch $p server-mute -ns $NS] {
+        switch -- [xsearch $n -get @media] {
+            "" {
+                dict set out server_mute 1
+                dict set out server_mute_by [xsearch $n -get @by]
+            }
+            camera { dict set out server_mute_camera 1 }
+            screen { dict set out server_mute_screen 1 }
+        }
+    }
+    set n [lindex [xsearch $p server-deaf -ns $NS] 0]
+    dict set out server_deaf [expr {$n ne ""}]
+    dict set out server_deaf_by [expr {$n eq "" ? "" : [xsearch $n -get @by]}]
+    set h [lindex [xsearch $p hand -ns $NS] 0]
+    dict set out hand [expr {$h ne ""}]
+    dict set out hand_since [expr {$h eq "" ? 0 : [::tacky::muc2::stamp [xsearch $h -get @since]]}]
+    return $out
+}
+
+proc ::tacky::muc2voice::answer {iq} {
+    variable NS
+    set n [lindex [xsearch $iq join -ns $NS] 0]
+    if {$n eq ""} { return "" }
+    set a [dict get $n attrs]
+    dict create url [dict getdef $a url ""] token [dict getdef $a token ""] \
+        identity [dict getdef $a identity ""] \
+        expires [::tacky::muc2::stamp [dict getdef $a expires ""]] \
+        e2ee [dict getdef $a e2ee none]
+}
+
+snit::type tacky_muc2voice {
+    option -client -readonly yes
+    variable client
+
+    typevariable NS https://ns.another.im/muc2/voice/0
+    typevariable NODE https://ns.another.im/muc2/voice/0#participants
+    typevariable NS_INFO http://jabber.org/protocol/disco#info
+    typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    typevariable NS_INVITES urn:xmpp:call-invites:0
+    typevariable KIND muc2voice
+    # How long a channel's disco#info is believed before a join asks again.
+    typevariable INFO_TTL_MS 60000
+    # The most occupancy items taken from one channel (voice#max is 250 at
+    # most).
+    typevariable MAX_ITEMS 500
+
+    # Words for a <join/> refused, per condition (and app condition).
+    typevariable JoinWords {
+        forbidden "We may not join this voice channel"
+        not-member "Only the room's members join its voice channels"
+        banned "We are banned from this voice channel"
+        not-allowed "The voice channel does not allow that"
+        channel-full "The voice channel is full"
+        item-not-found "No such voice channel"
+        service-unavailable "The voice server is unavailable"
+        sfu-down "The voice server is unavailable"
+        resource-constraint "Too many joins; try again in a minute"
+        remote-server-timeout "The voice channel did not answer"
+    }
+    typevariable ModerateWords {
+        forbidden "We may not do that to that member"
+        not-allowed "The voice channel does not allow that"
+        item-not-found "That member is not in the voice channel"
+        not-in-call "That member is not in the voice channel"
+        bad-request "The voice channel refused that"
+        sfu-down "The voice server did not answer; it will be enforced when it does"
+    }
+
+    # 1 when tacky::livekit loaded.
+    variable Native 0
+    # The engine's (livekit.tcl): chat jid -> session, the last <State>,
+    # the flush due.
+    variable Sess
+    variable Sent
+    variable Dirty
+    variable Seq 0
+    # channel JID -> {info D at MS}: its #info form as last read.
+    variable Info {}
+    # channel JID -> occupant id -> participant dict (the occupancy node).
+    variable Members {}
+    # channel JID -> occupant id -> nick, every participant seen there
+    # while in its call (a member who left is named on <PeerLeft>).
+    variable Seen {}
+    # channel JID -> our call before and while the SFU holds it: {state
+    # asking|joined video V ours O identity ID muted M deaf D hand H gen N}
+    variable Calls {}
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set Sess [dict create]
+        set Sent [dict create]
+        set Dirty [dict create]
+        set Native [expr {[::tacky::core::build::has livekit] && ![catch {package require tacky::livekit}]}]
+        catch {$client pubsub kind $KIND [mymethod OnEvent]}
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Closing> [mymethod OnClosing]
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        catch {$client pubsub kind $KIND ""}
+        dict for {jid s} $Sess { catch {$self Teardown $jid} }
+        cancel_instance_timers $selfns
+    }
+
+    # =====================================================================
+    # The LiveKit client half (livekit.tcl) and what it asks of us
+    # =====================================================================
+
+    livekit_engine ::tacky::xmpp::client::muc2voice
+
+    method Lk {args} { ::tacky::livekit {*}$args }
+    method Kind {jid} { return $KIND }
+    method LogTag {} { return $KIND }
+
+    proc Bare {jid} {
+        regsub {\?join$} $jid {} jid
+        return [jid norm [jid bare $jid]]
+    }
+
+    proc IdentityOf {m} { dict get $m identity }
+
+    method ChatOf {jid} { return $jid }
+
+    # The members: the occupancy node's items, oldest first, each keyed by
+    # its occupant id, its GroupcallVoice and occupant id on its <State> row.
+    method Live {jid {now ""}} {
+        set rows {}
+        dict for {id p} [dict getdef $Members $jid {}] {
+            lappend rows [list [dict get $p since] $id $p]
+        }
+        set out {}
+        foreach r [lsort -integer -index 0 $rows] {
+            lassign $r since id p
+            lappend out $id [dict create user [dict get $p nick] identity $id \
+                intent [expr {[dict get $p camera] ? "video" : "audio"}] \
+                created [expr {$since / 1000}] live 1 \
+                extra [dict create occupant_id $id voice [dict remove $p nick]]]
+        }
+        return $out
+    }
+
+    # Our occupant id: the token's identity, else the room's (muc2 join).
+    method SelfKey {jid} {
+        if {[dict exists $Calls $jid] && [dict get $Calls $jid identity] ne ""} {
+            return [dict get $Calls $jid identity]
+        }
+        dict getdef [$self Joined $jid] occupant_id ""
+    }
+    method SelfIdentity {jid} { $self SelfKey $jid }
+
+    # No real JID is published for a participant.
+    method PeerJid {jid m} { return "" }
+
+    method LeftMember {jid key} {
+        list [dict getdef [dict getdef $Seen $jid {}] $key $key] $key ""
+    }
+
+    method MeNick {jid} {
+        set p [dict getdef [dict getdef $Members $jid {}] [$self SelfKey $jid] {}]
+        if {$p ne "" && [dict get $p nick] ne ""} { return [dict get $p nick] }
+        set n [dict getdef [$self Joined $jid] nick ""]
+        if {$n eq ""} { set n [jid username [jid bare [$client cget -jid]]] }
+        return $n
+    }
+
+    # muc2's native join of the channel's room this session, {} for none.
+    method Joined {jid} {
+        if {[catch {$client muc2 JoinedRoom [$self RoomOfChannel $jid]} j]} { return {} }
+        return $j
+    }
+
+    # No frame E2EE: the channel said none (Joinable refuses any other).
+    method JoinE2ee {jid e me} {
+        dict set Sess $jid e2ee none
+        return 1
+    }
+
+    method SessJoined {jid} {}
+
+    # In the call: our state said at once.
+    method SessPeers {jid} { $self SendState $jid }
+
+    method TickHook {jid now} {}
+
+    # Leaving: the courtesy <leave/> (LiveKit's leave is the engine's).
+    method LeaveSignal {jid s} {
+        if {[$client iq IsLive]} {
+            $client iq request -type set -to $jid -payload [j leave -ns $NS] -command [list apply {{args} {}}]
+        }
+    }
+
+    method LeaveDone {jid s reason} {
+        dict unset Calls $jid
+        dict unset Seen $jid
+    }
+
+    # Still asking for the token: no further.
+    method LeavePending {jid} {
+        if {![dict exists $Calls $jid]} return
+        dict unset Calls $jid
+        $client emit groupcall <Left> -jid $jid -chat $jid -reason left -kind $KIND
+    }
+
+    # A server mute holds our microphone: our own unmute is refused, so the
+    # host does not show it open.
+    method MuteHook {jid on} {
+        if {!$on && [$self ServerMuted $jid]} {
+            error "set_mute: a moderator muted us in this voice channel"
+        }
+    }
+
+    method MuteChanged {jid on} {
+        if {![dict exists $Calls $jid]} return
+        dict set Calls $jid muted $on
+        $self SendState $jid
+    }
+
+    method ServerMuted {jid} {
+        set mine [dict getdef [dict getdef $Members $jid {}] [$self SelfKey $jid] {}]
+        dict getdef $mine server_mute 0
+    }
+
+    method GetKeys {} { dict keys $Members }
+
+    # The call's own voice state and its encryption; no ring was declined.
+    method StateExtra {jid st} {
+        dict unset st declined
+        set me [$self SelfKey $jid]
+        set mine [dict getdef [dict getdef $Members $jid {}] $me {}]
+        set voice [expr {$mine eq "" ? [::tacky::muc2voice::Empty $me] : [dict remove $mine nick]}]
+        if {[dict exists $Sess $jid]} {
+            dict set voice self_mute [dict get $Sess $jid muted]
+            dict set voice self_deaf [dict getdef [dict get $Sess $jid] deaf 0]
+        }
+        if {[dict exists $Calls $jid]} { dict set voice hand [dict get $Calls $jid hand] }
+        set info [dict getdef [dict getdef $Info $jid {}] info {}]
+        dict set st voice $voice
+        dict set st e2ee [dict getdef $info e2ee none]
+        return $st
+    }
+
+    # The SFU asked for a full rejoin: a new token from a new <join/>.
+    method FetchToken {jid} {
+        set n [dict get $Sess $jid gen_n]
+        $client iq request -type set -to $jid -payload [j join -ns $NS] \
+            -command [mymethod OnToken $jid $n]
+    }
+
+    method OnToken {jid n stanza} {
+        if {![$self Current $jid $n]} return
+        set a [$self TokenOf $jid $stanza]
+        if {[lindex $a 0] ne "ok"} {
+            lassign $a - why code
+            $self Fail $jid $code $why
+            return
+        }
+        lassign $a - url token identity
+        if {[dict exists $Calls $jid]} { dict set Calls $jid identity $identity }
+        $self Connect $jid $url $token
+    }
+
+    method OnClosing {args} {
+        foreach jid [dict keys $Sess] { catch {$self Leave $jid closing} }
+    }
+
+    # =====================================================================
+    # Which JIDs are ours
+    # =====================================================================
+
+    method Handles {jid} {
+        if {$jid eq "" || [catch {Bare $jid} b] || ![jid valid $b]} { return 0 }
+        if {[dict exists $Info $b] || [dict exists $Calls $b] || [dict exists $Sess $b]} { return 1 }
+        if {[catch {$client muc2 ChannelOf $b} c] || $c eq ""} { return 0 }
+        expr {[dict get $c kind] eq "voice"}
+    }
+
+    # A channel's disco#info: its #info form kept, and muc2 told the room.
+    method Learn {jid stanza} {
+        set jid [Bare $jid]
+        if {[xsearch $stanza -get @type] ne "result"} { return "" }
+        set info [::tacky::muc2voice::info [lindex [xsearch $stanza query -ns $NS_INFO] 0]]
+        if {$info eq ""} { return "" }
+        dict set Info $jid [dict create info $info at [clock milliseconds]]
+        # The room is the channel's own service's: another domain's claim
+        # is not believed.
+        set room [dict get $info room]
+        if {![catch {jid norm $room} room] && [jid valid $room] && [jid resource $room] eq ""
+                && [jid username $room] ne "" && [jid domain $room] eq [jid domain $jid]} {
+            catch {$client muc2 KeepChannel $jid [dict create room $room kind voice]}
+        }
+        return $info
+    }
+
+    method AskInfo {jid cmd} {
+        $client iq request -type get -to $jid -payload [j query -ns $NS_INFO] \
+            -command [mymethod OnInfo $jid $cmd]
+    }
+
+    method OnInfo {jid cmd stanza} {
+        set info [$self Learn $jid $stanza]
+        {*}$cmd $info [stanza_error_text $stanza]
+    }
+
+    method RoomOfChannel {jid} {
+        if {[catch {$client muc2 RoomOf $jid} room]} { return $jid }
+        return $room
+    }
+
+    # =====================================================================
+    # The occupancy node
+    # =====================================================================
+
+    # Follow a channel's occupancy: the kind kept before any answer (a
+    # member is subscribed by the service itself), our own subscription
+    # asked as well (a visitor's), and the items read.
+    method Watch {jid {cmd ""} {onerror ""}} {
+        catch {$client pubsub Remember $jid $NODE $KIND}
+        if {![$client iq IsLive]} {
+            if {$cmd ne ""} { {*}$cmd [$self Rows $jid] }
+            return
+        }
+        $client pubsub Subscribe $jid $NODE $KIND [list apply {{args} {}}] [list apply {{args} {}}]
+        $self Fetch $jid $cmd $onerror
+    }
+
+    method Fetch {jid {cmd ""} {onerror ""}} {
+        $client iq request -type get -to $jid \
+            -payload [j pubsub -ns $NS_PUBSUB { j items -node $NODE }] \
+            -command [mymethod OnItems $jid $cmd $onerror]
+    }
+
+    method OnItems {jid cmd onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set why [stanza_error_text $stanza]
+            jlog inform "muc2voice: $jid's occupancy not read: $why"
+            if {$onerror ne ""} { {*}$onerror "The voice channel's participants could not be read: $why" }
+            return
+        }
+        set before [$self Keys $jid]
+        set m {}
+        foreach i [lrange [xsearch $stanza pubsub items item] 0 [expr {$MAX_ITEMS - 1}]] {
+            set p [::tacky::muc2voice::participant $i]
+            if {$p ne ""} { dict set m [dict get $p occupant_id] $p }
+        }
+        dict set Members $jid $m
+        $self Moved $jid $before
+        if {$cmd ne ""} { {*}$cmd [$self Rows $jid] }
+    }
+
+    # A notification of a channel's occupancy node (the pubsub module hands
+    # it over only from a channel JID whose node we hold).
+    method OnEvent {stanza} {
+        set jid [Bare [xsearch $stanza -get @from]]
+        set before [$self Keys $jid]
+        set m [dict getdef $Members $jid {}]
+        foreach ev [xsearch $stanza event -ns ${NS_PUBSUB}#event] {
+            foreach sub [dict get $ev children] {
+                if {[xsearch $sub -get @node] ne $NODE} continue
+                switch -- [dict get $sub tag] {
+                    purge - delete { set m {} }
+                    items {
+                        foreach i [dict get $sub children] {
+                            switch -- [dict get $i tag] {
+                                item {
+                                    set p [::tacky::muc2voice::participant $i]
+                                    if {$p eq ""} continue
+                                    if {![dict exists $m [dict get $p occupant_id]]
+                                            && [dict size $m] >= $MAX_ITEMS} continue
+                                    dict set m [dict get $p occupant_id] $p
+                                }
+                                retract { dict unset m [xsearch $i -get @id] }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        dict set Members $jid $m
+        $self Moved $jid $before
+    }
+
+    method Keys {jid} { dict keys [dict getdef $Members $jid {}] }
+
+    # The members changed (BEFORE their keys before): peers in and out of
+    # our call, <Changed>, the host's state; a server mute on our own item
+    # mutes our microphone as well.
+    method Moved {jid before} {
+        set live [$self Live $jid]
+        set after [dict keys [dict create {*}$live]]
+        set own [$self SelfKey $jid]
+        if {[dict exists $Sess $jid]} {
+            dict for {k p} [dict getdef $Members $jid {}] { dict set Seen $jid $k [dict get $p nick] }
+            if {[dict get $Sess $jid state] in {connecting joined resuming}} {
+                foreach k $after {
+                    if {$k ne $own && $k ni $before} { $self PeerJoined $jid $k [dict get [dict create {*}$live] $k] }
+                }
+                foreach k $before {
+                    if {$k ne $own && $k ni $after} { $self PeerLeft $jid $k "left the call" }
+                }
+            }
+            $self Resubscribe $jid
+            if {[$self ServerMuted $jid] && ![dict get $Sess $jid muted]} {
+                catch {$self SetMute -jid $jid -enabled 1}
+            }
+        }
+        if {$before ne $after} {
+            $client emit groupcall <Changed> -jid $jid -chat $jid \
+                -active [expr {[llength $after] > 0}] -count [llength $after] \
+                -joined [dict exists $Sess $jid] -kind $KIND
+        }
+        $self Touch $jid
+    }
+
+    method OnReady {args} {
+        # Headlines are not kept for us: every followed channel read again.
+        if {[catch {$client pubsub subscriptionsKept $KIND} kept]} return
+        foreach k $kept {
+            lassign $k jid node
+            if {$node ne $NODE} continue
+            $self Fetch $jid
+        }
+    }
+
+    # The occupancy as GroupcallVoice rows, with nicks.
+    method Rows {jid} {
+        set out {}
+        foreach {k m} [$self Live $jid] {
+            lappend out [dict merge [dict get $m extra voice] [dict create nick [dict get $m user]]]
+        }
+        return $out
+    }
+
+    # =====================================================================
+    # Joining
+    # =====================================================================
+
+    method Refuse {verb why} {
+        return -code error -errorcode [list TACKY GROUPCALL MUC2VOICE] "$verb: $why"
+    }
+
+    method Start {args} {
+        array set opts {-chat "" -video 0}
+        array set opts $args
+        if {$opts(-chat) eq ""} { error "start: -chat required" }
+        $self Join [Bare $opts(-chat)] [expr {$opts(-video) ? 1 : 0}] 1 start
+        return
+    }
+
+    method JoinVerb {args} {
+        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp ""}
+        array set opts $args
+        set jid [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
+        if {$jid eq ""} { error "join: -jid required" }
+        $self Join [Bare $jid] [expr {$opts(-video) ? 1 : 0}] 0 join
+        return
+    }
+
+    method Join {jid video ours verb} {
+        if {[dict exists $Calls $jid] || [dict exists $Sess $jid]} return
+        if {!$Native} { ::tacky::core::build::refuse "groupcall $verb" livekit }
+        if {[set why [$client calls Blocked]] ne ""} { $self Refuse $verb $why }
+        calls_require_media $verb
+        if {![$client iq IsLive]} { error "not connected" }
+        # One voice channel at a time per room: the service takes us out of
+        # the other, and so do we.
+        set room [$self RoomOfChannel $jid]
+        foreach other [lsort -unique [concat [dict keys $Calls] [dict keys $Sess]]] {
+            if {$other ne $jid && [$self RoomOfChannel $other] eq $room} {
+                $self LeaveVerb -jid $other
+            }
+        }
+        dict set Calls $jid [dict create state asking video $video ours $ours identity "" \
+            muted 0 deaf 0 hand 0 gen [incr Seq] verb $verb]
+        set known [dict getdef $Info $jid {}]
+        if {$known ne "" && [clock milliseconds] - [dict get $known at] < $INFO_TTL_MS} {
+            after idle [mymethod Joinable $jid [dict get $Calls $jid gen] [dict get $known info] ""]
+        } else {
+            $self AskInfo $jid [mymethod Joinable $jid [dict get $Calls $jid gen]]
+        }
+    }
+
+    method Asking {jid n} {
+        expr {[dict exists $Calls $jid] && [dict get $Calls $jid gen] == $n
+              && [dict get $Calls $jid state] eq "asking"}
+    }
+
+    # The channel's disco#info read: a voice channel on LiveKit whose frames
+    # go as it says (none), then <join/>.
+    method Joinable {jid n info why} {
+        if {![$self Asking $jid $n]} return
+        if {$info eq ""} {
+            $self Failed $jid "" [expr {$why eq "" ? "this is no voice channel" : "the voice channel did not answer ($why)"}]
+            return
+        }
+        if {[dict get $info transport] ne "livekit"} {
+            $self Failed $jid sfu-down "the voice channel has no media server ([dict get $info transport])"
+            return
+        }
+        if {[dict get $info e2ee] ne "none"} {
+            $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ([dict get $info e2ee])"
+            return
+        }
+        $self Watch $jid
+        $client iq request -type set -to $jid -payload [j join -ns $NS] \
+            -command [mymethod OnJoinAnswer $jid $n]
+    }
+
+    method OnJoinAnswer {jid n stanza} {
+        if {![$self Asking $jid $n]} return
+        set a [$self TokenOf $jid $stanza]
+        if {[lindex $a 0] ne "ok"} {
+            lassign $a - why code
+            $self Failed $jid $code $why
+            return
+        }
+        lassign $a - url token identity
+        set c [dict get $Calls $jid]
+        dict set Calls $jid identity $identity
+        dict set Calls $jid state joined
+        set video [dict get $c video]
+        dict set Sess $jid [dict create jid $jid chat $jid room "" \
+            state joining gen A video $video ours [dict get $c ours] \
+            focus [dict create gen A livekit_service_url $url alias ""] jwt "" sfu "" \
+            member_id "" delay_id "" event_id "" created [clock milliseconds] \
+            since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} \
+            participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
+            tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb [dict get $c verb] sid "" \
+            camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
+            speakers {} mutes {} level_timer "" level_sent "" \
+            screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {}]
+        $self Touch $jid
+        if {[dict get $c ours]} {
+            $client emit groupcall <Started> -jid $jid -chat $jid -kind $KIND -focus [$self FocusView $jid]
+        }
+        $self Connect $jid $url $token
+    }
+
+    # A <join/> answer: {ok URL TOKEN IDENTITY} or {error WHY CODE}.
+    method TokenOf {jid stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set cond [dict get [stanza_error $stanza] condition]
+            set app ""
+            foreach a {channel-full sfu-down not-member banned} {
+                if {[llength [xsearch $stanza error $a -ns $NS]]} { set app $a }
+            }
+            set code [expr {$app ne "" ? $app : $cond}]
+            set why [stanza_error_text $stanza]
+            if {$why eq "" || $why eq $cond} {
+                set why [dict getdef $JoinWords $code "the voice channel refused us ($cond)"]
+            }
+            return [list error $why $code]
+        }
+        set a [::tacky::muc2voice::answer $stanza]
+        if {$a eq "" || [dict get $a token] eq "" || [dict get $a identity] eq ""} {
+            return [list error "the voice channel gave no token" ""]
+        }
+        if {[dict get $a e2ee] ne "none"} {
+            return [list error "the voice channel encrypts its media in a way this device cannot yet" no-e2ee]
+        }
+        set private [expr {![catch {tacky_setting_get $client matrix_rtc_private_focus 0} v] && $v eq "1"}]
+        if {![UrlOk [dict get $a url] {wss} $private]} {
+            return [list error "the voice channel named a media server this device does not dial: [dict get $a url]" focus-untrusted]
+        }
+        list ok [dict get $a url] [dict get $a token] [dict get $a identity]
+    }
+
+    # A join that did not get to the SFU: <Warning>, <StartFailed> for our
+    # own start, <Left>.
+    method Failed {jid code why} {
+        if {![dict exists $Calls $jid]} return
+        set c [dict get $Calls $jid]
+        dict unset Calls $jid
+        jlog inform "muc2voice: $jid: $why"
+        $client emit groupcall <Warning> -jid $jid -reason $why -kind $KIND \
+            {*}[expr {$code eq "" ? {} : [list -code $code]}]
+        if {[dict get $c ours]} {
+            $client emit groupcall <StartFailed> -chat $jid -reason $why -kind $KIND
+        }
+        $client emit groupcall <Left> -jid $jid -chat $jid -reason $why -kind $KIND
+    }
+
+    # <state/>: what we say of ourselves, whole.
+    method SendState {jid} {
+        if {![dict exists $Calls $jid] || ![$client iq IsLive]} return
+        set c [dict get $Calls $jid]
+        set muted [expr {[dict exists $Sess $jid] ? [dict get $Sess $jid muted] : [dict get $c muted]}]
+        $client iq request -type set -to $jid -payload [j state -ns $NS {
+            if {$muted} { j self-mute }
+            if {[dict get $c deaf]} { j self-deaf }
+            if {[dict get $c hand]} { j hand }
+        }] -command [list apply {{args} {}}]
+    }
+
+    # =====================================================================
+    # groupcall's other verbs on a voice channel
+    # =====================================================================
+
+    method InCallOrAsking {jid} {
+        expr {[dict exists $Calls $jid] || [dict exists $Sess $jid]}
+    }
+
+    method Liveness {jid {chat ""}} {
+        set jid [Bare $jid]
+        if {[dict exists $Sess $jid]} { return 1 }
+        if {![dict exists $Members $jid]} { return "" }
+        expr {[dict size [dict get $Members $jid]] > 0}
+    }
+
+    # groupcall invite on a voice channel: XEP-0482 with <voice/>, to TO.
+    method Invite {args} {
+        array set opts {-jid "" -to ""}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        set to [jid norm [jid bare $opts(-to)]]
+        set video [expr {[dict exists $Sess $jid] && [dict get $Sess $jid video]}]
+        set node [j invite -ns $NS_INVITES -id [::tacky::muc2voice::Rand] \
+            -video [expr {$video ? "true" : "false"}] -multi true {
+            j voice -ns $NS -channel $jid
+        }]
+        $client groupcall SendToChat $to $node chat $jid
+        return
+    }
+
+    # =====================================================================
+    # Moved
+    # =====================================================================
+
+    method OnMessage {stanza} {
+        set mv [lindex [xsearch $stanza moved -ns $NS] 0]
+        if {$mv eq ""} { return 0 }
+        set from [xsearch $stanza -get @from]
+        # Only the channel of our call, from its bare JID, moves us.
+        if {$from eq "" || [catch {jid norm $from} from] || [jid resource $from] ne ""
+                || ![$self InCallOrAsking $from]} {
+            return 1
+        }
+        set to [xsearch $mv -get @to]
+        set video 0
+        if {[dict exists $Sess $from]} { set video [dict get $Sess $from video] }
+        $self LeaveVerb -jid $from
+        set by [xsearch $mv -get @by]
+        set acc [jid norm [jid bare [$client cget -jid]]]
+        if {$to ne "" && ![catch {jid norm $to} to] && [jid valid $to] && [jid resource $to] eq ""
+                && [jid domain $to] eq [jid domain $from]
+                && [$self RoomOfChannel $to] eq [$self RoomOfChannel $from]} {
+            $client emit muc2voice <Moved> -acc $acc -jid $from -to $to -by $by
+            if {[catch {$self Join $to $video 0 join} err]} {
+                jlog inform "muc2voice: the move to $to not followed: $err"
+            }
+        } else {
+            $client emit muc2voice <Moved> -acc $acc -jid $from -to "" -by $by
+        }
+        return 1
+    }
+
+    # =====================================================================
+    # The host's methods
+    # =====================================================================
+
+    method Opts {method defaults argv} {
+        set o [dict merge {-jid "" -command "" -onerror ""} $defaults $argv]
+        dict set o -onerror [tacky_onerror $client muc2voice $method \
+            [dict get $o -command] [dict get $o -onerror]]
+        if {[dict get $o -jid] eq "" || ![jid valid [dict get $o -jid]]} {
+            error "muc2voice $method: -jid must be a channel's bare JID"
+        }
+        dict set o -jid [Bare [dict get $o -jid]]
+        return $o
+    }
+
+    method Reply {command value} {
+        if {$command ne ""} { {*}$command $value }
+    }
+
+    method watch {args} {
+        set o [$self Opts watch {} $args]
+        $self Watch [dict get $o -jid] [mymethod Reply [dict get $o -command]] [dict get $o -onerror]
+    }
+
+    method unwatch {args} {
+        set o [$self Opts unwatch {} $args]
+        set jid [dict get $o -jid]
+        catch {$client pubsub ForgetKind $jid $NODE $KIND}
+        if {[$client iq IsLive]} {
+            $client pubsub Unsubscribe $jid $NODE "" [list apply {{args} {}}] [list apply {{args} {}}]
+        }
+        if {![$self InCallOrAsking $jid]} {
+            set before [$self Keys $jid]
+            dict unset Members $jid
+            if {[llength $before]} { $self Moved $jid $before }
+        }
+        $self Reply [dict get $o -command] ""
+    }
+
+    method channel {args} {
+        set o [$self Opts channel {} $args]
+        $self AskInfo [dict get $o -jid] [mymethod OnInfoAsked [dict get $o -command] [dict get $o -onerror]]
+    }
+
+    method OnInfoAsked {command onerror info why} {
+        if {$info eq ""} {
+            {*}$onerror [expr {$why eq "" ? "That is no voice channel" : $why}]
+            return
+        }
+        $self Reply $command $info
+    }
+
+    tackymethod set_deafen {args} {
+        array set opts {-jid "" -enabled 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { error "set_deafen: -jid required" }
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid]} { error "set_deafen: not in the voice channel $jid" }
+        set on [expr {$opts(-enabled) ? 1 : 0}]
+        $self SetDeafen -jid $jid -enabled $on
+        if {[dict get $Calls $jid deaf] == $on} return
+        dict set Calls $jid deaf $on
+        $self SendState $jid
+        $self Touch $jid
+        return
+    }
+
+    tackymethod set_hand {args} {
+        array set opts {-jid "" -raised 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { error "set_hand: -jid required" }
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid]} { error "set_hand: not in the voice channel $jid" }
+        set on [expr {$opts(-raised) ? 1 : 0}]
+        if {[dict get $Calls $jid hand] == $on} return
+        dict set Calls $jid hand $on
+        $self SendState $jid
+        $self Touch $jid
+        return
+    }
+
+    method moderate {args} {
+        set o [$self Opts moderate {-occupant_id "" -action "" -value 1 -media "" -until "" -to ""} $args]
+        set jid [dict get $o -jid]
+        set occ [dict get $o -occupant_id]
+        if {$occ eq "" || [string length $occ] > 256} { error "muc2voice moderate: -occupant_id required" }
+        set action [dict get $o -action]
+        set on [expr {[string is true -strict [dict get $o -value]] ? 1 : 0}]
+        set off [expr {$on ? {} : {-value 0}}]
+        set media [dict get $o -media]
+        switch -- $action {
+            server_mute {
+                if {$media ni {"" camera screen}} { error "muc2voice moderate: -media is camera or screen" }
+                set child [j server-mute {*}$off {*}[expr {$media eq "" ? {} : [list -media $media]}]]
+            }
+            server_deaf { set child [j server-deaf {*}$off] }
+            disconnect  { set child [j disconnect] }
+            ban {
+                set until [dict get $o -until]
+                if {!$on} {
+                    set child [j ban -value 0]
+                } elseif {$until ne "" && $until ne "0"} {
+                    if {![string is entier -strict $until]} { error "muc2voice moderate: -until is microseconds" }
+                    set child [j ban -until [::tacky::muc2voice::Stamp $until]]
+                } else {
+                    set child [j ban]
+                }
+            }
+            move {
+                set to [dict get $o -to]
+                if {$to eq "" || ![jid valid $to]} { error "muc2voice moderate: -to must be a channel's JID" }
+                set child [j move -to [Bare $to]]
+            }
+            speaker { set child [j speaker {*}$off] }
+            default { error "muc2voice moderate: unknown -action \"$action\"" }
+        }
+        set payload [j moderate -ns $NS -occupant-id $occ { j #as-is $child }]
+        $client iq request -type set -to $jid -payload $payload \
+            -command [mymethod OnModerated [dict get $o -command] [dict get $o -onerror]]
+    }
+
+    method OnModerated {command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "result"} {
+            $self Reply $command ""
+            return
+        }
+        set cond [dict get [stanza_error $stanza] condition]
+        foreach a {not-in-call sfu-down} {
+            if {[llength [xsearch $stanza error $a -ns $NS]]} { set cond $a }
+        }
+        set why [stanza_error_text $stanza]
+        if {$why eq "" || $why eq [dict get [stanza_error $stanza] condition]} {
+            set why [dict getdef $ModerateWords $cond "The voice channel refused that ($cond)"]
+        }
+        {*}$onerror $why
+    }
+}
+
+# A GroupcallVoice with nothing set, for OCC.
+proc ::tacky::muc2voice::Empty {occ} {
+    dict create occupant_id $occ since 0 self_mute 0 self_deaf 0 camera 0 screen 0 \
+        speaker 0 server_mute 0 server_mute_by "" server_mute_camera 0 server_mute_screen 0 \
+        server_deaf 0 server_deaf_by "" hand 0 hand_since 0
+}
+
+# A XEP-0082 stamp of microseconds US.
+proc ::tacky::muc2voice::Stamp {us} {
+    clock format [expr {$us / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1
+}
+
+proc ::tacky::muc2voice::Rand {} {
+    binary encode hex [::tacky::crypto::random 16]
+}

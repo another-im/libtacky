@@ -25,6 +25,11 @@
 # https://ns.another.im/matrix-rtc/0) is a MatrixRTC call, not a Muji one: every verb
 # below on such a chat is matrixrtc.tcl's (RtcRoute), and its events carry
 # `-kind matrixrtc` and `-focus`, which this module's <State> leaves alone.
+# Since 1.3.0 a MUC2 voice channel's call (a channel whose disco#info says
+# https://ns.another.im/muc2/voice/0) is muc2voice.tcl's the same way
+# (Route), `-kind muc2voice`, its SFU half livekit.tcl's engine over
+# tacky::livekit; `invite` on it sends XEP-0482 with a <voice channel/>, and
+# `decline` of such an invite answers <reject> as for any call invite.
 #
 # tacky groupcall start        -acc A -chat $chat ?-video 0|1?
 # tacky groupcall join         -acc A -jid $room ?-video 0|1? ?-chat $chat? ?-id $inviteId?
@@ -356,7 +361,7 @@ snit::type tacky_groupcall {
         # A Matrix chat's call is MatrixRTC's (matrixrtc.tcl, RtcRoute).
         $self RtcNotBuilt start $opts(-chat)
         if {[$self RtcRoute $opts(-chat)]} {
-            return [$client matrixrtc Start -chat $opts(-chat) -video $opts(-video)]
+            return [$client [$self Route $opts(-chat)] Start -chat $opts(-chat) -video $opts(-video)]
         }
         if {[set why [$client calls Blocked]] ne ""} { error "start: $why" }
         calls_require_media start
@@ -406,10 +411,16 @@ snit::type tacky_groupcall {
             }
             set opts(-jid) [dict get $at invite room]
             set opts(-id) [dict getdef [dict get $at invite] id ""]
+            # An invite to a MUC2 voice channel (its <voice/>): muc2voice
+            # asks the channel's disco#info before anything is sent.
+            if {[dict getdef [dict get $at invite] voice 0] && [$client has muc2voice]} {
+                return [$client muc2voice JoinVerb -jid $opts(-jid) -video $opts(-video)]
+            }
         }
         $self RtcNotBuilt join [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
-        if {[$self RtcRoute [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]]} {
-            return [$client matrixrtc JoinVerb -jid $opts(-jid) -video $opts(-video) -chat $opts(-chat)]
+        set target [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
+        if {[$self RtcRoute $target]} {
+            return [$client [$self Route $target] JoinVerb -jid $opts(-jid) -video $opts(-video) -chat $opts(-chat)]
         }
         if {$opts(-jid) eq ""} { error "join: -jid required" }
         if {![jid valid $opts(-jid)]} { error "join: \"$opts(-jid)\" is not a JID" }
@@ -468,7 +479,7 @@ snit::type tacky_groupcall {
         set at [$client message messagestore inviteAt $opts(-chat) $opts(-timestamp)]
         if {$at eq "" || [dict getdef [dict get $at invite] kind ""] ne "call"
                 || [dict get $at state] ne ""} return
-        if {[$self RtcRoute [dict getdef [dict get $at invite] room ""]]} {
+        if {[$self Route [dict getdef [dict get $at invite] room ""]] eq "matrixrtc"} {
             return [$client matrixrtc Decline -chat $opts(-chat) -timestamp $opts(-timestamp)]
         }
         $client message messagestore setInviteState $opts(-chat) $opts(-timestamp) declined
@@ -488,7 +499,7 @@ snit::type tacky_groupcall {
         array set opts {-jid ""}
         array set opts $args
         if {![jid valid $opts(-jid)]} { return 0 }
-        if {[$self RtcRoute $opts(-jid)]} { return [$client matrixrtc InCall -jid $opts(-jid)] }
+        if {[$self RtcRoute $opts(-jid)]} { return [$client [$self Route $opts(-jid)] InCall -jid $opts(-jid)] }
         info exists Rooms([jid norm [jid bare $opts(-jid)]])
     }
 
@@ -496,7 +507,7 @@ snit::type tacky_groupcall {
         array set opts {-jid ""}
         array set opts $args
         if {![jid valid $opts(-jid)]} return
-        if {[$self RtcRoute $opts(-jid)]} { return [$client matrixrtc LeaveVerb -jid $opts(-jid)] }
+        if {[$self RtcRoute $opts(-jid)]} { return [$client [$self Route $opts(-jid)] LeaveVerb -jid $opts(-jid)] }
         set room [jid norm [jid bare $opts(-jid)]]
         if {![info exists Rooms($room)]} {
             # Still entering a hosted call's room: stop there.
@@ -521,7 +532,7 @@ snit::type tacky_groupcall {
         array set opts $args
         if {![jid valid $opts(-jid)]} return
         if {[$self RtcRoute $opts(-jid)]} {
-            return [$client matrixrtc SetVideo -jid $opts(-jid) -on $opts(-on)]
+            return [$client [$self Route $opts(-jid)] SetVideo -jid $opts(-jid) -on $opts(-on)]
         }
         set room [jid norm [jid bare $opts(-jid)]]
         if {![info exists Rooms($room)]} return
@@ -546,7 +557,7 @@ snit::type tacky_groupcall {
         array set opts $args
         if {![jid valid $opts(-jid)]} { error "set_mute: -jid required" }
         if {[$self RtcRoute $opts(-jid)]} {
-            return [$client matrixrtc SetMute -jid $opts(-jid) -enabled $opts(-enabled)]
+            return [$client [$self Route $opts(-jid)] SetMute -jid $opts(-jid) -enabled $opts(-enabled)]
         }
         set room [jid norm [jid bare $opts(-jid)]]
         if {![info exists Rooms($room)]} return
@@ -581,7 +592,7 @@ snit::type tacky_groupcall {
         if {![jid valid $opts(-jid)]} { error "set_screen_share: -jid required" }
         $self RtcNotBuilt set_screen_share $opts(-jid)
         if {[$self RtcRoute $opts(-jid)]} {
-            return [$client matrixrtc SetScreenShare -jid $opts(-jid) -enabled $opts(-enabled)]
+            return [$client [$self Route $opts(-jid)] SetScreenShare -jid $opts(-jid) -enabled $opts(-enabled)]
         }
         error "set_screen_share: a Muji call shares the screen on each leg (calls set_screen_share)"
     }
@@ -612,6 +623,9 @@ snit::type tacky_groupcall {
         if {![jid valid $opts(-jid)] || ![jid valid $opts(-to)]} {
             error "invite: -jid and -to must be JIDs"
         }
+        if {[$self Route $opts(-jid)] eq "muc2voice"} {
+            return [$client muc2voice Invite -jid $opts(-jid) -to $opts(-to)]
+        }
         if {[$self RtcRoute $opts(-jid)]} {
             error "invite: a Matrix call has no invitations; whoever is in the room may join it"
         }
@@ -630,7 +644,7 @@ snit::type tacky_groupcall {
     tackymethod status {args} {
         array set opts {-jid ""}
         array set opts $args
-        if {[$self RtcRoute $opts(-jid)]} { return [$client matrixrtc Status -jid $opts(-jid)] }
+        if {[$self RtcRoute $opts(-jid)]} { return [$client [$self Route $opts(-jid)] Status -jid $opts(-jid)] }
         set room [expr {[jid valid $opts(-jid)] ? [jid norm [jid bare $opts(-jid)]] : ""}]
         set count [$self CallSize $room]
         set joined [expr {[info exists Rooms($room)]
@@ -643,7 +657,7 @@ snit::type tacky_groupcall {
         array set opts {-jid ""}
         array set opts $args
         if {![jid valid $opts(-jid)]} { return {} }
-        if {[$self RtcRoute $opts(-jid)]} { return [$client matrixrtc Participants -jid $opts(-jid)] }
+        if {[$self RtcRoute $opts(-jid)]} { return [$client [$self Route $opts(-jid)] Participants -jid $opts(-jid)] }
         set room [jid norm [jid bare $opts(-jid)]]
         if {![info exists Muji($room)]} { return {} }
         set legs {}
@@ -689,6 +703,7 @@ snit::type tacky_groupcall {
                 preview [dict get $Rooms($room) view]]
         }
         if {[$client has matrixrtc]} { lappend out {*}[$client matrixrtc List] }
+        if {[$client has muc2voice]} { lappend out {*}[$client muc2voice List] }
         return $out
     }
 
@@ -706,17 +721,19 @@ snit::type tacky_groupcall {
                 [array names Calls] [array names Muji] [array names Sent]]]
         }
         set chat [expr {$opts(-chat) eq "" ? "" : [ChatBare $opts(-chat)]}]
-        # A Matrix chat's calls are MatrixRTC's.
-        if {[$client has matrixrtc]} {
+        # A Matrix chat's calls are MatrixRTC's, a voice channel's muc2voice's.
+        if {[$client has matrixrtc] || [$client has muc2voice]} {
             if {$opts(-jid) ne ""} {
-                if {[$self RtcRoute $opts(-jid)]} { return [$client matrixrtc Get -jid $opts(-jid)] }
+                if {[$self RtcRoute $opts(-jid)]} { return [$client [$self Route $opts(-jid)] Get -jid $opts(-jid)] }
             } elseif {$chat ne "" && [$self RtcRoute $chat]} {
-                return [$client matrixrtc Get -chat $chat]
+                return [$client [$self Route $chat] Get -chat $chat]
             }
         }
         set out {}
-        if {$opts(-jid) eq "" && $chat eq "" && [$client has matrixrtc]} {
-            set out [$client matrixrtc Get]
+        if {$opts(-jid) eq "" && $chat eq ""} {
+            foreach m {matrixrtc muc2voice} {
+                if {[$client has $m]} { lappend out {*}[$client $m Get] }
+            }
         }
         foreach room $rooms {
             set st [$self StateOf $room]
@@ -742,9 +759,21 @@ snit::type tacky_groupcall {
     # Whether a verb on JID (a chat or a call's room, bare or ?join) is a
     # MatrixRTC call's: a chat through a Matrix gateway (matrixrtc.tcl
     # Handles), on a client with the module.
-    method RtcRoute {jid} {
-        if {$jid eq "" || ![$client has matrixrtc]} { return 0 }
-        expr {![catch {$client matrixrtc Handles $jid} h] && $h}
+    method RtcRoute {jid} { expr {[$self Route $jid] ne ""} }
+
+    # The module a verb on JID goes to: matrixrtc for a Matrix chat,
+    # muc2voice (since 1.3.0) for a MUC2 voice channel (muc2voice.tcl
+    # Handles: a channel muc2 knows as voice, or whose disco#info says
+    # https://ns.another.im/muc2/voice/0), "" for a Muji call.
+    method Route {jid} {
+        if {$jid eq ""} { return "" }
+        if {[$client has muc2voice] && ![catch {$client muc2voice Handles $jid} h] && $h} {
+            return muc2voice
+        }
+        if {[$client has matrixrtc] && ![catch {$client matrixrtc Handles $jid} h] && $h} {
+            return matrixrtc
+        }
+        return ""
     }
 
     # =========================================================================
@@ -1274,6 +1303,7 @@ snit::type tacky_groupcall {
         # And the MatrixRTC calls (matrixrtc.tcl), whose media could not
         # follow a proxy either.
         if {[$client has matrixrtc]} { $client matrixrtc LeaveAll $reason }
+        if {[$client has muc2voice]} { $client muc2voice LeaveAll $reason }
     }
 
     # =========================================================================
@@ -1393,7 +1423,7 @@ snit::type tacky_groupcall {
     method StateOn {ev args} {
         if {![dict exists $args -jid]} return
         # A MatrixRTC call's events and state are matrixrtc.tcl's own.
-        if {[dict getdef $args -kind ""] eq "matrixrtc"} return
+        if {[dict getdef $args -kind ""] in {matrixrtc muc2voice}} return
         set room [jid norm [dict get $args -jid]]
         switch -- $ev {
             <Joined> {
@@ -1988,7 +2018,7 @@ snit::type tacky_groupcall {
     # NotHosted, and its rows' `live` stays absent. An in-room call we are
     # in the room of reads from the room's presence (CallSize).
     method Liveness {room {chat ""}} {
-        if {[$self RtcRoute $room]} { return [$client matrixrtc Liveness $room $chat] }
+        if {[$self RtcRoute $room]} { return [$client [$self Route $room] Liveness $room $chat] }
         set room [jid norm $room]
         if {[info exists Rooms($room)]} { return 1 }
         if {[$client muc is_joined -jid $room] && ![$client muc IsHidden $room]} {

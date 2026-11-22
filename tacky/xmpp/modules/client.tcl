@@ -10,7 +10,7 @@ snit::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay mls blocking clients push
         search adhoc disco captcha serverinfo mucsub muc2
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto matrix matrixrtc signal ox chatmail payment microblog schedule mix
+        stickers stories spaces otr mtproto matrix matrixrtc muc2voice signal ox chatmail payment microblog schedule mix
         linkmeta meetings
     }
     variable _modules $mods
@@ -1754,6 +1754,7 @@ snit::type tacky_client {
         #   mtproto: an MTProto secret chat's nudge (mtproto.tcl) → <Nudge>
         #   matrixrtc: a Matrix gateway's call <state/> (matrixrtc.tcl),
         #            before muc
+        #   muc2voice: a MUC2 voice channel's <moved/> (muc2voice.tcl)
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
         #   chatmail: a Delta Chat gateway's <mail/> (chatmail.tcl)
@@ -1804,6 +1805,9 @@ snit::type tacky_client {
         # A Matrix gateway's call state (matrixrtc.tcl): a room's comes as
         # a groupchat message with no body, which muc would take.
         if {$matrixrtc ne "" && [$matrixrtc OnMessage $stanza]} return
+        # A MUC2 voice channel's <moved/> (muc2voice.tcl), a headline from
+        # the channel of our call.
+        if {$muc2voice ne "" && [$muc2voice OnMessage $stanza]} return
         # A MIX channel's message (mix.tcl), a groupchat muc would take as
         # a room's, and a <mix/> from no channel of ours, dropped.
         if {$mix ne "" && [$mix OnMessage $stanza]} return

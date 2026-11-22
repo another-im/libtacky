@@ -248,7 +248,7 @@ snit::type ::tacky::core::wire::jsonify_type {
 
 ::tacky::core::wire::jsonify_type ::tacky::core::wire::jsonify \
     -types {
-        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool has_history bool reply_to_ts int thread_root_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool name_unauthenticated bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool unreadable string}}} lat double lon double accuracy double live_until int live_stopped bool heading int tel {list string} attrs {dict {}} poll poll device int profile string count int not_for_us int crypto int unknown_sender int first_ts int last_ts int own bool}} links {list string} omemo_profiles {list string} omemo_left_out {list string} untrusted_sender bool media string mentions_me bool sticker bool silent bool reply_fallback bool scheduled_at int mentions {list {dict {begin int end int noping bool active bool}}} expires_at int ttl int link_metadata {list {dict {}}} actions {list {dict {}}} responses {list {dict {}}} forward_timestamp int caption_ts int spans {list {dict {begin int end int}}} transferred_from int}
+        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool has_history bool reply_to_ts int thread_root_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool voice bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool name_unauthenticated bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool unreadable string}}} lat double lon double accuracy double live_until int live_stopped bool heading int tel {list string} attrs {dict {}} poll poll device int profile string count int not_for_us int crypto int unknown_sender int first_ts int last_ts int own bool}} links {list string} omemo_profiles {list string} omemo_left_out {list string} untrusted_sender bool media string mentions_me bool sticker bool silent bool reply_fallback bool scheduled_at int mentions {list {dict {begin int end int noping bool active bool}}} expires_at int ttl int link_metadata {list {dict {}}} actions {list {dict {}}} responses {list {dict {}}} forward_timestamp int caption_ts int spans {list {dict {begin int end int}}} transferred_from int}
         styled_run  {styles list marker bool}
         poll        {options {list poll_option} allow_multiple bool hide_results bool closed bool deadline int votes {map {list int}} total int results bool my_choices {list int} verified bool}
         poll_option {count int voters list}
@@ -349,6 +349,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc2_hat    {hue double position int permissions list}
         muc2_invite {expire int delay int counter int uses int revoked bool}
         muc2_preview {members int online int expire int}
+        groupcall_voice {since int self_mute bool self_deaf bool server_mute bool server_mute_camera bool server_mute_screen bool server_deaf bool camera bool screen bool hand bool hand_since int speaker bool}
+        muc2voice_info {participants int max int video bool screen bool stage bool}
     } \
     -schemas {
         message/history         {list message}
@@ -465,6 +467,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc2/invite             muc2_invite
         muc2/invites            {list muc2_invite}
         muc2/preview            muc2_preview
+        muc2voice/watch         {list groupcall_voice}
+        muc2voice/channel       muc2voice_info
         muc2/<RoomChanged>      {dict {gone bool}}
         muc2/<PermissionsChanged> {dict {allow list until int}}
         muc2/<ChannelsChanged>  {dict {changed list removed list}}
@@ -558,7 +562,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/participants  {list {dict {audio bool video bool preparing bool}}}
         groupcall/list          {list {dict {hosted bool count int video bool preview {dict {}} focus {dict {}}}}}
         groupcall/in_call       bool
-        groupcall/get           {list {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list screen bool count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool}}}}}}
+        groupcall/get           {list {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list screen bool count int voice groupcall_voice participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool voice groupcall_voice}}}}}}
         caps/server_features    list
         caps/server_identities  {list {dict {}}}
         author/get              {dict {}}
@@ -808,7 +812,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}
-        groupcall/<State>       {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list screen bool count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool}}}}}
+        groupcall/<State>       {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list screen bool count int voice groupcall_voice participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool voice groupcall_voice}}}}}
         groupcall/<Started>     {dict {focus {dict {}}}}
         groupcall/<Joined>      {dict {focus {dict {}}}}
         groupcall/<AudioLevels> {dict {self double levels {list {dict {level double}}}}}

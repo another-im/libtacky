@@ -114,6 +114,11 @@ if 0 {
         $client muc2 ChannelOf $jid          -> {room R kind K}, "" for none
         $client muc2 IsMuc2Room $room        -> 1 when $room is known as a MUC2
             room handing out invite links
+        $client muc2 JoinedRoom $room        -> {nick N occupant_id ID} of our
+            native join this session, {} for none
+        $client muc2 RoomOf $jid             -> the room a channel belongs to
+        $client muc2 KeepChannel $jid $ch    -> a channel's {room R kind K}
+            kept (muc2voice, from a voice channel's disco#info)
         $client muc2 JoinByLink ROOM TOKEN NICK COMMAND ONERROR
                                              muc join_by_link for a known MUC2
             room: the native join with the token, then muc join of the lobby
@@ -668,6 +673,13 @@ snit::type tacky_muc2 {
         expr {$c eq "" ? $jid : [dict get $c room]}
     }
 
+    # Our native join of ROOM this session: {nick N occupant_id ID}, {}
+    # for none (muc2voice: our occupant id in a voice channel's room).
+    method JoinedRoom {room} {
+        if {[catch {jid norm $room} room]} { return {} }
+        dict getdef $Joined $room {}
+    }
+
     method IsMuc2Room {room} {
         if {[catch {jid norm $room} room]} { return 0 }
         set c [$self ChannelOf $room]
@@ -685,7 +697,17 @@ snit::type tacky_muc2 {
     }
 
     method OnChannels {room command stanza} {
-        $self Reply $command [::tacky::muc2::channel_items $stanza $room]
+        set items [::tacky::muc2::channel_items $stanza $room]
+        # A voice channel is joined by no MUC join, so no disco#info of it
+        # passes LearnInfo: its kind is learnt from the room's own list
+        # (its items are of the room's domain, channel_items), for
+        # groupcall to route its verbs (muc2voice Handles).
+        foreach c $items {
+            if {[dict get $c kind] eq "voice"} {
+                $self KeepChannel [dict get $c jid] [dict create room $room kind voice]
+            }
+        }
+        $self Reply $command $items
     }
 
     # A notification of a room's space node (the pubsub module's generic

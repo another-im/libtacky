@@ -92,6 +92,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/muc2/0` | MUC2 rooms and channels: creation, update, destruction, the native join and leave, subscriptions, participants, summary, the space node's channel extension, invite extensions and preview (module `muc2`) | Implemented, client side (WIP) | v1.3.0 | the MUC2 service's own docs/protocol/muc2-0.md (the service defines it; not copied here) |
 | `https://ns.another.im/muc2/perm/0` | A MUC2 room's permissions: the catalogue, a member's own permissions, a channel's overwrites (module `muc2`) | Implemented, client side (WIP) | v1.3.0 | the MUC2 service's docs/protocol/muc2-perm-0.md |
 | `https://ns.another.im/muc2/policy/0` | A MUC2 service's creation policy form, read by `muc2 services` | Implemented, client side (WIP) | v1.3.0 | the MUC2 service's docs/protocol/muc2-policy-0.md |
+| `https://ns.another.im/muc2/voice/0` | A MUC2 voice channel: its `#info` form, the `<join/>` token for its LiveKit SFU, the occupancy node `#participants`, `<state/>`, `<moderate/>`, `<leave/>`, the `<moved/>` notice and XEP-0482's `<voice/>` invite child (module `muc2voice`, groupcall's verbs on the channel) | Implemented, client side (WIP) | v1.3.0 | the MUC2 service's docs/protocol/muc2-voice-0.md |
 
 ## Test-only
 
