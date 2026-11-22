@@ -250,3 +250,23 @@ perf::case O03 {OMEMO's handling of a public room's occupant presences -- N = pr
     ::bencho::down
 }
 
+# O04: n devices with messages keyed to them unanswered (the `unheard`
+# row), then 2,000 keys written (a send's per device).
+perf::case O04 {2000 message keys counted as unheard -- N = devices with an unheard count already} \
+    {small 50 big 3000 insane 50000} {
+    ::bencho::up [string map [list @N@ $n] {
+        set u {}
+        set now [clock seconds]
+        for {set i 0} {$i < @N@} {incr i} {
+            dict set u [list other$i@verona.lit 1] [dict create n 1 since $now]
+        }
+        ::bencho::rows $::xmpp::client::omemo::MODULE [list unheard $u]
+    }]
+} {
+    for {set i 0} {$i < 2000} {incr i} {
+        c omemo NoteWritten other[expr {$i % $n}]@verona.lit 1
+    }
+} {
+    ::bencho::down
+}
+

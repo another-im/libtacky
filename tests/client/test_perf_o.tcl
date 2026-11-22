@@ -579,4 +579,22 @@ test perf-o03-presences-in-a-public-room-read-nothing \
         list [expr {$public <= 1}] [expr {$private <= 1}] $eligible
     } -result {1 1 1}
 
+# O04 ---- the unheard counter changed in place ------------------------------------
+
+test perf-o04-a-message-keyed-counts-in-place \
+    {counting a message keyed for a device changes the count in place, not a copy of every device's, and the counts are right} \
+    {*}$::po::common -body {
+        set cl [::po::client]
+        for {set i 0} {$i < 50} {incr i} { $cl omemo NoteWritten other$i@verona.lit 1 }
+        $cl omemo NoteWritten $::po::ROMEO $::po::RDEV
+        set v [::po::var $cl Unheard]
+        set a [::po::object $v]
+        $cl omemo NoteWritten $::po::ROMEO $::po::RDEV
+        $cl omemo NoteHeard other3@verona.lit 1
+        set b [::po::object $v]
+        set u [$cl omemo UnheardRead]
+        list [expr {$a eq $b}] [dict get $u [list $::po::ROMEO $::po::RDEV] n] [dict size $u] \
+            [dict exists $u [list other3@verona.lit 1]]
+    } -result {1 2 50 0}
+
 cleanupTests

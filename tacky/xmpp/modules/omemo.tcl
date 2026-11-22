@@ -3229,7 +3229,14 @@ snit::type tacky_omemo {
     # ---- devices that never answer (UNHEARD_MESSAGES, UNHEARD_DAYS) ----
 
     method UnheardRead {} {
-        if {$Unheard ne "-"} { return $Unheard }
+        $self UnheardLoad
+        return $Unheard
+    }
+
+    # Unheard read from the store once; answers nothing, so a caller that
+    # changes it holds no second reference (which would make it a copy).
+    method UnheardLoad {} {
+        if {$Unheard ne "-"} return
         if {[catch {$self Text $::xmpp::client::omemo::MODULE unheard} v]
                 || [catch {dict size $v}]} {
             set v {}
@@ -3239,7 +3246,7 @@ snit::type tacky_omemo {
                 && [string is wide -strict [dict getdef $e n ""]]
                 && [string is wide -strict [dict getdef $e since ""]]}
         }]
-        return $Unheard
+        return
     }
 
     method StoreUnheardSoon {} {
@@ -3254,26 +3261,27 @@ snit::type tacky_omemo {
     }
 
     # A key for $jid's device $dev went into a message of ours.
+    # Changed in place: a copy held while it changes (UnheardRead's answer
+    # in a local) made each a copy of every device's entry, per device
+    # keyed, per send.
     method NoteWritten {jid dev} {
-        set u [$self UnheardRead]
+        $self UnheardLoad
         set k [list $jid $dev]
-        if {[dict exists $u $k]} {
-            dict set u $k n [expr {[dict get $u $k n] + 1}]
+        if {[dict exists $Unheard $k]} {
+            dict set Unheard $k n [expr {[dict get $Unheard $k n] + 1}]
         } else {
-            dict set u $k [dict create n 1 since [clock seconds]]
+            dict set Unheard $k [dict create n 1 since [clock seconds]]
         }
-        set Unheard $u
         $self StoreUnheardSoon
     }
 
     # $jid's device $dev was heard from (a message of its own read here, an
     # answer, a heartbeat), or forgotten: its count starts over.
     method NoteHeard {jid dev} {
-        set u [$self UnheardRead]
+        $self UnheardLoad
         set k [list $jid $dev]
-        if {![dict exists $u $k]} return
-        dict unset u $k
-        set Unheard $u
+        if {![dict exists $Unheard $k]} return
+        dict unset Unheard $k
         dict unset UnheardTold $k
         $self StoreUnheardSoon
     }
