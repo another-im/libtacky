@@ -218,7 +218,8 @@ snit::type tacky_message {
     typevariable StrangerDroppedMax 256
     typevariable StrangerDroppedPerHour 32
     # StrangerDropped's list, read from the store once (StrangerRead), the
-    # JID dropped least recently first; and the stamps (seconds) of the
+    # JID dropped least recently first, held as a dict (JID -> 1) in that
+    # order; and the stamps (seconds) of the
     # JIDs it took in the last hour.
     variable StrangerList {}
     variable StrangerRead 0
@@ -3617,19 +3618,24 @@ snit::type tacky_message {
     method StrangerDropped {op {jid ""}} {
         set acc [$client account_id]
         if {!$StrangerRead} {
-            if {[catch {[$client store] module_get_text $acc message stranger_dropped} StrangerList]} {
-                set StrangerList {}
+            # In memory a dict, JID -> 1 in the list's order: a JID found
+            # and moved to the newest end in place, where a list was
+            # searched and built again for every dropped stanza. The store
+            # keeps the list.
+            if {[catch {[$client store] module_get_text $acc message stranger_dropped} stored]} {
+                set stored {}
             }
+            set StrangerList [dict create]
+            foreach j $stored { dict set StrangerList $j 1 }
             set StrangerRead 1
         }
-        set list $StrangerList
         switch $op {
-            list { return $list }
-            has { return [expr {$jid in $list}] }
+            list { return [dict keys $StrangerList] }
+            has { return [dict exists $StrangerList $jid] }
             add {
-                if {$jid in $list} {
-                    set StrangerList [concat [lsearch -all -inline -exact -not $list $jid] \
-                        [list $jid]]
+                if {[dict exists $StrangerList $jid]} {
+                    dict unset StrangerList $jid
+                    dict set StrangerList $jid 1
                     return
                 }
                 set now [clock seconds]
@@ -3642,17 +3648,18 @@ snit::type tacky_message {
                     return
                 }
                 lappend StrangerTaken $now
-                lappend list $jid
-                set list [lrange $list end-[expr {$StrangerDroppedMax - 1}] end]
+                dict set StrangerList $jid 1
+                while {[dict size $StrangerList] > $StrangerDroppedMax} {
+                    DropOldestKey StrangerList
+                }
             }
             remove {
-                if {$jid ni $list} return
-                set list [lsearch -all -inline -exact -not $list $jid]
+                if {![dict exists $StrangerList $jid]} return
+                dict unset StrangerList $jid
             }
         }
-        set StrangerList $list
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            $acc message stranger_dropped $list]]}
+            $acc message stranger_dropped [dict keys $StrangerList]]]}
     }
 
     # roster <Changed>: a JID StrangerDropped holds, now a contact, has its
@@ -3806,7 +3813,7 @@ snit::type tacky_message {
         dict unset ChatStatesSeen $chatJid
         dict set ChatStatesSeen $chatJid $v
         while {[dict size $ChatStatesSeen] > $MaxChatStatesSeen} {
-            dict unset ChatStatesSeen [lindex [dict keys $ChatStatesSeen] 0]
+            DropOldestKey ChatStatesSeen
         }
     }
 
@@ -5957,7 +5964,7 @@ snit::type tacky_message {
             dict unset BuiltProfiles $oid
             dict set BuiltProfiles $oid $profiles
             while {[dict size $BuiltProfiles] > $MaxBuiltProfiles} {
-                dict unset BuiltProfiles [lindex [dict keys $BuiltProfiles] 0]
+                DropOldestKey BuiltProfiles
             }
             set pointersInside [expr {"v2" in $profiles}]
             set pointersOutside [expr {"legacy" in $profiles}]
@@ -6150,7 +6157,7 @@ snit::type tacky_message {
             dict unset BuiltRecords $oid
             dict set BuiltRecords $oid [SealedRecord $stanza $body $sealed]
             while {[dict size $BuiltRecords] > $MaxBuiltProfiles} {
-                dict unset BuiltRecords [lindex [dict keys $BuiltRecords] 0]
+                DropOldestKey BuiltRecords
             }
         }
         return $stanza
@@ -10383,7 +10390,7 @@ snit::type tacky_message {
         dict unset ActionPicks $key
         dict set ActionPicks $key $id
         while {[dict size $ActionPicks] > $ActionPicksMax} {
-            dict unset ActionPicks [lindex [dict keys $ActionPicks] 0]
+            DropOldestKey ActionPicks
         }
         set from [xsearch $stanza -get @from]
         $client emit message <ActionSelected> -chat $chatJid -id $id \
@@ -10569,7 +10576,7 @@ snit::type tacky_message {
             dict set EditSends $oid [dict create chat $chatJid target_ts $targetTs \
                 edit_ts $editTs before $before at [clock microseconds]]
             if {[dict size $EditSends] > $EditSendsMax} {
-                set EditSends [dict remove $EditSends [lindex [dict keys $EditSends] 0]]
+                DropOldestKey EditSends
             }
             $self EmitMessagePatch $chatJid $targetTs
         }
@@ -11411,7 +11418,7 @@ snit::type tacky_message {
         if {$domain eq ""} { return 0 }
         if {![dict exists $SealedSignalsSeen $domain]} {
             while {[dict size $SealedSignalsSeen] >= $MaxSealedSignalsSeen} {
-                dict unset SealedSignalsSeen [lindex [dict keys $SealedSignalsSeen] 0]
+                DropOldestKey SealedSignalsSeen
             }
             dict set SealedSignalsSeen $domain ""
             if {[catch {$client disco ask $domain \
@@ -11647,7 +11654,7 @@ snit::type tacky_message {
             target_ts $targetTs sender $ownId label $ownLabel old $old sent $emojis \
             at [clock microseconds]]
         if {[dict size $ReactionSends] > $ReactionSendsMax} {
-            set ReactionSends [dict remove $ReactionSends [lindex [dict keys $ReactionSends] 0]]
+            DropOldestKey ReactionSends
         }
     }
 
@@ -13332,9 +13339,11 @@ snit::type tacky_message {
         # A room that answered without the feature vouches for none.
         if {![catch {$client muc RoomInfoOf $room} info] && [dict getdef $info fetched 0]
                 && ![$client muc TrustsOccupantId $room]} return
-        set held [dict getdef $ProvisionalOwn $chatJid {}]
-        if {[llength $held] >= 3 * $MaxProvisionalOwn} return
-        dict set ProvisionalOwn $chatJid [list {*}$held $serverId $raw $ownId]
+        # Appended in place: a copy of the chat's list held here while the
+        # dict took a new one rebuilt up to 3 * MaxProvisionalOwn ids per
+        # archived message.
+        if {[llength [dict getdef $ProvisionalOwn $chatJid {}]] >= 3 * $MaxProvisionalOwn} return
+        dict lappend ProvisionalOwn $chatJid $serverId $raw $ownId
     }
 
     # The same for a room's live copy (muc.tcl OnGroupchatMessage: the
@@ -14781,9 +14790,9 @@ snit::type tacky_message {
         set trust [$self SidTrust $key]
         if {$trust eq "0"} { return "" }
         if {$trust eq ""} {
-            set held [expr {[dict exists $ProvisionalSids $key] ? [dict get $ProvisionalSids $key] : {}}]
-            if {[llength $held] < 2 * $MaxProvisionalSids} {
-                dict set ProvisionalSids $key [list {*}$held $chatJid $id]
+            # Appended in place, as ProvisionalOwn is.
+            if {[llength [dict getdef $ProvisionalSids $key {}]] < 2 * $MaxProvisionalSids} {
+                dict lappend ProvisionalSids $key $chatJid $id
             }
         }
         return $id
@@ -17921,4 +17930,14 @@ proc ScheduledStanza {stanza silent} {
     dict set stanza children $kids
     if {[string is true -strict $silent] && $silent} { set stanza [WithSilent $stanza] }
     return $stanza
+}
+
+# Drop the oldest key (the first in its order) of the dict in the caller's
+# variable $var, in place: the bounded memories evict so. `dict keys` built
+# a list of every key to take the first, and the dict was copied whenever
+# that list or a `dict remove` held it beside the variable.
+proc DropOldestKey {var} {
+    upvar 1 $var d
+    dict for {k -} $d break
+    if {[info exists k]} { dict unset d $k }
 }

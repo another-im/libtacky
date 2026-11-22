@@ -191,4 +191,28 @@ perf::case M07 "body_links of a link followed by a run of \".)\" and a second li
     body_links $body
 }
 
+# M08
+
+perf::case M08 "StrangerDropped re-adds and NoteStatesSeen evictions, N of each -- N = the memories' bound (StrangerDroppedMax, MaxChatStatesSeen, raised to N)" \
+    {small 256 big 1024 insane 50000} {
+    set c [pm_client]
+    incr ::pm_seq
+    set ::tacky_message::StrangerDroppedMax $n
+    set ::tacky_message::MaxChatStatesSeen $n
+    set jids {}
+    for {set i 0} {$i < $n} {incr i} { lappend jids m08-$n-s$i@example.org }
+    [$c store] commit [list [::tacky::core::storage::op_module_put_text \
+        [$c account_id] message stranger_dropped $jids]]
+    set [pm_var StrangerRead] 0
+    $c message StrangerDropped has x
+    for {set i 0} {$i < $n} {incr i} { $c message NoteStatesSeen m08-$n-c$i@example.com 1 }
+} {
+    # The JID dropped least recently, dropped again: moved to the newest end.
+    for {set i 0} {$i < $n} {incr i} { $c message StrangerDropped add [lindex $jids $i] }
+    for {set i 0} {$i < $n} {incr i} { $c message NoteStatesSeen m08-$n-new$i@example.com 1 }
+} {
+    set ::tacky_message::StrangerDroppedMax 256
+    set ::tacky_message::MaxChatStatesSeen 1024
+}
+
 catch {file delete -force -- $::pm_work}

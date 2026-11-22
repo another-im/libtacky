@@ -451,4 +451,48 @@ test perf-m07-a-run-of-punctuation-is-trimmed-in-one-pass \
         list $len [expr {$work <= 3 * [string length $url]}]
     } -result {25 1}
 
+# M08
+# ---- M08: bounded memories changed in place --------------------------------
+
+test perf-m08-provisional-ids-are-appended-in-place \
+    {an archive id taken on trust is appended to the list kept for its archive in place: the list stays the same object} \
+    {*}$pm_common -body {
+        set v [pm_var ProvisionalSids]
+        set ptrs {}
+        for {set i 0} {$i < 4} {incr i} {
+            $::_client message ArchiveStanzaId [j message -type chat -from alice@example.com/x {
+                j stanza-id -ns urn:xmpp:sid:0 -by $::acc -id sid$i
+            }] alice@example.com
+            lappend ptrs [pm_ptr [dict get [set $v] ""]]
+        }
+        list [llength [lsort -unique [lrange $ptrs 1 end]]] [dict get [set $v] ""]
+    } -result {1 {alice@example.com sid0 alice@example.com sid1 alice@example.com sid2 alice@example.com sid3}}
+
+test perf-m08-a-stranger-dropped-again-moves-in-place \
+    {a JID the stranger rule drops again moves to the newest end of the kept list without the list being built again; what is stored is the list as before} \
+    {*}$pm_common -body {
+        tacky setting set -key messages_from_strangers -value 0
+        foreach who {carol dave erin} {
+            $::_client conn feed [j message -type chat -from $who@example.org/pc { j body -body hi }]
+        }
+        set v [pm_var StrangerList]
+        set before [pm_ptr [set $v]]
+        $::_client conn feed [j message -type chat -from carol@example.org/pc { j body -body again }]
+        list [expr {[pm_ptr [set $v]] eq $before}] [$::_client message StrangerDropped list] \
+            [[$::_client store] module_get_text [$::_client account_id] message stranger_dropped]
+    } -result {1 {dave@example.org erin@example.org carol@example.org} {carol@example.org dave@example.org erin@example.org}}
+
+test perf-m08-bounded-memories-drop-their-oldest \
+    {a full chat-state memory drops the chat noted least recently, the one noted again moving to the newest end} \
+    {*}$pm_common -body {
+        set max $::tacky_message::MaxChatStatesSeen
+        set ::tacky_message::MaxChatStatesSeen 3
+        try {
+            foreach c {a b c a d} { $::_client message NoteStatesSeen $c@example.com 1 }
+        } finally {
+            set ::tacky_message::MaxChatStatesSeen $max
+        }
+        dict keys [set [pm_var ChatStatesSeen]]
+    } -result {c@example.com a@example.com d@example.com}
+
 cleanupTests
