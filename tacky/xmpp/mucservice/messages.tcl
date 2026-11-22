@@ -330,10 +330,10 @@ proc ::tacky::xmpp::mucservice::Mentions {H k node} {
     foreach el [xsearch $node reference -ns $NS_REFERENCE] {
         if {[Attr $el type] eq "mention"} { lappend items [list 372 $el] }
     }
-    if {[llength $items] > 64} { return {} }
-    # occupant id -> mid of the room's occupants
-    set byOid [dict create]
-    foreach mid [dict keys [RGet $k occ]] { dict set byOid [OccupantId $H $room $mid] $mid }
+    if {[llength $items] > 64 || ![llength $items]} { return {} }
+    # occupant id -> mid of the room's occupants, made when a mention
+    # names an occupant id ("-" until then)
+    set byOid -
     set out {}
     set seen [dict create]
     foreach item $items {
@@ -367,8 +367,14 @@ proc ::tacky::xmpp::mucservice::Mentions {H k node} {
         }
         if {$m eq "" || [Getd $m kind] eq ""} continue
         if {[Getd $m kind] eq "user"} {
-            if {[Getd $m mid] eq "" && [dict exists $byOid [Getd $m occupant_id]]} {
-                dict set m mid [dict get $byOid [dict get $m occupant_id]]
+            if {[Getd $m mid] eq "" && [Getd $m occupant_id] ne ""} {
+                if {$byOid eq "-"} {
+                    set byOid [dict create]
+                    foreach mid [dict keys [RGet $k occ]] { dict set byOid [OccupantId $H $room $mid] $mid }
+                }
+                if {[dict exists $byOid [dict get $m occupant_id]]} {
+                    dict set m mid [dict get $byOid [dict get $m occupant_id]]
+                }
             }
             if {[Getd $m occupant_id] eq "" && [Getd $m mid] ne ""} {
                 dict set m occupant_id [OccupantId $H $room [dict get $m mid]]

@@ -135,3 +135,13 @@ perf::case X03 "MUC service: the last-joined occupant's presence broadcast to th
     ::tacky::xmpp::mucservice::Broadcast $H $k u[expr {$n - 1}]@example.test
 }
 
+# X04 -------------------------------------------------------------------------
+
+perf::case X04 "MUC service: the mentions of 100 reflected groupchat messages -- N = occupants in the room" \
+    {small 50 big 2000 insane 20000} {
+    lassign [px_room $n] H k
+    set node [::tacky::core::xml::parse "<message xmlns='jabber:component:accept' type='groupchat' from='u1@example.test/r' to='r1@muc.example.test' id='m1'><body>hello there</body></message>"]
+} {
+    for {set i 0} {$i < 100} {incr i} { ::tacky::xmpp::mucservice::Mentions $H $k $node }
+}
+

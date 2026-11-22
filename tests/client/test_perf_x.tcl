@@ -372,4 +372,44 @@ test perf-x03-a-status-change-walks-the-sessions-once-not-once-per-session \
             [llength [tacky::xmpp::mucservice sessions $H $ROOM]]
     } -result {1 30 {{} u28@example.test/r} {} {} u4@example.test u5@example.test/r 28}
 
+# X04 ---- occupant ids ------------------------------------------------------------
+
+namespace eval ::perfx {
+    variable oids 0
+    proc onOid {args} { variable oids; incr oids }
+    # How many occupant ids SCRIPT asked for.
+    proc oids {script} {
+        variable oids 0
+        trace add execution ::tacky::xmpp::mucservice::OccupantId enter ::perfx::onOid
+        try {
+            uplevel 1 $script
+        } finally {
+            trace remove execution ::tacky::xmpp::mucservice::OccupantId enter ::perfx::onOid
+        }
+        return $oids
+    }
+}
+
+test perf-x04-a-message-with-no-mention-asks-no-occupant-id \
+    {in a room of 30, the mentions of five groupchat messages with none ask no occupant id (each asked the room's every id); a mention by occupant id still names its member, in a message reflected as before} \
+    -cleanup ::perfx::muc::cleanup -body {
+        namespace upvar ::perfx::muc H H ROOM ROOM M M
+        ::perfx::muc::up
+        ::perfx::crowd 30
+        set k [::tacky::xmpp::mucservice::K $H $ROOM ""]
+        set id0 [tacky::xmpp::mucservice occupant_id $H $ROOM u7@example.test]
+        set n [::perfx::oids {
+            for {set i 0} {$i < 5} {incr i} {
+                set node [::tacky::core::xml::parse "<message xmlns='jabber:component:accept' type='groupchat' from='u1@example.test/r' to='$ROOM' id='m$i'><body>hi $i</body></message>"]
+                lappend none [::tacky::xmpp::mucservice::Mentions $H $k $node]
+            }
+        }]
+        ::perfx::muc::xml "<message type='groupchat' from='u2@example.test/r' to='$ROOM' id='m9'><body>U7!</body><mention xmlns='urn:xmpp:mentions:0' occupantid='$id0'/></message>"
+        ::perfx::muc::gather
+        ::perfx::muc::settle 50
+        set ms [lindex [lindex [tacky::xmpp::mucservice::mem calls $M reflected] end] end]
+        list $n $none [llength [tacky::xmpp::mucservice::mem calls $M reflected]] \
+            [lmap m $ms { list [dict get $m kind] [dict getdef $m mid ""] }]
+    } -result {0 {{} {} {} {} {}} 1 {{user u7@example.test}}}
+
 cleanupTests
