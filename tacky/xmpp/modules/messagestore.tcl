@@ -3237,16 +3237,27 @@ snit::type tacky_messagestore {
     # The placeholders still sealed, oldest first: of $chatJid, or of every
     # chat when it is "" -- what a walk's settle classifies. A list of
     # dicts {chat_jid timestamp server_id origin_id own_id from_jid raw_xml}.
+    # One chat's are asked with `chat_jid=$chatJid` stated (a room's
+    # settle): `($chatJid = '' OR ...)` ran down the index's every chat.
     method sealedRows {{chatJid ""}} {
         set out {}
-        Hinted eval $db {SELECT chat_jid, timestamp, server_id, origin_id, own_id, from_jid, raw_xml
-            FROM chat_message INDEXED BY chat_message_unreadable
-            WHERE account_id=$account AND ($chatJid = '' OR chat_jid=$chatJid)
-              AND kind='message' AND unreadable != '' AND unreadable='sealed'
-            ORDER BY timestamp} r {
+        set body {
             lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) \
                 server_id $r(server_id) origin_id $r(origin_id) own_id $r(own_id) \
                 from_jid $r(from_jid) raw_xml $r(raw_xml)]
+        }
+        if {$chatJid eq ""} {
+            Hinted eval $db {SELECT chat_jid, timestamp, server_id, origin_id, own_id, from_jid, raw_xml
+                FROM chat_message INDEXED BY chat_message_unreadable
+                WHERE account_id=$account
+                  AND kind='message' AND unreadable != '' AND unreadable='sealed'
+                ORDER BY timestamp} r $body
+        } else {
+            Hinted eval $db {SELECT chat_jid, timestamp, server_id, origin_id, own_id, from_jid, raw_xml
+                FROM chat_message INDEXED BY chat_message_unreadable
+                WHERE account_id=$account AND chat_jid=$chatJid
+                  AND kind='message' AND unreadable != '' AND unreadable='sealed'
+                ORDER BY timestamp} r $body
         }
         return $out
     }
@@ -3453,18 +3464,21 @@ snit::type tacky_messagestore {
                     (account_id, chat_jid, timestamp, archived_at, row)
                     VALUES ($account, $chatJid, $rowTs, $now, $row)}
             }
+            # One chat here ("" went above): `chat_jid=$chatJid` stated, so
+            # each delete takes the chat's rows by the key, where
+            # `($chatJid = '' OR ...)` scanned the account's.
             $db eval {DELETE FROM chat_message WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
+                AND chat_jid=$chatJid}
             set n [$db changes]
             $db eval {DELETE FROM chat_archive_mark WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
+                AND chat_jid=$chatJid}
             $db eval {DELETE FROM chat_unreadable_msg WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
-            set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
+                AND chat_jid=$chatJid}
+            set Marks [dict remove $Marks $chatJid]
             $db eval {DELETE FROM chat_own_read WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
+                AND chat_jid=$chatJid}
             $db eval {DELETE FROM chat_reader WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
+                AND chat_jid=$chatJid}
         }
         return $n
     }
@@ -3477,15 +3491,16 @@ snit::type tacky_messagestore {
     # are cleared too. Returns the row count.
     method ClearDelete {chatJid} {
         set n 0
+        # The chat named plainly when there is one, so each delete takes
+        # its rows by the key rather than scanning the account's.
+        set which [expr {$chatJid eq "" ? "" : { AND chat_jid=$chatJid}}]
         $db transaction {
-            $db eval {DELETE FROM chat_message WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval "DELETE FROM chat_message WHERE account_id=\$account$which"
             set n [$db changes]
             foreach table {message_reaction message_patch message_alias chat_archive_mark
                     chat_unreadable_msg message_revision message_archive chat_own_read chat_reader
                     webxdc_update webxdc_instance} {
-                $db eval "DELETE FROM $table WHERE account_id=\$account
-                    AND (\$chatJid = '' OR chat_jid=\$chatJid)"
+                $db eval "DELETE FROM $table WHERE account_id=\$account$which"
             }
             set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
         }

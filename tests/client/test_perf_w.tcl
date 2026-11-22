@@ -148,4 +148,52 @@ test perf-w-the-settles-hole-sweep-is-one-statement \
             ORDER BY chat_jid, timestamp}]
     } -result {flat {archived@example.com 50 counted@example.com 50 local@example.com 50 local@example.com 500 room@muc.example.com?join 50 room@muc.example.com?join 500}}
 
+# W07 one chat's sealed rows, one chat cleared
+
+test perf-w-one-chats-sealed-rows-are-read-by-the-chat \
+    {sealedRows of one chat (each room's settle) costs the same beside 3,000 sealed rows of other chats as beside 30} \
+    {*}$pw_common -body {
+        pw_fill room@muc.example.com?join 2 {unreadable sealed from_jid room@muc.example.com/n} 5
+        set got x
+        set cost [pw_flat {pw_fill other$n@example.com $n {unreadable sealed}} {
+            set got [lmap r [store sealedRows room@muc.example.com?join] { dict get $r timestamp }]
+        }]
+        list $cost $got [llength [store sealedRows]]
+    } -result {flat {5 1005} 3032}
+
+test perf-w-clearing-a-chat-reads-the-chat \
+    {clearChat of one chat costs the same beside 3,000 rows of another chat as beside 30, and leaves that chat's rows} \
+    {*}$pw_common -body {
+        set i 0
+        set cost [pw_flat {
+            pw_fill other@example.com $n {} [expr {$n * 100000}]
+            pw_fill bob$n@example.com 3
+        } { store clearChat bob$n@example.com }]
+        list $cost [store count other@example.com message] [store count bob3000@example.com message]
+    } -result {flat 3030 0}
+
+proc pw_no_history {args} {
+    if {[lindex $args 0] eq "cget"} { return ::pw_no_history_owner }
+    return
+}
+proc pw_no_history_owner {args} { return 0 }
+
+test perf-w-deleting-a-chat-reads-the-chat \
+    {with preserve_history off, clearChat deletes one chat at the same cost beside 3,000 rows of another chat as beside 30, and every chat with ""} \
+    -setup {
+        tacky_store create pw_store
+        tacky_messagestore create store -store pw_store \
+            -account [pw_store account_id juliet@example.com] -client pw_no_history
+    } -cleanup {
+        store destroy
+        pw_store destroy
+    } -body {
+        set cost [pw_flat {
+            pw_fill other@example.com $n {} [expr {$n * 100000}]
+            pw_fill bob$n@example.com 3
+        } { store clearChat bob$n@example.com }]
+        set kept [store count other@example.com message]
+        list $cost $kept [store clearChat] [store count other@example.com message]
+    } -result {flat 3030 3030 0}
+
 cleanupTests
