@@ -1,0 +1,94 @@
+# The message store's reads, kept to the rows they answer with (the
+# algorithm audit of 2026-11-22, Q01-Q08). Each test counts the SQLite
+# virtual machine's instructions (the progress handler, every 100) a read
+# costs beside a few rows and beside thousands: a statement that walked
+# the chat or the account grew with it, one that takes its index does not.
+# The answers are checked beside the counts.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::xmpp::client
+package require tacky::testhelpers
+
+set q_common {
+    -setup {
+        tacky_store create q_store
+        tacky_messagestore create store -store q_store \
+            -account [q_store account_id juliet@example.com]
+    }
+    -cleanup {
+        store destroy
+        q_store destroy
+    }
+}
+
+proc q_msg {args} {
+    dict merge {timestamp 1000000 chat_jid alice@example.com
+        from_jid alice@example.com/phone body hello
+        server_id "" own_id "" raw_xml ""} $args
+}
+
+# $n plain rows of $chat from $t0 on, a second apart, stored in one batch.
+proc q_fill {chat n {t0 1000000000} args} {
+    set batch {}
+    for {set i 0} {$i < $n} {incr i} {
+        lappend batch [q_msg chat_jid $chat timestamp [expr {$t0 + $i * 1000000}] \
+            server_id $chat-s$i origin_id $chat-o$i body "filler $i" {*}$args]
+    }
+    if {[llength $batch]} { store store $batch }
+}
+
+# The progress handler's calls while $script runs on $db.
+proc q_ops {db script} {
+    set ::q_ops 0
+    $db progress 100 {incr ::q_ops; expr 0}
+    try {
+        uplevel 1 $script
+    } finally {
+        $db progress 0 {}
+    }
+    return $::q_ops
+}
+proc q_db {} { set [store info vars db] }
+
+# "flat" when the read cost about the same beside many rows as beside few.
+proc q_flat {small big} {
+    expr {$big <= 2 * $small + 10 ? "flat" : "grows $small -> $big"}
+}
+
+# Q01: threadRoot
+
+test perf-q01-a-page-of-rootless-thread-rows-does-not-walk-the-chat \
+    {a page whose every row is in a thread with no root here costs the same beside 3,000 older rows as beside 30} \
+    {*}$q_common -body {
+        set out {}
+        foreach n {30 3000} {
+            set chat c$n@example.com
+            q_fill $chat $n
+            set batch {}
+            for {set i 0} {$i < 20} {incr i} {
+                lappend batch [q_msg chat_jid $chat timestamp [expr {9000000000 + $i}] \
+                    server_id $chat-t$i thread foreign-thread-id]
+            }
+            store store $batch
+            set page {}
+            set ops [q_ops [q_db] { set page [store get latest $chat 20] }]
+            lappend out [llength [dict get $page messages]] \
+                [dict exists [lindex [dict get $page messages] 0] thread_root_ts]
+            lappend sizes $ops
+        }
+        list {*}$out [q_flat {*}$sizes]
+    } -result {20 0 20 0 flat}
+
+test perf-q01-the-root-is-the-oldest-row-any-of-the-three-ids-names \
+    {threadRoot finds a thread's root by stanza-id, origin-id or own id, the oldest of them} \
+    {*}$q_common -body {
+        store store [list \
+            [q_msg timestamp 100 server_id root-s body one] \
+            [q_msg timestamp 200 origin_id root-o body two] \
+            [q_msg timestamp 300 own_id root-w from_jid juliet@example.com body three] \
+            [q_msg timestamp 400 own_id twice from_jid juliet@example.com body four] \
+            [q_msg timestamp 500 server_id twice body five]]
+        lmap t {root-s root-o root-w twice none ""} { store threadRoot alice@example.com $t }
+    } -result {100 200 300 400 {} {}}
+
+cleanupTests

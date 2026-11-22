@@ -940,14 +940,28 @@ snit::type tacky_messagestore {
     }
 
     # The timestamp of the message the thread `thread` of the chat was
-    # opened from (the root `threads` names), or "" when the chat holds none.
+    # opened from (the root `threads` names), or "" when the chat holds none:
+    # the oldest message carrying the id as its stanza-id, origin-id or own
+    # id. Each id looked up by its partial index (DirectTargetTs says why;
+    # +timestamp, else MIN walks the chat in stamp order), the oldest of
+    # the three: a statement OR-ing them, ordered by the stamp, walked the
+    # chat's rows until it met a root -- all of them for a thread with
+    # none, which every thread a foreign client names by an id of its own
+    # is, once per threaded row of every page read (RowToDictFull).
     method threadRoot {jid thread} {
         if {$thread eq ""} { return "" }
-        One $db {SELECT timestamp FROM chat_message
-            WHERE account_id = $account AND chat_jid = $jid AND kind = 'message'
-              AND ((server_id != '' AND server_id = $thread) OR (origin_id != '' AND origin_id = $thread)
-                   OR (own_id != '' AND own_id = $thread))
-            ORDER BY timestamp ASC LIMIT 1}
+        One $db {SELECT MIN(t) FROM (
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id = $account AND chat_jid = $jid AND kind = 'message'
+                  AND server_id != '' AND server_id = $thread
+            UNION ALL
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id = $account AND chat_jid = $jid AND kind = 'message'
+                  AND origin_id != '' AND origin_id = $thread
+            UNION ALL
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id = $account AND chat_jid = $jid AND kind = 'message'
+                  AND own_id != '' AND own_id = $thread)}
     }
 
     # {rows bounded} -> {messages $dicts bounded $b}.
