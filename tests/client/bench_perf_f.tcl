@@ -188,5 +188,21 @@ perf::case F05 "presences of new full JIDs into a presence ledger full at its ca
     unset stanzas
 }
 
+# F06
+
+perf::case F06 "hash_file_check of a sparse file whose share names sha-256 twice (offer and checksum) -- N = file size in MB" \
+    {small 20 big 300 insane 3072} {
+    pf_client
+    set path [file join $::pf_work hash.bin]
+    pf_sparse $path [expr {$n << 20}]
+    set good [binary encode base64 [hash_file_digest sha-256 $path]]
+} {
+    if {[hash_file_check [list [list sha-256 $good] [list sha-256 $good]] $path] ne "ok"} {
+        error "hash check failed"
+    }
+} {
+    file delete -- $path
+}
+
 file delete -force -- $::pf_work
 exit 0

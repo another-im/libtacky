@@ -4033,11 +4033,17 @@ proc hash_file_check {hashes path} {
 
 proc HashCheckWith {hashes digest subject} {
     set checked 0
+    # Each function computed once: a share listing one twice (or a file
+    # and its <checksum/> agreeing) is otherwise a second pass over it.
+    set got [dict create]
     foreach pair $hashes {
         lassign $pair algo value
         if {$algo ni [hash_algos]} continue
         if {[catch {binary decode base64 -strict $value} want]} { return mismatch }
-        if {[{*}$digest $algo $subject] ne $want} { return mismatch }
+        if {![dict exists $got $algo]} {
+            dict set got $algo [{*}$digest $algo $subject]
+        }
+        if {[dict get $got $algo] ne $want} { return mismatch }
         incr checked
     }
     return [expr {$checked ? "ok" : "unknown"}]

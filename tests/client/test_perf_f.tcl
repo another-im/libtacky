@@ -246,6 +246,25 @@ test perf-f04-a-thumbnail-that-fits-sorts-nothing \
             new=[string length [dict get [$::_client file get_thumbnail -path /p/new.png] data]]
     } -result {sorts=0 evicting=1 kept=19 new=300}
 
+# F06: one digest per function
+
+test perf-f06-a-function-named-twice-is-computed-once \
+    {hash_check computes each function once however often a share names it, with the same verdicts, conflicting repeats included} \
+    -body {
+        set bytes "the bytes"
+        set good [binary encode base64 [hash_digest sha-256 $bytes]]
+        set bad [binary encode base64 [hash_digest sha-256 other]]
+        set calls [pf_calls [namespace which hash_digest] {
+            set v1 [hash_check [list [list sha-256 $good] [list sha-256 $good] [list sha-256 $good]] $bytes]
+        }]
+        list calls=$calls $v1 \
+            [hash_check [list [list sha-256 $good] [list sha-256 $bad]] $bytes] \
+            [hash_check [list [list sha-256 $bad] [list sha-256 $good]] $bytes] \
+            [hash_check [list [list sha-256 $good] [list sha-256 not*base64]] $bytes] \
+            [hash_check [list {md5 AAAA} [list sha-256 $good] {md5 BBBB}] $bytes] \
+            [hash_check {{md5 AAAA}} $bytes]
+    } -result {calls=1 ok mismatch mismatch mismatch ok unknown}
+
 # F05: the presence ledger evicts its oldest without listing it
 
 test perf-f05-a-full-ledger-drops-its-oldest-without-listing-its-keys \
