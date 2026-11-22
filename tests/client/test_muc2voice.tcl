@@ -52,6 +52,8 @@ package provide tacky::livekit 0.1
 namespace eval ::vc::ws { variable Conns {}; variable Seq 0 }
 namespace eval ::tacky::core::net::ws {}
 proc ::tacky::core::net::ws::connect {url args} {
+    # A refused dial says its URL, as tacky::core::net::ws's parse errors do.
+    if {[info exists ::vc::ws::Refuse] && $::vc::ws::Refuse} { error "invalid port in URL $url" }
     set h ::vc::ws::h[incr ::vc::ws::Seq]
     lappend ::vc::ws::Conns [dict create url $url handle $h opts $args]
     proc $h {sub args} {}
@@ -76,6 +78,7 @@ set vc_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     set ::vc::lk::Log {}
     set ::vc::lk::Seq 0
     set ::vc::ws::Conns {}
+    set ::vc::ws::Refuse 0
     [c cget -owner] setting set -key matrix_rtc_private_focus -value ""
     # The room's channel list as a host reads it first (muc2 channels):
     # both voice channels known as such, so groupcall routes them here.
@@ -711,5 +714,34 @@ test muc2voice-starting-a-call-leaves-the-voice-call-first \
         pump
         lindex [voice_ended] 0
     } -result {{another call was started}}
+
+test muc2voice-a-technical-removal-from-the-room-keeps-the-call \
+    {an involuntary <Left> with 307 and 333 (a technical removal: the service's legacy face going away) leaves the voice call alone} \
+    {*}$vc_env -body {
+        joined
+        c bus publish muc:<Left> -jid $ROOM -nick me -involuntary 1 -codes {110 307 333}
+        pump
+        list [c groupcall in_call -jid $VC] [llength [emitted <Left>]]
+    } -result {1 0}
+
+test muc2voice-a-refused-dial-keeps-the-token-out-of-its-words \
+    {a dial the WebSocket refuses with an error quoting its URL is told without the URL's query: no access_token in the <Warning>} \
+    {*}$vc_env -body {
+        set ::vc::ws::Refuse 1
+        c groupcall join -jid $VC
+        pump
+        set w [dict get [lindex [emitted <Warning>] 0] -reason]
+        list [string match *access_token* $w] [string match *JWT-V* $w] [string match "*wss://sfu.example.org/rtc*" $w]
+    } -result {0 0 1}
+
+test muc2voice-every-spelling-of-a-loopback-address-is-private \
+    {a call's server named 127.1, 2130706433, 0x7f.1, 0177.0.0.1, [0:0:0:0:0:0:0:1], [::ffff:127.0.0.1] or [::ffff:7f00:1] is no public address; a public name, IPv4 and IPv6 address is} \
+    -body {
+        lmap u {wss://127.1 wss://2130706433 wss://0x7f.1 wss://0177.0.0.1 {wss://[0:0:0:0:0:0:0:1]}
+                {wss://[::ffff:127.0.0.1]} {wss://[::ffff:7f00:1]} wss://10.1 wss://sfu.example.org
+                wss://8.8.8.8 {wss://[2001:db8::1]}} {
+            ::tacky_muc2voice::UrlOk $u {wss} 0
+        }
+    } -result {0 0 0 0 0 0 0 0 1 1 1}
 
 cleanupTests

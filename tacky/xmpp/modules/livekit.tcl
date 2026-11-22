@@ -1,5 +1,5 @@
 # livekit.tcl - the client half of a call on a LiveKit SFU, shared by the
-# modules whose calls run there (since 1.3.0): matrixrtc.tcl (a Matrix
+# modules whose calls run there (since 1.3.0-beta6): matrixrtc.tcl (a Matrix
 # chat's MatrixRTC call) and muc2voice.tcl (a MUC2 voice channel). Not a
 # module: the snit macro `livekit_engine NS`, which a module type expands
 # in its own body, so each keeps its own sessions and constants (NS, the
@@ -123,22 +123,105 @@ snit::macro livekit_engine {ns} {
         } else {
             regsub {:[0-9]+$} $host {} host
         }
+        set host [string trimright $host .]
         if {$host in {localhost ip6-localhost} || [string match *.localhost $host]
                 || [string match *.local $host] || [string match *.internal $host]} { return 0 }
-        if {[regexp {^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$} $host -> a b]} {
-            if {$a in {0 10 127} || $a >= 224} { return 0 }
-            if {$a == 169 && $b == 254} { return 0 }
-            if {$a == 172 && $b >= 16 && $b <= 31} { return 0 }
-            if {$a == 192 && $b == 168} { return 0 }
-            if {$a == 100 && $b >= 64 && $b <= 127} { return 0 }
+        # Every spelling of an address the resolver would take (127.1,
+        # 2130706433, 0x7f.1, 0177.0.0.1, an IPv6 address written out or
+        # with an IPv4 tail), not only the dotted quad.
+        set v4 [HostV4 $host]
+        if {$v4 ne ""} { return [V4Public {*}$v4] }
+        if {[string first : $host] >= 0} {
+            set v6 [HostV6 $host]
+            if {$v6 eq ""} { return 0 }
+            lassign $v6 w0 w1 w2 w3 w4 w5 w6 w7
+            # ::/96 (unspecified, loopback, IPv4-compatible) and ::ffff:0:0/96.
+            if {$w0 == 0 && $w1 == 0 && $w2 == 0 && $w3 == 0 && $w4 == 0 && $w5 in {0 65535}} { return 0 }
+            if {($w0 & 0xfe00) == 0xfc00 || ($w0 & 0xffc0) == 0xfe80 || ($w0 & 0xff00) == 0xff00} { return 0 }
             return 1
         }
-        if {[string first : $host] >= 0} {
-            if {$host in {::1 ::}} { return 0 }
-            if {[regexp -nocase {^(fc|fd|fe8|fe9|fea|feb|ff)} $host]} { return 0 }
-            if {[string match -nocase ::ffff:* $host]} { return 0 }
-        }
         return 1
+    }
+
+    # TEXT with every URL's query and fragment cut off: a LiveKit dial URL's
+    # ?access_token=<JWT> stays out of the words a failure is told in.
+    proc Redact {text} {
+        regsub -all -nocase {((?:wss?|https?)://[^\s?#"']*)[?#][^\s"']*} $text {\1} text
+        return $text
+    }
+
+    # The four octets of an IPv4 address in any form inet_aton takes (one
+    # to four parts, each decimal, 0x hex or 0 octal, the last filling the
+    # rest), "" for a name.
+    proc HostV4 {host} {
+        set parts [split $host .]
+        if {[llength $parts] < 1 || [llength $parts] > 4} { return "" }
+        set nums {}
+        foreach p $parts {
+            if {[regexp {^0x([0-9a-f]+)$} $p -> h]} {
+                set v [expr {"0x$h"}]
+            } elseif {[regexp {^0[0-7]*$} $p]} {
+                set v 0
+                if {$p ne "0"} { scan [string range $p 1 end] %o v }
+            } elseif {[regexp {^[1-9][0-9]*$} $p]} {
+                set v [expr {$p}]
+            } else {
+                return ""
+            }
+            lappend nums $v
+        }
+        set last [lindex $nums end]
+        set head [lrange $nums 0 end-1]
+        foreach v $head { if {$v > 255} { return "" } }
+        set room [expr {4 - [llength $head]}]
+        if {$last >= (1 << (8 * $room))} { return "" }
+        set tail {}
+        for {set i [expr {$room - 1}]} {$i >= 0} {incr i -1} {
+            lappend tail [expr {($last >> (8 * $i)) & 255}]
+        }
+        concat $head $tail
+    }
+
+    proc V4Public {a b c d} {
+        if {$a in {0 10 127} || $a >= 224} { return 0 }
+        if {$a == 169 && $b == 254} { return 0 }
+        if {$a == 172 && $b >= 16 && $b <= 31} { return 0 }
+        if {$a == 192 && $b == 168} { return 0 }
+        if {$a == 100 && $b >= 64 && $b <= 127} { return 0 }
+        return 1
+    }
+
+    # The eight 16-bit words of an IPv6 address (:: and an IPv4 tail
+    # expanded, a zone id dropped), "" for nonsense.
+    proc HostV6 {host} {
+        regsub {%.*$} $host {} host
+        set tail {}
+        if {[regexp {^(.*):([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)$} $host -> prefix v4]} {
+            set q [split $v4 .]
+            foreach o $q { if {$o > 255} { return "" } }
+            set tail [list [expr {([lindex $q 0] << 8) | [lindex $q 1]}] [expr {([lindex $q 2] << 8) | [lindex $q 3]}]]
+            # "::ffff:1.2.3.4" leaves "::ffff", "::1.2.3.4" leaves ":".
+            set host [expr {[string match *: $prefix] ? "$prefix:" : $prefix}]
+        }
+        set want [expr {8 - [llength $tail]}]
+        if {[string first :: $host] >= 0} {
+            if {[regexp {::.*::} $host]} { return "" }
+            lassign [split [string map {:: |} $host] |] l r
+            set lw [expr {$l eq "" ? {} : [split $l :]}]
+            set rw [expr {$r eq "" ? {} : [split $r :]}]
+            set fill [expr {$want - [llength $lw] - [llength $rw]}]
+            if {$fill < 1} { return "" }
+            set words [concat $lw [lrepeat $fill 0] $rw]
+        } else {
+            set words [split $host :]
+        }
+        if {[llength $words] != $want} { return "" }
+        set out {}
+        foreach w $words {
+            if {![regexp {^[0-9a-f]{1,4}$} $w]} { return "" }
+            lappend out [expr {"0x$w"}]
+        }
+        concat $out $tail
     }
 
     # The JoinResponse's ICE servers ({urls {U ..} username N credential C}
@@ -211,7 +294,7 @@ snit::macro livekit_engine {ns} {
             return
         }
         if {[catch {$self WsConnect $wsUrl [mymethod OnWsOpen $jid $n] [mymethod OnWsEvent $jid $n]} h]} {
-            $self Fail $jid "" "the call's server could not be reached: $h"
+            $self Fail $jid "" "the call's server could not be reached: [Redact $h]"
             return
         }
         dict set Sess $jid ws $h
@@ -292,6 +375,9 @@ snit::macro livekit_engine {ns} {
     # back-off delay, while RESUME_BUDGET_MS since the drop allows it (an
     # SFU restarting takes seconds; tries at once would all miss it).
     method WsLost {jid why} {
+        # The dial URL carries the token (?access_token=): never in a log
+        # line or a <Warning>.
+        set why [Redact $why]
         set s [dict get $Sess $jid]
         dict set Sess $jid ws ""
         if {[dict get $s state] eq "leaving"} return

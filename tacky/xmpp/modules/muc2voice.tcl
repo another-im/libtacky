@@ -1,7 +1,7 @@
 if 0 {
     tacky_muc2voice - the voice channels of a MUC2 service, the client side
     (https://ns.another.im/muc2/voice/0; the wire is the MUC2 service's
-    docs/protocol/muc2-voice-0.md, the MUC2 design section 7), since 1.3.0.
+    docs/protocol/muc2-voice-0.md, the MUC2 design section 7), since 1.3.0-beta6.
 
     A voice channel is a JID of its own on a MUC2 service, its disco#info a
     conference/audio-video identity with the feature
@@ -496,6 +496,9 @@ snit::type tacky_muc2voice {
     method OnMucLeft {args} {
         if {![dict getdef $args -involuntary 0]} return
         set codes [dict getdef $args -codes {}]
+        # 333 is a technical removal (the service's legacy face going away,
+        # a stream ending), no loss of membership: muc.tcl's rule.
+        if {333 in $codes} return
         if {![llength [lmap c {301 307 321} { if {$c ni $codes} continue; set c }]]} return
         $self OutOfRoom [$self RoomOfChannel [dict getdef $args -jid ""]] "the room put us out"
     }
