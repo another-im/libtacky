@@ -158,3 +158,14 @@ perf::case W06 {ephemeralNext and ephemeralDue, one live countdown -- N = rows i
     ::pwb::ms ephemeralDue $now
 } { ::pwb::done }
 
+# W07
+perf::case W07 {each room's sealedRows (5 rooms at N = 20k, else 50; 1,000 sealed rows in a 1:1 chat), then a chat of 5 rows cleared -- N = rows in the account (over 50 chats at N = 20k, else 500; a tenth rooms)} $pwb_sizes {
+    set a [::pwb::store $n]
+    ::pwb::rows $a contact4@example.com 1000 1700000000000000 {unreadable sealed}
+    ::pwb::rows $a small@example.com 5 1700000000000000 {}
+    set rooms [lrange [lsearch -all -inline $::pwb::chats *?join] 0 49]
+} {
+    foreach r $rooms { ::pwb::ms sealedRows $r }
+    ::pwb::ms clearChat small@example.com
+} { ::pwb::done }
+
