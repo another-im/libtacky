@@ -393,6 +393,35 @@ test muc2voice-a-token-for-a-private-or-plain-sfu-is-refused \
         lappend out [llength $::vc::ws::Conns]
     } -result {focus-untrusted 0 focus-untrusted 0 1}
 
+test muc2voice-a-test-rigs-plain-ws-sfu-is-dialled-with-the-private-setting \
+    {with matrix_rtc_private_focus 1 a token naming ws: on a loopback host is dialled, and ws: on a public host is still refused} \
+    {*}$vc_env -body {
+        [c cget -owner] setting set -key matrix_rtc_private_focus -value 1
+        set out {}
+        foreach url {ws://sfu.example.org ws://127.0.0.1:7880} {
+            set ::_emitted {}
+            set ::vc::ws::Conns {}
+            set ::URL $url
+            c groupcall join -jid $VC
+            pump
+            set w [lindex [emitted <Warning>] 0]
+            lappend out [expr {$w eq "" ? "" : [dict get $w -code]}] [lmap c $::vc::ws::Conns { dict get $c url }]
+        }
+        set out
+    } -result {focus-untrusted {} {} ws://127.0.0.1:7880/rtc?access_token=JWT-V}
+
+test muc2voice-the-calls-state-goes-out-as-groupcall-events \
+    {a voice call's snapshots reach the host as groupcall <State> (kind muc2voice): live once joined, ended once left (then idle while others stay)} \
+    {*}$vc_env -body {
+        joined
+        update
+        set live [lmap e [emitted <State>] { dict get $e -phase }]
+        c groupcall leave -jid $VC
+        pump
+        set all [lmap e [emitted <State>] { list [dict get $e -kind] [dict get $e -phase] }]
+        list [expr {"live" in $live}] [expr {{muc2voice ended} in $all}]
+    } -result {1 1}
+
 # -- the occupancy gate --------------------------------------------------------------------
 
 test muc2voice-a-participant-not-in-the-occupancy-is-not-subscribed \

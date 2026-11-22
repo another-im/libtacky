@@ -43,7 +43,8 @@ if 0 {
     encrypted MatrixRTC call is on a backend without the frame hook: never
     joined in the clear. The SFU's URL must be wss: and public, unless the
     installation's matrix_rtc_private_focus is 1 (a test rig), as for a
-    Matrix call's focus.
+    Matrix call's focus, which also lets a private or loopback host be
+    reached over plain ws: (a public ws: never).
 
     Tacky API (module muc2voice; every method takes -acc):
         muc2voice watch -jid C               -> list<GroupcallVoice>: the
@@ -355,7 +356,7 @@ snit::type tacky_muc2voice {
     method SessJoined {jid} {}
 
     # In the call: our state said at once.
-    method SessPeers {jid} { $self SendState $jid }
+    method SessPeers {jid} { $self SendVoiceState $jid }
 
     method TickHook {jid now} {}
 
@@ -389,7 +390,7 @@ snit::type tacky_muc2voice {
     method MuteChanged {jid on} {
         if {![dict exists $Calls $jid]} return
         dict set Calls $jid muted $on
-        $self SendState $jid
+        $self SendVoiceState $jid
     }
 
     method ServerMuted {jid} {
@@ -735,7 +736,12 @@ snit::type tacky_muc2voice {
             return [list error "the voice channel encrypts its media in a way this device cannot yet" no-e2ee]
         }
         set private [expr {![catch {tacky_setting_get $client matrix_rtc_private_focus 0} v] && $v eq "1"}]
-        if {![UrlOk [dict get $a url] {wss} $private]} {
+        # wss: and public; with matrix_rtc_private_focus (a test rig) also a
+        # private or loopback host, and ws: there alone (never a public ws:).
+        set url [dict get $a url]
+        set ok [UrlOk $url {wss} $private]
+        if {!$ok && $private && [UrlOk $url {ws} 1] && ![UrlOk $url {ws} 0]} { set ok 1 }
+        if {!$ok} {
             return [list error "the voice channel named a media server this device does not dial: [dict get $a url]" focus-untrusted]
         }
         list ok [dict get $a url] [dict get $a token] [dict get $a identity]
@@ -756,8 +762,9 @@ snit::type tacky_muc2voice {
         $client emit groupcall <Left> -jid $jid -chat $jid -reason $why -kind $KIND
     }
 
-    # <state/>: what we say of ourselves, whole.
-    method SendState {jid} {
+    # <state/>: what we say of ourselves, whole (not the engine's
+    # SendState, which emits groupcall <State>).
+    method SendVoiceState {jid} {
         if {![dict exists $Calls $jid] || ![$client iq IsLive]} return
         set c [dict get $Calls $jid]
         set muted [expr {[dict exists $Sess $jid] ? [dict get $Sess $jid muted] : [dict get $c muted]}]
@@ -892,7 +899,7 @@ snit::type tacky_muc2voice {
         $self SetDeafen -jid $jid -enabled $on
         if {[dict get $Calls $jid deaf] == $on} return
         dict set Calls $jid deaf $on
-        $self SendState $jid
+        $self SendVoiceState $jid
         $self Touch $jid
         return
     }
@@ -906,7 +913,7 @@ snit::type tacky_muc2voice {
         set on [expr {$opts(-raised) ? 1 : 0}]
         if {[dict get $Calls $jid hand] == $on} return
         dict set Calls $jid hand $on
-        $self SendState $jid
+        $self SendVoiceState $jid
         $self Touch $jid
         return
     }
