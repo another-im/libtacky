@@ -821,6 +821,21 @@ test muc2voice-a-screen-held-back-plays-once-watched-and-again-when-rewatched \
             [expr {[dict get [lindex [emitted <StreamWatch>] end] -stream] eq $s1}]
     } -result {0 1 {{bob 1 1 muc2voice}} {1 1} 1 {bob 1 1 muc2voice} {1 1} 1}
 
+test muc2voice-a-held-back-screen-plays-with-its-sound-once-watched \
+    {bob's screen video and its sound both come before our unsubscription and are held back; watch_stream plays both on the transceivers they had: the sound attached as audio (one more than our own microphone), the video as the screen} \
+    {*}$vc_env -body {
+        joined [list [bob]]
+        set sub [lindex [mockmedia::calls CreatePeer] 0 0]
+        ::vc::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=video 9 x 0\r\na=mid:3\r\na=msid:PA-b|TS-b TS-b\r\nm=audio 9 x 0\r\na=mid:4\r\na=msid:PA-b|TSA-b TSA-b\r\n"]
+        ::tacky::media::emit $sub track track tr3 kind video mid 3
+        ::tacky::media::emit $sub track track tr4 kind audio mid 4
+        pump
+        set a [list [llength [mockmedia::calls AttachAudio]] [llength [mockmedia::calls AttachVideoReceiver]]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        lappend a [llength [mockmedia::calls AttachAudio]] [llength [mockmedia::calls AttachVideoReceiver]] [watch_ev]
+    } -result {1 0 2 1 {{bob 1 1 muc2voice}}}
+
 test muc2voice-a-share-restarted-on-a-new-track-never-names-the-old-stream \
     {watched, unwatched, the share stopped (its track gone) and started on a new track: watching again names no stream until the new track plays, then <StreamWatch> 1 with the new one; a share stopped by a mute and started again on its own track shows the stream it had at once} \
     {*}$vc_env -body {

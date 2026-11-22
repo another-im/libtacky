@@ -948,12 +948,14 @@ snit::macro livekit_engine {ns} {
             $self Flush $jid
         }
         # Its tracks come back on the transceivers they had: those of the
-        # screen shared now (its track sid) held back played now, or the
+        # screen shared now (its tracks' sids, the video's and its sound's)
+        # held back played now, or the
         # stream watched before of that same track shown again; a share
         # stopped and started on a new track waits for that track.
         set tsid [dict get $Sess $jid sharing $identity]
+        set ssids [dict getdef [$self SG $jid screen_sids] $identity {}]
         set kept [lmap e [dict getdef [$self SG $jid gated] $identity {}] {
-            if {[lindex $e 0] ne $tsid} continue
+            if {[lindex $e 0] ni $ssids} continue
             lindex $e 1
         }]
         dict unset Sess $jid gated $identity
