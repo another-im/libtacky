@@ -191,3 +191,23 @@ perf::case W08 {the attach tails at each room's settle (5 rooms at N = 20k, else
     }
 } { ::pwb::done }
 
+# W09
+perf::case W09 {the hole sweep of a complete forward catch-up's settle, one hole per chat -- N = rows in the account (over 50 chats at N = 20k, else 500; a tenth rooms)} $pwb_sizes {
+    set a [::pwb::store $n]
+    set db [::pwb::st db]
+    foreach c $::pwb::chats {
+        $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, kind) VALUES ($a, $c, 1800000000000000, 'hole')}
+    }
+    set one [expr {![catch {::pwb::ms hole removeAboveArchived 1900000000000000}]}]
+} {
+    # What SettleCatchup runs in each tree.
+    if {$one} {
+        ::pwb::ms hole removeAboveArchived 1700000000000000
+    } else {
+        foreach {jid _} [::pwb::ms newestArchived] {
+            if {[string match {*\?join} $jid]} continue
+            ::pwb::ms hole removeBetween $jid 1700000000000000 9223372036854775807
+        }
+    }
+} { ::pwb::done }
+

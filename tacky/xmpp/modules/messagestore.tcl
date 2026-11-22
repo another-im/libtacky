@@ -321,6 +321,27 @@ snit::type tacky_messagestore {
         return
     }
 
+    # `hole removeBetween $jid $loTs <the end of time>` for every 1:1 chat
+    # (no `?join`) newestArchived names -- one with a row the archive gave,
+    # or an unreadable one it counted -- in one statement over the holes'
+    # own index (message.tcl SettleCatchup's sweep of a complete forward
+    # run): the account's holes, each chat's archived row asked by the key.
+    # Before, newestArchived was read again for the list and a delete run
+    # per chat.
+    method "hole removeAboveArchived" {loTs} {
+        set lo [Int $loTs]
+        Hinted eval $db {DELETE FROM chat_message WHERE rowid IN (
+            SELECT h.rowid FROM chat_message h INDEXED BY chat_message_hole
+            WHERE h.account_id=$account AND h.kind='hole'
+              AND h.timestamp > $lo AND h.timestamp < 9223372036854775807
+              AND substr(h.chat_jid, -5) != '?join'
+              AND (EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                        AND m.chat_jid=h.chat_jid AND m.kind='message' AND m.server_id != '')
+                   OR EXISTS (SELECT 1 FROM chat_unreadable_msg u WHERE u.account_id=$account
+                        AND u.chat_jid=h.chat_jid AND u.server_id != '')))}
+        return
+    }
+
     # Whether $jid holds a citizen strictly between $loTs and $hiTs.
     method citizenBetween {jid loTs hiTs} {
         set lo [Int $loTs]

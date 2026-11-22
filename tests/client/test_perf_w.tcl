@@ -331,4 +331,30 @@ test perf-w-an-older-store-gets-the-attach-index-by-chat \
             {SELECT sql LIKE '%chat_jid%' FROM sqlite_master WHERE name = 'chat_message_attach'}
     } -result 1
 
+# W09 the settle's hole sweep
+
+test perf-w-the-settles-hole-sweep-is-one-statement \
+    {hole removeAboveArchived removes the holes above the stamp of every 1:1 chat with an archived row, and only those, at the same cost beside 3,000 rows as beside 30} \
+    {*}$pw_common -body {
+        set db [pw_db]
+        set a [pw_acc]
+        # archived: a row with a stanza-id; counted: an unreadable one the
+        # archive gave; local: our send the server never named; a room.
+        pw_fill archived@example.com 1 {} 10
+        pw_fill local@example.com 1 {server_id ""} 10
+        $db eval {INSERT INTO chat_unreadable_msg(account_id, chat_jid, timestamp, server_id, origin_id, from_jid, reason)
+            VALUES ($a, 'counted@example.com', 10, 'u1', '', 'counted@example.com', 'crypto')}
+        pw_fill room@muc.example.com?join 1 {} 10
+        foreach chat {archived@example.com counted@example.com local@example.com room@muc.example.com?join} {
+            foreach ts {50 500} {
+                $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, kind) VALUES ($a, $chat, $ts, 'hole')}
+            }
+        }
+        set cost [pw_flat {pw_fill archived@example.com $n {} [expr {$n * 100000}]} {
+            store hole removeAboveArchived 100
+        }]
+        list $cost [$db eval {SELECT chat_jid, timestamp FROM chat_message WHERE kind='hole'
+            ORDER BY chat_jid, timestamp}]
+    } -result {flat {archived@example.com 50 counted@example.com 50 local@example.com 50 local@example.com 500 room@muc.example.com?join 50 room@muc.example.com?join 500}}
+
 cleanupTests
