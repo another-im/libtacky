@@ -132,4 +132,28 @@ perf::case M02 "20 catch-up pages of 50 results of one chat beside waiting XEP-0
     foreach page $pages { $c message CatchupPage $page "" }
 }
 
+# M03
+
+perf::case M03 "50 CatchupFromStart calls finding the stored cursor -- N = 1:1 chats in the store (5 archived rows each)" \
+    {small 20 big 500 insane 20000} {
+    set c [pm_client]
+    incr ::pm_seq
+    set rows {}
+    for {set i 0} {$i < $n} {incr i} {
+        foreach k {0 1 2 3 4} {
+            lappend rows m03-$n-$::pm_seq-chat$i@example.com [expr {2000000000000 + $i * 10000000 + $k * 1000000}] m03-$n-$::pm_seq-$i-$k
+        }
+    }
+    pm_rows $rows
+    set newest {}
+    foreach {jid ts} [$c message messagestore newestArchived] {
+        if {[string match m03-$n-$::pm_seq-* $jid]} { dict set newest $jid $ts }
+    }
+    set walkAcc [dict create anchorTs 9000000000000000 newest $newest]
+} {
+    for {set i 0} {$i < 50} {incr i} { $c message CatchupFromStart $walkAcc }
+} {
+    pm_drop_rows m03
+}
+
 catch {file delete -force -- $::pm_work}

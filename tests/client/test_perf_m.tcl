@@ -227,4 +227,77 @@ test perf-m02-a-confirmed-send-answers-a-waiting-item \
         list $before [expr {[pm_read erin@example.com] > 0}] [dict exists [set [pm_var MdsPending]] erin@example.com]
     } -result {0 1 0}
 
+# M03
+# ---- M03: the stored row a walk from a stamp continues after --------------
+
+# CatchupFromStart over chats chat0..chatN-1, chat$i holding archived rows
+# at the stamps $stamps($i); {after sweepFloor archivedIdsBelow-calls-from-
+# StoredCursorBelow}.
+proc pm_from_start {rows anchorTs} {
+    set newest {}
+    foreach {chat ts sid} $rows {
+        $::_client message messagestore store [list [pm_msg chat_jid $chat \
+            from_jid $chat/x timestamp $ts server_id $sid]]
+        if {![dict exists $newest $chat] || $ts > [dict get $newest $chat]} { dict set newest $chat $ts }
+    }
+    set newest [lsort -stride 2 -index 0 $newest]
+    set ::pm::inside 0
+    set ::pm::below 0
+    set w1 [list apply {{cmd op} { incr ::pm::inside }}]
+    set w2 [list apply {{args} { incr ::pm::inside -1 }}]
+    set w3 [list apply {{cmd op} { if {$::pm::inside} { incr ::pm::below } }}]
+    trace add execution ::tacky_message::Snit_methodStoredCursorBelow enter $w1
+    trace add execution ::tacky_message::Snit_methodStoredCursorBelow leave $w2
+    trace add execution ::tacky_messagestore::Snit_methodarchivedIdsBelow enter $w3
+    try {
+        set acc [$::_client message CatchupFromStart [dict create anchorTs $anchorTs newest $newest]]
+    } finally {
+        trace remove execution ::tacky_message::Snit_methodStoredCursorBelow enter $w1
+        trace remove execution ::tacky_message::Snit_methodStoredCursorBelow leave $w2
+        trace remove execution ::tacky_messagestore::Snit_methodarchivedIdsBelow enter $w3
+    }
+    list [dict getdef $acc after ""] [dict getdef $acc sweepFloor ""] $::pm::below
+}
+
+test perf-m03-the-walk-s-stored-cursor-asks-the-newest-chats-only \
+    {a walk from a stamp continues after the newest stored row at or under it, found by asking the chats newest first and stopping where no chat can hold a newer one} \
+    {*}$pm_common -body {
+        set rows {}
+        for {set i 0} {$i < 30} {incr i} {
+            lappend rows chat$i@example.com [expr {1000000000 + $i * 1000000}] s$i
+        }
+        # The anchor far above every row: the newest chat's row is the one.
+        pm_from_start $rows 9000000000000
+    } -result {s29 1029000000 1}
+
+test perf-m03-the-stored-cursor-is-the-one-every-chat-gives \
+    {over chats whose newest rows lie above the stamp, below it and at one stamp, the row found is the newest at or under the stamp, and of two at one stamp the chat first in the map's order} \
+    {*}$pm_common -body {
+        set out {}
+        expr {srand(7)}
+        for {set round 0} {$round < 3} {incr round} {
+            set rows {}
+            for {set i 0} {$i < 12} {incr i} {
+                set n [expr {1 + int(rand() * 4)}]
+                for {set k 0} {$k < $n} {incr k} {
+                    # Coarse stamps, so chats share them.
+                    set ts [expr {(1000 + int(rand() * 20)) * 1000000 + $round * 100000000}]
+                    lappend rows r$round-c$i@example.com $ts r$round-c$i-$k
+                }
+            }
+            set anchor [expr {(1010 + $round * 100) * 1000000 + 60000000}]
+            lassign [pm_from_start $rows $anchor] after floor
+            # By hand: every chat asked, ties to the first in key order.
+            set from [expr {$anchor - [set ::tacky_message::AnchorMarginUs]}]
+            set best ""
+            set bestTs ""
+            foreach chat [lsort -unique [lmap {c t s} $rows { set c }]] {
+                lassign [$::_client message messagestore archivedIdsBelow $chat [expr {$from + 1}] 1] sid sts
+                if {$sid ne "" && ($bestTs eq "" || $sts > $bestTs)} { set best $sid; set bestTs $sts }
+            }
+            lappend out [expr {$after eq $best && ($best eq "" || $floor == $bestTs)}]
+        }
+        set out
+    } -result {1 1 1}
+
 cleanupTests
