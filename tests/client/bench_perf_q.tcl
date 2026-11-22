@@ -125,4 +125,11 @@ perf::case Q02 {a room's thread list (21 threads, one with no root) -- N = rows 
     benchq::qs threads $benchq::chat
 }
 
+# Q03
+perf::case Q03 {a search of every chat for a word ten rows hold -- N = rows in the room (account: 20k/400k/1M rows)} $sizes {
+    benchq::up $n; reps $n
+} {
+    benchq::qs search "" zebracorn
+}
+
 benchq::down

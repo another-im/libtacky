@@ -113,4 +113,25 @@ test perf-q02-threads-find-their-roots-by-the-indexes \
             [q_flat {*}$sizes]
     } -result {{{rootless-a 2 {}} {rootless-b 1 {}} {rooted-3000 1 8000000000}} flat}
 
+# Q03: search across the account
+
+test perf-q03-account-search-starts-from-the-matches \
+    {a search of every chat for a rare word costs the same beside 3,000 rows as beside 30, newest first, paged by {timestamp chat}} \
+    {*}$q_common -body {
+        set sizes {}
+        foreach n {30 3000} {
+            q_fill bulk$n@example.com $n
+            store store [list [q_msg chat_jid a$n@example.com timestamp 7000 body "zzquokka one"]]
+            store store [list [q_msg chat_jid b$n@example.com timestamp 7000 body "zzquokka two"]]
+            store store [list [q_msg chat_jid b$n@example.com timestamp 6000 body "zzquokka three"]]
+            set got {}
+            lappend sizes [q_ops [q_db] { set got [store search "" zzquokka] }]
+        }
+        set all [lmap m $got { list [dict get $m timestamp] [dict get $m chat_jid] }]
+        set page1 [lmap m [store search "" zzquokka -limit 3] { list [dict get $m timestamp] [dict get $m chat_jid] }]
+        set page2 [lmap m [store search "" zzquokka -limit 3 -before [lindex $page1 end]] {
+            list [dict get $m timestamp] [dict get $m chat_jid] }]
+        list [q_flat {*}$sizes] $all [expr {[concat $page1 $page2] eq $all}]
+    } -result {flat {{7000 b30@example.com} {7000 b3000@example.com} {7000 a30@example.com} {7000 a3000@example.com} {6000 b30@example.com} {6000 b3000@example.com}} 1}
+
 cleanupTests

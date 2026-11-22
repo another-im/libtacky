@@ -992,9 +992,15 @@ snit::type tacky_messagestore {
                 lassign $opts(-before) beforeTs beforeChat
                 set beforeTs [Int $beforeTs]
             }
-            set rows [Rows $db {SELECT COLS FROM chat_message
+            # From the index's matches to their rows (CROSS JOIN keeps the
+            # matches the outer loop; the subquery names the one column, so
+            # COLS' `body` is the row's): `rowid IN (the matches)` had the
+            # planner walk every row of the account and ask each whether
+            # it matched.
+            set rows [Rows $db {SELECT COLS
+                FROM (SELECT rowid AS hit FROM chat_fts WHERE chat_fts MATCH $match) f
+                    CROSS JOIN chat_message ON chat_message.rowid = f.hit
                 WHERE account_id=$account AND kind='message' AND retracted=0
-                  AND rowid IN (SELECT rowid FROM chat_fts WHERE chat_fts MATCH $match)
                   AND ($beforeTs IS NULL OR timestamp < $beforeTs
                        OR (timestamp = $beforeTs AND chat_jid < $beforeChat))
                 ORDER BY timestamp DESC, chat_jid DESC LIMIT $limit}]
