@@ -2304,17 +2304,24 @@ snit::type tacky_file {
     tackymethod read {args} {
         array set opts {-url "" -path "" -offset 0 -length -1}
         array set opts $args
-        set bytes [$self ReadPlain $opts(-url) $opts(-path)]
         set off $opts(-offset)
         if {![string is integer -strict $off] || $off < 0} { set off 0 }
+        set len -1
         if {[string is integer -strict $opts(-length)] && $opts(-length) >= 0} {
-            return [string range $bytes $off [expr {$off + $opts(-length) - 1}]]
+            set len $opts(-length)
         }
-        return [string range $bytes $off end]
+        return [$self ReadPlain $opts(-url) $opts(-path) $off $len]
     }
 
-    method ReadPlain {url path} {
-        if {$path ne "" && [file isfile $path]} { return [read_file $path] }
+    # The plaintext of a source from byte $off, $len bytes of it (-1: to the
+    # end). A plaintext file is read from the offset alone: a player pulling
+    # a 200 MB video in 1 MiB ranges read the whole file per range before
+    # (40 GB). A sealed one is decrypted whole, as the GCM tag covers it all,
+    # and sliced from the read cache.
+    method ReadPlain {url path {off 0} {len -1}} {
+        if {$path ne "" && [file isfile $path]} {
+            return [read_file_range $path $off $len]
+        }
         set srcKey [$self SourceKey $url $path]
         set hash [$self UrlHash $srcKey]
         set full [$self AttachPath $srcKey $hash]
@@ -2323,16 +2330,16 @@ snit::type tacky_file {
         }
         $self Settle $full $srcKey
         set row [$self AttachKeyRow $hash]
-        if {$row eq {}} { return [read_file $full] }
+        if {$row eq {}} { return [read_file_range $full $off $len] }
         if {[info exists ReadCache($hash)]} {
             set ReadOrder [lsearch -all -inline -exact -not $ReadOrder $hash]
             lappend ReadOrder $hash
-            return $ReadCache($hash)
+            return [bytes_range $ReadCache($hash) $off $len]
         }
         lassign $row iv key
         set bytes [::tacky::omemo::media_decrypt $key $iv [read_file $full]]
         $self ReadCachePut $hash $bytes
-        return $bytes
+        return [bytes_range $bytes $off $len]
     }
 
     # The read cache: an LRU of decrypted files bounded by bytes and count.
@@ -3546,6 +3553,32 @@ snit::type tacky_file {
 proc read_file {path} {
     set fh [open $path rb]
     try { return [read $fh] } finally { close $fh }
+}
+
+# $len bytes of a file from byte $off ($len -1: to the end), the bytes
+# `string range` would cut from read_file's: an offset past the end gives
+# nothing, a length past it what there is.
+proc read_file_range {path off len} {
+    if {$off == 0 && $len < 0} { return [read_file $path] }
+    if {$len == 0} {
+        # Still errors as read_file does on a file that will not open.
+        close [open $path rb]
+        return ""
+    }
+    set fh [open $path rb]
+    try {
+        set size [file size $path]
+        if {$off >= $size} { return "" }
+        seek $fh $off
+        if {$len < 0 || $len >= $size - $off} { return [read $fh] }
+        return [read $fh $len]
+    } finally { close $fh }
+}
+
+# bytes_range: the same cut of bytes already in memory.
+proc bytes_range {bytes off len} {
+    if {$len < 0} { return [string range $bytes $off end] }
+    return [string range $bytes $off [expr {$off + $len - 1}]]
 }
 
 # A file copied to a path through a sibling .part (::tacky::omemo::PartFor:
