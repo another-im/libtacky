@@ -30,7 +30,8 @@
 #   Kind JID, LogTag       the groupcall events' -kind; the log lines' tag
 #   Live JID               the members: {key member ..}, a member a dict
 #                          with user (the nick shown) and intent, its
-#                          identity IdentityOf's (a type's proc)
+#                          identity IdentityOf's (a type's proc); its
+#                          `extra` dict, if any, rides on its <State> row
 #   SelfKey JID            our own key among them
 #   SelfIdentity JID       our LiveKit identity when the SFU names none
 #   PeerJid JID MEMBER     a member's JID for the host
@@ -45,6 +46,9 @@
 #   TickHook JID NOW       each tick (MatrixRTC: the key policy's)
 #   LeaveSignal JID S      leaving: what the type tells its side
 #   LeaveDone JID S REASON torn down, before the last state goes out
+#   LeavePending JID       leave with no session yet (a token still asked)
+#   MuteHook JID ON        before our mute changes (an error refuses it)
+#   MuteChanged JID ON     after it changed
 #   GetKeys                the call JIDs the type knows beyond its sessions
 #   StateExtra JID ST      the type's fields of a GroupcallState
 # and the procs Bare (a call JID from what a host passes) and IdentityOf.
@@ -769,7 +773,11 @@ snit::macro livekit_engine {ns} {
             # own, apart from the camera's mute.
             set mute {audio_muted 0 video_muted 0}
             set screen ""
+            set asids {}
             foreach t [dict getdef $p tracks {}] {
+                if {[dict getdef $t kind audio] eq "audio" && [dict getdef $t sid ""] ne ""} {
+                    lappend asids [dict get $t sid]
+                }
                 set src [expr {[dict getdef $t source 0] == [V SRC_SCREEN] ? "screen" : "camera"}]
                 if {[dict getdef $t sid ""] ne ""} { dict set Sess $jid lktracks [dict get $t sid] $src }
                 if {$src eq "screen"} {
@@ -783,6 +791,14 @@ snit::macro livekit_engine {ns} {
             dict set Sess $jid mutes $identity $mute
             if {$identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
                 $self TheirScreen $jid $identity $screen
+                # Their sound, for a deafened call (SetDeafen): new tracks of
+                # theirs unsubscribed as they come.
+                set had [dict getdef [dict getdef [dict get $Sess $jid] audio_sids {}] $identity {}]
+                dict set Sess $jid audio_sids $identity $asids
+                if {[dict getdef [dict get $Sess $jid] deaf 0]} {
+                    set new [lmap x $asids { if {$x in $had} continue; set x }]
+                    if {[llength $new]} { $self Lk session subscribe [dict get $Sess $jid lk] $new 0 }
+                }
             }
             if {![$self IdentityLive $jid $identity] && $identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
                 set sids {}
@@ -805,6 +821,12 @@ snit::macro livekit_engine {ns} {
         dict for {identity sids} [dict get $Sess $jid unsubscribed] {
             if {![$self IdentityLive $jid $identity]} continue
             dict unset Sess $jid unsubscribed $identity
+            if {[dict getdef [dict get $Sess $jid] deaf 0]} {
+                # Deafened: their sound stays off (SetDeafen turns it on).
+                set audio [dict getdef [dict getdef [dict get $Sess $jid] audio_sids {}] $identity {}]
+                set sids [lmap x $sids { if {$x in $audio} continue; set x }]
+                if {![llength $sids]} continue
+            }
             $self Lk session subscribe [dict get $Sess $jid lk] $sids 1
             jlog inform "[$self LogTag]: $identity is a member of $jid's call now; subscribed"
         }
@@ -837,7 +859,9 @@ snit::macro livekit_engine {ns} {
         }
         dict unset Sess $jid got_keys $identity
         dict unset Sess $jid peer_keys $identity
-        foreach k {key_wait resent unsubscribed streams mutes sharing screens} { dict unset Sess $jid $k $identity }
+        foreach k {key_wait resent unsubscribed streams mutes sharing screens audio_sids} {
+            if {[dict exists $Sess $jid $k]} { dict unset Sess $jid $k $identity }
+        }
         $client emit groupcall <PeerLeft> -jid $jid -nick $user \
             -peer $peer -sid $identity -reason $reason -kind [$self Kind $jid]
     }
@@ -847,7 +871,13 @@ snit::macro livekit_engine {ns} {
         array set opts {-jid ""}
         array set opts $args
         if {$opts(-jid) eq ""} return
-        $self Leave [Bare $opts(-jid)] left
+        set jid [Bare $opts(-jid)]
+        # No session yet: the type's (LeavePending: a token still asked).
+        if {![dict exists $Sess $jid]} {
+            $self LeavePending $jid
+            return
+        }
+        $self Leave $jid left
         return
     }
 
@@ -932,6 +962,7 @@ snit::macro livekit_engine {ns} {
         dict set Sess $jid identities {}
         foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes
                 screen sharing screens lktracks track_src} { dict set Sess $jid $k {} }
+        if {[dict exists $Sess $jid audio_sids]} { dict set Sess $jid audio_sids {} }
         if {[dict get $s level_timer] ne ""} { after cancel [dict get $s level_timer] }
         dict set Sess $jid level_timer ""
         dict set Sess $jid level_sent ""
@@ -1071,6 +1102,8 @@ snit::macro livekit_engine {ns} {
         if {![dict exists $Sess $jid]} return
         set on [expr {$opts(-enabled) ? 1 : 0}]
         if {[dict get $Sess $jid muted] == $on} return
+        # The type may refuse (MuteHook raises) and hears of it (MuteChanged).
+        $self MuteHook $jid $on
         dict set Sess $jid muted $on
         set pc [$self Pc $jid pub]
         if {$pc ne ""} { $self MicGain $jid $pc [expr {!$on}] }
@@ -1079,8 +1112,42 @@ snit::macro livekit_engine {ns} {
             catch {$self Lk session mute [dict get $Sess $jid lk] $sid $on}
             $self Flush $jid
         }
+        $self MuteChanged $jid $on
         $self Touch $jid
         return
+    }
+
+    # Deafened (since 1.3.0, a voice channel's): nobody's sound reaches
+    # us. Every member's audio track is unsubscribed at the SFU (no
+    # bandwidth spent on it; LiveKit's UpdateSubscription), and subscribed
+    # again, for the members still in, when it is turned off; a member's
+    # audio that comes while deafened is unsubscribed as it comes
+    # (OnParticipants). The microphone is SetMute's.
+    method SetDeafen {args} {
+        array set opts {-jid "" -enabled 1}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid]} return
+        set on [expr {$opts(-enabled) ? 1 : 0}]
+        if {[dict getdef [dict get $Sess $jid] deaf 0] == $on} return
+        dict set Sess $jid deaf $on
+        set lk [dict get $Sess $jid lk]
+        if {$lk ne ""} {
+            dict for {identity sids} [dict getdef [dict get $Sess $jid] audio_sids {}] {
+                if {![llength $sids]} continue
+                if {!$on && (![$self IdentityLive $jid $identity]
+                        || [dict exists [dict get $Sess $jid unsubscribed] $identity])} continue
+                $self Lk session subscribe $lk $sids [expr {!$on}]
+            }
+            $self Flush $jid
+        }
+        $self Touch $jid
+        return
+    }
+
+    method Deafened {jid} {
+        set jid [Bare $jid]
+        expr {[dict exists $Sess $jid] && [dict getdef [dict get $Sess $jid] deaf 0]}
     }
 
     # The publisher's capture gain: the host's volume, or zero.
@@ -1318,7 +1385,7 @@ snit::macro livekit_engine {ns} {
             lappend people [dict create nick [dict get $m user] \
                 jid [$self PeerJid $jid $m] joined 1 \
                 video [expr {[dict get $m intent] eq "video"}] leg $leg reason "" warning "" \
-                stream $stream screen $screen encrypted $enc {*}$mute]
+                stream $stream screen $screen encrypted $enc {*}$mute {*}[dict getdef $m extra {}]]
         }
         set phase idle
         set video 0

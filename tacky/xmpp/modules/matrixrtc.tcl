@@ -345,6 +345,12 @@ snit::type tacky_matrixrtc {
 
     method GetKeys {} { dict keys $Ev }
 
+    # A leave with no session (none: a Matrix call's starts at once), and
+    # our mute: nothing of ours to say beside the SFU's.
+    method LeavePending {jid} {}
+    method MuteHook {jid on} {}
+    method MuteChanged {jid on} {}
+
     # The members who declined our ring, at the gateway.
     method StateExtra {jid st} {
         if {![dict exists $Sess $jid]} { return $st }
