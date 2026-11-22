@@ -44,6 +44,32 @@ impl Writer {
         self
     }
 
+    /// An empty message with room for `capacity` bytes, so that one whose
+    /// length is known ([`uint_len`], [`bytes_len`]) is written into one
+    /// buffer, none outgrown.
+    pub fn with_capacity(capacity: usize) -> Self {
+        Writer(Vec::with_capacity(capacity))
+    }
+
+    /// The tag and length of a length-delimited field whose `len` bytes the
+    /// caller writes next, field by field: a nested message written in
+    /// place, the same bytes as [`Writer::bytes`] of it written apart.
+    pub fn nested(&mut self, field: u32, len: usize) -> &mut Self {
+        self.varint(u64::from(field) << 3 | LENGTH_DELIMITED);
+        self.varint(len as u64);
+        self
+    }
+
+    /// The bytes written so far.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether nothing is written yet.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The encoded message.
     pub fn finish(mut self) -> Vec<u8> {
         std::mem::take(&mut self.0)
@@ -58,7 +84,8 @@ impl Writer {
     /// LEB128: seven bits a byte, least significant first, the high bit set
     /// on every byte but the last.
     fn varint(&mut self, mut value: u64) {
-        self.reserve(10);
+        // Its own length, not ten: a writer sized exactly is not outgrown.
+        self.reserve(varint_len(value));
         while value >= 0x80 {
             self.0.push(value as u8 | 0x80);
             value >>= 7;
@@ -77,6 +104,23 @@ impl Writer {
         bigger.extend_from_slice(&self.0);
         std::mem::replace(&mut self.0, bigger).zeroize();
     }
+}
+
+/// The length of `value` as a varint.
+pub fn varint_len(value: u64) -> usize {
+    // One byte per seven bits, at least one.
+    (64 - (value | 1).leading_zeros() as usize).div_ceil(7)
+}
+
+/// What [`Writer::uint`] of `value` under `field` writes, in bytes.
+pub fn uint_len(field: u32, value: u64) -> usize {
+    varint_len(u64::from(field) << 3) + varint_len(value)
+}
+
+/// What [`Writer::bytes`] (or [`Writer::nested`] and its body) of `len`
+/// bytes under `field` writes, in bytes.
+pub fn bytes_len(field: u32, len: usize) -> usize {
+    varint_len(u64::from(field) << 3) + varint_len(len as u64) + len
 }
 
 impl Drop for Writer {
@@ -180,6 +224,37 @@ mod tests {
     fn hex(text: &str) -> Vec<u8> {
         let text: String = text.split_whitespace().collect();
         (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// The lengths computed ahead are what the writer writes, at every
+    /// varint width, and a nested message written in place is the same
+    /// bytes as one written apart.
+    #[test]
+    fn computed_lengths_are_what_is_written() {
+        for value in [0u64, 1, 127, 128, 16_383, 16_384, u32::MAX.into(), u64::MAX >> 1, u64::MAX] {
+            let mut writer = Writer::new();
+            writer.varint(value);
+            assert_eq!(varint_len(value), writer.len(), "{value}");
+            for field in [1u32, 15, 16, 2047, 2048] {
+                let mut writer = Writer::new();
+                writer.uint(field, value);
+                assert_eq!(uint_len(field, value), writer.len(), "{field} {value}");
+            }
+        }
+        for len in [0usize, 1, 127, 128, 300, 70_000] {
+            let mut writer = Writer::new();
+            writer.bytes(10, &vec![7; len]);
+            assert_eq!(bytes_len(10, len), writer.len(), "{len}");
+        }
+        let mut inner = Writer::new();
+        inner.bytes(1, &[1; 32]).uint(2, 300).bytes(3, &[3; 32]);
+        let inner_len = inner.len();
+        let mut apart = Writer::new();
+        apart.uint(5, 1).bytes(10, &inner.finish());
+        let mut in_place = Writer::with_capacity(uint_len(5, 1) + bytes_len(10, inner_len));
+        in_place.uint(5, 1).nested(10, inner_len).bytes(1, &[1; 32]).uint(2, 300).bytes(3, &[3; 32]);
+        assert_eq!(in_place.len(), uint_len(5, 1) + bytes_len(10, inner_len));
+        assert_eq!(in_place.finish(), apart.finish());
     }
 
     /// The two examples of protobuf's encoding guide.

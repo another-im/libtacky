@@ -213,12 +213,28 @@ struct SkippedKey {
     seed: Key,
 }
 
+impl SkippedKey {
+    /// The length of its message in field 10 of [`Session::to_bytes`].
+    fn encoded_len(&self) -> usize {
+        protobuf::bytes_len(1, self.dh.len()) + protobuf::uint_len(2, self.n.into()) + protobuf::bytes_len(3, self.seed.len())
+    }
+}
+
 /// What an initiator's pre-key messages carry besides the message.
 #[derive(Clone, PartialEq, Eq, Zeroize)]
 struct Pending {
     base: Key,
     prekey_id: Option<u32>,
     signed_prekey_id: u32,
+}
+
+impl Pending {
+    /// The length of its message in field 11 of [`Session::to_bytes`].
+    fn encoded_len(&self) -> usize {
+        protobuf::bytes_len(1, self.base.len())
+            + protobuf::uint_len(3, self.signed_prekey_id.into())
+            + self.prekey_id.map_or(0, |id| protobuf::uint_len(2, id.into()))
+    }
 }
 
 impl<P: Profile> Session<P> {
@@ -441,19 +457,36 @@ impl<P: Profile> Session<P> {
     /// fields 1 to 13 alone, of OMEMO 0.3. [`Session::from_bytes`] reads it
     /// as a session with no previous state whose one accepted base key is
     /// field 12, and `to_bytes` writes it back as version 2.
+    ///
+    /// Written in one pass into one buffer of [`Session::encoded_len`]
+    /// bytes, the nested messages (the previous state, each skipped key) in
+    /// place rather than each into a buffer of its own and copied: a
+    /// session holding [`MAX_SKIPPED_KEYS`] keys was that many buffers
+    /// more, written and wiped at every call the host keeps it after.
     pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
-        let mut writer = protobuf::Writer::new();
+        let len = self.encoded_len();
+        let mut writer = protobuf::Writer::with_capacity(len);
         self.state.write(&mut writer);
         writer.uint(14, SESSION_FORMAT.into()).uint(15, P::ID.into());
         if let Some(previous) = &self.previous {
-            let mut entry = protobuf::Writer::new();
-            previous.write(&mut entry);
-            writer.bytes(16, &entry.finish_secret());
+            writer.nested(16, previous.encoded_len());
+            previous.write(&mut writer);
         }
         for base in &self.accepted {
             writer.bytes(17, base);
         }
+        debug_assert_eq!(writer.len(), len);
         writer.finish_secret()
+    }
+
+    /// The length of [`Session::to_bytes`], computed without writing it:
+    /// what a host asking for the size of the buffer to pass is told.
+    pub fn encoded_len(&self) -> usize {
+        self.state.encoded_len()
+            + protobuf::uint_len(14, SESSION_FORMAT.into())
+            + protobuf::uint_len(15, P::ID.into())
+            + self.previous.as_ref().map_or(0, |previous| protobuf::bytes_len(16, previous.encoded_len()))
+            + self.accepted.iter().map(|base| protobuf::bytes_len(17, base.len())).sum::<usize>()
     }
 
     /// The inverse of [`Session::to_bytes`], version 1 records included;
@@ -594,6 +627,11 @@ impl AnySession {
         each!(self, s => s.to_bytes())
     }
 
+    /// [`Session::encoded_len`].
+    pub fn encoded_len(&self) -> usize {
+        each!(self, s => s.encoded_len())
+    }
+
     /// [`Session::profile`].
     pub fn profile(&self) -> u32 {
         each!(self, s => s.profile())
@@ -630,21 +668,38 @@ impl State {
             writer.bytes(7, their_ratchet);
         }
         for skipped in &state.skipped {
-            let mut entry = protobuf::Writer::new();
-            entry.bytes(1, &skipped.dh).uint(2, skipped.n.into()).bytes(3, &skipped.seed);
-            writer.bytes(10, &entry.finish_secret());
+            // In place: no buffer of its own holding the seed.
+            writer.nested(10, skipped.encoded_len());
+            writer.bytes(1, &skipped.dh).uint(2, skipped.n.into()).bytes(3, &skipped.seed);
         }
         if let Some(pending) = &state.pending {
-            let mut entry = protobuf::Writer::new();
-            entry.bytes(1, &pending.base).uint(3, pending.signed_prekey_id.into());
+            writer.nested(11, pending.encoded_len());
+            writer.bytes(1, &pending.base).uint(3, pending.signed_prekey_id.into());
             if let Some(id) = pending.prekey_id {
-                entry.uint(2, id.into());
+                writer.uint(2, id.into());
             }
-            writer.bytes(11, &entry.finish());
         }
         if let Some(base) = &state.accepted_base {
             writer.bytes(12, base);
         }
+    }
+
+    /// What [`State::write`] writes, in bytes.
+    fn encoded_len(&self) -> usize {
+        use protobuf::{bytes_len, uint_len};
+        bytes_len(1, self.remote_identity.len())
+            + bytes_len(2, self.root.len())
+            + bytes_len(3, self.ratchet.secret.len())
+            + bytes_len(4, self.sending.len())
+            + uint_len(5, self.sent.into())
+            + uint_len(6, self.previous_sent.into())
+            + bytes_len(8, self.receiving.len())
+            + uint_len(9, self.received.into())
+            + uint_len(13, self.since_sent.into())
+            + self.their_ratchet.as_ref().map_or(0, |key| bytes_len(7, key.len()))
+            + self.skipped.iter().map(|skipped| bytes_len(10, skipped.encoded_len())).sum::<usize>()
+            + self.pending.as_ref().map_or(0, |pending| bytes_len(11, pending.encoded_len()))
+            + self.accepted_base.as_ref().map_or(0, |key| bytes_len(12, key.len()))
     }
 
     /// Fields 1 to 13 of [`Session::to_bytes`] out of `fields`.
@@ -1213,6 +1268,93 @@ mod tests {
             assert_eq!(unwrapped.used_prekey, Some(first), "pre-key {first}");
             assert!(bob.bundle().prekeys.iter().all(|(id, _)| *id != first), "consumed");
         }
+    }
+
+    /// [`Session::to_bytes`] as it was written until 2026-11-22: each
+    /// nested message (a skipped key, the pending exchange, the previous
+    /// state) into a writer of its own, then copied in. The one-pass
+    /// writing must give these bytes exactly.
+    fn to_bytes_nested(session: &Omemo) -> Vec<u8> {
+        fn state(state: &State, writer: &mut protobuf::Writer) {
+            writer
+                .bytes(1, &state.remote_identity)
+                .bytes(2, &state.root)
+                .bytes(3, &state.ratchet.secret)
+                .bytes(4, &state.sending)
+                .uint(5, state.sent.into())
+                .uint(6, state.previous_sent.into())
+                .bytes(8, &state.receiving)
+                .uint(9, state.received.into())
+                .uint(13, state.since_sent.into());
+            if let Some(their_ratchet) = &state.their_ratchet {
+                writer.bytes(7, their_ratchet);
+            }
+            for skipped in &state.skipped {
+                let mut entry = protobuf::Writer::new();
+                entry.bytes(1, &skipped.dh).uint(2, skipped.n.into()).bytes(3, &skipped.seed);
+                writer.bytes(10, &entry.finish_secret());
+            }
+            if let Some(pending) = &state.pending {
+                let mut entry = protobuf::Writer::new();
+                entry.bytes(1, &pending.base).uint(3, pending.signed_prekey_id.into());
+                if let Some(id) = pending.prekey_id {
+                    entry.uint(2, id.into());
+                }
+                writer.bytes(11, &entry.finish());
+            }
+            if let Some(base) = &state.accepted_base {
+                writer.bytes(12, base);
+            }
+        }
+        let mut writer = protobuf::Writer::new();
+        state(&session.state, &mut writer);
+        writer.uint(14, SESSION_FORMAT.into()).uint(15, Legacy::ID.into());
+        if let Some(previous) = &session.previous {
+            let mut entry = protobuf::Writer::new();
+            state(previous, &mut entry);
+            writer.bytes(16, &entry.finish_secret());
+        }
+        for base in &session.accepted {
+            writer.bytes(17, base);
+        }
+        writer.finish()
+    }
+
+    /// The record written in one pass is the record written before, byte
+    /// for byte, and its length is known before it is written: with
+    /// skipped keys up to the cap (message numbers past one and two varint
+    /// bytes), a pending key exchange, a previous state and accepted base
+    /// keys (2026-11-22, N01).
+    #[test]
+    fn the_record_written_in_one_pass_is_the_record_written_before() {
+        let check = |s: &Omemo| {
+            let bytes = s.to_bytes();
+            assert_eq!(s.encoded_len(), bytes.len());
+            assert_eq!(*bytes, to_bytes_nested(s));
+            assert_eq!(Omemo::from_bytes(&bytes).unwrap().to_bytes(), bytes);
+        };
+        let (mut alice, mut a, mut bob, mut b) = started();
+        check(&a);
+        check(&b);
+        deliver(&bob, &mut b, &mut alice, &mut a, b"reply");
+        // Skipped keys numbered past 127 and 16383, up to the cap.
+        let mut last = Vec::new();
+        for i in 0..MAX_SKIPPED_KEYS as u32 + 20 {
+            last = a.encrypt_key(&alice, &i.to_be_bytes()).unwrap().0;
+        }
+        b.decrypt_key(&mut bob, &last, false).unwrap();
+        assert_eq!(b.state.skipped.len(), MAX_SKIPPED_KEYS);
+        check(&b);
+        // A restart: a pending exchange, a previous state with its keys.
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        assert!(b.previous.as_ref().is_some_and(|p| p.skipped.len() == MAX_SKIPPED_KEYS));
+        check(&b);
+        b.restart(&bob, &bundle_of(&alice, false)).unwrap();
+        check(&b);
+        let mut at = AnySession::Legacy(b.clone());
+        assert_eq!(at.encoded_len(), at.to_bytes().len());
+        at = AnySession::from_bytes(&at.to_bytes()).unwrap();
+        assert_eq!(at, AnySession::Legacy(b));
     }
 
     #[test]

@@ -280,31 +280,46 @@ impl Store {
         //      (since 1.3.0-beta6; absent, read as none)
         //   8  holding                    uint32 1 while spent pre-keys are
         //                                 held (since 1.3.0-beta6; absent: 0)
-        let mut store = Writer::new();
-        store.bytes(1, &self.identity.secret).bytes(2, &self.signed.to_bytes());
+        //
+        // Written in one pass into one buffer of `encoded_len` bytes, each
+        // nested message in place rather than in a buffer of its own.
+        let len = self.encoded_len();
+        let mut store = Writer::with_capacity(len);
+        store.bytes(1, &self.identity.secret);
+        store.nested(2, self.signed.encoded_len());
+        self.signed.write(&mut store);
         if let Some(previous) = &self.previous {
-            store.bytes(3, &previous.to_bytes());
+            store.nested(3, previous.encoded_len());
+            previous.write(&mut store);
         }
         for prekey in &self.prekeys {
-            let mut message = Writer::new();
-            message.uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
-            store.bytes(4, &message.finish_secret());
+            store.nested(4, prekey_len(prekey)).uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
         }
         store.uint(5, self.next_id.into());
         for (id, base) in &self.accepted {
-            let mut message = Writer::new();
-            message.uint(1, (*id).into()).bytes(2, base);
-            store.bytes(6, &message.finish());
+            store.nested(6, accepted_len(*id, base)).uint(1, (*id).into()).bytes(2, base);
         }
         for prekey in &self.spent {
-            let mut message = Writer::new();
-            message.uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
-            store.bytes(7, &message.finish_secret());
+            store.nested(7, prekey_len(prekey)).uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
         }
         if self.holding {
             store.uint(8, 1);
         }
+        assert_eq!(store.len(), len, "the record's length as computed");
         store.finish_secret()
+    }
+
+    /// The length of [`Store::to_bytes`], computed without writing it.
+    pub fn encoded_len(&self) -> usize {
+        use protobuf::{bytes_len, uint_len};
+        bytes_len(1, self.identity.secret.len())
+            + bytes_len(2, self.signed.encoded_len())
+            + self.previous.as_ref().map_or(0, |previous| bytes_len(3, previous.encoded_len()))
+            + self.prekeys.iter().map(|prekey| bytes_len(4, prekey_len(prekey))).sum::<usize>()
+            + uint_len(5, self.next_id.into())
+            + self.accepted.iter().map(|(id, base)| bytes_len(6, accepted_len(*id, base))).sum::<usize>()
+            + self.spent.iter().map(|prekey| bytes_len(7, prekey_len(prekey))).sum::<usize>()
+            + if self.holding { uint_len(8, 1) } else { 0 }
     }
 
     /// The inverse of [`Store::to_bytes`]; anything else is
@@ -416,6 +431,18 @@ impl PreKey {
     }
 }
 
+/// The length of a one-time pre-key's message in fields 4 and 7 of
+/// [`Store::to_bytes`].
+fn prekey_len(prekey: &PreKey) -> usize {
+    protobuf::uint_len(1, prekey.id.into()) + protobuf::bytes_len(2, prekey.pair.secret.len())
+}
+
+/// The length of an accepted base key's message in field 6 of
+/// [`Store::to_bytes`].
+fn accepted_len(id: u32, base: &Key) -> usize {
+    protobuf::uint_len(1, id.into()) + protobuf::bytes_len(2, base.len())
+}
+
 impl SignedPreKey {
     /// A fresh signed pre-key `id`, signed by `identity` under both
     /// profiles over its public key as each encodes it: the 0x05 byte
@@ -438,11 +465,27 @@ impl SignedPreKey {
         P::verify(&P::identity_key(identity), &wire::encode_key::<P>(&self.pair.public), &self.signature_for::<P>())
     }
 
-    /// The nested message of fields 2 and 3 of [`Store::to_bytes`].
+    /// The nested message of fields 2 and 3 of [`Store::to_bytes`], on its
+    /// own: what the tests read back ([`Store::to_bytes`] writes it in
+    /// place).
+    #[cfg(test)]
     fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
-        let mut message = Writer::new();
-        message.uint(1, self.id.into()).bytes(2, &self.pair.secret).bytes(3, &self.signature).bytes(4, &self.signature_v2);
+        let mut message = Writer::with_capacity(self.encoded_len());
+        self.write(&mut message);
         message.finish_secret()
+    }
+
+    /// The fields of [`SignedPreKey::to_bytes`] into `writer`.
+    fn write(&self, writer: &mut Writer) {
+        writer.uint(1, self.id.into()).bytes(2, &self.pair.secret).bytes(3, &self.signature).bytes(4, &self.signature_v2);
+    }
+
+    /// The length of [`SignedPreKey::to_bytes`].
+    fn encoded_len(&self) -> usize {
+        protobuf::uint_len(1, self.id.into())
+            + protobuf::bytes_len(2, self.pair.secret.len())
+            + protobuf::bytes_len(3, self.signature.len())
+            + protobuf::bytes_len(4, self.signature_v2.len())
     }
 
     /// The inverse of [`SignedPreKey::to_bytes`]; a record without OMEMO
@@ -559,6 +602,71 @@ mod tests {
             many.spent.push(next);
         }
         assert_eq!(Store::from_bytes(&many.to_bytes()), Err(Error::Encoding));
+    }
+
+    /// The store written in one pass is the record written before (each
+    /// nested message into a writer of its own, then copied in), byte for
+    /// byte, and its length is known before it is written (2026-11-22,
+    /// N01): ids of one to five varint bytes, both signed pre-keys,
+    /// accepted base keys.
+    #[test]
+    fn the_record_written_in_one_pass_is_the_record_written_before() {
+        fn nested(store: &Store) -> Vec<u8> {
+            let signed = |signed: &SignedPreKey| {
+                let mut message = Writer::new();
+                message.uint(1, signed.id.into()).bytes(2, &signed.pair.secret).bytes(3, &signed.signature).bytes(4, &signed.signature_v2);
+                message.finish()
+            };
+            let mut out = Writer::new();
+            out.bytes(1, &store.identity.secret).bytes(2, &signed(&store.signed));
+            if let Some(previous) = &store.previous {
+                out.bytes(3, &signed(previous));
+            }
+            for prekey in &store.prekeys {
+                let mut message = Writer::new();
+                message.uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
+                out.bytes(4, &message.finish());
+            }
+            out.uint(5, store.next_id.into());
+            for (id, base) in &store.accepted {
+                let mut message = Writer::new();
+                message.uint(1, (*id).into()).bytes(2, base);
+                out.bytes(6, &message.finish());
+            }
+            for prekey in &store.spent {
+                let mut message = Writer::new();
+                message.uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
+                out.bytes(7, &message.finish());
+            }
+            if store.holding {
+                out.uint(8, 1);
+            }
+            out.finish()
+        }
+        // (2, not 1: the generated store's first signed pre-key has id 1,
+        // and a record whose ids collide is refused on reading.)
+        for first in [2, 120, 20_000, 3_000_000, u32::MAX - 200] {
+            for held in [false, true] {
+                let mut store = Store::generate().unwrap();
+                store.renumber_prekeys(first).unwrap();
+                store.rotate_signed_prekey().unwrap();
+                store.note_accepted_base(store.signed.id, &[9; 32]).unwrap();
+                store.note_accepted_base(store.previous.as_ref().unwrap().id, &[8; 32]).unwrap();
+                if held {
+                    store.hold_spent_prekeys(true);
+                    let (one, two) = (store.bundle().prekeys[0].0, store.bundle().prekeys[1].0);
+                    store.take_prekey(one).unwrap();
+                    store.take_prekey(two).unwrap();
+                    assert_eq!(store.spent_prekeys(), 2);
+                }
+                let bytes = store.to_bytes();
+                assert_eq!(store.encoded_len(), bytes.len(), "{first} held {held}");
+                assert_eq!(*bytes, nested(&store), "{first} held {held}");
+                assert_eq!(store.signed.to_bytes().len(), store.signed.encoded_len());
+                let back = Store::from_bytes(&bytes).unwrap();
+                assert_eq!((back.spent_prekeys(), back.holding), (if held { 2 } else { 0 }, held));
+            }
+        }
     }
 
     /// The bytes hold every secret of the device, and are of a type that

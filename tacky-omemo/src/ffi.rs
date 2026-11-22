@@ -16,6 +16,8 @@ use std::ffi::c_int;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 
+use zeroize::Zeroizing;
+
 use crate::session::{AnySession, PeerBundle};
 use crate::store::{Bundle, Store};
 use crate::{Error, Key, Legacy, Profile, Signature, V2, payload, wire, xeddsa};
@@ -190,6 +192,27 @@ unsafe fn deliver<T: Copy>(result: &[T], out: *mut T, out_cap: usize, out_len: *
     Ok(())
 }
 
+/// [`deliver`] of a record whose length is known before it is written
+/// (`len`, what `write` will answer): a call that only asks the length
+/// (the usual NULL, 0 first) gets it without the record being written
+/// and wiped for nothing, so a host's two calls write it once.
+///
+/// # Safety
+/// As [`deliver`].
+unsafe fn deliver_sized(len: usize, write: impl FnOnce() -> Zeroizing<Vec<u8>>, out: *mut u8, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
+    // SAFETY: by this function's contract.
+    let out_len_ref = unsafe { get_mut(out_len) }?;
+    if out.is_null() && out_cap > 0 {
+        return Err(TACKY_OMEMO_E_NULL);
+    }
+    if len > out_cap {
+        *out_len_ref = len;
+        return Err(TACKY_OMEMO_E_LENGTH);
+    }
+    // SAFETY: by this function's contract.
+    unsafe { deliver(&write(), out, out_cap, out_len) }
+}
+
 /// A handle for C to hold until it frees it.
 fn boxed<T>(value: T) -> *mut T {
     Box::into_raw(Box::new(value))
@@ -241,7 +264,12 @@ pub unsafe extern "C" fn tacky_omemo_store_from_bytes(data: *const u8, len: usiz
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_store_to_bytes(store: *const Store, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
     // SAFETY: the header asks for a live store, `out_cap` writable bytes at `out` and a writable `out_len`.
-    run(|| unsafe { deliver(&get(store)?.to_bytes(), out, out_cap, out_len) })
+    run(|| {
+        // SAFETY: as above.
+        let store = unsafe { get(store) }?;
+        // SAFETY: as above.
+        unsafe { deliver_sized(store.encoded_len(), || store.to_bytes(), out, out_cap, out_len) }
+    })
 }
 
 /// Free a store.
@@ -691,7 +719,12 @@ pub unsafe extern "C" fn tacky_omemo_session_remote_identity(session: *const Ome
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_session_to_bytes(session: *const Omemo, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
     // SAFETY: the header asks for a live session, `out_cap` writable bytes at `out` and a writable `out_len`.
-    run(|| unsafe { deliver(&get(session)?.to_bytes(), out, out_cap, out_len) })
+    run(|| {
+        // SAFETY: as above.
+        let session = unsafe { get(session) }?;
+        // SAFETY: as above.
+        unsafe { deliver_sized(session.encoded_len(), || session.to_bytes(), out, out_cap, out_len) }
+    })
 }
 
 /// A session from the bytes `tacky_omemo_session_to_bytes` gave.
