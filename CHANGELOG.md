@@ -14,6 +14,13 @@ Host-visible
   `moderate`; event `<Moved>`. Types GroupcallVoice and Muc2VoiceInfo;
   GroupcallState gains `voice` and `e2ee`, GroupcallStateParticipant
   `voice` and `occupant_id`, a `call_invite` message `voice`.
+  A voice call is left at once when we leave the room, it is destroyed,
+  the channel is removed or the room puts us out. Installation setting
+  `matrix_rtc_private_focus` 1 also lets a voice channel's SFU on a
+  private or loopback host be dialled over plain `ws:` (a test rig).
+- `calls accept` of a ringing one-to-one call and `calls start` first
+  leave a group or voice call we are in (`groupcall` `<Left>`, `<State>`
+  ended): one call on one microphone, whichever path answered.
 - Trusted senders (since 1.3.0-beta6): `file trust_sender`,
   `untrust_sender` and `trusted_senders` keep the people whose files and
   stickers come by themselves as a mutual contact's do, without adding
@@ -28,6 +35,12 @@ Host-visible
   message's occupant id, for an automatic download's sender.
 
 Fixes
+- A call's server named by a numeric host other than a dotted quad
+  (`127.1`, `2130706433`, `0x7f.1`, `[0:0:0:0:0:0:0:1]`, an IPv4-mapped
+  IPv6 address) counts as the private or loopback address it is, so it
+  is dialled only with `matrix_rtc_private_focus` 1.
+- A LiveKit dial URL's query (its access token) is cut from the words a
+  failure to reach the SFU is logged and told in (`groupcall <Warning>`).
 - A room's file or sticker from a mutual contact comes by itself again,
   as in a one-to-one chat: a room's occupant is judged by the real JID the
   room shows behind them (by the message's occupant id, the JID learnt
