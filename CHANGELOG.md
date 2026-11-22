@@ -1,5 +1,20 @@
 # Changes
 
+## Unreleased
+
+Rigs
+- with_ejabberd.sh: an s2s listener on the loopback (`XMPP_S2S_PORT`,
+  the client port plus 47) and `mod_s2s_dialback`; a peer rig on this host
+  named by `XMPP_S2S_PEERS` (its domains, put in the container's /etc/hosts)
+  and `XMPP_S2S_PEER_PORT` (ejabberd's one `outgoing_s2s_port`), the two
+  then talking plain s2s with dialback (each rig's CA is its own, and
+  ejabberd refuses a peer certificate it cannot verify rather than fall
+  back). _lib.sh: `XMPP_DOMAIN` names the rig's domain (example.local
+  stays the default) and `XMPP_USERS` its accounts, for a peer rig with
+  a domain and a few accounts of its own; in_image.sh passes both. The
+  first user: MUC2's federation suite (its tests/e2e/run.sh starts the
+  peer).
+
 ## 1.3.0-beta6 — 2026-11-23
 
 The 1.3 line's sixth beta: MUC2 voice channels on the new LiveKit

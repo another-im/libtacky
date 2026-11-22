@@ -34,7 +34,12 @@ fi
 
 # ─── Constants ───────────────────────────────────────────────────────────────
 
-DOMAIN="example.local"
+# The test domain: XMPP_DOMAIN, else example.local (the suites' own, the
+# one their accounts and the bot are on). A second rig beside the first on
+# another domain (a peer over s2s, with_ejabberd.sh's XMPP_S2S_PEERS)
+# names its own; exported, so the command the rig runs knows it.
+DOMAIN="${XMPP_DOMAIN:-example.local}"
+export XMPP_DOMAIN="$DOMAIN"
 # The client port the server listens on, on the host's network: XMPP_PORT,
 # else 5222; exported, so the suites dial it (helpers.tcl: server_args) and
 # the bot connects to it.
@@ -62,6 +67,8 @@ export XMPP_COMPONENT_SECRET="tacky-component-secret"
 COMPONENT_DOMAIN="${XMPP_COMPONENT_DOMAIN:-component.${DOMAIN}}"
 export XMPP_COMPONENT_DOMAIN="$COMPONENT_DOMAIN"
 
+# The accounts registered at start-up: XMPP_USERS ("user:pass user:pass",
+# a peer rig's few), else the suites' whole list below.
 USERS=(
   "test:testpass"
   "romeo:romeopass"
@@ -257,6 +264,9 @@ USERS=(
   "spinb:spinbpass"
   "spinc:spincpass"
 )
+if [ -n "${XMPP_USERS-}" ]; then
+  read -ra USERS <<<"$XMPP_USERS"
+fi
 
 # ─── Functions ───────────────────────────────────────────────────────────────
 

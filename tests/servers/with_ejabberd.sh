@@ -113,6 +113,31 @@ TURN_MIN_PORT=$((PORT_HOST - 32))
 TURN_MAX_PORT=$((PORT_HOST - 23))
 export XMPP_TURN_PORT="$TURN_PORT_HOST"
 
+# Federation (2026-11-22, MUC2's s2s suite): an s2s listener on the
+# loopback, XMPP_S2S_PORT, else the client port plus 47 (5269 beside 5222),
+# and the way to a peer rig on this host: XMPP_S2S_PEERS names the peer's
+# domains ("example.local muc2.example.local", space separated), each put
+# in the container's /etc/hosts as 127.0.0.1, and XMPP_S2S_PEER_PORT its
+# s2s port, which this server dials for every outgoing s2s (ejabberd's one
+# outgoing_s2s_port; the peer's domain has no SRV record, and the lookup
+# of one fails at once on a host with a resolver). Two rigs name each other, on domains of their own (XMPP_DOMAIN),
+# and a stanza from a user of one to a user, room or component of the other
+# goes over s2s as between two servers: without TLS (each rig's CA is its
+# own, and ejabberd refuses an s2s peer whose certificate it cannot verify,
+# "Peer certificate rejected", rather than fall back), authenticated by
+# dialback (XEP-0220), on the loopback only.
+S2S_PORT_HOST="${XMPP_S2S_PORT:-$((PORT_HOST + 47))}"
+export XMPP_S2S_PORT="$S2S_PORT_HOST"
+S2S_PEER_MOUNT=()
+OUTGOING_S2S_LINE="# no peer rig (XMPP_S2S_PEERS, XMPP_S2S_PEER_PORT)"
+S2S_STARTTLS=optional
+if [ -n "${XMPP_S2S_PEERS-}" ]; then
+  [ -n "${XMPP_S2S_PEER_PORT-}" ] || { echo "with_ejabberd.sh: XMPP_S2S_PEERS needs XMPP_S2S_PEER_PORT" >&2; exit 1; }
+  for h in $XMPP_S2S_PEERS; do S2S_PEER_MOUNT+=(--add-host "$h:127.0.0.1"); done
+  OUTGOING_S2S_LINE="outgoing_s2s_port: ${XMPP_S2S_PEER_PORT}"
+  S2S_STARTTLS=false
+fi
+
 export XMPP_SERVER="ejabberd"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
@@ -132,7 +157,8 @@ _check_ready() {
     && lib_port_open "${PORT_HOST}" \
     && lib_port_open "${COMPONENT_PORT_HOST}" \
     && lib_port_open "${UPLOAD_PORT_HOST}" \
-    && lib_port_open "${PROXY65_PORT_HOST}"
+    && lib_port_open "${PROXY65_PORT_HOST}" \
+    && lib_port_open "${S2S_PORT_HOST}"
 }
 
 _register_user() {
@@ -373,7 +399,15 @@ listen:
     auth_type: user
     auth_realm: "${DOMAIN}"
 
-s2s_use_starttls: optional
+  -
+    # Server to server (see S2S_PORT_HOST above), on the loopback: a peer
+    # rig on this host.
+    port: ${S2S_PORT_HOST}
+    ip: "127.0.0.1"
+    module: ejabberd_s2s_in
+
+s2s_use_starttls: ${S2S_STARTTLS}
+${OUTGOING_S2S_LINE}
 
 # XEP-0158 on registration (see the header): the proof of work, one hex
 # digit, and the CAPTCHA stand-in; both in every form.
@@ -561,6 +595,9 @@ ${CLIENT_ACCESS_YAML}
   mod_roster:
     versioning: true
     store_current_id: true
+  # XEP-0220 (see S2S_PORT_HOST above): without the module an s2s stream
+  # has no way to authenticate at all between two rigs.
+  mod_s2s_dialback: {}
   mod_stream_mgmt:
     max_ack_queue: ${SM_MAX_ACK_QUEUE}
   mod_vcard: {}
@@ -626,6 +663,7 @@ fi
   ${SCHEDULE_MOUNT[@]+"${SCHEDULE_MOUNT[@]}"} \
   ${CLIENT_ACCESS_MOUNT[@]+"${CLIENT_ACCESS_MOUNT[@]}"} \
   ${MIX_MOUNT[@]+"${MIX_MOUNT[@]}"} \
+  ${S2S_PEER_MOUNT[@]+"${S2S_PEER_MOUNT[@]}"} \
   "${IMAGE}" >/dev/null
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
