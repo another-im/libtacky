@@ -205,3 +205,31 @@ perf::case O01 {join a private room, its trust list and status told on the way -
     ::bencho::down
 }
 
+# O02: n trust decisions synced (about n other JIDs' devices), then a
+# login's worth of device lists: 200 contacts, both profiles each, each a
+# change (CompactDecisions judges the contact's, dropping none: a
+# verification is kept for good), and a retry of each contact's waiting
+# one.
+perf::case O02 {200 contacts' device lists (both profiles) at login -- N = stored trust decisions about other JIDs} \
+    {small 500 big 20000 insane 300000} {
+    ::bencho::up [string map [list @N@ $n] {
+        set fp [string repeat ab 32]
+        set kv {}
+        for {set i 0} {$i < @N@} {incr i} {
+            lappend kv [list other$i@verona.lit 1] [dict create fp $fp state trusted ts [expr {1000 + $i}] done 1]
+        }
+        for {set k 0} {$k < 200} {incr k} {
+            lappend kv [list contact$k@verona.lit 9] [dict create fp $fp state trusted ts 5000 done 0]
+        }
+        ::bencho::rows $::xmpp::client::omemo::DECISION_MODULE $kv
+    }]
+} {
+    for {set k 0} {$k < 200} {incr k} {
+        c omemo ApplyDevicelist contact$k@verona.lit legacy [list 1 2]
+        c omemo ApplyDevicelist contact$k@verona.lit v2 [list 3]
+        c omemo RetryDecisions contact$k@verona.lit
+    }
+} {
+    ::bencho::down
+}
+

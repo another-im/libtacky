@@ -1170,6 +1170,9 @@ snit::type tacky_omemo {
     # {jid device profile} -> {reason R at SECS}: the refusals kept in the
     # store (refused/ rows), read with the device rows.
     variable RefusedKept {}
+    # jid -> RefusedKept's keys of that JID -> 1 (DropUnlistedRefusals),
+    # written wherever RefusedKept is.
+    variable RefusedOf {}
     # device -> {resource R at SECS}: our own other devices' last resource
     # (NoteResource, the resource/ rows), read with the device rows.
     variable OwnResources {}
@@ -1205,10 +1208,14 @@ snit::type tacky_omemo {
     variable ChatShown {}
     # Fetches in flight: {jid profile} and {jid device profile} -> callbacks,
     # and the bundle fetches' deadlines. A bundle fetch waits in BundleQueue
-    # until it goes on the wire, and has a deadline from then.
+    # until it goes on the wire, and has a deadline from then. BundlesOf:
+    # jid -> how many keys of BundleWaiters are that JID's, so a finished
+    # fetch asks whether its JID has another in flight without walking them
+    # all (ResolvedBundleFetch).
     variable ListWaiters
     variable BundleWaiters
     variable BundleTimers
+    variable BundlesOf {}
     variable BundleQueue {}
     # {jid device profile} -> the earliest clock-ms a heal may run again, kept
     # across reconnects (HEAL_WINDOW_MS).
@@ -1278,9 +1285,9 @@ snit::type tacky_omemo {
     # in yet (trust: untrusted alone), the pending/ rows as loaded
     # (LoadDevices); the device row's trust once its key comes (NewRowTrust).
     variable PendingTrust {}
-    # {jid device} -> 1: a device whose key came before any list named it,
+    # jid -> device -> 1: a device whose key came before any list named it,
     # told as <NewDevice> once one does (PromptListed): SettleProvisional may
-    # forget it first.
+    # forget it first. By JID, as a list is.
     variable Unannounced {}
     # The pulls of <NewDevice> held for the trust list's read (PullNewDevice):
     # the JIDs asked for, "" for everyone; the bound's timer.
@@ -1381,7 +1388,7 @@ snit::type tacky_omemo {
     # (PmRoom asks for every 1:1 message from a full JID, a bookmark read
     # and a module_state read each); "" outside a page.
     variable RoomMemoOf ""
-    # {room occupantId} -> real bare JID, as the room's presences paired them:
+    # room -> occupantId -> real bare JID, as the room's presences paired them:
     # how an archived message is attributed (RoomSender). A cache of the
     # store's occ/ rows.
     variable OccupantJids {}
@@ -1689,11 +1696,13 @@ snit::type tacky_omemo {
         }
         if {[llength $moved]} { $self MigrateSpellings $moved }
         set RefusedKept {}
+        set RefusedOf {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE refused/] {
             if {![regexp {^refused/(v2|legacy)/(.+)/([0-9]+)$} $key -> p jid dev]} continue
             set v [encoding convertfrom utf-8 $value]
             if {[catch {dict get $v at}]} continue
             dict set RefusedKept [list $jid $dev $p] $v
+            dict set RefusedOf $jid [list $jid $dev $p] 1
         }
         set OwnResources {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE resource/] {
@@ -1999,6 +2008,7 @@ snit::type tacky_omemo {
             set $v [dict create]
         }
         set RoomsDirty {}
+        set BundlesOf {}
         set BundleQueue {}
         set LabelFixed 0
         set mamHadOmemo 0
@@ -2516,6 +2526,7 @@ snit::type tacky_omemo {
                 && [dict get $RefusedKept $k reason] eq $reason} return
         set v [dict create reason $reason at [clock seconds]]
         dict set RefusedKept $k $v
+        dict set RefusedOf $jid $k 1
         $self PutText $::xmpp::client::omemo::MODULE refused/$p/$jid/$dev $v
     }
 
@@ -2523,6 +2534,10 @@ snit::type tacky_omemo {
         set k [list $jid $dev $p]
         if {![dict exists $RefusedKept $k]} return
         dict unset RefusedKept $k
+        if {[dict exists $RefusedOf $jid $k]} {
+            dict unset RefusedOf $jid $k
+            if {![dict size [dict get $RefusedOf $jid]]} { dict unset RefusedOf $jid }
+        }
         $self DeleteRows $::xmpp::client::omemo::MODULE [list refused/$p/$jid/$dev]
     }
 
@@ -2536,9 +2551,9 @@ snit::type tacky_omemo {
     # The refusals kept for devices no longer on $jid's $p list go: a device
     # that comes back is fetched as a new one.
     method DropUnlistedRefusals {jid p devices} {
-        dict for {k v} $RefusedKept {
+        foreach k [dict keys [dict getdef $RefusedOf $jid {}]] {
             lassign $k kj kd kp
-            if {$kj eq $jid && $kp eq $p && $kd ni $devices} { $self DropRefusal $kj $kd $kp }
+            if {$kp eq $p && $kd ni $devices} { $self DropRefusal $kj $kd $kp }
         }
     }
 
@@ -2845,6 +2860,7 @@ snit::type tacky_omemo {
             return
         }
         dict set BundleWaiters $key [list $cb]
+        dict incr BundlesOf $jid
         if {$urgent} {
             set BundleQueue [linsert $BundleQueue 0 $key]
         } else {
@@ -2883,6 +2899,9 @@ snit::type tacky_omemo {
         if {![dict exists $BundleWaiters $key]} { return [list] }
         set waiters [dict get $BundleWaiters $key]
         dict unset BundleWaiters $key
+        set jid [lindex $key 0]
+        dict incr BundlesOf $jid -1
+        if {[dict get $BundlesOf $jid] <= 0} { dict unset BundlesOf $jid }
         return $waiters
     }
 
@@ -3424,9 +3443,7 @@ snit::type tacky_omemo {
     # failure too, or the last device's failure would leave them parked until
     # the next connection.
     method ResolvedBundleFetch {jid} {
-        dict for {key waiters} $BundleWaiters {
-            if {[lindex $key 0] eq $jid} return
-        }
+        if {[dict exists $BundlesOf $jid]} return
         if {$jid eq $accountJid} {
             $client bus publish omemo:<SelfReady>
         } else {
@@ -3529,7 +3546,6 @@ snit::type tacky_omemo {
     # no row and so no prompt; a device forgotten and back is a first sighting
     # again.
     method NewRowMade {jid dev} {
-        set k [list $jid $dev]
         # A decision our other device took about it is put in force before
         # it is asked about: one asked and then answered by the sync at once
         # was a question that closed itself.
@@ -3540,17 +3556,21 @@ snit::type tacky_omemo {
         if {[llength [$self ListedProfiles $jid $dev]]} {
             $self EmitNewDevice $jid $dev
         } else {
-            dict set Unannounced $k 1
+            dict set Unannounced $jid $dev 1
         }
     }
 
     # The devices of a list of $jid whose keys came in before it are told now.
     method PromptListed {jid devices} {
-        dict for {k _} $Unannounced {
-            lassign $k j dev
-            if {$j ne $jid || $dev ni $devices} continue
-            dict unset Unannounced $k
+        if {![dict exists $Unannounced $jid]} return
+        foreach dev [dict keys [dict get $Unannounced $jid]] {
+            if {$dev ni $devices} continue
+            if {![dict exists $Unannounced $jid $dev]} continue
+            dict unset Unannounced $jid $dev
             if {[$self DeviceWaits $jid $dev]} { $self EmitNewDevice $jid $dev }
+        }
+        if {[dict exists $Unannounced $jid] && ![dict size [dict get $Unannounced $jid]]} {
+            dict unset Unannounced $jid
         }
     }
 
@@ -6485,9 +6505,7 @@ snit::type tacky_omemo {
             set rows [$store module_prefix $accountId $::xmpp::client::omemo::MUC_MODULE occ/$room/]
             $self DeleteRows $::xmpp::client::omemo::MUC_MODULE [dict keys $rows]
         }
-        dict for {key -} $OccupantJids {
-            if {[lindex $key 0] eq $room} { dict unset OccupantJids $key }
-        }
+        dict unset OccupantJids $room
         dict unset OccupantCount $room
     }
 
@@ -6553,7 +6571,6 @@ snit::type tacky_omemo {
     # under the same id is the room contradicting itself.
     method LearnOccupant {room occId real} {
         if {[string length $occId] > 128} return
-        set key [list $room $occId]
         set known [$self OccupantJid $room $occId]
         if {$known eq $real} return
         if {$known ne ""} {
@@ -6573,20 +6590,19 @@ snit::type tacky_omemo {
             jlog debug "OMEMO $room: $MAX_ROOM_OCCUPANT_IDS occupant-ids kept already; $occId not kept"
             return
         }
-        dict set OccupantJids $key $real
+        dict set OccupantJids $room $occId $real
         if {![catch {$self SetRoomMemory occ/$room/$occId $real}]} {
             dict incr OccupantCount $room
         }
     }
 
     method OccupantJid {room occId} {
-        set key [list $room $occId]
-        if {![dict exists $OccupantJids $key]} {
+        if {![dict exists $OccupantJids $room $occId]} {
             set v [$self RoomMemory occ/$room/$occId]
             if {$v eq ""} { return "" }
-            dict set OccupantJids $key $v
+            dict set OccupantJids $room $occId $v
         }
-        return [dict get $OccupantJids $key]
+        return [dict get $OccupantJids $room $occId]
     }
 
     # Who wrote a room message: the real bare JID the room gives its occupant,
@@ -6672,11 +6688,14 @@ snit::type tacky_omemo {
 
     # Nothing in flight that the room's next send waits on.
     method RoomSettled {room} {
-        set jids [list $accountJid {*}[$self RoomMembers $room]]
-        foreach waiters [list $ListWaiters $BundleWaiters] {
-            dict for {key cbs} $waiters {
-                if {[lindex $key 0] in $jids} { return 0 }
-            }
+        set jids [dict create $accountJid 1]
+        foreach m [$self RoomMembers $room] {
+            if {[dict exists $BundlesOf $m]} { return 0 }
+            dict set jids $m 1
+        }
+        if {[dict exists $BundlesOf $accountJid]} { return 0 }
+        dict for {key cbs} $ListWaiters {
+            if {[dict exists $jids [lindex $key 0]]} { return 0 }
         }
         return 1
     }
@@ -8415,6 +8434,11 @@ snit::type tacky_omemo {
     # and each would put its list up again at every event of the other's.
     variable Decisions {}
     variable DecisionsLoaded 0
+    # jid -> Decisions' keys about that JID -> 1, in Decisions' order: a
+    # list's arrival judges or retries its JID's decisions without walking
+    # every decision ever synced (CompactDecisions, RetryDecisions). Written
+    # wherever Decisions is (LoadDecisions, PutDecision, DropDecisions).
+    variable DecisionsOf {}
     # NoteSignal's rows, read at the first use.
     variable SignalsSeen {}
     variable SignalsLoaded 0
@@ -8431,6 +8455,7 @@ snit::type tacky_omemo {
         if {$DecisionsLoaded} return
         set DecisionsLoaded 1
         set Decisions {}
+        set DecisionsOf {}
         if {[catch {$store module_prefix $accountId $::xmpp::client::omemo::DECISION_MODULE ""} rows]} return
         set DecisionStones {}
         foreach {key value} $rows {
@@ -8441,12 +8466,14 @@ snit::type tacky_omemo {
             }
             if {[catch {dict get $d ts}] || [llength $key] != 2} continue
             dict set Decisions $key $d
+            dict set DecisionsOf [lindex $key 0] $key 1
         }
     }
 
     method PutDecision {jid dev d} {
         set k [list $jid $dev]
         dict set Decisions $k $d
+        dict set DecisionsOf $jid $k 1
         catch {$self PutText $::xmpp::client::omemo::DECISION_MODULE $k $d}
         if {[dict exists $DecisionStones $k]} {
             dict unset DecisionStones $k
@@ -8608,9 +8635,9 @@ snit::type tacky_omemo {
         if {$Keys eq ""} return
         $self LoadDecisions
         set gone {}
-        dict for {k d} $Decisions {
+        foreach k [dict keys [dict getdef $DecisionsOf $jid {}]] {
             lassign $k j v
-            if {$j eq $jid && [$self DecisionDroppable $j $v $d]} { lappend gone $k }
+            if {[$self DecisionDroppable $j $v [dict get $Decisions $k]]} { lappend gone $k }
         }
         if {![$self DropDecisions $gone]} return
         after cancel $DecisionCompactToken
@@ -8658,6 +8685,11 @@ snit::type tacky_omemo {
         foreach k $keys {
             set ts [dict get $Decisions $k ts]
             dict unset Decisions $k
+            set j [lindex $k 0]
+            if {[dict exists $DecisionsOf $j $k]} {
+                dict unset DecisionsOf $j $k
+                if {![dict size [dict get $DecisionsOf $j]]} { dict unset DecisionsOf $j }
+            }
             dict unset DecisionRetry $k
             dict set DecisionStones $k $ts
             lappend stones [list gone {*}$k] $ts
@@ -8769,10 +8801,10 @@ snit::type tacky_omemo {
     # again at idle, after the message that made a row or changed a key.
     method RetryDecisions {jid {dev ""}} {
         $self LoadDecisions
-        dict for {k d} $Decisions {
-            if {[dict get $d done]} continue
+        foreach k [dict keys [dict getdef $DecisionsOf $jid {}]] {
+            if {[dict get $Decisions $k done]} continue
             lassign $k j v
-            if {$j ne $jid || ($dev ne "" && $v != $dev)} continue
+            if {$dev ne "" && $v != $dev} continue
             dict set DecisionRetry $k 1
         }
         if {[dict size $DecisionRetry] && $DecisionRetryToken eq ""} {

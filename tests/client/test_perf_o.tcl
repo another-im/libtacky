@@ -375,4 +375,150 @@ test perf-o01-a-key-change-tells-the-rooms-trust-list-at-once \
         list [lrange $told 0 1] $trust
     } -result {{<TrustList> <RoomStatus>} compromised}
 
+# O02 ---- a JID's entries found without walking every JID's ----------------------
+
+# $n decisions about other JIDs' devices, and three about romeo's: 4242
+# (listed, kept), 9 (an accepted key, unlisted: dropped once romeo's lists
+# are known) and 7 (verified, never dropped), the last two waiting.
+proc ::po::decisionsClient {n} {
+    client [string map [list @N@ $n] {
+        set m $::xmpp::client::omemo::DECISION_MODULE
+        set acc [$cl account_id]
+        set ops {}
+        set fp [string repeat ab 32]
+        for {set i 0} {$i < @N@} {incr i} {
+            lappend ops [::tacky::core::storage::op_module_put_text $acc $m \
+                [list other$i@verona.lit 1] [dict create fp $fp state trusted ts [expr {1000 + $i}] done 1]]
+        }
+        foreach {dev state done} {4242 trusted 1 9 accepted 0 7 trusted 0} {
+            lappend ops [::tacky::core::storage::op_module_put_text $acc $m \
+                [list $::po::ROMEO $dev] [dict create fp $fp state $state ts 5000 done $done]]
+        }
+        [$cl store] commit $ops
+    }]
+}
+
+test perf-o02-a-jids-decisions-are-judged-without-walking-everyones \
+    {compacting and retrying one JID's trust decisions costs the same beside 20 other decisions as beside 2,000, and drops and retries the same ones} \
+    {*}$::po::common -body {
+        set out {}
+        foreach n {20 2000} {
+            set cl [::po::decisionsClient $n]
+            # Romeo's lists, both known: his unlisted accepted key may go.
+            $cl omemo ApplyDevicelist $::po::ROMEO legacy [list $::po::RDEV]
+            $cl omemo ApplyDevicelist $::po::ROMEO v2 {}
+            update
+            set retry [::po::var $cl DecisionRetry]
+            set compact [::po::cost { $cl omemo CompactDecisions $::po::ROMEO }]
+            set retried [::po::cost { $cl omemo RetryDecisions $::po::ROMEO }]
+            set kept [lsort [lmap e [$cl omemo decisionsSnapshot] {
+                if {[dict get $e jid] ne $::po::ROMEO} continue
+                dict get $e device
+            }]]
+            lappend out [list $compact $retried] [list $kept [lsort [dict keys [set $retry]]] \
+                [llength [$cl omemo decisionsSnapshot]]]
+            update
+        }
+        lassign $out costSmall small costBig big
+        list [expr {$costSmall eq $costBig}] $small $big
+    } -result [list 1 \
+        [list {4242 7} [list [list romeo@montague.lit 7]] 22] \
+        [list {4242 7} [list [list romeo@montague.lit 7]] 2002]]
+
+test perf-o02-a-jids-refusals-are-dropped-without-walking-everyones \
+    {the bundle refusals of devices a JID's list no longer names go at the same cost beside 20 others' refusals as beside 2,000, and only those} \
+    {*}$::po::common -body {
+        set out {}
+        foreach n {20 2000} {
+            set cl [::po::client]
+            for {set i 0} {$i < $n} {incr i} {
+                $cl omemo KeepRefusal other$i@verona.lit 1 legacy bad_signature
+            }
+            $cl omemo KeepRefusal $::po::ROMEO 5 legacy bad_signature
+            $cl omemo KeepRefusal $::po::ROMEO $::po::RDEV legacy bad_signature
+            $cl omemo KeepRefusal $::po::ROMEO 5 v2 bad_signature
+            lappend out [::po::cost {
+                $cl omemo DropUnlistedRefusals $::po::ROMEO legacy [list $::po::RDEV]
+            }] [list [$cl omemo RefusedRecently $::po::ROMEO 5 legacy] \
+                     [$cl omemo RefusedRecently $::po::ROMEO $::po::RDEV legacy] \
+                     [$cl omemo RefusedRecently $::po::ROMEO 5 v2] \
+                     [$cl omemo RefusedRecently other0@verona.lit 1 legacy]]
+        }
+        lassign $out costSmall small costBig big
+        list [expr {$costSmall == $costBig}] $small $big
+    } -result {1 {0 1 1 1} {0 1 1 1}}
+
+# $n bundle fetches of other JIDs in flight (MAX_BUNDLE_FETCHES on the wire,
+# the rest queued), none answered.
+proc ::po::fetching {cl n} {
+    for {set i 0} {$i < $n} {incr i} {
+        $cl omemo FetchBundle other$i@verona.lit 1 legacy
+    }
+}
+
+test perf-o02-a-finished-fetch-asks-after-its-own-jid-alone \
+    {whether a JID has another bundle fetch in flight, and whether a room has anything its send waits on, costs the same with 20 other fetches in flight as with 2,000} \
+    {*}$::po::common -body {
+        set out {}
+        foreach n {20 2000} {
+            set cl [::po::client]
+            ::po::fetching $cl $n
+            $cl omemo FetchBundle $::po::ROMEO 5 legacy
+            $cl omemo RoomEntry lab@chat.capulet.lit
+            set resolved [::po::cost { $cl omemo ResolvedBundleFetch $::po::ROMEO }]
+            set settled [::po::cost { $cl omemo RoomSettled lab@chat.capulet.lit }]
+            lappend out [list $resolved $settled] \
+                [list [$cl omemo RoomSettled lab@chat.capulet.lit] \
+                      [::po::calls ${cl}.bus "* publish omemo:<SessionReady> *" {
+                          $cl omemo ResolvedBundleFetch other1@verona.lit
+                          $cl omemo ResolvedBundleFetch nobody@verona.lit
+                      }]]
+        }
+        lassign $out costSmall small costBig big
+        list [expr {$costSmall eq $costBig}] $small $big
+    } -result {1 {1 1} {1 1}}
+
+test perf-o02-a-rooms-occupant-ids-go-without-walking-every-rooms \
+    {leaving a room forgets its occupant-ids at the same cost beside 20 other rooms' as beside 2,000, and keeps the others'} \
+    {*}$::po::common -body {
+        set out {}
+        foreach n {20 2000} {
+            set cl [::po::client]
+            for {set i 0} {$i < $n} {incr i} {
+                $cl omemo LearnOccupant room$i@chat.verona.lit occ$i member$i@verona.lit
+            }
+            $cl omemo LearnOccupant lab@chat.capulet.lit occ-r $::po::ROMEO
+            lappend out [::po::cost { $cl omemo ForgetOccupants lab@chat.capulet.lit }] \
+                [list [$cl omemo OccupantJid lab@chat.capulet.lit occ-r] \
+                      [$cl omemo OccupantJid room1@chat.verona.lit occ1]]
+        }
+        lassign $out costSmall small costBig big
+        list [expr {$costSmall == $costBig}] $small $big
+    } -result {1 {{} member1@verona.lit} {{} member1@verona.lit}}
+
+test perf-o02-a-list-tells-its-own-jids-waiting-devices-alone \
+    {a list's arrival tells the devices of its JID whose keys came first at the same cost beside 20 other JIDs' as beside 200, and tells that JID's alone} \
+    {*}$::po::common -body {
+        set out {}
+        set row [dict create trust undecided key [string repeat cd 32] proven {} first_seen 0 last_active 0]
+        foreach n {20 200} {
+            set cl [::po::client]
+            # Blind trust off: an undecided device waits for the user.
+            $cl omemo set_blind_trust -value 0
+            for {set i 0} {$i < $n} {incr i} {
+                $cl omemo PutRow other$i@verona.lit 1 $row
+                $cl omemo NewRowMade other$i@verona.lit 1
+            }
+            $cl omemo PutRow $::po::ROMEO $::po::RDEV $row
+            $cl omemo NewRowMade $::po::ROMEO $::po::RDEV
+            $cl clear
+            set cost [::po::cost { $cl omemo PromptListed $::po::ROMEO [list $::po::RDEV] }]
+            set told [lmap e [$cl events <NewDevice>] { list [dict get $e -jid] [dict get $e -device] }]
+            $cl omemo PromptListed $::po::ROMEO [list $::po::RDEV]
+            lappend out $cost [list $told [llength [$cl events <NewDevice>]]]
+        }
+        lassign $out costSmall small costBig big
+        list [expr {$costSmall == $costBig}] $small $big
+    } -result [list 1 [list [list [list romeo@montague.lit 4242]] 1] [list [list [list romeo@montague.lit 4242]] 1]]
+
 cleanupTests
