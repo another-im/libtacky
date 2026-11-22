@@ -1004,7 +1004,7 @@ snit::type tacky_message {
         }
         if {[string match {*\?join} $jid]} {
             $self FlushRoomRetry $jid
-            $self FlushAttachTails
+            $self FlushAttachTails $jid
         }
         # The chats opened this run fill from their contacts' archives now
         # that ours has landed (gwhistory.tcl); not on a drop's settling.
@@ -7596,10 +7596,14 @@ snit::type tacky_message {
 
     # Our own media rows the server took while no tail could follow (a room's
     # reflection after a restart, a one-to-one send acked meanwhile): their
-    # caption and sources go now.
-    method FlushAttachTails {} {
+    # caption and sources go now. Those of $chatJid, a room whose walk has
+    # settled (CatchupSettled), or of every chat with "" (the account's
+    # settle): a room's settle read every chat's such rows before, once per
+    # room.
+    method FlushAttachTails {{chatJid ""}} {
+        set only $chatJid
         # Source messages the server never acked and no stream holds: again.
-        foreach row [$messagestore attachSourcesPending] {
+        foreach row [$messagestore attachSourcesPending $only] {
             set chatJid [dict get $row chat_jid]
             if {[IsRoomChatJid $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid
@@ -7612,7 +7616,7 @@ snit::type tacky_message {
                 $self SourceWrite $chatJid [dict get $row timestamp] $s $silent
             }
         }
-        foreach row [$messagestore attachWaiting] {
+        foreach row [$messagestore attachWaiting $only] {
             set chatJid [dict get $row chat_jid]
             if {[IsRoomChatJid $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid

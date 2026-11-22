@@ -3834,25 +3834,41 @@ snit::type tacky_messagestore {
     }
 
     # Our own rows the server has whose caption or sources are still to go
-    # (attach state `wait`), oldest first.
-    method attachWaiting {} {
+    # (attach state `wait`), oldest first: of $chatJid, or of every chat
+    # with "". Each a dict of the three columns FlushAttachTails reads,
+    # chat_jid, timestamp and attach. `attach` stays on a row once its tail
+    # went (state `sent`; `retract` reads its src_ids), so these read every
+    # captioned file and album of ours ever sent: a room's settle asks for
+    # its own chat's alone (chat_message_attach is keyed by chat), and no
+    # row's other columns are read, its stanza least of all.
+    method attachWaiting {{chatJid ""}} {
         set out {}
-        foreach row [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-                AND kind='message' AND attach != '' AND own_id != '' AND server_status=''
-                AND retracted=0 ORDER BY timestamp}] {
-            if {[dict getdef [dict get $row attach] state ""] eq "wait"} { lappend out $row }
+        set where [expr {$chatJid eq "" ? "" : { AND chat_jid=$chatJid}}]
+        Hinted eval $db "SELECT chat_jid, timestamp, attach
+                FROM chat_message INDEXED BY chat_message_attach
+                WHERE account_id=\$account$where AND kind='message' AND attach != ''
+                  AND own_id != '' AND server_status='' AND retracted=0
+                ORDER BY timestamp, rowid" r {
+            if {[dict getdef $r(attach) state ""] eq "wait"} {
+                lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) attach $r(attach)]
+            }
         }
         return $out
     }
 
     # Our own album rows with source messages the server has not acked
-    # (message.tcl SourceWrite, AckSources), oldest first.
-    method attachSourcesPending {} {
+    # (message.tcl SourceWrite, AckSources), oldest first; as attachWaiting.
+    method attachSourcesPending {{chatJid ""}} {
         set out {}
-        foreach row [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-                AND kind='message' AND attach != '' AND own_id != '' AND retracted=0
-                AND attach LIKE '%src_pending%' ORDER BY timestamp}] {
-            if {[llength [dict getdef [dict get $row attach] src_pending {}]]} { lappend out $row }
+        set where [expr {$chatJid eq "" ? "" : { AND chat_jid=$chatJid}}]
+        Hinted eval $db "SELECT chat_jid, timestamp, attach
+                FROM chat_message INDEXED BY chat_message_attach
+                WHERE account_id=\$account$where AND kind='message' AND attach != ''
+                  AND own_id != '' AND retracted=0 AND attach LIKE '%src_pending%'
+                ORDER BY timestamp, rowid" r {
+            if {[llength [dict getdef $r(attach) src_pending {}]]} {
+                lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) attach $r(attach)]
+            }
         }
         return $out
     }

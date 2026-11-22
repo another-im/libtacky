@@ -307,4 +307,28 @@ test perf-w-deleting-a-chat-reads-the-chat \
         list $cost $kept [store clearChat] [store count other@example.com message]
     } -result {flat 3030 3030 0}
 
+# W08 the attach tails
+
+test perf-w-a-rooms-attach-tails-are-read-by-the-room \
+    {attachWaiting and attachSourcesPending of one room cost the same beside 3,000 sent captions of other chats as beside 30; every chat's are still found with ""} \
+    {*}$pw_common -body {
+        set chat room@muc.example.com?join
+        pw_fill $chat 1 {own_id w1 attach {state wait caption hi}} 5
+        pw_fill $chat 1 {own_id w2 attach {state sent form album src_pending {{id x1}}}} 6
+        set got x
+        set cost [pw_flat {pw_fill other$n@example.com $n {own_id o%i attach {state sent src_pending {}}}} {
+            set got [list [lmap r [store attachWaiting $chat] { dict get $r timestamp }] \
+                [lmap r [store attachSourcesPending $chat] { dict get $r timestamp }]]
+        }]
+        pw_fill bob@example.com 1 {own_id w3 attach {state wait}} 7
+        list $cost $got [lmap r [store attachWaiting] { list [dict get $r chat_jid] [dict get $r timestamp] }]
+    } -result {flat {5 6} {{room@muc.example.com?join 5} {bob@example.com 7}}}
+
+test perf-w-an-older-store-gets-the-attach-index-by-chat \
+    {a store whose chat_message_attach is keyed by stamp alone has it made again, keyed by chat, at its next open} -body {
+        pw_reopened {DROP INDEX chat_message_attach;
+            CREATE INDEX chat_message_attach ON chat_message (account_id, timestamp) WHERE attach != ''} \
+            {SELECT sql LIKE '%chat_jid%' FROM sqlite_master WHERE name = 'chat_message_attach'}
+    } -result 1
+
 cleanupTests

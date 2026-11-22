@@ -169,3 +169,25 @@ perf::case W07 {each room's sealedRows (5 rooms at N = 20k, else 50; 1,000 seale
     ::pwb::ms clearChat small@example.com
 } { ::pwb::done }
 
+# W08
+perf::case W08 {the attach tails at each room's settle (5 rooms at N = 20k, else 50) -- N = rows in the account, N/100 of them sent captioned files/albums of ours (500 chats; 50 at N = 20k)} $pwb_sizes {
+    set a [::pwb::store $n]
+    set db [::pwb::st db]
+    $db eval {UPDATE chat_message SET own_id='w'||rowid, attach='state sent form album src_ids {a b} src_pending {}'
+        WHERE rowid % 100 = 0}
+    set rooms [lrange [lsearch -all -inline $::pwb::chats *?join] 0 49]
+    # A tree whose attachWaiting takes a chat (FlushAttachTails $room) asks
+    # for the room's; one without reads every chat's at each room's settle.
+    set perChat [expr {![catch {::pwb::ms attachWaiting x}]}]
+} {
+    foreach r $rooms {
+        if {$perChat} {
+            ::pwb::ms attachSourcesPending $r
+            ::pwb::ms attachWaiting $r
+        } else {
+            ::pwb::ms attachSourcesPending
+            ::pwb::ms attachWaiting
+        }
+    }
+} { ::pwb::done }
+

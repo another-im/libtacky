@@ -715,7 +715,11 @@ set ::tacky::core::storage::MESSAGE_ID_INDEX {
 # 2 MiB page cache in front of a store of hundreds of MB (the 2026-10-30
 # report: "the sync takes long time and took many CPU"). Their readers:
 #   chat_message_attach     messagestore attachWaiting, attachSourcesPending
-#                           (every catch-up's settle, FlushAttachTails)
+#                           (every catch-up's settle, FlushAttachTails):
+#                           keyed by chat too (since 1.3.0-beta6), as each room's
+#                           settle asks for its own rows; a file whose index
+#                           is keyed by stamp alone has it made again
+#                           (Migrate)
 #   chat_message_uploading  failStaleUploads (each client's start)
 #   chat_message_no_ids     failStaleP2pOffers (each client's start)
 #   chat_message_unreadable lastUnreadable, lastUnreadables (every
@@ -736,7 +740,7 @@ set ::tacky::core::storage::MESSAGE_ID_INDEX {
 #                           without it every incoming row's stanza was read
 set ::tacky::core::storage::SWEEP_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_attach
-        ON chat_message (account_id, timestamp) WHERE attach != '';
+        ON chat_message (account_id, chat_jid, timestamp) WHERE attach != '';
     CREATE INDEX IF NOT EXISTS chat_message_uploading
         ON chat_message (account_id) WHERE server_status = 'uploading';
     CREATE INDEX IF NOT EXISTS chat_message_no_ids
@@ -1776,6 +1780,12 @@ proc ::tacky::core::storage::Migrate {db path} {
                                           WHERE type = 'index' AND name = 'chat_message_unread'}]
             if {$unreadSql ne "" && [string first transferred_from $unreadSql] < 0} {
                 $db eval {DROP INDEX chat_message_unread}
+            }
+            # chat_message_attach keyed by stamp alone (before 1.3.0-beta6): made again.
+            set attachSql [$db onecolumn {SELECT sql FROM sqlite_master
+                                          WHERE type = 'index' AND name = 'chat_message_attach'}]
+            if {$attachSql ne "" && [string first chat_jid $attachSql] < 0} {
+                $db eval {DROP INDEX chat_message_attach}
             }
             $db eval $SWEEP_INDEX
             $db eval $MESSAGE_ID_INDEX
