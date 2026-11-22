@@ -134,4 +134,48 @@ test perf-q03-account-search-starts-from-the-matches \
         list [q_flat {*}$sizes] $all [expr {[concat $page1 $page2] eq $all}]
     } -result {flat {{7000 b30@example.com} {7000 b3000@example.com} {7000 a30@example.com} {7000 a3000@example.com} {6000 b30@example.com} {6000 b3000@example.com}} 1}
 
+# Q04: the call log
+
+test perf-q04-the-call-log-reads-the-call-rows-alone \
+    {a call log page and callLogged cost the same beside 3,000 other rows as beside 30} \
+    {*}$q_common -body {
+        set sizes {}
+        set logged {}
+        foreach n {30 3000} {
+            set chat c$n@example.com
+            q_fill $chat $n
+            set batch {}
+            foreach i {1 2 3 4 5} {
+                lappend batch [q_msg chat_jid $chat timestamp [expr {8000000000 + $n * 10 + $i}] body "" \
+                    server_id $chat-call$i call [dict create sid sid$n-$i state ended]]
+            }
+            store store $batch
+            set first {}; set next {}
+            lappend sizes [q_ops [q_db] {
+                set first [store callRows 3]
+                set next [store callRows 3 [dict get [lindex $first end] timestamp]]
+                lappend logged [store callLogged $chat sid$n-1] [store callLogged $chat sid$n-9]
+            }]
+        }
+        list [q_flat {*}$sizes] $logged \
+            [lmap r [concat $first $next] { expr {[dict get $r timestamp] - 8000000000} }]
+    } -result {flat {1 0 1 0} {30005 30004 30003 30002 30001 305}}
+
+test perf-q04-an-older-store-gets-the-call-index \
+    {a store file made without chat_message_call has it after the next open} -body {
+        set dir [file join [temporaryDirectory] perf-q04-[pid]]
+        file delete -force $dir
+        file mkdir $dir
+        set path [file join $dir m.db]
+        tacky_store create q_file -path $path
+        set had [[q_file db] exists {SELECT 1 FROM sqlite_master WHERE type='index' AND name='chat_message_call'}]
+        catch {[q_file db] eval {DROP INDEX chat_message_call}}
+        q_file destroy
+        tacky_store create q_file -path $path
+        set has [[q_file db] exists {SELECT 1 FROM sqlite_master WHERE type='index' AND name='chat_message_call'}]
+        q_file destroy
+        file delete -force $dir
+        list $had $has
+    } -result {1 1}
+
 cleanupTests

@@ -728,6 +728,8 @@ set ::tacky::core::storage::MESSAGE_ID_INDEX {
 #                           the rows otherwise); each nearly always ''/0.
 #                           A file whose index predates transferred_from
 #                           (1.3.0) has it made again (Migrate)
+#   chat_message_call       callRows (the call log's pages, newest first,
+#                           stopping at the page's end), callLogged
 set ::tacky::core::storage::SWEEP_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_attach
         ON chat_message (account_id, timestamp) WHERE attach != '';
@@ -744,6 +746,8 @@ set ::tacky::core::storage::SWEEP_INDEX {
                          call, own_id, retracted, unreadable, notice, transferred_from)
         WHERE kind = 'message' AND attached_ts = 0 AND call = '' AND own_id = ''
           AND retracted = 0 AND unreadable = '' AND notice = '' AND transferred_from = 0;
+    CREATE INDEX IF NOT EXISTS chat_message_call
+        ON chat_message (account_id, timestamp) WHERE call != '';
 }
 set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_expires

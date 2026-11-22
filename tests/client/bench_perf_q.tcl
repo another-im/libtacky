@@ -132,4 +132,13 @@ perf::case Q03 {a search of every chat for a word ten rows hold -- N = rows in t
     benchq::qs search "" zebracorn
 }
 
+# Q04
+perf::case Q04 {two call log pages and a call looked up in the room -- N = rows in the room (account: 20k/400k/1M rows)} $sizes {
+    benchq::up $n; reps $n
+} {
+    set page [benchq::qs callRows 20]
+    benchq::qs callRows 20 [dict get [lindex $page end] timestamp]
+    benchq::qs callLogged $benchq::chat nosuch
+}
+
 benchq::down

@@ -4287,12 +4287,14 @@ snit::type tacky_messagestore {
     # archived propose: a call the call tier's ledger or a run before a
     # restart logged is not logged again; the r14 review's M2). The sid is
     # in the row's `call` dict, not a column of its own: the chat's last
-    # call rows are read and their dicts asked.
+    # call rows are read and their dicts asked. Down the account's call rows
+    # (chat_message_call, `+chat_jid` keeps the planner off the chat's key):
+    # down the chat's key it read every message of a chat with fewer calls.
     method callLogged {chatJid sid} {
         if {$sid eq ""} { return 0 }
         set limit $CALL_SID_REACH
         foreach call [$db eval {SELECT call FROM chat_message
-                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                WHERE account_id=$account AND +chat_jid=$chatJid AND kind='message'
                   AND call != '' ORDER BY timestamp DESC LIMIT $limit}] {
             if {![catch {dict get $call sid} s] && $s eq $sid} { return 1 }
         }
@@ -4300,14 +4302,25 @@ snit::type tacky_messagestore {
     }
 
     # Logged calls across every chat, newest first; $before "" for the newest
-    # page, else the stamp to page back from.
+    # page, else the stamp to page back from. Down chat_message_call from
+    # the page's start, stopping at its end; the bound is a statement's own
+    # (`$beforeTs IS NULL OR ...` kept the planner off the index's range):
+    # without the index every row of the account was read for a page, and
+    # the call rows sorted.
     method callRows {limit {before ""}} {
         set limit [expr {max([Int $limit], 0)}]
-        if {$before ne ""} { set beforeTs [Int $before] }
-        lmap row [Rows $db {SELECT COLS FROM chat_message
-            WHERE account_id=$account AND kind='message' AND call != ''
-              AND ($beforeTs IS NULL OR timestamp < $beforeTs)
-            ORDER BY timestamp DESC LIMIT $limit}] { $self RowToDict $row }
+        if {$before eq ""} {
+            set rows [Rows $db {SELECT COLS FROM chat_message
+                WHERE account_id=$account AND kind='message' AND call != ''
+                ORDER BY timestamp DESC LIMIT $limit}]
+        } else {
+            set beforeTs [Int $before]
+            set rows [Rows $db {SELECT COLS FROM chat_message
+                WHERE account_id=$account AND kind='message' AND call != ''
+                  AND timestamp < $beforeTs
+                ORDER BY timestamp DESC LIMIT $limit}]
+        }
+        lmap row $rows { $self RowToDict $row }
     }
 
     # The media browser's page (MEDIA.md §3): rows of $chatJid ("" for the
