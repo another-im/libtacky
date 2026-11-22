@@ -2422,12 +2422,18 @@ snit::type tacky_store {
     # {key bytes key bytes ...} for every key under `prefix`, in key order.
     # This is how OMEMO restores a ratchet store: it has no other list of which
     # sessions exist.
+    #
+    # The keys from the prefix up to the prefix and a 0xFF byte, a range
+    # down the primary key: no UTF-8 text holds that byte, so in the key's
+    # (BINARY, byte by byte) order exactly the keys that start with the
+    # prefix lie between the two, the empty prefix's every key. A
+    # `substr(key, ...) = $prefix` read every key of the module.
     method module_prefix {account module {prefix ""}} {
         $self db
         $db eval {
             SELECT key, value FROM module_state
             WHERE account_id = $account AND module = $module
-              AND substr(key, 1, length($prefix)) = $prefix
+              AND key >= $prefix AND key < $prefix || CAST(X'FF' AS TEXT)
             ORDER BY key
         }
     }

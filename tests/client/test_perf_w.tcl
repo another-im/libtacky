@@ -357,4 +357,28 @@ test perf-w-the-settles-hole-sweep-is-one-statement \
             ORDER BY chat_jid, timestamp}]
     } -result {flat {archived@example.com 50 counted@example.com 50 local@example.com 50 local@example.com 500 room@muc.example.com?join 50 room@muc.example.com?join 500}}
 
+# W10 module_prefix
+
+test perf-w-module-prefix-reads-the-prefix-range \
+    {module_prefix costs the same beside 3,000 other keys of the module as beside 30, and answers the same keys in order, every key for the empty prefix} \
+    {*}$pw_common -body {
+        set a [pw_acc]
+        set put {}
+        foreach k [list ses/b ses/a ses/aé ses_x ses] {
+            lappend put [::tacky::core::storage::op_module_put $a omemo $k [encoding convertto utf-8 v]]
+        }
+        pw_store commit $put
+        set got x
+        set cost [pw_flat {
+            set put {}
+            for {set i 0} {$i < $n} {incr i} {
+                lappend put [::tacky::core::storage::op_module_put $a omemo other$n/$i [encoding convertto utf-8 v]]
+            }
+            pw_store commit $put
+        } { set got [dict keys [pw_store module_prefix $a omemo ses/]] }]
+        list $cost [expr {$got eq [list ses/a ses/aé ses/b]}] \
+            [llength [dict keys [pw_store module_prefix $a omemo]]] \
+            [dict keys [pw_store module_prefix $a omemo ses_]]
+    } -result {flat 1 3035 ses_x}
+
 cleanupTests

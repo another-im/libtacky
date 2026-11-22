@@ -211,3 +211,18 @@ perf::case W09 {the hole sweep of a complete forward catch-up's settle, one hole
     }
 } { ::pwb::done }
 
+# W10
+perf::case W10 {100 module_prefix reads -- N/10 = keys of the module (N = 20k: 2,000 keys), 1,000 message rows} $pwb_sizes {
+    set a [::pwb::store 1000]
+    set k [expr {$n / 10}]
+    set v [encoding convertto utf-8 [string repeat s 200]]
+    set ops {}
+    for {set i 0} {$i < $k} {incr i} {
+        lappend ops [::tacky::core::storage::op_module_put $a omemo session/peer$i@example.com/[expr {$i % 7}] $v]
+        if {[llength $ops] >= 5000} { ::pwb::st commit $ops; set ops {} }
+    }
+    if {[llength $ops]} { ::pwb::st commit $ops }
+} {
+    for {set i 0} {$i < 100} {incr i} { ::pwb::st module_prefix $a omemo session/peer[expr {$i * 7}]@example.com/ }
+} { ::pwb::done }
+
