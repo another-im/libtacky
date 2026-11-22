@@ -17408,40 +17408,53 @@ proc media_kinds {attachments body} {
 # punctuation dropped. The rule the `link` kind and a browser's Links tab
 # share.
 proc body_links {body} {
-    set out {}
+    # Kept in a dict for the dedup, in the order first seen: a list's `ni`
+    # looked at every link found before each one.
+    set out [dict create]
     foreach url [regexp -all -inline {(?:https?://|mailto:|geo:)[^\s<>"']+} $body] {
         regexp {^(?:https?://|mailto:|geo:)} $url scheme
         set url [TrimLinkTail $url]
         # A scheme with nothing after it (the trim may have taken its colon).
         if {[string length $url] <= [string length $scheme]} continue
-        if {$url ni $out} { lappend out $url }
+        dict set out $url 1
     }
-    return $out
+    return [dict keys $out]
 }
 
 # Punctuation that ends the sentence rather than the link, and a closing
 # bracket the link never opened: "(see https://example.com/a)" leaves the
 # paren out, "https://example.com/a_(b)" keeps it.
+# One walk back from the end, the brackets counted once and a closing one
+# taken off the count as it goes, then one cut: a range and two splits of
+# the whole URL per character trimmed made a long run of punctuation
+# quadratic.
 proc TrimLinkTail {url} {
     set pairs [dict create ) ( \] \[ \} \{]
-    while {$url ne ""} {
-        set ch [string index $url end]
+    set end [expr {[string length $url] - 1}]
+    set counted 0
+    while {$end >= 0} {
+        set ch [string index $url $end]
         if {$ch in {. , ; : ! ?}} {
-            set url [string range $url 0 end-1]
+            incr end -1
             continue
         }
         if {[dict exists $pairs $ch]} {
-            # split yields one more piece than there are separators.
-            set opens [llength [split $url [dict get $pairs $ch]]]
-            set closes [llength [split $url $ch]]
-            if {$closes > $opens} {
-                set url [string range $url 0 end-1]
+            if {!$counted} {
+                foreach c {( ) [ ] \{ \}} { set n($c) 0 }
+                foreach c [regexp -all -inline {[][(){}]} [string range $url 0 $end]] {
+                    incr n($c)
+                }
+                set counted 1
+            }
+            if {$n($ch) > $n([dict get $pairs $ch])} {
+                incr n($ch) -1
+                incr end -1
                 continue
             }
         }
         break
     }
-    return $url
+    return [string range $url 0 $end]
 }
 
 # Character ranges where $query matched $text, as a flat {offset length ...}

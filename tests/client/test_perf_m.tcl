@@ -372,4 +372,83 @@ test perf-m05-our-own-keys-and-the-timer-try-every-held-signal \
             [llength [set [pm_var HeldSignals]]]
     } -result {{bob@example.com 2 alice@example.com 1} {b0 b1} a0 0}
 
+# M07
+# ---- M07: links in a body ---------------------------------------------------
+
+# The implementation before 1.3 (b6a88d6f), kept to compare with.
+proc pm_old_trim {url} {
+    set pairs [dict create ) ( \] \[ \} \{]
+    while {$url ne ""} {
+        set ch [string index $url end]
+        if {$ch in {. , ; : ! ?}} {
+            set url [string range $url 0 end-1]
+            continue
+        }
+        if {[dict exists $pairs $ch]} {
+            set opens [llength [split $url [dict get $pairs $ch]]]
+            set closes [llength [split $url $ch]]
+            if {$closes > $opens} {
+                set url [string range $url 0 end-1]
+                continue
+            }
+        }
+        break
+    }
+    return $url
+}
+proc pm_old_links {body} {
+    set out {}
+    foreach url [regexp -all -inline {(?:https?://|mailto:|geo:)[^\s<>"']+} $body] {
+        regexp {^(?:https?://|mailto:|geo:)} $url scheme
+        set url [pm_old_trim $url]
+        if {[string length $url] <= [string length $scheme]} continue
+        if {$url ni $out} { lappend out $url }
+    }
+    return $out
+}
+
+test perf-m07-links-are-the-ones-the-old-rule-found \
+    {over random bodies of links, brackets, punctuation and other text, the links found and their trimmed ends are those the earlier implementation gave} \
+    -body {
+        expr {srand(11)}
+        set alphabet [list a b / . , \; : ! ? ( ) \[ \] \{ \} _ - x " " https:// http:// mailto: geo: é "\n"]
+        set bad {}
+        for {set i 0} {$i < 4000} {incr i} {
+            set body ""
+            set len [expr {int(rand() * 40)}]
+            for {set k 0} {$k < $len} {incr k} {
+                append body [lindex $alphabet [expr {int(rand() * [llength $alphabet])}]]
+            }
+            if {[body_links $body] ne [pm_old_links $body]} { lappend bad $body }
+            if {[TrimLinkTail $body] ne [pm_old_trim $body]} { lappend bad trim:$body }
+        }
+        lrange $bad 0 4
+    } -result {}
+
+# The characters the trim handed to `string range` and `split`: each
+# a copy or a scan of what it was given.
+proc pm_trim_work {url} {
+    set ::pm::work 0
+    set w [list apply {{cmd op} {
+        if {[lindex $cmd 0] eq "split" || [lrange $cmd 0 1] eq {string range}} {
+            incr ::pm::work [string length [lindex $cmd [expr {[lindex $cmd 0] eq "split" ? 1 : 2}]]]
+        }
+    }}]
+    trace add execution TrimLinkTail enterstep $w
+    try {
+        set out [TrimLinkTail $url]
+    } finally {
+        trace remove execution TrimLinkTail enterstep $w
+    }
+    list [string length $out] $::pm::work
+}
+
+test perf-m07-a-run-of-punctuation-is-trimmed-in-one-pass \
+    {a link followed by a long run of sentence punctuation and closing brackets is trimmed copying it a bounded number of times, not once per character} \
+    -body {
+        set url https://example.com/a_(b)[string repeat ".)" 1000]
+        lassign [pm_trim_work $url] len work
+        list $len [expr {$work <= 3 * [string length $url]}]
+    } -result {25 1}
+
 cleanupTests

@@ -181,4 +181,14 @@ perf::case M05 "100 omemo <SessionReady> events of one peer, SealedSignal stubbe
     set ::tacky_message::MaxHeldSignals 256
 }
 
+# M07
+
+perf::case M07 "body_links of a link followed by a run of \".)\" and a second link -- N = characters in the run" \
+    {small 100 big 20000 insane 250000} {
+    pm_client
+    set body "see https://example.com/a_(b)[string repeat {.)} [expr {$n / 2}]] and https://example.com/c"
+} {
+    body_links $body
+}
+
 catch {file delete -force -- $::pm_work}
