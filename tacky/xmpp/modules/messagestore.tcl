@@ -1028,9 +1028,22 @@ snit::type tacky_messagestore {
         set ts [Int $timestamp]
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
-        set anchor [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+        # The nearest is the newest row at or below the stamp or the oldest
+        # above it: two probes down and up the chat's key from there. Asked
+        # in one statement ordered by the distance, every row of the chat
+        # was read and sorted. Of two equally near the older wins, as it
+        # did there (the sort kept the first it read, the chat's oldest).
+        set below [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND IN_SCOPE
-            ORDER BY ABS(timestamp - $ts) LIMIT 1}]
+            AND timestamp <= $ts ORDER BY timestamp DESC LIMIT 1}]
+        set above [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND IN_SCOPE
+            AND timestamp > $ts ORDER BY timestamp ASC LIMIT 1}]
+        if {$below eq "" || ($above ne "" && $above - $ts < $ts - $below)} {
+            set anchor $above
+        } else {
+            set anchor $below
+        }
         if {$anchor eq ""} {
             return [dict create messages {} anchor "" bounded_before 0 bounded_after 0]
         }

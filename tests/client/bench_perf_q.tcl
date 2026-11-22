@@ -141,4 +141,12 @@ perf::case Q04 {two call log pages and a call looked up in the room -- N = rows 
     benchq::qs callLogged $benchq::chat nosuch
 }
 
+# Q05
+perf::case Q05 {get around the room's middle row -- N = rows in the room (account: 20k/400k/1M rows)} $sizes {
+    benchq::up $n; reps $n
+    set mid [expr {[benchq::ts [expr {$n / 2}]] + 300}]
+} {
+    benchq::qs get around $benchq::chat $mid 50
+}
+
 benchq::down

@@ -178,4 +178,44 @@ test perf-q04-an-older-store-gets-the-call-index \
         list $had $has
     } -result {1 1}
 
+# Q05: get around
+
+test perf-q05-get-around-probes-either-side-of-the-stamp \
+    {get around costs the same in a chat of 3,000 rows as in one of 30} \
+    {*}$q_common -body {
+        set sizes {}
+        foreach n {30 3000} {
+            set chat c$n@example.com
+            q_fill $chat $n
+            set mid [expr {1000000000 + ($n / 2) * 1000000 + 300000}]
+            set got {}
+            lappend sizes [q_ops [q_db] { set got [store get around $chat $mid 4] }]
+            lappend anchors [expr {[dict get $got anchor] - 1000000000}]
+        }
+        list $anchors [q_flat {*}$sizes]
+    } -result {{15000000 1500000000} flat}
+
+# What the one statement ordered by the distance answered, kept: the nearer
+# row either side, the older of two as near (that statement walked the
+# chat oldest first and its sort kept the first of equals), and the
+# scope's rows alone (row 2000 is in the thread row 1000 opened).
+test perf-q05-get-around-picks-as-it-did \
+    {get around anchors on the nearer row, the older of two as near, an exact stamp itself, within the thread scope} \
+    {*}$q_common -body {
+        store store [list \
+            [q_msg timestamp 1000 server_id a] \
+            [q_msg timestamp 2000 server_id b thread a] \
+            [q_msg timestamp 3000 server_id c] \
+            [q_msg timestamp 5000 server_id d]]
+        set out {}
+        foreach ts {0 1400 1500 1600 2000 4000 4001 9999} {
+            lappend out [dict get [store get around alice@example.com $ts 2] anchor]
+        }
+        foreach ts {2000 2400} {
+            lappend out [dict get [store get around alice@example.com $ts 2 -thread ""] anchor]
+        }
+        lappend out [dict get [store get around alice@example.com 4500 2 -thread a] anchor]
+        lappend out [dict get [store get around nobody@example.com 4500 2] anchor]
+    } -result {1000 1000 1000 2000 2000 3000 5000 5000 1000 3000 2000 {}}
+
 cleanupTests
