@@ -21,6 +21,11 @@
 #            or end
 #   pending  bytes held back: chunked only, a line not yet whole
 
+namespace eval ::tacky::http {
+    # The end of a chunked body's line, as bytes (ChunkLine).
+    variable CRLF_BYTES [binary format a2 \r\n]
+}
+
 # The status line and headers of a head's TEXT (without the blank line),
 # or Abort with "not an HTTP response: ..." or "bad status line: ...".
 proc ::tacky::http::ParseHead {text} {
@@ -135,22 +140,27 @@ proc ::tacky::http::FeedLength {decoder bytes eof} {
 }
 
 # A chunked body (RFC 9112 §7.1): the chunks' data, until the last chunk
-# and one trailer line.
+# and one trailer line. BUF is walked by position and cut once, for
+# `pending`: cutting the rest off after every chunk copied it each time
+# (a body in small chunks fed at once was quadratic).
 proc ::tacky::http::FeedChunked {decoder bytes eof} {
     set buf [dict get $decoder pending]$bytes
+    set n [string length $buf]
+    set pos 0
     set data ""
-    while {$buf ne ""} {
+    while {$pos < $n} {
         if {[dict get $decoder state] eq "data"} {
-            set take [expr {min([dict get $decoder left], [string length $buf])}]
-            append data [string range $buf 0 $take-1]
-            set buf [string range $buf $take end]
+            set take [expr {min([dict get $decoder left], $n - $pos)}]
+            append data [string range $buf $pos [expr {$pos + $take - 1}]]
+            incr pos $take
             dict incr decoder left -$take
             if {[dict get $decoder left] == 0} { dict set decoder state crlf }
             continue
         }
-        lassign [ChunkLine $buf] kind text buf
+        lassign [ChunkLine $buf $pos] kind text next
         if {$kind eq "more"} break
         if {$kind eq "error"} { return [Fed $decoder $data error $text] }
+        set pos $next
         lassign [ChunkLineRead $decoder $text] decoder reason
         if {$reason ne ""} { return [Fed $decoder $data error $reason] }
         if {[dict get $decoder state] eq "end"} {
@@ -158,24 +168,29 @@ proc ::tacky::http::FeedChunked {decoder bytes eof} {
             return [Fed $decoder $data done]
         }
     }
-    dict set decoder pending $buf
+    dict set decoder pending [string range $buf $pos end]
     if {$eof} { return [Fed $decoder $data error "truncated chunked body"] }
     return [Fed $decoder $data more]
 }
 
-# The next line of a chunked body off the front of BUF -> {line TEXT REST}
-# (the line without its CRLF, and what follows it), {more "" BUF} while it
-# has not all arrived, or {error REASON BUF} when it is too long to be one.
-proc ::tacky::http::ChunkLine {buf} {
+# The next line of a chunked body in BUF from POS -> {line TEXT NEXT} (the
+# line without its CRLF, and where what follows it starts), {more "" POS}
+# while it has not all arrived, or {error REASON POS} when it is too long
+# to be one. The CRLF looked for is bytes: a string needle would turn the
+# whole buffer into a string, a copy per line.
+proc ::tacky::http::ChunkLine {buf pos} {
     variable LINE_BOUND
-    set i [string first \r\n $buf]
+    variable CRLF_BYTES
+    set i [string first $CRLF_BYTES $buf $pos]
     if {$i < 0} {
-        if {[string length $buf] > $LINE_BOUND} { return [list error "bad chunked body" $buf] }
-        return [list more "" $buf]
+        if {[string length $buf] - $pos > $LINE_BOUND} {
+            return [list error "bad chunked body" $pos]
+        }
+        return [list more "" $pos]
     }
-    if {$i >= $LINE_BOUND} { return [list error "bad chunked body" $buf] }
-    set line [encoding convertfrom -profile replace utf-8 [string range $buf 0 $i-1]]
-    return [list line $line [string range $buf $i+2 end]]
+    if {$i - $pos >= $LINE_BOUND} { return [list error "bad chunked body" $pos] }
+    set line [encoding convertfrom -profile replace utf-8 [string range $buf $pos $i-1]]
+    return [list line $line [expr {$i + 2}]]
 }
 
 # What a whole LINE means in the decoder's state -> {decoder reason}: a

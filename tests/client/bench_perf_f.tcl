@@ -116,5 +116,32 @@ perf::case F02 "sealing walk over the history's OMEMO shares, one in five with i
     pf_drain_sweeps $c
 }
 
+# F03
+
+perf::case F03 "chunked decoder over a 64 MiB body fed in 64 KiB reads -- N = chunk size in bytes (smaller is harder: 64 MiB/N chunks)" \
+    {small 8192 big 512 insane 16} {
+    set chunk [string repeat x $n]
+    set line [encoding convertto iso8859-1 [format %x $n]\r\n$chunk\r\n]
+    set wire [string repeat $line [expr {(64 << 20) / $n}]]
+    append wire [encoding convertto iso8859-1 0\r\n\r\n]
+    set reads {}
+    for {set i 0} {$i < [string length $wire]} {incr i 65536} {
+        lappend reads [string range $wire $i [expr {$i + 65535}]]
+    }
+    unset wire
+} {
+    set dec [::tacky::http::DecoderNew chunked]
+    set got 0
+    foreach r $reads {
+        set fed [::tacky::http::DecoderFeed $dec $r 0]
+        set dec [dict get $fed decoder]
+        incr got [string length [dict get $fed data]]
+        if {[dict get $fed end] ne "more"} break
+    }
+    if {$got != (64 << 20)} { error "decoded $got bytes" }
+} {
+    unset reads
+}
+
 file delete -force -- $::pf_work
 exit 0
