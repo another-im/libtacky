@@ -118,4 +118,11 @@ perf::case Q01 {a page of 50 rows in a thread with no root here -- N = rows in t
     benchq::qs get latest $benchq::chat 50
 }
 
+# Q02
+perf::case Q02 {a room's thread list (21 threads, one with no root) -- N = rows in the room (account: 20k/400k/1M rows)} $sizes {
+    benchq::up $n; reps $n
+} {
+    benchq::qs threads $benchq::chat
+}
+
 benchq::down

@@ -923,20 +923,20 @@ snit::type tacky_messagestore {
     method threads {jid} {
         set out {}
         $db eval {SELECT m.thread AS thread, MIN(m.thread_parent) AS parent, COUNT(*) AS count,
-                    MIN(m.timestamp) AS first_ts, MAX(m.timestamp) AS last_ts,
-                    (SELECT r.timestamp FROM chat_message r
-                       WHERE r.account_id = m.account_id AND r.chat_jid = m.chat_jid
-                         AND r.kind = 'message'
-                         AND (r.server_id = m.thread OR r.origin_id = m.thread OR r.own_id = m.thread)
-                       ORDER BY r.timestamp ASC LIMIT 1) AS root_ts
+                    MIN(m.timestamp) AS first_ts, MAX(m.timestamp) AS last_ts
                FROM chat_message m
               WHERE m.account_id = $account AND m.chat_jid = $jid AND m.kind = 'message' AND m.attached_ts = 0 AND m.thread != ''
               GROUP BY m.thread
               ORDER BY MAX(m.timestamp) DESC} t {
             lappend out [dict create thread $t(thread) parent $t(parent) count $t(count) \
-                first_ts $t(first_ts) last_ts $t(last_ts) root_ts $t(root_ts)]
+                first_ts $t(first_ts) last_ts $t(last_ts) root_ts ""]
         }
-        return $out
+        # Each thread's root by threadRoot's lookups, not a subquery OR-ing
+        # the three ids: that one walked the chat for every thread, to its
+        # end for a thread with no root here.
+        lmap g $out {
+            dict set g root_ts [$self threadRoot $jid [dict get $g thread]]
+        }
     }
 
     # The timestamp of the message the thread `thread` of the chat was

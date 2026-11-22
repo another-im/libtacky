@@ -91,4 +91,26 @@ test perf-q01-the-root-is-the-oldest-row-any-of-the-three-ids-names \
         lmap t {root-s root-o root-w twice none ""} { store threadRoot alice@example.com $t }
     } -result {100 200 300 400 {} {}}
 
+# Q02: threads
+
+test perf-q02-threads-find-their-roots-by-the-indexes \
+    {a chat's threads cost the same beside 3,000 rows as beside 30, roots found or not} \
+    {*}$q_common -body {
+        set sizes {}
+        foreach n {30 3000} {
+            set chat c$n@example.com
+            q_fill $chat $n
+            store store [list \
+                [q_msg chat_jid $chat timestamp 8000000000 origin_id rooted-$n] \
+                [q_msg chat_jid $chat timestamp 8000000001 server_id $chat-x1 thread rooted-$n] \
+                [q_msg chat_jid $chat timestamp 8000000002 server_id $chat-x2 thread rootless-a] \
+                [q_msg chat_jid $chat timestamp 8000000003 server_id $chat-x3 thread rootless-b] \
+                [q_msg chat_jid $chat timestamp 8000000004 server_id $chat-x4 thread rootless-a]]
+            set got {}
+            lappend sizes [q_ops [q_db] { set got [store threads $chat] }]
+        }
+        list [lmap t $got { list [dict get $t thread] [dict get $t count] [dict get $t root_ts] }] \
+            [q_flat {*}$sizes]
+    } -result {{{rootless-a 2 {}} {rootless-b 1 {}} {rooted-3000 1 8000000000}} flat}
+
 cleanupTests
