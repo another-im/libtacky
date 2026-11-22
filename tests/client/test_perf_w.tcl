@@ -381,4 +381,130 @@ test perf-w-module-prefix-reads-the-prefix-range \
             [dict keys [pw_store module_prefix $a omemo ses_]]
     } -result {flat 1 3035 ses_x}
 
+# W11 the backup export
+
+test perf-w-the-export-streams-the-archive \
+    {a sealed export writes its chunks while the archive is still being read, rather than once the whole document is in memory, and the plain document still holds the archive oldest first across chats} \
+    -setup {
+        set pw_root [file tempdir tacky-perf-w]
+        set ::pw_argon2 $::tacky_backup::Argon2
+        set ::tacky_backup::Argon2 {m 8 t 1 p 1}
+    } -cleanup {
+        set ::tacky_backup::Argon2 $::pw_argon2
+        catch {trace remove execution ::tacky_backup::WriteChunk enter pw_chunk}
+        file delete -force $pw_root
+    } -body {
+        set accounts [file join $pw_root accounts.db]
+        set s [tacky_store %AUTO% -path $accounts]
+        set a [$s account_id foo@example.com]
+        $s commit [list [::tacky::core::storage::op_account_settings $a -enabled 1 -password pw]]
+        $s destroy
+        set acct [file join $pw_root foo@example.com.aps]
+        set s [tacky_store %AUTO% -path $acct]
+        set a [$s account_id foo@example.com]
+        set db [$s db]
+        # 3,000 rows over three chats, interleaved in time, each with 2 KB
+        # of noise for a body (hardly compressible: chunks fill).
+        $db transaction {
+            for {set i 0} {$i < 3000} {incr i} {
+                set chat [lindex {a@example.com b@example.com c@example.com} [expr {$i % 3}]]
+                set ts [expr {1000000 + $i * 1000}]
+                set sid s$i
+                set body "b[binary encode hex [::tacky::core::keyring::random 1024]]"
+                $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id)
+                    VALUES ($a, $chat, $ts, $chat, $body, $sid)}
+            }
+        }
+        $s destroy
+        set files [dict create accounts.db $accounts foo@example.com.aps $acct]
+        set ::pw_chunks {}
+        proc pw_chunk {args} {
+            set inUser 0
+            for {set l 1} {$l < [info level]} {incr l} {
+                if {[string match *WriteUser* [lindex [info level $l] 0]]} { set inUser 1 }
+            }
+            lappend ::pw_chunks $inUser
+        }
+        trace add execution ::tacky_backup::WriteChunk enter pw_chunk
+        tacky_backup export [file join $pw_root b.aimbak] pw $files
+        trace remove execution ::tacky_backup::WriteChunk enter pw_chunk
+        set plain [file join $pw_root b.xml]
+        tacky_backup export $plain "" $files -format plain
+        set fh [open $plain rb]
+        set doc [encoding convertfrom utf-8 [read $fh]]
+        close $fh
+        set ids [regexp -all -inline {<result xmlns='urn:xmpp:mam:2' id='s([0-9]+)'} $doc]
+        set ids [lmap {- n} $ids { set n }]
+        list [expr {[llength $::pw_chunks] > 10}] [expr {[lsearch $::pw_chunks 1] >= 0}] \
+            [llength $ids] [expr {$ids eq [lsort -integer $ids]}]
+    } -result {1 1 3000 1}
+
+# The plain document of a fixed installation: two hosts, three accounts,
+# 1,500 rows of one account stored out of order over three chats with
+# stamps shared across chats, beside rows the export leaves out (a run, an
+# OTR row, a notice) and one it keeps (a gateway's service notice). The
+# clock is held, so the document is the same at every run.
+proc pw_fixed_export {root} {
+    package require sha256
+    set accounts [file join $root accounts.db]
+    set s [tacky_store %AUTO% -path $accounts]
+    set files [dict create accounts.db $accounts]
+    foreach jid {foo@example.com bar@example.com baz@other.example} {
+        set a [$s account_id $jid]
+        $s commit [list [::tacky::core::storage::op_account_settings $a -enabled 1 -password pw-$jid]]
+    }
+    $s destroy
+    foreach jid {foo@example.com bar@example.com baz@other.example} {
+        set path [file join $root $jid.aps]
+        dict set files $jid.aps $path
+        set s [tacky_store %AUTO% -path $path]
+        set a [$s account_id $jid]
+        set db [$s db]
+        set n [expr {$jid eq "foo@example.com" ? 1500 : 3}]
+        $db transaction {
+            for {set k 0} {$k < $n} {incr k} {
+                # Newest first, and every third stamp in two chats.
+                set i [expr {$n - 1 - $k}]
+                set chat [lindex {c@example.com a@example.com b@example.com} [expr {$i % 3}]]
+                set ts [expr {1000000000 + ($i / 2) * 1000}]
+                set body "row $i of $chat <&>"
+                $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id, origin_id)
+                    VALUES ($a, $chat, $ts, $chat, $body, 's' || $i, 'o' || $i)}
+            }
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, unreadable)
+                VALUES ($a, 'a@example.com', 1, 'a@example.com', 'a run', 'run')}
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, encryption)
+                VALUES ($a, 'a@example.com', 2, 'a@example.com', 'otr', 'otr')}
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, notice)
+                VALUES ($a, 'a@example.com', 3, 'a@example.com', 'a notice', 'type omemo x')}
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, notice)
+                VALUES ($a, 'gw.example.com', 4, 'gw.example.com', 'service', 'type service hello')}
+        }
+        $s destroy
+    }
+    rename ::tacky_backup::NowSecs ::tacky_backup::NowSecs.real
+    proc ::tacky_backup::NowSecs {} { return 1700000000 }
+    try {
+        set plain [file join $root doc.xml]
+        tacky_backup export $plain "" $files -format plain -generator pw
+    } finally {
+        rename ::tacky_backup::NowSecs {}
+        rename ::tacky_backup::NowSecs.real ::tacky_backup::NowSecs
+    }
+    set fh [open $plain rb]
+    set doc [read $fh]
+    close $fh
+    list [string length $doc] [::sha2::sha256 -hex $doc]
+}
+
+test perf-w-the-streamed-export-writes-the-document-it-wrote-whole \
+    {the plain document of a fixed installation is byte for byte the one the export wrote before it streamed (its length and SHA-256 taken from that export)} \
+    -setup {
+        set pw_root [file tempdir tacky-perf-w]
+    } -cleanup {
+        file delete -force $pw_root
+    } -body {
+        pw_fixed_export $pw_root
+    } -result {874087 ce6a49cd0f2a6f76b0dd4a77e3404cad4ffcdee0690bf386dfd82dc4a8dfb491}
+
 cleanupTests

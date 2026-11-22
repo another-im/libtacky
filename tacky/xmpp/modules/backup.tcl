@@ -631,7 +631,10 @@ proc ::tacky_backup::NodeConfig {node {vcardAccess ""}} {
 
 # One account's <user> element as text, streamed leaf by leaf. `store` is
 # the account's tacky_store or "" for an account that never connected.
-proc ::tacky_backup::WriteUser {store settings passwords} {
+# With `emit`, a command prefix, the text is handed to it a piece at a time
+# as the archive is written (the export's stream), and what is answered is
+# the rest.
+proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
     variable NS_AIM
     variable NS_ROSTER
     variable NS_PUBSUB
@@ -760,11 +763,23 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     # notice is about this device's own sessions, which a restored install,
     # a new device, does not have -- except a gateway's service message
     # (since 1.1.5), which is the chat's own history.
+    #
+    # The order is the rows' keys alone, sorted off the primary key's index
+    # (the subquery), each row then read by its rowid in that order (CROSS
+    # JOIN keeps the sorted keys the outer loop; LIMIT -1 keeps the
+    # subquery's ORDER BY, which the planner may drop from a joined one
+    # without a limit): sorted whole, every row with its stanza went
+    # through a sorter held in memory (SQLITE_TEMP_STORE=2), the archive's
+    # size again.
     set opened 0
+    set pending 0
     set now [clock microseconds]
-    $db eval "SELECT [join $RowColumns {, }] FROM chat_message WHERE account_id = \$acc
-              AND unreadable != 'run' AND (notice = '' OR notice LIKE 'type service %')
-              AND encryption NOT IN ('otr', 'mtproto') ORDER BY timestamp, chat_jid" r {
+    $db eval "SELECT [join [lmap c $RowColumns { string cat m. $c }] {, }]
+              FROM (SELECT rowid AS k FROM chat_message WHERE account_id = \$acc
+                    ORDER BY timestamp, chat_jid LIMIT -1) s
+                CROSS JOIN chat_message m ON m.rowid = s.k
+              WHERE m.unreadable != 'run' AND (m.notice = '' OR m.notice LIKE 'type service %')
+                AND m.encryption NOT IN ('otr', 'mtproto')" r {
         if {$r(chat_jid) in $secret} continue
         if {!$opened} {
             append out "      [OpenTag archive $NS_PIE_MAM {}]\n"
@@ -793,6 +808,13 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
             set el [Node result $NS_MAM [dict create id $id] "" [list $forwarded [RowExtension $row]]]
         }
         append out [El $el "        "]
+        # Handed on every 500 rows (a few hundred kB): `string length` of
+        # the growing text would count its characters at each row.
+        if {$emit ne "" && [incr pending] >= 500} {
+            {*}$emit $out
+            set out ""
+            set pending 0
+        }
     }
     if {$opened} { append out "      </archive>\n" }
 
@@ -943,13 +965,17 @@ proc ::tacky_backup::ClientText {children} {
     append out "      </client>\n"
 }
 
-# The document, from <?xml to </server-data>, as a list of {name text}
-# sections: the installation's part under the accounts entry's name, then
-# one per account, in file order. `files` is the dict entry name -> live
-# path; `rawkey` opens the live per-account files and `accountsRawkey`
-# accounts.db ("" for a plaintext installation; the same DEK unless the
-# store is split into two tiers, storage.tcl's header).
-proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords generator} {
+# The document, from <?xml to </server-data>, handed to the command prefix
+# `emit` as it is written: first `begin N`, N the accounts it holds, then
+# `put NAME TEXT` for each piece in order, NAME the entry the text belongs
+# to -- the installation's part under the accounts entry's name, then each
+# account's under its file's, in file order -- or "" for the containers
+# between them. An account's text comes in pieces (WriteUser), so no
+# account, nor the document, is ever held whole. `files` is the dict entry
+# name -> live path; `rawkey` opens the live per-account files and
+# `accountsRawkey` accounts.db ("" for a plaintext installation; the same
+# DEK unless the store is split into two tiers, storage.tcl's header).
+proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords generator emit} {
     variable NS_PIE
     variable NS_AIM
     variable AccountsEntry
@@ -970,7 +996,8 @@ proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords genera
     } finally {
         $accounts destroy
     }
-    set sections [list [list $AccountsEntry $head]]
+    {*}$emit begin [llength $settings]
+    {*}$emit put $AccountsEntry $head
 
     # Accounts grouped by domain, each domain one <host/>.
     set byHost [dict create]
@@ -979,7 +1006,7 @@ proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords genera
         dict lappend byHost $e(domain) $s
     }
     foreach host [lsort [dict keys $byHost]] {
-        lappend sections [list "" "  <host jid='[EscAttr $host]'>\n"]
+        {*}$emit put "" "  <host jid='[EscAttr $host]'>\n"
         foreach s [dict get $byHost $host] {
             set name "[dict get $s jid].aps"
             set store ""
@@ -987,15 +1014,15 @@ proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords genera
                 set store [tacky_store %AUTO% -path [dict get $files $name] {*}$keyopts]
             }
             try {
-                lappend sections [list $name [WriteUser $store $s $passwords]]
+                {*}$emit put $name [WriteUser $store $s $passwords [list {*}$emit put $name]]
             } finally {
                 if {$store ne ""} { $store destroy }
             }
         }
-        lappend sections [list "" "  </host>\n"]
+        {*}$emit put "" "  </host>\n"
     }
-    lappend sections [list "" "</server-data>\n"]
-    return $sections
+    {*}$emit put "" "</server-data>\n"
+    return
 }
 
 # ---------------------------------------------------------------------------
@@ -1026,16 +1053,6 @@ proc ::tacky_backup::CreatePrivate {path} {
 # bytes N accounts {jid …}}, the entry sizes being each part's bytes in the
 # document; on any error `out` is removed.
 proc ::tacky_backup::export {out passphrase files args} {
-    variable Magic
-    variable Version
-    variable Chunk
-    variable StreamLen
-    variable SaltLen
-    variable NonceLen
-    variable AadDek
-    variable AadStream
-    variable Argon2
-    variable NS_PIE
     set format sealed; set passwords 1; set generator ""; set rawkey ""
     set accountsRawkey ""; set accountsKeyGiven 0
     foreach {k v} $args {
@@ -1054,62 +1071,123 @@ proc ::tacky_backup::export {out passphrase files args} {
     if {[file exists $out]} { Fail IO "$out already exists" }
     if {$format eq "sealed" && $passphrase eq ""} { Format "a sealed backup needs a passphrase" }
     set fh [CreatePrivate $out]
+    # The document goes to the file as it is written (ExportPut): plain, or
+    # gzipped through a stream into the sealed chunks, so neither the
+    # document nor its gzip is ever held whole -- before, each account's
+    # text, the document, its bytes and the gzip were all in memory at the
+    # end, several times an archive's size. The export's state is the
+    # namespace's Export while it runs.
+    variable Export
+    set Export [dict create fh $fh format $format entries {} gz "" buf "" counter 0 \
+        passphrase $passphrase]
     try {
-        set sections [WriteDocument $files $rawkey $accountsRawkey $passwords $generator]
-        set entries {}
-        set accounts {}
-        set doc ""
-        foreach s $sections {
-            lassign $s name text
-            set bytes [Utf8 $text]
-            append doc $bytes
-            if {$name ne ""} {
-                lappend entries [dict create name $name size [string length $bytes] sha256 ""]
-                if {$name ne "accounts.db"} { lappend accounts [file rootname $name] }
-            }
-        }
-        if {$format eq "plain"} {
-            puts -nonewline $fh $doc
-        } else {
-            set dek [::tacky::core::keyring::random 32]
-            set salt [::tacky::core::keyring::random $SaltLen]
-            set kek [::tacky::core::keyring::argon2id $passphrase $salt \
-                [dict get $Argon2 m] [dict get $Argon2 t] [dict get $Argon2 p]]
-            set nonce [::tacky::core::keyring::random $NonceLen]
-            set ct [::tacky::core::keyring::seal $kek $nonce [Utf8 $AadDek] $dek]
-            set stream [::tacky::core::keyring::random $StreamLen]
-            set header [HeaderJson [dict create v $Version created [NowSecs] \
-                accounts [llength $accounts] format $NS_PIE compression gzip \
-                kdf [dict create alg argon2id m [dict get $Argon2 m] t [dict get $Argon2 t] \
-                    p [dict get $Argon2 p] salt $salt] \
-                dek [dict create nonce $nonce ct $ct] stream $stream]]
-            puts -nonewline $fh "$Magic\n"
-            puts -nonewline $fh [Utf8 $header]
-            puts -nonewline $fh "\n"
-            set gz [zlib gzip $doc]
-            # Whole chunks with flag 0, then whatever is left -- nothing,
-            # when the length is a multiple of the chunk -- with flag 1, as
-            # pie's SealedWriter emitted them.
-            set n [string length $gz]
-            set counter 0
-            set pos 0
-            while {$pos + $Chunk <= $n} {
-                WriteChunk $fh $dek $stream $counter 0 [string range $gz $pos [expr {$pos + $Chunk - 1}]]
-                incr counter
-                incr pos $Chunk
-            }
-            WriteChunk $fh $dek $stream $counter 1 [string range $gz $pos end]
+        WriteDocument $files $rawkey $accountsRawkey $passwords $generator \
+            ::tacky_backup::ExportPut
+        if {$format eq "sealed"} {
+            set gz [dict get $Export gz]
+            $gz put -finalize ""
+            ExportChunks 1
+            $gz close
+            dict set Export gz ""
         }
         close $fh
         set fh ""
+        set entries {}
+        set accounts {}
         set total 0
-        foreach e $entries { incr total [dict get $e size] }
+        dict for {name size} [dict get $Export entries] {
+            lappend entries [dict create name $name size $size sha256 ""]
+            if {$name ne "accounts.db"} { lappend accounts [file rootname $name] }
+            incr total $size
+        }
         return [dict create entries $entries bytes $total accounts $accounts]
     } on error {msg opts} {
+        if {[dict get $Export gz] ne ""} { catch {[dict get $Export gz] close} }
         if {$fh ne ""} { catch {close $fh} }
         catch {file delete -force -- $out}
         return -options $opts $msg
+    } finally {
+        set Export ""
     }
+}
+
+# WriteDocument's `emit` for export, its state in Export: `begin N` writes
+# a sealed file's header (N, the accounts, is in it) and opens the gzip
+# stream; `put NAME TEXT` counts the text's bytes to its entry and writes
+# them, plain or through the gzip into the chunks.
+proc ::tacky_backup::ExportPut {what args} {
+    variable Magic
+    variable Version
+    variable SaltLen
+    variable NonceLen
+    variable StreamLen
+    variable AadDek
+    variable Argon2
+    variable NS_PIE
+    variable Export
+    set fh [dict get $Export fh]
+    if {$what eq "begin"} {
+        if {[dict get $Export format] ne "sealed"} return
+        set dek [::tacky::core::keyring::random 32]
+        set salt [::tacky::core::keyring::random $SaltLen]
+        set kek [::tacky::core::keyring::argon2id [dict get $Export passphrase] $salt \
+            [dict get $Argon2 m] [dict get $Argon2 t] [dict get $Argon2 p]]
+        set nonce [::tacky::core::keyring::random $NonceLen]
+        set ct [::tacky::core::keyring::seal $kek $nonce [Utf8 $AadDek] $dek]
+        set stream [::tacky::core::keyring::random $StreamLen]
+        set header [HeaderJson [dict create v $Version created [NowSecs] \
+            accounts [lindex $args 0] format $NS_PIE compression gzip \
+            kdf [dict create alg argon2id m [dict get $Argon2 m] t [dict get $Argon2 t] \
+                p [dict get $Argon2 p] salt $salt] \
+            dek [dict create nonce $nonce ct $ct] stream $stream]]
+        puts -nonewline $fh "$Magic\n"
+        puts -nonewline $fh [Utf8 $header]
+        puts -nonewline $fh "\n"
+        dict set Export dek $dek
+        dict set Export stream $stream
+        dict set Export gz [zlib stream gzip]
+        return
+    }
+    lassign $args name text
+    set bytes [Utf8 $text]
+    unset text
+    if {$name ne ""} { dict update Export entries e { dict incr e $name [string length $bytes] } }
+    if {[dict get $Export format] eq "plain"} {
+        puts -nonewline $fh $bytes
+        return
+    }
+    [dict get $Export gz] put $bytes
+    unset bytes
+    ExportChunks 0
+}
+
+# The gzip stream's output so far into the export's chunks (Export): whole
+# chunks with flag 0 as they fill; with $last, what is left -- nothing,
+# when the length was a multiple of the chunk -- with flag 1, as pie's
+# SealedWriter emitted them.
+proc ::tacky_backup::ExportChunks {last} {
+    variable Chunk
+    variable Export
+    dict append Export buf [[dict get $Export gz] get]
+    set buf [dict get $Export buf]
+    dict set Export buf ""
+    set n [string length $buf]
+    set pos 0
+    set counter [dict get $Export counter]
+    while {$pos + $Chunk <= $n} {
+        WriteChunk [dict get $Export fh] [dict get $Export dek] [dict get $Export stream] $counter 0 \
+            [string range $buf $pos [expr {$pos + $Chunk - 1}]]
+        incr counter
+        incr pos $Chunk
+    }
+    if {$last} {
+        WriteChunk [dict get $Export fh] [dict get $Export dek] [dict get $Export stream] $counter 1 \
+            [string range $buf $pos end]
+        incr counter
+        set pos $n
+    }
+    dict set Export counter $counter
+    dict set Export buf [string range $buf $pos end]
 }
 
 proc ::tacky_backup::WriteChunk {fh dek stream counter flag plain} {

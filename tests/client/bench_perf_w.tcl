@@ -226,3 +226,31 @@ perf::case W10 {100 module_prefix reads -- N/10 = keys of the module (N = 20k: 2
     for {set i 0} {$i < 100} {incr i} { ::pwb::st module_prefix $a omemo session/peer[expr {$i * 7}]@example.com/ }
 } { ::pwb::done }
 
+# W11
+perf::case W11 {a sealed backup export of the account (peak RSS on stderr) -- N = rows in the account (over 50 chats at N = 20k, else 500; a tenth rooms)} $pwb_sizes {
+    set key [::tacky::core::keyring::random 32]
+    set a [::pwb::store $n $key]
+    set ::tacky_backup::Argon2 {m 8 t 1 p 1}
+    set accounts $::pwb::path-accounts.db
+    set s [tacky_store %AUTO% -path $accounts -rawkey $key]
+    set acc [$s account_id juliet@example.com]
+    $s commit [list [::tacky::core::storage::op_account_settings $acc -enabled 1 -password pw]]
+    $s destroy
+    # The export reads the files through connections of its own.
+    ::pwb::ms destroy
+    ::pwb::st destroy
+    # Peak RSS from here (Linux: 5 resets VmHWM).
+    catch {set fh [open /proc/self/clear_refs w]; puts -nonewline $fh 5; close $fh}
+} {
+    tacky_backup export $::pwb::path.aimbak pw \
+        [dict create accounts.db $accounts juliet@example.com.aps $::pwb::path] -rawkey $key
+} {
+    if {![catch {open /proc/self/status} fh]} {
+        regexp {VmHWM:\s+(\d+)} [read $fh] -> kb
+        close $fh
+        ::pwb::say W11 rows $n rss_mb [expr {$kb / 1024}] file_mb [expr {[file size $::pwb::path.aimbak] / 1048576}]
+    }
+    foreach f [glob -nocomplain $accounts* $::pwb::path.aimbak] { file delete $f }
+    ::pwb::done
+}
+
