@@ -300,4 +300,76 @@ test perf-m03-the-stored-cursor-is-the-one-every-chat-gives \
         set out
     } -result {1 1 1}
 
+# M05
+# ---- M05: signals held for keys -------------------------------------------
+
+# SealedSignal answering {wait keys} for the chats in ::pm::waiting, clear
+# for the rest, counting its calls per chat.
+proc pm_stub_seal {} {
+    rename ::tacky_message::Snit_methodSealedSignal ::tacky_message::Snit_methodSealedSignal.real
+    proc ::tacky_message::Snit_methodSealedSignal {type selfns win self chatJid content} {
+        dict incr ::pm::sealAsked $chatJid
+        if {$chatJid in $::pm::waiting} { return {wait keys} }
+        return clear
+    }
+}
+proc pm_unstub_seal {} {
+    rename ::tacky_message::Snit_methodSealedSignal {}
+    rename ::tacky_message::Snit_methodSealedSignal.real ::tacky_message::Snit_methodSealedSignal
+}
+proc pm_markers_to {chat} {
+    set out {}
+    foreach s [$::_client conn get_written] {
+        if {[dict get $s tag] ne "message" || [jid bare [xsearch $s -get @to]] ne $chat} continue
+        lappend out [xsearch $s displayed -ns urn:xmpp:chat-markers:0 -get @id]
+    }
+    return $out
+}
+
+test perf-m05-a-peer-s-keys-try-that-peer-s-held-signals-alone \
+    {omemo saying one peer's keys came tries that peer's held signals alone, sending them in order, and arms the hold's timer once; the others stay held in their order} \
+    {*}$pm_common -body {
+        set ::pm::waiting {alice@example.com bob@example.com}
+        set ::pm::sealAsked {}
+        pm_stub_seal
+        try {
+            for {set i 0} {$i < 10} {incr i} {
+                $::_client message SendMarker bob@example.com displayed urn:xmpp:chat-markers:0 b$i bob@example.com
+            }
+            foreach i {0 1 2} {
+                $::_client message SendMarker alice@example.com displayed urn:xmpp:chat-markers:0 a$i alice@example.com
+            }
+            $::_client conn clear
+            set ::pm::sealAsked {}
+            set ::pm::waiting {bob@example.com}
+            set n [pm_count ::tacky_message::Snit_methodArmSignalTimer {
+                $::_client message OnOmemoSessionReady -jid alice@example.com/phone
+            }]
+            set held [lmap h [set [pm_var HeldSignals]] { lindex $h 0 }]
+        } finally {
+            pm_unstub_seal
+        }
+        list $::pm::sealAsked [dict get $n ::tacky_message::Snit_methodArmSignalTimer] \
+            [pm_markers_to alice@example.com] [llength $held] [lsort -unique $held]
+    } -result {{alice@example.com 3} 1 {a0 a1 a2} 10 bob@example.com}
+
+test perf-m05-our-own-keys-and-the-timer-try-every-held-signal \
+    {omemo saying our own account's keys came, and the servers' answers, still try every held signal, in the order they were held} \
+    {*}$pm_common -body {
+        set ::pm::waiting {alice@example.com bob@example.com}
+        pm_stub_seal
+        try {
+            foreach {c id} {bob@example.com b0 alice@example.com a0 bob@example.com b1} {
+                $::_client message SendMarker $c displayed urn:xmpp:chat-markers:0 $id $c
+            }
+            set ::pm::sealAsked {}
+            set ::pm::waiting {}
+            $::_client message OnOmemoSessionReady -jid $::acc
+        } finally {
+            pm_unstub_seal
+        }
+        list $::pm::sealAsked [pm_markers_to bob@example.com] [pm_markers_to alice@example.com] \
+            [llength [set [pm_var HeldSignals]]]
+    } -result {{bob@example.com 2 alice@example.com 1} {b0 b1} a0 0}
+
 cleanupTests

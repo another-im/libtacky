@@ -102,6 +102,9 @@ snit::type tacky_message {
     # deadline-ms} each, and the timer that gives up on them.
     variable HeldSignals {}
     variable SignalTimer ""
+    # >0 while FlushHeldSignals runs: a signal it holds again leaves the
+    # timer to the flush's end.
+    variable SignalFlushing 0
     typevariable SignalHoldMs 15000
     typevariable MaxHeldSignals 256
     variable PendingRetry
@@ -8910,7 +8913,7 @@ snit::type tacky_message {
                 "encryption was turned off before it could be sent"
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
-        if {[llength $HeldSignals]} { $self FlushHeldSignals }
+        $self FlushSignalsOf $jid
     }
 
     # Bus callback for omemo:<SessionReady>/<DevicelistResolved> on
@@ -8931,7 +8934,7 @@ snit::type tacky_message {
             $self RetrySend $msg
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
-        if {[llength $HeldSignals]} { $self FlushHeldSignals }
+        $self FlushSignalsOf $peerJid
     }
 
     # Called via bus when omemo's account-level state (store + own
@@ -11322,11 +11325,12 @@ snit::type tacky_message {
         lappend HeldSignals [list $chatJid $content $write $deadline $why]
         if {[llength $HeldSignals] > $MaxHeldSignals} {
             lassign [lindex $HeldSignals 0] c - w - y
-            set HeldSignals [lrange $HeldSignals 1 end]
+            set HeldSignals [lreplace $HeldSignals[set HeldSignals {}] 0 0]
             $self GiveUpSignal $c $w $y
         }
         jlog debug "message: a signal to $chatJid held for the [expr {$why eq "keys" ? "keys" : "servers' answers"}]"
-        $self ArmSignalTimer
+        # A flush arms the timer once when it is through (FlushHeldSignals).
+        if {!$SignalFlushing} { $self ArmSignalTimer }
     }
 
     method GiveUpSignal {chatJid write why} {
@@ -11342,15 +11346,43 @@ snit::type tacky_message {
     }
 
     # Try the held signals again: each written, still held, or given up on
-    # as SendSignal says.
-    method FlushHeldSignals {args} {
+    # as SendSignal says. With $only (a bare JID, normalised) only the
+    # signals to that JID's chat: an omemo event about one peer's keys or
+    # one chat's switch says nothing new of another's, and trying them all
+    # was an encrypt_bodiless per held signal per event. The rest keep
+    # their places, and a signal held again keeps its own, so the oldest
+    # still goes first at the bound (MaxHeldSignals) and a chat's signals
+    # leave in their order.
+    method FlushHeldSignals {{only ""}} {
         set held $HeldSignals
         set HeldSignals {}
-        foreach h $held {
-            lassign $h chatJid content write deadline
-            $self SendSignal $chatJid $content $write $deadline
+        incr SignalFlushing
+        try {
+            foreach h $held {
+                lassign $h chatJid content write deadline
+                if {$only ne "" && [SignalPeer $chatJid] ne $only} {
+                    lappend HeldSignals $h
+                    continue
+                }
+                $self SendSignal $chatJid $content $write $deadline
+            }
+        } finally {
+            incr SignalFlushing -1
         }
         $self ArmSignalTimer
+    }
+
+    # The held signals of the chat of $jid (omemo's -jid, any form) tried
+    # again; every one when $jid is our own account (our own devices' keys
+    # go into every envelope) or not a JID.
+    method FlushSignalsOf {jid} {
+        if {![llength $HeldSignals]} return
+        set peer [SignalPeer $jid]
+        if {$peer eq "" || $peer eq [SignalPeer [$client cget -jid]]} {
+            $self FlushHeldSignals
+        } else {
+            $self FlushHeldSignals $peer
+        }
     }
 
     # The hold's timer: due at the earliest deadline, while any is held.
@@ -15659,6 +15691,13 @@ snit::type tacky_message {
         }]
         return [lrange $out 0 63]
     }
+}
+
+# The bare JID, normalised, a held signal's chat or an omemo event's -jid
+# names (FlushHeldSignals); "" for none or no JID.
+proc SignalPeer {jid} {
+    if {$jid eq "" || [catch {jid norm [jid bare $jid]} bare]} { return "" }
+    return $bare
 }
 
 # Whether $body names $nick as a whole word, caseless: the characters either

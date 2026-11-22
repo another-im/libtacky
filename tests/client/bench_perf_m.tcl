@@ -156,4 +156,29 @@ perf::case M03 "50 CatchupFromStart calls finding the stored cursor -- N = 1:1 c
     pm_drop_rows m03
 }
 
+# M05
+
+perf::case M05 "100 omemo <SessionReady> events of one peer, SealedSignal stubbed -- N = signals held for another peer (bound raised past 256 for insane)" \
+    {small 20 big 256 insane 5000} {
+    set c [pm_client]
+    incr ::pm_seq
+    set ::tacky_message::MaxHeldSignals [expr {max(256, $n)}]
+    rename ::tacky_message::Snit_methodSealedSignal ::tacky_message::Snit_methodSealedSignal.real
+    proc ::tacky_message::Snit_methodSealedSignal {type selfns win self chatJid content} {
+        return {wait keys}
+    }
+    set [pm_var HeldSignals] {}
+    for {set i 0} {$i < $n} {incr i} {
+        $c message SendMarker bob@example.com displayed urn:xmpp:chat-markers:0 m05-$i bob@example.com
+    }
+} {
+    for {set i 0} {$i < 100} {incr i} { $c message OnOmemoSessionReady -jid alice@example.com }
+} {
+    rename ::tacky_message::Snit_methodSealedSignal {}
+    rename ::tacky_message::Snit_methodSealedSignal.real ::tacky_message::Snit_methodSealedSignal
+    set [pm_var HeldSignals] {}
+    after cancel [set [pm_var SignalTimer]]
+    set ::tacky_message::MaxHeldSignals 256
+}
+
 catch {file delete -force -- $::pm_work}
