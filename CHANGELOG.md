@@ -3,12 +3,13 @@
 ## Unreleased
 
 Host-visible
-- Calls and direct file transfers get the MUC2 service's TURN when the
-  account's server lists no XEP-0215 services (an error or an empty
-  answer, as Prosody without TURN gives): `extdisco fetch` then asks the
-  MUC2 service of the domain that offers XEP-0215 and uses its answer as
-  the server's, credentials, expiry and `ice_relay_only` alike; a server
-  with services of its own keeps them. Nothing to set.
+- Calls and direct file transfers get the MUC2 service's TURN (since
+  1.3.0-beta7) when the account's server lists no XEP-0215 services (an
+  error or an empty answer, as Prosody without TURN gives): `extdisco
+  fetch` then asks the MUC2 service of the domain that offers XEP-0215
+  and uses its answer as the server's, credentials, expiry and
+  `ice_relay_only` alike; a server with services of its own keeps them.
+  Nothing to set.
 
 Rigs
 - with_ejabberd.sh: an s2s listener on the loopback (`XMPP_S2S_PORT`,
