@@ -130,7 +130,7 @@ test status-text-alone-and-emoji-alone {a text without emoji has emoji ""; an em
 test status-a-leading-word-or-number-is-no-emoji {a first token with letters, digits or plain punctuation stays in the text} \
     {*}$status_common -body {
         c.conn feed [st_mood_push alice@example.com undefined "-- at lunch"]
-        c.conn feed [st_mood_push bob@example.com undefined "1️⃣ first"]
+        c.conn feed [st_mood_push bob@example.com undefined "1 first"]
         update
         list [dict get [c status get -jid alice@example.com] emoji] [dict get [c status get -jid alice@example.com] text] \
             [dict get [c status get -jid bob@example.com] emoji]
@@ -143,6 +143,19 @@ test status-a-joined-emoji-is-one-token {a ZWJ family and a flag are taken whole
         update
         list [dict get [c status get -jid alice@example.com] emoji] [dict get [c status get -jid bob@example.com] emoji]
     } -result {👨‍👩‍👧 🇪🇪}
+
+test status-a-keycap-is-an-emoji {a keycap (digit, # or * with U+20E3) is taken as the emoji and status set takes it as -emoji (since 1.3.0-rc1); a digit alone or before a word is no emoji} \
+    {*}$status_common -body {
+        c.conn feed [st_mood_push alice@example.com undefined "1\uFE0F\u20E3 First in line"]
+        c.conn feed [st_mood_push bob@example.com undefined "#\u20E3 tag"]
+        c.conn feed [st_mood_push carol@example.com undefined "1\uFE0F\u20E3a b"]
+        update
+        set got [list [dict get [c status get -jid alice@example.com] emoji] [dict get [c status get -jid alice@example.com] text] \
+            [dict get [c status get -jid bob@example.com] emoji] [dict get [c status get -jid carol@example.com] emoji]]
+        c status set -emoji "*\uFE0F\u20E3" -text "Starred"
+        set m [lindex [xsearch [st_last_publish] pubsub publish item mood -ns $::NS_MOOD] 0]
+        lappend got [xsearch $m text -get body] [catch {c status set -emoji "12" -text x}]
+    } -result [list "1\uFE0F\u20E3" {First in line} "#\u20E3" {} "*\uFE0F\u20E3 Starred" 1]
 
 test status-a-named-mood-without-text-reads-as-its-words {a mood value with no text (another client's) reads as the value in words} \
     {*}$status_common -body {

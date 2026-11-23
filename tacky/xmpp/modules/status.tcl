@@ -10,7 +10,7 @@
 #     statuses, and they see it on whichever of our devices they look at.
 #     This device's presence goes back to following the mood if an explicit
 #     status had stopped it. -emoji is one emoji (no letters, digits or
-#     spaces, at most MaxEmoji characters); -expires as mood set's. Answers
+#     spaces but a keycap's, at most MaxEmoji characters); -expires as mood set's. Answers
 #     "" once the server has it.
 # tacky status clear -acc $acc
 #     Take it back (an empty <mood/>); the presence status empties with it.
@@ -196,10 +196,14 @@ snit::type tacky_status {
 
     # One emoji token: no letters, digits or spaces, short, and with at
     # least one pictographic character (U+2190 and up outside the
-    # punctuation and CJK blocks, or a symbol of the older ranges).
+    # punctuation and CJK blocks, or a symbol of the older ranges) or a
+    # keycap (a digit, # or *, U+FE0F maybe, U+20E3), whose digit is part
+    # of the emoji, not a word.
     proc IsEmoji {s} {
         if {$s eq "" || [string length $s] > $MaxEmoji} { return 0 }
-        if {[regexp {[[:alnum:][:space:]]} $s]} { return 0 }
+        set rest [regsub -all {[0-9#*]\uFE0F?\u20E3} $s ""]
+        if {[regexp {[[:alnum:][:space:]]} $rest]} { return 0 }
+        if {$rest ne $s} { return 1 }
         foreach ch [split $s ""] {
             set cp [scan $ch %c]
             if {$cp >= 0x1F000 || ($cp >= 0x2190 && $cp <= 0x2BFF)

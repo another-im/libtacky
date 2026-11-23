@@ -201,6 +201,9 @@ Host-visible
   `<Connected>`, `account disconnected`, AccountInfo `disconnected`.
 
 Fixes
+- `status set -emoji` takes a keycap (1️⃣, #️⃣, *️⃣; since 1.3.0-rc1),
+  and `status get` splits one off the line: IsEmoji read its digit as a
+  word and refused it.
 - A MUX voice channel's call on the page's media (`-media remote`, the
   web client) never connected: the page's reports for the channel's two
   pcs (its offer, answer and candidates) were dropped as no call's
