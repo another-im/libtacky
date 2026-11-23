@@ -329,6 +329,17 @@ test muxvoice-a-join-asks-the-token-and-dials-the-sfu-with-it \
             [expr {![c has matrixrtc] || ![c matrixrtc InCall -jid $VC]}]
     } -result [list 1 $VC $NODE $VC $NS 0 $SFU/rtc?access_token=JWT-V muxvoice [list type livekit url $SFU] 1 0 1 1]
 
+test muxvoice-a-pages-reports-reach-the-voice-channels-pcs \
+    {on the page's media (the remote backend) calls.tcl's RemotePc finds a voice channel's two pcs by their sids (<channel>#pub, <channel>#sub), so the page's offer, answer and candidates reach the call (since 1.3.0-beta7; they were dropped and the web client never got in); an unknown sid is none} \
+    {*}$vc_env -body {
+        ::tacky::media open remote -sfu-caps {multiReceive recvonlyOffer sendonly}
+        joined
+        set pub [c muxvoice Pc $::VC pub]
+        set sub [c muxvoice Pc $::VC sub]
+        list [expr {$pub ne "" && [c calls RemotePc "$::VC#pub"] eq $pub}] \
+            [expr {$sub ne "" && [c calls RemotePc "$::VC#sub"] eq $sub}] [c calls RemotePc "nobody@x#sub"]
+    } -result {1 1 {}}
+
 test muxvoice-an-encrypted-channel-is-refused-before-any-join \
     {a channel whose voice#e2ee is mls is refused: a <Warning> with code no-e2ee and <Left>, no <join/>, no SFU dialled} \
     {*}$vc_env -body {
