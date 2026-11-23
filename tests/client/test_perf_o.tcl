@@ -617,18 +617,37 @@ test perf-o03-a-failed-gateway-read-is-not-remembered \
     } -result {0 {} 0 0}
 
 test perf-o03-a-room-status-reads-each-setting-once \
-    {a room's status and its chat state read blind trust once each, not once per member's device} \
+    {a room's status and its chat state read blind trust once each, not once per member's device with a key, and the status still lists those needing attention first} \
     {*}$::t::common -body {
         ::t::up
         ::t::join $::t::PRIVATE [::t::bigRoom 10]
-        set st {}
-        set reads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
+        # Every listed device has a key (MemberKeys counts only those), and
+        # m5's are all verified: with blind trust off the other members'
+        # undecided ones hold a send up, so m5 alone needs no attention and
+        # goes last, after the rest by JID.
+        for {set i 0} {$i < 10} {incr i} {
+            foreach d [list 1$i 2$i 3$i] {
+                c omemo PutRow m$i@verona.lit $d [dict create \
+                    trust [expr {$i == 5 ? "trusted" : "undecided"}] \
+                    key [format %064x $d] proven {} first_seen 0 last_active 0]
+            }
+        }
+        c omemo set_blind_trust -value 0
+        set statusReads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
             set st [c omemo room_status -jid $::t::ROOM]
+        }]
+        set chatReads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
             set chat [c omemo chat_state -jid $::t::ROOM]
         }]
-        list [expr {$reads <= 2}] [llength [dict get $st members]] [dict get $st eligible] \
+        set members [lmap k [dict get $st members] {
+            list [dict get $k jid] [dict get $k keys] [dict get $k attention]
+        }]
+        list $statusReads $chatReads [dict get $st attention] $members \
             [dict get $chat profiles] [dict get $chat legacy_jids]
-    } -result {1 10 1 {} {m0@verona.lit m1@verona.lit m2@verona.lit m3@verona.lit m4@verona.lit m5@verona.lit m6@verona.lit m7@verona.lit m8@verona.lit m9@verona.lit}}
+    } -result [list 1 1 9 [list \
+        {m0@verona.lit 3 1} {m1@verona.lit 3 1} {m2@verona.lit 3 1} {m3@verona.lit 3 1} \
+        {m4@verona.lit 3 1} {m6@verona.lit 3 1} {m7@verona.lit 3 1} {m8@verona.lit 3 1} \
+        {m9@verona.lit 3 1} {m5@verona.lit 3 0}] {} m5@verona.lit]
 
 test perf-o03-presences-in-a-public-room-read-nothing \
     {a room's occupants' presences cost OMEMO one read of the gateway row at most, public or private, not one each} \
