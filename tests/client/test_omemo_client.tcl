@@ -3472,3 +3472,24 @@ test omemo-client-album-refused-plaintext-resend-is-the-rows-error {the refusal 
         set m [c message messagestore lastMessage $ROMEO]
         list $was [dict get $m error] [dict get $m server_status] [dict get $m encryption]
     } -result {{no device to encrypt for} {an encrypted album is not sent without encryption} failed omemo}
+
+test omemo-client-album-downgraded-row-still-refuses-a-plaintext-resend {resend -plaintext of a failed sealed album whose row was already restamped "" (a store written before the refusal) sends nothing either: the files' encrypted urls decide, not the row's stamp (r14 AR delta Low)} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::albumUp
+        c message send_album -chat $ROMEO -files [::test::omemoclient::albumFiles] -caption trip
+        ::test::omemoclient::settleClient
+        set row [::test::omemoclient::albumRow]
+        set ts [dict get $row timestamp]
+        c message messagestore markFailed $ROMEO [dict get $row own_id] encrypt 1 "no device to encrypt for"
+        c message messagestore setEncryption $ROMEO $ts ""
+        c conn clear
+        set ::_emitted {}
+        c message resend -chat $ROMEO -id [row_id_of c $ROMEO $ts] -plaintext 1
+        ::test::omemoclient::settleClient
+        set m [c message messagestore lastMessage $ROMEO]
+        list [llength [::test::omemoclient::toRomeoAll]] [dict get $m encryption] \
+            [dict get $m error] [lmap e $::_emitted {
+                if {[lindex $e 1] ne "<Status>"} continue
+                dict getdef [lrange $e 2 end] -error "" }]
+    } -result {0 {} {an encrypted album is not sent without encryption} {{an encrypted album is not sent without encryption}}}

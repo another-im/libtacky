@@ -8476,7 +8476,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
-            "plaintext": {"type": "bool", "required": false, "doc": "1 sends a failed OMEMO row again without encryption; since 1.3.0-beta7 not an album sealed in OMEMO 2 envelopes, which stays as it is, its <Status> carrying `error`, kept as the row's."}
+            "plaintext": {"type": "bool", "required": false, "doc": "1 sends a failed OMEMO row again without encryption; since 1.3.0-beta7 not an album sealed in OMEMO 2 envelopes (one whose files are encrypted, whatever its `encryption` says now), which stays as it is, its <Status> carrying `error`, kept as the row's."}
           }
         },
         "retract": {

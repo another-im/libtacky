@@ -9690,8 +9690,10 @@ snit::type tacky_message {
         # in the clear: its announcement would name every file, its size,
         # type, hash and thumbnail, and its sources, each an encrypted
         # file's url with its key, could not follow (since 1.3.0-beta7).
-        # Refused: the row stays as it is, its <Status> saying why.
-        if {$opts(-plaintext) && $enc eq "omemo"} {
+        # Refused: the row stays as it is, its <Status> saying why. The
+        # files' urls decide, not the row's stamp: a row already restamped
+        # "" (a store written before the refusal) carries the same keys.
+        if {$opts(-plaintext)} {
             set raw [$messagestore rowByOwnId $chatJid $oid]
             if {$raw ne "" && [dict getdef [dict get $raw attach] form ""] eq "album"
                     && [RowCarriesAesgcm $raw]} {
