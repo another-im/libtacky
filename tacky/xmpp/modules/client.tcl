@@ -1852,6 +1852,7 @@ snit::type tacky_client {
         #   matrixrtc: a Matrix gateway's call <state/> (matrixrtc.tcl),
         #            before muc
         #   muxvoice: a MUX voice channel's <moved/> (muxvoice.tcl)
+        #   mls:     a MUX MLS channel's <mls/> (mlschannel.tcl), before muc
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
         #   chatmail: a Delta Chat gateway's <mail/> (chatmail.tcl)
@@ -1908,6 +1909,11 @@ snit::type tacky_client {
         # A MIX channel's message (mix.tcl), a groupchat muc would take as
         # a room's, and a <mix/> from no channel of ours, dropped.
         if {$mix ne "" && [$mix OnMessage $stanza]} return
+        # A MUX channel's MLS message (https://ns.another.im/mls/1,
+        # mlschannel.tcl): bodyless groupchat from the channel's bare JID,
+        # which has no XEP-0045 face for muc to know it by, and its
+        # Welcomes; a send of ours such a channel refused.
+        if {[$self has mls] && [$mls OnChannelMessage $stanza]} return
         if {[$muc OnMessage $stanza]} return
         # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
         # handler for (mucsub.tcl).

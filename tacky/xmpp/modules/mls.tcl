@@ -88,6 +88,18 @@
 #   status -jid ROOM           -> MlsStatus
 #   members -jid ROOM          -> {MlsMember ...}
 #   <Status> -jid ROOM -on -ready -members -people -epoch -strangers -full
+#
+# A MUX channel with MLS (https://ns.another.im/mls/1, docs/protocol/
+# mls-1.md, since 1.3.0-beta7) is the component Ds's (mlschannel.tcl):
+#   channel_join -jid C        into its group (external commit)
+#   channel_leave -jid C       out of it (a SelfRemove)
+#   channel_status -jid C      -> MlsChannelStatus
+#   channel_members -jid C     -> {MlsChannelDevice ...}
+#   channel_enable -jid C ?-on 1|0?   an owner turns MLS on or off
+#   channel_remove -jid C -leaf N ?-reason R?   ask the service to remove a device
+#   channel_set -jid C -history_from_members 0|1
+#   <ChannelStatus> -jid C -state ... (MlsChannelStatus's fields)
+# outgoing, seals and decryptForwarded hand a channel's business to it.
 
 catch {package require tacky::xmpp::sce}
 catch {package require sha256}
@@ -96,6 +108,9 @@ snit::type tacky_mls {
     option -client -readonly yes
 
     typevariable NS https://ns.another.im/mls/0
+    # A MUX channel's profile, the service as Delivery Service (since
+    # 1.3.0-beta7): mlschannel.tcl, this module's component Ds.
+    typevariable NS1 https://ns.another.im/mls/1
     typevariable MODULE mls
     # One-time key packages kept published.
     typevariable KP_COUNT 10
@@ -155,6 +170,8 @@ snit::type tacky_mls {
     }
 
     variable client
+    # The MUX channels' profile (tacky_mls_channel).
+    variable Ds ""
     # The tacky::mls handle, "" until first needed.
     variable Dev ""
     # room -> its state (Fresh)
@@ -198,7 +215,11 @@ snit::type tacky_mls {
         $self configurelist $args
         set client $options(-client)
         # Said only by a build that carries it.
-        if {![catch {package require tacky::mls}]} { $client caps addFeature $NS }
+        if {![catch {package require tacky::mls}]} {
+            $client caps addFeature $NS
+            $client caps addFeature $NS1
+        }
+        set Ds [tacky_mls_channel ${selfns}::ds -client $client -mls $self]
         $client bus subscribe $self <Ready> [mymethod OnSession]
         # The OMEMO identity the credential is signed with may come later.
         $client bus subscribe $self omemo:<SelfReady> [mymethod OnReady]
@@ -228,6 +249,7 @@ snit::type tacky_mls {
     }
 
     destructor {
+        catch {$Ds destroy}
         catch {$client bus unsubscribe $self}
         if {$TickId ne ""} { catch {after cancel $TickId} }
         dict for {t p} $Pins { catch {after cancel [dict get $p timer]} }
@@ -267,6 +289,7 @@ snit::type tacky_mls {
             }
         }
         $self Restore
+        catch {$Ds Restore}
     }
 
     # -- the store -------------------------------------------------------------
@@ -463,6 +486,8 @@ snit::type tacky_mls {
         dict for {room r} $Rooms {
             if {[dict size [dict get $r suspects]]} { catch {$self Recount $room} }
         }
+        # A channel's leaf (mlschannel.tcl): its joiner or its group.
+        if {[catch {$Ds LeafPinned $jid $dev} err]} { jlog warn "mls: a channel's leaf key: $err" }
     }
 
     # Whether a device may be in a group of ours: OMEMO would encrypt to it
@@ -802,6 +827,121 @@ snit::type tacky_mls {
             lappend out [dict create jid $jid device $dev fingerprint $fp trust $trust]
         }
         return $out
+    }
+
+    # -- a MUX channel (https://ns.another.im/mls/1, mlschannel.tcl) -------------
+
+    # channel_join -jid CHANNEL: this device into the channel's group (an
+    # external commit from the GroupInfo the service serves, after the
+    # whole tree checked; the service's conflict is tried again here);
+    # <ChannelStatus> says how it went. A channel of a room joined natively
+    # is joined by itself; this is for a host that opens one, or after a
+    # failure, a leave or a removal.
+    tackymethod channel_join {args} {
+        set c [jid norm [dict get $args -jid]]
+        if {![$self Usable]} { error "not_available" }
+        $self Device
+        if {!$Published} { catch {$self TopUp} }
+        $Ds Discover $c [list apply {{ds c isMls} {
+            if {$isMls} { $ds Join $c } else { $ds Tell $c }
+        }} $Ds $c]
+        return ""
+    }
+
+    # channel_leave -jid CHANNEL: this device out of the channel's group
+    # (a SelfRemove); what it sends there fails until it joins again.
+    tackymethod channel_leave {args} {
+        set c [jid norm [dict get $args -jid]]
+        if {[$Ds IsChannel $c]} { $Ds Leave $c }
+        return ""
+    }
+
+    # channel_status -jid CHANNEL -> MlsChannelStatus.
+    tackymethod channel_status {args} {
+        set c [jid norm [dict get $args -jid]]
+        catch {$self Device}
+        $Ds Status $c
+    }
+
+    # channel_members -jid CHANNEL -> list of MlsChannelDevice.
+    tackymethod channel_members {args} {
+        set c [jid norm [dict get $args -jid]]
+        if {[catch {$self Device}]} { return {} }
+        $Ds Members $c
+    }
+
+    # channel_enable -jid CHANNEL ?-on 1|0?: an owner turns MLS on (or
+    # off) for an existing channel: https://ns.another.im/mls/1 added to
+    # (taken out of) its requirements by mux update_channel -requires (on,
+    # the service puts the channel's XEP-0045 occupants out); this device
+    # joins once the service says it is on.
+    method channel_enable {args} {
+        set o [dict merge {-on 1 -command "" -onerror ""} $args]
+        set c [jid norm [dict get $o -jid]]
+        set on [expr {[string is true -strict [dict get $o -on]] ? 1 : 0}]
+        set command [dict get $o -command]
+        # The channel's requirements with mls/1 added or taken out
+        # (mux-0 7.1: MLS is the requirement, no flag of its own).
+        set req [$Ds Get $c requires]
+        if {$on} {
+            if {$NS1 ni $req} { lappend req $NS1 }
+        } else {
+            set req [lmap f $req { if {$f eq $NS1} continue; set f }]
+        }
+        $client mux update_channel -jid $c -requires $req -onerror [dict get $o -onerror] \
+            -command [list apply {{ds c on command args} {
+                if {$on} {
+                    $ds Discover $c [list apply {{ds c isMls} { if {$isMls} { $ds Join $c } }} $ds $c]
+                } else {
+                    $ds Off $c
+                }
+                if {$command ne ""} { {*}$command "" }
+            }} $Ds $c $on $command]
+        return
+    }
+
+    # channel_remove -jid CHANNEL -leaf N ?-reason unvouched|gone?: ask the
+    # service to remove a device (§5.4): one of our own JID's always,
+    # another's with mute-members or as unvouched.
+    method channel_remove {args} {
+        set o [dict merge {-reason "" -command "" -onerror ""} $args]
+        set c [jid norm [dict get $o -jid]]
+        set leaf [dict get $o -leaf]
+        if {![string is integer -strict $leaf] || $leaf < 0} { error "mls channel_remove: -leaf is a leaf index" }
+        set onerror [tacky_onerror $client mls channel_remove [dict get $o -command] [dict get $o -onerror]]
+        $Ds Remove $c $leaf [dict get $o -reason] [dict get $o -command] $onerror
+        return
+    }
+
+    # channel_set -jid CHANNEL -history_from_members 0|1: the owner's
+    # setting (§10), through the channel's form.
+    method channel_set {args} {
+        set o [dict merge {-command "" -onerror ""} $args]
+        set c [jid norm [dict get $o -jid]]
+        if {![dict exists $o -history_from_members]} { error "mls channel_set: nothing to change" }
+        set v [expr {[string is true -strict [dict get $o -history_from_members]] ? 1 : 0}]
+        $client mux update_channel -jid $c -history_from_members $v -onerror [dict get $o -onerror] \
+            -command [list apply {{ds c command args} {
+                $ds Discover $c [list apply {{ds c isMls} { $ds Tell $c }} $ds $c]
+                if {$command ne ""} { {*}$command "" }
+            }} $Ds $c [dict get $o -command]]
+        return
+    }
+
+    # The MUX channels with MLS this account knows (chatlist).
+    method Channels {} { $Ds Channels }
+
+    # Whether $jid is a MUX channel this module runs MLS for.
+    method IsChannel {jid} { $Ds IsChannel $jid }
+
+    # The message chain (client.tcl, before muc): a MUX MLS channel's
+    # message, live; 1 when it was one.
+    method OnChannelMessage {stanza} {
+        if {![$self Usable]} {
+            # No MLS here: an MLS channel's message is still none of muc's.
+            return [expr {[llength [xsearch $stanza mls -ns $NS1]] > 0}]
+        }
+        $Ds OnMessage $stanza
     }
 
     # enable -jid ROOM ?-command C? ?-onerror E?: the members and their key
@@ -1409,8 +1549,11 @@ snit::type tacky_mls {
     # MLS (message.tcl: then not by OMEMO too).
     method seals {chatJid} {
         if {[catch {jid norm [jid bare [regsub {\?join$} $chatJid ""]]} room]} { return 0 }
+        if {[$Ds Handles $room]} { return 1 }
         expr {[dict exists $Rooms $room] && [dict get $Rooms $room on]}
     }
+
+    method IsOutsideChild {child} { IsOutside $child }
 
     proc IsOutside {child} {
         foreach {tag ns} $OUTSIDE {
@@ -1434,6 +1577,7 @@ snit::type tacky_mls {
     method outgoing {stanza} {
         if {[dict get $stanza tag] ne "message" || [xsearch $stanza -get @type] ne "groupchat"} { return $stanza }
         if {[catch {jid norm [jid bare [xsearch $stanza -get @to]]} room]} { return $stanza }
+        if {[$Ds Handles $room]} { return [$Ds Outgoing $stanza] }
         if {![dict exists $Rooms $room] || ![dict get $Rooms $room on]} { return $stanza }
         set content 0
         foreach child [dict get $stanza children] {
@@ -1463,7 +1607,10 @@ snit::type tacky_mls {
         dict set Rooms $room held $held
     }
 
-    method Seal {room stanza} {
+    # The XEP-0420 envelope of $stanza's content for $to: {PLAIN INSIDE
+    # OUTSIDE}, the serialised envelope, the children it holds and the
+    # ones that stay beside it (mls/0's and mls/1's alike).
+    method Envelope {to stanza} {
         set inside {}
         set outside {}
         foreach child [dict get $stanza children] {
@@ -1474,14 +1621,18 @@ snit::type tacky_mls {
                 lappend inside $child
             }
         }
-        set env [::tacky::xmpp::sce::wrap $inside -to $room -from [$self Me] -time 1 -rpad 0]
+        set env [::tacky::xmpp::sce::wrap $inside -to $to -from [$self Me] -time 1 -rpad 0]
         # <rpad/> fills the envelope to a 256-byte bucket (RFC 9420 §15.1).
         set size [string length [::tacky::xmpp::sce::serialize $env]]
         set n [expr {(256 - ($size + 13) % 256) % 256}]
         if {$n == 0} { set n 256 }
         set pad [string range [binary encode base64 [tacky::crypto::random [expr {$n + 3}]]] 0 [expr {$n - 1}]]
         dict lappend env children [dict create tag rpad ns urn:xmpp:sce:1 attrs {} body $pad children {} tail {}]
-        set plain [::tacky::xmpp::sce::serialize $env]
+        list [::tacky::xmpp::sce::serialize $env] $inside $outside
+    }
+
+    method Seal {room stanza} {
+        lassign [$self Envelope $room $stanza] plain inside outside
         set ct [lindex [tacky::mls::call encrypt [$self Device] $room $plain] 0]
         $self Save
         $self RememberSent $ct $inside
@@ -1518,7 +1669,17 @@ snit::type tacky_mls {
     # epoch it was not there for), whose body is the sender's line.
     method decryptForwarded {msgNode {ts 0}} {
         set mls [lindex [xsearch $msgNode mls -ns $NS] 0]
-        if {$mls eq ""} { return $msgNode }
+        if {$mls eq ""} {
+            # A MUX channel's (https://ns.another.im/mls/1): its archive's
+            # copy, read in the archive's order by mlschannel.tcl's walk.
+            if {[llength [xsearch $msgNode mls -ns $NS1]]} {
+                if {![$self Usable] || [catch {$self Device}]} {
+                    return [$Ds Unreadable $msgNode]
+                }
+                return [$Ds Decrypt $msgNode $ts]
+            }
+            return $msgNode
+        }
         set type [xsearch $mls -get @type]
         set isMam [expr {$ts ne "" && $ts != 0}]
         if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} { return "" }
@@ -1709,6 +1870,10 @@ snit::type tacky_mls {
     # settle read again in its turn).
     method Sealed {msgNode} {
         set mls [lindex [xsearch $msgNode mls -ns $NS] 0]
+        if {$mls eq ""} {
+            set mls [lindex [xsearch $msgNode mls -ns $NS1] 0]
+            return [expr {$mls ne "" && [xsearch $mls -get @type] eq "app"}]
+        }
         expr {$mls ne "" && [xsearch $mls -get @type] eq "application"}
     }
 

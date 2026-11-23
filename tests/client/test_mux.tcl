@@ -342,6 +342,70 @@ test mux-create-channel-sends-its-fields \
             [dict get [lindex $::ev(ChannelsChanged) 0] -changed]
     } -result {{slug dev name Dev privacy hats hats {h:a h:b}} proj.dev@mux.test.example.com proj.dev@mux.test.example.com}
 
+test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-beta7 (mux-0 7.1): a channel item's <requires/> is its rows' requires (mls when it names https://ns.another.im/mls/1); create_channel and update_channel send `requires` as a multi-valued field (an empty list clears it); such a channel has no XEP-0045 face: muc join refuses it before anything goes out, naming what this client lacks} \
+    {*}$m2_env -body {
+        set MLS https://ns.another.im/mls/1
+        on pubsub {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id $::DEV {
+                        j conference -ns urn:xmpp:bookmarks:1 -name dev {
+                            j extensions {
+                                j channel -ns $::NS -kind text -position 10
+                                j requires -ns $::NS { j feature -var https://ns.another.im/mls/1; j feature -var urn:x:feeds }
+                            }
+                        }
+                    }
+                    j item -id $::ROOM {
+                        j conference -ns urn:xmpp:bookmarks:1 -name general {
+                            j extensions { j channel -ns $::NS -kind text -position 1 }
+                        }
+                    }
+                }
+            }]
+        }}}
+        set out [call channels -room $ROOM]
+        on create-channel {apply {{iq p} {
+            ok [j created -ns $::NS -room $::ROOM { j channel -jid $::DEV -kind text -name dev }]
+        }}}
+        call create_channel -room $ROOM -slug dev -requires [list $MLS]
+        set created [submitted [Payload [asked create-channel]]]
+        on update {apply {{iq p} { ok }}}
+        call update_channel -jid $DEV -requires {}
+        set cleared [submitted [Payload [asked update]]]
+        set ::joinErr ""
+        c muc join -jid $DEV -nick me -onerror [list apply {{e} { set ::joinErr $e }}]
+        update
+        set presences [llength [lmap w [c.conn get_written] { if {[dict get $w tag] ne "presence"} continue; set w }]]
+        list [lmap c $out { list [dict get $c jid] [dict get $c requires] [dict get $c mls] }] \
+            $created $cleared [lindex [split $::joinErr \n] 0] [lrange [split $::joinErr \n] 1 end] $presences \
+            [c mux NoMucFace $ROOM] [c mux NoMucFace $DEV]
+    } -result {{{proj@mux.test.example.com {} 0} {proj.dev@mux.test.example.com {https://ns.another.im/mls/1 urn:x:feeds} 1}} {slug dev requires https://ns.another.im/mls/1} {requires {{}}} no_muc_face urn:x:feeds 0 0 1}
+
+test mux-a-refusal-for-missing-features-names-them {the service's not-acceptable with <requires/> (mux-0 7.1) is the word missing_features and each feature it names, a line each; the native join carries our XEP-0115 caps, and a channel whose requirements we lack is not subscribed to} \
+    {*}$m2_env -body {
+        on pubsub {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id $::DEV {
+                        j conference -ns urn:xmpp:bookmarks:1 -name dev {
+                            j extensions { j channel -ns $::NS -kind text; j requires -ns $::NS { j feature -var urn:x:nobody-has-this } }
+                        }
+                    }
+                }
+            }]
+        }}}
+        call channels -room $ROOM
+        on join {apply {{iq p} {
+            list error not-acceptable "" [j requires -ns $::NS { j feature -var urn:x:nobody-has-this }]
+        }}}
+        set r [call join -room $ROOM -subscriptions [list $DEV all $ROOM all]]
+        set p [Payload [asked join]]
+        list $r [xsearch $p subscribe -gather @channel] [llength [xsearch $p c -ns http://jabber.org/protocol/caps]] \
+            [c mux Missing $DEV] [c mux Supports $ROOM]
+    } -result {{ERROR: missing_features
+urn:x:nobody-has-this} proj@mux.test.example.com 1 urn:x:nobody-has-this 1}
+
 test mux-create-channel-forbidden \
     {a member without manage-channels hears it in words} \
     {*}$m2_env -body {

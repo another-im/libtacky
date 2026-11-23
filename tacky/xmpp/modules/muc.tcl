@@ -1826,6 +1826,18 @@ snit::type tacky_muc {
             return
         }
 
+        # A MUX channel with requirements (mux-0 7.1, since 1.3.0-beta7:
+        # an MLS text channel) has no XEP-0045 face: never joined as a
+        # room. An MLS channel is mls channel_join's.
+        if {[$client has mux] && ![catch {$client mux NoMucFace $opts(-jid)} nf] && $nf} {
+            jlog inform "muc join: $opts(-jid) is a MUX channel with requirements; not joined as a room"
+            if {$opts(-onerror) ne ""} {
+                {*}$opts(-onerror) [join [list no_muc_face {*}[$client mux Missing $opts(-jid)]] \n]
+            }
+            $self emit muc <Error> -jid $opts(-jid) -error not-acceptable -stanza ""
+            return
+        }
+
         # A roster contact is no room (interop #29 wave 3, 0158/0463: a
         # `muc join` on a contact's bare JID by mistake made the contact a
         # room for the session, its messages filed under a full-JID chat):

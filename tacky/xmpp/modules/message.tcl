@@ -3522,6 +3522,7 @@ snit::type tacky_message {
     method KnownRoom {bare} {
         if {[catch {$client muc IsKnown $bare} known] == 0 && $known} { return 1 }
         if {[$self MixChannel $bare]} { return 1 }
+        if {[$self MlsChannel $bare]} { return 1 }
         if {[catch {$client bookmarks Row $bare} bm] == 0 && $bm ne ""} { return 1 }
         if {[catch {$client muc Subscribed $bare} sub] == 0 && $sub} { return 1 }
         return 0
@@ -8876,7 +8877,8 @@ snit::type tacky_message {
                 set joined [expr {[catch {$client muc is_joined -jid $roomJid} j] == 0 && $j}]
                 if {($joined && ![$self RoomSyncing $chatJid])
                         || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)
-                        || (!$joined && [$self MixChannel $roomJid] && ![$self RoomSyncing $chatJid])} {
+                        || (!$joined && [$self MixChannel $roomJid] && ![$self RoomSyncing $chatJid])
+                        || (!$joined && [$self MlsChannel $roomJid])} {
                     dict set ArchiveJudged [dict get $msg own_id] 1
                     $self RetrySend $msg
                 } else {
@@ -9008,7 +9010,7 @@ snit::type tacky_message {
         regsub {\?join$} $roomChatJid {} roomJid
         if {![info exists PendingRetry($roomJid)]} return
         if {([catch {$client muc is_joined -jid $roomJid} joined] || !$joined)
-                && ![$self MixChannel $roomJid]} return
+                && ![$self MixChannel $roomJid] && ![$self MlsChannel $roomJid]} return
         unset PendingRetry($roomJid)
         foreach msg [$self PendingSends all] {
             if {[dict get $msg chat_jid] ne $roomChatJid} continue
@@ -11796,6 +11798,9 @@ snit::type tacky_message {
     # room: the XEP-0045 room we are in by presence. "" when it does not know.
     method MyNickFor {roomJid} {
         if {[$self MixChannel $roomJid]} { return [$client mix NickOf $roomJid] }
+        if {[$self MlsChannel $roomJid]} {
+            return [dict getdef [$client mux JoinedRoom [$client mux RoomOf $roomJid]] nick ""]
+        }
         return [$client muc my_nick -jid $roomJid]
     }
 
@@ -11804,6 +11809,7 @@ snit::type tacky_message {
     # own self-presence has not said it yet and the channel vouches for ids.
     method MyOccupantIdFor {roomJid} {
         if {[$self MixChannel $roomJid]} { return [$client mix ParticipantIdOf $roomJid] }
+        if {[$self MlsChannel $roomJid]} { return [$client mux OwnOccupantId $roomJid] }
         set mine [$client muc my_occupant_id -jid $roomJid]
         if {$mine eq "" && [$client has mux]
                 && ![catch {$client muc TrustsOccupantId $roomJid} t] && $t
@@ -11821,6 +11827,15 @@ snit::type tacky_message {
         expr {[$client has mix] && ![catch {$client mix IsChannel $roomJid} c] && $c}
     }
 
+    # Whether $roomJid is a MUX channel with MLS (mlschannel.tcl, since
+    # 1.3.0-beta7): no XEP-0045 face, its chat ${roomJid}?join as a room's,
+    # our nick and occupant id its room's native join's (one for all its
+    # channels), and it takes our sends without a join, as a MIX channel.
+    method MlsChannel {roomJid} {
+        expr {[$client has mls] && [$client has mux]
+            && ![catch {$client mls IsChannel $roomJid} c] && $c}
+    }
+
     # The stanza's XEP-0421 occupant-id, or "" unless it comes from a room
     # that vouches for it (muc.tcl TrustsOccupantId): elsewhere it is the
     # sender's own word.
@@ -11832,6 +11847,9 @@ snit::type tacky_message {
         # A channel's: mix.tcl Normalize wrote it from the participant id
         # the channel gave, any other taken out.
         if {[$self MixChannel [jid bare $from]]} { return $occ }
+        # A MUX MLS channel's: the service stamps it (mlschannel.tcl keeps
+        # it outside the envelope as it came).
+        if {[$self MlsChannel [jid bare $from]]} { return $occ }
         if {[catch {$client muc TrustsOccupantId [jid bare $from]} ok] || !$ok} {
             return ""
         }

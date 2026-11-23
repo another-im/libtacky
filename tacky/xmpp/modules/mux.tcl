@@ -31,11 +31,13 @@ if 0 {
             ?-join_model? ?-template? ?-creation_token? ?-rules_accepted?
                                             -> MuxCreated (<create/>)
         mux create_channel -room R -slug S ?-name? ?-kind? ?-privacy?
-            ?-hats? ?-category? ?-position?  -> MuxCreated (<create-channel/>)
+            ?-hats? ?-category? ?-position? ?-requires {FEATURE ..}?
+                                            -> MuxCreated (<create-channel/>)
         mux update_room -room R ?-name? ?-description? ?-public?
             ?-join_model? ?-invite_create?   -> "" (<update/> to the room)
         mux update_channel -jid C ?-name? ?-position? ?-category?
-            ?-privacy? ?-hats? ?-slug?       -> "" (<update/> to the channel)
+            ?-privacy? ?-hats? ?-slug? ?-requires? ?-history_from_members?
+                                            -> "" (<update/> to the channel)
         mux delete_channel -jid C ?-reason? -> "" (<destroy/> to a channel;
             its disco#info is asked first, and a room's JID is refused: the
             same <destroy/> there would end the whole room)
@@ -162,6 +164,8 @@ namespace eval ::tacky::mux {
     variable NS_HATS urn:xmpp:hats:0
     variable NS_INFO http://jabber.org/protocol/disco#info
     variable NS_DATA jabber:x:data
+    # An MLS text channel's requirement (https://ns.another.im/mls/1).
+    variable NS_MLS https://ns.another.im/mls/1
 }
 
 proc ::tacky::mux::form_values {x} {
@@ -254,6 +258,7 @@ proc ::tacky::mux::channel_items {node room} {
 
 proc ::tacky::mux::Item {item domain} {
     variable NS
+    variable NS_MLS
     variable NS_BOOKMARK
     variable NS_NODE_BOOKMARK
     set id [xsearch $item -get @id]
@@ -270,10 +275,31 @@ proc ::tacky::mux::Item {item domain} {
     set kind [dict getdef $ea kind [expr {$feed ne "" ? "feed" : "text"}]]
     if {$kind ni {text voice feed}} { set kind text }
     set ba [dict get $bm attrs]
+    # What a client needs to join it (since 1.3.0-beta7, mux-0 7.1): the
+    # feature vars of its <requires/>, beside <channel/> or inside it.
+    set requires {}
+    foreach r [concat [xsearch $bm extensions requires -ns $NS] [xsearch $bm extensions channel requires -ns $NS]] {
+        foreach v [xsearch $r feature -gather @var] {
+            if {$v ne "" && $v ni $requires} { lappend requires $v }
+        }
+    }
     dict create jid $jid name [dict getdef $ba name ""] kind $kind \
         position [Int [dict getdef $ea position 0]] category [dict getdef $ea category ""] \
-        mls [Bool [dict getdef $ea mls 0]] autojoin [Bool [dict getdef $ba autojoin 0]] \
+        mls [expr {[Bool [dict getdef $ea mls 0]] || $NS_MLS in $requires}] requires $requires \
+        autojoin [Bool [dict getdef $ba autojoin 0]] \
         node [expr {$feed ne "" ? [dict getdef $ba node ""] : ""}]
+}
+
+# The features a channel's <requires/> (in an error, an item) names.
+proc ::tacky::mux::requires_of {node} {
+    variable NS
+    set out {}
+    foreach r [xsearch $node requires -ns $NS] {
+        foreach v [xsearch $r feature -gather @var] {
+            if {$v ne "" && $v ni $out} { lappend out $v }
+        }
+    }
+    return $out
 }
 
 proc ::tacky::mux::invite {token} {
@@ -298,6 +324,7 @@ proc ::tacky::mux::invite {token} {
 proc ::tacky::mux::room_info {jid stanza} {
     variable NS
     variable NS_INFO
+    variable NS_MLS
     variable NS_TOKEN
     if {[xsearch $stanza -get @type] ne "result"} { return "" }
     set query [lindex [xsearch $stanza query -ns $NS_INFO] 0]
@@ -325,10 +352,12 @@ proc ::tacky::mux::room_info {jid stanza} {
         token_invite [expr {$NS_TOKEN in $features}] features $features]
     if {[dict exists $forms ${NS}#channel]} {
         set c [dict get $forms ${NS}#channel]
+        set requires [lsort -unique [dict getdef $c requires {}]]
         dict set out channel [dict create kind [One $c kind text] room [One $c room] \
             privacy [One $c privacy] position [Int [One $c position]] \
-            category [One $c category] mls [Bool [One $c mls 0]] \
-            slow_mode [Int [One $c slow-mode]]]
+            category [One $c category] \
+            mls [expr {[Bool [One $c mls 0]] || $NS_MLS in $requires || $NS_MLS in $features}] \
+            requires $requires slow_mode [Int [One $c slow-mode]]]
     }
     return $out
 }
@@ -442,6 +471,13 @@ snit::type tacky_mux {
     method Words {stanza fallback words} {
         set err [stanza_error $stanza]
         set c [dict get $err condition]
+        # A channel whose requirements this client lacks (mux-0 7.1, since
+        # 1.3.0-beta7): the word `missing_features`, then each feature the
+        # service's <requires/> names, a line each.
+        if {$c eq "not-acceptable"} {
+            set missing [::tacky::mux::requires_of [lindex [xsearch $stanza error] 0]]
+            if {[llength $missing]} { return [join [list missing_features {*}$missing] \n] }
+        }
         if {$c eq "not-authorized" && [xsearch $stanza error expired-token -ns $NS_TOKEN] ne ""} {
             return "The invite link has expired"
         }
@@ -639,6 +675,11 @@ snit::type tacky_mux {
                     && [jid username $room] ne "" && [jid domain $room] eq [jid domain $jid]} {
                 set ch [dict create room $room kind [dict get $c kind]]
                 if {[dict get $ch kind] ni {text voice feed}} { dict set ch kind text }
+                # What it requires (since 1.3.0-beta7): ChatEntry mux_mls
+                # for an MLS text channel, and the gate of Supports.
+                set req [dict getdef $c requires {}]
+                if {[llength $req]} { dict set ch requires $req }
+                if {[dict getdef $c mls 0]} { dict set ch mls 1 }
             }
         }
         $self KeepChannel $jid $ch
@@ -707,6 +748,28 @@ snit::type tacky_mux {
         dict getdef [dict get $Joined $room] occupant_id ""
     }
 
+    # The features a channel requires (as learnt: its disco#info, the
+    # room's channel node) that this client does not advertise; {} for a
+    # channel it may use, or one whose requirements are unknown.
+    method Missing {jid} {
+        set c [$self ChannelOf $jid]
+        if {$c eq ""} { return {} }
+        set req [dict getdef $c requires {}]
+        if {![llength $req]} { return {} }
+        if {[catch {dict get [$client caps own] features} have]} { set have {} }
+        lmap f $req { if {$f in $have} continue; set f }
+    }
+
+    # Whether this client may use the channel $jid (its requirements met).
+    method Supports {jid} { expr {![llength [$self Missing $jid]]} }
+
+    # Whether $jid is a channel with requirements, which has no XEP-0045
+    # face (mux-0 7.1): muc never joins one.
+    method NoMucFace {jid} {
+        set c [$self ChannelOf $jid]
+        expr {$c ne "" && [llength [dict getdef $c requires {}]] > 0}
+    }
+
     method IsMuxRoom {room} {
         if {[catch {jid norm $room} room]} { return 0 }
         set c [$self ChannelOf $room]
@@ -730,9 +793,18 @@ snit::type tacky_mux {
         # (its items are of the room's domain, channel_items), for
         # groupcall to route its verbs (muxvoice Handles).
         foreach c $items {
+            set keep ""
             if {[dict get $c kind] eq "voice"} {
-                $self KeepChannel [dict get $c jid] [dict create room $room kind voice]
+                set keep [dict create room $room kind voice]
             }
+            # A channel's requirements (since 1.3.0-beta7) are learnt from
+            # the room's list too: no MUC join passes LearnInfo for one.
+            if {[llength [dict get $c requires]]} {
+                if {$keep eq ""} { set keep [dict create room $room kind [dict get $c kind]] }
+                dict set keep requires [dict get $c requires]
+                if {[dict get $c mls]} { dict set keep mls 1 }
+            }
+            if {$keep ne ""} { $self KeepChannel [dict get $c jid] $keep }
         }
         $self Reply $command $items
     }
@@ -830,7 +902,7 @@ snit::type tacky_mux {
 
     method create_channel {args} {
         set o [$self Opts create_channel {-name "" -kind "" -privacy "" -hats {}
-            -category "" -position ""} $args]
+            -category "" -position "" -requires {}} $args]
         set room [Bare create_channel room [dict get $o -room]]
         set slug [string trim [dict get $o -slug]]
         if {$slug eq ""} { error "mux create_channel: -slug is empty" }
@@ -839,6 +911,10 @@ snit::type tacky_mux {
             if {[dict get $o $opt] ne ""} { lappend values $var [list [dict get $o $opt]] }
         }
         if {[llength [dict get $o -hats]]} { lappend values hats [dict get $o -hats] }
+        # What a client needs to join it (since 1.3.0-beta7, mux-0 7.1):
+        # feature vars, https://ns.another.im/mls/1 for an MLS text
+        # channel (refused on a public channel).
+        if {[llength [dict get $o -requires]]} { lappend values requires [dict get $o -requires] }
         set form [Submit ${NS}#channelconfig $values]
         $self Ask set $room [j create-channel -ns $NS { j #as-is $form }] \
             [mymethod OnCreated $room $room [dict get $o -command]] [dict get $o -onerror] \
@@ -868,7 +944,7 @@ snit::type tacky_mux {
 
     method update_channel {args} {
         set o [$self Opts update_channel {-name "" -position "" -category "" -privacy ""
-            -hats {} -slug ""} $args]
+            -hats {} -slug "" -history_from_members ""} $args]
         set jid [Bare update_channel jid [dict get $o -jid]]
         set values {}
         foreach {opt var} {-name channel-name -position position -category category
@@ -879,6 +955,18 @@ snit::type tacky_mux {
             # The service takes the hats only with the privacy they are for.
             if {![dict exists $args -privacy]} { lappend values privacy hats }
             lappend values hats [dict get $o -hats]
+        }
+        # What a client needs (an owner's change-config, since 1.3.0-beta7):
+        # the whole list; a channel given requirements puts every
+        # XEP-0045 occupant out (MLS turned on), an empty list ends them.
+        if {[dict exists $args -requires]} {
+            set req [dict get $o -requires]
+            lappend values requires [expr {[llength $req] ? $req : [list ""]}]
+        }
+        # Whether members' verified devices may hand each other the
+        # channel's history (an MLS channel's, mls-1.md §10).
+        if {[dict get $o -history_from_members] ne ""} {
+            lappend values history-from-members [list [BoolWord [dict get $o -history_from_members]]]
         }
         if {![llength $values]} { error "mux update_channel: nothing to change" }
         set form [Submit ${NS}#channelconfig $values]
@@ -971,7 +1059,11 @@ snit::type tacky_mux {
         set subs {}
         foreach {ch level} [dict get $o -subscriptions] {
             if {$level ni $LEVELS} { error "mux join: a level is all, mentions, none or presence" }
-            lappend subs [Bare join subscriptions $ch] $level
+            set ch [Bare join subscriptions $ch]
+            # A channel whose requirements this client lacks is not
+            # subscribed to (since 1.3.0-beta7): the service would refuse it.
+            if {$level ne "none" && [llength [$self Missing $ch]]} continue
+            lappend subs $ch $level
         }
         if {![catch {$client anonymous} anon] && $anon} {
             dict set GuestJoins $room $token
@@ -981,12 +1073,24 @@ snit::type tacky_mux {
         # when the host names none: the JID's local part is the server's
         # random one there.
         if {$nick eq "" && ![catch {$client cget -nick} n]} { set nick [string trim $n] }
+        # Our entity capabilities (XEP-0115), which the service reads to
+        # refuse a channel whose requirements we lack (mux-0 7.1, since
+        # 1.3.0-beta7).
+        set caps ""
+        catch {
+            set own [$client caps own]
+            if {[dict get $own ver] ne ""} {
+                set caps [j c -ns http://jabber.org/protocol/caps -hash [dict get $own hash] \
+                    -node [dict get $own node] -ver [dict get $own ver]]
+            }
+        }
         set payload [j join -ns $NS {
             if {$nick ne ""} { j nick -ns $NS_NICK -body $nick }
             if {$token ne ""} { j token -body $token }
             foreach {ch level} $subs { j subscribe -channel $ch -level $level }
             # An anonymous account joins as a guest (mux-0.md 8.1).
             if {![catch {$client GuestMark} g] && $g ne ""} { j #as-is $g }
+            if {$caps ne ""} { j #as-is $caps }
         }]
         $client iq request -type set -to $room -payload $payload \
             -command [mymethod OnJoinAnswer $room [dict get $o -command] [dict get $o -onerror]]

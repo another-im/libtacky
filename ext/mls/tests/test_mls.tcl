@@ -52,7 +52,7 @@ check "garbage is no message" {[catch {mls process $a "not mls"}]}
 
 lassign [mls remove $a $room bob@example.org/2] commit
 mls merge $a $room
-check "the removed device hears it is out, and from whom" {[mls process $b $commit] eq {commit 2 0 alice@example.org/1}}
+check "the removed device hears it is out, and from whom (by no external commit)" {[mls process $b $commit] eq {commit 2 0 alice@example.org/1 0}}
 check "and is in the group no more" {[mls has $b $room] eq "0"}
 
 # Key packages by reference; a commit by leaf; an update; a group forgotten.

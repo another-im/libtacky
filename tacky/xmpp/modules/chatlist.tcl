@@ -320,6 +320,18 @@ snit::type tacky_chatlist {
                 [$self Lookup $darks $chatJid] $marks]
             dict set seen $chatJid 1
         }
+        # A MUX channel with MLS (mlschannel.tcl): no XEP-0045 join, no
+        # bookmark needed; a group chat as a room's.
+        if {[$client has mls] && ![catch {$client mls Channels} mlsChannels]} {
+            foreach c $mlsChannels {
+                set chatJid $c?join
+                if {[dict exists $seen $chatJid]} continue
+                lappend entries [$self MakeEntry $chatJid free {} \
+                    [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed \
+                    [$self Lookup $darks $chatJid] $marks]
+                dict set seen $chatJid 1
+            }
+        }
         foreach room [$client muc SubscribedRooms] {
             set chatJid $room?join
             if {[dict exists $seen $chatJid]} continue
@@ -830,6 +842,8 @@ snit::type tacky_chatlist {
                 && $m2 ne ""} {
             dict set entry mux_room [dict get $m2 room]
             dict set entry mux_kind [dict get $m2 kind]
+            # An MLS text channel (mlschannel.tcl, since 1.3.0-beta7).
+            dict set entry mux_mls [expr {[dict getdef $m2 mls 0] == 1}]
         }
         # A broadcast channel: the kind its https://ns.another.im/room/1 form names
         # (muc KindOf), kept across restarts.
