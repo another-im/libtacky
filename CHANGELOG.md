@@ -101,6 +101,27 @@ Tests
   test_perf_f_http) in the default gate, counting work rather than
   timing it, and the bench harness (tests/client/bench_perf_*.tcl,
   perfbench.sh, Rust benches `#[ignore]`d), never in the gate.
+- MLS in MUX text channels (`https://ns.another.im/mls/1`, the
+  channel's service as Delivery Service; mlschannel.tcl): module `mls`
+  gains `channel_join` (an external commit from the GroupInfo the
+  service serves, after every leaf is checked against its OMEMO
+  identity and the group's external sender against the channel's),
+  `channel_leave` (a SelfRemove), `channel_status` (MlsChannelStatus),
+  `channel_members` (MlsChannelDevice, with `vouched` and `leaf`),
+  `channel_enable`, `channel_remove`, `channel_set
+  -history_from_members` and event `<ChannelStatus>`. Such a channel has
+  no XEP-0045 join: its chat is filled by mls (ChatEntry `mux_mls`),
+  rows `encryption` mls with the sender's OMEMO fingerprint, notices
+  `mls_channel` (joined, left, removed, enabled, disabled, unvouched). A
+  device whose credential does not check makes the channel
+  `compromised`: nothing is sent until the service removed it. The
+  room's native join joins its MLS channels.
+- mux: a channel's requirements (mux-0 7.1): MuxChannel and
+  MuxChannelInfo `requires`, `create_channel` and `update_channel
+  -requires`, `update_channel -history_from_members`; the native join
+  carries our XEP-0115 caps and leaves out channels whose requirements we
+  lack; a refusal for missing features is `missing_features` and the
+  features; muc never joins a channel with requirements (`no_muc_face`).
 
 Build
 - `WITH_MLS` is on by default (MLS for MUX channels and rooms), and every

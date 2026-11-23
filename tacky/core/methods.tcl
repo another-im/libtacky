@@ -165,7 +165,9 @@ namespace eval ::tacky::core::wire {
             participants register_nick retract set_access set_config set_nick
         }
         mls {
-            available disable enable members status
+            available channel_enable channel_join channel_leave
+            channel_members channel_remove channel_set channel_status disable
+            enable members status
         }
         mood {
             clear get list set
@@ -620,6 +622,13 @@ namespace eval ::tacky::core::wire {
         mix/set_config {acc channel form}
         mix/set_nick {acc channel nick}
         mls/available {acc}
+        mls/channel_enable {acc jid}
+        mls/channel_join {acc jid}
+        mls/channel_leave {acc jid}
+        mls/channel_members {acc jid}
+        mls/channel_remove {acc jid leaf}
+        mls/channel_set {acc history_from_members jid}
+        mls/channel_status {acc jid}
         mls/disable {acc jid}
         mls/enable {acc jid}
         mls/members {acc jid}
@@ -1018,6 +1027,9 @@ namespace eval ::tacky::core::wire {
         mix/messages {max int}
         mix/set_access {add bool}
         mix/set_config {form dict}
+        mls/channel_enable {on bool}
+        mls/channel_remove {leaf int}
+        mls/channel_set {history_from_members bool}
         mood/set {expires int}
         mtproto/set_ttl {seconds int}
         mtproto/verify {verified bool}
@@ -1031,14 +1043,14 @@ namespace eval ::tacky::core::wire {
         muc/set_registration {form dict}
         mucsub/subscribe {events list}
         mux/create {public bool rules_accepted bool}
-        mux/create_channel {hats list position int}
+        mux/create_channel {hats list position int requires list}
         mux/create_hat {hoist bool hue double mentionable bool permissions list position int}
         mux/invite {expire int hats list uses int}
         mux/join {subscriptions dict}
         mux/participants {max int online bool}
         mux/set_overwrites {overwrites list_dict}
         mux/summary {since dict}
-        mux/update_channel {hats list position int}
+        mux/update_channel {hats list history_from_members bool position int requires list}
         mux/update_room {public bool}
         muxvoice/moderate {until int value bool}
         muxvoice/set_deafen {enabled bool}
@@ -1409,6 +1421,13 @@ namespace eval ::tacky::core::wire {
         mix/set_config {acc jid channel jid}
         mix/set_nick {acc jid channel jid}
         mls/available {acc jid}
+        mls/channel_enable {acc jid jid jid}
+        mls/channel_join {acc jid jid jid}
+        mls/channel_leave {acc jid jid jid}
+        mls/channel_members {acc jid jid jid}
+        mls/channel_remove {acc jid jid jid}
+        mls/channel_set {acc jid jid jid}
+        mls/channel_status {acc jid jid jid}
         mls/disable {acc jid jid jid}
         mls/enable {acc jid jid jid}
         mls/members {acc jid jid jid}
