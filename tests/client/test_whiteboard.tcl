@@ -1008,3 +1008,158 @@ test whiteboard-the-store-keeps-no-history \
         set text [[$::_client store] module_get_text [$::_client account_id] whiteboard_doc d3]
         expr {[string length $text] < 2 * [string length $big]}
     } -result 1
+
+# -- rooms: who offers, how many invitations, what a joiner holds ------------
+# (review WBR M1, M2, M3, M4)
+
+proc wb_room_presence {nick args} {
+    wb_feed [j presence -from $::ROOM/$nick {
+        j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+        foreach sid $args { j sxe -ns $::NS_SXE -session $sid { j description -ns $::NS_APP } }
+    }]
+}
+proc wb_room_offer {nick sid id} {
+    wb_room_sxe $nick $sid $id chat [list [j state-offer -ns $::NS_SXE { j description -ns $::NS_APP }]]
+}
+# The private <sxe/> children we sent to $nick, their tags.
+proc wb_sent_to {nick} {
+    lmap c [wb_sent_sxe $::ROOM/$nick] { dict get $c tag }
+}
+proc wb_wait {ms} {
+    after $ms {set ::wb_waited 1}
+    vwait ::wb_waited
+}
+
+test whiteboard-in-a-room-only-an-announcer-offers-the-starter-first \
+    {joining bob's board: mallory, who does not name it, is refused; carol, who names it, is kept waiting while bob (the starter) may still answer; bob's offer is taken and carol's refused; the drawing's <Edit> names bob} \
+    {*}$wb_on -body {
+        wb_join_room
+        wb_room_presence bob rb5
+        wb_room_presence carol rb5
+        tacky whiteboard accept -acc $acc -jid $ROOM -sid rb5
+        $::_client conn clear
+        wb_room_offer mallory rb5 1
+        wb_room_offer carol rb5 1
+        set early [list [wb_sent_to mallory] [wb_sent_to carol]]
+        wb_room_offer bob rb5 1
+        wb_room_sxe bob rb5 2 chat [list [wb_state {
+            document-begin {prolog data:text/xml,}
+            new {rid b.1 type element ns http://www.w3.org/2000/svg name svg}
+            new {rid b.2 type element name rect parent b.1}
+            document-end {last-sender {} last-id {}}
+        }]]
+        list $early [wb_sent_to bob] [wb_sent_to carol] [dict get [lindex [wb_ev Edit] end] -from] \
+            [dict get [lindex [wb_ev State] end] -state]
+    } -result {{refuse-state {}} accept-state refuse-state bob open}
+
+test whiteboard-in-a-room-another-announcer-is-taken-when-the-starter-is-late \
+    {when bob (the starter) offers nothing within STARTER_WAIT_MS, carol's waiting offer is taken} \
+    {*}$wb_on -body {
+        set saved $::tacky_whiteboard::STARTER_WAIT_MS
+        set ::tacky_whiteboard::STARTER_WAIT_MS 50
+        try {
+            wb_join_room
+            wb_room_presence bob rb6
+            wb_room_presence carol rb6
+            tacky whiteboard accept -acc $acc -jid $ROOM -sid rb6
+            $::_client conn clear
+            wb_room_offer carol rb6 1
+            set before [wb_sent_to carol]
+            wb_wait 120
+            list $before [wb_sent_to carol]
+        } finally {
+            set ::tacky_whiteboard::STARTER_WAIT_MS $saved
+        }
+    } -result {{} accept-state}
+
+test whiteboard-room-invitations-have-their-own-small-bound \
+    {with MAX_LIVE 1, room invitations do not take the live slot: a contact's proposal is still told; an occupant names one board (the first), a room keeps its newest two} \
+    {*}$wb_on -body {
+        set saved $::tacky_whiteboard::MAX_LIVE
+        set ::tacky_whiteboard::MAX_LIVE 1
+        try {
+            wb_join_room
+            wb_room_presence bob x1 x2 x3
+            wb_room_presence carol y1
+            wb_room_presence dave z1
+            wb_psi_propose s40
+            set rows [tacky whiteboard sessions -acc $acc -jid $ROOM]
+            list [lsort [lmap r $rows { if {[dict get $r state] ne "invited"} continue; dict get $r sid }]] \
+                [lmap e [wb_ev Invite] { dict get $e -sid }]
+        } finally {
+            set ::tacky_whiteboard::MAX_LIVE $saved
+        }
+    } -result {{y1 z1} {x1 y1 z1 s40}}
+
+test whiteboard-a-joiner-holds-a-bounded-number-of-bytes \
+    {edits held while the state comes are bounded in bytes too: past MAX_BUFFER_BYTES the join fails} \
+    {*}$wb_on -body {
+        set saved $::tacky_whiteboard::MAX_BUFFER_BYTES
+        set ::tacky_whiteboard::MAX_BUFFER_BYTES 1000
+        try {
+            wb_psi_propose s41
+            tacky whiteboard accept -acc $acc -jid juliet@capulet.lit -sid s41
+            wb_psi_initiate s41
+            wb_ack_last $PSI
+            wb_psi_sxe s41 1 [list [j state-offer -ns $NS_SXE { j description -ns $NS_APP }]]
+            wb_psi_sxe s41 2 [list [wb_state [list set [list target x version 1 chdata [string repeat a 2000]]]]]
+            set st [lindex [wb_ev State] end]
+            list [dict get $st -state] [dict get $st -reason]
+        } finally {
+            set ::tacky_whiteboard::MAX_BUFFER_BYTES $saved
+        }
+    } -result {closed failed}
+
+test whiteboard-a-connect-is-answered-once-a-minute \
+    {as a one-to-one host, Psi's <connect/> twice gets one state-offer; in our room board bob's twice gets one, and with MAX_OFFERS waiting no one else is offered} \
+    {*}$wb_on -body {
+        set sid [tacky whiteboard invite -acc $acc -jid juliet@capulet.lit]
+        wb_feed [j message -from $PSI -to $ME -type chat { j proceed -ns $NS_JMI -id $sid }]
+        wb_ack_last $PSI
+        wb_feed [j iq -type set -from $PSI -to $ME -id a9 {
+            j jingle -ns $NS_J -action session-accept -sid $sid -responder $PSI {
+                j content -creator initiator -name whiteboard -senders both {
+                    j description -ns $NS_APP
+                    j transport -ns $NS_TR { j host -body $ME }
+                }
+            }
+        }]
+        $::_client conn clear
+        wb_psi_sxe $sid 1 [list [j connect -ns $NS_SXE]]
+        wb_psi_sxe $sid 2 [list [j connect -ns $NS_SXE]]
+        set one [llength [lsearch -all [lmap c [wb_sent_sxe $PSI] { dict get $c tag }] state-offer]]
+        set saved $::tacky_whiteboard::MAX_OFFERS
+        set ::tacky_whiteboard::MAX_OFFERS 1
+        try {
+            wb_join_room
+            set rsid [tacky whiteboard invite -acc $acc -jid $ROOM]
+            $::_client conn clear
+            wb_room_sxe bob $rsid 1 groupchat [list [j connect -ns $NS_SXE]]
+            wb_room_sxe bob $rsid 2 groupchat [list [j connect -ns $NS_SXE]]
+            wb_room_sxe carol $rsid 1 groupchat [list [j connect -ns $NS_SXE]]
+        } finally {
+            set ::tacky_whiteboard::MAX_OFFERS $saved
+        }
+        list $one [wb_sent_to bob] [wb_sent_to carol]
+    } -result {1 state-offer {}}
+
+test whiteboard-in-a-room-only-the-starter-answers-a-joiner \
+    {on bob's board we joined, carol's <connect/> gets no offer of ours while bob names the board; once bob no longer does, we answer} \
+    {*}$wb_on -body {
+        wb_join_room
+        wb_room_presence bob rb7
+        tacky whiteboard accept -acc $acc -jid $ROOM -sid rb7
+        wb_room_offer bob rb7 1
+        wb_room_sxe bob rb7 2 chat [list [wb_state {
+            document-begin {prolog data:text/xml,}
+            new {rid b.1 type element ns http://www.w3.org/2000/svg name svg}
+            document-end {last-sender {} last-id {}}
+        }]]
+        wb_room_presence carol rb7
+        $::_client conn clear
+        wb_room_sxe carol rb7 1 groupchat [list [j connect -ns $NS_SXE]]
+        set while [wb_sent_to carol]
+        wb_room_presence bob
+        wb_room_sxe carol rb7 2 groupchat [list [j connect -ns $NS_SXE]]
+        list $while [wb_sent_to carol]
+    } -result {{} state-offer}
