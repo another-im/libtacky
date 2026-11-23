@@ -3965,6 +3965,30 @@ snit::type tacky_message {
         return [expr {$sub in {from both}}]
     }
 
+    # {*}$cmd when a receipt or a marker may go to the other party of
+    # $chatJid: one that sees our presence (SeesOurPresence), at once, or,
+    # since 1.3.0-beta7 (libtacky #53), a user of a gateway the account is
+    # registered with (roster transportUser: the domain a roster item at
+    # to or both, as XEP-0100 registration leaves it) whose domain says it
+    # is one (a disco identity of category gateway, roster IfGateway: asked
+    # once a session, the disco module's shared answer). Such a user stays
+    # at none (tackygram pushes its Telegram contacts by XEP-0356 roster
+    # privilege), so the chats read here stayed unread on Telegram, where
+    # the gateway reads a chat on our <displayed/>; the gateway is the
+    # user's own bridge, so a marker to it tells nobody new that we are
+    # online. Anyone else gets nothing, as before.
+    method IfMarkerParty {chatJid cmd} {
+        if {[$self SeesOurPresence $chatJid]} {
+            {*}$cmd
+            return
+        }
+        set bare [jid bare $chatJid]
+        if {[catch {$client roster transportUser $bare} tu] || !$tu} return
+        if {[catch {$client roster IfGateway [jid domain $bare] $cmd list} err]} {
+            jlog debug "markers: [jid domain $bare] not asked whether it is a gateway: $err"
+        }
+    }
+
     # Reply with a `received` marker if a live 1:1 message asked for one
     # (XEP-0184 <request> / XEP-0333 <markable>). Read is GUI-driven. The
     # receipt goes to the full JID the message came from (XEP-0184 §5): the
@@ -3973,13 +3997,12 @@ snit::type tacky_message {
     # Not for a carbon (XEP-0280 §11, XEP-0184 §5): a received carbon is
     # the copy of what another of our devices got, and that device answers
     # it; a second receipt would say this one had it too. Nor to a party
-    # that cannot see our presence (SeesOurPresence).
+    # that cannot see our presence and is no gateway's user (IfMarkerParty).
     method AutoReceipt {chatJid stanza} {
         if {![$self MarkersEnabled]} return
         if {![catch {$client IsCarbon} carbon] && $carbon ne ""} return
         set refId [xsearch $stanza -get @id]
         if {$refId eq ""} return
-        if {![$self SeesOurPresence $chatJid]} return
         set to [xsearch $stanza -get @from]
         if {$to eq "" || ![jid valid $to]} { set to $chatJid }
         set nss {}
@@ -3990,7 +4013,7 @@ snit::type tacky_message {
             lappend nss urn:xmpp:chat-markers:0
         }
         if {[llength $nss]} {
-            $self SendMarker $to received $nss $refId $chatJid
+            $self IfMarkerParty $chatJid [list $self SendMarker $to received $nss $refId $chatJid]
         }
     }
 
@@ -9965,16 +9988,23 @@ snit::type tacky_message {
         # to our other devices below.
         # And only for a message that asked for markers (XEP-0333 §4: a
         # message without <markable/> MUST NOT be marked).
-        # And, as a receipt, only to a party that sees our presence anyway.
+        # And, as a receipt, only to a party that sees our presence anyway
+        # or is a gateway's user (IfMarkerParty).
         if {$markId ne "" && [dict get $row own_id] eq "" && [RowMarkable $row]
-                && [$self MarkersEnabled] && [$self SeesOurPresence $opts(-chat)]} {
-            $self SendMarker $opts(-chat) displayed urn:xmpp:chat-markers:0 $markId $opts(-chat)
-            set at [dict get $row timestamp]
-            if {$at > [dict getdef $Marked1 $opts(-chat) 0]} { dict set Marked1 $opts(-chat) $at }
+                && [$self MarkersEnabled]} {
+            $self IfMarkerParty $opts(-chat) [list $self SendDisplayed $opts(-chat) $markId \
+                [dict get $row timestamp]]
         }
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
         $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+    }
+
+    # The 1:1 `displayed` marker mark_displayed decided on, naming $markId,
+    # the row at $at the newest this process marked (Marked1).
+    method SendDisplayed {chatJid markId at} {
+        $self SendMarker $chatJid displayed urn:xmpp:chat-markers:0 $markId $chatJid
+        if {$at > [dict getdef $Marked1 $chatJid 0]} { dict set Marked1 $chatJid $at }
     }
 
     # Since 1.2.20 (the user, 2026-11-18, bringing back 1.1.14's), a room

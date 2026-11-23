@@ -7407,6 +7407,105 @@ test message-markdisplayed-not-to-who-cannot-see-our-presence \
         msg_written_marker_count displayed urn:xmpp:chat-markers:0
     } -result 0
 
+# libtacky #53: a gateway's user (tackygram's Telegram contact, pushed into
+# the roster at none) gets our markers once its domain, a registered
+# gateway, says it is one; a stranger elsewhere still gets none.
+
+# Answer every disco#info written so far: a domain in $gateways names an
+# identity of category gateway, any other a plain server.
+proc msg_answer_disco {gateways} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq"
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info -get tag] eq ""} continue
+        set to [xsearch $st -get @to]
+        set cat [expr {$to in $gateways ? "gateway" : "server"}]
+        set typ [expr {$to in $gateways ? "telegram" : "im"}]
+        $::_client conn feed [j iq -type result -id [xsearch $st -get @id] -from $to {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category $cat -type $typ
+            }
+        }]
+        incr n
+    }
+    update idletasks
+    return $n
+}
+
+set msg_gw_markable_xml {<message xmlns='jabber:client' from='111@tg.example.org/tg' type='chat'><body>hi</body><markable xmlns='urn:xmpp:chat-markers:0'/></message>}
+
+test message-markdisplayed-to-a-gateways-user \
+    {a markable message from a registered gateway's user at subscription none is marked displayed once the gateway's domain says it is one (libtacky #53)} \
+    {*}$msg_common \
+    -body {
+        msg_contact tg.example.org both
+        msg_contact 111@tg.example.org none
+        msg_store [list [msg_msg chat_jid 111@tg.example.org from_jid 111@tg.example.org/tg \
+            timestamp 5000000 origin_id tg9 raw_xml $::msg_gw_markable_xml]]
+        tacky message mark_displayed -acc $acc -chat 111@tg.example.org \
+            -id [row_id $acc 111@tg.example.org 5000000]
+        set before [msg_written_marker displayed urn:xmpp:chat-markers:0]
+        msg_answer_disco tg.example.org
+        set r {}
+        foreach st [$::_client conn get_written] {
+            if {[llength [xsearch $st displayed -ns urn:xmpp:chat-markers:0]]} { set r $st }
+        }
+        list $before [xsearch $r -get @to] [xsearch $r displayed -ns urn:xmpp:chat-markers:0 -get @id]
+    } -result {{} 111@tg.example.org tg9}
+
+test message-autoreceipt-to-a-gateways-user \
+    {a live message from a registered gateway's user at none that asks for a receipt and markers is answered once the domain says it is a gateway (libtacky #53)} \
+    {*}$msg_common \
+    -body {
+        msg_contact tg.example.org both
+        $::_client conn feed [j message -type chat -id g1 -from 111@tg.example.org/tg {
+            j body -body hi
+            j request -ns urn:xmpp:receipts
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        msg_answer_disco tg.example.org
+        list [msg_written_marker received urn:xmpp:receipts] \
+             [msg_written_marker received urn:xmpp:chat-markers:0]
+    } -result {g1 g1}
+
+test message-markdisplayed-not-to-a-stranger-of-a-plain-server \
+    {no displayed marker goes to a user at a registered domain that is no gateway, nor to one whose domain is not registered at all, which is not even asked} \
+    {*}$msg_common \
+    -body {
+        msg_contact plain.example.org both
+        foreach jid {111@plain.example.org 222@else.example.org} ts {5000000 5100000} {
+            msg_store [list [msg_msg chat_jid $jid from_jid $jid/x timestamp $ts \
+                origin_id m$ts raw_xml $::msg_gw_markable_xml]]
+            tacky message mark_displayed -acc $acc -chat $jid -id [row_id $acc $jid $ts]
+        }
+        set asked [lmap st [$::_client conn get_written] {
+            if {[xsearch $st query -ns http://jabber.org/protocol/disco#info -get tag] eq ""} continue
+            xsearch $st -get @to
+        }]
+        msg_answer_disco {}
+        list $asked [msg_written_marker_count displayed urn:xmpp:chat-markers:0]
+    } -result {plain.example.org 0}
+
+test message-markdisplayed-gateway-user-markers-off \
+    {send_chat_markers=0 stops the marker to a gateway's user too} \
+    {*}$msg_common \
+    -body {
+        [$::_client cget -owner] setting set -key send_chat_markers -value 0
+        msg_contact tg.example.org both
+        msg_store [list [msg_msg chat_jid 111@tg.example.org from_jid 111@tg.example.org/tg \
+            timestamp 5000000 origin_id tg9 raw_xml $::msg_gw_markable_xml]]
+        tacky message mark_displayed -acc $acc -chat 111@tg.example.org \
+            -id [row_id $acc 111@tg.example.org 5000000]
+        $::_client conn feed [j message -type chat -id g2 -from 111@tg.example.org/tg {
+            j body -body hi
+            j request -ns urn:xmpp:receipts
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        msg_answer_disco tg.example.org
+        list [msg_written_marker_count displayed urn:xmpp:chat-markers:0] \
+             [msg_written_marker_count received urn:xmpp:receipts]
+    } -result {0 0}
+
 test message-mam-displayed-marks-our-message-read \
     {a displayed marker the archive holds from the peer moves our message to read, and is no row} \
     {*}$msg_common -body {

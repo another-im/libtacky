@@ -834,6 +834,18 @@ answer is each occupant's client's choice, and the readers we count come
 from whoever sends markers, in any room. Rig: integration/test_muc_readers.tcl
 (a private room; a public room gets none, then the setting sends it).
 
+**1:1 markers to a gateway's users (#53, 2026-11-23, since 1.3.0-beta7).**
+A receipt or a 1:1 `displayed` goes only to a party that sees our
+presence (message SeesOurPresence: from/both, a room's occupant, ourselves)
+or, now, to a user of a gateway the account is registered with (roster
+transportUser) whose domain says it is one (roster IfGateway, the shared
+disco answer): message IfMarkerParty, the send held until the domain
+answers. tackygram pushes its contacts at none, and reads a Telegram chat
+on our `<displayed/>`, so chats read here stayed unread there. The gateway
+is the user's own bridge: nothing new learns we are online. A plain
+server the account is subscribed to, and any other stranger, get none;
+`send_chat_markers` "0" still sends none. Unit: test_message.tcl.
+
 **When a reader read, and a 1:1 chat's reader (r14, 2026-11-18, since
 1.2.22).** The user's rulings: the readers list shows WHEN each person
 read, and a 1:1 chat answers its peer as its one reader. chat_reader keeps

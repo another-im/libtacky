@@ -170,6 +170,14 @@ Host-visible
   ({TACKY ACCOUNT DISABLED}). Events account `<Disconnected>` and
   `<Connected>`, `account disconnected`, AccountInfo `disconnected`.
 
+Fixes
+- A chat read here is read on Telegram too (#53): receipts and
+  `displayed` markers also go to a user of a gateway the account is
+  registered with (its domain a roster item at to or both, and saying it
+  is a gateway in its disco#info), which tackygram leaves at
+  subscription none, under send_chat_markers as before. Other parties
+  that do not see our presence still get none.
+
 Store
 - Four index builds at the first open of an existing store (PR 52):
   chat_message_call, chat_message_self_challenge (an expression index
