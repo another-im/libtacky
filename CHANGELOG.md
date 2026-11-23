@@ -22,6 +22,44 @@ Host-visible
   and uses its answer as the server's, credentials, expiry and
   `ice_relay_only` alike; a server with services of its own keeps them.
   Nothing to set.
+- storage `<Upgrading>` and `<Upgraded>` (since 1.3.0-beta7): an
+  account's store opened with message indexes to build tells the host
+  (`acc`, `step` `indexes`, `done`, `total`) before the first build and
+  after each, then `<Upgraded>` once the store is open; never for a new
+  or empty store. For an "Updating your messages" progress.
+- Performance fixes from PR 52 (Sergei Poljanski), host-visible where
+  they change what is told: a room's `<TrustList>`, `<RoomStatus>` and
+  `<ChatState>` during a burst of arrivals are told once at idle, and on
+  a member change the list comes before the status (O01); our own status
+  change re-tells a room's occupants (muc `<Presence>`) only when our
+  standing that their caps read changed (R01); file `<Sweep>` steps
+  every 256 entries of the walk too (F02); the call log orders two calls
+  of the same microsecond newest rowid first (Q04); a reaction with an
+  empty target now counts as an orphan (W05); `-occupant-id` callbacks
+  asked only for a mention that needs the map (X04); a sealed export is
+  streamed, gzip framing unchanged, and an export cut short leaves a
+  larger partial file (TRUNCATED on read) (W11).
+
+Store
+- Four index builds at the first open of an existing store (PR 52):
+  chat_message_call, chat_message_self_challenge (an expression index
+  reading each incoming row's stanza), chat_message_eph_live, and
+  chat_message_attach made again keyed by chat. A one-time slower open:
+  5.2-5.5 s on a 400,000-row encrypted store (376 MB) under load, about
+  2.9 s of it the builds, then 2 ms again; told with storage
+  `<Upgrading>`. No user_version step; an older build keeps working with
+  the new indexes (its attach reads sort instead).
+
+Build
+- tacky-crypto exports `tacky_crypto_digest_copy` (a digest state
+  cloned), for hashcash_solve hashing its prefix once (PR 52, N08); the
+  fault link wraps it.
+
+Tests
+- The perf suites of PR 52 (test_perf_f/m/n/o/q/r/w/x, http
+  test_perf_f_http) in the default gate, counting work rather than
+  timing it, and the bench harness (tests/client/bench_perf_*.tcl,
+  perfbench.sh, Rust benches `#[ignore]`d), never in the gate.
 
 Rigs
 - with_ejabberd.sh: an s2s listener on the loopback (`XMPP_S2S_PORT`,
