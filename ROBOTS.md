@@ -1811,7 +1811,12 @@ another before anything changes; `welcome_sender` looks without using up a
 key package, by putting the store back), from the account whose device
 signed its GroupInfo, a member of the room, and only when asked: no group
 yet, our own first commit unapplied, or a `rejoin` we said within 2 min,
-the welcome from a leaf of our group for a later epoch. A `rejoin` follows
+the welcome for a later epoch from a leaf of our group, or one whose group
+(tacky-mls `welcome_members`) holds a leaf of ours besides our own. A
+welcome whose signer's OMEMO key is not here waits for the fetch
+(SignerWait, LeafPinned) and holds Unawaited/Uncontested meanwhile.
+Hellos and rejoins are cleared by any applied commit and by a welcome
+taken (interop mls-5..8 stale hellos, lane M0). A `rejoin` follows
 only a message that does not open from an occupant the room names whose
 JID is one of the group's leaves (a stated epoch alone is unauthenticated).
 

@@ -232,6 +232,10 @@ when all of these hold:
 3. the member whose signature the welcome's GroupInfo carries (its
    `signer` leaf, verified against the welcome's tree) has a credential
    that checks (§3.1), and its JID is the bare JID the welcome came from;
+   while the OMEMO identity of the device it names is not fetched yet,
+   the device fetches it and looks at the welcome again once the fetch
+   ended (a fetch that finds nothing is made again a few times), and
+   meanwhile makes no group of its own (§3.7, §3.8);
 4. that JID has an affiliation in the room (its owner, admin or member
    list);
 5. the device asked for one: it holds no group for the room; or it is
@@ -357,7 +361,8 @@ Then the device makes the group and adds the devices (§3.6), unless the
 room may have one already: `enable` on a device that is out of a room's
 existing group (it held one, turned MLS off, said `hello`, or saw the
 room's `<mls/>` messages) says hello and waits, holding what is sent; it
-makes the group only when no welcome came within 2 minutes. `enable`
+makes the group only when no welcome came within 2 minutes, and not while
+a welcome that came waits for its signer's OMEMO identity (§3.4). `enable`
 on a device that said `leave` and still holds the group drops it first:
 the others take its leaf out for the leave and add it back only after a
 hello, so sealing with it would be a group of its own. A group made

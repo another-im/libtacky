@@ -1660,6 +1660,33 @@ test mls-a-hello-another-member's-commit-answered-is-not-acted-on-again {a membe
             [xsearch [mls_opened $pb $sent] content body -get body]
     } -result {1 3 answered}
 
+test mls-a-welcome-whose-signer's-key-is-not-here-waits-for-it {a welcome made by a member device whose OMEMO key this device has not fetched is not refused for good: the key is fetched and the welcome taken then; meanwhile the wait after enable makes no group of its own} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop tablet $acc/tablet]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pu [mls_unpinned 555]
+        # The room has a group; this device saw its traffic and waits after enable.
+        set ::mls_kps [dict create $acc [list [mls_item $pa]]]
+        $::_client mls Seen $room
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written hello]] == 1}
+        set fp0 [$::_client omemo Fingerprint $acc 555]
+        set kps [mls_own_kps]
+        mls create $pu $room
+        lassign [mls add $pu $room [lindex $kps 0] [lindex [mls key_package $pa] 0]] c w
+        mls merge $pu $room
+        mls join $pa $w $room
+        mls_welcome $w $acc/tablet
+        # The wait ends before the key came: no group of this device's own.
+        $::_client mls Unawaited $room
+        set commits [llength [mls_written commit]]
+        mls_settle
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        set got [$::_client mls decryptForwarded [mls_node application [mls_text $pa "in by the welcome"]]]
+        list $fp0 $commits [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] members] \
+            [xsearch $got body -get body]
+    } -result {{} 0 0 3 {in by the welcome}}
+
 test mls-off-then-on-while-holding-the-group-says-hello-and-takes-the-welcome {a device that turned MLS off (said leave) and on again while it still held the group makes no group of its own and does not seal with the one it held (the others take its leaf out for the leave): it says hello and waits, and the member who adds it back hands it the room's group, which reads what it sends} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]
