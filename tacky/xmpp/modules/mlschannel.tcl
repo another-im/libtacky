@@ -183,6 +183,10 @@ snit::type tacky_mls_channel {
     variable JidNicks {}
     # channel -> the epoch its disco#info said last.
     variable LastInfo {}
+    # channel -> why its last disco#info read did not say MLS (the error's
+    # condition and text, or that the answer names no MLS group), for the
+    # failure a join reports.
+    variable InfoWhy {}
     # channel -> {{identity index key} ...}: our voice frame keys due while
     # the group was verifying, sent once it is ready (M5).
     variable KeysOut {}
@@ -385,12 +389,18 @@ snit::type tacky_mls_channel {
 
     method OnInfo {c command stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
+            set err [stanza_error $stanza]
+            set why "its info was refused ([dict get $err condition][expr {[dict get $err text] ne "" ? ": [dict get $err text]" : ""}])"
+            dict set InfoWhy $c $why
+            jlog warn "mls: $c: $why"
             if {$command ne ""} { {*}$command 0 }
             return
         }
         catch {$client mux LearnInfo $c $stanza}
         set info [$self InfoOf $stanza]
         if {$info eq ""} {
+            dict set InfoWhy $c "its info names no MLS group (https://ns.another.im/mls/1 not required, or its mls# fields missing or not usable)"
+
             if {[dict exists $Channels $c] && [dict get $Channels $c state] ne "off"} {
                 # Never a silent downgrade (the A7 review's H3, mls-1 §9): a
                 # channel this device was in is locked until the user says.
@@ -715,7 +725,10 @@ snit::type tacky_mls_channel {
     method Status {c} {
         set v [$self Get $c]
         set state [dict get $v state]
-        if {[dict get $v group] eq ""} { set state off }
+        # A channel whose group is not known is `off`, but a join that
+        # failed before its info said one (refused, not MLS) says so: the
+        # host showed `off` as still joining, with no word why.
+        if {[dict get $v group] eq "" && $state ne "failed"} { set state off }
         set has [$self Has $c]
         set devices 0
         set people {}
@@ -882,6 +895,10 @@ snit::type tacky_mls_channel {
     method Joining {c tries isMls} {
         if {!$isMls} {
             dict unset Busy $c
+            # Join set `joining`; a channel its info took out of MLS (Off,
+            # Lock) keeps what OnInfo made of it. Before, a join whose info
+            # read failed stayed `joining` for good, and said nothing.
+            $self NotMls $c joining
             return
         }
         # A channel requiring what this client lacks besides MLS is not
@@ -893,10 +910,23 @@ snit::type tacky_mls_channel {
         $self Paced info info $c [j group-info -ns $NS] [mymethod OnGroupInfo $c $tries]
     }
 
+    # A join (or channel_join's first look) whose info did not say MLS: a
+    # failure the host shows and the log says, unless OnInfo locked the
+    # channel (H3), which stays as it is. STATES: the states that fail.
+    method NotMls {c {states {joining none off failed}}} {
+        if {[$self Get $c state] in $states} {
+            $self Fail $c "The channel was not joined: [dict getdef $InfoWhy $c {its info did not say MLS}]"
+        } else {
+            $self Tell $c
+        }
+    }
+
     method Fail {c text} {
         dict unset Busy $c
         $self Set $c state failed error $text
-        jlog inform "mls: $c: $text"
+        # A failed join is the user's to see in the log at its default
+        # level (warning); it was `inform`, under it.
+        jlog warn "mls: $c: $text"
         $self Release $c
         $self Tell $c
     }
@@ -2055,9 +2085,15 @@ snit::type tacky_mls_channel {
     # list says which) are joined too, and its participants' nicks learnt.
     method OnRoomJoined {args} {
         set room [dict getdef $args -room ""]
-        if {$room eq "" || ![$mls Usable]} return
-        catch {$client mux channels -room $room -command [mymethod OnRoomChannels $room] \
-            -onerror [list apply {{args} {}}]}
+        if {$room eq ""} return
+        if {![$mls Usable]} {
+            jlog warn "mls: $room joined, but MLS is not usable on this device (no tacky::mls, OMEMO identity or store): its MLS channels are not joined"
+            return
+        }
+        if {[catch {$client mux channels -room $room -command [mymethod OnRoomChannels $room] \
+                -onerror [list apply {{room args} { jlog warn "mls: $room: its channel list was not read: [join $args]" }} $room]} err]} {
+            jlog warn "mls: $room: its channel list was not asked: $err"
+        }
         $self LearnNicks $room
     }
 
@@ -2071,7 +2107,7 @@ snit::type tacky_mls_channel {
             }
             # Removed, left or locked: the user's to join again (no loop).
             if {[$self Get $c state] in {removed left locked}} continue
-            $self Join $c
+            if {[catch {$self Join $c} err]} { jlog warn "mls: $c: not joined: $err" }
         }
     }
 

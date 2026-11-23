@@ -116,6 +116,10 @@ proc ds_reset {} {
     set ::ds(hold_after) 0
     set ::ds(remove_at) {}
     set ::ds(refuse_info) {}
+    # 1: the channel hides itself from whoever is not in its room yet, as
+    # the component does (its disco#info answers item-not-found until the
+    # room's native join); its preview answers strangers.
+    set ::ds(hidden) 0
 }
 
 proc ds_info {} {
@@ -268,7 +272,17 @@ proc ds_run {} {
             }
             query {
                 if {[dict get $p ns] eq "urn:xmpp:mam:2"} { ds_mam $st $p; continue }
+                if {$::ds(hidden)} { ds_error $st item-not-found; continue }
                 ds_result $st [ds_info]
+            }
+            preview {
+                ds_result $st [j preview -ns https://ns.another.im/mux/0 {
+                    j x -ns jabber:x:data -type result {
+                        j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#room-info }
+                        j field -var name { j value -body proj }
+                        j field -var scope { j value -body $::CH }
+                    }
+                }]
             }
             group-info {
                 if {[llength $::ds(refuse_info)]} {
@@ -329,6 +343,7 @@ proc ds_run {} {
 proc ds_room {iq p tag} {
     switch -- $tag {
         join {
+            set ::ds(hidden) 0
             lappend ::ds(joins) [list [xsearch $p token -get body] [xsearch $p subscribe -get {@channel @level}]]
             ds_result $iq [j joined -ns https://ns.another.im/mux/0 {
                 j nick -ns http://jabber.org/protocol/nick -body me
@@ -862,6 +877,35 @@ test mlsc-an-invitation-is-the-only-way-in {channel_invite makes a token of the 
         mlsc_until {[dict get [mlsc_status] state] eq "ready"}
         list $sent [lindex $::ds(joins) end] [dict get [mlsc_status] devices]
     } -result [list [list bob@example.com $CH 1] [list TOKX [list $CH all]] 2]
+
+test mlsc-b7-an-invitation-to-a-hidden-channel-joins-it {the service hides a channel from whoever is not in its room yet (its disco#info answers item-not-found): accepting the invitation still asks the service (preview), joins the room room.chan's JID names with the token and the channel subscribed, and then the group; before, it was joined as a XEP-0045 room and refused} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        set ::ds(hidden) 1
+        $::_client conn feed [j message -from bob@example.com/pc -to $acc/phone -id i1 {
+            j x -ns jabber:x:conference -jid $::CH -password TOKX -reason come
+        }]
+        mlsc_settle
+        set row [lindex [dict get [$::_client message messagestore get latest bob@example.com] messages] end]
+        $::_client muc accept_invite -chat bob@example.com -id [dict get $row id]
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        set presences 0
+        foreach w [$::_client conn get_written] {
+            if {[dict get $w tag] eq "presence" && [string match $::CH/* [xsearch $w -get @to]]} { incr presences }
+        }
+        list [lindex $::ds(joins) end] [dict get [mlsc_status] devices] $presences
+    } -result [list [list TOKX [list $CH all]] 2 0]
+
+test mlsc-b7-a-join-whose-info-is-refused-fails-and-says-why {channel_join of a channel whose disco#info is refused ends failed with the condition in its error, not joining for good} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set ::ds(hidden) 1
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "failed"}
+        list [string match "*item-not-found*" [dict get [mlsc_status] error]] [llength [mlsc_written commit $NS1]]
+    } -result {1 0}
 
 test mlsc-leave-sends-a-self-remove {leaving the channel's group sends a SelfRemove proposal at the group's epoch and forgets the group here} \
     -constraints mls {*}$mlsc_env -body {

@@ -876,11 +876,20 @@ snit::type tacky_mls {
     # failure, a leave or a removal.
     tackymethod channel_join {args} {
         set c [jid norm [dict get $args -jid]]
-        if {![$self Usable]} { error "not_available" }
-        $self Device
-        if {!$Published} { catch {$self TopUp} }
+        if {![$self Usable]} {
+            jlog warn "mls channel_join: $c: MLS is not usable on this device (no tacky::mls, OMEMO identity or store)"
+            error "not_available"
+        }
+        if {[catch {$self Device} err]} {
+            jlog warn "mls channel_join: $c: no MLS device: $err"
+            error "not_available: $err"
+        }
+        if {!$Published} {
+            if {[catch {$self TopUp} err]} { jlog warn "mls channel_join: key packages not published: $err" }
+        }
+        jlog inform "mls channel_join: $c"
         $Ds Discover $c [list apply {{ds c isMls} {
-            if {$isMls} { $ds Join $c } else { $ds Tell $c }
+            if {$isMls} { $ds Join $c } else { $ds NotMls $c {none off failed} }
         }} $Ds $c]
         return ""
     }
