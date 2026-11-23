@@ -238,6 +238,35 @@ test perf-w-the-orphan-caps-still-hold \
             [$db onecolumn {SELECT COUNT(*) FROM message_reaction WHERE target_id IN ('nosuch0', 'nosuch1')}]
     } -result {101 1 0}
 
+test perf-w-an-orphan-reaction-over-the-chats-cap-probes-the-id-indexes \
+    {with more reactions in the chat than its cap (lowered to 5, as messagestore-orphan-reactions-are-capped does), each orphan filed looks every reaction's target up by the id indexes: the same cost beside 3,000 rows as beside 30, and the cap still holds} \
+    {*}$pw_common -body {
+        set saved $::tacky_messagestore::MaxOrphanReactions
+        set ::tacky_messagestore::MaxOrphanReactions 5
+        try {
+            # Ten reactions on stored rows: over the cap, none an orphan.
+            pw_fill bob@example.com 10
+            for {set i 0} {$i < 10} {incr i} {
+                store applyReaction bob@example.com bob@example.com-s$i r$i@example.com r$i 0 ❤️ [expr {10 + $i}]
+            }
+            set k 0
+            set cost [pw_flat {pw_fill bob@example.com $n {server_id f$n-s%i origin_id f$n-o%i} [expr {$n * 100000}]} {
+                incr k
+                store applyReaction bob@example.com nosuch$k carol@example.com carol 0 👍 [expr {1000 + $k}]
+            }]
+            # Past the cap: the oldest orphans go, the stored rows' stay.
+            for {set j 0} {$j < 6} {incr j} {
+                incr k
+                store applyReaction bob@example.com nosuch$k carol@example.com carol 0 👍 [expr {1000 + $k}]
+            }
+            set db [pw_db]
+            list $cost [$db onecolumn {SELECT COUNT(*) FROM message_reaction WHERE target_id LIKE 'bob@%'}] \
+                [$db eval {SELECT target_id FROM message_reaction WHERE target_id LIKE 'nosuch%' ORDER BY ts}]
+        } finally {
+            set ::tacky_messagestore::MaxOrphanReactions $saved
+        }
+    } -result {flat 10 {nosuch4 nosuch5 nosuch6 nosuch7 nosuch8}}
+
 # W06 the XEP-0466 sweep
 
 test perf-w-the-expiry-sweep-reads-the-live-countdowns \
