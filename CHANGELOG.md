@@ -1,99 +1,86 @@
 # Changes
 
-## Unreleased
+## 1.3.0-beta6 — 2026-11-23
+
+The 1.3 line's sixth beta: MUC2 voice channels on the new LiveKit
+client library `tacky-livekit`; a room's files from mutual contacts
+download by themselves again, and trusted senders; our own room
+messages from another client stay ours (#50); one call on one
+microphone; a one-time pre-key kept through the catch-up.
 
 Host-visible
-- Module `muc2voice` and groupcall on a MUC2 voice channel
-  (`https://ns.another.im/muc2/voice/0`, the MUC2 service's muc2-voice-0):
-  `start`, `join`, `leave`, `set_mute`, `set_video` (camera),
-  `set_screen_share`, `status`, `participants`, `list`, `get` and
-  `invite` on the channel's JID, events with `kind` `muc2voice`; the call
-  runs on the LiveKit client (`tacky::livekit`) and needs no MatrixRTC;
-  `muc2voice watch`/`unwatch` (the occupancy node, the sidebar's who is in
-  voice), `channel` (its `#info` form), `set_deafen`, `set_hand`,
-  `moderate`; event `<Moved>`. Types GroupcallVoice and Muc2VoiceInfo;
-  GroupcallState gains `voice` and `e2ee`, GroupcallStateParticipant
-  `voice` and `occupant_id`, a `call_invite` message `voice`.
-  A voice call is left at once when we leave the room, it is destroyed,
-  the channel is removed or the room puts us out. Another member's
-  shared screen in a voice call is watched by choice, as Discord's
-  "Watch": `groupcall watch_stream` subscribes it at the SFU (its tracks
-  are unsubscribed until then, microphones and cameras still come by
-  themselves), event `<StreamWatch>` (nick and occupant id) says the watched screen plays and
-  when the watch ends, and GroupcallStateParticipant gains `watching`;
-  `<ScreenShare>` still says each share; `watch_stream` names the
-  sharer by `-occupant_id`, or by `-nick`. Installation setting
-  `matrix_rtc_private_focus` 1 also lets a voice channel's SFU on a
-  private or loopback host be dialled over plain `ws:` (a test rig).
+- Module `muc2voice`: a MUC2 voice channel
+  (`https://ns.another.im/muc2/voice/0`) is a group call; groupcall's
+  verbs on the channel's JID (`start`, `join`, `leave`, `set_mute`,
+  `set_video`, `set_screen_share`, `status`, `participants`, `list`,
+  `get`, `invite`, events with `kind` `muc2voice`), plus `muc2voice
+  watch`/`unwatch` (who is in voice), `channel`, `set_deafen`,
+  `set_hand`, `moderate` and event `<Moved>`. Types GroupcallVoice and
+  Muc2VoiceInfo; GroupcallState gains `voice` and `e2ee`, its
+  participants `voice` and `occupant_id`, a `call_invite` `voice`. The
+  call runs on `tacky::livekit` and needs no MatrixRTC; it is left at
+  once when we leave the room, it is destroyed, the channel is removed
+  or the room puts us out. Another member's shared screen is watched
+  by choice: `groupcall watch_stream -occupant_id` (or `-nick`)
+  subscribes it at the SFU, event `<StreamWatch>` says when it plays
+  and when the watch ends, GroupcallStateParticipant gains `watching`.
+  `matrix_rtc_private_focus` 1 also lets a
+  voice channel's SFU on a private or loopback host be dialled over
+  plain `ws:` (a test rig).
 - `calls accept` of a ringing one-to-one call and `calls start` first
-  leave a group or voice call we are in (`groupcall` `<Left>`, `<State>`
-  ended): one call on one microphone, whichever path answered.
-- Trusted senders (since 1.3.0-beta6): `file trust_sender`,
-  `untrust_sender` and `trusted_senders` keep the people whose files and
-  stickers come by themselves as a mutual contact's do, without adding
-  them to the roster ("treat as a contact for auto-download": the same
-  policies, so `never` refuses them too). A bare JID, or a room's
-  occupant whose JID the room hides by the occupant id that room vouches
-  for; event `file <TrustedSenders>`; synced to the account's other
-  devices on the sealed private node `https://ns.another.im/autofetch-senders/0`
-  (docs/protocol/autofetch-senders-0.md). `file sender_admitted` answers
-  the sender half of the auto-download gate for a host's own judgement.
-- `file download` and `http download` take `-occupant_id`, the room
-  message's occupant id, for an automatic download's sender.
+  leave a group or voice call we are in (`groupcall` `<Left>`,
+  `<State>` ended): one call on one microphone.
+- Trusted senders: `file trust_sender`, `untrust_sender`,
+  `trusted_senders`, event `file <TrustedSenders>`: people whose files
+  and stickers come by themselves as a mutual contact's do, without a
+  roster entry; a bare JID or a room occupant by its vouched occupant
+  id; synced on the private node
+  `https://ns.another.im/autofetch-senders/0`. `file sender_admitted`
+  answers the sender half of the gate; `file download` and `http
+  download` take `-occupant_id`.
 
 Fixes
-- A MatrixRTC member's shared screen's sound (LiveKit's source 4,
-  SCREEN_SHARE_AUDIO) muted no longer counts as their `audio_muted`.
-- A call's server named by a numeric host other than a dotted quad
-  (`127.1`, `2130706433`, `0x7f.1`, `[0:0:0:0:0:0:0:1]`, an IPv4-mapped
-  IPv6 address) counts as the private or loopback address it is, so it
-  is dialled only with `matrix_rtc_private_focus` 1.
-- A LiveKit dial URL's query (its access token) is cut from the words a
-  failure to reach the SFU is logged and told in (`groupcall <Warning>`).
 - A room's file or sticker from a mutual contact comes by itself again,
-  as in a one-to-one chat: a room's occupant is judged by the real JID the
-  room shows behind them (by the message's occupant id, the JID learnt
-  with it or the occupant now under it, else the occupant now under the
-  nick; never the nick's own words), in MUC, MUC2 channels, MUC/Sub
-  deliveries and the archive's catch-up alike. Since 1.2.2 no occupant
-  counted. An occupant whose JID the room hides is no contact.
-- OMEMO: two contacts (or two devices) that fetched our bundle and drew
-  the same one-time pre-key, read in the account's catch-up, both open:
-  the pre-key leaves the bundle at the first, but its secret is held until
-  the catch-up walk settles (XEP-0384 §6), one key exchange per base key.
-  Each sender draws one of the 100 at random, so 1 pair in 100 lost the
-  second sender's whole backlog to "could not decrypt" (crypto).
-  `tacky::omemo::ratchet store hold_spent_prekeys` and the C ABI's
-  `tacky_omemo_store_hold_spent_prekeys` (tacky-omemo); the store's record
-  keeps the held pre-keys (fields 7 and 8; an older reader ignores them).
+  as in a one-to-one chat: the occupant is judged by the real JID the
+  room shows behind them (MUC, MUC2 channels, MUC/Sub and the archive's
+  catch-up); since 1.2.2 no occupant counted. A hidden JID is no
+  contact.
+- OMEMO: a one-time pre-key two senders drew from one bundle opens for
+  both in the account's catch-up: its secret is held until the catch-up
+  walk settles (XEP-0384 §6). 1 pair in 100 lost the second sender's
+  whole backlog to "could not decrypt". `store hold_spent_prekeys`,
+  `tacky_omemo_store_hold_spent_prekeys`.
+- A room message of ours from another client of the account (#50: the
+  Telegram app behind a gateway's room) is ours when it comes from the
+  archive or the join's history before the room vouched for occupant
+  ids or before our own presence: held, and made ours once the room
+  vouches.
+- A call's server named by a numeric host other than a dotted quad
+  (`127.1`, `0x7f.1`, `[::1]` spelt out, IPv4-mapped IPv6) counts as
+  private or loopback; a LiveKit dial URL's access token is cut from
+  logged and told failures.
+- A MatrixRTC member's muted screen-share sound no longer counts as
+  their `audio_muted`.
 
 Build
-- The LiveKit client is its own crate, `tacky-livekit` (from
-  tacky-matrixrtc: the signalling, the frame cryptor, the key policy, the
-  frame transform; C ABI `tacky_livekit_*`, `tacky_livekit.h`,
-  `libtacky_livekit.a`), with its own binding `ext/livekit`, the package
-  `tacky::livekit`, which also provides `tacky::matrixrtc` for the
-  MatrixRTC module (registered only with `WITH_MATRIXRTC=1`). MatrixRTC has
-  no native code of its own any more: its Matrix side is
-  `tacky/xmpp/modules/matrixrtc.tcl`. New knob `WITH_LIVEKIT` (on by
-  default); `WITH_MATRIXRTC` needs it and follows it, so
-  `WITH_LIVEKIT=1 WITH_MATRIXRTC=0` keeps the LiveKit client (MUC2 voice
-  channels) without Matrix calls. `library version` and `tacky_protocols()`
-  name `livekit` (`TACKY_PROTOCOL_LIVEKIT` 0x80); the browser build's
-  `tacky_build.h` says `TACKY_BUILD_LIVEKIT`, its archive is
-  `libtacky_livekit.a` and its object carries `Tackylivekit_Init` and
-  `Tackymatrixrtc_Init`; fuzz targets `livekit_signal`, `livekit_frame`.
+- The LiveKit client is its own crate `tacky-livekit` (from
+  tacky-matrixrtc; `tacky_livekit.h`, `libtacky_livekit.a`, binding
+  `ext/livekit`, package `tacky::livekit`, which also provides
+  `tacky::matrixrtc`). New knob `WITH_LIVEKIT` (on); `WITH_MATRIXRTC`
+  needs and follows it, so `WITH_LIVEKIT=1 WITH_MATRIXRTC=0` keeps MUC2
+  voice without Matrix calls. `library version` and `tacky_protocols()`
+  name `livekit` (`TACKY_PROTOCOL_LIVEKIT` 0x80).
 
 Tests
-- integration/test_catchup_history.tcl waits for the server to end the
-  recipient's session before the senders write its backlog (through the
-  drop cases' proxy, its close reached the server only as the test's event
-  loop forwarded it; ejabberd then filed the messages routed to the dying
-  session late and handed them to the next session live: rows out of
-  order, or the newest missing, under load). integration/test_file_senders.tcl
-  waits for both rosters' `both` after `server_befriend` (Prosody pushes
-  the last one after its answer); helper `server_await_both`.
+- test_catchup_history waits for the server to end the recipient's
+  session before the backlog is written; test_file_senders waits for
+  both rosters' `both` (`server_await_both`).
 
+Known limits
+- The voice leave on `calls accept`/`start` is per account: a voice
+  call on one account and a call answered on another run side by side.
+- A one-to-one call the peer declines or never answers has already
+  dropped the voice call.
 
 ## 1.3.0-beta5 — 2026-11-22
 
