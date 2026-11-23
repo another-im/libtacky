@@ -35,6 +35,10 @@
 # the moved element or anything under it past MAX_DEPTH keeps the old
 # parent, as one that would make a record its own ancestor does, so no
 # element is ever deeper than MAX_DEPTH and parents never form a cycle.
+# Only a move that makes an element deeper walks what is under it, at
+# most to the levels it may gain, and the moves of one payload walk at
+# most MAX_WALK elements together (past that such a move keeps its old
+# parent too).
 # History keeps the data of older versions only within
 # MAX_HISTORY_RECORD_CHARS a record and MAX_HISTORY_CHARS a document
 # (older versions past it keep their other fields, a revert to one of them
@@ -105,6 +109,8 @@ namespace eval sxe {
     variable MAX_HISTORY_RECORD_CHARS 65536
     variable MAX_HISTORY_CHARS 4194304
     variable MAX_REMOVED 8192
+    # Elements a payload's moves may walk to check depth (sxe::apply).
+    variable MAX_WALK 65536
     variable MAX_PROLOG 65536
     variable CHDATA_CHUNK 8192
 }
@@ -112,7 +118,7 @@ namespace eval sxe {
 proc sxe::new {{prefix ""}} {
     if {$prefix eq ""} { set prefix [sxe::RandomPrefix] }
     dict create records {} kids {} removed {} prolog "" importing 0 queue {} \
-        touched {} prefix $prefix counter 0 count 0 chars 0 hchars 0
+        touched {} prefix $prefix counter 0 count 0 chars 0 hchars 0 walked 0
 }
 
 proc sxe::RandomPrefix {} {
@@ -265,6 +271,31 @@ proc sxe::height {doc rid} {
         incr h
         set level $next
     }
+}
+
+# Whether element $rid's subtree is at most $limit element levels deep,
+# walked level by level and counted against the payload's MAX_WALK
+# (docVar's `walked`): 0 when it is deeper or the budget runs out.
+proc sxe::HeightWithin {docVar rid limit} {
+    upvar 1 $docVar doc
+    variable MAX_WALK
+    set h 0
+    set level [list $rid]
+    while {[llength $level]} {
+        set next {}
+        foreach r $level {
+            if {![dict exists $doc kids $r]} continue
+            foreach k [dict keys [dict get $doc kids $r]] {
+                dict incr doc walked
+                if {[dict get $doc walked] > $MAX_WALK} { return 0 }
+                if {[dict get $doc records $k type] eq "element"} { lappend next $k }
+            }
+        }
+        if {![llength $next]} { return 1 }
+        if {[incr h] > $limit} { return 0 }
+        set level $next
+    }
+    return 1
 }
 
 # Whether $ancestor is $rid or above it, walked to the top (depth is
@@ -565,10 +596,16 @@ proc sxe::ApplySet {docVar e} {
     # than MAX_DEPTH with what is under it: the old parent stays.
     set np [dict get $next parent]
     if {$np ne [dict get $prev parent] && $np ne ""} {
-        if {[sxe::IsAncestorOrSelf $doc $rid $np]
-                || ($type eq "element" && [dict exists $doc records $np]
-                    && [sxe::depth $doc $np] + 1 + [sxe::height $doc $rid] > $MAX_DEPTH)} {
+        if {[sxe::IsAncestorOrSelf $doc $rid $np]} {
             dict set next parent [dict get $prev parent]
+        } elseif {$type eq "element" && [dict exists $doc records $np]} {
+            # Only a move deeper walks the subtree, and only to the levels
+            # it may gain.
+            set at [expr {[sxe::depth $doc $np] + 1}]
+            if {$at > [sxe::depth $doc $rid]
+                    && ($at > $MAX_DEPTH || ![sxe::HeightWithin doc $rid [expr {$MAX_DEPTH - $at}]])} {
+                dict set next parent [dict get $prev parent]
+            }
         }
     }
     set states [dict get $rec states]
@@ -612,6 +649,7 @@ proc sxe::ApplyRemove {docVar e} {
 proc sxe::apply {docVar parentNode} {
     upvar 1 $docVar doc
     variable NS
+    dict set doc walked 0
     foreach e [dict getdef $parentNode children {}] {
         set ns [dict getdef $e ns ""]
         if {$ns ne "" && $ns ne $NS} continue

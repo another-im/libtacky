@@ -457,3 +457,49 @@ test sxe-removed-rids-are-bounded \
     } -cleanup {
         set ::sxe::MAX_REMOVED $saved
     } -result {1 1 0 1}
+
+# -- the cost of the depth check (review WBR2 M-3) -----------------------------
+
+test sxe-a-move-that-goes-no-deeper-walks-nothing \
+    {moving a wide group sideways or up does not walk its subtree; moving it deeper walks it} \
+    -body {
+        set doc [sxe::new]
+        set edits {new {rid r type element name svg} new {rid a type element name g parent r}
+            new {rid b type element name g parent r primary-weight 1} new {rid c type element name g parent b}
+            new {rid w type element name g parent a}}
+        for {set i 0} {$i < 50} {incr i} { lappend edits new [list rid w.$i type element name path parent w] }
+        sx_apply doc $edits
+        set ::sx_walks 0
+        trace add execution sxe::HeightWithin enter {::apply {args { incr ::sx_walks }}}
+        try {
+            sx_apply doc {set {target w version 1 parent b}}
+            set side $::sx_walks
+            sx_apply doc {set {target w version 2 parent r}}
+            set up $::sx_walks
+            sx_apply doc {set {target w version 3 parent c}}
+            set down $::sx_walks
+        } finally {
+            trace remove execution sxe::HeightWithin enter {::apply {args { incr ::sx_walks }}}
+        }
+        list $side $up $down [sxe::get $doc w parent]
+    } -result {0 0 1 c}
+
+test sxe-a-payloads-moves-walk-a-bounded-number-of-elements \
+    {past MAX_WALK elements walked in one payload a move deeper keeps its old parent; the next payload walks afresh} \
+    -setup {
+        set saved $::sxe::MAX_WALK
+        set ::sxe::MAX_WALK 30
+    } -body {
+        set doc [sxe::new]
+        set edits {new {rid r type element name svg} new {rid b type element name g parent r}
+            new {rid c type element name g parent b} new {rid w type element name g parent r primary-weight 1}}
+        for {set i 0} {$i < 20} {incr i} { lappend edits new [list rid w.$i type element name path parent w] }
+        sx_apply doc $edits
+        # Two deeper moves in one payload: 20 + 20 elements walked, the second past the bound.
+        sx_apply doc {set {target w version 1 parent b} set {target w version 2 parent c}}
+        set one [sxe::get $doc w parent]
+        sx_apply doc {set {target w version 3 parent c}}
+        list $one [sxe::get $doc w parent]
+    } -cleanup {
+        set ::sxe::MAX_WALK $saved
+    } -result {b c}
