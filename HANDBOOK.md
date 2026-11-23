@@ -467,7 +467,7 @@ Events:
 - `<Split>`: The store was split into two tiers.
 - `<Unlocked>`: The store unlocked.
 - `<Upgraded>`: An account's store finished the one-time work `<Upgrading>` told of and is open (or failed to open: the account's client then reports why as it would without the upgrade). Told once after the last `<Upgrading>`.
-- `<Upgrading>`: An account's store, opened at a newer libtacky, is doing one-time work before the account can start: today building the message indexes a release added, one full read of the account's history each (seconds on a store of hundreds of thousands of messages). Told with `done` 0 before the first piece and again after each piece but the last; `<Upgraded>` follows the last. Not told for a new or empty store, nor when there is nothing to do, so a host shows it as an "Updating your messages" progress while it lasts. The account's client is being built meanwhile: its methods answer once it is done.
+- `<Upgrading>`: An account's store, opened at a newer libtacky, is doing one-time work before the account can start: today adding the history's columns and building the message indexes a release added, one full read of the account's history each (seconds on a store of hundreds of thousands of messages). Told with `done` 0 before the first piece and again after each piece but the last; `<Upgraded>` follows the last. Not told for a new or empty store, nor when there is nothing to do, so a host shows it as an "Updating your messages" progress while it lasts. The account's client is being built meanwhile: its methods answer once it is done.
 
 ## account
 
