@@ -145,16 +145,18 @@ test callstate-call-tier-store-in-the-cache-dir \
     } -result {call 1 1}
 
 test callstate-call-tier-stores-a-crash-left-are-swept-at-start \
-    {the throwaway stores (and their -wal/-shm) a killed process left in the cache directory are deleted when the next one takes the profile; other files stay (the review's E-L1)} \
+    {the throwaway stores (and their -wal/-shm) a killed process left in the cache directory, the call tier's and (since 1.3.0-beta7) an anonymous account's, are deleted when the next one takes the profile; other files stay (the review's E-L1, review GR M3)} \
     {*}$callstate_env -body {
         t destroy
-        foreach f {tacky-call-abc.aps tacky-call-abc.aps-wal tacky-call-abc.aps-shm keep.bin} {
+        foreach f {tacky-call-abc.aps tacky-call-abc.aps-wal tacky-call-abc.aps-shm
+                   tacky-guest-def.aps tacky-guest-def.aps-wal keep.bin} {
             close [open [file join $cache $f] w]
         }
         tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         lsort [lmap f [glob -nocomplain -directory $cache -tails *] {
-            if {![string match tacky-call-* $f] && $f ne "keep.bin"} continue
+            if {![string match tacky-call-* $f] && ![string match tacky-guest-* $f]
+                && $f ne "keep.bin"} continue
             set f
         }]
     } -result keep.bin

@@ -593,14 +593,16 @@ snit::type tacky_type {
         $self CompleteUnlock
     }
 
-    # The call tier's throwaway stores (`client`) a crash or a kill left in
-    # the cache directory: each is deleted with its client, so what is there
-    # once this process holds the profile's lock is no live client's. Their
-    # key died with them, so nothing in them can be read; they only pile up.
+    # The call tier's throwaway stores (`client`) and an anonymous account's
+    # (tacky-guest-*, since 1.3.0-beta7) a crash, a kill or a closed browser
+    # tab left in the cache directory: each is deleted with its client, so
+    # what is there once this process holds the profile's lock is no live
+    # client's. Their key died with them, so nothing in them can be read;
+    # they only pile up.
     method SweepCallStores {} {
         set dir $options(-cache-dir)
         if {$dir eq "" || ![file isdirectory $dir]} return
-        foreach f [glob -nocomplain -directory $dir -types f tacky-call-*.aps*] {
+        foreach f [glob -nocomplain -directory $dir -types f tacky-call-*.aps* tacky-guest-*.aps*] {
             if {[catch {file delete $f} err]} {
                 jlog debug "a call-tier store left behind was not deleted: $err"
             }
