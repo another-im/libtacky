@@ -280,6 +280,28 @@ test perf-q07-rows-stored-quietly-still-keep-their-sender \
         lsort [dict keys [tacky author get -acc $acc -chat $room?join]]
     } -result {room@muc.example.com/quiet room@muc.example.com/talker}
 
+test perf-q07-many-rows-since-the-mark-read-the-chat-by-its-key \
+    {authorsSince reads the rows since its mark while they are few, and the chat whole by its key (full 1) once more than AuthorsSinceMax rows of any chat came since; the senders are the same} \
+    {*}$q_common -body {
+        set room room@muc.example.com?join
+        store store [list [q_msg chat_jid $room from_jid room@muc.example.com/a server_id a0 id a0]]
+        set mark [dict get [store authorsSince $room ""] mark]
+        set keep $::tacky_messagestore::AuthorsSinceMax
+        set ::tacky_messagestore::AuthorsSinceMax 50
+        try {
+            store store [list [q_msg chat_jid $room from_jid room@muc.example.com/b \
+                server_id b0 id b0 timestamp 2000000]]
+            q_fill other@example.com 10
+            set few [store authorsSince $room $mark]
+            q_fill other@example.com 100 5000000000
+            set many [store authorsSince $room $mark]
+        } finally {
+            set ::tacky_messagestore::AuthorsSinceMax $keep
+        }
+        list [dict get $few full] [lsort [dict get $few authors]] \
+            [dict get $many full] [lsort [dict get $many authors]]
+    } -result {0 room@muc.example.com/b 1 {room@muc.example.com/a room@muc.example.com/b}}
+
 # Q08: the media browser
 
 test perf-q08-one-chats-media-reads-that-chat-alone \

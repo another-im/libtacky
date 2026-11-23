@@ -4786,16 +4786,22 @@ snit::type tacky_messagestore {
     # rows too, which tell nobody; the id, random and never reused, tells
     # the row apart from one given its rowid after it went. NOT INDEXED
     # keeps the walk on the rowids: by the chat's key it read the chat.
+    # The walk covers every chat's rows since the mark, so past
+    # AuthorsSinceMax of them (a catch-up's thousands, in other chats) the
+    # chat is read whole by its key instead (full 1), which costs its own
+    # rows only.
+    typevariable AuthorsSinceMax 4096
     method authorsSince {chatJid mark} {
         set full 1
+        set newMark [$db eval {SELECT rowid, id FROM chat_message
+            WHERE id != '' ORDER BY rowid DESC LIMIT 1}]
         if {[llength $mark] == 2} {
             lassign $mark since sinceId
             set since [Int $since]
             set full [expr {![Exists $db {SELECT 1 FROM chat_message
                 WHERE rowid = $since AND id = $sinceId}]}]
+            if {!$full && [lindex $newMark 0] - $since > $AuthorsSinceMax} { set full 1 }
         }
-        set newMark [$db eval {SELECT rowid, id FROM chat_message
-            WHERE id != '' ORDER BY rowid DESC LIMIT 1}]
         if {$full} {
             set authors [$self authors $chatJid]
         } else {
