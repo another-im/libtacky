@@ -88,6 +88,41 @@ namespace eval ::test::cover {
         }
         server_befriend $ROMEO $JULIET
         wait_expected $seen
+        warm_up
+    }
+
+    # The server tells Juliet of Romeo's PEP items once it knows her
+    # +notify from her caps. On ejabberd about every other run sent her no
+    # notification of the session at all, however long it waited. So Romeo
+    # publishes a small cover until Juliet hears of it (her presence sent
+    # again between tries), then takes it away again, and every case
+    # starts with the server ready.
+    proc warm_up {} {
+        variable ROMEO
+        variable JULIET
+        variable SMALL
+        variable SMALL_HASH
+        variable TIMEOUT
+        set end [expr {[clock milliseconds] + $TIMEOUT}]
+        while 1 {
+            call { tacky cover publish -acc $::test::cover::ROMEO -data $::test::cover::SMALL \
+                -type image/webp {*}$::test::cover::cb }
+            set wait [expr {[clock milliseconds] + 2000}]
+            while {[dict getdef [tacky cover metadata -acc $JULIET -jid $ROMEO] hash ""] ne $SMALL_HASH
+                   && [clock milliseconds] < $wait} {
+                after 100 [list set [namespace current]::_tick 1]
+                vwait [namespace current]::_tick
+            }
+            if {[dict getdef [tacky cover metadata -acc $JULIET -jid $ROMEO] hash ""] eq $SMALL_HASH} break
+            if {[clock milliseconds] > $end} { error "warm-up: Juliet never heard of Romeo's cover" }
+            # Juliet's presence again, its caps with it: on ejabberd a
+            # session that took her presence before her caps were known
+            # sends her no notification until her next one.
+            tacky presence set -acc $JULIET -show away
+            tacky presence set -acc $JULIET -show available
+        }
+        call { tacky cover disable -acc $::test::cover::ROMEO {*}$::test::cover::cb }
+        until {[tacky cover metadata -acc $::test::cover::JULIET -jid $::test::cover::ROMEO] eq ""}
     }
 
     proc cleanup {} {
