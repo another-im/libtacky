@@ -333,9 +333,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
         mux_room_item {}
         mux_channel_info {position int mls bool slow_mode int requires list}
-        mux_room   {is_room bool members int online int mls bool channels int public bool token_invite bool features list channel mux_channel_info member bool hats {list hat}}
+        mux_room   {is_room bool members int online int mls bool channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
         mux_channel {position int mls bool autojoin bool requires list}
-        mux_created {channels {list mux_channel}}
+        mux_created {channels {list mux_channel} invite mux_invite}
         mux_permissions {allow list until int hats {list hat}}
         mux_subscription {}
         mux_archive {start int end int}
@@ -348,7 +348,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mux_overwrites {overwrites {list mux_overwrite}}
         mux_hat    {hue double position int permissions list}
         mux_invite {expire int delay int counter int uses int revoked bool}
-        mux_preview {members int online int expire int}
+        mux_preview {members int online int expire int guests bool}
         groupcall_voice {since int self_mute bool self_deaf bool server_mute bool server_mute_camera bool server_mute_screen bool server_deaf bool camera bool screen bool hand bool hand_since int speaker bool}
         muxvoice_info {participants int max int video bool screen bool stage bool}
     } \

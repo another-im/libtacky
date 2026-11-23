@@ -1808,6 +1808,7 @@
       "kind": "object",
       "fields": {
         "channels": {"type": "list<MuxChannel>", "required": true, "doc": "The channels made (jid, kind, name)."},
+        "invite": {"type": "MuxInvite", "doc": "Since 1.3.0-beta7: the invite link a `meeting` room is made with (its <created><invite uri expire/>), for its creator to share: token, uri and expire set, no id (revoke_invite takes its token). Absent for any other template."},
         "room": {"type": "jid", "required": true, "doc": "The room's JID."}
       }
     },
@@ -1920,6 +1921,7 @@
       "doc": "A MUX service's creation policy (the XEP-0128 form https://ns.another.im/mux/policy/0 in its disco#info).",
       "kind": "object",
       "fields": {
+        "anonymous_users": {"type": "string", "doc": "Since 1.3.0-beta7: the regular expression the service finds anonymous logins of its server by (`anonymous-users`, local parts); empty when the operator says the server has none, so guests cannot sign in there."},
         "create": {"type": "list<string>", "doc": "Who may create: admins, local, allowlist, token, anyone."},
         "create_challenge": {"type": "string", "doc": "none, captcha or pow (XEP-0158)."},
         "invite_max_lifetime": {"type": "int", "doc": "The longest an invite lives, in seconds."},
@@ -1937,6 +1939,7 @@
         "avatar": {"type": "string", "doc": "Its avatar's hash; empty for none."},
         "description": {"type": "string", "doc": "Its description."},
         "expire": {"type": "timestamp_us", "doc": "When the invite expires; 0 for never."},
+        "guests": {"type": "bool", "doc": "Since 1.3.0-beta7: the room lets guests in (its `guests`), so a join page offers the guest's way in."},
         "inviter": {"type": "string", "doc": "The issuer's nick."},
         "members": {"type": "int", "doc": "Its member count."},
         "name": {"type": "string", "doc": "The room's name."},
@@ -1953,6 +1956,7 @@
         "channels": {"type": "int", "doc": "How many channels the room has."},
         "description": {"type": "string", "doc": "The room's description (muc#roominfo_description)."},
         "features": {"type": "list<string>", "doc": "Every disco feature it advertises."},
+        "guests": {"type": "bool", "doc": "Since 1.3.0-beta7: a room's `guests` (its #room form): guests (anonymous sessions, mux-0 §8.1) may join it."},
         "hats": {"type": "list<Hat>", "doc": "The hats we wear in the room by assignment, from our <permissions/> there (room JIDs only)."},
         "invite_create": {"type": "string", "doc": "Who may make invites: admins, moderators, members or hats:URI."},
         "is_room": {"type": "bool", "doc": "True for a room JID (its lobby), false for one of its other channels."},
@@ -11061,13 +11065,14 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "creation_token": {"type": "string", "doc": "A creation token, when the policy asks one."},
             "description": {"type": "string", "doc": "Its description."},
+            "guests": {"type": "bool", "doc": "Since 1.3.0-beta7: guests may join (the service's default when absent: 1 for a public room or a meeting, else 0)."},
             "join_model": {"type": "string", "doc": "open, knock, invite (default) or closed."},
             "name": {"type": "string", "required": true, "doc": "The room's name."},
             "public": {"type": "bool", "doc": "Listed publicly (default false)."},
             "rules_accepted": {"type": "bool", "doc": "The policy's rules_url accepted."},
             "service": {"type": "jid", "required": true, "doc": "The service's JID."},
             "slug": {"type": "string", "doc": "Its address' local part; empty for an opaque one."},
-            "template": {"type": "string", "doc": "private-group (the lobby only, default), team or community: the initial channels."}
+            "template": {"type": "string", "doc": "private-group (the lobby only, default), team or community: the initial channels; since 1.3.0-beta7 also meeting (the lobby and a voice channel, open, guests 1, an invite link minted for us: MuxCreated.invite)."}
           },
           "reply": "MuxCreated",
           "notes": "A refusal is the service's text, or in words by condition: conflict (the address is or was in use), jid-malformed, not-allowed, not-authorized (a wrong token), resource-constraint (the room limit), policy-violation (the rules not accepted). <RoomChanged> follows."
@@ -11243,12 +11248,13 @@
         },
         "revoke_invite": {
           "kind": "request",
-          "doc": "Revoke an invite by its id.",
+          "doc": "Revoke an invite by its id, or by its token (since 1.3.0-beta7: a meeting's link, MuxCreated.invite, has no id).",
           "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The invite's id."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+            "id": {"type": "string", "doc": "The invite's id; one of id and token is required."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "token": {"type": "string", "doc": "The invite's token, or its whole xmpp: link."}
           },
           "reply": "string"
         },
@@ -11358,6 +11364,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "description": {"type": "string", "doc": "A new description."},
+            "guests": {"type": "bool", "doc": "Since 1.3.0-beta7: guests may join; 0 also sends the guests present out."},
             "invite_create": {"type": "string", "doc": "admins, moderators, members or hats:URI."},
             "join_model": {"type": "string", "doc": "open, knock, invite or closed."},
             "name": {"type": "string", "doc": "A new name."},

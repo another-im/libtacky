@@ -75,6 +75,13 @@ test jsonify-file-thumbnail-get {a kept thumbnail crosses as an object, its byte
              [::tacky::core::wire::jsonify convert file/get_thumbnail {data {} mime {} width 0 height 0} string]
     } -result {{{"data":"AAo=","mime":"image/webp","width":4,"height":3}} {{"data":"","mime":"","width":0,"height":0}}}
 
+test jsonify-mux-guests-and-a-meetings-link {a room's and a card's guests cross as booleans, a meeting's invite as an object with numbers (since 1.3.0-beta7)} \
+    -body {
+        set c ::tacky::core::wire::jsonify
+        list [$c convert mux/room {jid r@m guests 1} string] [$c convert mux/preview {name N guests 0 expire 5} string] \
+             [$c convert mux/create {room r@m channels {} invite {id {} token T uri xmpp:r@m expire 7 counter 0 uses 0 revoked 0}} string]
+    } -result {{{"jid":"r@m","guests":true}} {{"name":"N","guests":false,"expire":5}} {{"room":"r@m","channels":[],"invite":{"id":"","token":"T","uri":"xmpp:r@m","expire":7,"counter":0,"uses":0,"revoked":false}}}}
+
 test jsonify-storage-lock-info-is-an-object {lock_info, which storage info delegates to, crosses as the same object} \
     -body {
         ::tacky::core::wire::jsonify convert storage/lock_info {status unlocked slots {} autolock 0 hardware {}} string

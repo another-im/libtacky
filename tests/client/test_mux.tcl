@@ -825,6 +825,86 @@ test mux-preview-reads-the-room-info-card \
             [dict get $r inviter] [expr {[dict get $r expire] > 0}]
     } -result {Zk3v Project 12 Romeo 1}
 
+# -- guests, the host's side (since 1.3.0-beta7, mux-0 4.1, 8.1, 10) -------------------
+
+test mux-guests-room-policy-and-preview-say-whether-guests-may-come \
+    {a room's #room form `guests`, the policy form's `anonymous-users` and the card's `guests` are read: MuxRoom.guests, MuxPolicy.anonymous_users, MuxPreview.guests; absent they are 0 and empty} \
+    {*}$m2_env -body {
+        on info {apply {{iq p} {
+            if {[xsearch $iq -get @to] eq $::SVC} {
+                return [ok [j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category conference -type text -name MUX
+                    j feature -var $::NS
+                    j #as-is [form https://ns.another.im/mux/policy/0 {create local anonymous-users {^[0-9]{16,}$}}]
+                }]]
+            }
+            ok [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Standup
+                j feature -var $::NS
+                j #as-is [form ${::NS}#room {join-model open guests 1 members 1}]
+            }]
+        }}}
+        on items {apply {{iq p} { ok [j query -ns http://jabber.org/protocol/disco#items { j item -jid $::SVC }] }}}
+        on permissions {apply {{iq p} { list error item-not-found }}}
+        on preview {apply {{iq p} { ok [j preview -ns $::NS { j #as-is [form ${::NS}#room-info {name Standup guests 1}] }] }}}
+        set r [call room -jid $ROOM]
+        set s [lindex [call services] 0]
+        set v [call preview -room $ROOM -token Zk3v]
+        room_disco
+        on preview {apply {{iq p} { ok [j preview -ns $::NS { j #as-is [form ${::NS}#room-info {name Project}] }] }}}
+        set r0 [call room -jid $ROOM]
+        set v0 [call preview -room $ROOM -token Zk3v]
+        list [dict get $r guests] [dict get $s policy anonymous_users] [dict get $v guests] \
+            [dict get $r0 guests] [dict get $v0 guests]
+    } -result {1 {^[0-9]{16,}$} 1 0 0}
+
+test mux-create-a-meeting-sends-guests-and-answers-its-invite-link \
+    {create -template meeting -guests 1 sends both in the #roomconfig form; the meeting's <created><invite uri expire/> is MuxCreated.invite with the token out of its link, no id, ours; an invite naming another room is left out} \
+    {*}$m2_env -body {
+        on create {apply {{iq p} {
+            ok [j created -ns $::NS -room $::ROOM {
+                j channel -jid $::ROOM -kind text -name general
+                j channel -jid proj.voice@mux.test.example.com -kind voice -name Voice
+                j invite -ns $::NS -uri "xmpp:$::ROOM?join;password=Zk3vQm9x" -expire 2026-12-23T12:00:00Z
+            }]
+        }}}
+        set r [call create -service $SVC -name Standup -template meeting -guests 1]
+        set sent [submitted [Payload [asked create]]]
+        set inv [dict get $r invite]
+        on create {apply {{iq p} {
+            ok [j created -ns $::NS -room $::ROOM {
+                j channel -jid $::ROOM -kind text -name general
+                j invite -ns $::NS -uri "xmpp:evil@mux.test.example.com?join;password=Zk3v" -expire 2026-12-23T12:00:00Z
+            }]
+        }}}
+        set e [call create -service $SVC -name Standup -template meeting]
+        on create {apply {{iq p} { ok [j created -ns $::NS -room $::ROOM { j channel -jid $::ROOM -kind text -name general }] }}}
+        set t [call create -service $SVC -name Team -template team]
+        list $sent [dict get $inv token] [dict get $inv uri] [expr {[dict get $inv expire] > 0}] \
+            [dict get $inv id] [dict get $inv creator] [dict exists $e invite] [dict exists $t invite]
+    } -result {{name Standup template meeting guests 1} Zk3vQm9x {xmpp:proj@mux.test.example.com?join;password=Zk3vQm9x} 1 {} user@test.example.com 0 0}
+
+test mux-update-room-sends-guests \
+    {update_room -guests 0 sends `guests` 0 alone} \
+    {*}$m2_env -body {
+        on update {apply {{iq p} { ok }}}
+        set a [call update_room -room $ROOM -guests 0]
+        list $a [submitted [Payload [asked update]]]
+    } -result {{} {guests 0}}
+
+test mux-revoke-invite-by-its-token \
+    {revoke_invite -token sends XEP-0488's <revoke>TOKEN</revoke> (a whole link gives its token); neither or both of -id and -token is an error and nothing goes out} \
+    {*}$m2_env -body {
+        on revoke {apply {{iq p} { ok }}}
+        set a [call revoke_invite -room $ROOM -token "xmpp:$ROOM?join;password=Zk3vQm9x"]
+        set p [Payload [asked revoke]]
+        set n [llength [c.conn get_written]]
+        set b [call revoke_invite -room $ROOM]
+        set c [call revoke_invite -room $ROOM -id a1 -token Zk3v]
+        list $a [dict get $p ns] [string trim [dict get $p body]] [llength [xsearch $p invite]] $b $c \
+            [expr {[llength [c.conn get_written]] - $n}]
+    } -result {{} urn:xmpp:muc-token-invite:0 Zk3vQm9x 0 {ERROR: mux revoke_invite: one of -id and -token} {ERROR: mux revoke_invite: one of -id and -token} 0}
+
 test mux-a-link-to-a-known-mux-room-joins-natively \
     {muc join_by_link on a room known as MUX redeems the token by the native join, then joins the lobby with the room's nick and no password} \
     {*}$m2_env -body {

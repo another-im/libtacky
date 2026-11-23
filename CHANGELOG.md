@@ -11,6 +11,14 @@ Host-visible
   `calls <MediaAddScreen> -audio 1` and puts the capture's audio track
   on its own send-only line, msid track id `screen_audio`;
   `<MediaRemoveScreen>` takes both lines off.
+- MUX guests on the host's side (since 1.3.0-beta7): MuxRoom.guests
+  (the room's `guests`), MuxPolicy.anonymous_users (empty when the
+  service says its server has no anonymous logins) and MuxPreview.guests
+  are read; `mux create` and `update_room` take `-guests`; a meeting
+  (`-template meeting`) answers its invite link as MuxCreated.invite
+  (token, uri, expire; no id); `mux revoke_invite` takes `-token` (a
+  token or its whole link) as well as `-id`. A host builds a guest's
+  web link from the same token.
 - `message forward -files` (since 1.3.0-beta7): only the files at
   those 0-based places of Message.content.attachments go, in the
   message's order, one forward each as an album goes; the original's

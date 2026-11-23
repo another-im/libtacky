@@ -29,12 +29,14 @@ if 0 {
             space node items (XEP-0503 urn:xmpp:spaces:0 on the room JID)
         mux create -service J -name N ?-slug? ?-description? ?-public?
             ?-join_model? ?-template? ?-creation_token? ?-rules_accepted?
-                                            -> MuxCreated (<create/>)
+            ?-guests?                        -> MuxCreated (<create/>); a
+            meeting's (-template meeting) with its invite link (invite)
         mux create_channel -room R -slug S ?-name? ?-kind? ?-privacy?
             ?-hats? ?-category? ?-position? ?-requires {FEATURE ..}?
                                             -> MuxCreated (<create-channel/>)
         mux update_room -room R ?-name? ?-description? ?-public?
-            ?-join_model? ?-invite_create?   -> "" (<update/> to the room)
+            ?-join_model? ?-invite_create? ?-guests?
+                                            -> "" (<update/> to the room)
         mux update_channel -jid C ?-name? ?-position? ?-category?
             ?-privacy? ?-hats? ?-slug? ?-requires? ?-history_from_members?
                                             -> "" (<update/> to the channel)
@@ -68,7 +70,7 @@ if 0 {
         mux invite -room R ?-channel? ?-expire? ?-uses? ?-grant? ?-hats?
             ?-label?                         -> MuxInvite (XEP-0488 <request/>)
         mux invites -room R                 -> list of MuxInvite
-        mux revoke_invite -room R -id ID    -> ""
+        mux revoke_invite -room R -id ID|-token T -> ""
         mux preview -room R -token T        -> MuxPreview
 
     Events (tacky listen mux <Name>, each with -acc):
@@ -348,7 +350,7 @@ proc ::tacky::mux::room_info {jid stanza} {
         join_model [One $room join-model] members [Int [One $room members]] \
         online [Int [One $room online]] mls [Bool [One $room mls 0]] \
         invite_create [One $room invite-create] channels [Int [One $room channels]] \
-        public [expr {"muc_public" in $features}] \
+        guests [Bool [One $room guests 0]] public [expr {"muc_public" in $features}] \
         token_invite [expr {$NS_TOKEN in $features}] features $features]
     if {[dict exists $forms ${NS}#channel]} {
         set c [dict get $forms ${NS}#channel]
@@ -595,7 +597,7 @@ snit::type tacky_mux {
             slug_max_length [$I [$O $v slug-max-length]] \
             invite_max_lifetime [$I [$O $v invite-max-lifetime]] \
             invite_max_uses [$I [$O $v invite-max-uses]] \
-            rules_url [$O $v rules-url]
+            rules_url [$O $v rules-url] anonymous_users [$O $v anonymous-users]
     }
 
     method ServicesDone {tag} {
@@ -843,7 +845,7 @@ snit::type tacky_mux {
 
     method create {args} {
         set o [$self Opts create {-slug "" -description "" -public "" -join_model ""
-            -template "" -creation_token "" -rules_accepted ""} $args]
+            -template "" -creation_token "" -rules_accepted "" -guests ""} $args]
         set service [Bare create service [dict get $o -service] 0]
         set name [string trim [dict get $o -name]]
         if {$name eq ""} { error "mux create: -name is empty" }
@@ -852,7 +854,7 @@ snit::type tacky_mux {
                 -creation_token creation-token} {
             if {[dict get $o $opt] ne ""} { lappend values $var [list [dict get $o $opt]] }
         }
-        foreach {opt var} {-public public -rules_accepted rules-accepted} {
+        foreach {opt var} {-public public -rules_accepted rules-accepted -guests guests} {
             if {[dict get $o $opt] ne ""} { lappend values $var [list [BoolWord [dict get $o $opt]]] }
         }
         set slug [string trim [dict get $o -slug]]
@@ -889,6 +891,20 @@ snit::type tacky_mux {
                     position 0 category "" mls 0 autojoin [expr {$j eq $r}] node ""]
             }
         }
+        set out [dict create room $r channels $chans]
+        # A meeting's link (mux-0 §4.1): <invite uri expire/>, taken only
+        # as a join link to the room just made.
+        set inv [expr {$c eq "" || $room ne "" ? "" : [lindex [xsearch $c invite -ns $NS] 0]}]
+        if {$inv ne ""} {
+            set u [::tacky::muctoken::parse_uri [xsearch $inv -get @uri]]
+            if {$u ne "" && ![catch {jid norm [dict get $u room]} ur] && $ur eq $r} {
+                dict set out invite [dict create id "" token [dict get $u token] \
+                    uri [::tacky::muctoken::uri $r [dict get $u token]] \
+                    expire [::tacky::mux::stamp [xsearch $inv -get @expire]] \
+                    delay 0 counter 0 uses 0 scope "" grant member label "" \
+                    creator [$self Me] revoked 0]
+            }
+        }
         if {$room eq ""} {
             # The creator is the room's first member: its channel list
             # moves by notifications from now on, as after a join.
@@ -897,7 +913,7 @@ snit::type tacky_mux {
         } else {
             $self ChannelsChanged $room [lmap ch $chans { dict get $ch jid }] {}
         }
-        $self Reply $command [dict create room $r channels $chans]
+        $self Reply $command $out
     }
 
     method create_channel {args} {
@@ -927,14 +943,16 @@ snit::type tacky_mux {
 
     method update_room {args} {
         set o [$self Opts update_room {-name "" -description "" -public "" -join_model ""
-            -invite_create ""} $args]
+            -invite_create "" -guests ""} $args]
         set room [Bare update_room room [dict get $o -room]]
         set values {}
         foreach {opt var} {-name name -description description -join_model join-model
                 -invite_create invite-create} {
             if {[dict exists $args $opt]} { lappend values $var [list [dict get $o $opt]] }
         }
-        if {[dict get $o -public] ne ""} { lappend values public [list [BoolWord [dict get $o -public]]] }
+        foreach {opt var} {-public public -guests guests} {
+            if {[dict get $o $opt] ne ""} { lappend values $var [list [BoolWord [dict get $o $opt]]] }
+        }
         if {![llength $values]} { error "mux update_room: nothing to change" }
         set form [Submit ${NS}#roomconfig $values]
         $self Ask set $room [j update -ns $NS { j #as-is $form }] \
@@ -1596,11 +1614,18 @@ snit::type tacky_mux {
     }
 
     method revoke_invite {args} {
-        set o [$self Opts revoke_invite {} $args]
+        set o [$self Opts revoke_invite {-id "" -token ""} $args]
         set room [Bare revoke_invite room [dict get $o -room]]
         set id [string trim [dict get $o -id]]
-        if {$id eq ""} { error "mux revoke_invite: -id is empty" }
-        $self Ask set $room [j revoke -ns $NS_TOKEN { j invite -ns $NS -id $id }] \
+        set token [string trim [dict get $o -token]]
+        set u [::tacky::muctoken::parse_uri $token]
+        if {$u ne ""} { set token [dict get $u token] }
+        if {($id eq "") == ($token eq "")} { error "mux revoke_invite: one of -id and -token" }
+        # XEP-0488's <revoke>TOKEN</revoke>, or MUX's by id (mux-0 §10).
+        set payload [expr {$id ne ""
+            ? [j revoke -ns $NS_TOKEN { j invite -ns $NS -id $id }]
+            : [j revoke -ns $NS_TOKEN -body $token]}]
+        $self Ask set $room $payload \
             [list apply {{self command stanza} { $self Reply $command "" }} $self [dict get $o -command]] \
             [dict get $o -onerror] "The room kept the invite" \
             {item-not-found "No such invite" forbidden "We may not revoke that invite"}
@@ -1629,6 +1654,7 @@ snit::type tacky_mux {
         $self Reply $command [dict create name [$O $v name] description [$O $v description] \
             avatar [$O $v avatar] members [$I [$O $v members]] online [$I [$O $v online]] \
             inviter [$O $v inviter] scope [$O $v scope] \
+            guests [::tacky::mux::Bool [$O $v guests 0]] \
             expire [::tacky::mux::stamp [$O $v expire]]]
     }
 

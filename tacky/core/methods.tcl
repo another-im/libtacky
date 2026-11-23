@@ -739,7 +739,7 @@ namespace eval ::tacky::core::wire {
         mux/participants {acc room}
         mux/permissions {acc jid}
         mux/preview {acc room token}
-        mux/revoke_invite {acc id room}
+        mux/revoke_invite {acc room}
         mux/room {acc jid}
         mux/rooms {acc service}
         mux/services {acc}
@@ -1068,7 +1068,7 @@ namespace eval ::tacky::core::wire {
         muc/set_config {form dict}
         muc/set_registration {form dict}
         mucsub/subscribe {events list}
-        mux/create {public bool rules_accepted bool}
+        mux/create {guests bool public bool rules_accepted bool}
         mux/create_channel {hats list position int requires list}
         mux/create_hat {hoist bool hue double mentionable bool permissions list position int}
         mux/invite {expire int hats list uses int}
@@ -1077,7 +1077,7 @@ namespace eval ::tacky::core::wire {
         mux/set_overwrites {overwrites list_dict}
         mux/summary {since dict}
         mux/update_channel {hats list history_from_members bool position int requires list}
-        mux/update_room {public bool}
+        mux/update_room {guests bool public bool}
         muxvoice/moderate {until int value bool}
         muxvoice/set_deafen {enabled bool}
         muxvoice/set_hand {raised bool}
