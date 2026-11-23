@@ -82,6 +82,11 @@ test jsonify-mux-guests-and-a-meetings-link {a room's and a card's guests cross 
              [$c convert mux/create {room r@m channels {} invite {id {} token T uri xmpp:r@m expire 7 counter 0 uses 0 revoked 0}} string]
     } -result {{{"jid":"r@m","guests":true}} {{"name":"N","guests":false,"expire":5}} {{"room":"r@m","channels":[],"invite":{"id":"","token":"T","uri":"xmpp:r@m","expire":7,"counter":0,"uses":0,"revoked":false}}}}
 
+test jsonify-mux-invites-uses-left-is-a-number {an invite's uses_left crosses as a number where the room counts uses, and is absent where it does not (since 1.3.0-beta7)} \
+    -body {
+        ::tacky::core::wire::jsonify convert mux/invites {{id a counter 0 uses 1 uses_left 0} {id b counter 0 uses 2}} string
+    } -result {[{"id":"a","counter":0,"uses":1,"uses_left":0},{"id":"b","counter":0,"uses":2}]}
+
 test jsonify-storage-lock-info-is-an-object {lock_info, which storage info delegates to, crosses as the same object} \
     -body {
         ::tacky::core::wire::jsonify convert storage/lock_info {status unlocked slots {} autolock 0 hardware {}} string

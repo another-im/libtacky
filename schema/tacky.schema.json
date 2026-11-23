@@ -1827,7 +1827,7 @@
       "doc": "A MUX invite (a XEP-0488 token with MUX's extension).",
       "kind": "object",
       "fields": {
-        "counter": {"type": "int", "doc": "Its uses as granted; 0 for unlimited."},
+        "counter": {"type": "int", "doc": "Its `counter` as the room says it: the uses granted on a link just made, the uses left in `invites`; 0 also when unbounded (see uses_left)."},
         "creator": {"type": "jid", "doc": "Who made it."},
         "delay": {"type": "int", "doc": "Its lifetime in seconds as granted."},
         "expire": {"type": "timestamp_us", "doc": "When it expires; 0 for never."},
@@ -1839,7 +1839,8 @@
         "scope": {"type": "jid", "doc": "The channel it opens besides the room; empty for the room alone."},
         "token": {"type": "string", "doc": "The token; only when just made (the room keeps its hash alone)."},
         "uri": {"type": "string", "doc": "The xmpp: link, xmpp:ROOM?join;password=TOKEN; only when just made."},
-        "uses": {"type": "int", "doc": "How many times it was used."}
+        "uses": {"type": "int", "doc": "How many times it was used."},
+        "uses_left": {"type": "int", "doc": "How many more people it admits (its `counter`), 0 once used up; absent when it has no count. Since 1.3.0-beta7."}
       }
     },
     "MuxJoined": {

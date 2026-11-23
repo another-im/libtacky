@@ -320,7 +320,8 @@ proc ::tacky::mux::invite {token} {
         delay [Int [dict getdef $ta delay 0]] counter [Int [dict getdef $ta counter 0]] \
         uses [Int [dict getdef $ia uses 0]] scope [dict getdef $ia scope ""] \
         grant [dict getdef $ia grant ""] label [dict getdef $ia label ""] \
-        creator [dict getdef $ta creator ""] revoked [Bool [dict getdef $ia revoked 0]]
+        creator [dict getdef $ta creator ""] revoked [Bool [dict getdef $ia revoked 0]] \
+        {*}[expr {[dict exists $ta counter] ? [list uses_left [Int [dict get $ta counter]]] : ""}]
 }
 
 proc ::tacky::mux::room_info {jid stanza} {

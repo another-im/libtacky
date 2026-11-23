@@ -347,7 +347,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mux_overwrite {allow list deny list until int}
         mux_overwrites {overwrites {list mux_overwrite}}
         mux_hat    {hue double position int permissions list}
-        mux_invite {expire int delay int counter int uses int revoked bool}
+        mux_invite {expire int delay int counter int uses int uses_left int revoked bool}
         mux_preview {members int online int expire int guests bool}
         groupcall_voice {since int self_mute bool self_deaf bool server_mute bool server_mute_camera bool server_mute_screen bool server_deaf bool camera bool screen bool hand bool hand_since int speaker bool}
         muxvoice_info {participants int max int video bool screen bool stage bool}

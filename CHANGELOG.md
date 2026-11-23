@@ -17,8 +17,10 @@ Host-visible
   are read; `mux create` and `update_room` take `-guests`; a meeting
   (`-template meeting`) answers its invite link as MuxCreated.invite
   (token, uri, expire; no id); `mux revoke_invite` takes `-token` (a
-  token or its whole link) as well as `-id`. A host builds a guest's
-  web link from the same token.
+  token or its whole link) as well as `-id`; MuxInvite.uses_left is the
+  uses a link has left (its `counter` in `invites`, 0 once used up),
+  absent when it has no count, where `counter` reads 0 for both. A host
+  builds a guest's web link from the same token.
 - `message forward -files` (since 1.3.0-beta7): only the files at
   those 0-based places of Message.content.attachments go, in the
   message's order, one forward each as an album goes; the original's

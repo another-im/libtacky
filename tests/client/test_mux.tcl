@@ -812,6 +812,21 @@ test mux-invites-list-and-revoke-by-id \
             [xsearch [Payload [asked revoke]] invite -get @id]
     } -result {{{a1 {} 2 0} {a0 {} 0 1}} {} a1}
 
+test mux-invites-say-the-uses-left \
+    {invites answers uses_left from a token's counter (the uses left as the room lists them), 0 for a used-up link and none for an unbounded one, where counter alone reads 0 for both} \
+    {*}$m2_env -body {
+        on tokens {apply {{iq p} {
+            ok [j tokens -ns $::NS_TOKEN {
+                j token -delay 60 -counter 4 -creator user@test.example.com { j invite -ns $::NS -id b1 -uses 1 }
+                j token -delay 60 -counter 0 -creator user@test.example.com { j invite -ns $::NS -id b2 -uses 1 }
+                j token -delay 60 -creator user@test.example.com { j invite -ns $::NS -id b3 -uses 7 }
+            }]
+        }}}
+        lmap i [call invites -room $ROOM] {
+            list [dict get $i id] [dict get $i counter] [dict get $i uses] [dict getdef $i uses_left none]
+        }
+    } -result {{b1 4 1 4} {b2 0 1 0} {b3 0 7 none}}
+
 test mux-preview-reads-the-room-info-card \
     {preview sends the token of a link and answers the #room-info card} \
     {*}$m2_env -body {
