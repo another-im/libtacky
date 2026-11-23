@@ -51,7 +51,9 @@
 # newest message and stop at a threshold, leaving a gap below.
 #   place:   `hole add $jid $direction $anchorTs`
 #   remove:  `hole remove` (RSM-complete), `hole removeBetween` (post-MAM
-#            sweep), or implicitly when `store` proves overlap with cache.
+#            sweep), `hole removeAboveArchived` (the same sweep for every
+#            1:1 chat with an archived row, one statement), or implicitly
+#            when `store` proves overlap with cache.
 # Older/newer sense is positional, from where the hole's timestamp falls.
 #
 # === Pagination ===
