@@ -1756,8 +1756,11 @@ snit::type tacky_muc {
     # answered together); as another nick it supersedes the first, whose
     # -onerror says so.
     method join {args} {
-        array set opts {-password "" -history {} -command "" -onerror ""}
+        array set opts {-nick "" -password "" -history {} -command "" -onerror ""}
         array set opts $args
+        # An anonymous account's nick (account add -nick, since 1.3.0-beta7)
+        # is every join's when the host names none.
+        if {$opts(-nick) eq "" && ![catch {$client cget -nick} n]} { set opts(-nick) $n }
         set opts(-onerror) [tacky_onerror $client muc join $opts(-command) $opts(-onerror)]
         set opts(-jid) [jid norm $opts(-jid)]
         if {$opts(-history) eq "" && ([$self ArchiveRead $opts(-jid)]

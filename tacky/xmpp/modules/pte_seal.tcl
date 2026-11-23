@@ -246,6 +246,9 @@ snit::type tacky_pte_seal {
         set NoSealLogged 0
         set NoPepLogged 0
         $self OnDown
+        # An anonymous account (since 1.3.0-beta7) has nothing of its own in
+        # PEP to read, nor any list to seal.
+        if {![catch {$client anonymous} anon] && $anon} return
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $NS_KEYS
         }] -command [mymethod OnKeysResult]
@@ -955,6 +958,8 @@ snit::type tacky_pte_list {
         set Live 1
         set Asked 0
         if {$options(-lazy) ne "" && ![{*}$options(-lazy)]} return
+        # Nor an anonymous account's lists (since 1.3.0-beta7).
+        if {![catch {$client anonymous} anon] && $anon} return
         $self Read
     }
 

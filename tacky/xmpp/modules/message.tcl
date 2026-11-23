@@ -774,10 +774,14 @@ snit::type tacky_message {
         set MdsKnown 0
         set MdsAnswered 0
         set SeedOwn {}
-        $client iq request -type get \
-            -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
-                j items -node urn:xmpp:mds:displayed:0
-            }] -command [mymethod OnMdsItems]
+        # An anonymous account (since 1.3.0-beta7) has no other device to
+        # have read anything, and no archive of its own to walk (DoCatchup).
+        if {[catch {$client anonymous} anon] || !$anon} {
+            $client iq request -type get \
+                -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:mds:displayed:0
+                }] -command [mymethod OnMdsItems]
+        }
         # RetryPending runs from OnCatchup, not here. Catchup confirms
         # whatever the server actually archived, so the retry only has to
         # deal with what genuinely never landed - and by then omemo's
@@ -1174,8 +1178,11 @@ snit::type tacky_message {
         set CatchupRetried 0
         # Whether the account has an archive at all, asked beside the walk
         # (OnOwnFeatures): one known to have none is not asked.
-        $self NeedOwnFeatures
-        if {$AccountArchive eq "0"} {
+        # An anonymous account's archive is not walked: nothing of the
+        # account is kept (since 1.3.0-beta7); its rooms are their own.
+        set anon [expr {![catch {$client anonymous} a] && $a}]
+        if {!$anon} { $self NeedOwnFeatures }
+        if {$AccountArchive eq "0" || $anon} {
             $self SettleNoArchive [dict create counts {} mins {} floor "" mode forward \
                 run [dict get $CatchupInFlight ""]]
             return

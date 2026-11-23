@@ -100,7 +100,11 @@ Pipelining, iap.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are
 booleans, 0 by default: `-happy-eyeballs 1` has the core race each SRV
 priority's targets, and `-iap 1` sends a redial's SASL2 `<authenticate/>`
 with the stream open where an earlier stream advertised a config version
-(both since 1.2.0).
+(both since 1.2.0). `-anonymous 1` (since 1.3.0-beta7) signs in with SASL
+ANONYMOUS (RFC 4505) and nothing else, no username or password: Ready
+checks only the bound JID's domain, the server having picked the
+localpart, and an offer without ANONYMOUS ends in `auth_error` with the
+condition `no-anonymous` (sasl.tcl's header).
 
 ## Files and owners
 

@@ -1,0 +1,153 @@
+# Anonymous accounts (tacky/xmpp/modules/account.tcl's "Anonymous
+# accounts", since 1.3.0-beta7; the guests of 2026-11-23): `account add -acc
+# DOMAIN -anonymous 1 -nick N` keeps its row in memory only, builds a client
+# over a temporary store that signs in with SASL ANONYMOUS, tells the JID
+# the server assigned with account <Ready>, joins rooms under the nick,
+# reads nothing of an account that has nothing (roster, bookmarks, archive,
+# OMEMO, push), and `account remove` forgets all of it.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+proc the_backend {} { return [info object namespace ::tacky]::backend }
+proc store_of_accounts {} { return [[the_backend] account cget -store] }
+
+# The events captured for EVENT of MODULE, each as its args dict.
+proc captured {module event} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq $module && [lindex $e 1] eq $event} {
+            lappend out [lrange $e 2 end]
+        }
+    }
+    return $out
+}
+
+# The namespaces of the payloads the account's conn wrote.
+proc written_ns {client} {
+    set out {}
+    foreach st [$client.conn get_written] {
+        foreach c [dict get $st children] {
+            lappend out [dict get $c ns]
+            foreach cc [dict get $c children] { lappend out [dict get $cc ns] }
+        }
+    }
+    return [lsort -unique $out]
+}
+
+set guest_env [tacky_env -mock conn -capture-emit 1]
+
+# Added and enabled, the server's bind (a random localpart) and ready fired.
+proc guest_up {{jid 4f2a9c@example.com/r1}} {
+    tacky account add -acc example.com -anonymous 1 -nick Guest
+    tacky account enable -acc example.com
+    set c [tacky client example.com]
+    $c.conn configure -bound-jid $jid
+    $c.conn fire_bound
+    $c.conn fire_ready 0
+    return $c
+}
+
+test anonymous-add-is-listed-and-kept-in-memory {an anonymous add is listed and answered by get (anonymous 1, the nick, no password) under its domain, announced with <Added>, and makes no row in accounts.db} \
+    {*}$guest_env -body {
+        tacky account add -acc Example.COM -anonymous 1 -nick Guest
+        set row [tacky account get -acc example.com]
+        list [tacky account list] [tacky account exists -acc example.com] \
+            [dict get $row anonymous] [dict get $row nick] [dict get $row password] [dict get $row enabled] \
+            [tacky account get -acc example.com -field nick] \
+            [captured account <Added>] [[store_of_accounts] account_find example.com]
+    } -result {example.com 1 1 Guest {} 0 Guest {{-acc example.com}} {}}
+
+test anonymous-add-refuses-what-it-cannot-be {an anonymous add needs a domain and a nick and takes no credential; -nick on an account that is not anonymous is refused; nothing is left behind by a refusal} \
+    {*}$guest_env -body {
+        set out {}
+        foreach args {
+            {-acc example.com -anonymous 1}
+            {-acc example.com -anonymous 1 -nick " "}
+            {-acc user@example.com -anonymous 1 -nick Guest}
+            {-acc example.com -anonymous 1 -nick Guest -password secret}
+            {-acc example.com -anonymous 1 -nick Guest -token t}
+            {-acc user@example.com -password pw -nick Guest}
+        } {
+            set failed [catch {tacky account add {*}$args} msg]
+            set colon [string first : $msg]
+            lappend out $failed [expr {$colon < 0 ? $msg : [string range $msg 0 $colon]}]
+        }
+        lappend out [tacky account list]
+    } -result {1 {-nick is required:} 1 {Invalid nick:} 1 {Invalid domain:} 1 {Invalid field:} 1 {Invalid field:} 1 {-nick is an anonymous account's (-anonymous 1)} {}}
+
+test anonymous-enable-signs-in-anonymously-on-a-throwaway-store {the client of an anonymous account signs in with -anonymous 1 and no username or password, its store a temporary file of its own deleted with it, and its JID the domain until the server binds one} \
+    {*}$guest_env -body {
+        tacky account add -acc example.com -anonymous 1 -nick Guest
+        tacky account enable -acc example.com
+        set c [tacky client example.com]
+        list [$c.conn cget -anonymous] [$c.conn cget -username] [$c.conn cget -password] \
+            [$c cget -store-throwaway] [file exists [$c cget -store-path]] [$c cget -jid] \
+            [$c anonymous] [tacky account list -enabled 1] [captured account <Enabled>]
+    } -result {1 {} {} 1 1 example.com 1 example.com {{-acc example.com}}}
+
+test anonymous-ready-tells-the-assigned-jid {at the server's bind, account <Ready> carries the JID it assigned, full and bare, with the nick, and every event keeps the domain as -acc} \
+    {*}$guest_env -body {
+        set c [guest_up]
+        set ready [captured account <Ready>]
+        set accs [lsort -unique [lmap e $::_emitted {
+            if {![dict exists [lrange $e 2 end] -acc]} continue
+            dict get [lrange $e 2 end] -acc
+        }]]
+        list $ready [$c cget -jid] $accs
+    } -result {{{-acc example.com -jid 4f2a9c@example.com -full 4f2a9c@example.com/r1 -nick Guest}} 4f2a9c@example.com/r1 example.com}
+
+test anonymous-session-reads-and-publishes-nothing-of-the-account {a ready anonymous session asks for no roster, no bookmarks, no archive of the account and no read positions, registers no push and publishes no OMEMO device (nor any key), and its OMEMO is off for every chat} \
+    {*}$guest_env -body {
+        set c [guest_up]
+        update
+        set ns [written_ns $c]
+        set bad {}
+        foreach n {jabber:iq:roster urn:xmpp:bookmarks:1 storage:bookmarks jabber:iq:private urn:xmpp:mam:2
+                   urn:xmpp:push:0 urn:xmpp:mds:displayed:0 eu.siacs.conversations.axolotl urn:xmpp:omemo:2
+                   http://jabber.org/protocol/pubsub} {
+            if {$n in $ns} { lappend bad $n }
+        }
+        list $bad [$c omemo IsEnabled friend@example.org] [$c omemo IsEnabled room@conference.example.com]
+    } -result {{} 0 0}
+
+test anonymous-room-joins-take-the-nick {a muc join that names no nick goes in under the anonymous account's, one that names a nick under that; setting the nick moves the next join} \
+    {*}$guest_env -body {
+        set c [guest_up]
+        $c.conn clear
+        tacky muc join -acc example.com -jid lobby@conference.example.com
+        tacky muc join -acc example.com -jid other@conference.example.com -nick Named
+        tacky account set -acc example.com -nick Second
+        tacky muc join -acc example.com -jid third@conference.example.com
+        set tos {}
+        foreach st [$c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [dict exists $st attrs to]} {
+                lappend tos [dict get $st attrs to]
+            }
+        }
+        list [lsearch -all -inline -glob $tos *@conference.example.com/*] [tacky account get -acc example.com -field nick]
+    } -result {{lobby@conference.example.com/Guest other@conference.example.com/Named third@conference.example.com/Second} Second}
+
+test anonymous-remove-forgets-everything {account remove (a guest's logout) closes the session, deletes the temporary store and forgets the account: not listed, not answered, <Removed>; a new add starts afresh} \
+    {*}$guest_env -body {
+        set c [guest_up]
+        set path [$c cget -store-path]
+        tacky account remove -acc example.com
+        set r [list [file exists $path] [tacky account list] [tacky account exists -acc example.com] \
+            [info commands $c] [captured account <Removed>]]
+        tacky account add -acc example.com -anonymous 1 -nick Again
+        lappend r [tacky account get -acc example.com -field enabled] [tacky account get -acc example.com -field nick]
+    } -result {0 {} 0 {} {{-acc example.com}} 0 Again}
+
+test anonymous-beside-a-stored-account {an anonymous account on a domain where a stored account lives is listed beside it and leaves its row alone; the stored account's own events keep its JID} \
+    {*}$guest_env -body {
+        tacky account add -acc user@example.com -password pw
+        tacky account add -acc example.com -anonymous 1 -nick Guest
+        set before [tacky account get -acc user@example.com]
+        set listed [lsort [tacky account list]]
+        tacky account remove -acc example.com
+        list $listed [dict get $before anonymous] [dict get $before nick] \
+            [tacky account list] [expr {[[store_of_accounts] account_find user@example.com] ne ""}]
+    } -result {{example.com user@example.com} 0 {} user@example.com 1}
+
+cleanupTests

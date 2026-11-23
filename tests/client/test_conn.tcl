@@ -469,6 +469,28 @@ test conn-auth-error-fires-onautherror {an auth failure emits <AuthError> and fi
         list [emitted <AuthError> -message] $_tauth_err [c state]
     } -result {{{authentication failed: not-authorized}} {{authentication failed: not-authorized}} disconnected}
 
+test conn-anonymous-is-handed-to-the-session {-anonymous 1 reaches the session's settings (SASL ANONYMOUS, since 1.3.0-beta7); a conn that is not anonymous says nothing of it} \
+    {*}$common \
+    -body {
+        c connect
+        set before [dict exists [mocksession::config [h]] -anonymous]
+        c configure -anonymous 1 -username "" -password ""
+        c connect
+        set scfg [mocksession::config [h]]
+        list $before [dict get $scfg -anonymous] [dict get $scfg -username] [dict get $scfg -password]
+    } -result {0 1 {} {}}
+
+test conn-auth-error-code-no-anonymous {an anonymous session's server that offers no ANONYMOUS (the session's condition no-anonymous) is <AuthError> -code NO_ANONYMOUS, for a host to say guests cannot join there; every other refusal carries -code ""} \
+    {*}$common \
+    -body {
+        c configure -anonymous 1 -username "" -password ""
+        c connect
+        mocksession::event [h] {type auth_error reason {authentication failed: the server offers no ANONYMOUS (RFC 4505), and this account signs in anonymously} condition no-anonymous}
+        c connect
+        mocksession::event [h] {type auth_error reason {authentication failed: not-authorized} condition not-authorized}
+        emitted <AuthError> -code
+    } -result {NO_ANONYMOUS {}}
+
 test conn-conflict-fires-onresourceconflict {a bind <conflict/> fires -onresourceconflict, not -onautherror} \
     {*}$common \
     -body {

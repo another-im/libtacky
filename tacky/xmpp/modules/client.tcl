@@ -159,6 +159,17 @@ snit::type tacky_client {
     # Full JID assigned by the server after binding
     option -jid -default ""
 
+    # An anonymous account (account.tcl's, since 1.3.0-beta7): the session
+    # signs in with SASL ANONYMOUS, the server names the JID, and -jid is
+    # the domain until it does. -account is then the key the host named the
+    # account by (the domain), every event's -acc and what the account
+    # object is asked about, while -jid follows each bind; "" for every
+    # other account, whose key is its bare JID. -nick is the nick every room
+    # join takes when the host names none (muc.tcl DefaultNick).
+    delegate option -anonymous to conn
+    option -account -default "" -readonly yes
+    option -nick -default ""
+
     # The store's raw key: the DEK tacky_storage unwrapped for the per-account
     # files (accounts.db's own on a store that was never split, the main
     # tier's on one that was); "" for a plaintext or transient store. A
@@ -564,7 +575,8 @@ snit::type tacky_client {
         set ModulesFresh 0
         set ReadyAdopted 1
         set options(-jid) [$self BoundJid]
-        catch {$options(-owner) account OAuthSignedIn [jid bare $options(-jid)]}
+        $self AnonymousReady
+        catch {$options(-owner) account OAuthSignedIn [$self AccountKey]}
         $iq live 1
         $bus publish <Ready>
         set replay [concat [dict values $LedgerSubs] [dict values $Ledger]]
@@ -784,7 +796,11 @@ snit::type tacky_client {
         }
 
         $self configurelist $args
-        set options(-jid) [NormJid "[$conn cget -username]@[$conn cget -host]"]
+        if {[$conn cget -anonymous]} {
+            set options(-jid) [NormJid [$conn cget -host]]
+        } else {
+            set options(-jid) [NormJid "[$conn cget -username]@[$conn cget -host]"]
+        }
 
         if {$options(-store) ne ""} {
             set store $options(-store)
@@ -1182,7 +1198,31 @@ snit::type tacky_client {
             }
         }
         $bus publish ${module}:${event} {*}$args
-        tacky emit $module $event -acc [jid bare $options(-jid)] {*}$args
+        tacky emit $module $event -acc [$self AccountKey] {*}$args
+    }
+
+    # The key of the account this client is: what every event's -acc says
+    # and what the account object is asked about. The bare JID, but for an
+    # anonymous account, which keeps the key the host added it under while
+    # the server picks a JID at each bind (-account).
+    method AccountKey {} {
+        if {$options(-account) ne ""} { return $options(-account) }
+        return [jid bare $options(-jid)]
+    }
+
+    # An anonymous account's session is up: account <Ready> tells the host
+    # the JID the server assigned (a fresh bind may assign another) and the
+    # nick (since 1.3.0-beta7). Nothing for any other account.
+    method AnonymousReady {} {
+        if {![$self anonymous]} return
+        $self emit account <Ready> -jid [jid bare $options(-jid)] -full $options(-jid) \
+            -nick $options(-nick)
+    }
+
+    # 1 for an anonymous account: a guest's session, nothing of it kept.
+    method anonymous {} {
+        if {$conn eq "" || [catch {$conn cget -anonymous} a]} { return 0 }
+        return [expr {!!$a}]
     }
 
     # The JID the server bound, as `jid norm` writes it: the account's key
@@ -1243,11 +1283,12 @@ snit::type tacky_client {
             set WirePresence ""
         }
         set options(-jid) [$self BoundJid]
+        $self AnonymousReady
         set AckHeld 0
         # XEP-0493: signed in, so a later refusal of the OAuth token may be
         # renewed again (account.tcl OAuthTokenRejected). A backend without
         # the account module (a test's) has nothing to tell.
-        catch {$options(-owner) account OAuthSignedIn [jid bare $options(-jid)]}
+        catch {$options(-owner) account OAuthSignedIn [$self AccountKey]}
         $iq live 1
         if {!$resumed} {
             # XEP-0280: ask the server to carbon-copy messages sent and
@@ -1335,7 +1376,7 @@ snit::type tacky_client {
     # synchronous) conn tells the session, whose redials present the new
     # token from then on. An error here leaves them on the old one.
     method OnFastToken {token mechanism expiry} {
-        $options(-owner) account store_fast_token -acc [jid bare $options(-jid)] \
+        $options(-owner) account store_fast_token -acc [$self AccountKey] \
             -token $token -mechanism $mechanism -expiry $expiry
     }
 
@@ -1348,33 +1389,33 @@ snit::type tacky_client {
     # here: the session keeps it, and conn <AuthError> -relink 1 is the
     # user's cue to link the device again (account add_from_uri).
     method OnFastTokenRejected {condition token} {
-        $options(-owner) account clear_fast_token -acc [jid bare $options(-jid)] -token $token
+        $options(-owner) account clear_fast_token -acc [$self AccountKey] -token $token
     }
 
     # The token went out with this count (XEP-0484): stored beside it, so
     # the next process's first presentation counts on from it.
     method OnFastTokenUsed {token count} {
-        $options(-owner) account fast_token_used -acc [jid bare $options(-jid)] \
+        $options(-owner) account fast_token_used -acc [$self AccountKey] \
             -token $token -count $count
     }
 
     # XEP-0509: the config version and offer the session keeps changed (""
     # once dropped): stored for the next process (account.tcl StoreIapKept).
     method OnIapKept {kept} {
-        $options(-owner) account StoreIapKept [jid bare $options(-jid)] $kept
+        $options(-owner) account StoreIapKept [$self AccountKey] $kept
     }
 
     # XEP-0493: the server refused the OAuth access token. The account
     # object renews it with the refresh token when it holds one, and
     # forgets it otherwise.
     method OnOAuthTokenRejected {condition} {
-        $options(-owner) account OAuthTokenRejected [jid bare $options(-jid)] $condition
+        $options(-owner) account OAuthTokenRejected [$self AccountKey] $condition
     }
 
     # The session refused the server's certificate (CERTPIN): the account
     # object decides whether the user is asked again, and asks.
     method OnCertificateUntrusted {report} {
-        $options(-owner) account CertificateRejected [jid bare $options(-jid)] xmpp $report
+        $options(-owner) account CertificateRejected [$self AccountKey] xmpp $report
     }
 
     # Server rejected the bind with <conflict/> (our resource is already in
@@ -1387,7 +1428,7 @@ snit::type tacky_client {
             return
         }
         if {$Removed} return
-        set acc [jid bare $options(-jid)]
+        set acc [$self AccountKey]
         set new [$options(-owner) account reroll_resource -acc $acc]
         $conn configure -resource $new
         if {!$options(-enabled)} return
@@ -1400,7 +1441,7 @@ snit::type tacky_client {
     # its backoff, so the two stop replacing each other (RV26 H1).
     method OnReplaced {} {
         if {[llength $Unregistering] || $Removed} return
-        set acc [jid bare $options(-jid)]
+        set acc [$self AccountKey]
         set new [$options(-owner) account reroll_resource -acc $acc]
         $conn configure -resource $new
     }
@@ -1462,7 +1503,7 @@ snit::type tacky_client {
             return
         }
         $conn configure -password $newPassword
-        set acc [jid bare $options(-jid)]
+        set acc [$self AccountKey]
         $options(-owner) account set -acc $acc -password $newPassword
         if {$command ne ""} {
             {*}$command ""
@@ -1566,7 +1607,7 @@ snit::type tacky_client {
         set Unregistering {}
         set UnregisterId ""
         set Removed 1
-        set acc [jid bare $options(-jid)]
+        set acc [$self AccountKey]
         jlog inform "the server removed the account (XEP-0077); disabling it" -obj $self
         if {[catch {$options(-owner) account disable -acc $acc} err]} {
             jlog warn "the removed account was not disabled: $err" -obj $self

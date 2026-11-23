@@ -1599,3 +1599,64 @@ test scram-keys-kept-per-session-and-dropped-with-the-password {the SCRAM keys a
 } -cleanup {
     cut
 } -result {1 sha-256 4096 1 1 1 {}}
+
+# -- SASL ANONYMOUS (RFC 4505), since 1.3.0-beta7 ------------------------------
+
+test anonymous-rfc-6120-signs-in-and-takes-the-servers-jid {an anonymous session offered PLAIN, SCRAM and ANONYMOUS over RFC 6120 says ANONYMOUS with the empty message "=", no username anywhere, and the JID the bind answers, a localpart the server chose, is the ready one} -body {
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    feats [mechs SCRAM-SHA-256 PLAIN ANONYMOUS]
+    set a [lindex [out] 0]
+    set r [list [shape [list $a]] [dict get $a body]]
+    el "<success xmlns='$NS_SASL'/>"
+    mockstream::header [arig::h] {id s2}
+    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    set iq [lindex [out] 0]
+    el "<iq type='result' id='[attr $iq id]'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>17a3f0c2@example.test/desk</jid></bind></iq>"
+    set ready [lindex [of [notable] ready] 0]
+    lappend r [dict get $ready jid] [dict get [st link] sasl_mechanism]
+} -result {auth:ANONYMOUS = 17a3f0c2@example.test/desk ANONYMOUS}
+
+test anonymous-sasl2-asks-for-no-token-and-binds-inline {over SASL2 the anonymous <authenticate/> names ANONYMOUS with an initial response of "=", Bind 2 inline, no FAST token presented or asked for even with one configured, no upgrade; the authorization identifier the success carries is the ready JID} -body {
+    arig::new -anonymous 1 -username "" -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE
+    arig::open
+    feats [sasl2 1 "" {PLAIN ANONYMOUS}]
+    set a [lindex [out] 0]
+    set r [list [attr $a mechanism] [body [child $a initial-response $NS_SASL2]] \
+        [expr {[child $a bind $NS_BIND2] ne ""}] [child $a request-token $NS_FAST] [child $a fast $NS_FAST]]
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>x9k2@example.test/abc</authorization-identifier><bound xmlns='$NS_BIND2'/></success>"
+    set ev [notable]
+    lappend r [lmap e $ev {dict get $e type}] [dict get [lindex [of $ev ready] 0] jid]
+} -result {ANONYMOUS = 1 {} {} ready x9k2@example.test/abc}
+
+test anonymous-without-anonymous-offered-sends-nothing {a server offering no ANONYMOUS ends an anonymous session's authentication with the reason and the condition no-anonymous, over RFC 6120 and SASL2, and no credential is tried} -body {
+    set r {}
+    foreach f [list [mechs SCRAM-SHA-256 PLAIN] [sasl2 0 "" {PLAIN}]] {
+        arig::new -anonymous 1 -username "" -password ""
+        arig::open
+        feats $f
+        set e [lindex [of [notable] auth_error] 0]
+        lappend r [llength [out]] [dict get $e reason] [dict get $e condition]
+    }
+    set r
+} -result {0 {authentication failed: the server offers no ANONYMOUS (RFC 4505), and this account signs in anonymously} no-anonymous 0 {authentication failed: the server offers no ANONYMOUS (RFC 4505), and this account signs in anonymously} no-anonymous}
+
+test anonymous-bound-to-another-domain-is-refused {the server picks the localpart of an anonymous session, not the domain: a JID on another domain, or one without a localpart, is refused as an unexpected bind} -body {
+    set r {}
+    foreach got {someone@other.test/abc example.test/abc} {
+        arig::new -anonymous 1 -username "" -password ""
+        arig::open
+        feats [sasl2 0 "" {ANONYMOUS}]
+        out
+        el "<success xmlns='$NS_SASL2'><authorization-identifier>$got</authorization-identifier><bound xmlns='$NS_BIND2'/></success>"
+        set e [lindex [notable] 0]
+        lappend r [dict get $e type] [dict get $e reason]
+    }
+    set r
+} -result {auth_error {Server bound an unexpected JID} auth_error {Server bound an unexpected JID}}
+
+test anonymous-pick-in-the-clear-and-under-an-exception {ANONYMOUS sends no secret, so it is taken on a stream in the clear and under a certificate exception, where PLAIN and unbound SCRAM are not; a session that is not anonymous never picks it, even when it is all there is} -body {
+    list [pick [mechs PLAIN ANONYMOUS] {encrypted 0 tls_version ""} {} -anonymous 1] \
+        [pick [mechs SCRAM-SHA-256 ANONYMOUS] {exception 1} {} -anonymous 1] \
+        [pick [mechs ANONYMOUS]]
+} -result {ANONYMOUS ANONYMOUS {error {no supported SASL mechanism offered}}}

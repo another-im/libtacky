@@ -472,8 +472,8 @@ Events:
 
 The account list: add, change, enable and remove accounts, and link a second device (account.tcl).
 
-    account add {acc: jid, domain?: string, fast_token?: string, host?: string, i2p?: bool,
-                 oauth_client_id?: string, oauth_client_secret?: string,
+    account add {acc: jid, anonymous?: bool, domain?: string, fast_token?: string, host?: string,
+                 i2p?: bool, nick?: string, oauth_client_id?: string, oauth_client_secret?: string,
                  oauth_refresh_token?: string, oauth_token?: string, oauth_token_endpoint?: string,
                  password?: string, port?: int|string, proxy?: string, tls?: string, token?: string,
                  token-mechanism?: string, tor?: bool, user-agent-id?: string, username?: string,
@@ -497,9 +497,9 @@ The account list: add, change, enable and remove accounts, and link a second dev
     account parse_uri {uri: string}                             -> XmppLink
     account remove {acc: jid}
     account server_info {acc: jid}                              -> ServerInfo
-    account set {acc: jid, domain?: string, host?: string, i2p?: bool, password?: string,
-                 port?: int|string, proxy?: string, tls?: string, tor?: bool, username?: string,
-                 websocket_url?: string}
+    account set {acc: jid, domain?: string, host?: string, i2p?: bool, nick?: string,
+                 password?: string, port?: int|string, proxy?: string, tls?: string, tor?: bool,
+                 username?: string, websocket_url?: string}
     account trust_certificate {acc: jid, host: string, sha256: string} -> CertificatePin
     account unregister {acc: jid}                               -> string
     account untrust_certificate {acc: jid, host: string}        -> string
@@ -509,9 +509,9 @@ The account list: add, change, enable and remove accounts, and link a second dev
     CertificateTrust = {expired: bool, host: string, ignore_sha256: string,
                         ignore_until: timestamp_s, ignored_at: timestamp_s, sha256: string,
                         trusted_at: timestamp_s}
-    AccountInfo = {enabled: bool, acc?: string, fast_token_count?: int, host?: string, i2p?: bool,
-                   jid?: jid, oauth_client_id?: string, oauth_client_secret?: string,
-                   oauth_refresh_token?: string, oauth_token?: string,
+    AccountInfo = {enabled: bool, acc?: string, anonymous?: bool, fast_token_count?: int,
+                   host?: string, i2p?: bool, jid?: jid, nick?: string, oauth_client_id?: string,
+                   oauth_client_secret?: string, oauth_refresh_token?: string, oauth_token?: string,
                    oauth_token_endpoint?: string, password?: string, port?: int, proxy?: string,
                    resource?: string, tls?: string, tor?: bool, websocket_url?: string, ...}
     DeviceLink = {jid: jid, mech: string, omemo_device: int, omemo_fingerprint: string,
@@ -543,7 +543,7 @@ The account list: add, change, enable and remove accounts, and link a second dev
     XmlConsoleState = {backlog: [XmlConsoleLine], enabled: bool}
     XmlConsoleLine = {bytes: int, dir: string, ts: timestamp_ms, xml: string}
 
-- `add`: Create the account, or update its fields when it exists; with -token, the linked-device form, and with -oauth_token the OAuth form (no password either way). A notify: a bad password comes back as `conn <AuthError>`, not as a reply.
+- `add`: Create the account, or update its fields when it exists; with -token, the linked-device form, and with -oauth_token the OAuth form (no password either way); since 1.3.0-beta7, with -anonymous 1, the anonymous form: a guest's account on the server's own domain, signed in with SASL ANONYMOUS (RFC 4505), kept in memory only and forgotten at `account remove`. A notify: a bad password comes back as `conn <AuthError>`, not as a reply.
 - `add_from_uri`: Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is. Since 1.0.0-beta7 a login link may also carry the showing device's OMEMO device id, fingerprint and a one-time secret (`omemo`, `ofp`, `osec`, all three or none; a link with only some, or malformed ones, is refused): the account's client verifies that device once our server serves exactly that key for it, and proves its own key back to it (omemolink; omemo \<LinkVerified\>, or \<LinkVerifyFailed\> when the key differs).
 - `certificates`: The certificates the user accepted for the account although they do not verify: one entry per host, its pin and/or its exception.
 - `change_password`: Change the account's password at the server (XEP-0077). A server that answers with its password-change form (3.3) is sent it filled, once, with the username, the current password and the new one; a form asking for anything else is an error naming it.
@@ -559,7 +559,7 @@ The account list: add, change, enable and remove accounts, and link a second dev
 - `oauth_finish`: Finish the OAuth sign-in oauth_begin started, from what the redirect brought back: `url`, the whole URL the browser came back to (since 1.0.0-beta7; its query and fragment are read, an `error` there fails the sign-in with the server's words), or the `code` and `state`. Checks the state; in the code flow exchanges the code (with the PKCE verifier) for the account's tokens, in ejabberd's implicit flow takes the bearer access token (its scope must hold sasl_auth); stores them (creating the account, with no password, when there is none) and signs in when the account is new or enabled. Answers the bare JID. Errors: no sign-in under way, the state does not match, the authorization server answered an error, a token that is not bearer or lacks sasl_auth, the token endpoint refused the code, an oauth_pending refused.
 - `outage_status`: XEP-0455 Service Outage Status: the status addresses the account's server lists in its disco#info (a urn:xmpp:sos:0 form's external-status-addresses, recorded on every fresh session, replaced when they change and dropped when the form goes) and the last status fetched from one of them. A fetch is made when a connect fails with a transport error (never an auth refusal) and addresses are known: once per failure burst and at most once every 5 minutes, over the library's HTTPS as the account, https addresses only, each in turn until one answers. Before any fetch the status fields are false, 0 or empty.
 - `parse_uri`: What an xmpp: link does, read without acting on it: a device sign-in link (`?login`), a registration link (`?register`, an XEP-0445 invitation when it carries `preauth`) or a XEP-0379 contact invitation (`?roster`, with `ibr=y` when its token also registers an account), and since 1.2.0 any other query type of XEP-0147's registry with its parameters (XmppLink's `params`). Fails on a query type not in the registry, a path that is no address for those, a link naming no server or account, percent-encoding that does not decode, or a token that is empty, longer than 1024 characters or holds a space or control character.
-- `remove`: Remove the account and its local data.
+- `remove`: Remove the account and its local data. An anonymous account (since 1.3.0-beta7) is forgotten whole: its session closed, its temporary store deleted; this is a guest's logout.
 - `server_info`: What the account's server is and does, for a "server info" screen like Conversations': the connection as negotiated (transport, TLS, SASL, SM), the server's software (XEP-0092, asked with a 5 s bound and left out when it does not say), its disco#info with the XEP-0128 forms, a checklist of the XEPs a client cares about, each read from what the session already learned (stream features, the server's and the account's disco#info, the domain's services) and never guessed, HTTP upload, push, and the caps this client advertises. Answers within about 5 s whatever the server does; what is not known yet is false or empty.
 - `set`: Change stored fields of an existing account without enabling or creating anything.
 - `trust_certificate`: Pin the exact certificate a `<CertificateUntrusted>` named for its host, until removed; an exception held there ends, and an enabled account reconnects. Only that certificate is accepted on the host, whatever the verification said of it (issuer, expiry, name); the TLS handshake's signature is still checked. The browser build cannot honour it: the page's TLS is the browser's.
@@ -572,7 +572,7 @@ Internal, the modules' own plumbing rather than an API: `clear_fast_token`, `fas
 
 `CertificateTrust`: One host's entry in `account certificates` or `setting certificates`: the pin and/or the exception the user accepted. `expired`: The exception has ended. `ignore_sha256`: Since 1.2.0: the SHA-256 (AB:CD:...) of the one certificate the exception accepts, empty when there is none. An exception stored before 1.2.0-rc3 names none and reads as expired. `ignore_until`: The end of the exception, 0 when there is none. `ignored_at`: When the exception was taken, 0 when there is none. `sha256`: The pinned leaf's SHA-256 (AB:CD:...), empty when none is pinned. `trusted_at`: When it was pinned, 0 when not.
 
-`AccountInfo`: An account row. `fast_token_count`: How many times the account's XEP-0484 FAST token has been presented (its last `count`); null when no token is held or it was never presented. `host`: A TCP endpoint named by hand (schema v8), for a server whose XMPP host is not its domain: the host dialled in place of the domain ("" for none), its port (a number; null or absent for the default, 5222 or 5223 under direct TLS) and `tls`, `starttls` or `direct`, "" meaning STARTTLS. The URL above outranks them; with all of them unset the backend looks the domain up (SRV) and falls back to the domain. `i2p`: Since 1.0.0-rc8. Whether the account's connections go through I2P (account add's `i2p`). `oauth_client_id`: The OAuth client id the account's tokens were issued to (XEP-0493; RFC 7591 registration or the host's); "" for none. `oauth_client_secret`: The secret registration issued with oauth_client_id, sent with every token request (client_secret_post); "" for a public client. `oauth_refresh_token`: The OAuth refresh token that renews oauth_token when the server refuses it (RFC 6749 §6); "" for none. `oauth_token`: The OAuth 2.0 access token the account signs in with by OAUTHBEARER (XEP-0493), after a FAST token and before the password; "" for none. Forgotten when refused and not renewed. `oauth_token_endpoint`: The RFC 6749 token endpoint that renews the OAuth token; "" for none. `proxy`: The account's SOCKS5 proxy, `socks5://[user:pass@]host:port`, or "" to dial directly (account add's `proxy`). `tor`: Whether the account's connections go through Tor (account add's `tor`). `websocket_url`: The RFC 7395 WebSocket endpoint the backend dials instead of any TCP one; "" means none.
+`AccountInfo`: An account row. `anonymous`: Since 1.3.0-beta7. 1 for an anonymous account (account add -anonymous 1): `jid` is then its domain, and nothing but the endpoint fields and `nick` is set. `fast_token_count`: How many times the account's XEP-0484 FAST token has been presented (its last `count`); null when no token is held or it was never presented. `host`: A TCP endpoint named by hand (schema v8), for a server whose XMPP host is not its domain: the host dialled in place of the domain ("" for none), its port (a number; null or absent for the default, 5222 or 5223 under direct TLS) and `tls`, `starttls` or `direct`, "" meaning STARTTLS. The URL above outranks them; with all of them unset the backend looks the domain up (SRV) and falls back to the domain. `i2p`: Since 1.0.0-rc8. Whether the account's connections go through I2P (account add's `i2p`). `nick`: Since 1.3.0-beta7. An anonymous account's nick; "" for any other. `oauth_client_id`: The OAuth client id the account's tokens were issued to (XEP-0493; RFC 7591 registration or the host's); "" for none. `oauth_client_secret`: The secret registration issued with oauth_client_id, sent with every token request (client_secret_post); "" for a public client. `oauth_refresh_token`: The OAuth refresh token that renews oauth_token when the server refuses it (RFC 6749 §6); "" for none. `oauth_token`: The OAuth 2.0 access token the account signs in with by OAUTHBEARER (XEP-0493), after a FAST token and before the password; "" for none. Forgotten when refused and not renewed. `oauth_token_endpoint`: The RFC 6749 token endpoint that renews the OAuth token; "" for none. `proxy`: The account's SOCKS5 proxy, `socks5://[user:pass@]host:port`, or "" to dial directly (account add's `proxy`). `tor`: Whether the account's connections go through Tor (account add's `tor`). `websocket_url`: The RFC 7395 WebSocket endpoint the backend dials instead of any TCP one; "" means none.
 
 `DeviceLink`: What `account link_device` answers: the URI to show as a QR code and its parts. `omemo_device`: Since 1.0.0-beta7: this device's OMEMO device id the URI carries for the verification, 0 when it carries none (no OMEMO identity here). `omemo_fingerprint`: Since 1.0.0-beta7: the fingerprint of this device's identity key the URI carries (lowercase hex, as OmemoTrust's), "" when none.
 
@@ -617,6 +617,7 @@ Events:
                                     token?: string}
     account <Disabled> {acc?: jid}
     account <Enabled> {acc?: jid}
+    account <Ready> {acc: jid, full: string, jid: jid, nick: string}
     account <Removed> {acc?: jid}
     account <ServiceOutage> {acc: jid, active: bool, beginning: timestamp_s,
                              expected_end: timestamp_s, message: string, planned: bool, url: string}
@@ -626,6 +627,7 @@ Events:
 - `<CertificateUntrusted>`: A connection of the account refused the server's certificate (unknown issuer or self-signed, expired or not yet valid, a name it does not carry); the connect failed as before, and `trust_certificate` or `ignore_certificate_errors` is the user's answer. Emitted once per host, fingerprint and reason until the user answers or the account is enabled again (a registration: until the user answers or connects it again); the session's own retries do not repeat it. Never from the browser build, whose TLS is the page's. A request of no account (`http request`, the directory lookup) reports as `setting <CertificateUntrusted>` instead.
 - `<Disabled>`: An account was disabled.
 - `<Enabled>`: An account was enabled.
+- `<Ready>`: An anonymous account's session is up (since 1.3.0-beta7): on every fresh bind and resume, with the JID the server assigned, which a fresh bind may change. Not emitted for any other account (conn \<Bound\> is everyone's).
 - `<Removed>`: An account was removed.
 - `<ServiceOutage>`: XEP-0455: a status document was read from one of the server's status addresses after a connect failed with a transport error (`account outage_status` says when). Emitted on every fetch that read a document, an outage that is over (`active` false: the document is an empty object) included; a fetch that read nothing emits nothing and leaves its reason in `outage_status`'s `error`.
 - `<XmlConsole>`: One element of the account's stream, while `xml_console` has the console on: SASL, SASL2 and FAST payloads, the XEP-0198 resume id, passwords (XEP-0077, a room's), private data-form fields and an upload slot's Authorization header are `[redacted]`; an element over 64 KiB is cut there with a `[truncated: N of M bytes shown]` marker. Nothing is emitted while the console is off.
@@ -704,7 +706,7 @@ Internal, the modules' own plumbing rather than an API: `csi_supported`, `durabl
 
 Events:
 
-    conn <AuthError> {acc: jid, message?: string, relink?: bool, replaced?: bool}
+    conn <AuthError> {acc: jid, code?: string, message?: string, relink?: bool, replaced?: bool}
     conn <Bound> {acc: jid, jid: string}
     conn <ConnError> {acc: jid, message?: string}
     conn <Disconnected> {acc: jid, message?: string}
@@ -1420,7 +1422,7 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
     muc invite {acc: jid, jid: jid, to: jid, reason?: string}
     muc invite_links {acc: jid, jid: jid}                       -> [MucInviteLink]
     muc is_joined {acc: jid, jid: jid}                          -> bool
-    muc join {acc: jid, jid: jid, nick: string, history?: MucHistory, password?: string} -> MucJoined
+    muc join {acc: jid, jid: jid, history?: MucHistory, nick?: string, password?: string} -> MucJoined
     muc join_by_link {acc: jid, uri: string, nick?: string}     -> string
     muc kick {acc: jid, jid: jid, nick: string, reason?: string} -> string
     muc leave {acc: jid, jid: jid, status?: string}

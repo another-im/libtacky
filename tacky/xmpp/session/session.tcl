@@ -34,7 +34,9 @@ namespace eval ::tacky::xmpp::session {
     # the defaults the Rust session's settings had until 2026-10-07.
     # -iap (XEP-0509, iap.tcl) and -happy-eyeballs (XEP-0495, eyeballs.tcl)
     # are booleans since 1.1.6, spoken since 1.2.0; -iap is off by default,
-    # -happy-eyeballs on since 1.3.0.
+    # -happy-eyeballs on since 1.3.0. -anonymous 1 (since 1.3.0-beta7)
+    # signs in with SASL ANONYMOUS (RFC 4505) and nothing else, no
+    # username, the server naming the JID (sasl.tcl, Ready).
     variable Defaults {
         -domain "" -host "" -port "" -tls starttls -url ""
         -username "" -password "" -resource "" -mode client
@@ -47,7 +49,7 @@ namespace eval ::tacky::xmpp::session {
         -fast-token "" -fast-token-mechanism "" -fast-token-count ""
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
         -oauth-token "" -oauth-discover 0 -sm 1
-        -iap 0 -iap-kept "" -happy-eyeballs 1 -lang ""
+        -iap 0 -iap-kept "" -happy-eyeballs 1 -lang "" -anonymous 0
     }
     variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
     # Flush sends while the stream holds less than this not yet on the wire
@@ -189,7 +191,7 @@ proc ::tacky::xmpp::session::Settings {args} {
                 }
             }
             -autoreconnect - -allow-plain - -fast-token-invalidate - -oauth-discover - -sm -
-            -iap - -happy-eyeballs {
+            -iap - -happy-eyeballs - -anonymous {
                 if {![string is boolean -strict $val]} { Arg "expected boolean value but got \"$val\"" }
                 set val [expr {$val ? 1 : 0}]
             }
@@ -1012,10 +1014,19 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     set jid [Get $S jid]
     # A fresh bind must be for the account asked for: a server that hands
     # back someone else's JID is not one to keep talking to.
+    # An anonymous session (-anonymous 1, RFC 4505) asked for no name: the
+    # server picks the localpart, and only the domain is ours to check.
     if {$mode eq "client" && !$resumed} {
-        set want [string tolower "[dict get $cfg -username]@[dict get $cfg -domain]"]
         set got [string tolower [lindex [split $jid /] 0]]
-        if {$jid eq "" || $got ne $want} {
+        if {[dict get $cfg -anonymous]} {
+            set want [string tolower [dict get $cfg -domain]]
+            set at [string first @ $got]
+            set ok [expr {$at > 0 && [string range $got [expr {$at + 1}] end] eq $want}]
+        } else {
+            set want [string tolower "[dict get $cfg -username]@[dict get $cfg -domain]"]
+            set ok [expr {$got eq $want}]
+        }
+        if {$jid eq "" || !$ok} {
             End $S auth "Server bound an unexpected JID"
             return
         }

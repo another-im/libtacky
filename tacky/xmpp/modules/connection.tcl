@@ -102,6 +102,9 @@
 #   -host                  The XMPP domain: the stream's `to`, and what the
 #                          certificate must name (bareconn: `connect`'s)
 #   -username, -password   SASL credentials (SCRAM; PLAIN only under TLS)
+#   -anonymous 0|1         Sign in with SASL ANONYMOUS (RFC 4505) and nothing
+#                          else: no username or password, the server picks
+#                          the JID, -bound-jid tells it (since 1.3.0-beta7)
 #   -resource              Requested resource for binding
 #   -onbound cmd           Called after a fresh bind, before -onready
 #   -onautherror cmd       Called with message on SASL/bind failure
@@ -593,6 +596,7 @@ snit::type conn {
     option -url -default ""
     option -username -default ""
     option -password -default ""
+    option -anonymous -default 0
     # Handed to a configured session at once, for its own redial (-onreplaced).
     option -resource -default "" -configuremethod SetLive
     # XEP-0388 / XEP-0484; see the header. Read at each connect, as the
@@ -870,6 +874,7 @@ snit::type conn {
         if {$options(-oauth-token) ne ""} { lappend oauth -oauth-token $options(-oauth-token) }
         if {$options(-oauth-discover)} { lappend oauth -oauth-discover 1 }
         if {$options(-lang) ne ""} { lappend oauth -lang $options(-lang) }
+        if {$options(-anonymous)} { lappend oauth -anonymous 1 }
         tacky::xmpp::session::configure [$self Handle] \
             -domain $options(-host) {*}$endpoint \
             -username $options(-username) -password $options(-password) \
@@ -1442,8 +1447,14 @@ snit::type conn {
                 if {[dict exists $ev replaced] && [string is true -strict [dict get $ev replaced]]} {
                     set replaced 1
                 }
+                # code: what a host matches on rather than the message's
+                # text; NO_ANONYMOUS for an anonymous session on a server
+                # that offers no SASL ANONYMOUS (since 1.3.0-beta7).
+                set code ""
+                if {[dict getdef $ev condition ""] eq "no-anonymous"} { set code NO_ANONYMOUS }
                 if {$options(-emit) ne ""} {
-                    {*}$options(-emit) conn <AuthError> -message $msg -relink $relink -replaced $replaced
+                    {*}$options(-emit) conn <AuthError> -message $msg -relink $relink -replaced $replaced \
+                        -code $code
                 }
                 if {$options(-onautherror) ne ""} {
                     {*}$options(-onautherror) $msg

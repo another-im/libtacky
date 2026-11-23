@@ -958,6 +958,10 @@ snit::type tacky_mux {
             lappend subs [Bare join subscriptions $ch] $level
         }
         set nick [string trim [dict get $o -nick]]
+        # An anonymous account's nick (account add -nick, since 1.3.0-beta7)
+        # when the host names none: the JID's local part is the server's
+        # random one there.
+        if {$nick eq "" && ![catch {$client cget -nick} n]} { set nick [string trim $n] }
         set payload [j join -ns $NS {
             if {$nick ne ""} { j nick -ns $NS_NICK -body $nick }
             if {$token ne ""} { j token -body $token }

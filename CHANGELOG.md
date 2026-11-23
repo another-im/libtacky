@@ -39,6 +39,21 @@ Host-visible
   asked only for a mention that needs the map (X04); a sealed export is
   streamed, gzip framing unchanged, and an export cut short leaves a
   larger partial file (TRUNCATED on read) (W11).
+- Anonymous accounts (the guests of 2026-11-23): `account add -acc
+  DOMAIN -anonymous 1 -nick N` signs in to the server's own domain with
+  SASL ANONYMOUS (RFC 4505), over SASL2 or RFC 6120, no password and no
+  FAST token; the JID the server assigns comes with the new event
+  `account <Ready>` (`jid`, `full`, `nick`) at each bind, while `DOMAIN`
+  stays the account's key. Nothing is kept: no account row, the store a
+  temporary file under a random key deleted with the client, no OMEMO
+  device or key published and nothing encrypted, no roster, bookmarks,
+  archive or PEP lists of the account read, no push; `account remove`
+  forgets it. The nick is every `muc join` (whose `nick` is now
+  optional for such an account) and `muc2 join` that names none;
+  `account set -nick` changes it. `account get` answers `anonymous` and
+  `nick` (AccountInfo). A server that offers no ANONYMOUS ends the
+  first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
+  field, "" for every other refusal): guests cannot join there.
 
 Store
 - Four index builds at the first open of an existing store (PR 52):

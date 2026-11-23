@@ -8,11 +8,13 @@
       "open": true,
       "fields": {
         "acc": {"type": "string"},
+        "anonymous": {"type": "bool", "doc": "Since 1.3.0-beta7. 1 for an anonymous account (account add -anonymous 1): `jid` is then its domain, and nothing but the endpoint fields and `nick` is set."},
         "enabled": {"type": "bool", "required": true},
         "fast_token_count": {"type": "int", "doc": "How many times the account's XEP-0484 FAST token has been presented (its last `count`); null when no token is held or it was never presented."},
         "host": {"type": "string", "doc": "A TCP endpoint named by hand (schema v8), for a server whose XMPP host is not its domain: the host dialled in place of the domain (\"\" for none), its port (a number; null or absent for the default, 5222 or 5223 under direct TLS) and `tls`, `starttls` or `direct`, \"\" meaning STARTTLS. The URL above outranks them; with all of them unset the backend looks the domain up (SRV) and falls back to the domain."},
         "i2p": {"type": "bool", "doc": "Since 1.0.0-rc8. Whether the account's connections go through I2P (account add's `i2p`)."},
         "jid": {"type": "jid"},
+        "nick": {"type": "string", "doc": "Since 1.3.0-beta7. An anonymous account's nick; \"\" for any other."},
         "oauth_client_id": {"type": "string", "doc": "The OAuth client id the account's tokens were issued to (XEP-0493; RFC 7591 registration or the host's); \"\" for none."},
         "oauth_client_secret": {"type": "string", "doc": "The secret registration issued with oauth_client_id, sent with every token request (client_secret_post); \"\" for a public client."},
         "oauth_refresh_token": {"type": "string", "doc": "The OAuth refresh token that renews oauth_token when the server refuses it (RFC 6749 §6); \"\" for none."},
@@ -3073,14 +3075,16 @@
       "methods": {
         "add": {
           "kind": "notify",
-          "doc": "Create the account, or update its fields when it exists; with -token, the linked-device form, and with -oauth_token the OAuth form (no password either way).",
+          "doc": "Create the account, or update its fields when it exists; with -token, the linked-device form, and with -oauth_token the OAuth form (no password either way); since 1.3.0-beta7, with -anonymous 1, the anonymous form: a guest's account on the server's own domain, signed in with SASL ANONYMOUS (RFC 4505), kept in memory only and forgotten at `account remove`.",
           "since": "0.18.0-alpha1",
           "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID; for the anonymous form, the server's domain, which stays the account's key (every event's `acc`) whatever JID the server assigns."},
+            "anonymous": {"type": "bool", "required": false, "doc": "Since 1.3.0-beta7. 1: the anonymous form. No password, token or OAuth token (each refused), no username; `acc` is the domain and at most one anonymous account per domain is held (a second add updates its nick and endpoint). Nothing of it is stored: no account row, its store a temporary file deleted with its client, no OMEMO device published and nothing encrypted, no roster, bookmarks or archive of the account read, no push registered. Each fresh bind's JID comes with account <Ready>. A server that offers no ANONYMOUS refuses the first connect with conn <AuthError> `code` NO_ANONYMOUS: guests cannot join there."},
             "domain": {"type": "string", "required": false, "doc": "Accepted for old hosts and ignored: the domain is the JID's."},
             "fast_token": {"type": "string", "required": false, "doc": "A FAST token to store with the account; it needs token-mechanism and user-agent-id beside it (the token is bound to both), as token does."},
             "host": {"type": "string", "required": false, "doc": "A host to dial in place of the domain (the certificate is still the domain's)."},
             "i2p": {"type": "bool", "required": false, "doc": "Go through I2P: its router's SOCKS proxy at `proxy`, or at 127.0.0.1:4447 (i2pd's and Java I2P's default) when that is empty. The server is named to it, so an .i2p or .b32.i2p address resolves there. No login is made up (I2P's SOCKS proxies take none and keep no streams apart by one); one in `proxy` is used as given. Everything `proxy` says holds (no SRV, no direct fallback, calls refused). `tor` and `i2p` are not both set: an account that would have both is refused. Since 1.0.0-rc8."},
+            "nick": {"type": "string", "required": false, "doc": "Since 1.3.0-beta7, the anonymous form only (required there, refused otherwise): the nick every room join takes when the host names none (muc join, muc2 join)."},
             "oauth_client_id": {"type": "string", "required": false, "doc": "The OAuth form: the client id the tokens were issued to, for renewing them."},
             "oauth_client_secret": {"type": "string", "required": false, "doc": "The OAuth form: the client's secret, when it is not a public client."},
             "oauth_refresh_token": {"type": "string", "required": false, "doc": "The OAuth form: a refresh token that renews oauth_token when it is refused."},
@@ -3290,7 +3294,7 @@
         },
         "remove": {
           "kind": "notify",
-          "doc": "Remove the account and its local data.",
+          "doc": "Remove the account and its local data. An anonymous account (since 1.3.0-beta7) is forgotten whole: its session closed, its temporary store deleted; this is a guest's logout.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -3334,6 +3338,7 @@
             "domain": {"type": "string", "required": false, "doc": "Accepted and ignored: the domain is the JID's."},
             "host": {"type": "string", "required": false, "doc": "The host to dial; empty goes back to the domain."},
             "i2p": {"type": "bool", "required": false, "doc": "Go through I2P: its router's SOCKS proxy at `proxy`, or at 127.0.0.1:4447 (i2pd's and Java I2P's default) when that is empty. The server is named to it, so an .i2p or .b32.i2p address resolves there. No login is made up (I2P's SOCKS proxies take none and keep no streams apart by one); one in `proxy` is used as given. Everything `proxy` says holds (no SRV, no direct fallback, calls refused). `tor` and `i2p` are not both set: an account that would have both is refused. Since 1.0.0-rc8. A change restarts an enabled account's connection."},
+            "nick": {"type": "string", "required": false, "doc": "Since 1.3.0-beta7: an anonymous account's nick, for the joins from now on; refused on any other account. An anonymous account takes nothing else but the endpoint fields (websocket_url, host, port, tls, proxy, tor, i2p)."},
             "password": {"type": "string", "required": false, "doc": "A new stored password."},
             "port": {"type": "int|string", "required": false, "doc": "The TCP port; empty goes back to the default."},
             "proxy": {"type": "string", "required": false, "doc": "A SOCKS5 proxy every connection of the account goes through, `socks5://[user:pass@]host:port` (an IPv6 host in brackets); empty goes back to dialling directly. Through it the XMPP link names the server to the proxy and looks nothing up itself (no SRV, no host-meta), every HTTP transfer of the account goes the same way, nothing falls back to a direct connection, and calls and data-channel transfers are refused (their ICE would go around it). A change restarts an enabled account's connection."},
@@ -3449,6 +3454,16 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid"}
+          }
+        },
+        "Ready": {
+          "doc": "An anonymous account's session is up (since 1.3.0-beta7): on every fresh bind and resume, with the JID the server assigned, which a fresh bind may change. Not emitted for any other account (conn <Bound> is everyone's).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about: the domain it was added under."},
+            "full": {"type": "string", "required": true, "doc": "The full JID bound."},
+            "jid": {"type": "jid", "required": true, "doc": "The bare JID the server assigned."},
+            "nick": {"type": "string", "required": true, "doc": "The account's nick."}
           }
         },
         "Removed": {
@@ -5692,6 +5707,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "code": {"type": "string", "doc": "Since 1.3.0-beta7: what a host matches on rather than `message`: `NO_ANONYMOUS` when an anonymous account's server offers no SASL ANONYMOUS (guest joining is not available on that server; nothing was sent), \"\" for every other refusal."},
             "message": {"type": "string"},
             "relink": {"type": "bool", "doc": "1 when the account's only credential, its FAST token (a device linked by QR code, no password and no OAuth token), was refused as dead: the device has to be linked again (`account add_from_uri` with a new link replaces the token). The token is kept, so a refusal that was the server's mistake does not lock the device out. 0 for every other refusal."},
             "replaced": {"type": "bool", "doc": "Since 1.3.0: 1 when the credential was not refused at all: the server ended the stream with `<conflict/>` for another that took its place three times within five minutes (the account signed in elsewhere on the same resource, or a server's cap on sessions kicking the oldest), and the session stopped redialling. A host says so (\"signed in elsewhere\") and offers to reconnect; the next connect counts from nothing. This field is what to match, not `message`, whose text is for people and may change. 0 for every other refusal."}
@@ -10062,7 +10078,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "history": {"type": "MucHistory", "required": false, "doc": "How much room history to ask for; the room's default when absent, except for a room whose archive was read here (the store holds a row under the room's own id): while the room says it keeps an archive (urn:xmpp:mam:2 in its disco#info of this connection, or the last one kept) it is asked for none (maxstanzas 0), the catch-up reading the absence from the archive; else for the span since its newest stored row, five minutes more (seconds), since 1.2.0."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
-            "nick": {"type": "string", "required": true, "doc": "The nick to join with."},
+            "nick": {"type": "string", "required": false, "doc": "The nick to join with. Required but for an anonymous account (since 1.3.0-beta7), which joins under the nick it was added with when this is left out."},
             "password": {"type": "string", "required": false, "doc": "The room's password, for a password-protected room."}
           },
           "reply": "MucJoined"
@@ -10883,7 +10899,7 @@
           "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "nick": {"type": "string", "doc": "Our room-wide nick; the room takes the JID's local part when empty."},
+            "nick": {"type": "string", "doc": "Our room-wide nick; the room takes the JID's local part when empty; an anonymous account's own nick when left out (since 1.3.0-beta7)."},
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
             "subscriptions": {"type": "map<string>", "doc": "Channel JID -> level (all, mentions, none, presence) to set at the join."},
             "token": {"type": "string", "doc": "An invite token (or a whole xmpp:ROOM?join;password=TOKEN link)."}

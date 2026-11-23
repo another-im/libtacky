@@ -11,6 +11,12 @@
 #   on an existing account the token replaces the row's with its mechanism
 #   and user-agent id, its expiry and count start over, and a pending
 #   invalidate_fast_token request goes with the old token
+# tacky::backend account add -acc $domain -anonymous 1 -nick $nick
+#                            ?-websocket_url ...? ?-host ...? ?-port ...?
+#                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
+#                            ?-i2p 0|1?
+#   the anonymous form (since 1.3.0-beta7): a guest's account on the
+#   server's domain, kept in memory only (see Anonymous accounts below)
 # tacky::backend account add -acc $jid -oauth_token $t ?-oauth_refresh_token $r?
 #                            ?-oauth_token_endpoint $u? ?-oauth_client_id $c?
 #                            ?-oauth_client_secret $s?
@@ -189,6 +195,26 @@
 # refused token is renewed once with the refresh token, and forgotten
 # when there is none or the renewal fails.
 
+# Anonymous accounts (since 1.3.0-beta7; the guests of 2026-11-23). `add
+# -acc DOMAIN -anonymous 1 -nick N` makes an account that signs in to DOMAIN
+# with SASL ANONYMOUS (RFC 4505): no password, no token, the JID the server
+# assigns at each fresh bind (account <Ready> says it; conn <Bound> too).
+# The account's key stays DOMAIN -- every event's -acc, what every method
+# takes -- whatever JID the server picks, so one DOMAIN has one anonymous
+# account at a time; a second add updates its nick and endpoint. Nothing of
+# it touches a disk: its row lives in this object (Anon), never in
+# accounts.db, its client's store is a temporary file under a random key
+# deleted with the client (as the call tier's), and `remove` (the guest's
+# logout) forgets it all; a process that ends forgets it too. Its client
+# publishes no OMEMO device and encrypts nothing, reads no roster and no
+# bookmarks, walks no archive of the account and registers no push; the
+# nick is every room join's (muc join, muc2 join) when the host names
+# none. A server that offers no ANONYMOUS refuses it at the first connect:
+# conn <AuthError> with -code NO_ANONYMOUS, for the host to say that guests
+# cannot join on that server. Only the endpoint columns (websocket_url,
+# host, port, tls, proxy, tor, i2p) and nick may be set on one; a password,
+# a token or an OAuth token is refused.
+
 # Certificates that do not verify (CERTPIN, 2026-09-29). When a connection's
 # certificate is refused -- unknown issuer or self-signed, expired or not yet
 # valid, a name it does not carry -- the connect fails as it always did and
@@ -271,6 +297,12 @@ snit::type tacky_account {
                             -user-agent-id -user_agent_id -websocket-url -websocket_url}
     # Numbering for the link sessions, which outlive the call that made them.
     variable LinkSeq 0
+    # The anonymous accounts (the header's), by key: their rows, in memory
+    # only: the columns a stored row has, and nick, anonymous 1 and certs
+    # ({host record ...} the user answered for this session).
+    variable Anon -array {}
+    # What may be given or set on an anonymous account.
+    variable anon_columns {websocket_url host port tls proxy tor i2p nick enabled}
     # How long ignore_certificate_errors lasts (see the header).
     typevariable CERT_IGNORE_SECONDS [expr {7 * 86400}]
     # Per account: {source host sha256 reason} of the last report emitted,
@@ -315,7 +347,11 @@ snit::type tacky_account {
 
     method Row {jid} {
         set id [$self Id $jid]
-        if {$id eq ""} { return "" }
+        if {$id eq ""} {
+            set key [AnonKey $jid]
+            if {[info exists Anon($key)]} { return $Anon($key) }
+            return ""
+        }
         return [$options(-store) account_get $id]
     }
 
@@ -326,7 +362,20 @@ snit::type tacky_account {
     }
 
     tackymethod exists {args} {
-        expr {[$self Id [dict get $args -acc]] ne ""}
+        set jid [dict get $args -acc]
+        expr {[$self Id $jid] ne "" || [$self IsAnonymous $jid]}
+    }
+
+    # The key an anonymous account is kept under: the domain as `jid norm`
+    # writes it.
+    proc AnonKey {jid} {
+        if {$jid ne "" && ![catch {jid norm $jid} n]} { return $n }
+        return $jid
+    }
+
+    # 1 when JID is an anonymous account's key (the header's).
+    method IsAnonymous {jid} {
+        info exists Anon([AnonKey $jid])
     }
 
     tackymethod list {args} {
@@ -336,11 +385,25 @@ snit::type tacky_account {
                 [dict get $row enabled] != [dict get $args -enabled]} continue
             lappend out [dict get $row jid]
         }
+        foreach key [lsort [array names Anon]] {
+            if {[dict exists $args -enabled] &&
+                [dict get $Anon($key) enabled] != [dict get $args -enabled]} continue
+            lappend out $key
+        }
         return $out
     }
 
     method add {args} {
         set jid [dict get $args -acc]
+        if {[dict exists $args -anonymous]} {
+            set anon [dict get $args -anonymous]
+            if {![string is boolean -strict $anon]} { error "Invalid anonymous: $anon (0 or 1)" }
+            set args [dict remove $args -anonymous]
+            if {$anon} { return [$self AddAnonymous $jid $args] }
+        }
+        if {[dict exists $args -nick]} {
+            error "-nick is an anonymous account's (-anonymous 1)"
+        }
         if {![jid valid-account $jid]} {
             error "Invalid JID: $jid"
         }
@@ -400,6 +463,90 @@ snit::type tacky_account {
                 $options(-owner) emit account <Added> -acc $jid
             }
         }
+    }
+
+    # The anonymous form (the header's): KEY a domain, FIELDS the rest of the
+    # add. A row in memory, made or updated, and <Added> for one made.
+    method AddAnonymous {jid fields} {
+        if {[catch {jid norm $jid} key] || [jid username $key] ne "" || [jid resource $key] ne ""
+                || ![jid valid $key]} {
+            error "Invalid domain: $jid (an anonymous account is added under its server's domain)"
+        }
+        if {[$self Id $key] ne ""} { error "Invalid domain: $jid is an account" }
+        $self ValidateAnonymous $fields
+        set made [expr {![info exists Anon($key)]}]
+        if {$made} {
+            if {![dict exists $fields -nick] || [string trim [dict get $fields -nick]] eq ""} {
+                error "-nick is required: an anonymous account joins its rooms under it"
+            }
+            set row [dict create jid $key enabled 0 anonymous 1 nick "" certs {} \
+                resource [GenResource] user_agent_id [GenUserAgentId]]
+            foreach c $valid_columns {
+                if {![dict exists $row $c]} { dict set row $c "" }
+            }
+            dict unset row username
+            dict unset row domain
+            set Anon($key) $row
+        }
+        try {
+            if {[dict size $fields] > 0} {
+                $self SetAnonymous $key $fields
+            }
+        } finally {
+            if {$made} {
+                $options(-owner) emit account <Added> -acc $key
+            }
+        }
+    }
+
+    # The fields of an anonymous account's add or set, refused before
+    # anything changes: what is no endpoint column or nick (a password, a
+    # token: an anonymous session has no credential), and the endpoint
+    # columns by the rules every row's are held to.
+    method ValidateAnonymous {fields} {
+        set endpoint {}
+        dict for {key value} $fields {
+            if {$key eq "-acc" || $key in $transport_opts} continue
+            set field [string range $key 1 end]
+            if {$field ni $anon_columns} {
+                error "Invalid field: $field (an anonymous account takes no credential)"
+            }
+            if {$field eq "nick"} {
+                if {[string trim $value] eq ""} { error "Invalid nick: an anonymous account needs one" }
+                continue
+            }
+            if {$field ne "enabled"} { lappend endpoint $key $value }
+        }
+        $self ValidateFields $endpoint
+    }
+
+    # `set` on an anonymous account: the row in memory, the live client told
+    # (PushConnectionColumns, as for a stored row), an enable last.
+    method SetAnonymous {key fields} {
+        $self ValidateAnonymous $fields
+        set changes {}
+        set enable ""
+        dict for {k value} $fields {
+            if {$k eq "-acc" || $k in $transport_opts} continue
+            set field [string range $k 1 end]
+            switch -- $field {
+                enabled { set enable [expr {$value ? 1 : 0}] }
+                nick {
+                    set nick [string trim $value]
+                    dict set Anon($key) nick $nick
+                    set client [$self live_client -acc $key]
+                    if {$client ne ""} { $client configure -nick $nick }
+                }
+                default { lappend changes -$field $value }
+            }
+        }
+        if {$enable eq 0} { $self disable -acc $key }
+        if {[llength $changes]} {
+            set before [$self Route $Anon($key)]
+            foreach {k value} $changes { dict set Anon($key) [string range $k 1 end] $value }
+            $self PushConnectionColumns $key $changes $before [expr {$enable ne 1}]
+        }
+        if {$enable eq 1} { $self enable -acc $key }
     }
 
     # The linked-device form, from the URI the other device showed. Returns
@@ -469,7 +616,7 @@ snit::type tacky_account {
 
         if {[dict exists $args -field]} {
             set field [dict get $args -field]
-            if {$field ni $valid_columns} {
+            if {$field ni $valid_columns && $field ni {anonymous nick}} {
                 error "Invalid field: $field"
             }
             return [$self Field $row $field]
@@ -480,6 +627,9 @@ snit::type tacky_account {
         foreach field $valid_columns {
             dict set result $field [$self Field $row $field]
         }
+        # Since 1.3.0-beta7: whether the account is anonymous, and its nick.
+        dict set result anonymous [$self Field $row anonymous]
+        dict set result nick [$self Field $row nick]
         return $result
     }
 
@@ -488,6 +638,8 @@ snit::type tacky_account {
             username { return [jid username [dict get $row jid]] }
             domain   { return [jid domain [dict get $row jid]] }
             enabled  { return [expr {[dict get $row enabled] ? 1 : 0}] }
+            anonymous { return [expr {[dict exists $row anonymous] ? 1 : 0}] }
+            nick     { return [dict getdef $row nick ""] }
             default  { return [dict get $row $field] }
         }
     }
@@ -542,6 +694,13 @@ snit::type tacky_account {
     method set {args} {
         set jid [dict get $args -acc]
         set row [$self Require $jid]
+        if {[$self IsAnonymous $jid]} {
+            $self SetAnonymous [AnonKey $jid] [dict remove $args -acc]
+            return
+        }
+        if {[dict exists $args -nick]} {
+            error "-nick is an anonymous account's (-anonymous 1)"
+        }
         set id [$self Id $jid]
         $self ValidateFields $args $row
 
@@ -695,6 +854,8 @@ snit::type tacky_account {
         set jid [dict get $args -acc]
         set row [$self Require $jid]
         set res [dict get $row resource]
+        # An anonymous account's is its own random one, kept in memory.
+        if {[$self IsAnonymous $jid]} { return $res }
         set want [$self ResourceFor $res]
         if {$want ne $res} {
             set res $want
@@ -713,6 +874,11 @@ snit::type tacky_account {
         set jid [dict get $args -acc]
         set row [$self Require $jid]
         set res [$self NextResource [dict get $row resource]]
+        if {[$self IsAnonymous $jid]} {
+            set res [GenResource]
+            dict set Anon([AnonKey $jid]) resource $res
+            return $res
+        }
         $options(-store) commit [list \
             [::tacky::core::storage::op_account_settings [$self Id $jid] -resource $res]]
         return $res
@@ -1989,6 +2155,13 @@ snit::type tacky_account {
             catch {$client destroy}
         }
 
+        # An anonymous account had no row and no files of its own: its
+        # client's temporary store went with the client.
+        if {$id eq ""} {
+            unset -nocomplain Anon([AnonKey $jid])
+            return
+        }
+
         # Cascades: everything keyed by this account id goes with it.
         $options(-store) commit [list [::tacky::core::storage::op_account_remove $id]]
 
@@ -2015,6 +2188,23 @@ snit::type tacky_account {
         set jid [dict get $args -acc]
         set row [$self Require $jid]
         set client [$options(-owner) client $jid]
+
+        # An anonymous account: no credential to hand on, nothing stored.
+        if {[$self IsAnonymous $jid]} {
+            set key [AnonKey $jid]
+            $client configure -enabled 1 -password "" {*}[$self endpointOptions $row] \
+                -nick [dict get $row nick] \
+                -tls-ca [$options(-owner) tlsCaFiles] \
+                {*}[$options(-owner) connSettings] \
+                -tls-overrides [$self TlsOverrides $jid]
+            array unset LastCert $key
+            $client connect
+            if {![dict get $row enabled]} {
+                dict set Anon($key) enabled 1
+                $options(-owner) emit account <Enabled> -acc $key
+            }
+            return
+        }
 
         # Always propagate the latest credentials and endpoint from storage
         # to client/conn: a URL or host set after the client was built must
@@ -2052,12 +2242,14 @@ snit::type tacky_account {
     # pipelines. "" when none is kept or the store cannot say. It holds no
     # credential (iap.tcl).
     method IapKept {jid} {
+        if {[$self IsAnonymous $jid]} { return "" }
         if {[catch {$options(-store) module_get_text [$self Id $jid] account iap} kept]} { return "" }
         return $kept
     }
 
     method StoreIapKept {jid kept} {
         set id [$self Id $jid]
+        if {$id eq ""} return
         if {$kept eq ""} {
             set op [::tacky::core::storage::op_module_delete $id account iap]
         } else {
@@ -2129,6 +2321,10 @@ snit::type tacky_account {
             # until the account is enabled (tacky_client disable).
             catch {$client disable "account disabled"}
         }
+        if {[$self IsAnonymous $jid]} {
+            dict set Anon([AnonKey $jid]) enabled 0
+            return
+        }
         $options(-store) commit [list \
             [::tacky::core::storage::op_account_settings [$self Id $jid] -enabled 0]]
     }
@@ -2146,7 +2342,11 @@ snit::type tacky_account {
     # {host record ...} of the account.
     method CertRecords {jid} {
         set id [$self Id $jid]
-        if {$id eq ""} { return {} }
+        if {$id eq ""} {
+            set key [AnonKey $jid]
+            if {[info exists Anon($key)]} { return [dict get $Anon($key) certs] }
+            return {}
+        }
         set out {}
         foreach {host raw} [$options(-store) module_prefix $id certificate] {
             dict set out $host [::tacky_cert::decode $raw]
@@ -2155,6 +2355,10 @@ snit::type tacky_account {
     }
 
     method PutCert {jid host rec} {
+        if {[$self IsAnonymous $jid]} {
+            dict set Anon([AnonKey $jid]) certs $host $rec
+            return
+        }
         $options(-store) commit [list [::tacky::core::storage::op_module_put_text \
             [$self Id $jid] certificate $host $rec]]
     }
@@ -2247,8 +2451,13 @@ snit::type tacky_account {
             $options(-owner) register Unhold $jid $host
             return ""
         }
-        $options(-store) commit [list [::tacky::core::storage::op_module_delete \
-            [$self Id $jid] certificate $host]]
+        if {[$self IsAnonymous $jid]} {
+            set key [AnonKey $jid]
+            dict set Anon($key) certs [dict remove [dict get $Anon($key) certs] $host]
+        } else {
+            $options(-store) commit [list [::tacky::core::storage::op_module_delete \
+                [$self Id $jid] certificate $host]]
+        }
         array unset LastCert $jid
         if {[info exists CertShown($jid)]} { dict unset CertShown($jid) $host }
         set client [$self live_client -acc $jid]

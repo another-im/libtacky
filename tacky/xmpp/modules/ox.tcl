@@ -211,6 +211,8 @@ snit::type tacky_ox {
         set Live 1
         set PepRead 0
         if {!$Crypto} return
+        # An anonymous account has no OpenPGP key (since 1.3.0-beta7).
+        if {![catch {$client anonymous} anon] && $anon} return
         $self ReadList [mymethod AfterList]
     }
 

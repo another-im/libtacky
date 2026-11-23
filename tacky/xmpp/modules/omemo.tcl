@@ -1877,6 +1877,10 @@ snit::type tacky_omemo {
         set Connected 1
         set Retired 0
         set accountJid [jid norm [jid bare [$client cget -jid]]]
+        # An anonymous account (account add -anonymous, since 1.3.0-beta7)
+        # is a guest's session: no identity is made and no device
+        # published, and every chat goes in the clear (IsEnabled).
+        if {![catch {$client anonymous} anon] && $anon} return
         $self NoteWatching
         $self HandOverRoomMemory
         if {![$self LoadAccount]} {
@@ -7894,6 +7898,7 @@ snit::type tacky_omemo {
     # switch is left alone, so the default comes back with the ratchet.
     method IsEnabled {peerJid} {
         if {!$HaveExtension} { return 0 }
+        if {![catch {$client anonymous} anon] && $anon} { return 0 }
         # A room: eligible, then on unless switched off.
         if {[$self IsRoom $peerJid]} {
             return [$self IsRoomEnabled [roomOf $peerJid]]

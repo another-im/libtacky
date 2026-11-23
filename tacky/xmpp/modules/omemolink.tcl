@@ -149,6 +149,8 @@ snit::type tacky_omemolink {
     }
 
     method OnReady {args} {
+        # An anonymous account links no device (since 1.3.0-beta7).
+        if {![catch {$client anonymous} anon] && $anon} return
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $NS
         }] -command [mymethod OnItems]

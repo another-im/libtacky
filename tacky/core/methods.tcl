@@ -665,7 +665,7 @@ namespace eval ::tacky::core::wire {
         muc/invite {acc jid to}
         muc/invite_links {acc jid}
         muc/is_joined {acc jid}
-        muc/join {acc jid nick}
+        muc/join {acc jid}
         muc/join_by_link {acc uri}
         muc/kick {acc jid nick}
         muc/leave {acc jid}
@@ -925,7 +925,7 @@ namespace eval ::tacky::core::wire {
         webxdc/updates {acc app_id jid}
     }
     variable argtypes {
-        account/add {i2p bool tor bool}
+        account/add {anonymous bool i2p bool tor bool}
         account/link_device {device int timeout int}
         account/list {enabled int}
         account/set {i2p bool tor bool}

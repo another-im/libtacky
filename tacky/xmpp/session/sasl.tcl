@@ -16,6 +16,16 @@
 #      on every WebSocket stream (below);
 #   5. PLAIN, only under TLS.
 #
+# An anonymous session (-anonymous 1, since 1.3.0-beta7) takes none of
+# these: it signs in with ANONYMOUS (RFC 4505) or not at all, over SASL2 or
+# RFC 6120, its message empty ("=", RFC 6120 6.4.2 and XEP-0388), no FAST
+# token presented or asked for, and the JID it is bound to is the server's
+# choice (session.tcl's Ready checks the domain alone). It proves nothing
+# and sends no secret, so neither the clear-text rule nor the exception
+# rule below has anything to keep from it; a server that offers no
+# ANONYMOUS ends the authentication with the condition `no-anonymous`, a
+# credential never being tried.
+#
 # Channel binding (XEP-0440). A server naming its types gets -PLUS bound to
 # one of them this stream can compute: the exporter when named, else
 # tls-server-end-point when that is -- ejabberd names the end point alone,
@@ -166,6 +176,13 @@ proc ::tacky::xmpp::session::sasl::Refuse {reason} {
 proc ::tacky::xmpp::session::sasl::PickFailed {S pick popts} {
     if {[dict get $popts -errorcode] eq {TACKY SASL XOAUTH2}} {
         session::Emit $S [dict create type oauth_discovery url "" scope "" mechanism X-OAUTH2]
+    }
+    # An anonymous session on a server without ANONYMOUS: the condition
+    # `no-anonymous` (this session's word, no RFC 6120 one) tells a host to
+    # say guests cannot sign in there (connection.tcl's -code NO_ANONYMOUS).
+    if {[dict get $popts -errorcode] eq {TACKY SASL NO_ANONYMOUS}} {
+        Fail $S $pick no-anonymous
+        return
     }
     Fail $S $pick
 }
@@ -454,6 +471,13 @@ proc ::tacky::xmpp::session::sasl::CbTypes {features} {
 # exception rule included.
 proc ::tacky::xmpp::session::sasl::Pick {S offered cbtypes} {
     variable EXCEPTION_ONLY
+    if {[Cfg $S -anonymous]} {
+        if {"ANONYMOUS" ni $offered} {
+            return -code error -level 1 -errorcode {TACKY SASL NO_ANONYMOUS} \
+                "authentication failed: the server offers no ANONYMOUS (RFC 4505), and this account signs in anonymously"
+        }
+        return [dict create mech ANONYMOUS kind anonymous gs2 "" cbtype "" cb ""]
+    }
     set creds [Creds $S]
     if {[Cfg $S -oauth-discover]} {
         # The URL the challenge names is where the user signs in: on a
@@ -527,6 +551,10 @@ proc ::tacky::xmpp::session::sasl::Initial {S pick} {
         xoauth2 {
             return [encoding convertto utf-8 "\x00$user\x00[OAuth $S]"]
         }
+        anonymous {
+            # RFC 4505's trace token is optional; none is sent.
+            return ""
+        }
         scram {
             set hash [scram::Hash [dict get $pick mech]]
             set first [scram::ClientFirst $hash [ScramText $S $user] [scram::Nonce] [dict get $pick gs2]]
@@ -593,7 +621,15 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
     set initial [Initial $S $pick]
     Begun $S $pick
     Note $S [dict get $pick mech] [dict get $pick cbtype] 0
-    session::Send $S [E auth $NS_SASL [dict create mechanism [dict get $pick mech]] {} [B64 $initial]]
+    session::Send $S [E auth $NS_SASL [dict create mechanism [dict get $pick mech]] {} [Response $initial]]
+}
+
+# An initial response as RFC 6120 6.4.2 and XEP-0388 write it: base64, and
+# "=" for an empty one (no text at all would mean no initial response, and
+# the server would answer with an empty challenge first).
+proc ::tacky::xmpp::session::sasl::Response {bytes} {
+    if {$bytes eq ""} { return = }
+    return [B64 $bytes]
 }
 
 proc ::tacky::xmpp::session::sasl::Begun {S pick} {
@@ -645,9 +681,17 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
     set fastMechs [fast::Mechanisms $offer]
     # The token first: that is what it is for.
     set token ""
-    if {$allowToken} { set token [fast::Present $S $fastMechs] }
+    set anonymous [Cfg $S -anonymous]
+    if {$allowToken && !$anonymous} { set token [fast::Present $S $fastMechs] }
     set pick ""
-    if {$token ne ""} {
+    if {$anonymous} {
+        Dset $S fast presented ""
+        if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick popts]} {
+            PickFailed $S $pick $popts
+            return
+        }
+        set initial [Initial $S $pick]
+    } elseif {$token ne ""} {
         set m [dict get $token mechanism]
         set pick [dict create mech $m kind ht gs2 "" cbtype "" cb [dict get $token cb]]
         set initial [fast::Proof $S $token]
@@ -683,12 +727,14 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
     # invalidated: rotation is otherwise the server's call (XEP-0484 §3.3).
     set requested ""
     Dset $S fast requested ""
-    if {[llength $fastMechs] && ($token eq "" || [dict get $token invalidate])} {
+    if {!$anonymous && [llength $fastMechs] && ($token eq "" || [dict get $token invalidate])} {
         set requested [fast::Request $S $fastMechs]
     }
 
     set kids {}
-    if {$initial ne ""} { lappend kids [E initial-response $NS_SASL2 {} {} [B64 $initial]] }
+    if {$initial ne "" || $anonymous} {
+        lappend kids [E initial-response $NS_SASL2 {} {} [Response $initial]]
+    }
     set ua [list [E software $NS_SASL2 {} {} [bind::Software $S]]]
     if {[Cfg $S -device-name] ne ""} {
         lappend ua [E device $NS_SASL2 {} {} [Cfg $S -device-name]]
@@ -731,7 +777,7 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
     if {$cv ne ""} { lappend kids $cv }
 
     Note $S $name [dict get $pick cbtype] 1
-    Dset $S auth fast [expr {[llength $fastMechs] || $token ne ""}]
+    Dset $S auth fast [expr {!$anonymous && ([llength $fastMechs] || $token ne "")}]
     session::Send $S [E authenticate $NS_SASL2 [dict create mechanism $name] $kids]
     if {$token ne ""} { fast::Used $S }
 }

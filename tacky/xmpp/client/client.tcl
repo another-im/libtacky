@@ -1061,6 +1061,9 @@ snit::type tacky_type {
         foreach jid [$self account list] {
             set client $self.client($jid)
             if {[info commands $client] eq ""} continue
+            # An anonymous account's client keeps nothing in the main tier's
+            # store: it goes on as it is (its store a temporary file).
+            if {[$account IsAnonymous $jid]} continue
             catch {$client Durable}
             # Where the call tier's archive walk starts: the newest message
             # this client filed (tacky_client CallInboxCursor).
@@ -1112,7 +1115,22 @@ snit::type tacky_type {
             set extra [list -data-dir $options(-data-dir) \
                             -cache-dir $options(-cache-dir)]
             set tier full
-            if {[$storage state] eq "call"} {
+            # An anonymous account (account.tcl's, since 1.3.0-beta7) keeps
+            # nothing: in either tier its store is a temporary file under a
+            # random key, as the call tier's, deleted with the client, and
+            # it signs in with SASL ANONYMOUS under the nick it was added with.
+            set anonymous [$account IsAnonymous $jid]
+            set anonOpts {}
+            if {$anonymous} {
+                set template tacky-guest-.aps
+                if {$options(-cache-dir) ne "" && [file isdirectory $options(-cache-dir)]} {
+                    set template [file join $options(-cache-dir) $template]
+                }
+                close [file tempfile tmp $template]
+                lappend extra -store-path $tmp -store-throwaway 1 \
+                    -rawkey [::tacky::core::keyring::random 32]
+                set anonOpts [list -anonymous 1 -account $jid -nick [dict get $row nick]]
+            } elseif {[$storage state] eq "call"} {
                 # The call tier (see "the call tier" above): the account's
                 # own store is shut, so the client gets a store of its own
                 # that dies with it. Not `-store-path ""`: that is no store
@@ -1147,7 +1165,7 @@ snit::type tacky_type {
             }
             # accounts.db, where the call tier seals what it cannot read and
             # a full client finds it (modules/callinbox.tcl).
-            if {[$storage store] ne ""} {
+            if {[$storage store] ne "" && !$anonymous} {
                 lappend extra -call-store [$storage store]
             }
             lappend extra {*}[$self connOptions]
@@ -1179,6 +1197,7 @@ snit::type tacky_type {
                 -oauth-token [dict get $row oauth_token] \
                 -enabled [dict get $row enabled] \
                 -owner $self \
+                {*}$anonOpts \
                 {*}$extra
             # A client built while the app is in the background inherits
             # what `conn set_active` last said; the session says it at ready.
@@ -1193,7 +1212,7 @@ snit::type tacky_type {
                 if {!$Online} { $client set_online 0 }
             }
             # A full client is where the calls the call tier saw are written.
-            if {$tier eq "full"} { $self ReplayCallLedger $jid $client }
+            if {$tier eq "full" && !$anonymous} { $self ReplayCallLedger $jid $client }
             # A call-tier client starts from what the full one knew of the
             # read points (DemoteClients); a full one makes its own.
             if {[dict exists $ReadBaselines $jid]} {

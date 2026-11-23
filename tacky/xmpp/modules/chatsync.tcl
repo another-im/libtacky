@@ -395,6 +395,9 @@ snit::type tacky_chatsync {
         set RereadToken ""
         set KeptItems {}
         set KeptDrafts {}
+        # An anonymous account has no chat state of its own in PEP (since
+        # 1.3.0-beta7).
+        if {![catch {$client anonymous} anon] && $anon} return
         $self Read $NS_MUTE OnMuteResult
         $self Read $NS_DRAFT OnDraftResult
         $self Read $NS_PINS OnPinsResult

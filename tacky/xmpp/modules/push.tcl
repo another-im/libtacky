@@ -275,6 +275,8 @@ snit::type tacky_push {
         set Support unknown
         set Ready 1
         set Acked {}
+        # An anonymous account registers no push (since 1.3.0-beta7).
+        if {![catch {$client anonymous} anon] && $anon} return
         $self Probe
         $self FlushAllTargets
     }
