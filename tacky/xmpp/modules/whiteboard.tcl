@@ -41,9 +41,16 @@ if 0 {
     goes privately too, its document-end naming the last groupchat <sxe/>
     it holds; edits go as groupchat with <no-store/>, our own reflections
     ignored. The board lives while somebody names it in presence. An
-    occupant's presence names one board for us; boards named that we have
-    not joined do not count as live (MAX_ROOM_INVITES, a room's newest
-    MAX_ROOM_INVITES_A_ROOM kept). A sender's <connect/> is answered once
+    occupant's presence names one board for us, and makes a new
+    invitation at most once an INVITE_INTERVAL_MS; boards named that we
+    have not joined do not count as live (MAX_ROOM_INVITES, a room's
+    first MAX_ROOM_INVITES_A_ROOM kept), nor do occupants' own sessions
+    with us not yet joined (MAX_PRIVATE_INVITES_A_ROOM). Only occupants
+    with voice edit or offer state (a visitor's board is not editable for
+    us either); the starter is bound to its XEP-0421 occupant id where the
+    room vouches for ids, and a board's snapshots in a minute stay within
+    twice its data whatever nicks ask. The trust model: any participant
+    with voice can rewrite the board, as in SXE itself. A sender's <connect/> is answered once
     a CONNECT_INTERVAL_MS, MAX_OFFERS offers wait at most, and a joiner
     holds at most MAX_BUFFER_BYTES of edits.
 
@@ -667,6 +674,17 @@ snit::type tacky_whiteboard {
     typevariable STARTER_WAIT_MS 3000
     # Bytes of payload a joiner holds while its snapshot comes, at most.
     typevariable MAX_BUFFER_BYTES 8388608
+    # A room board's snapshots in CONNECT_INTERVAL_MS, at most twice its
+    # data or this many characters, whichever is more (a nick change buys
+    # no other one).
+    typevariable SNAPSHOT_MIN_BUDGET 1048576
+    # A room occupant's own sessions with us (kind private) not yet joined,
+    # at most this many a room; not counted as live.
+    typevariable MAX_PRIVATE_INVITES_A_ROOM 2
+    # An occupant's presence makes a new invitation at most this often.
+    typevariable INVITE_INTERVAL_MS 60000
+    # room/nick (or the occupant id) -> when its presence last made one.
+    variable InviteTimes {}
     # Closed boards kept at most (the oldest go).
     typevariable MAX_KEPT 100
     # Payloads a joiner holds while its snapshot comes, at most.
@@ -765,7 +783,7 @@ snit::type tacky_whiteboard {
             hosts {} sync offline peer_synced 0 counter 0 seen {} buffer {} \
             rev 0 authors {} last_sender "" last_id "" announcers {} offers {} \
             timer "" save "" held "" loaded 1 buffered 0 connects {} fallback "" \
-            wait "" connect_at 0]
+            wait "" connect_at 0 starter_id "" snapshots {} self_editable ""]
         set s [dict merge $s $args]
         dict set s doc [sxe::new]
         dict set s view [whiteboard::Project [dict get $s doc]]
@@ -774,12 +792,13 @@ snit::type tacky_whiteboard {
     }
 
     # The boards not closed, a room's invitation not counted (those have
-    # their own bound, TrimRoomInvites).
+    # their own bound, RoomInviteAllowed).
     method LiveCount {} {
         set n 0
         dict for {sid s} $Sessions {
             if {[dict get $s state] eq "closed"} continue
-            if {[dict get $s kind] eq "muc" && [dict get $s state] eq "invited"} continue
+            if {[dict get $s state] eq "invited"
+                    && ([dict get $s kind] eq "muc" || [jid resource [dict get $s chat]] ne "")} continue
             incr n
         }
         return $n
@@ -887,7 +906,14 @@ snit::type tacky_whiteboard {
     # $ours 1 for us, 0 for the peer.
     method MayEdit {sid ours} {
         set s [dict get $Sessions $sid]
-        if {[dict get $s kind] eq "muc"} { return 1 }
+        # In a room: an occupant with voice (others ignore a visitor's
+        # edits, RoomEditor), we as the room has us now.
+        if {[dict get $s kind] eq "muc"} {
+            if {!$ours} { return 1 }
+            set nick [$self MyNick $sid]
+            if {$nick eq ""} { return 0 }
+            return [$self RoomEditor $sid "[RoomOf [dict get $s chat]]/$nick"]
+        }
         set senders [dict get $s senders]
         if {$senders eq "both"} { return 1 }
         if {$senders eq "none"} { return 0 }
@@ -1649,7 +1675,7 @@ snit::type tacky_whiteboard {
         if {[dict get $s state] ne "open"} { return 0 }
         if {[dict get $s kind] eq "muc"} {
             if {[dict get $s sync] ne "synchronized"} { return 0 }
-            return [expr {[dict get $s mine] || ![dict exists $s announcers [dict get $s from]]}]
+            return [expr {[dict get $s mine] || ![$self StarterAnnounces $sid]}]
         }
         dict get $s host
     }
@@ -1657,6 +1683,7 @@ snit::type tacky_whiteboard {
     # A sender's <connect/> is answered once in CONNECT_INTERVAL_MS (each
     # one costs a snapshot); 1 to answer this one.
     method ConnectAllowed {sid from} {
+        if {[dict get $Sessions $sid kind] eq "muc"} { set from [$self RateKey $sid $from] }
         set now [clock milliseconds]
         set seen [dict get $Sessions $sid connects]
         if {[dict exists $seen $from] && $now - [dict get $seen $from] < $CONNECT_INTERVAL_MS} { return 0 }
@@ -1664,6 +1691,59 @@ snit::type tacky_whiteboard {
         dict set seen $from $now
         dict set Sessions $sid connects $seen
         return 1
+    }
+
+    # A room board's snapshot budget: what was sent in CONNECT_INTERVAL_MS
+    # and one more must stay within twice its data (SNAPSHOT_MIN_BUDGET
+    # at least), whoever asks under whatever nick.
+    method SnapshotAllowed {sid} {
+        set now [clock milliseconds]
+        set chars [dict get $Sessions $sid doc chars]
+        set recent [lmap e [dict get $Sessions $sid snapshots] {
+            if {$now - [lindex $e 0] >= $CONNECT_INTERVAL_MS} continue
+            set e
+        }]
+        dict set Sessions $sid snapshots $recent
+        set sent 0
+        foreach e $recent { incr sent [lindex $e 1] }
+        expr {$sent + $chars <= max($SNAPSHOT_MIN_BUDGET, 2 * $chars)}
+    }
+
+    # Who a room occupant is for a rate: its XEP-0421 occupant id where
+    # the room vouches for them, else room/nick.
+    method RateKey {sid from} {
+        set id [$self OccupantIdOf $sid [jid resource $from]]
+        if {$id ne ""} { return "id:$id" }
+        return $from
+    }
+
+    # The occupant id of $nick in the board's room, "" when the room does
+    # not vouch for occupant ids (muc TrustsOccupantId) or has none for it.
+    method OccupantIdOf {sid nick} {
+        set room [jid norm [RoomOf [dict get $Sessions $sid chat]]]
+        if {[catch {$client muc TrustsOccupantId $room} trusts] || !$trusts} { return "" }
+        if {[catch {$client muc OccupantsOf $room} occs] || ![dict exists $occs $nick]} { return "" }
+        dict getdef [dict get $occs $nick] occupant_id ""
+    }
+
+    # The nick the board's starter has now: by its occupant id when it was
+    # taken with one (a nick change keeps it, another occupant taking the
+    # old nick is not it), else the nick it started under; "" when gone.
+    method StarterNick {sid} {
+        set s [dict get $Sessions $sid]
+        set id [dict get $s starter_id]
+        if {$id eq ""} { return [dict get $s from] }
+        set room [jid norm [RoomOf [dict get $s chat]]]
+        if {[catch {$client muc OccupantsOf $room} occs]} { return "" }
+        dict for {nick occ} $occs {
+            if {[dict getdef $occ occupant_id ""] eq $id} { return $nick }
+        }
+        return ""
+    }
+
+    method StarterAnnounces {sid} {
+        set nick [$self StarterNick $sid]
+        expr {$nick ne "" && [dict exists $Sessions $sid announcers $nick]}
     }
 
     # The offers made in a room that are still waiting, the stale ones
@@ -1687,6 +1767,7 @@ snit::type tacky_whiteboard {
             # One offer waiting per occupant, MAX_OFFERS in all.
             set offers [$self LiveOffers $sid]
             if {[dict exists $offers $from] || [dict size $offers] >= $MAX_OFFERS} return
+            if {![$self SnapshotAllowed $sid]} return
             if {![$self ConnectAllowed $sid $from]} return
             # A visitor may only reach us privately; anyone else's is a
             # groupchat. Either way we answer privately.
@@ -1707,14 +1788,15 @@ snit::type tacky_whiteboard {
             # Only an occupant naming the board offers its state, the
             # board's starter first: another's offer waits STARTER_WAIT_MS
             # for the starter's (one such waits, the rest are refused).
+            # A visitor's state would be no one else's: it must have voice.
             set nick [jid resource $from]
             if {[dict get $s sync] ne "connecting" || $desc eq ""
-                    || ![dict exists $s announcers $nick]} {
+                    || ![dict exists $s announcers $nick] || ![$self RoomEditor $sid $from]} {
                 $self SendElement $sid [j refuse-state -ns $::whiteboard::NS_SXE] $from
                 return
             }
-            set starter [dict get $s from]
-            if {$nick eq $starter || ![dict exists $s announcers $starter]
+            set starter [$self StarterNick $sid]
+            if {($starter ne "" && $nick eq $starter) || ![$self StarterAnnounces $sid]
                     || [clock milliseconds] - [dict get $s connect_at] >= $STARTER_WAIT_MS} {
                 $self TakeOffer $sid $from
             } elseif {[dict get $s fallback] eq ""} {
@@ -1766,6 +1848,8 @@ snit::type tacky_whiteboard {
         if {[dict get $s kind] eq "muc"} {
             if {!$private || ![dict exists [$self LiveOffers $sid] $from]} return
             dict unset Sessions $sid offers $from
+            dict set Sessions $sid snapshots [linsert [dict get $Sessions $sid snapshots] end \
+                [list [clock milliseconds] [dict get $Sessions $sid doc chars]]]
             $self SendSnapshot $sid $from
             return
         }
@@ -2304,6 +2388,18 @@ snit::type tacky_whiteboard {
         set chat $bare
         if {[$client has muc] && ![catch {$client muc is_joined -jid $bare} in] && $in} {
             set chat $full
+            # A room's occupants' own sessions: MAX_PRIVATE_INVITES_A_ROOM
+            # not yet joined, outside the live bound.
+            set waiting 0
+            dict for {osid o} $Sessions {
+                if {[dict get $o state] eq "invited" && [dict get $o kind] eq "chat"
+                        && [jid resource [dict get $o chat]] ne ""
+                        && [jid norm [jid bare [dict get $o chat]]] eq $bare} { incr waiting }
+            }
+            if {$waiting >= $MAX_PRIVATE_INVITES_A_ROOM} {
+                $self IqError $stanza resource-constraint
+                return
+            }
         } elseif {[$self Stranger $bare $stanza]} {
             $self IqError $stanza service-unavailable
             return
@@ -2381,9 +2477,12 @@ snit::type tacky_whiteboard {
         if {![$self Enabled]} return
         set room [jid norm [dict get $args -jid]]
         set nick [dict get $args -nick]
-        if {[dict get $args -self]} return
-        set stanza [dict get $args -stanza]
         set chat ${room}?join
+        if {[dict get $args -self]} {
+            $self OnOwnRole $chat
+            return
+        }
+        set stanza [dict get $args -stanza]
         set named {}
         foreach node [xsearch $stanza sxe -ns $::whiteboard::NS_SXE] {
             set sid [xsearch $node -get @session]
@@ -2404,9 +2503,16 @@ snit::type tacky_whiteboard {
             }
             $self Load
             if {[dict exists $Sessions $sid]} continue
+            if {![$self RoomInviteAllowed $chat $room/$nick]} continue
             $self NewSession $sid $chat muc from $nick title $title announcers [dict create $nick 1]
+            set oid ""
+            catch {
+                if {[$client muc TrustsOccupantId $room]} {
+                    set oid [dict getdef [dict get [$client muc OccupantsOf $room] $nick] occupant_id ""]
+                }
+            }
+            dict set Sessions $sid starter_id $oid
             $self EmitInvite $sid
-            $self TrimRoomInvites $chat
         }
         # Boards this occupant named before and no longer does.
         dict for {sid s} $Sessions {
@@ -2415,30 +2521,46 @@ snit::type tacky_whiteboard {
         }
     }
 
-    # Rooms' invitations within their bounds: the oldest of a room past
-    # MAX_ROOM_INVITES_A_ROOM, then the oldest of all past MAX_ROOM_INVITES,
-    # go (closed, then forgotten: nothing of them is kept).
-    method TrimRoomInvites {chat} {
-        set mine {}
-        set all {}
+    # Whether occupant $who's presence may make a new invitation in $chat:
+    # the room has fewer than MAX_ROOM_INVITES_A_ROOM, all rooms fewer than
+    # MAX_ROOM_INVITES (the ones there are kept: a nick naming fresh boards
+    # never pushes a room's real invitation out), and the occupant made
+    # none in INVITE_INTERVAL_MS (by its occupant id where the room has
+    # one).
+    method RoomInviteAllowed {chat who} {
+        set inRoom 0
+        set all 0
         dict for {sid s} $Sessions {
             if {[dict get $s kind] ne "muc" || [dict get $s state] ne "invited"} continue
-            set e [list [dict get $s started] $sid]
-            lappend all $e
-            if {[dict get $s chat] eq $chat} { lappend mine $e }
+            incr all
+            if {[dict get $s chat] eq $chat} { incr inRoom }
         }
-        set gone {}
-        foreach e [lrange [lsort -integer -index 0 $mine] 0 end-$MAX_ROOM_INVITES_A_ROOM] {
-            lappend gone [lindex $e 1]
+        if {$inRoom >= $MAX_ROOM_INVITES_A_ROOM || $all >= $MAX_ROOM_INVITES} { return 0 }
+        set key $who
+        set room [jid bare $who]
+        catch {
+            if {[$client muc TrustsOccupantId $room]} {
+                set id [dict getdef [dict get [$client muc OccupantsOf $room] [jid resource $who]] occupant_id ""]
+                if {$id ne ""} { set key "$room id:$id" }
+            }
         }
-        set rest [lmap e [lsort -integer -index 0 $all] {
-            if {[lindex $e 1] in $gone} continue
-            set e
-        }]
-        foreach e [lrange $rest 0 end-$MAX_ROOM_INVITES] { lappend gone [lindex $e 1] }
-        foreach sid $gone {
-            $self Close $sid ended
-            $self Drop $sid
+        set now [clock milliseconds]
+        set InviteTimes [dict filter $InviteTimes script {k t} { expr {$now - $t < $INVITE_INTERVAL_MS} }]
+        if {[dict exists $InviteTimes $key]} { return 0 }
+        dict set InviteTimes $key $now
+        return 1
+    }
+
+    # Our own room presence: a board there whose editability changed (our
+    # role: a visitor's edits nobody takes) is told again.
+    method OnOwnRole {chat} {
+        dict for {sid s} $Sessions {
+            if {[dict get $s chat] ne $chat || [dict get $s state] ne "open"} continue
+            set e [$self MayEdit $sid 1]
+            if {$e ne [dict get $s self_editable]} {
+                dict set Sessions $sid self_editable $e
+                $self EmitState $sid
+            }
         }
     }
 

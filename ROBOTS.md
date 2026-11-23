@@ -2307,7 +2307,14 @@ escapes and image-set() beat every deny-list tried); depth is checked for
 a moved subtree, history keeps bounded data and is never stored, room
 offers come only from announcers (the starter first) and only the starter
 answers a joiner. Keep it that way when the profile grows: a new element
-or attribute comes with its grammar and a test.
+or attribute comes with its grammar and a test. The second review
+(WBR2-REVIEW.md) added: no dashes (paint cost), a GIF's frames bound its
+size, a reject while off ends boards on the user's other devices (so
+none is sent), rooms trust only occupants with voice and the starter's
+occupant id, snapshots are budgeted per board, and a move walks its
+subtree only when it goes deeper (MAX_WALK a payload). Known Low left:
+every payload re-projects the whole document (O(n), about 0.65 s at
+49,000 elements).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

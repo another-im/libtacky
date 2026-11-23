@@ -479,7 +479,7 @@ test whiteboard-a-restart-keeps-the-board-closed \
 
 # -- rooms (provisional) ----------------------------------------------------
 
-proc wb_join_room {} {
+proc wb_join_room {{features {http://jabber.org/protocol/muc}}} {
     $::_client muc join -jid $::ROOM -nick me
     set q ""
     foreach st [$::_client conn get_written] {
@@ -490,7 +490,7 @@ proc wb_join_room {} {
     wb_feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
         j query -ns http://jabber.org/protocol/disco#info {
             j identity -category conference -type text -name Room
-            foreach f {http://jabber.org/protocol/muc} { j feature -var $f }
+            foreach f $features { j feature -var $f }
         }
     }]
     foreach {nick self} {bob 0 me 1} {
@@ -1079,7 +1079,7 @@ test whiteboard-in-a-room-another-announcer-is-taken-when-the-starter-is-late \
     } -result {{} accept-state}
 
 test whiteboard-room-invitations-have-their-own-small-bound \
-    {with MAX_LIVE 1, room invitations do not take the live slot: a contact's proposal is still told; an occupant names one board (the first), a room keeps its newest two} \
+    {with MAX_LIVE 1, room invitations do not take the live slot: a contact's proposal is still told; an occupant names one board (the first), a room keeps the two it has (a third nick's fresh board pushes none out, WBR2 L-b)} \
     {*}$wb_on -body {
         set saved $::tacky_whiteboard::MAX_LIVE
         set ::tacky_whiteboard::MAX_LIVE 1
@@ -1095,7 +1095,7 @@ test whiteboard-room-invitations-have-their-own-small-bound \
         } finally {
             set ::tacky_whiteboard::MAX_LIVE $saved
         }
-    } -result {{y1 z1} {x1 y1 z1 s40}}
+    } -result {{x1 y1} {x1 y1 s40}}
 
 test whiteboard-a-joiner-holds-a-bounded-number-of-bytes \
     {edits held while the state comes are bounded in bytes too: past MAX_BUFFER_BYTES the join fails} \
@@ -1388,3 +1388,117 @@ test whiteboard-a-value-is-checked-as-it-is-drawn \
         wb_join_psi e3
         wb_rect_attrs e3 10 [list fill "red\n" id "x\n" fill " red" fill currentcolor stroke CurrentColor opacity 50%]
     } -result {{} {} {} {fill currentcolor} {stroke CurrentColor} {opacity 50%}}
+
+# Room presence of $nick with occupant id $oid (role $role) naming boards.
+proc wb_room_presence_id {nick oid role args} {
+    wb_feed [j presence -from $::ROOM/$nick {
+        j x -ns http://jabber.org/protocol/muc#user { j item -role $role -affiliation member }
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $oid
+        foreach sid $args { j sxe -ns $::NS_SXE -session $sid { j description -ns $::NS_APP } }
+    }]
+}
+
+test whiteboard-in-a-room-a-visitors-offer-is-refused \
+    {an occupant naming the board without voice (a visitor) cannot hand a joiner its state, even with the starter gone: its offer is refused; a participant's is taken} \
+    {*}$wb_on -body {
+        wb_join_room
+        wb_room_presence bob rb10
+        wb_room_presence_id vera v1 visitor rb10
+        wb_room_presence_id carol c1 participant rb10
+        wb_room_presence bob
+        tacky whiteboard accept -acc $acc -jid $ROOM -sid rb10
+        $::_client conn clear
+        wb_room_offer vera rb10 1
+        wb_room_offer carol rb10 1
+        list [wb_sent_to vera] [wb_sent_to carol]
+    } -result {refuse-state accept-state}
+
+test whiteboard-in-a-room-the-starter-is-its-occupant-id \
+    {in a room vouching for XEP-0421 occupant ids the starter is bound to its id: after bob becomes bob2 and mallory takes the nick bob, mallory's offer waits for the starter and bob2's is taken} \
+    {*}$wb_on -body {
+        wb_join_room {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}
+        wb_room_presence_id bob A participant rb11
+        wb_room_presence_id bob2 A participant rb11
+        wb_feed [j presence -type unavailable -from $ROOM/bob {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role none -affiliation member }
+        }]
+        wb_room_presence_id bob M participant rb11
+        tacky whiteboard accept -acc $acc -jid $ROOM -sid rb11
+        $::_client conn clear
+        wb_room_offer bob rb11 1
+        set early [wb_sent_to bob]
+        wb_room_offer bob2 rb11 1
+        list $early [wb_sent_to bob2] [wb_sent_to bob]
+    } -result {{} accept-state refuse-state}
+
+test whiteboard-a-room-boards-snapshots-have-a-budget \
+    {in a minute a room board sends at most twice its data in snapshots, whatever nicks ask: bob and bob2 get theirs, bob3's <connect/> gets no offer} \
+    {*}$wb_on -body {
+        set saved $::tacky_whiteboard::SNAPSHOT_MIN_BUDGET
+        set ::tacky_whiteboard::SNAPSHOT_MIN_BUDGET 0
+        try {
+            wb_join_room
+            set sid [tacky whiteboard invite -acc $acc -jid $ROOM]
+            $::_client conn clear
+            foreach nick {bob bob2} {
+                wb_room_sxe $nick $sid 1 groupchat [list [j connect -ns $NS_SXE]]
+                wb_room_sxe $nick $sid 2 chat [list [j accept-state -ns $NS_SXE]]
+            }
+            wb_room_sxe bob3 $sid 1 groupchat [list [j connect -ns $NS_SXE]]
+            list [wb_sent_to bob] [wb_sent_to bob2] [wb_sent_to bob3]
+        } finally {
+            set ::tacky_whiteboard::SNAPSHOT_MIN_BUDGET $saved
+        }
+    } -result {{state-offer state} {state-offer state} {}}
+
+test whiteboard-a-rooms-occupants-direct-sessions-have-their-own-bound \
+    {with MAX_LIVE 1, occupants' direct sessions do not take the live slot (a contact's proposal is still told), and a room has at most two waiting: the third is refused resource-constraint} \
+    {*}$wb_on -body {
+        set saved $::tacky_whiteboard::MAX_LIVE
+        set ::tacky_whiteboard::MAX_LIVE 1
+        try {
+            wb_join_room
+            set errs {}
+            foreach nick {bob carol dave} n {1 2 3} {
+                wb_feed [j iq -type set -from $ROOM/$nick -to $ME -id pi$n {
+                    j jingle -ns $NS_J -action session-initiate -initiator $ROOM/$nick -sid pv$n {
+                        j content -creator initiator -name whiteboard {
+                            j description -ns $NS_APP
+                            j transport -ns $NS_TR { j host -body $ROOM/$nick }
+                        }
+                    }
+                }]
+                lappend errs [xsearch [lindex [wb_written iq] end] error * -get tag]
+            }
+            wb_psi_propose s80
+            list $errs [lmap e [wb_ev Invite] { dict get $e -sid }]
+        } finally {
+            set ::tacky_whiteboard::MAX_LIVE $saved
+        }
+    } -result {{{} {} resource-constraint} {pv1 pv2 s80}}
+
+test whiteboard-an-occupant-makes-one-invitation-a-minute \
+    {an occupant naming one fresh board after another gets one invitation told a minute: its next board is not made (nor told)} \
+    {*}$wb_on -body {
+        wb_join_room
+        wb_room_presence bob x1
+        wb_room_presence bob x9
+        list [lmap e [wb_ev Invite] { dict get $e -sid }] \
+            [lsort [lmap r [tacky whiteboard sessions -acc $acc -jid $ROOM] { dict get $r sid }]]
+    } -result {x1 x1}
+
+test whiteboard-a-visitors-own-board-is-not-editable \
+    {while we are a visitor in a room (others ignore our edits) a board there is not editable and edit is refused FROZEN; given voice, a <State> says it is editable again} \
+    {*}$wb_on -body {
+        wb_join_room
+        wb_feed [j presence -from $ROOM/me {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role visitor -affiliation none; j status -code 110 }
+        }]
+        set sid [tacky whiteboard invite -acc $acc -jid $ROOM]
+        set e0 [dict get [lindex [wb_ev State] end] -editable]
+        set code [catch {tacky whiteboard edit -acc $acc -jid $ROOM -sid $sid -ops [list [dict create op add name rect]]} err opts]
+        wb_feed [j presence -from $ROOM/me {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member; j status -code 110 }
+        }]
+        list $e0 [dict get $opts -errorcode] [dict get [lindex [wb_ev State] end] -editable]
+    } -result {0 {WHITEBOARD FROZEN} 1}

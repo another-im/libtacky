@@ -27,8 +27,10 @@ Host-visible
   a live one. A whiteboard proposal or initiate never rings as a call,
   the setting on or off; one that also carries a call is the call's.
   While off a proposal is dropped unanswered. In a room only occupants
-  with voice edit; one-to-one only the device that proposed or proceeded
-  ends a session.
+  with voice edit or supply a joiner's state (our own board is not
+  editable while we are a visitor), the starter is known by its occupant
+  id, and a board's snapshots are budgeted per board; one-to-one only the
+  device that proposed or proceeded ends a session.
 - `mux services` reads the policy form's `web` (since 1.3.0-rc1,
   MuxPolicy.web): the web app whose guest page takes the service's
   guests (mux's `-web`), empty when it names none; the host builds a
