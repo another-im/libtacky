@@ -7229,8 +7229,11 @@ snit::type tacky_message {
     # OMEMO shows N+2 fallback texts). Sources that wait for keys go when
     # OMEMO has them (FlushSealedSources); `resend -plaintext` refuses the
     # album, and an encrypted file's source never goes in the clear
-    # (SourceWrite). The row is encrypted `omemo`, and a
-    # retry rebuilds and seals the announcement (RowParts). Into any other
+    # (SourceWrite). A source that cannot be sealed at all fails the row
+    # with its sources kept (SourceFailed), so the album never looks sent
+    # with its files missing on the other side, and `retry` then sends
+    # the sources alone (ResendSources). The row is encrypted `omemo`, and a
+    # retry of one not out yet rebuilds and seals the announcement (RowParts). Into any other
     # encrypted chat -- one with a device on OMEMO 0.3, which has no
     # envelope to carry an announcement -- each file goes as a send_file
     # of its own, the caption one encrypted message attached to the last
@@ -7732,6 +7735,9 @@ snit::type tacky_message {
         # Source messages the server never acked and no stream holds: again.
         foreach row [$messagestore attachSourcesPending $only] {
             set chatJid [dict get $row chat_jid]
+            # A failed album's sources go on the user's retry alone
+            # (SourceFailed, ResendSources).
+            if {[dict get $row server_status] eq "failed"} continue
             if {[IsRoomChatJid $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid
                 if {[catch {$client muc is_joined -jid $roomJid} j] || !$j} continue
@@ -7772,19 +7778,18 @@ snit::type tacky_message {
                     jlog debug "album $chatJid: a source message waits for keys: $stanza"
                     dict set SealedWaits $chatJid 1
                 } else {
-                    # No key will come for it: dropped, as a stanza that
-                    # cannot be sealed is never sent.
-                    jlog warn "album $chatJid: a source message cannot be sealed, dropped: $stanza"
-                    $self DropSource $chatJid $ts $id
+                    # No key will come for it now (a device turned
+                    # untrusted): not sent, and the album fails (SourceFailed).
+                    jlog warn "album $chatJid: a source message cannot be sealed: $stanza"
+                    $self SourceFailed $chatJid $ts $id "a file of the album could not be encrypted: $stanza"
                 }
                 return
             }
         } elseif {[is_media_key_url $url]} {
             # An encrypted file's url carries its key: never in the clear,
-            # whatever became of its row (gone, or sent again without
-            # encryption).
-            jlog warn "album $chatJid: an encrypted file's source is not sent in the clear, dropped"
-            $self DropSource $chatJid $ts $id
+            # whatever became of its row (gone, or no longer encrypted).
+            jlog warn "album $chatJid: an encrypted file's source is not sent in the clear"
+            $self SourceFailed $chatJid $ts $id "a file of the album is not sent without encryption"
             return
         } else {
             set stanza [$self PlainSourceStanza $msgType $toJid $src]
@@ -7844,10 +7849,43 @@ snit::type tacky_message {
         }]
     }
 
-    # A source message that will not go: off its row's src_pending.
-    method DropSource {chatJid ts id} {
-        dict set SourceOwners $id [list $chatJid $ts]
-        $self AckSources [list $id]
+    # A source message that cannot go now. Its row, when there still is
+    # one, keeps it in src_pending and fails, fail_reason `encrypt` with
+    # $text, so the album never looks delivered with its files missing on
+    # the other side; `retry` sends the sources again (ResendSources). A
+    # source whose row is gone is dropped.
+    method SourceFailed {chatJid ts id text} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row own_id] eq ""} {
+            dict set SourceOwners $id [list $chatJid $ts]
+            $self AckSources [list $id]
+            return
+        }
+        set failed [$messagestore markFailed $chatJid [dict get $row own_id] encrypt 1 $text]
+        if {$failed ne ""} {
+            $client emit message <Status> -jid $chatJid -timestamp $ts \
+                -server_status failed -fail_reason encrypt -error $text
+        }
+    }
+
+    # `retry` of an album whose announcement is out and whose sources
+    # failed (SourceFailed): the sources go again, the announcement not;
+    # the row is the server's again once none fails.
+    method ResendSources {chatJid row} {
+        set ts [dict get $row timestamp]
+        set oid [dict get $row own_id]
+        $messagestore retryPending $chatJid $ts
+        $client emit message <Status> -jid $chatJid -timestamp $ts \
+            -server_status pending -fail_reason ""
+        set attach [dict get $row attach]
+        set silent [string is true -strict [dict getdef $attach silent 0]]
+        foreach src [dict getdef $attach src_pending {}] {
+            if {[$self IsWired [dict get $src id]]} continue
+            $self SourceWrite $chatJid $ts $src $silent
+        }
+        if {[llength [$messagestore confirmByOwnIds [list $oid]]]} {
+            $client emit message <Status> -jid $chatJid -timestamp $ts -server_status ""
+        }
     }
 
     # Sealed sources that waited for keys (SourceWrite) go now: omemo said
@@ -7859,7 +7897,8 @@ snit::type tacky_message {
         set SealedWaits {}
         foreach row [$messagestore attachSourcesPending] {
             set chatJid [dict get $row chat_jid]
-            if {$chatJid ni $chats || [dict get $row encryption] ne "omemo"} continue
+            if {$chatJid ni $chats || [dict get $row encryption] ne "omemo"
+                    || [dict get $row server_status] eq "failed"} continue
             if {[IsRoomChatJid $chatJid]} {
                 # A room not joined: its join's catch-up sends them
                 # (FlushAttachTails).
@@ -9657,11 +9696,26 @@ snit::type tacky_message {
             if {$raw ne "" && [dict getdef [dict get $raw attach] form ""] eq "album"
                     && [RowCarriesAesgcm $raw]} {
                 jlog warn "resend $chatJid oid=$oid: an encrypted album is not sent without encryption"
+                # Kept as the row's `error` too, as the <Status> says it.
+                $messagestore setFailText $chatJid [dict get $raw timestamp] \
+                    "an encrypted album is not sent without encryption"
                 $client emit message <Status> -jid $chatJid \
                     -timestamp [dict get $raw timestamp] \
                     -server_status [dict get $raw server_status] \
                     -fail_reason [dict getdef $raw fail_reason ""] \
                     -error "an encrypted album is not sent without encryption"
+                return
+            }
+        }
+        # An album whose announcement went and whose sources failed
+        # (SourceFailed): the sources go again, not the announcement.
+        if {!$opts(-plaintext)} {
+            set raw [$messagestore rowByOwnId $chatJid $oid]
+            if {$raw ne "" && [dict get $raw server_status] eq "failed"
+                    && [dict get $raw fail_reason] eq "encrypt"
+                    && [dict getdef [dict get $raw attach] state ""] eq "sent"
+                    && [llength [dict getdef [dict get $raw attach] src_pending {}]]} {
+                $self ResendSources $chatJid $raw
                 return
             }
         }

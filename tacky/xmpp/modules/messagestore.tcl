@@ -3940,13 +3940,14 @@ snit::type tacky_messagestore {
     method attachSourcesPending {{chatJid ""}} {
         set out {}
         set where [expr {$chatJid eq "" ? "" : { AND chat_jid=$chatJid}}]
-        Hinted eval $db "SELECT chat_jid, timestamp, attach
+        Hinted eval $db "SELECT chat_jid, timestamp, attach, encryption, server_status
                 FROM chat_message INDEXED BY chat_message_attach
                 WHERE account_id=\$account$where AND kind='message' AND attach != ''
                   AND own_id != '' AND retracted=0 AND attach LIKE '%src_pending%'
                 ORDER BY timestamp, rowid" r {
             if {[llength [dict getdef $r(attach) src_pending {}]]} {
-                lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) attach $r(attach)]
+                lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) attach $r(attach) \
+                    encryption $r(encryption) server_status $r(server_status)]
             }
         }
         return $out
@@ -4960,6 +4961,16 @@ snit::type tacky_messagestore {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET server_status='pending', fail_reason='', fail_text=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
+    # A failed row's words (fail_text, the row's `error`) set or replaced:
+    # what a refused resend said (message.tcl resend). Since 1.3.0-beta7.
+    method setFailText {chatJid ts text} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET fail_text=$text
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND server_status='failed'}
         return
     }
 

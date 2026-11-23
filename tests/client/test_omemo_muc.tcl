@@ -2169,3 +2169,49 @@ test omemo-muc-album-sealed-read-from-the-archive {romeo's sealed album in the r
                 eq [lmap f $files { dict get $f url }]}] \
             [dict get $m content caption] [dict get [lindex [::t::rows] 0] encryption]
     } -result {1 media 1 trip omemo}
+
+test omemo-muc-album-source-that-cannot-be-sealed-fails-the-album {the room's only other member's device turns untrusted between the announcement and its reflection: the sources cannot be sealed, none goes, and the album row fails (encrypt, its <Status> saying why) with its sources kept; trusted again, `retry` sends the three sources, not the announcement, and the row is the server's again (r14 AR D1)} \
+    {*}$::t::common -body {
+        ::t::albumRoom $::t::PRIVATE
+        c conn clear
+        c message send_album -chat $::t::ROOM?join -files [::t::albumFiles] -caption trip
+        ::t::settle
+        set a [lindex [::t::sent] 0]
+        c omemo trust -jid $::t::ROMEO -device 11 -state untrusted
+        set ::_emitted {}
+        set echo [dict replace $a attrs [dict create from $::t::ROOM/juliet to $::t::JFULL \
+            type groupchat id [xsearch $a -get @id]]]
+        dict lappend echo children [j stanza-id -ns urn:xmpp:sid:0 -id rs-album -by $::t::ROOM] \
+            [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet]
+        c conn feed $echo
+        ::t::settle
+        set sources {{all} { lmap s $all {
+            if {[xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind] ne "sources"} continue
+            set s }}}
+        set row [lindex [::t::rows] 0]
+        set ts [dict get $row timestamp]
+        set st [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Status>" || [dict get [lrange $e 2 end] -timestamp] != $ts} continue
+            dict remove [lrange $e 2 end] -acc -jid -timestamp -id
+        }]
+        set before [list sources [llength [apply $sources [::t::sent]]] \
+            pending [llength [dict getdef [dict get $row attach] src_pending {}]] \
+            status [dict get $row server_status] fail [dict get $row fail_reason] \
+            error [dict getdef [c message messagestore lastMessage $::t::ROOM?join] error -] \
+            events $st]
+        # Trusted again, the user's retry.
+        c omemo trust -jid $::t::ROMEO -device 11 -state trusted
+        c conn clear
+        set ::_emitted {}
+        c message retry -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join $ts]
+        ::t::settle
+        set row [lindex [::t::rows] 0]
+        set st [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Status>" || [dict get [lrange $e 2 end] -timestamp] != $ts} continue
+            dict get [lrange $e 2 end] -server_status
+        }]
+        set after [list sent [llength [::t::sent]] sources [llength [apply $sources [::t::sent]]] \
+            pending [llength [dict getdef [dict get $row attach] src_pending {}]] \
+            status [dict get $row server_status] fail [dict get $row fail_reason] events $st]
+        list $before $after
+    } -result {{sources 0 pending 3 status failed fail encrypt error {a file of the album could not be encrypted: not sent to lab@chat.capulet.lit: no usable OMEMO device for romeo@montague.lit} events {{-server_status failed -fail_reason encrypt -error {a file of the album could not be encrypted: not sent to lab@chat.capulet.lit: no usable OMEMO device for romeo@montague.lit}}}} {sent 3 sources 3 pending 0 status {} fail {} events {pending {}}}}

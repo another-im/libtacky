@@ -18,8 +18,13 @@ Host-visible
   without OMEMO shows N+2 fallback texts. A chat with a device on OMEMO
   0.3, which has no envelope, and a room without stable ids or whose
   member list is not in yet still go file by file. `resend -plaintext`
-  refuses such an album (its <Status> says why), and an encrypted
-  file's source never goes in the clear.
+  refuses such an album (its <Status> says why, kept as the row's
+  `error`), and an encrypted file's source never goes in the clear. A
+  source that cannot be sealed (a member's only device turned untrusted
+  after the announcement went) fails the album row, fail_reason
+  `encrypt`, its <Status> saying which file, rather than leaving a row
+  that looks sent while the other side has an album with no files;
+  `retry` sends the sources again, not the announcement.
 <!-- rename-mux:keep-begin -->
 - muc2 → mux: the MUX (Multi-User eXchange) rename. Namespaces
   `https://ns.another.im/muc2/…` are `https://ns.another.im/mux/…`, the

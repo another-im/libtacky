@@ -3325,7 +3325,7 @@ test omemo-client-album-sealed-refuses-a-plaintext-resend {resend -plaintext of 
             [dict get [::test::omemoclient::albumRow] encryption] $errs
     } -result {0 omemo {{an encrypted album is not sent without encryption}}}
 
-test omemo-client-album-encrypted-source-never-goes-in-the-clear {a source message whose url is an encrypted file's, for a row no longer sealed, is dropped from src_pending, never written in the clear (r14 AR M1)} \
+test omemo-client-album-encrypted-source-never-goes-in-the-clear {a source message whose url is an encrypted file's, for a row no longer sealed, is never written in the clear: it stays in src_pending and the row fails, encrypt, its <Status> saying why (r14 AR M1, D1)} \
     {*}$::test::omemoclient::common -body {
         set ROMEO $::test::omemoclient::ROMEO
         ::test::omemoclient::albumUp
@@ -3339,11 +3339,17 @@ test omemo-client-album-encrypted-source-never-goes-in-the-clear {a source messa
         c message messagestore setAttach $ROMEO $ts $attach
         c message messagestore setEncryption $ROMEO $ts ""
         c conn clear
+        set ::_emitted {}
         c message FlushAttachTails
         ::test::omemoclient::settleClient
+        set row [::test::omemoclient::albumRow]
         list [llength [::test::omemoclient::toRomeoAll]] \
-            [dict getdef [dict get [::test::omemoclient::albumRow] attach] src_pending {}]
-    } -result {0 {}}
+            [llength [dict getdef [dict get $row attach] src_pending {}]] \
+            [dict get $row server_status] [dict get $row fail_reason] \
+            [lmap e $::_emitted {
+                if {[lindex $e 1] ne "<Status>"} continue
+                dict remove [lrange $e 2 end] -acc -jid -timestamp -id }]
+    } -result {0 1 failed encrypt {{-server_status failed -fail_reason encrypt -error {a file of the album is not sent without encryption}}}}
 
 # Uploads recorded instead of asked for (test_album.tcl's way); upDone
 # finishes the oldest with an aesgcm:// url.
@@ -3450,3 +3456,19 @@ test omemo-client-album-sealed-retract-goes-sealed {retracting a sealed album re
         list [::test::omemoclient::retractionsToRomeo] [expr {[lsort $named] eq [lsort $ids]}] \
             [dict get [c message messagestore rowAt $ROMEO [dict get $row timestamp]] retracted]
     } -result {{sealed sealed sealed sealed} 1 1}
+
+test omemo-client-album-refused-plaintext-resend-is-the-rows-error {the refusal of a sealed album's plaintext resend is kept as the failed row's `error`, as its <Status> says it (r14 AR D2)} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::albumUp
+        c message send_album -chat $ROMEO -files [::test::omemoclient::albumFiles] -caption trip
+        ::test::omemoclient::settleClient
+        set row [::test::omemoclient::albumRow]
+        set ts [dict get $row timestamp]
+        c message messagestore markFailed $ROMEO [dict get $row own_id] encrypt 1 "no device to encrypt for"
+        set was [dict get [c message messagestore lastMessage $ROMEO] error]
+        c message resend -chat $ROMEO -id [row_id_of c $ROMEO $ts] -plaintext 1
+        ::test::omemoclient::settleClient
+        set m [c message messagestore lastMessage $ROMEO]
+        list $was [dict get $m error] [dict get $m server_status] [dict get $m encryption]
+    } -result {{no device to encrypt for} {an encrypted album is not sent without encryption} failed omemo}
