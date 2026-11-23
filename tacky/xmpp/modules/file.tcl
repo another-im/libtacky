@@ -2150,11 +2150,17 @@ snit::type tacky_file {
         set acc [$client account_id]
         set store [$client store]
         $store commit [list [::tacky::core::storage::op_module_delete $acc file sealed]]
-        set urls [$self OmemoUrls]
         set queue {}
         if {$mode eq "seal"} {
-            set queue $urls
+            # Sealing reaches only a file the directory lists (SweepFile):
+            # listed first, so with none cached the history -- every row
+            # of the account, read at each start until a walk completes --
+            # is not read.
+            set SweepFiles [$self AttachListing]
+            set SweepListed 1
+            if {[dict size $SweepFiles]} { set queue [$self OmemoUrls] }
         } else {
+            set urls [$self OmemoUrls]
             foreach {hash -} [$store module_prefix $acc attachment_key] {
                 lappend queue $hash [dict getdef $urls $hash ""]
             }
@@ -2162,8 +2168,6 @@ snit::type tacky_file {
         set SweepMode $mode
         set SweepQueue $queue
         set SweepAt 0
-        set SweepFiles {}
-        set SweepListed 0
         set SweepCount 0
         set SweepTotal [expr {[llength $queue] / 2}]
         set SweepDone 0

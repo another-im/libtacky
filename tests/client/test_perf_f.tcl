@@ -440,4 +440,39 @@ test perf-f10-a-plain-frame-is-dispatched-without-the-null-and-surrogate-passes 
         [list account exists -acc a�@b] [list account exists -acc a�z@b]]]
 
 file delete -force -- $::pf_dir
+# F11: a sealing walk with nothing cached
+
+test perf-f11-a-seal-walk-with-no-cached-file-does-not-read-the-history \
+    {a sealing walk over 600 shares none of whose files is cached reads no row of the history, ends at once and sets the flag; one with a cached file still seals it} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        keep_decrypted 1
+        pf_drain_sweeps
+        pf_store_shares 600
+        set ::_emitted {}
+        set reads [pf_calls ::tacky_messagestore::Snit_methodomemoAttachmentLists {
+            keep_decrypted 0
+            pf_drain_sweeps
+        }]
+        set ev [pf_sweep_events]
+        set out [list history_reads=$reads events=[llength $ev] \
+            done=[dict get [lindex $ev end] -done]/[dict get [lindex $ev end] -total] \
+            flag=[[$::_client store] module_get_text [$::_client account_id] file sealed]]
+        # A cached file: the history is read, the file sealed.
+        keep_decrypted 1
+        pf_drain_sweeps
+        set enc [::tacky::omemo::media_encrypt $::png8]
+        set url [aesgcm_url https://up.test.example.com/share/kept.png [dict get $enc iv] [dict get $enc key]]
+        pf_land $url [dict get $enc ct]
+        $::_client message messagestore store [list [dict create timestamp 1 \
+            chat_jid peer@test.example.com from_jid peer@test.example.com body "" \
+            server_id "" own_id "" raw_xml "" \
+            attachments [list [dict create url $url type image name kept.png size "" mime image/png]]]]
+        set full [$::_client file AttachPath $url]
+        set reads [pf_calls ::tacky_messagestore::Snit_methodomemoAttachmentLists {
+            keep_decrypted 0
+            pf_drain_sweeps
+        }]
+        lappend out history_reads=$reads sealed=[expr {[pf_readb $full] eq [dict get $enc ct]}]
+    } -result {history_reads=0 events=1 done=0/0 flag=1 history_reads=1 sealed=1}
+
 cleanupTests

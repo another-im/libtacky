@@ -21,6 +21,9 @@ Host-visible
 - `message own_read -count 0` answers the read watermark alone, without
   counting what is unread past it, for a host that reads only
   `timestamp`.
+- `storage unlock` with no OMEMO file cached no longer reads the
+  account's history for a seal walk that never completed (106 s -> 0.6 s
+  on a 10 GB store); that walk's one file `<Sweep>` says `total 0`.
 
 Fixes
 - A bounce from our own JID and a stanza the server refused find their

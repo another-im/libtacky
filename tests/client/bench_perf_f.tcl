@@ -219,5 +219,38 @@ perf::case F10 "dispatch of setting get frames, 64 MiB of frames in all (64 MiB/
     }
 }
 
+# F11
+
+# N shares in the history and no file of any in the cache (a profile whose
+# attachments were never fetched, or cleared): the sealing walk a start
+# makes until one completes (SealOnce) has nothing to seal. Filed once per
+# size; another case's files are moved aside first.
+perf::case F11 "sealing walk at a start with no file cached -- N = OMEMO shares in the history" \
+    {small 500 big 10000 insane 100000} {
+    set c [pf_client]
+    set dir [file join [$c cget -data-dir] attachments]
+    if {[file exists $dir]} { file rename $dir $dir.aside-[clock microseconds] }
+    if {![info exists ::pf_f11($n)]} {
+        set iv [string repeat i 12]; set key [string repeat k 32]
+        set rows {}
+        for {set i 0} {$i < $n} {incr i} {
+            set url [aesgcm_url https://up.test.example.com/u$n/f$i.png $iv $key]
+            lappend rows [dict create timestamp [expr {$i * 1000000 + 10}] \
+                chat_jid peer11-$n@test.example.com from_jid peer11-$n@test.example.com body "" \
+                server_id "" own_id "" raw_xml "" \
+                attachments [list [dict create url $url type image name f$i.png size "" mime image/png]]]
+            if {[llength $rows] >= 500} {
+                $c message messagestore store $rows
+                set rows {}
+            }
+        }
+        if {[llength $rows]} { $c message messagestore store $rows }
+        set ::pf_f11($n) 1
+    }
+} {
+    $c file SweepStart seal
+    pf_drain_sweeps $c
+}
+
 file delete -force -- $::pf_work
 exit 0
