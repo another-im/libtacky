@@ -53,10 +53,10 @@ test anonymous-add-is-listed-and-kept-in-memory {an anonymous add is listed and 
         tacky account add -acc Example.COM -anonymous 1 -nick Guest
         set row [tacky account get -acc example.com]
         list [tacky account list] [tacky account exists -acc example.com] \
-            [dict get $row anonymous] [dict get $row nick] [dict get $row password] [dict get $row enabled] \
+            [dict get $row anonymous] [dict get $row guest] [dict get $row nick] [dict get $row password] [dict get $row enabled] \
             [tacky account get -acc example.com -field nick] \
             [captured account <Added>] [[store_of_accounts] account_find example.com]
-    } -result {example.com 1 1 Guest {} 0 Guest {{-acc example.com}} {}}
+    } -result {example.com 1 1 1 Guest {} 0 Guest {{-acc example.com}} {}}
 
 test anonymous-add-refuses-what-it-cannot-be {an anonymous add needs a domain and a nick and takes no credential; -nick on an account that is not anonymous is refused; nothing is left behind by a refusal} \
     {*}$guest_env -body {
@@ -95,7 +95,7 @@ test anonymous-ready-tells-the-assigned-jid {at the server's bind, account <Read
             dict get [lrange $e 2 end] -acc
         }]]
         list $ready [$c cget -jid] $accs
-    } -result {{{-acc example.com -jid 4f2a9c@example.com -full 4f2a9c@example.com/r1 -nick Guest}} 4f2a9c@example.com/r1 example.com}
+    } -result {{{-acc example.com -jid 4f2a9c@example.com -full 4f2a9c@example.com/r1 -nick Guest -guest 1}} 4f2a9c@example.com/r1 example.com}
 
 test anonymous-session-reads-and-publishes-nothing-of-the-account {a ready anonymous session asks for no roster, no bookmarks, no archive of the account and no read positions, registers no push and publishes no OMEMO device (nor any key), and its OMEMO is off for every chat} \
     {*}$guest_env -body {
@@ -149,5 +149,49 @@ test anonymous-beside-a-stored-account {an anonymous account on a domain where a
         list $listed [dict get $before anonymous] [dict get $before nick] \
             [tacky account list] [expr {[[store_of_accounts] account_find user@example.com] ne ""}]
     } -result {{example.com user@example.com} 0 {} user@example.com 1}
+
+# The <guest/> a join carries, as "1" or "0", for every MUC2 join and MUC
+# join stanza the account's conn wrote, in order.
+proc guest_marks {client} {
+    set out {}
+    foreach st [$client.conn get_written] {
+        set kids [dict get $st children]
+        if {[dict get $st tag] eq "iq"} {
+            set kid [lindex $kids 0]
+            if {[dict get $kid tag] ne "join"} continue
+            set kids [dict get $kid children]
+        } elseif {[dict get $st tag] ne "presence" || ![dict exists $st attrs to]} {
+            continue
+        }
+        set g 0
+        foreach k $kids {
+            if {[dict get $k tag] eq "guest" && [dict get $k ns] eq "https://ns.another.im/muc2/0"} { set g 1 }
+        }
+        lappend out "[dict get $st tag]:$g"
+    }
+    return $out
+}
+
+test anonymous-joins-carry-guest {an anonymous account's MUC2 join, voice join and MUC join each carry MUC2's <guest/> (muc2-0.md 8.1); a stored account's carry none} \
+    {*}$guest_env -body {
+        set out {}
+        set c [guest_up]
+        tacky account add -acc user@example.com -password pw
+        tacky account enable -acc user@example.com
+        set u [tacky client user@example.com]
+        $u.conn configure -bound-jid user@example.com/r
+        $u.conn fire_bound
+        $u.conn fire_ready 0
+        foreach {acc cl} [list example.com $c user@example.com $u] {
+            $cl.conn clear
+            tacky muc2 join -acc $acc -room team@muc2.example.com -nick N
+            tacky muc join -acc $acc -jid lobby@conference.example.com -nick N
+            set voice [$cl muc2voice JoinPayload]
+            lappend out [guest_marks $cl] [lmap k [dict get $voice children] {
+                expr {"[dict get $k ns] [dict get $k tag]" eq "https://ns.another.im/muc2/0 guest" ? "voice:1" : "voice:?"}
+            }]
+        }
+        set out
+    } -result {{iq:1 presence:1} voice:1 {iq:0 presence:0} {}}
 
 cleanupTests

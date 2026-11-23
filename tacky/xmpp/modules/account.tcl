@@ -198,7 +198,13 @@
 # Anonymous accounts (since 1.3.0-beta7; the guests of 2026-11-23). `add
 # -acc DOMAIN -anonymous 1 -nick N` makes an account that signs in to DOMAIN
 # with SASL ANONYMOUS (RFC 4505): no password, no token, the JID the server
-# assigns at each fresh bind (account <Ready> says it; conn <Bound> too).
+# assigns at each fresh bind (account <Ready> says it; conn <Bound> too) --
+# ejabberd names it with 16 or more digits on its own domain. The stream
+# header names no `from` and the sign-in is RFC 6120 SASL, then the bind:
+# never SASL2, Bind 2 or FAST, which ejabberd 26.09 offers only to a stream
+# naming a user and holds to that user (sasl.tcl). The server may well let
+# a guest publish to its PEP for the session (ejabberd purges it at logout);
+# the client simply publishes nothing.
 # The account's key stays DOMAIN -- every event's -acc, what every method
 # takes -- whatever JID the server picks, so one DOMAIN has one anonymous
 # account at a time; a second add updates its nick and endpoint. Nothing of
@@ -209,7 +215,10 @@
 # publishes no OMEMO device and encrypts nothing, reads no roster and no
 # bookmarks, walks no archive of the account and registers no push; the
 # nick is every room join's (muc join, muc2 join) when the host names
-# none. A server that offers no ANONYMOUS refuses it at the first connect:
+# none, and every join of a MUC2 room (native, voice, or a channel joined
+# as a MUC room) carries MUC2's <guest/> (muc2-0.md 8.1): the session says
+# it is a guest; `account get` and account <Ready> say `guest` 1 for it.
+# A server that offers no ANONYMOUS refuses it at the first connect:
 # conn <AuthError> with -code NO_ANONYMOUS, for the host to say that guests
 # cannot join on that server. Only the endpoint columns (websocket_url,
 # host, port, tls, proxy, tor, i2p) and nick may be set on one; a password,
@@ -616,6 +625,7 @@ snit::type tacky_account {
 
         if {[dict exists $args -field]} {
             set field [dict get $args -field]
+            if {$field eq "guest"} { set field anonymous }
             if {$field ni $valid_columns && $field ni {anonymous nick}} {
                 error "Invalid field: $field"
             }
@@ -629,6 +639,7 @@ snit::type tacky_account {
         }
         # Since 1.3.0-beta7: whether the account is anonymous, and its nick.
         dict set result anonymous [$self Field $row anonymous]
+        dict set result guest [$self Field $row anonymous]
         dict set result nick [$self Field $row nick]
         return $result
     }

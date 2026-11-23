@@ -1965,8 +1965,14 @@ snit::type tacky_muc {
         # those wait until we are in.
         set own [$self OwnChildren $roomJid 0]
         dict set Rooms($roomJid) sent $own
+        # An anonymous account says it is a guest, for a MUC2 channel joined
+        # as a MUC room (muc2-0.md 8.1, since 1.3.0-beta7); another room
+        # ignores the element.
+        set guest_ ""
+        catch {set guest_ [$client GuestMark]}
         $client write [j presence -to $roomJid/$nick -id $id {
             foreach child_ $own { j #as-is $child_ }
+            if {$guest_ ne ""} { j #as-is $guest_ }
             j x -ns http://jabber.org/protocol/muc {
                 if {$mucChildren ne ""} {
                     foreach {ctag cval} $mucChildren {

@@ -442,7 +442,7 @@ snit::type tacky_muxvoice {
     # The SFU asked for a full rejoin: a new token from a new <join/>.
     method FetchToken {jid} {
         set n [dict get $Sess $jid gen_n]
-        $client iq request -type set -to $jid -payload [j join -ns $NS] \
+        $client iq request -type set -to $jid -payload [$self JoinPayload] \
             -command [mymethod OnToken $jid $n]
     }
 
@@ -764,8 +764,16 @@ snit::type tacky_muxvoice {
             return
         }
         $self Watch $jid
-        $client iq request -type set -to $jid -payload [j join -ns $NS] \
+        $client iq request -type set -to $jid -payload [$self JoinPayload] \
             -command [mymethod OnJoinAnswer $jid $n]
+    }
+
+    # The voice <join/>: with MUC2's <guest/> for an anonymous account
+    # (muc2-0.md 8.1, since 1.3.0-beta7).
+    method JoinPayload {} {
+        set g ""
+        catch {set g [$client GuestMark]}
+        return [j join -ns $NS { if {$g ne ""} { j #as-is $g } }]
     }
 
     method OnJoinAnswer {jid n stanza} {

@@ -41,9 +41,8 @@ Host-visible
   larger partial file (TRUNCATED on read) (W11).
 - Anonymous accounts (the guests of 2026-11-23): `account add -acc
   DOMAIN -anonymous 1 -nick N` signs in to the server's own domain with
-  SASL ANONYMOUS (RFC 4505), over SASL2 or RFC 6120, no password and no
-  FAST token; the JID the server assigns comes with the new event
-  `account <Ready>` (`jid`, `full`, `nick`) at each bind, while `DOMAIN`
+  SASL ANONYMOUS (RFC 4505), no password and no FAST token; the JID
+  the server assigns comes with the new event `account <Ready>` (`jid`, `full`, `nick`) at each bind, while `DOMAIN`
   stays the account's key. Nothing is kept: no account row, the store a
   temporary file under a random key deleted with the client, no OMEMO
   device or key published and nothing encrypted, no roster, bookmarks,
@@ -51,8 +50,12 @@ Host-visible
   forgets it. The nick is every `muc join` (whose `nick` is now
   optional for such an account) and `muc2 join` that names none;
   `account set -nick` changes it. `account get` answers `anonymous` and
-  `nick` (AccountInfo). A server that offers no ANONYMOUS ends the
-  first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
+  `nick`, and both it and `<Ready>` say `guest`: the account's every
+  MUC2 join (native, voice, or a channel joined as a MUC room) carries
+  MUC2's `<guest/>`. The sign-in is RFC 6120 SASL with no `from` in the
+  stream header, never SASL2, Bind 2 or FAST (ejabberd 26.09 offers
+  SASL2 only to a header naming a user). A server that offers no
+  ANONYMOUS ends the first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
   field, "" for every other refusal): guests cannot join there.
 
 Store

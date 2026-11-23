@@ -1216,7 +1216,15 @@ snit::type tacky_client {
     method AnonymousReady {} {
         if {![$self anonymous]} return
         $self emit account <Ready> -jid [jid bare $options(-jid)] -full $options(-jid) \
-            -nick $options(-nick)
+            -nick $options(-nick) -guest 1
+    }
+
+    # What a MUC2 join (native, voice, or a channel joined as a MUC room)
+    # carries for an anonymous account: <guest/> in MUC2's namespace, the
+    # session saying it is a guest (muc2-0.md 8.1); "" for any other.
+    method GuestMark {} {
+        if {![$self anonymous]} { return "" }
+        return [j guest -ns https://ns.another.im/muc2/0]
     }
 
     # 1 for an anonymous account: a guest's session, nothing of it kept.

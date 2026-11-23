@@ -515,7 +515,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mucsub/supported        bool
         account/list            list
         account/exists          bool
-        account/get             {dict {enabled bool port int fast_token_count int tor bool i2p bool anonymous bool}}
+        account/get             {dict {enabled bool port int fast_token_count int tor bool i2p bool anonymous bool guest bool}}
         account/link_device     {dict {omemo_device int}}
         account/add_from_uri    string
         account/parse_uri       xmpp_link
@@ -686,6 +686,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         account/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool registration bool}}
         account/<XmlConsole>    {dict {bytes int ts int}}
         account/<ServiceOutage> {dict {active bool planned bool beginning int expected_end int}}
+        account/<Ready>         {dict {guest bool}}
         setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}
         presence/<Own>          {dict {priority int idle_since int follow_mood bool}}
         mood/<Changed>          mood

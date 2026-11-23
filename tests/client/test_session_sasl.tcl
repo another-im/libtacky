@@ -1617,17 +1617,21 @@ test anonymous-rfc-6120-signs-in-and-takes-the-servers-jid {an anonymous session
     lappend r [dict get $ready jid] [dict get [st link] sasl_mechanism]
 } -result {auth:ANONYMOUS = 17a3f0c2@example.test/desk ANONYMOUS}
 
-test anonymous-sasl2-asks-for-no-token-and-binds-inline {over SASL2 the anonymous <authenticate/> names ANONYMOUS with an initial response of "=", Bind 2 inline, no FAST token presented or asked for even with one configured, no upgrade; the authorization identifier the success carries is the ready JID} -body {
+test anonymous-never-takes-sasl2 {an anonymous session offered SASL2 (with FAST and Bind 2) beside RFC 6120 SASL takes neither SASL2 nor a token: its stream header names no from, the <auth/> is RFC 6120's ANONYMOUS with "=", and the bind follows the restart (ejabberd 26.09 offers SASL2 only to a header naming a user and holds the sign-in to that user)} -body {
     arig::new -anonymous 1 -username "" -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE
     arig::open
+    set hdr [lindex [mockstream::headers [arig::h]] 0]
     feats [sasl2 1 "" {PLAIN ANONYMOUS}]
-    set a [lindex [out] 0]
-    set r [list [attr $a mechanism] [body [child $a initial-response $NS_SASL2]] \
-        [expr {[child $a bind $NS_BIND2] ne ""}] [child $a request-token $NS_FAST] [child $a fast $NS_FAST]]
-    el "<success xmlns='$NS_SASL2'><authorization-identifier>x9k2@example.test/abc</authorization-identifier><bound xmlns='$NS_BIND2'/></success>"
+    set w [out]
+    set r [list [dict exists $hdr from] [shape $w] [dict get [lindex $w 0] body]]
+    el "<success xmlns='$NS_SASL'/>"
+    mockstream::header [arig::h] {id s2}
+    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    set iq [lindex [out] 0]
+    el "<iq type='result' id='[attr $iq id]'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>1234567890123456789@example.test/abc</jid></bind></iq>"
     set ev [notable]
-    lappend r [lmap e $ev {dict get $e type}] [dict get [lindex [of $ev ready] 0] jid]
-} -result {ANONYMOUS = 1 {} {} ready x9k2@example.test/abc}
+    lappend r [lmap e $ev {dict get $e type}] [dict get [lindex [of $ev ready] 0] jid] [dict get [st link] sasl2]
+} -result {0 auth:ANONYMOUS = ready 1234567890123456789@example.test/abc 0}
 
 test anonymous-without-anonymous-offered-sends-nothing {a server offering no ANONYMOUS ends an anonymous session's authentication with the reason and the condition no-anonymous, over RFC 6120 and SASL2, and no credential is tried} -body {
     set r {}
@@ -1646,10 +1650,14 @@ test anonymous-bound-to-another-domain-is-refused {the server picks the localpar
     foreach got {someone@other.test/abc example.test/abc} {
         arig::new -anonymous 1 -username "" -password ""
         arig::open
-        feats [sasl2 0 "" {ANONYMOUS}]
+        feats [mechs ANONYMOUS]
         out
-        el "<success xmlns='$NS_SASL2'><authorization-identifier>$got</authorization-identifier><bound xmlns='$NS_BIND2'/></success>"
-        set e [lindex [notable] 0]
+        el "<success xmlns='$NS_SASL'/>"
+        mockstream::header [arig::h] {id s2}
+        feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+        set iq [lindex [out] 0]
+        el "<iq type='result' id='[attr $iq id]'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>$got</jid></bind></iq>"
+        set e [lindex [of [notable] auth_error] 0]
         lappend r [dict get $e type] [dict get $e reason]
     }
     set r

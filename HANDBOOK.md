@@ -510,8 +510,9 @@ The account list: add, change, enable and remove accounts, and link a second dev
                         ignore_until: timestamp_s, ignored_at: timestamp_s, sha256: string,
                         trusted_at: timestamp_s}
     AccountInfo = {enabled: bool, acc?: string, anonymous?: bool, fast_token_count?: int,
-                   host?: string, i2p?: bool, jid?: jid, nick?: string, oauth_client_id?: string,
-                   oauth_client_secret?: string, oauth_refresh_token?: string, oauth_token?: string,
+                   guest?: bool, host?: string, i2p?: bool, jid?: jid, nick?: string,
+                   oauth_client_id?: string, oauth_client_secret?: string,
+                   oauth_refresh_token?: string, oauth_token?: string,
                    oauth_token_endpoint?: string, password?: string, port?: int, proxy?: string,
                    resource?: string, tls?: string, tor?: bool, websocket_url?: string, ...}
     DeviceLink = {jid: jid, mech: string, omemo_device: int, omemo_fingerprint: string,
@@ -572,7 +573,7 @@ Internal, the modules' own plumbing rather than an API: `clear_fast_token`, `fas
 
 `CertificateTrust`: One host's entry in `account certificates` or `setting certificates`: the pin and/or the exception the user accepted. `expired`: The exception has ended. `ignore_sha256`: Since 1.2.0: the SHA-256 (AB:CD:...) of the one certificate the exception accepts, empty when there is none. An exception stored before 1.2.0-rc3 names none and reads as expired. `ignore_until`: The end of the exception, 0 when there is none. `ignored_at`: When the exception was taken, 0 when there is none. `sha256`: The pinned leaf's SHA-256 (AB:CD:...), empty when none is pinned. `trusted_at`: When it was pinned, 0 when not.
 
-`AccountInfo`: An account row. `anonymous`: Since 1.3.0-beta7. 1 for an anonymous account (account add -anonymous 1): `jid` is then its domain, and nothing but the endpoint fields and `nick` is set. `fast_token_count`: How many times the account's XEP-0484 FAST token has been presented (its last `count`); null when no token is held or it was never presented. `host`: A TCP endpoint named by hand (schema v8), for a server whose XMPP host is not its domain: the host dialled in place of the domain ("" for none), its port (a number; null or absent for the default, 5222 or 5223 under direct TLS) and `tls`, `starttls` or `direct`, "" meaning STARTTLS. The URL above outranks them; with all of them unset the backend looks the domain up (SRV) and falls back to the domain. `i2p`: Since 1.0.0-rc8. Whether the account's connections go through I2P (account add's `i2p`). `nick`: Since 1.3.0-beta7. An anonymous account's nick; "" for any other. `oauth_client_id`: The OAuth client id the account's tokens were issued to (XEP-0493; RFC 7591 registration or the host's); "" for none. `oauth_client_secret`: The secret registration issued with oauth_client_id, sent with every token request (client_secret_post); "" for a public client. `oauth_refresh_token`: The OAuth refresh token that renews oauth_token when the server refuses it (RFC 6749 §6); "" for none. `oauth_token`: The OAuth 2.0 access token the account signs in with by OAUTHBEARER (XEP-0493), after a FAST token and before the password; "" for none. Forgotten when refused and not renewed. `oauth_token_endpoint`: The RFC 6749 token endpoint that renews the OAuth token; "" for none. `proxy`: The account's SOCKS5 proxy, `socks5://[user:pass@]host:port`, or "" to dial directly (account add's `proxy`). `tor`: Whether the account's connections go through Tor (account add's `tor`). `websocket_url`: The RFC 7395 WebSocket endpoint the backend dials instead of any TCP one; "" means none.
+`AccountInfo`: An account row. `anonymous`: Since 1.3.0-beta7. 1 for an anonymous account (account add -anonymous 1): `jid` is then its domain, and nothing but the endpoint fields and `nick` is set. `fast_token_count`: How many times the account's XEP-0484 FAST token has been presented (its last `count`); null when no token is held or it was never presented. `guest`: Since 1.3.0-beta7. 1 for an anonymous account: its joins of MUC2 rooms (native, voice, or a channel joined as a MUC room) carry MUC2's `<guest/>`, and the room treats the session as a guest (fewer rights than everyone). `host`: A TCP endpoint named by hand (schema v8), for a server whose XMPP host is not its domain: the host dialled in place of the domain ("" for none), its port (a number; null or absent for the default, 5222 or 5223 under direct TLS) and `tls`, `starttls` or `direct`, "" meaning STARTTLS. The URL above outranks them; with all of them unset the backend looks the domain up (SRV) and falls back to the domain. `i2p`: Since 1.0.0-rc8. Whether the account's connections go through I2P (account add's `i2p`). `nick`: Since 1.3.0-beta7. An anonymous account's nick; "" for any other. `oauth_client_id`: The OAuth client id the account's tokens were issued to (XEP-0493; RFC 7591 registration or the host's); "" for none. `oauth_client_secret`: The secret registration issued with oauth_client_id, sent with every token request (client_secret_post); "" for a public client. `oauth_refresh_token`: The OAuth refresh token that renews oauth_token when the server refuses it (RFC 6749 §6); "" for none. `oauth_token`: The OAuth 2.0 access token the account signs in with by OAUTHBEARER (XEP-0493), after a FAST token and before the password; "" for none. Forgotten when refused and not renewed. `oauth_token_endpoint`: The RFC 6749 token endpoint that renews the OAuth token; "" for none. `proxy`: The account's SOCKS5 proxy, `socks5://[user:pass@]host:port`, or "" to dial directly (account add's `proxy`). `tor`: Whether the account's connections go through Tor (account add's `tor`). `websocket_url`: The RFC 7395 WebSocket endpoint the backend dials instead of any TCP one; "" means none.
 
 `DeviceLink`: What `account link_device` answers: the URI to show as a QR code and its parts. `omemo_device`: Since 1.0.0-beta7: this device's OMEMO device id the URI carries for the verification, 0 when it carries none (no OMEMO identity here). `omemo_fingerprint`: Since 1.0.0-beta7: the fingerprint of this device's identity key the URI carries (lowercase hex, as OmemoTrust's), "" when none.
 
@@ -617,7 +618,7 @@ Events:
                                     token?: string}
     account <Disabled> {acc?: jid}
     account <Enabled> {acc?: jid}
-    account <Ready> {acc: jid, full: string, jid: jid, nick: string}
+    account <Ready> {acc: jid, full: string, guest: bool, jid: jid, nick: string}
     account <Removed> {acc?: jid}
     account <ServiceOutage> {acc: jid, active: bool, beginning: timestamp_s,
                              expected_end: timestamp_s, message: string, planned: bool, url: string}
@@ -5537,7 +5538,11 @@ Pipelining, iap.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are
 booleans, 0 by default: `-happy-eyeballs 1` has the core race each SRV
 priority's targets, and `-iap 1` sends a redial's SASL2 `<authenticate/>`
 with the stream open where an earlier stream advertised a config version
-(both since 1.2.0).
+(both since 1.2.0). `-anonymous 1` (since 1.3.0-beta7) signs in with SASL
+ANONYMOUS (RFC 4505) and nothing else, no username or password: Ready
+checks only the bound JID's domain, the server having picked the
+localpart, and an offer without ANONYMOUS ends in `auth_error` with the
+condition `no-anonymous` (sasl.tcl's header).
 
 Commands: `tacky::xmpp::session::active`, `tacky::xmpp::session::close`, `tacky::xmpp::session::configure`, `tacky::xmpp::session::connect`, `tacky::xmpp::session::console`, `tacky::xmpp::session::console_backlog`, `tacky::xmpp::session::console_ring`, `tacky::xmpp::session::destroy`, `tacky::xmpp::session::durable`, `tacky::xmpp::session::durable_all`, `tacky::xmpp::session::fast_token_stored`, `tacky::xmpp::session::finishing`, `tacky::xmpp::session::handled`, `tacky::xmpp::session::network_changed`, `tacky::xmpp::session::online`, `tacky::xmpp::session::open`, `tacky::xmpp::session::send`, `tacky::xmpp::session::status`, `tacky::xmpp::session::suspend`, `tacky::xmpp::session::withdraw`
 

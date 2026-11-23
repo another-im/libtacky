@@ -17,10 +17,14 @@
 #   5. PLAIN, only under TLS.
 #
 # An anonymous session (-anonymous 1, since 1.3.0-beta7) takes none of
-# these: it signs in with ANONYMOUS (RFC 4505) or not at all, over SASL2 or
-# RFC 6120, its message empty ("=", RFC 6120 6.4.2 and XEP-0388), no FAST
-# token presented or asked for, and the JID it is bound to is the server's
-# choice (session.tcl's Ready checks the domain alone). It proves nothing
+# these: it signs in with ANONYMOUS (RFC 4505) or not at all, over RFC 6120
+# SASL only -- never SASL2, Bind 2 or FAST, even when offered: ejabberd
+# 26.09 offers SASL2 only when the stream header's `from` names a user and
+# then holds the sign-in to that user, which an anonymous one never is
+# (the header carries no `from`, stream.tcl) -- its message empty ("=",
+# RFC 6120 6.4.2), and the JID it is bound to after the restart is the
+# server's choice (session.tcl's Ready checks the domain alone; ejabberd
+# names it with 16 or more digits). It proves nothing
 # and sends no secret, so neither the clear-text rule nor the exception
 # rule below has anything to keep from it; a server that offers no
 # ANONYMOUS ends the authentication with the condition `no-anonymous`, a
@@ -591,6 +595,11 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
         ssdp 0 scram "" bearer "" upgrades {} task "" verified 0 done 0 \
         oauth_dead $dead]
     set offer [Child $features authentication $NS_SASL2]
+    # An anonymous session never takes SASL2 (nor Bind 2 or FAST with it):
+    # ejabberd 26.09 offers SASL2 only to a stream whose header names a
+    # user and holds the sign-in to that user, which an anonymous one never
+    # is, so RFC 6120 SASL and the bind after the restart are its way in.
+    if {[Cfg $S -anonymous]} { set offer "" }
     set cbtypes [CbTypes $features]
     Put $S cbtypes $cbtypes
     # No restart follows a SASL2 sign-in: what else these offer stays the
