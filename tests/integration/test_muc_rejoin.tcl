@@ -375,6 +375,10 @@ namespace eval ::test::muc_rejoin {
                 set keep [room k]
                 bookmarkIn $keep me
                 set r [room lost]
+                # What we wrote acknowledged first, as test_flaky_send has
+                # it: a start's burst past stream management's byte window
+                # would hold the join for an <a/> the drop loses.
+                until {[dict get [[c $ME] conn status] unacked] == 0} 15000 "acknowledged"
                 $proxy mode s2c drop
                 [c $ME] bookmarks item -jid $r -autojoin 1 -nick me
                 until {[ownerSees $r me]} 15000 "the server took the join"
