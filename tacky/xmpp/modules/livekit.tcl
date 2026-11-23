@@ -1465,7 +1465,7 @@ snit::macro livekit_engine {ns} {
     # off is the track muted at the SFU and the screen let go (that pc keeps
     # its tracks). The host app's pcs do not renegotiate: refused.
     method SetScreenShare {args} {
-        array set opts {-jid "" -enabled 1}
+        array set opts {-jid "" -enabled 1 -parent_window ""}
         array set opts $args
         set jid [Bare $opts(-jid)]
         if {![dict exists $Sess $jid] || [dict get $Sess $jid state] ne "joined"} {
@@ -1487,6 +1487,10 @@ snit::macro livekit_engine {ns} {
                 }
                 if {[dict get $Sess $jid video]} {
                     error "set_screen_share: this device's media sends one video per call, the camera's"
+                }
+                # The window the picker comes up over (calls set_video's -parent_window).
+                if {[catch {::tacky::media setScreenParent $pc -window $opts(-parent_window)} err]} {
+                    jlog debug "livekit: the screen picker's parent window not set: $err"
                 }
             }
             if {$native && [dict getdef $sh track 0]} {

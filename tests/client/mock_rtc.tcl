@@ -48,7 +48,7 @@ namespace eval mockrtc {
         send-data buffered-amount close-data attach-audio set-audio-device
         set-audio-volume attach-video-sender attach-video-receiver
         set-video-enabled set-video-device open-preview close-preview stats
-        set-frame-transform set-codec-preference
+        set-frame-transform set-codec-preference set-screen-parent
     }
 }
 

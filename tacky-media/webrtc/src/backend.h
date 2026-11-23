@@ -339,6 +339,10 @@ void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming);
 void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview);
 // The shared screen, for tests: capturing now, holders.
 void VideoScreenState(int* open, int* users);
+// The window the next screen picker comes up over (ScreenCast.Start's
+// parent_window: `wayland:<handle>`, `x11:<XID>`, "" for none). Under g_ops.
+void VideoSetScreenParent(const std::string& parent_window);
+const std::string& VideoScreenParent();
 
 }  // namespace tackywebrtc
 

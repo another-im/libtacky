@@ -36,7 +36,10 @@ class ScreenProducer {
 
 // The platform's producer: the desktop portal and PipeWire on Linux
 // (screen_portal.cc), none elsewhere (nullptr, `why` saying so).
-std::unique_ptr<ScreenProducer> CreatePortalScreen(std::string* why);
+// `parent_window` is the window the picker comes up over, as
+// ScreenCast.Start names it (`wayland:<xdg-foreign handle>`,
+// `x11:<XID in hex>`), or "" for none.
+std::unique_ptr<ScreenProducer> CreatePortalScreen(const std::string& parent_window, std::string* why);
 
 // Synthetic frames for the suites (TACKY_MEDIA_WEBRTC_FAKE_SCREEN): a moving
 // pattern at 1280x720; with `end_after_ms` > 0 it ends by itself then, as a

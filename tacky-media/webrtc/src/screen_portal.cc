@@ -22,6 +22,7 @@
 #include <chrono>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "api/video/i420_buffer.h"
@@ -312,6 +313,7 @@ void AppendOptions(DBusIter* it, const std::vector<Opt>& opts) {
 
 class PortalScreen : public ScreenProducer {
  public:
+    explicit PortalScreen(std::string parent_window) : parent_window_(std::move(parent_window)) {}
     ~PortalScreen() override { Stop(); }
 
     bool Start(ScreenSink* sink, std::string* why) override {
@@ -464,8 +466,11 @@ class PortalScreen : public ScreenProducer {
             d.message_iter_append_basic(&it, kTypeObjectPath, &s);
         }
         if (parent_window) {
-            const char* none = "";
-            d.message_iter_append_basic(&it, kTypeString, &none);
+            // The window the picker is modal to and placed over; "" leaves
+            // it on its own (GNOME then logs "Failed to associate portal
+            // window with parent window").
+            const char* parent = parent_window_.c_str();
+            d.message_iter_append_basic(&it, kTypeString, &parent);
         }
         opts.push_back({"handle_token", kTypeString, token.c_str(), 0});
         AppendOptions(&it, opts);
@@ -745,6 +750,7 @@ class PortalScreen : public ScreenProducer {
     std::mutex why_mu_;
     std::string stream_why_;
     std::string session_;
+    const std::string parent_window_;
     uint32_t node_ = 0;
     int fd_ = -1;
     void* loop_ = nullptr;
@@ -759,8 +765,8 @@ class PortalScreen : public ScreenProducer {
 
 }  // namespace
 
-std::unique_ptr<ScreenProducer> CreatePortalScreen(std::string*) {
-    return std::make_unique<PortalScreen>();
+std::unique_ptr<ScreenProducer> CreatePortalScreen(const std::string& parent_window, std::string*) {
+    return std::make_unique<PortalScreen>(parent_window);
 }
 
 bool ScreenCompiled() { return true; }
@@ -771,7 +777,7 @@ bool ScreenCompiled() { return true; }
 
 namespace tackywebrtc {
 
-std::unique_ptr<ScreenProducer> CreatePortalScreen(std::string* why) {
+std::unique_ptr<ScreenProducer> CreatePortalScreen(const std::string&, std::string* why) {
     *why = "screen capture is not available on this platform";
     return nullptr;
 }

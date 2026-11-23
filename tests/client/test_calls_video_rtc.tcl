@@ -595,6 +595,25 @@ test video-rtc-screen-shared-in-audio-call {juliet shares her screen in an audio
         set r
     } -result {{status 1} {screen 1 1 1 1} {camera 1 1 0 0} {screen-again 1 1 0} {failed 0 0}}
 
+test video-rtc-screen-parent-window {the library takes the screen picker's parent window as the portal names one (wayland: or x11: and a printable handle, or none) and refuses anything else} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        set sid [vc_audio_call]
+        set pc ""
+        foreach v [c.calls info vars] {
+            if {[string match *::Calls $v]} { set pc [dict get [set $v] $sid pc] }
+        }
+        set r {}
+        foreach w [list wayland:6d0c7f3a-1 x11:4a0001b {} bogus "wayland:a b" x11:[string repeat f 300]] {
+            lappend r [catch {::tacky::media setScreenParent $pc -window $w}]
+        }
+        c.calls set_video -sid $sid -on 1 -source screen -parent_window wayland:6d0c7f3a-1
+        lappend r [vc_wait {[vc_has $::test::vc::JBARE <Renegotiated>]}]
+        c.calls hangup -sid $sid
+        vc_settle
+        set r
+    } -result {0 0 0 1 1 1 1}
+
 test video-rtc-screen-stop-releases {juliet stops sharing with her camera off (-on 0 -source camera): the screen's capture stops and her video stays muted; with her camera on (-on 1 -source camera) she is back on the camera, the screen released too} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
         set J $::test::vc::JBARE

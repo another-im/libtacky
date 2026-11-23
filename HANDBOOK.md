@@ -2254,7 +2254,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
     calls set_hold {acc: jid, on: bool, sid: string}            -> string
     calls set_mute {acc: jid, on: bool, sid: string, media?: string} -> string
     calls set_screen_share {acc: jid, enabled: bool, sid: string} -> string
-    calls set_video {acc: jid, on: bool, sid: string, source?: string} -> string
+    calls set_video {acc: jid, on: bool, sid: string, parent_window?: string, source?: string} -> string
     calls start {acc: jid, to: jid, video?: bool}               -> string
     calls status {acc: jid}                                     -> CallsStatus
 
@@ -2266,9 +2266,9 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
     ConferenceMedia = {id: string, display?: string, status?: string, type?: string, ...}
     CallRow = {audio_muted: bool, held: bool, peer_audio_muted: bool, peer_held: bool,
                peer_ringing: bool, peer_video_muted: bool, video_local: bool, video_muted: bool,
-               video_remote: bool, category?: ContentCategory, encryption?: string, group?: jid,
-               omemo_trust?: string, peer?: string, sas?: [int], sas_emoji?: [string],
-               sas_names?: [string], sid?: string, state?: string, ...}
+               video_remote: bool, category?: ContentCategory, encryption?: string,
+               gateway?: string, group?: jid, omemo_trust?: string, peer?: string, sas?: [int],
+               sas_emoji?: [string], sas_names?: [string], sid?: string, state?: string, ...}
     ContentCategory = "camera" | "screen"
     CallsStatus = {backends: {string: string}, media: MediaStatus, screen?: bool}
     MediaStatus = {backend: string, fallback: bool, reason: string, requested: string}
@@ -2309,7 +2309,7 @@ Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`
 
 `ConferenceMedia`: A stream an endpoint sends on a mixed call (RFC 4575 \<media/\>). Since 1.2.0 (reserved at 1.1.6). `display`: Its label for people, '' when none. `id`: The media's id within its endpoint. `status`: sendrecv, sendonly, recvonly or inactive, '' when not said. `type`: audio, video, text or message.
 
-`CallRow`: A call in flight. `audio_muted`: We muted our audio (set_mute). `category`: Since 1.2.0. What the peer's video shows (XEP-0507): `camera`, or `screen` while it shares its screen (its video's category slides); absent on a call without video. `encryption`: `none`, or `omemo` once the peer's DTLS fingerprint was opened with OMEMO. `group`: For one leg of a group call (see `groupcall`) the call's room; `""` for a one-to-one call. A leg never rings: it has no \<Outgoing\> or \<Incoming\>, and its \<Active\>, \<Ended\>, \<Failed\>, \<Warning\>, \<VideoTrack\>, \<VideoPreview\> and \<VideoEnded\> are the group call's, by the sid `groupcall <PeerJoined>` gave. Leave legs out of one-to-one call screens. `held`: We put the call on hold (set_hold). `omemo_trust`: The sealing device's trust (`undecided|trusted|...`) when `encryption` is `omemo`. `peer`: Bare, as the events report it. `peer_audio_muted`: The peer muted its audio (\<PeerState\>). `peer_held`: The peer has us on hold (\<PeerState\>). `peer_video_muted`: The peer muted its video (\<PeerState\>). `sas`: The short authentication string once both DTLS fingerprints are known (calls.tcl, "The SAS"): seven indices into the SAS emoji, and the emoji and names they stand for, in order. On a call to a gateway's user, once the gateway sent its network's emoji (calls.tcl, "A gateway's SAS", since 1.1.15): no indices, those emoji (Telegram's four), and empty names. `state`: `proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed. `video_muted`: We muted our video (set_mute, set_video off).
+`CallRow`: A call in flight. `audio_muted`: We muted our audio (set_mute). `category`: Since 1.2.0. What the peer's video shows (XEP-0507): `camera`, or `screen` while it shares its screen (its video's category slides); absent on a call without video. `encryption`: `none`, or `omemo` once the peer's DTLS fingerprint was opened with OMEMO. `gateway`: Since 1.3.0-beta7. The peer is a gateway's user (its domain's disco#info has an identity of category gateway): that identity's type, `telegram` for tackygram; "" for anyone else, and until the domain answered. Such a call shows no SAS of ours (sas empty until the gateway's own emoji come, calls.tcl "A gateway's SAS") and takes no video it did not start with (set_video on an audio call is \<Renegotiated\> rejected at once). `group`: For one leg of a group call (see `groupcall`) the call's room; `""` for a one-to-one call. A leg never rings: it has no \<Outgoing\> or \<Incoming\>, and its \<Active\>, \<Ended\>, \<Failed\>, \<Warning\>, \<VideoTrack\>, \<VideoPreview\> and \<VideoEnded\> are the group call's, by the sid `groupcall <PeerJoined>` gave. Leave legs out of one-to-one call screens. `held`: We put the call on hold (set_hold). `omemo_trust`: The sealing device's trust (`undecided|trusted|...`) when `encryption` is `omemo`. `peer`: Bare, as the events report it. `peer_audio_muted`: The peer muted its audio (\<PeerState\>). `peer_held`: The peer has us on hold (\<PeerState\>). `peer_video_muted`: The peer muted its video (\<PeerState\>). `sas`: The short authentication string once both DTLS fingerprints are known (calls.tcl, "The SAS"): seven indices into the SAS emoji, and the emoji and names they stand for, in order. On a call to a gateway's user, once the gateway sent its network's emoji (calls.tcl, "A gateway's SAS", since 1.1.15): no indices, those emoji (Telegram's four), and empty names. `state`: `proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed. `video_muted`: We muted our video (set_mute, set_video off).
 
 `ContentCategory`: What a call's video shows (XEP-0507 Jingle Content Category): `camera` or `screen`. Since 1.2.0 (reserved at 0.9.9-alpha6).
 
@@ -2355,8 +2355,8 @@ Events:
     calls <Ringing> {acc: jid, sid?: string}
     calls <ScreenShare> {acc: jid, enabled: bool, jid: jid, sid: string}
     calls <Security> {acc: jid, device?: int, dtls_local?: string, dtls_remote?: string,
-                      encryption?: string, fingerprint?: string, sas?: [int], sas_emoji?: [string],
-                      sas_names?: [string], sid?: string, trust?: string}
+                      encryption?: string, fingerprint?: string, gateway?: string, sas?: [int],
+                      sas_emoji?: [string], sas_names?: [string], sid?: string, trust?: string}
     calls <VideoEnded> {acc: jid, mid?: string, sid?: string}
     calls <VideoPreview> {acc: jid, direction?: string, sid?: string}
     calls <VideoTrack> {acc: jid, direction?: string, mid?: string, sid?: string}
@@ -2504,7 +2504,7 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
     groupcall list {acc: jid}                                   -> [GroupcallCall]
     groupcall participants {acc: jid, jid: jid}                 -> [GroupcallParticipant]
     groupcall set_mute {acc: jid, enabled: bool, jid: jid}      -> string
-    groupcall set_screen_share {acc: jid, enabled: bool, jid: jid} -> string
+    groupcall set_screen_share {acc: jid, enabled: bool, jid: jid, parent_window?: string} -> string
     groupcall set_video {acc: jid, jid: jid, on: bool}          -> string
     groupcall start {acc: jid, chat: jid, video?: bool}         -> string
     groupcall status {acc: jid, jid: jid}                       -> GroupcallStatus
@@ -6755,6 +6755,12 @@ Commands:
     ;# (datachannel, one codec per kind) throws; the host's and the
     ;# page's choose their own and ignore it
 
+  tacky::media setScreenParent <pc> -window <handle>
+    ;# (since 1.3.0-beta7) the window the screen picker comes up over, for a
+    ;# backend that declares screenCapture: xdg-desktop-portal's
+    ;# parent_window, `wayland:<xdg-foreign handle>` or `x11:<XID in hex>`,
+    ;# "" for none; kept for the next screen asked for. Nothing elsewhere
+
   tacky::media enumerateAudioDevices -command <cb>  ;# {capture {...} playback {...}}
   tacky::media enumerateCameras      -command <cb>  ;# list of {name id facing}
 ```
@@ -6845,7 +6851,7 @@ event, to the pc's -command:
 
 Backends implement the same verbs, capitalised, behind their command prefix (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
-Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::removeTrack`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
+Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::removeTrack`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setScreenParent`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
 
 ## tacky::media::native (tacky/media)
 
@@ -7814,6 +7820,11 @@ Any implementation of the header can sit behind it: the libtackymedia this exten
                                   and context, handed over by another
                                   native library's binding; FN 0 clears
   tacky::media::rtc::set-codec-preference H PC -kind K -codecs L  (ABI 1.6)
+  tacky::media::rtc::set-screen-parent H PC WINDOW
+                                  the window the screen picker comes up
+                                  over (`wayland:<handle>`, `x11:<XID>`,
+                                  "" for none); nothing where the library
+                                  has no tacky_media_set_screen_parent
   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
   tacky::media::rtc::test-camera H     -> dict open opens users preview
   tacky::media::rtc::test-screen H     -> dict open users
@@ -7830,7 +7841,7 @@ A refusal (a negative TACKY_MEDIA_E\_\*) is a Tcl error with -errorcode {TACKY t
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
 
-Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-codec-preference`, `tacky::media::rtc::set-frame-transform`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
+Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-codec-preference`, `tacky::media::rtc::set-frame-transform`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-screen-parent`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
 
 ## tacky::media::view (ext/media)
 

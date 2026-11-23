@@ -182,6 +182,12 @@ proc ::tacky::media::native::SetFrameTransform {pc args} {
     return
 }
 
+proc ::tacky::media::native::SetScreenParent {pc args} {
+    variable B
+    ::tacky::media::rtc::set-screen-parent $B $pc [dict get $args -window]
+    return
+}
+
 proc ::tacky::media::native::SetCodecPreference {pc args} {
     variable B
     ::tacky::media::rtc::set-codec-preference $B $pc {*}$args

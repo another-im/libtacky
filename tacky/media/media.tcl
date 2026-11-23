@@ -221,6 +221,12 @@
 #     ;# (datachannel, one codec per kind) throws; the host's and the
 #     ;# page's choose their own and ignore it
 #
+#   tacky::media setScreenParent <pc> -window <handle>
+#     ;# (since 1.3.0-beta7) the window the screen picker comes up over, for a
+#     ;# backend that declares screenCapture: xdg-desktop-portal's
+#     ;# parent_window, `wayland:<xdg-foreign handle>` or `x11:<XID in hex>`,
+#     ;# "" for none; kept for the next screen asked for. Nothing elsewhere
+#
 #   tacky::media enumerateAudioDevices -command <cb>  ;# {capture {...} playback {...}}
 #   tacky::media enumerateCameras      -command <cb>  ;# list of {name id facing}
 #
@@ -351,7 +357,8 @@ namespace eval ::tacky::media {
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
         openDataChannel sendData closeData \
         setFrameTransform openKeyRing setFrameKey setFrameKeyIndex ratchetFrameKey \
-        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference audioLevel
+        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference audioLevel \
+        setScreenParent
     namespace ensemble create -command ::tacky::media
 }
 
@@ -758,6 +765,15 @@ proc ::tacky::media::audioLevel {pc} {
     if {[info exists Levels($pc)]} { return $Levels($pc) }
     if {[catch {Dispatch AudioLevel $pc} l] || [catch {dict size $l}]} { return $none }
     return [dict merge $none $l]
+}
+
+# The window the screen picker comes up over (since 1.3.0-beta7), for a backend
+# that captures a screen itself (screenCapture): the portal's parent_window,
+# `wayland:<handle>` or `x11:<XID>`, "" for none. Nothing elsewhere.
+proc ::tacky::media::setScreenParent {pc args} {
+    if {![capability screenCapture]} return
+    Dispatch SetScreenParent $pc {*}[dict merge {-window ""} $args]
+    return
 }
 
 proc ::tacky::media::setCodecPreference {pc args} {

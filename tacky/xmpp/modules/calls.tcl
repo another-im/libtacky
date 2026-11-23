@@ -296,6 +296,17 @@
 # a peer that is not a gateway it changes nothing, so no ordinary contact
 # can replace the SAS two people compare. No XEP defines this; ours.
 #
+# Since 1.3.0-beta7 the call asks its peer's domain whether it is a gateway
+# as it is made (LearnGateway: disco ask, kept per domain), and a gateway's
+# call carries `gateway` (the identity's type, `telegram`) in <Security> and
+# `list`. Until the gateway's emoji come such a call has no SAS at all
+# (-sas, -sas_emoji and -sas_names empty): our seven cover only the leg to
+# the gateway, which nobody on the other network can compare. And it takes
+# no video it did not start with (RenegBlocked): tackygram bridges
+# Telegram's call as it was set up and refuses a content-add, so set_video
+# on its audio call is <Renegotiated> -rejected at once, before a camera or
+# the screen picker is opened.
+#
 # The call tier (the two-tier store of 2026-10-20). A client built while
 # storage is in its `call` state -- accounts.db open, every <jid>.aps shut,
 # the person not there to open them: a call answered on a phone's lock
@@ -500,6 +511,7 @@ snit::type tacky_calls {
         set sid [$self NewSid]
         set wantVideo [expr {$opts(-video) ? 1 : 0}]
         dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo]
+        $self LearnGateway $sid
         $self ArmRingTimer $sid
         $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
         $self SendJmi $bare $sid [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
@@ -627,6 +639,7 @@ snit::type tacky_calls {
             answered 0 our_setup "" reneg "" sdp_version 2 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
             dtls_local "" dtls_remote "" dtls_local_all {} dtls_remote_all {} sas {} \
+            gateway "" \
             started_ts [clock microseconds] answered_ts "" ring_timer ""]
     }
 
@@ -1014,6 +1027,7 @@ snit::type tacky_calls {
                 peer_video_muted [dict get $call peer_video_muted] \
                 encryption   [dict get $call encryption] \
                 omemo_trust  [dict get $call omemo_trust] \
+                gateway      [dict get $call gateway] \
                 {*}[$self CategoryField $sid $call] \
                 {*}[$self SasFields $call]]
         }
@@ -1104,7 +1118,7 @@ snit::type tacky_calls {
     # <ScreenShare> for us with -enabled 0 and a <Warning>; the next camera
     # on is the camera.
     tackymethod set_video {args} {
-        array set opts {-sid "" -on 1 -source ""}
+        array set opts {-sid "" -on 1 -source "" -parent_window ""}
         array set opts $args
         set sid $opts(-sid)
         set source $opts(-source)
@@ -1119,6 +1133,7 @@ snit::type tacky_calls {
         }
         if {![dict exists $Calls $sid]} return
         if {[dict get $Calls $sid pc] eq -1} return
+        if {$source eq "screen" && $opts(-on)} { $self ScreenParent [dict get $Calls $sid pc] $opts(-parent_window) }
         if {$opts(-on) && [$self NativeVideoOn $sid $source]} return
         if {!$opts(-on)} {
             # Off first, so the source switched to below starts muted: a
@@ -1137,6 +1152,17 @@ snit::type tacky_calls {
         $self SetMuted $sid video 0
         if {[dict exists $Calls $sid]} { $self NativeCameraUp $sid }
         return
+    }
+
+    # The window the screen picker comes up over (since 1.3.0-beta7): the host's
+    # handle for xdg-desktop-portal's ScreenCast.Start (`wayland:<xdg-foreign
+    # handle>`, `x11:<XID in hex>`), told to the media backend before the
+    # screen is asked for; "" leaves the picker unparented. A backend that
+    # has no portal takes nothing.
+    method ScreenParent {pc window} {
+        if {[catch {::tacky::media setScreenParent $pc -window $window} err]} {
+            jlog debug "the screen picker's parent window not set: $err"
+        }
     }
 
     # The sender's source becomes $source; with no sender yet it is what
@@ -2045,7 +2071,7 @@ snit::type tacky_calls {
             -device [dict get $call omemo_device] \
             -fingerprint [dict get $call omemo_fingerprint] \
             -trust [dict get $call omemo_trust] \
-            {*}$fields \
+            {*}$fields -gateway [dict getdef $call gateway ""] \
             -dtls_local [dict get $call dtls_local] -dtls_remote [dict get $call dtls_remote]
     }
 
@@ -2056,6 +2082,12 @@ snit::type tacky_calls {
         set ext [dict getdef $call sas_gateway {}]
         if {[llength $ext]} {
             return [list sas {} sas_emoji $ext sas_names [lrepeat [llength $ext] ""]]
+        }
+        # A gateway's user whose network's emoji have not come: none. Ours
+        # cover only the leg to the gateway, which nobody on the other
+        # network can compare.
+        if {[dict getdef $call gateway ""] ne ""} {
+            return [list sas {} sas_emoji {} sas_names {}]
         }
         set sas [dict get $call sas]
         return [list sas $sas sas_emoji [calls_sas_emoji $sas] sas_names [calls_sas_names $sas]]
@@ -2079,7 +2111,7 @@ snit::type tacky_calls {
         $self AckIq $stanza
         set domain [jid domain [dict get $Calls $sid peer]]
         if {[dict exists $GatewayDomain $domain]} {
-            $self TakeGatewaySas $sid $emoji [dict get $GatewayDomain $domain]
+            $self TakeGatewaySas $sid $emoji [expr {[dict get $GatewayDomain $domain] ne ""}]
             return
         }
         if {[catch {$client disco describe -jid $domain \
@@ -2090,12 +2122,10 @@ snit::type tacky_calls {
     }
 
     method GatewayInfo {sid emoji domain info} {
-        set gw 0
-        foreach id [dict getdef $info identities {}] {
-            if {[dict getdef $id category ""] eq "gateway"} { set gw 1; break }
-        }
+        set gw [calls_gateway_type [dict getdef $info identities {}]]
         dict set GatewayDomain $domain $gw
-        $self TakeGatewaySas $sid $emoji $gw
+        $self NoteGateway $sid $gw
+        $self TakeGatewaySas $sid $emoji [expr {$gw ne ""}]
     }
 
     method GatewayInfoFailed {sid emoji domain args} {
@@ -2109,8 +2139,56 @@ snit::type tacky_calls {
             return
         }
         if {[llength [dict getdef [dict get $Calls $sid] sas_gateway {}]]} return
+        jlog inform "call $sid: the gateway's SAS taken ([llength $emoji] emoji)"
         dict set Calls $sid sas_gateway $emoji
         $self EmitSecurity $sid
+    }
+
+    # Whether the call's peer is a gateway's user (its domain's disco#info
+    # names an identity of category gateway), asked as the call is made and
+    # kept per domain in GatewayDomain: such a call shows no SAS of ours
+    # (SasFields) and takes no content-add (RenegBlocked), the gateway
+    # bridging the contents it started with (tackygram: Telegram's call).
+    method LearnGateway {sid} {
+        set domain [jid domain [dict get $Calls $sid peer]]
+        if {$domain eq ""} return
+        if {[dict exists $GatewayDomain $domain]} {
+            $self NoteGateway $sid [dict get $GatewayDomain $domain]
+            return
+        }
+        if {![$client has disco]} return
+        if {[catch {$client disco ask $domain -command [mymethod GatewayAsked $sid $domain]} err]} {
+            jlog debug "call $sid: $domain not asked whether it is a gateway: $err"
+        }
+    }
+
+    method GatewayAsked {sid domain stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # A refusal of type cancel is the entity's answer; a timeout is not kept.
+            if {[xsearch $stanza error -get @type] eq "cancel"} { dict set GatewayDomain $domain "" }
+            return
+        }
+        set ids {}
+        foreach i [xsearch $stanza query -ns http://jabber.org/protocol/disco#info identity -gather node] {
+            lappend ids [dict create category [xsearch $i -get @category] type [xsearch $i -get @type]]
+        }
+        set gw [calls_gateway_type $ids]
+        dict set GatewayDomain $domain $gw
+        $self NoteGateway $sid $gw
+    }
+
+    # The call's peer is (or, "", is not) a gateway of $gwtype: a <Security>
+    # already out is told again, without our SAS.
+    method NoteGateway {sid gwtype} {
+        if {$gwtype eq "" || ![dict exists $Calls $sid]} return
+        # A Matrix call's media ends at the Matrix user, not at the gateway.
+        if {[dict get $Calls $sid matrix]} return
+        if {[dict get $Calls $sid gateway] eq $gwtype} return
+        jlog inform "call $sid: the peer is a $gwtype gateway's user"
+        dict set Calls $sid gateway $gwtype
+        if {[llength [dict get $Calls $sid sas]] > 0 || [llength [dict getdef [dict get $Calls $sid] sas_gateway {}]]} {
+            $self EmitSecurity $sid
+        }
     }
 
     # A call this side cannot continue: say so, drop the media, and tell the
@@ -2768,6 +2846,7 @@ snit::type tacky_calls {
 
         dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
         dict set Calls $sid video_remote $hasVideo
+        $self LearnGateway $sid
         $self NoteAnnouncedDevice $sid $child
         # We answer video symmetrically: if they offered it, we intend to
         # send it too (the GUI can still mute the camera).
@@ -3469,6 +3548,7 @@ snit::type tacky_calls {
         set video [expr {[dict getdef $inv video 0] ? 1 : 0}]
         dict set Calls $sid [$self NewCallDict $peer 0 ringing $video]
         dict set Calls $sid video_remote $video
+        $self LearnGateway $sid
         dict set Calls $sid invite [dict create chat $chat ts $ts id $id \
             clear [dict getdef $inv clear 0] jingle_jid [dict getdef $inv jingle_jid ""]]
         $self ArmRingTimer $sid
@@ -4806,6 +4886,7 @@ snit::type tacky_calls {
         set call [dict get $Calls $sid]
         if {[dict get $call group] ne ""} { return "a group call's leg does not renegotiate" }
         if {[dict get $call matrix]} { return "a Matrix call does not renegotiate" }
+        if {[dict getdef $call gateway ""] ne ""} { return "a call through a gateway keeps the contents it started with" }
         if {![::tacky::media capability renegotiate]} { return "the media backend does not renegotiate" }
         if {![$self Established $sid]} { return "the session is not established" }
         if {[dict get $call restarting]} { return "an ICE restart is under way" }
@@ -5487,6 +5568,18 @@ proc calls_require_media {verb} {
         set why "[dict get $st requested]: $why"
     }
     error "$verb: calls are unavailable, no media backend is open ($why)"
+}
+
+# The type of the first gateway identity among a disco#info's (dicts with
+# category and type): `telegram` for tackygram, `gateway` for one that names
+# no type; "" when none is a gateway.
+proc calls_gateway_type {identities} {
+    foreach id $identities {
+        if {[dict getdef $id category ""] ne "gateway"} continue
+        set type [dict getdef $id type ""]
+        return [expr {$type eq "" ? "gateway" : $type}]
+    }
+    return ""
 }
 
 proc calls_features {caps} {

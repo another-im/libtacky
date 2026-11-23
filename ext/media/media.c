@@ -62,6 +62,11 @@
  *                                   and context, handed over by another
  *                                   native library's binding; FN 0 clears
  *   tacky::media::rtc::set-codec-preference H PC -kind K -codecs L  (ABI 1.6)
+ *   tacky::media::rtc::set-screen-parent H PC WINDOW
+ *                                   the window the screen picker comes up
+ *                                   over (`wayland:<handle>`, `x11:<XID>`,
+ *                                   "" for none); nothing where the library
+ *                                   has no tacky_media_set_screen_parent
  *   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
  *   tacky::media::rtc::test-camera H     -> dict open opens users preview
  *   tacky::media::rtc::test-screen H     -> dict open users
@@ -299,6 +304,10 @@ typedef int (*TestStreamsFn)(tacky_media_pc *, uint64_t *, uint64_t *);
  * UNSUPPORTED). */
 typedef int (*SetFrameTransformFn)(tacky_media_pc *, tacky_media_frame_transform_fn, void *);
 typedef int (*SetCodecPreferenceFn)(tacky_media_pc *, tacky_media_media_kind, const char *const *, size_t);
+/* The screen picker's parent window (libtacky 1.3.0): an optional symbol of
+ * libtackymedia_webrtc, resolved by name; NULL elsewhere (taken as nothing
+ * to do, the picker unparented). */
+typedef int (*SetScreenParentFn)(tacky_media_pc *, const char *);
 
 /* One open backend. */
 typedef struct Backend {
@@ -312,6 +321,7 @@ typedef struct Backend {
     TestScreenFn test_screen;
     SetFrameTransformFn set_frame_transform;    /* ABI 1.6, or NULL */
     SetCodecPreferenceFn set_codec_preference;
+    SetScreenParentFn set_screen_parent;        /* or NULL */
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -861,6 +871,8 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->set_frame_transform, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_set_codec_preference");
     memcpy(&be->set_codec_preference, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_set_screen_parent");
+    memcpy(&be->set_screen_parent, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -1647,6 +1659,22 @@ SetCodecPreferenceCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *cons
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-codec-preference");
 }
 
+/* tacky::media::rtc::set-screen-parent H PC WINDOW: the window the screen
+ * picker comes up over. Nothing to do where the library has no picker. */
+static int
+SetScreenParentCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "handle pc window");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    if (be->set_screen_parent == NULL) return TCL_OK;
+    rc = be->set_screen_parent(pc, Tcl_GetString(objv[3]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-screen-parent");
+}
+
 /* -- stats --------------------------------------------------------------- */
 
 /* tacky::media::rtc::stats H PC -> the pc's tacky_media_stats as a dict */
@@ -1813,6 +1841,7 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "close-preview", ClosePreviewCmd },
         { "set-frame-transform", SetFrameTransformCmd },
         { "set-codec-preference", SetCodecPreferenceCmd },
+        { "set-screen-parent", SetScreenParentCmd },
         { "stats", StatsCmd },
         { "test-camera", TestCameraCmd },
         { "test-screen", TestScreenCmd },

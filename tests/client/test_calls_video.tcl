@@ -798,6 +798,49 @@ test video-native-screen-added-to-audio-call {set_video -source screen on an aud
         list $asked [v_sent] [dict get [calls_state] $sid vsource] [dict get [c.calls status] screen]
     } -result {{{add-track video-1 -kind video -direction sendrecv} {attach-video-sender video-1 -device-id screen} {set-local-description -sdp {} -type offer}} {{content-add 1}} screen 1}
 
+# vn_call to a gateway's user: the peer's domain answers its disco#info
+# with a gateway identity before the peer proceeds.
+proc vn_gateway_call {} {
+    set sid [c.calls start -to peer@example.com]
+    foreach w [c.conn get_written] {
+        if {[xsearch $w -get @to] ne "example.com"
+                || [xsearch $w query -ns http://jabber.org/protocol/disco#info -get node] eq ""} continue
+        c.conn feed [j iq -type result -from example.com -to user@test.example.com/res -id [xsearch $w -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info { j identity -category gateway -type telegram }
+        }]
+    }
+    c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+    v_answer_extdisco
+    mockrtc::fire [vn_pc $sid] localDescription sdp $::AUDIO_OFFER sdpType offer
+    c.conn feed [v_accept $sid]
+    mockrtc::fire [vn_pc $sid] connectionState state connected
+    c.conn clear
+    set ::_emitted {}
+    vn_mark
+    return $sid
+}
+
+test video-native-gateway-takes-no-video {a call through a gateway (tackygram bridges the contents it started with): the camera or the screen on its audio call is refused at once, before any screen is asked for or content-add sent} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_gateway_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        c.calls set_video -sid $sid -on 1
+        list [vn_calls {add-track attach-video-sender set-video-device set-local-description}] [v_sent] \
+            [v_events $sid <Renegotiated>] [dict get [lindex [c.calls list] 0] gateway]
+    } -result {{} {} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a call through a gateway keeps the contents it started with}} {<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a call through a gateway keeps the contents it started with}}} telegram}
+
+test video-native-screen-parent-window {set_video -source screen -parent_window: the backend is told the window the picker comes up over before the screen is opened; the camera tells it nothing} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_call]
+        c.calls set_video -sid $sid -on 1 -source screen -parent_window wayland:abc-1
+        set with [vn_calls {set-screen-parent attach-video-sender}]
+        vn_mark
+        c.calls set_video -sid $sid -on 1 -source camera
+        list $with [vn_calls set-screen-parent]
+    } -result {{{set-screen-parent wayland:abc-1} {attach-video-sender video-1 -device-id screen}} {}}
+
 test video-native-screen-switch {on a video content the source switches with no renegotiation, and back to the preferred camera} \
     {*}$native_env -body {
         vn_screen_caps

@@ -465,6 +465,11 @@ void StopScreen() {
     s.open = false;
 }
 
+// The window the next screen picker comes up over
+// (tacky_media_set_screen_parent), "" for none. Under g_ops, as the rest of
+// the shared screen.
+std::string g_screen_parent;
+
 // TACKY_MEDIA_WEBRTC_FAKE_SCREEN: 1 for the suites' synthetic screen,
 // end:<ms> for one that ends by itself after ms, stall:<ms> for one whose
 // stop takes ms (a portal that does not answer).
@@ -482,7 +487,7 @@ std::unique_ptr<ScreenProducer> NewScreenProducer(std::string* why) {
         }
         return CreateFakeScreen(end, stall);
     }
-    return CreatePortalScreen(why);
+    return CreatePortalScreen(g_screen_parent, why);
 }
 
 // Holds the screen for `user`, starting the capture (the user's pick) if
@@ -971,5 +976,9 @@ void VideoScreenState(int* open, int* users) {
     *open = s.open ? 1 : 0;
     *users = static_cast<int>(s.users.size());
 }
+
+void VideoSetScreenParent(const std::string& parent_window) { g_screen_parent = parent_window; }
+
+const std::string& VideoScreenParent() { return g_screen_parent; }
 
 }  // namespace tackywebrtc

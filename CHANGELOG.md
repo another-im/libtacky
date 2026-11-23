@@ -37,6 +37,22 @@ Host-visible
   service before the rename is not found, and a channel's room and kind
   stored under the old name are learnt again from its disco#info.
 <!-- rename-mux:keep-end -->
+- Calls through a gateway (since 1.3.0-beta7): a call asks its peer's
+  domain whether it is a gateway (disco#info category gateway) and says
+  so as `gateway` (the identity's type, `telegram`) in calls `<Security>`
+  and `list`. Such a call shows no SAS of ours (sas, sas_emoji and
+  sas_names empty) until the gateway sends its network's emoji: our seven
+  cover only the leg to the gateway (anotherim-js #156). And it takes no
+  video it did not start with: set_video on its audio call is
+  `<Renegotiated> -rejected` at once, before a camera or the screen
+  picker is opened (tackygram refuses the content-add; #153).
+- The screen picker's parent window (since 1.3.0-beta7): calls set_video
+  `-parent_window` and groupcall set_screen_share `-parent_window`
+  (`wayland:<xdg-foreign handle>`, `x11:<XID in hex>`) reach the webrtc
+  backend's xdg-desktop-portal ScreenCast.Start, so the picker comes up
+  over the host's window instead of unparented (#155). tacky::media
+  `setScreenParent`, and the optional `tacky_media_set_screen_parent` of
+  libtackymedia_webrtc, resolved by name.
 - Calls and direct file transfers get the MUX service's TURN (since
   1.3.0-beta7) when the account's server lists no XEP-0215 services (an
   error or an empty answer, as Prosody without TURN gives): `extdisco

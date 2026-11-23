@@ -687,6 +687,16 @@ TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const ch
  * the process, shared by every sender on it, as the camera is. */
 #define TACKY_MEDIA_SCREEN_DEVICE "screen"
 
+/* The window the screen picker comes up over (libtacky 1.3.0): the handle
+ * xdg-desktop-portal's ScreenCast.Start takes as parent_window,
+ * `wayland:<xdg-foreign handle>` or `x11:<XID in hex>`, printable ASCII of
+ * at most 256 bytes; NULL or "" for none (the picker then comes up on its
+ * own, wherever the desktop puts it). Kept for the next screen the process
+ * asks for. TACKY_MEDIA_E_INVALID for another form. An optional symbol
+ * outside the ABI's table: libtackymedia_webrtc has it, libtackymedia does
+ * not, so a caller resolves it by name (dlsym) and goes on without. */
+TACKY_MEDIA_API int tacky_media_set_screen_parent(tacky_media_pc *pc, const char *parent_window);
+
 /* RTP -> VP8 -> I420 into a frame stream (attachVideoReceiver):
  * videoChannel direction incoming, with the line's mid. One per pc; with
  * TACKY_MEDIA_CAP_MULTI_RECEIVE (ABI 1.6) one per remote video track, each

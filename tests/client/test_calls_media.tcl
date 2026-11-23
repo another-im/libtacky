@@ -2005,6 +2005,19 @@ test media-gateway-sas-malformed-is-bad-request \
         lappend out [media_answer_domain_info gateway]
     } -result {{bad-request {}} {bad-request {}} {bad-request {}} 0}
 
+test media-gateway-sas-old-namespace-is-unsupported \
+    {a gateway SAS under the retired urn:tacky name (tackygram before 0.5.0-rc6) is unsupported-info and changes nothing: 1.3 reads https://ns.another.im alone} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set before [media_security_sas]
+        set sas [j sas -ns urn:tacky:jingle:gateway-sas:0 -network telegram {
+            foreach e $::MEDIA_GW_EMOJI { j emoji -body $e }
+        }]
+        c.conn feed [media_action session-info $sid $::MEDIA_PEER [list j #as-is $sas]]
+        list [media_jingle_error [calls_last_written]] [expr {[media_security_sas] eq $before}] \
+            [media_answer_domain_info gateway]
+    } -result {{feature-not-implemented unsupported-info} 1 0}
+
 test media-gateway-sas-before-our-fingerprint-holds \
     {a gateway's SAS taken before both fingerprints are known is what <Security> carries once they are} \
     {*}$media_env -body {
@@ -2015,5 +2028,73 @@ test media-gateway-sas-before-our-fingerprint-holds \
         set evs [media_security_sas]
         list [llength $evs] [lsort -unique [lmap e $evs { expr {$e eq [list {} $::MEDIA_GW_EMOJI {{} {} {} {}}]} }]]
     } -result {2 1}
+
+# -- A gateway's user (calls.tcl LearnGateway): no SAS of ours --
+
+# Our call to peer@example.com, the domain answered as $category before the
+# peer proceeds, then live; its <Security> events.
+proc media_gateway_live_caller {category} {
+    set sid [c.calls start -to peer@example.com]
+    set asked [media_answer_domain_info $category]
+    c.conn feed [calls_jmi_in proceed $sid $::MEDIA_PEER]
+    media_answer_extdisco
+    c.conn clear
+    mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+    c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+    c.conn clear
+    return [list $sid $asked]
+}
+
+proc media_security_gateway {} {
+    lmap e [lsearch -all -inline -index 0 [calls_events] <Security>] {
+        dict get [lrange $e 1 end] -gateway
+    }
+}
+
+test media-gateway-peer-shows-no-sas-of-ours \
+    {a call to a gateway's user (its domain a gateway) shows no SAS of ours until the gateway's emoji come, in <Security> and list, with the gateway's type} \
+    {*}$media_env -body {
+        lassign [media_gateway_live_caller gateway] sid asked
+        set before [list [media_security_sas] [media_security_gateway]]
+        set row [lindex [c.calls list] 0]
+        c.conn feed [media_gw_sas $sid $::MEDIA_GW_EMOJI]
+        set after [lindex [media_security_sas] end]
+        list $asked $before [dict get $row gateway] [dict get $row sas_emoji] \
+            [expr {$after eq [list {} $::MEDIA_GW_EMOJI {{} {} {} {}}]}] [media_written]
+    } -result {1 {{{{} {} {}}} telegram} telegram {} 1 {{result {}}}}
+
+test media-plain-peer-keeps-its-sas \
+    {a peer whose domain is a plain server keeps the seven emoji, and no gateway} \
+    {*}$media_env -body {
+        lassign [media_gateway_live_caller server] sid asked
+        set ev [lindex [lsearch -all -inline -index 0 [calls_events] <Security>] end]
+        set row [lindex [c.calls list] 0]
+        list $asked [llength [dict get [lrange $ev 1 end] -sas]] [dict get [lrange $ev 1 end] -gateway] \
+            [dict get $row gateway] [llength [dict get $row sas_emoji]]
+    } -result {1 7 {} {} 7}
+
+test media-gateway-known-late-takes-the-sas-back \
+    {the domain answering as a gateway after our seven went out says <Security> again without them} \
+    {*}$media_env -body {
+        set sid [c.calls start -to peer@example.com]
+        set id ""
+        foreach w [c.conn get_written] {
+            if {[xsearch $w -get @to] eq "example.com" && [xsearch $w query -ns http://jabber.org/protocol/disco#info -get node] ne ""} {
+                set id [xsearch $w -get @id]
+            }
+        }
+        c.conn feed [calls_jmi_in proceed $sid $::MEDIA_PEER]
+        media_answer_extdisco
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        set first [media_security_sas]
+        c.conn feed [j iq -type result -from example.com -to user@test.example.com/res -id $id {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type telegram
+            }
+        }]
+        list [expr {$id ne ""}] [llength $first] [llength [lindex $first 0 0]] \
+            [lrange [media_security_sas] 1 end] [media_security_gateway]
+    } -result {1 1 7 {{{} {} {}}} {{} telegram}}
 
 mockrtc::uninstall

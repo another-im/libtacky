@@ -588,12 +588,13 @@ snit::type tacky_groupcall {
     # call's (matrixrtc.tcl SetScreenShare). A Muji call's legs share it
     # one by one (calls set_screen_share on each leg's sid).
     tackymethod set_screen_share {args} {
-        array set opts {-jid "" -enabled 1}
+        array set opts {-jid "" -enabled 1 -parent_window ""}
         array set opts $args
         if {![jid valid $opts(-jid)]} { error "set_screen_share: -jid required" }
         $self RtcNotBuilt set_screen_share $opts(-jid)
         if {[$self RtcRoute $opts(-jid)]} {
-            return [$client [$self Route $opts(-jid)] SetScreenShare -jid $opts(-jid) -enabled $opts(-enabled)]
+            return [$client [$self Route $opts(-jid)] SetScreenShare -jid $opts(-jid) -enabled $opts(-enabled) \
+                -parent_window $opts(-parent_window)]
         }
         error "set_screen_share: a Muji call shares the screen on each leg (calls set_screen_share)"
     }
