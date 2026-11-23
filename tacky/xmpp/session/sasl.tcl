@@ -26,7 +26,7 @@
 # server's choice (session.tcl's Ready checks the domain alone; ejabberd
 # names it with 16 or more digits).
 #
-# Proof of work before an anonymous session (muc2/mux docs/guests.md G2a,
+# Proof of work before an anonymous session (mux docs/guests.md G2a,
 # `https://ns.another.im/pow/0`, since 1.3.0-beta7). Features carrying
 # `<pow xmlns='https://ns.another.im/pow/0' algo='sha-256' prefix='PREFIX'>SUFFIX</pow>`
 # beside the mechanisms ask for mod_register_pow's SHA-256 hashcash: the

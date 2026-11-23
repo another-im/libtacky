@@ -737,7 +737,7 @@ snit::type tacky_muc {
             }
         }
         # An anonymous account has no bookmarks to rejoin by: the rooms it
-        # was in join again here, a MUC2 room as it was first joined (the
+        # was in join again here, a MUX room as it was first joined (the
         # native join with the link's token, then the lobby), since a
         # server that could not resume the guest gave it a new JID (since
         # 1.3.0-beta7).
@@ -746,9 +746,9 @@ snit::type tacky_muc {
 
     method GuestRejoin {roomJid nick password} {
         if {[info exists Rooms($roomJid)]} return
-        if {![catch {$client muc2 GuestJoinOf $roomJid} g] && $g ne ""} {
+        if {![catch {$client mux GuestJoinOf $roomJid} g] && $g ne ""} {
             jlog inform "$roomJid: joining again as a guest (the session was not resumed)"
-            $client muc2 JoinByLink $roomJid [dict get $g token] $nick "" ""
+            $client mux JoinByLink $roomJid [dict get $g token] $nick "" ""
             return
         }
         set pw [expr {$password ne "" ? [list -password $password] : {}}]
@@ -2009,8 +2009,8 @@ snit::type tacky_muc {
         # those wait until we are in.
         set own [$self OwnChildren $roomJid 0]
         dict set Rooms($roomJid) sent $own
-        # An anonymous account says it is a guest, for a MUC2 channel joined
-        # as a MUC room (muc2-0.md 8.1, since 1.3.0-beta7); another room
+        # An anonymous account says it is a guest, for a MUX channel joined
+        # as a MUC room (mux-0.md 8.1, since 1.3.0-beta7); another room
         # ignores the element.
         set guest_ ""
         catch {set guest_ [$client GuestMark]}

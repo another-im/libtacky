@@ -48,11 +48,11 @@ Host-visible
   device or key published and nothing encrypted, no roster, bookmarks,
   archive or PEP lists of the account read, no push; `account remove`
   forgets it, its downloaded files no other account holds included. The nick is every `muc join` (whose `nick` is now
-  optional for such an account) and `muc2 join` that names none;
+  optional for such an account) and `mux join` that names none;
   `account set -nick` changes it. `account get` answers `anonymous` and
   `nick`, and both it and `<Ready>` say `guest`: the account's every
-  MUC2 join (native, voice, or a channel joined as a MUC room) carries
-  MUC2's `<guest/>`. The sign-in is RFC 6120 SASL with no `from` in the
+  MUX join (native, voice, or a channel joined as a MUC room) carries
+  MUX's `<guest/>`. The sign-in is RFC 6120 SASL with no `from` in the
   stream header, never SASL2, Bind 2 or FAST (ejabberd 26.09 offers
   SASL2 only to a header naming a user). A server that offers no
   ANONYMOUS ends the first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
@@ -66,8 +66,8 @@ Host-visible
   new user, which ejabberd cannot match to the old session, and the
   session it kept held the guest's nick in its rooms); after a drop the
   guest signs in afresh, `<Ready>` telling the new JID, and joins its
-  rooms again, a MUC2 room with the token it was first joined with. Every
-  event's `acc` is the account's key, a module's own (muc2's, mix's)
+  rooms again, a MUX room with the token it was first joined with. Every
+  event's `acc` is the account's key, a module's own (mux's, mix's)
   never replacing it.
 - A server that asks an anonymous login for a proof of work first
   (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'

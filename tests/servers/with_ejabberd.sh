@@ -267,7 +267,7 @@ if [ -n "$SERVER_IMAGE" ] && { [ -z "${EJABBERD_MOD_SCHEDULE-}" ] || [ -z "${EJA
 fi
 
 # XMPP_ANON_POW=N: the proof of work an anonymous login solves first
-# (muc2/mux docs/guests.md G2a; the challenge in the stream features'
+# (mux docs/guests.md G2a; the challenge in the stream features'
 # <pow xmlns='https://ns.another.im/pow/0' prefix='PREFIX'>SUFFIX</pow>,
 # answered pow:PREFIX:SUFFIX:COUNTER). It is anotherim-server's mod_guests'
 # option (anonymous_pow, captcha_pow's unit), so it needs that module and the

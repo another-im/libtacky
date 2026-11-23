@@ -1669,7 +1669,7 @@ test anonymous-pick-in-the-clear-and-under-an-exception {ANONYMOUS sends no secr
         [pick [mechs ANONYMOUS]]
 } -result {ANONYMOUS ANONYMOUS {error {no supported SASL mechanism offered}}}
 
-# -- proof of work before an anonymous session (muc2/mux docs/guests.md G2a),
+# -- proof of work before an anonymous session (mux docs/guests.md G2a),
 # since 1.3.0-beta7 ------------------------------------------------------------
 
 proc pow_feat {suffix {attrs ""}} {

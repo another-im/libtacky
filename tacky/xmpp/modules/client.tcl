@@ -1199,7 +1199,7 @@ snit::type tacky_client {
         }
         $bus publish ${module}:${event} {*}$args
         # The account's key is every event's -acc, a module's own -acc (its
-        # bare JID, muc2's and mix's) set aside: for an anonymous account
+        # bare JID, mux's and mix's) set aside: for an anonymous account
         # the two differ, and the host knows it by its key alone.
         if {![catch {dict exists $args -acc} has] && $has} { set args [dict remove $args -acc] }
         tacky emit $module $event -acc [$self AccountKey] {*}$args
@@ -1223,12 +1223,12 @@ snit::type tacky_client {
             -nick $options(-nick) -guest 1
     }
 
-    # What a MUC2 join (native, voice, or a channel joined as a MUC room)
-    # carries for an anonymous account: <guest/> in MUC2's namespace, the
-    # session saying it is a guest (muc2-0.md 8.1); "" for any other.
+    # What a MUX join (native, voice, or a channel joined as a MUC room)
+    # carries for an anonymous account: <guest/> in MUX's namespace, the
+    # session saying it is a guest (mux-0.md 8.1); "" for any other.
     method GuestMark {} {
         if {![$self anonymous]} { return "" }
-        return [j guest -ns https://ns.another.im/muc2/0]
+        return [j guest -ns https://ns.another.im/mux/0]
     }
 
     # Refuse WHAT for an anonymous account: nothing of a guest is

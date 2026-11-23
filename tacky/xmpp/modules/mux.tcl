@@ -985,7 +985,7 @@ snit::type tacky_mux {
             if {$nick ne ""} { j nick -ns $NS_NICK -body $nick }
             if {$token ne ""} { j token -body $token }
             foreach {ch level} $subs { j subscribe -channel $ch -level $level }
-            # An anonymous account joins as a guest (muc2-0.md 8.1).
+            # An anonymous account joins as a guest (mux-0.md 8.1).
             if {![catch {$client GuestMark} g] && $g ne ""} { j #as-is $g }
         }]
         $client iq request -type set -to $room -payload $payload \

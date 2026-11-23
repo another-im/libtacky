@@ -217,16 +217,16 @@
 # logout) forgets it all; a process that ends forgets it too. Its client
 # publishes no OMEMO device and encrypts nothing, reads no roster and no
 # bookmarks, walks no archive of the account and registers no push; the
-# nick is every room join's (muc join, muc2 join) when the host names
-# none, and every join of a MUC2 room (native, voice, or a channel joined
-# as a MUC room) carries MUC2's <guest/> (muc2-0.md 8.1): the session says
+# nick is every room join's (muc join, mux join) when the host names
+# none, and every join of a MUX room (native, voice, or a channel joined
+# as a MUC room) carries MUX's <guest/> (mux-0.md 8.1): the session says
 # it is a guest; `account get` and account <Ready> say `guest` 1 for it.
 # A dropped connection cannot be resumed (the resume signs in first, as a
 # new user): the session asks for XEP-0198 acks without resumption
 # (sm.tcl EnableNode), so the server ends the old session with its link,
 # and the guest signs in afresh, account <Ready> telling the new JID; it
-# joins its rooms again (muc.tcl GuestRejoin), a MUC2 room with the token
-# it first joined with (muc2.tcl GuestJoins, memory only).
+# joins its rooms again (muc.tcl GuestRejoin), a MUX room with the token
+# it first joined with (mux.tcl GuestJoins, memory only).
 # A server that asks for a proof of work first (<pow/> in the features,
 # guests.md G2a) has it solved by the session (sasl.tcl), conn
 # <PowProgress> telling the host, POW_REQUIRED / POW_REJECTED its refusals.

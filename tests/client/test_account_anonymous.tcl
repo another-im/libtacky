@@ -150,7 +150,7 @@ test anonymous-beside-a-stored-account {an anonymous account on a domain where a
             [tacky account list] [expr {[[store_of_accounts] account_find user@example.com] ne ""}]
     } -result {{example.com user@example.com} 0 {} user@example.com 1}
 
-# The <guest/> a join carries, as "1" or "0", for every MUC2 join and MUC
+# The <guest/> a join carries, as "1" or "0", for every MUX join and MUC
 # join stanza the account's conn wrote, in order.
 proc guest_marks {client} {
     set out {}
@@ -165,14 +165,14 @@ proc guest_marks {client} {
         }
         set g 0
         foreach k $kids {
-            if {[dict get $k tag] eq "guest" && [dict get $k ns] eq "https://ns.another.im/muc2/0"} { set g 1 }
+            if {[dict get $k tag] eq "guest" && [dict get $k ns] eq "https://ns.another.im/mux/0"} { set g 1 }
         }
         lappend out "[dict get $st tag]:$g"
     }
     return $out
 }
 
-test anonymous-joins-carry-guest {an anonymous account's MUC2 join, voice join and MUC join each carry MUC2's <guest/> (muc2-0.md 8.1); a stored account's carry none} \
+test anonymous-joins-carry-guest {an anonymous account's MUX join, voice join and MUC join each carry MUX's <guest/> (mux-0.md 8.1); a stored account's carry none} \
     {*}$guest_env -body {
         set out {}
         set c [guest_up]
@@ -184,11 +184,11 @@ test anonymous-joins-carry-guest {an anonymous account's MUC2 join, voice join a
         $u.conn fire_ready 0
         foreach {acc cl} [list example.com $c user@example.com $u] {
             $cl.conn clear
-            tacky muc2 join -acc $acc -room team@muc2.example.com -nick N
+            tacky mux join -acc $acc -room team@mux.example.com -nick N
             tacky muc join -acc $acc -jid lobby@conference.example.com -nick N
-            set voice [$cl muc2voice JoinPayload]
+            set voice [$cl muxvoice JoinPayload]
             lappend out [guest_marks $cl] [lmap k [dict get $voice children] {
-                expr {"[dict get $k ns] [dict get $k tag]" eq "https://ns.another.im/muc2/0 guest" ? "voice:1" : "voice:?"}
+                expr {"[dict get $k ns] [dict get $k tag]" eq "https://ns.another.im/mux/0 guest" ? "voice:1" : "voice:?"}
             }]
         }
         set out
@@ -268,7 +268,7 @@ test anonymous-remove-deletes-its-downloads {account remove of an anonymous acco
         set r
     } -result {2 0 1 1}
 
-test anonymous-fresh-session-rejoins {a guest the server could not resume comes back under a new JID at a fresh bind: account <Ready> tells it, the MUC room it was in is joined again under its nick, and a MUC2 room it entered by link is joined natively again with the same token, then its lobby; a module's own -acc never replaces the domain as the event's account} \
+test anonymous-fresh-session-rejoins {a guest the server could not resume comes back under a new JID at a fresh bind: account <Ready> tells it, the MUC room it was in is joined again under its nick, and a MUX room it entered by link is joined natively again with the same token, then its lobby; a module's own -acc never replaces the domain as the event's account} \
     {*}$guest_env -body {
         set c [guest_up 1111111111111111@example.com/r1]
         # In a plain MUC room.
@@ -279,23 +279,23 @@ test anonymous-fresh-session-rejoins {a guest the server could not resume comes 
                 j status -code 110
             }
         }]
-        # A MUC2 room by link: the native join with the token.
-        $c muc2 JoinByLink team@muc2.example.com Tok123 Guest "" ""
+        # A MUX room by link: the native join with the token.
+        $c mux JoinByLink team@mux.example.com Tok123 Guest "" ""
         set iq [lindex [$c.conn get_written] end]
-        $c.conn feed [j iq -type result -from team@muc2.example.com -to 1111111111111111@example.com/r1 \
+        $c.conn feed [j iq -type result -from team@mux.example.com -to 1111111111111111@example.com/r1 \
             -id [dict get $iq attrs id] {
-            j joined -ns https://ns.another.im/muc2/0 { j nick -ns http://jabber.org/protocol/nick -body Guest }
+            j joined -ns https://ns.another.im/mux/0 { j nick -ns http://jabber.org/protocol/nick -body Guest }
         }]
         update
         # Then its lobby, as a MUC room.
-        $c.conn feed [j presence -from team@muc2.example.com/Guest -to 1111111111111111@example.com/r1 {
+        $c.conn feed [j presence -from team@mux.example.com/Guest -to 1111111111111111@example.com/r1 {
             j x -ns http://jabber.org/protocol/muc#user {
                 j item -role participant -affiliation none
                 j status -code 110
             }
         }]
         update
-        set joinedAcc [lmap e [captured muc2 <Joined>] { dict get $e -acc }]
+        set joinedAcc [lmap e [captured mux <Joined>] { dict get $e -acc }]
         $c.conn clear
         set ::_emitted {}
         # The resume failed: a fresh bind under another JID.
@@ -311,12 +311,12 @@ test anonymous-fresh-session-rejoins {a guest the server could not resume comes 
             }
             if {[dict get $st tag] eq "iq"} {
                 set k [lindex [dict get $st children] 0]
-                if {[dict get $k tag] eq "join" && [dict get $k ns] eq "https://ns.another.im/muc2/0"} {
+                if {[dict get $k tag] eq "join" && [dict get $k ns] eq "https://ns.another.im/mux/0"} {
                     lappend out "join [dict get $st attrs to] [xsearch $k token -get body]"
                 }
             }
         }
         list $joinedAcc [lmap e [captured account <Ready>] { dict get $e -jid }] [lsort $out]
-    } -result {example.com 2222222222222222@example.com {{join team@muc2.example.com Tok123} {presence plain@conference.example.com/Guest}}}
+    } -result {example.com 2222222222222222@example.com {{join team@mux.example.com Tok123} {presence plain@conference.example.com/Guest}}}
 
 cleanupTests

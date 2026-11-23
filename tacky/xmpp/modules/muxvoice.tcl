@@ -768,8 +768,8 @@ snit::type tacky_muxvoice {
             -command [mymethod OnJoinAnswer $jid $n]
     }
 
-    # The voice <join/>: with MUC2's <guest/> for an anonymous account
-    # (muc2-0.md 8.1, since 1.3.0-beta7).
+    # The voice <join/>: with MUX's <guest/> for an anonymous account
+    # (mux-0.md 8.1, since 1.3.0-beta7).
     method JoinPayload {} {
         set g ""
         catch {set g [$client GuestMark]}
