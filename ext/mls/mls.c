@@ -41,6 +41,33 @@
  *   process H MESSAGE                  -> {application SENDER PLAINTEXT}
  *                                       | {commit EPOCH ACTIVE COMMITTER} | {proposal}
  *
+ * and the Delivery Service's half (a MUX component, docs/protocol/mux-mls-1.md
+ * there), over services kept under their own handles:
+ *
+ *   service_new IDENTITY | service_restore SECRET  -> {S}
+ *   service_secret S                   -> {SECRET}  (the signature key: keep it)
+ *   service_free S
+ *   service_signature_key S | service_external_sender S -> {BYTES}
+ *   service_create S GROUPINFO ?TREE?  -> {GROUP EPOCH LEAVES}  (external_senders
+ *                                         exactly this service, SelfRemove required)
+ *   service_has S GROUP                -> {1|0}
+ *   service_peek MESSAGE               -> {GROUP EPOCH commit|proposal|application
+ *                                         member|external|new_member_commit|... INDEX}
+ *   service_stage S MESSAGE            -> {commit EPOCH EXTERNAL LEAF COMMITTER "REMOVED"
+ *                                         MEMBERS (IDENTITY REF LAST)...}
+ *                                       | {proposal KIND FROM INDEX LEAF}  (held until:)
+ *   service_accept S GROUP ?GROUPINFO? ?TREE? -> {EPOCH}   service_discard S GROUP
+ *   service_hold_remove S GROUP LEAF   -> {PROPOSAL}  (an external Remove, held)
+ *   service_group_info S GROUP         -> {GROUPINFO TREE INLINE}
+ *   service_held S GROUP               -> {KIND FROM INDEX LEAF ...}
+ *   service_leaves S GROUP             -> {INDEX IDENTITY KEY ...}
+ *   service_epoch S GROUP              -> {N}
+ *   service_save S GROUP -> {STATE}    service_load S STATE -> {GROUP EPOCH}
+ *   service_forget S GROUP
+ *
+ * A refusal's reason starts with conflict:, invalid:, invalid-group-info: or
+ * not-acceptable: where the caller's error table needs to tell them apart.
+ *
  * tacky/xmpp/mls.tcl gives them names. An operation that fails raises with
  * -errorcode {TACKY tacky::mls 2 CRYPTO} and the crate's reason; a call that
  * cannot be read at all, {TACKY tacky::mls 1 ARG}.

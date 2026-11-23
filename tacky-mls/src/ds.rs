@@ -19,7 +19,8 @@ use openmls::messages::group_info::VerifiableGroupInfo;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_rust_crypto::{MemoryStorage, OpenMlsRustCrypto};
+use serde::{Deserialize, Serialize};
 
 use crate::{CIPHERSUITE, Device, Error, PAST_EPOCHS, err};
 
@@ -365,7 +366,8 @@ impl Device {
     }
 }
 
-/// What the DS made of a handshake message it was handed.
+/// What the DS made of a handshake message it was handed (the spike's
+/// one-step [`Service::check`]).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// A commit, valid for the current epoch, applied to the public state.
@@ -383,13 +385,148 @@ pub enum Verdict {
     Proposal,
 }
 
+/// Who sent a handshake message, as its framing says (before anything
+/// is verified): a member's leaf, an external sender's index, or a
+/// newcomer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    /// A member, by leaf index.
+    Member(u32),
+    /// An entry of the group's external_senders, by index.
+    External(u32),
+    /// A newcomer's external commit.
+    NewMemberCommit,
+    /// A newcomer's external Add of itself.
+    NewMemberProposal,
+    /// A PrivateMessage: the sender is encrypted.
+    Hidden,
+}
+
+impl Origin {
+    /// The word for the caller's wire: member, external, new_member_commit,
+    /// new_member_proposal, hidden.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Origin::Member(_) => "member",
+            Origin::External(_) => "external",
+            Origin::NewMemberCommit => "new_member_commit",
+            Origin::NewMemberProposal => "new_member_proposal",
+            Origin::Hidden => "hidden",
+        }
+    }
+
+    /// The leaf or the external sender's index, where there is one.
+    pub fn index(&self) -> Option<u32> {
+        match self {
+            Origin::Member(l) | Origin::External(l) => Some(*l),
+            _ => None,
+        }
+    }
+
+    fn of(sender: &Sender) -> Self {
+        match sender {
+            Sender::Member(l) => Origin::Member(l.u32()),
+            Sender::External(i) => Origin::External(sender_index(i)),
+            Sender::NewMemberCommit => Origin::NewMemberCommit,
+            Sender::NewMemberProposal => Origin::NewMemberProposal,
+        }
+    }
+}
+
+/// A message's framing, read without verifying anything ([`Service::peek`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peeked {
+    /// The group it names.
+    pub group: Vec<u8>,
+    /// The epoch it was built in.
+    pub epoch: u64,
+    /// `commit`, `proposal` or `application`.
+    pub content: &'static str,
+    /// Who it says sent it.
+    pub from: Origin,
+}
+
+/// A member an Add or an external commit brings in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    /// Its credential's identity.
+    pub identity: Vec<u8>,
+    /// The reference of the key package an Add used (none for an external commit).
+    pub key_package_ref: Option<Vec<u8>>,
+    /// Whether that package is a last-resort one (its reuse is no fault).
+    pub last_resort: bool,
+}
+
+/// What [`Service::stage`] found: checked against the public state and held
+/// until [`Service::accept`] or [`Service::discard`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Staged {
+    /// A commit valid for the current epoch.
+    Commit {
+        /// The epoch it leads to.
+        epoch: u64,
+        /// Whether a newcomer committed it (an external commit).
+        external: bool,
+        /// The committer: its leaf (a member's commit) and its credential's identity.
+        committer: Option<u32>,
+        /// The committer's identity.
+        committer_identity: Vec<u8>,
+        /// The leaves it removes (Removes, SelfRemoves, a rejoiner's old leaf).
+        removed: Vec<u32>,
+        /// Who it brings in.
+        added: Vec<Added>,
+        /// How many leaves the group has after it.
+        members: usize,
+    },
+    /// A proposal for the current epoch.
+    Proposal {
+        /// `remove`, `self_remove`, `update`, `add`, ... in words.
+        kind: String,
+        /// Who sent it.
+        from: Origin,
+        /// The leaf a Remove names.
+        leaf: Option<u32>,
+    },
+}
+
+enum Pending {
+    Commit(Box<StagedCommit>),
+    Proposal(Box<QueuedProposal>),
+}
+
+/// One group the DS orders: its public state (OpenMLS's `PublicGroup`) in a
+/// store of its own (so [`Service::save`] writes exactly it), the GroupInfo
+/// it serves, and what [`Service::stage`] holds.
+struct Group {
+    storage: MemoryStorage,
+    public: PublicGroup,
+    group_info: Vec<u8>,
+    pending: Option<Pending>,
+}
+
+/// What [`Service::save`] writes for one group.
+#[derive(Serialize, Deserialize)]
+struct SavedGroup {
+    group: Vec<u8>,
+    group_info: Vec<u8>,
+    store: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+/// What [`Service::secret`] writes: the service's signature key.
+#[derive(Serialize, Deserialize)]
+struct SavedKey {
+    identity: Vec<u8>,
+    /// The key pair, TLS-serialised.
+    key: Vec<u8>,
+}
+
 /// The component's side: one signature key, the public state of the
 /// groups it is the DS of.
 pub struct Service {
     provider: OpenMlsRustCrypto,
     signer: SignatureKeyPair,
     identity: Vec<u8>,
-    groups: HashMap<Vec<u8>, PublicGroup>,
+    groups: HashMap<Vec<u8>, Group>,
 }
 
 impl std::fmt::Debug for Service {
@@ -398,12 +535,58 @@ impl std::fmt::Debug for Service {
     }
 }
 
+/// The tree a GroupInfo carries, else `tree`, else none.
+fn tree_of(info: &VerifiableGroupInfo, tree: Option<&[u8]>) -> Result<Option<RatchetTreeIn>, Error> {
+    if let Some(t) = info.extensions().ratchet_tree() {
+        return Ok(Some(t.ratchet_tree().clone()));
+    }
+    match tree {
+        Some(t) => Ok(Some(RatchetTreeIn::tls_deserialize_exact(t).map_err(err("the tree"))?)),
+        None => Ok(None),
+    }
+}
+
+/// An error whose words start with what went wrong, for the caller's
+/// error table: `conflict:` (another epoch), `invalid:` (it does not verify).
+fn verdict_error<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> Error + '_ {
+    move |e| {
+        let words = format!("{e:?}");
+        let kind = if words.contains("WrongEpoch") { "conflict" } else { "invalid" };
+        Error(format!("{kind}: {what}: {words}"))
+    }
+}
+
+fn proposal_words(proposal: &Proposal) -> (String, Option<u32>) {
+    match proposal {
+        Proposal::Remove(r) => ("remove".to_string(), Some(r.removed().u32())),
+        Proposal::SelfRemove => ("self_remove".to_string(), None),
+        Proposal::Update(_) => ("update".to_string(), None),
+        Proposal::Add(_) => ("add".to_string(), None),
+        other => (format!("{:?}", other.proposal_type()).to_lowercase(), None),
+    }
+}
+
 impl Service {
-    /// A service with a fresh signature key, stating `identity` (the
-    /// component's JID).
+    /// A service with a fresh signature key, stating `identity` (for MUX:
+    /// `mux:<domain>`).
     pub fn new(identity: &[u8]) -> Result<Self, Error> {
         let signer = SignatureKeyPair::new(CIPHERSUITE.signature_algorithm()).map_err(err("the signature key"))?;
         Ok(Self { provider: OpenMlsRustCrypto::default(), signer, identity: identity.to_vec(), groups: HashMap::new() })
+    }
+
+    /// The service [`Service::secret`] wrote: the same signature key, so the
+    /// same external sender in every group (a restart, a standby taking over).
+    pub fn restore(secret: &[u8]) -> Result<Self, Error> {
+        let saved: SavedKey = serde_json::from_slice(secret).map_err(err("the saved key"))?;
+        let signer = SignatureKeyPair::tls_deserialize_exact(saved.key).map_err(err("the saved key"))?;
+        Ok(Self { provider: OpenMlsRustCrypto::default(), signer, identity: saved.identity, groups: HashMap::new() })
+    }
+
+    /// The signature key and identity, private key included: the caller keeps
+    /// it as it keeps its other secrets.
+    pub fn secret(&self) -> Result<Vec<u8>, Error> {
+        serde_json::to_vec(&SavedKey { identity: self.identity.clone(), key: self.signer.tls_serialize_detached().map_err(err("the key"))? })
+        .map_err(err("writing the key"))
     }
 
     /// The service's signature key, and as a group's external sender entry.
@@ -416,78 +599,264 @@ impl Service {
         (self.identity.clone(), self.signature_key())
     }
 
+    fn sender_entry(&self) -> ExternalSender {
+        ExternalSender::new(self.signature_key().into(), BasicCredential::new(self.identity.clone()).into())
+    }
+
+    /// The `ExternalSender` struct (RFC 9420 §12.1.8.1) TLS-serialised: what
+    /// a channel's `mls#external-sender` publishes.
+    pub fn external_sender_bytes(&self) -> Result<Vec<u8>, Error> {
+        self.sender_entry().tls_serialize_detached().map_err(err("writing the external sender"))
+    }
+
+    fn adopt(&self, group_info: &[u8], tree: Option<&[u8]>) -> Result<Group, Error> {
+        let info = group_info_in(group_info)?;
+        let tree = tree_of(&info, tree)?.ok_or_else(|| Error("invalid-group-info: no tree".into()))?;
+        let storage = MemoryStorage::default();
+        let (public, _) = PublicGroup::from_external(self.provider.crypto(), &storage, tree, info, ProposalStore::new())
+            .map_err(err("invalid-group-info"))?;
+        Ok(Group { storage, public, group_info: group_info.to_vec(), pending: None })
+    }
+
     /// Take a GroupInfo a committer handed in as the group's state: its
     /// signature and tree verified (OpenMLS `PublicGroup::from_external`).
-    /// The group id and epoch.
+    /// The group id and epoch. (The spike's; [`Service::create`] checks more.)
     pub fn track(&mut self, group_info: &[u8], tree: Option<&[u8]>) -> Result<(Vec<u8>, u64), Error> {
-        let info = group_info_in(group_info)?;
-        let tree = match info.extensions().ratchet_tree() {
-            Some(t) => t.ratchet_tree().clone(),
-            None => RatchetTreeIn::tls_deserialize_exact(tree.ok_or_else(|| Error("no tree".into()))?).map_err(err("the tree"))?,
-        };
-        let (group, _info) = PublicGroup::from_external(self.provider.crypto(), self.provider.storage(), tree, info, ProposalStore::new())
-            .map_err(err("the group info"))?;
-        let id = group.group_id().as_slice().to_vec();
-        let epoch = group.group_context().epoch().as_u64();
+        let group = self.adopt(group_info, tree)?;
+        let id = group.public.group_id().as_slice().to_vec();
+        let epoch = group.public.group_context().epoch().as_u64();
         self.groups.insert(id.clone(), group);
         Ok((id, epoch))
     }
 
-    /// The group's epoch as the DS has it.
-    pub fn epoch(&self, group_id: &[u8]) -> Result<u64, Error> {
-        Ok(self.group(group_id)?.group_context().epoch().as_u64())
+    /// A group the DS has no state of yet, from its creator's GroupInfo: it
+    /// verifies, its `external_senders` is exactly this service, it requires
+    /// SelfRemove. The group id, its epoch and how many leaves it has (the
+    /// caller wants epoch 0 and one leaf, the creator's).
+    pub fn create(&mut self, group_info: &[u8], tree: Option<&[u8]>) -> Result<(Vec<u8>, u64, usize), Error> {
+        let group = self.adopt(group_info, tree)?;
+        let context = group.public.group_context();
+        let mine = self.sender_entry().tls_serialize_detached().map_err(err("the external sender"))?;
+        let senders = context.extensions().external_senders().ok_or_else(|| Error("not-acceptable: no external_senders".into()))?;
+        let listed: Vec<Vec<u8>> = senders.iter().map(|s| s.tls_serialize_detached().unwrap_or_default()).collect();
+        if listed != vec![mine] {
+            return Err(Error("not-acceptable: external_senders is not exactly this service".into()));
+        }
+        let required = context.extensions().required_capabilities();
+        if !required.is_some_and(|r| r.proposal_types().contains(&ProposalType::SelfRemove)) {
+            return Err(Error("not-acceptable: the group does not require SelfRemove".into()));
+        }
+        let id = group.public.group_id().as_slice().to_vec();
+        let epoch = context.epoch().as_u64();
+        let leaves = group.public.members().count();
+        self.groups.insert(id.clone(), group);
+        Ok((id, epoch, leaves))
     }
 
-    fn group(&self, group_id: &[u8]) -> Result<&PublicGroup, Error> {
+    /// Whether the DS holds a state of `group_id`.
+    pub fn has(&self, group_id: &[u8]) -> bool {
+        self.groups.contains_key(group_id)
+    }
+
+    /// The group's epoch as the DS has it.
+    pub fn epoch(&self, group_id: &[u8]) -> Result<u64, Error> {
+        Ok(self.group(group_id)?.public.group_context().epoch().as_u64())
+    }
+
+    fn group(&self, group_id: &[u8]) -> Result<&Group, Error> {
         self.groups.get(group_id).ok_or_else(|| Error("no such group".into()))
+    }
+
+    fn group_mut(&mut self, group_id: &[u8]) -> Result<&mut Group, Error> {
+        self.groups.get_mut(group_id).ok_or_else(|| Error("no such group".into()))
     }
 
     /// The leaves: index, identity, signature key.
     pub fn leaves(&self, group_id: &[u8]) -> Result<Vec<(u32, Vec<u8>, Vec<u8>)>, Error> {
-        Ok(self.group(group_id)?.members().map(|m| (m.index.u32(), m.credential.serialized_content().to_vec(), m.signature_key)).collect())
+        Ok(self.group(group_id)?.public.members().map(|m| (m.index.u32(), m.credential.serialized_content().to_vec(), m.signature_key)).collect())
     }
 
-    /// Check a handshake message (PublicMessage) against the group's state:
-    /// a commit for another epoch, badly signed or not applying is refused
-    /// (the IQ's `conflict` / `bad-request`); a valid one is applied.
-    pub fn check(&mut self, message: &[u8]) -> Result<Verdict, Error> {
-        let message = MlsMessageIn::tls_deserialize_exact(message).map_err(err("the message"))?;
-        let protocol: ProtocolMessage = message.try_into_protocol_message().map_err(err("the message"))?;
+    /// The GroupInfo the DS serves (the last one adopted, as handed in), the
+    /// ratchet tree of its state TLS-serialised, and whether that GroupInfo
+    /// carries the tree itself.
+    pub fn group_info(&self, group_id: &[u8]) -> Result<(Vec<u8>, Vec<u8>, bool), Error> {
+        let g = self.group(group_id)?;
+        let tree = g.public.export_ratchet_tree().tls_serialize_detached().map_err(err("writing the tree"))?;
+        let inline = group_info_in(&g.group_info)?.extensions().ratchet_tree().is_some();
+        Ok((g.group_info.clone(), tree, inline))
+    }
+
+    /// The proposals held for the current epoch: kind, sender, leaf.
+    pub fn held(&self, group_id: &[u8]) -> Result<Vec<(String, Origin, Option<u32>)>, Error> {
+        let g = self.group(group_id)?;
+        let queued = g.public.queued_proposals(&g.storage).map_err(err("the held proposals"))?;
+        Ok(queued
+            .into_iter()
+            .map(|(_, q)| {
+                let (kind, leaf) = proposal_words(q.proposal());
+                (kind, Origin::of(q.sender()), leaf)
+            })
+            .collect())
+    }
+
+    /// A message's group, epoch, content type and sender, from its framing
+    /// alone: what the caller decides `forbidden` and `conflict` by before
+    /// anything is verified.
+    pub fn peek(message: &[u8]) -> Result<Peeked, Error> {
+        let message = MlsMessageIn::tls_deserialize_exact(message).map_err(err("invalid: the message"))?;
+        let protocol: ProtocolMessage = message.try_into_protocol_message().map_err(err("invalid: the message"))?;
+        let content = match protocol.content_type() {
+            ContentType::Commit => "commit",
+            ContentType::Proposal => "proposal",
+            ContentType::Application => "application",
+        };
+        let from = match &protocol {
+            ProtocolMessage::PublicMessage(m) => Origin::of(m.sender()),
+            ProtocolMessage::PrivateMessage(_) => Origin::Hidden,
+        };
+        Ok(Peeked { group: protocol.group_id().as_slice().to_vec(), epoch: protocol.epoch().as_u64(), content, from })
+    }
+
+    /// Check a handshake message (a PublicMessage) against the group's state
+    /// and hold it, the state unchanged, for [`Service::accept`] or
+    /// [`Service::discard`]. A message for another epoch fails with words
+    /// starting `conflict:`, one that does not verify with `invalid:`.
+    pub fn stage(&mut self, message: &[u8]) -> Result<Staged, Error> {
+        let message = MlsMessageIn::tls_deserialize_exact(message).map_err(err("invalid: the message"))?;
+        let protocol: ProtocolMessage = message.try_into_protocol_message().map_err(err("invalid: the message"))?;
+        if !matches!(protocol, ProtocolMessage::PublicMessage(_)) {
+            return Err(Error("invalid: a handshake is a PublicMessage here".into()));
+        }
         let id = protocol.group_id().as_slice().to_vec();
-        let group = self.groups.get_mut(&id).ok_or_else(|| Error("no such group".into()))?;
-        let processed = group.process_message(self.provider.crypto(), protocol).map_err(err("checking"))?;
-        let external = matches!(processed.sender(), Sender::NewMemberCommit);
-        let joiner = processed.credential().serialized_content().to_vec();
+        let crypto = self.provider.crypto();
+        let g = self.groups.get_mut(&id).ok_or_else(|| Error("invalid: no such group".into()))?;
+        let before = g.public.members().count();
+        let processed = g.public.process_message(crypto, protocol).map_err(verdict_error("checking"))?;
+        let from = Origin::of(processed.sender());
+        let identity = processed.credential().serialized_content().to_vec();
         match processed.into_content() {
             ProcessedMessageContent::StagedCommitMessage(staged) => {
+                let external = matches!(from, Origin::NewMemberCommit);
                 let mut removed: Vec<u32> = staged.remove_proposals().map(|p| p.remove_proposal().removed().u32()).collect();
                 // SelfRemoves name no leaf: the sender's own is the one.
                 removed.extend(staged.queued_proposals().filter_map(|q| match (q.proposal(), q.sender()) {
                     (Proposal::SelfRemove, Sender::Member(l)) => Some(l.u32()),
                     _ => None,
                 }));
-                let mut added: Vec<Vec<u8>> =
-                    staged.add_proposals().map(|p| p.add_proposal().key_package().leaf_node().credential().serialized_content().to_vec()).collect();
-                if external {
-                    added.push(joiner);
+                removed.sort_unstable();
+                removed.dedup();
+                let mut added = Vec::new();
+                for p in staged.add_proposals() {
+                    let kp = p.add_proposal().key_package();
+                    added.push(Added {
+                        identity: kp.leaf_node().credential().serialized_content().to_vec(),
+                        key_package_ref: Some(kp.hash_ref(crypto).map_err(err("the key package's reference"))?.as_slice().to_vec()),
+                        last_resort: kp.last_resort(),
+                    });
                 }
-                group.merge_commit(self.provider.storage(), *staged).map_err(err("applying"))?;
-                Ok(Verdict::Commit { epoch: group.group_context().epoch().as_u64(), external, removed, added })
+                if external {
+                    added.push(Added { identity: identity.clone(), key_package_ref: None, last_resort: false });
+                }
+                let members = before + added.len() - removed.len().min(before + added.len());
+                let epoch = g.public.group_context().epoch().as_u64() + 1;
+                g.pending = Some(Pending::Commit(staged));
+                Ok(Staged::Commit { epoch, external, committer: from.index().filter(|_| !external), committer_identity: identity, removed, added, members })
             }
             ProcessedMessageContent::ProposalMessage(p) => {
-                group.add_proposal(self.provider.storage(), *p).map_err(err("keeping the proposal"))?;
+                let (kind, leaf) = proposal_words(p.proposal());
+                g.pending = Some(Pending::Proposal(p));
+                Ok(Staged::Proposal { kind, from, leaf })
+            }
+            ProcessedMessageContent::ExternalJoinProposalMessage(_) => Err(Error("invalid: an external join proposal is refused".into())),
+            _ => Err(Error("invalid: not a handshake".into())),
+        }
+    }
+
+    /// Drop what [`Service::stage`] holds (the caller refused it).
+    pub fn discard(&mut self, group_id: &[u8]) -> Result<(), Error> {
+        self.group_mut(group_id)?.pending = None;
+        Ok(())
+    }
+
+    /// What [`Service::stage`] holds counts: a proposal is held for the
+    /// epoch, a commit is applied once `group_info` (the committer's, after
+    /// the commit; its tree inside or `tree` beside it, else the DS's own)
+    /// verifies and describes exactly the state the commit leads to, which
+    /// it then is what the DS serves. A GroupInfo that does not is refused
+    /// with words starting `invalid-group-info:` and the commit dropped,
+    /// nothing changed. The epoch after.
+    pub fn accept(&mut self, group_id: &[u8], group_info: Option<&[u8]>, tree: Option<&[u8]>) -> Result<u64, Error> {
+        let crypto = self.provider.crypto();
+        let g = self.groups.get_mut(group_id).ok_or_else(|| Error("no such group".into()))?;
+        let pending = g.pending.take().ok_or_else(|| Error("nothing staged".into()))?;
+        match pending {
+            Pending::Proposal(p) => {
+                g.public.add_proposal(&g.storage, *p).map_err(err("keeping the proposal"))?;
+            }
+            Pending::Commit(staged) => {
+                let snapshot = g.storage.values.read().map_err(err("the store"))?.clone();
+                g.public.merge_commit(&g.storage, *staged).map_err(err("applying"))?;
+                if let Some(bytes) = group_info {
+                    if let Err(e) = Self::verify_info(crypto, &g.public, bytes, tree) {
+                        *g.storage.values.write().map_err(err("the store"))? = snapshot;
+                        g.public = PublicGroup::load(&g.storage, &GroupId::from_slice(group_id))
+                            .map_err(err("reloading"))?
+                            .ok_or_else(|| Error("reloading: the state is gone".into()))?;
+                        return Err(e);
+                    }
+                    g.group_info = bytes.to_vec();
+                }
+            }
+        }
+        Ok(g.public.group_context().epoch().as_u64())
+    }
+
+    fn verify_info(crypto: &impl OpenMlsCrypto, state: &PublicGroup, bytes: &[u8], tree: Option<&[u8]>) -> Result<(), Error> {
+        let bad = |why: String| Error(format!("invalid-group-info: {why}"));
+        let info = group_info_in(bytes).map_err(|e| bad(e.0))?;
+        if info.group_id() != state.group_id() {
+            return Err(bad("another group".into()));
+        }
+        let tree = match tree_of(&info, tree).map_err(|e| bad(e.0))? {
+            Some(t) => t,
+            None => {
+                let mine = state.export_ratchet_tree().tls_serialize_detached().map_err(|e| bad(format!("{e:?}")))?;
+                RatchetTreeIn::tls_deserialize_exact(mine).map_err(|e| bad(format!("{e:?}")))?
+            }
+        };
+        let scratch = MemoryStorage::default();
+        let (public, _) = PublicGroup::from_external(crypto, &scratch, tree, info, ProposalStore::new()).map_err(|e| bad(format!("{e:?}")))?;
+        let theirs = public.group_context().tls_serialize_detached().map_err(|e| bad(format!("{e:?}")))?;
+        let ours = state.group_context().tls_serialize_detached().map_err(|e| bad(format!("{e:?}")))?;
+        if theirs != ours || public.confirmation_tag() != state.confirmation_tag() {
+            return Err(bad("it does not describe the state after the commit".into()));
+        }
+        Ok(())
+    }
+
+    /// Check a handshake message and, valid, count it at once: a commit
+    /// applied (without a GroupInfo), a proposal held. The spike's one step.
+    pub fn check(&mut self, message: &[u8]) -> Result<Verdict, Error> {
+        let staged = self.stage(message)?;
+        let id = Self::peek(message)?.group;
+        match staged {
+            Staged::Commit { external, removed, added, .. } => {
+                let epoch = self.accept(&id, None, None)?;
+                Ok(Verdict::Commit { epoch, external, removed, added: added.into_iter().map(|a| a.identity).collect() })
+            }
+            Staged::Proposal { .. } => {
+                self.accept(&id, None, None)?;
                 Ok(Verdict::Proposal)
             }
-            other => Err(Error(format!("not a handshake the DS takes: {other:?}"))),
         }
     }
 
     /// An external Remove proposal of `leaf`, signed as external sender
     /// `sender_index` at the group's current epoch. The DS hands it to
-    /// [`Service::check`] too before the fan-out, so the commit that takes
-    /// it up checks.
+    /// [`Service::check`] (or [`Service::hold`]) too before the fan-out, so
+    /// the commit that takes it up checks.
     pub fn remove(&self, group_id: &[u8], leaf: u32, sender_index: u32) -> Result<Vec<u8>, Error> {
-        let epoch = self.group(group_id)?.group_context().epoch();
+        let epoch = self.group(group_id)?.public.group_context().epoch();
         let message = ExternalProposal::new_remove::<OpenMlsRustCrypto>(
             LeafNodeIndex::new(leaf),
             GroupId::from_slice(group_id),
@@ -499,10 +868,23 @@ impl Service {
         message.tls_serialize_detached().map_err(err("writing the proposal"))
     }
 
+    /// [`Service::remove`] of `leaf` as external sender 0, held at once: the
+    /// proposal to fan out.
+    pub fn hold_remove(&mut self, group_id: &[u8], leaf: u32) -> Result<Vec<u8>, Error> {
+        let proposal = self.remove(group_id, leaf, 0)?;
+        match self.stage(&proposal)? {
+            Staged::Proposal { .. } => {
+                self.accept(group_id, None, None)?;
+                Ok(proposal)
+            }
+            Staged::Commit { .. } => Err(Error("not a proposal".into())),
+        }
+    }
+
     /// An external Add proposal: what a hostile service would send (the
     /// ghost device); clients must refuse it.
     pub fn add(&self, group_id: &[u8], key_package: &[u8], sender_index: u32) -> Result<Vec<u8>, Error> {
-        let epoch = self.group(group_id)?.group_context().epoch();
+        let epoch = self.group(group_id)?.public.group_context().epoch();
         let message = MlsMessageIn::tls_deserialize_exact(key_package).map_err(err("the key package"))?;
         let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
             return Err(Error("not a key package".into()));
@@ -512,5 +894,36 @@ impl Service {
             .map_err(err("the add proposal"))?
             .tls_serialize_detached()
             .map_err(err("writing the proposal"))
+    }
+
+    /// The public state of `group_id` as bytes (the tree, the context, the
+    /// transcript hash, the confirmation tag, the held proposals, the
+    /// GroupInfo served), for the caller's store: nothing secret is in it.
+    /// What is staged is not saved.
+    pub fn save(&self, group_id: &[u8]) -> Result<Vec<u8>, Error> {
+        let g = self.group(group_id)?;
+        let values = g.storage.values.read().map_err(err("the store"))?;
+        let mut store: Vec<(Vec<u8>, Vec<u8>)> = values.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        store.sort();
+        serde_json::to_vec(&SavedGroup { group: group_id.to_vec(), group_info: g.group_info.clone(), store }).map_err(err("writing the state"))
+    }
+
+    /// A group [`Service::save`] wrote, taken up (replacing any state of
+    /// that group): its id and epoch.
+    pub fn load(&mut self, state: &[u8]) -> Result<(Vec<u8>, u64), Error> {
+        let saved: SavedGroup = serde_json::from_slice(state).map_err(err("the saved state"))?;
+        let storage = MemoryStorage::default();
+        *storage.values.write().map_err(err("the store"))? = saved.store.into_iter().collect::<HashMap<_, _>>();
+        let public = PublicGroup::load(&storage, &GroupId::from_slice(&saved.group))
+            .map_err(err("the saved state"))?
+            .ok_or_else(|| Error("the saved state holds no group".into()))?;
+        let epoch = public.group_context().epoch().as_u64();
+        self.groups.insert(saved.group.clone(), Group { storage, public, group_info: saved.group_info, pending: None });
+        Ok((saved.group, epoch))
+    }
+
+    /// The group forgotten (MLS turned off for its channel).
+    pub fn forget(&mut self, group_id: &[u8]) {
+        self.groups.remove(group_id);
     }
 }

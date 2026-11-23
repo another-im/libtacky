@@ -38,8 +38,13 @@ fn services() -> &'static Mutex<(u64, HashMap<u64, crate::ds::Service>)> {
 fn dispatch_service(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
     let mut held = services().lock().map_err(|_| Error("the services' lock is poisoned".into()))?;
     let dec = |n: u64| n.to_string().into_bytes();
-    if op == "service_new" {
-        let service = crate::ds::Service::new(arg(args, 0)?)?;
+    if op == "service_peek" {
+        let p = crate::ds::Service::peek(arg(args, 0)?)?;
+        let index = p.from.index().map(|i| dec(u64::from(i))).unwrap_or_default();
+        return Ok(vec![p.group, dec(p.epoch), p.content.as_bytes().to_vec(), p.from.word().as_bytes().to_vec(), index]);
+    }
+    if op == "service_new" || op == "service_restore" {
+        let service = if op == "service_new" { crate::ds::Service::new(arg(args, 0)?)? } else { crate::ds::Service::restore(arg(args, 0)?)? };
         held.0 += 1;
         let id = held.0;
         held.1.insert(id, service);
@@ -79,6 +84,79 @@ fn dispatch_service(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             let proposal = service.remove(arg(args, 1)?, leaf, index)?;
             service.check(&proposal)?;
             vec![proposal]
+        }
+        "service_secret" => vec![service.secret()?],
+        "service_external_sender" => vec![service.external_sender_bytes()?],
+        "service_create" => {
+            let tree = args.get(2).copied().filter(|t| !t.is_empty());
+            let (group, epoch, leaves) = service.create(arg(args, 1)?, tree)?;
+            vec![group, dec(epoch), dec(leaves as u64)]
+        }
+        "service_has" => vec![vec![if service.has(arg(args, 1)?) { b'1' } else { b'0' }]],
+        "service_stage" => match service.stage(arg(args, 1)?)? {
+            crate::ds::Staged::Commit { epoch, external, committer, committer_identity, removed, added, members } => {
+                // commit EPOCH EXTERNAL COMMITTER_LEAF COMMITTER "REMOVED" MEMBERS (IDENTITY REF LAST)...
+                let mut out = vec![
+                    b"commit".to_vec(),
+                    dec(epoch),
+                    vec![if external { b'1' } else { b'0' }],
+                    committer.map(|l| dec(u64::from(l))).unwrap_or_default(),
+                    committer_identity,
+                    removed.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ").into_bytes(),
+                    dec(members as u64),
+                ];
+                for a in added {
+                    out.push(a.identity);
+                    out.push(a.key_package_ref.unwrap_or_default());
+                    out.push(vec![if a.last_resort { b'1' } else { b'0' }]);
+                }
+                out
+            }
+            crate::ds::Staged::Proposal { kind, from, leaf } => vec![
+                b"proposal".to_vec(),
+                kind.into_bytes(),
+                from.word().as_bytes().to_vec(),
+                from.index().map(|i| dec(u64::from(i))).unwrap_or_default(),
+                leaf.map(|l| dec(u64::from(l))).unwrap_or_default(),
+            ],
+        },
+        "service_accept" => {
+            let info = args.get(2).copied().filter(|t| !t.is_empty());
+            let tree = args.get(3).copied().filter(|t| !t.is_empty());
+            vec![dec(service.accept(arg(args, 1)?, info, tree)?)]
+        }
+        "service_discard" => {
+            service.discard(arg(args, 1)?)?;
+            vec![]
+        }
+        "service_hold_remove" => {
+            let leaf = u32::try_from(number(arg(args, 2)?)?).map_err(|_| Error("not a leaf".into()))?;
+            vec![service.hold_remove(arg(args, 1)?, leaf)?]
+        }
+        "service_group_info" => {
+            let (info, tree, inline) = service.group_info(arg(args, 1)?)?;
+            vec![info, tree, vec![if inline { b'1' } else { b'0' }]]
+        }
+        "service_held" => service
+            .held(arg(args, 1)?)?
+            .into_iter()
+            .flat_map(|(kind, from, leaf)| {
+                [
+                    kind.into_bytes(),
+                    from.word().as_bytes().to_vec(),
+                    from.index().map(|i| dec(u64::from(i))).unwrap_or_default(),
+                    leaf.map(|l| dec(u64::from(l))).unwrap_or_default(),
+                ]
+            })
+            .collect(),
+        "service_save" => vec![service.save(arg(args, 1)?)?],
+        "service_load" => {
+            let (group, epoch) = service.load(arg(args, 1)?)?;
+            vec![group, dec(epoch)]
+        }
+        "service_forget" => {
+            service.forget(arg(args, 1)?);
+            vec![]
         }
         _ => return Err(Error(format!("no such operation: {op}"))),
     })
