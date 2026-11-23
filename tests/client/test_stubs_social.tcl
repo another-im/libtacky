@@ -33,10 +33,6 @@ proc ss_schema {} {
     return $doc
 }
 
-proc ss_reserved {module method ref} {
-    return "not implemented: $module $method ($ref; reserved in the API at 1.1.6)"
-}
-
 # An example's text as a node: comments out, as the header says, and read
 # inside a jabber:client parent as the stream reads a stanza (an example's
 # <iq/> or <message/> names no namespace of its own).
@@ -57,60 +53,7 @@ proc ss_wire {node} {
     lindex [dict get [::tacky::core::xml::parse [::tacky::core::xml::write $wrap]] children] 0
 }
 
-# ---------------------------------------------------------------------------
-# The stubs added in 1.1.6
-# ---------------------------------------------------------------------------
-
-# module method {wire arguments besides acc} reference
-set ssStubs {
-}
-
-proc ss_frame {module method acc wargs token} {
-    set obj [list "\"acc\":\"$acc\""]
-    foreach {k v} $wargs { lappend obj "\"$k\":\"$v\"" }
-    return "\[\"$module\",\"$method\",{[join $obj ,]},$token\]"
-}
-
-proc ss_traces {} {
-    set events [lmap e $::_emitted {
-        if {[lindex $e 0] eq "callback"} continue
-        set e
-    }]
-    list [llength [$::_client.conn get_written]] $events
-}
-
 set ssEnv [tacky_env -mock conn -account $acc]
-set ssCaptured [tacky_env -mock conn -capture-emit 1 -account $acc \
-    -extra-setup {interp alias {} ::tacky::backend {} ::tacky} \
-    -extra-cleanup {interp alias {} ::tacky::backend {}}]
-
-proc ss_deliver {keep} {
-    set ns [info object namespace ::tacky]
-    foreach e $::_emitted {
-        if {[lindex $e 0] ne "callback" || [dict get [lrange $e 2 end] -token] eq $keep} continue
-        ${ns}::my _callback {*}[lrange $e 1 end]
-    }
-}
-
-foreach {module method wargs ref} $ssStubs {
-    test stubs-social-$module-$method-answers-the-reserved-error-on-the-onerror \
-        "$module $method raises \"not implemented\" naming $ref, to the caller's -onerror" \
-        {*}$ssEnv -body {
-            set opts [list -acc $acc]
-            foreach {k v} $wargs { lappend opts -$k $v }
-            wait_call_error tacky $module $method {*}$opts
-        } -result [ss_reserved $module $method $ref]
-
-    test stubs-social-$module-$method-answers-the-reserved-error-on-the-frames-token \
-        "a frame calling $module $method gets the reserved error on its token, and nothing is sent or emitted" \
-        {*}$ssCaptured -body {
-            set before [ss_traces]
-            ::tacky::core::wire::dispatch [ss_frame $module $method $acc $wargs 53]
-            ss_deliver 53
-            set reply [lsearch -inline -exact -index 3 $::_emitted 53]
-            list [lrange $reply 1 end] [expr {[ss_traces] eq $before}]
-        } -result [list [list <Error> -token 53 -result [ss_reserved $module $method $ref]] 1]
-}
 
 test stubs-social-the-meetings-module-names-the-same-methods-everywhere \
     {the schema's meetings methods are the pairs the wire admits and the module's own verbs (live since 1.2.0: test_meetings.tcl)} \
@@ -124,15 +67,6 @@ test stubs-social-the-meetings-module-names-the-same-methods-everywhere \
         list [expr {$schema eq $wire}] [expr {$schema eq $own}] \
             $schema [dict get [ss_schema] modules meetings scope]
     } -result {1 1 {accept create invite leave providers reject retract services} account}
-
-test stubs-social-the-new-events-are-reserved \
-    {the events added in 1.1.6 are in the schema marked dead: a host may subscribe, nothing emits them} \
-    -body {
-        set mods [dict get [ss_schema] modules]
-        lmap {m e} {} {
-            list $m $e [dict get $mods $m events $e dead] [dict get $mods $m events $e since]
-        }
-    } -result {}
 
 test stubs-social-replies-and-events-are-typed-on-the-wire \
     {conference_info, services and create answer objects or lists, and the new events carry them or bytes, so tacky::core::wire types each rather than sending a Tcl value as text} \

@@ -14,63 +14,7 @@ package require tacky::core::wire
 
 set acc user@example.com
 
-# module method {wire arguments besides acc} reference
-set stubs {
-}
-
-# The release that reserved it: 1.1.6 for every method new there, and
-# 0.9.9-alpha6 for spaces create, reserved then.
-proc reserved_error {module method ref} {
-    set at [expr {"$module $method" eq "spaces create" ? "0.9.9-alpha6" : "1.1.6"}]
-    return "not implemented: $module $method ($ref; reserved in the API at $at)"
-}
-
-proc stub_frame {module method acc wargs token} {
-    set obj [list "\"acc\":\"$acc\""]
-    foreach {k v} $wargs { lappend obj "\"$k\":\"$v\"" }
-    return "\[\"$module\",\"$method\",{[join $obj ,]},$token\]"
-}
-
-proc stub_traces {} {
-    set events [lmap e $::_emitted {
-        if {[lindex $e 0] eq "callback"} continue
-        set e
-    }]
-    list [llength [$::_client.conn get_written]] $events
-}
-
 set stubs_env [tacky_env -mock conn -account $acc]
-set stubs_captured [tacky_env -mock conn -capture-emit 1 -account $acc \
-    -extra-setup {interp alias {} ::tacky::backend {} ::tacky} \
-    -extra-cleanup {interp alias {} ::tacky::backend {}}]
-
-proc stub_deliver {keep} {
-    set ns [info object namespace ::tacky]
-    foreach e $::_emitted {
-        if {[lindex $e 0] ne "callback" || [dict get [lrange $e 2 end] -token] eq $keep} continue
-        ${ns}::my _callback {*}[lrange $e 1 end]
-    }
-}
-
-foreach {module method wargs ref} $stubs {
-    test rooms-stub-$module-$method-answers-the-reserved-error-on-the-onerror \
-        "$module $method raises \"not implemented\" naming $ref, to the caller's -onerror" \
-        {*}$stubs_env -body {
-            set opts [list -acc $acc]
-            foreach {k v} $wargs { lappend opts -$k $v }
-            wait_call_error tacky $module $method {*}$opts
-        } -result [reserved_error $module $method $ref]
-
-    test rooms-stub-$module-$method-answers-the-reserved-error-on-the-frames-token \
-        "a frame calling $module $method gets the reserved error on its token, and nothing is sent or emitted" \
-        {*}$stubs_captured -body {
-            set before [stub_traces]
-            ::tacky::core::wire::dispatch [stub_frame $module $method $acc $wargs 41]
-            stub_deliver 41
-            set reply [lsearch -inline -exact -index 3 $::_emitted 41]
-            list [lrange $reply 1 end] [expr {[stub_traces] eq $before}]
-        } -result [list [list <Error> -token 41 -result [reserved_error $module $method $ref]] 1]
-}
 
 test rooms-no-skeleton-namespace-is-advertised \
     {our caps carry none of the five specifications' namespaces} \

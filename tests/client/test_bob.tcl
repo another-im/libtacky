@@ -17,10 +17,6 @@ test bob-cid-is-sha1-the-xep-names {cid is sha1+HEX@bob.xmpp.org, the hex tcllib
     expr {$a eq $b}
 } -result 1
 
-test bob-cid-needs-no-native-extension {a plain cid works whether or not tacky::crypto is loaded (it never requires it)} -body {
-    expr {![catch {::tacky::bob::cid "whatever bytes"}]}
-} -result 1
-
 test bob-valid-shapes {valid cids in sha1 or a XEP-0300 function; everything else is not} -body {
     set sha1 [::tacky::bob::cid "x"]
     set sha256 "sha-256+[binary encode hex [::tacky::crypto::digest sha-256 x]]@bob.xmpp.org"

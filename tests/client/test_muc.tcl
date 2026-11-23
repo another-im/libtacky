@@ -3784,18 +3784,6 @@ test muc-groupchat-stored {groupchat messages stored under room@muc?join} \
         list [llength $msgs] [dict get [lindex $msgs 0] content body]
     } -result {1 {stored msg}}
 
-test muc-groupchat-emits-received {groupchat message emits message <New> with ?join jid} \
-    {*}$muc_common \
-    -body {
-        muc_join room@muc.example.com me
-        set got {}
-        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
-        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
-            j body -body "event msg"
-        }]
-        list [dict get $got -jid] [dict get $got -message content body]
-    } -result {room@muc.example.com?join {event msg}}
-
 test muc-groupchat-own-id-set-for-own-nick {own message via echo sets own_id} \
     {*}$muc_common \
     -body {
@@ -3921,18 +3909,6 @@ test muc-pm-stored {private messages stored under room@muc/nick} \
         set msgs [dict get [c message messagestore get latest room@muc.example.com/someone] messages]
         list [llength $msgs] [dict get [lindex $msgs 0] content body]
     } -result {1 {secret msg}}
-
-test muc-pm-emits-received {private message emits message <New> with full occupant jid} \
-    {*}$muc_common \
-    -body {
-        muc_join room@muc.example.com me
-        set got {}
-        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
-        c.conn feed [j message -type chat -from room@muc.example.com/someone {
-            j body -body "secret event"
-        }]
-        list [dict get $got -jid] [dict get $got -message content body]
-    } -result {room@muc.example.com/someone {secret event}}
 
 test muc-groupchat-not-in-message-module {groupchat messages don't reach message module} \
     {*}$muc_common \

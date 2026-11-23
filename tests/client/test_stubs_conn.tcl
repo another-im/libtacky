@@ -17,64 +17,7 @@ package require tacky::core::wire
 
 set acc user@example.com
 
-# -- the stubs -----------------------------------------------------------------
-
-# module method {wire arguments besides acc} reference, the release that
-# reserved it
-set stubs {
-}
-
-proc reserved_error {module method ref} {
-    lassign $ref xep since
-    return "not implemented: $module $method ($xep; reserved in the API at $since)"
-}
-
-proc stub_frame {module method acc wargs token} {
-    set obj [list "\"acc\":\"$acc\""]
-    foreach {k v} $wargs { lappend obj "\"$k\":\"$v\"" }
-    return "\[\"$module\",\"$method\",{[join $obj ,]},$token\]"
-}
-
-proc stub_traces {} {
-    set events [lmap e $::_emitted {
-        if {[lindex $e 0] eq "callback"} continue
-        set e
-    }]
-    list [llength [$::_client.conn get_written]] $events
-}
-
 set stubs_env [tacky_env -mock conn -account $acc]
-set stubs_captured [tacky_env -mock conn -capture-emit 1 -account $acc \
-    -extra-setup {interp alias {} ::tacky::backend {} ::tacky} \
-    -extra-cleanup {interp alias {} ::tacky::backend {}}]
-
-proc stub_deliver {keep} {
-    set ns [info object namespace ::tacky]
-    foreach e $::_emitted {
-        if {[lindex $e 0] ne "callback" || [dict get [lrange $e 2 end] -token] eq $keep} continue
-        ${ns}::my _callback {*}[lrange $e 1 end]
-    }
-}
-
-foreach {module method wargs ref} $stubs {
-    test conn-stub-$module-$method-answers-the-reserved-error-on-the-onerror \
-        "$module $method raises \"not implemented\" naming [lindex $ref 0], to the caller's -onerror" \
-        {*}$stubs_env -body {
-            set opts [list -acc $acc]
-            foreach {k v} $wargs { lappend opts -$k $v }
-            wait_call_error tacky $module $method {*}$opts
-        } -result [reserved_error $module $method $ref]
-
-    test conn-stub-$module-$method-answers-on-the-frames-token-and-sends-nothing \
-        "a frame calling $module $method gets the reserved error on its token, and nothing is sent or emitted" \
-        {*}$stubs_captured -body {
-            set before [stub_traces]
-            ::tacky::core::wire::dispatch [stub_frame $module $method $acc $wargs 41]
-            stub_deliver 41
-            set reply [lsearch -inline -exact -index 3 $::_emitted 41]
-            list [lrange $reply 1 end] [expr {[stub_traces] eq $before}]
-        } -result [list [list <Error> -token 41 -result [reserved_error $module $method $ref]] 1]
-}
 
 test conn-stub-nothing-is-advertised \
     {our caps carry none of the skeletons' namespaces: no caps 2.0 optimisations, trust messages, ATM, invitations or IAP (caps 2.0 itself is spoken since 1.2.0)} \

@@ -15,67 +15,7 @@ package require tacky::core::wire
 
 set acc user@example.com
 
-# module method {wire arguments besides acc} reference
-set stubs {
-}
-
-proc reserved_error {module method ref} {
-    return "not implemented: $module $method ($ref; reserved in the API at 0.9.9-alpha6)"
-}
-
-# The JSON frame a host sends for a call: every value a string, as the
-# wire carries the Tcl side's arguments.
-proc stub_frame {module method acc wargs token} {
-    set obj [list "\"acc\":\"$acc\""]
-    foreach {k v} $wargs { lappend obj "\"$k\":\"$v\"" }
-    return "\[\"$module\",\"$method\",{[join $obj ,]},$token\]"
-}
-
-# What a stub left behind: the stanzas the account's connection wrote and
-# the events emitted, other than the callback replies.
-proc stub_traces {} {
-    set events [lmap e $::_emitted {
-        if {[lindex $e 0] eq "callback"} continue
-        set e
-    }]
-    list [llength [$::_client.conn get_written]] $events
-}
-
 set stubs_env [tacky_env -mock conn -account $acc]
-# The frame tests read what was emitted. With emit captured, a call's own
-# reply (the front end's one-shot callback token, tacky.tcl _callback) is
-# captured too, so stub_deliver hands those on as the front end would.
-set stubs_captured [tacky_env -mock conn -capture-emit 1 -account $acc \
-    -extra-setup {interp alias {} ::tacky::backend {} ::tacky} \
-    -extra-cleanup {interp alias {} ::tacky::backend {}}]
-
-proc stub_deliver {keep} {
-    set ns [info object namespace ::tacky]
-    foreach e $::_emitted {
-        if {[lindex $e 0] ne "callback" || [dict get [lrange $e 2 end] -token] eq $keep} continue
-        ${ns}::my _callback {*}[lrange $e 1 end]
-    }
-}
-
-foreach {module method wargs ref} $stubs {
-    test stubs-$module-$method-answers-the-reserved-error-on-the-onerror \
-        "$module $method raises \"not implemented\" naming $ref, to the caller's -onerror" \
-        {*}$stubs_env -body {
-            set opts [list -acc $acc]
-            foreach {k v} $wargs { lappend opts -$k $v }
-            wait_call_error tacky $module $method {*}$opts
-        } -result [reserved_error $module $method $ref]
-
-    test stubs-$module-$method-answers-the-reserved-error-on-the-frames-token \
-        "a frame calling $module $method gets the reserved error on its token, and nothing is sent or emitted" \
-        {*}$stubs_captured -body {
-            set before [stub_traces]
-            ::tacky::core::wire::dispatch [stub_frame $module $method $acc $wargs 41]
-            stub_deliver 41
-            set reply [lsearch -inline -exact -index 3 $::_emitted 41]
-            list [lrange $reply 1 end] [expr {[stub_traces] eq $before}]
-        } -result [list [list <Error> -token 41 -result [reserved_error $module $method $ref]] 1]
-}
 
 test stubs-a-failing-call-with-command-alone-reports-a-method-error \
     {without -onerror a refusal is the <MethodError> every failing request raises, naming the module and method (spaces, reserved here until 1.2.0, refusing a JID that names no space)} \

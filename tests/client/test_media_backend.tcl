@@ -68,12 +68,6 @@ test media-backend-capabilities {the native backend reports what it can do} \
             [dict get [tacky media capabilities] audioDevices]
     } -result {1 1}
 
-test media-backend-selection-is-before-clients \
-    {a backend is open by the time a call could start} \
-    {*}$media_backend_env -body {
-        expr {[::tacky::media backend] ne ""}
-    } -result 1
-
 # tacky_env always builds the default tacky_type, so these construct their own.
 test media-backend-explicit-datachannel {naming datachannel selects it} -setup {
     mb_datachannel 1

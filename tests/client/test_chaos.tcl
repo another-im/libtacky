@@ -278,11 +278,7 @@ proc chaos_mam_pages {seed skip} {
     return [chaos_report $seed $v]
 }
 
-test chaos-mam-pages {the catch-up walks three XEP-0059 pages of the archive: 140 archived messages stored once, in order} \
-    -setup {chaos_setup [set seed [::chaos::seed 103]]} -cleanup chaos_cleanup \
-    -body { chaos_mam_pages $seed chatlist } -result {}
-
-test chaos-mam-pages-chatlist {the same catch-up: the unread counts the host was told equal the store's once every page is in} \
+test chaos-mam-pages-chatlist {the catch-up walks three XEP-0059 pages of the archive: 140 archived messages stored once, in order, and the unread counts the host was told equal the store's once every page is in} \
     -setup {chaos_setup [set seed [::chaos::seed 103]]} -cleanup chaos_cleanup \
     -body { chaos_mam_pages $seed {} } -result {}
 
