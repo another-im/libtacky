@@ -19,7 +19,7 @@ TACKY_DIR ?= .
 #   WITH_LIVEKIT    a LiveKit client, for calls on a LiveKit SFU (since
 #                   1.3.0, split out of tacky-matrixrtc): tacky-livekit,
 #                   ext/livekit (the package tacky::livekit). MatrixRTC's
-#                   calls and a MUC2 voice channel's run on it. Built only
+#                   calls and a MUX voice channel's run on it. Built only
 #                   once the crate and its binding are in the tree
 #                   (LIVEKIT_IN_TREE); until then it is reported absent.
 #   WITH_MATRIXRTC  MatrixRTC calls (the matrixrtc module) over the LiveKit
@@ -30,7 +30,7 @@ TACKY_DIR ?= .
 #                   follows WITH_OLM and WITH_LIVEKIT unless named;
 #                   WITH_MATRIXRTC=1 with WITH_OLM=0 or WITH_LIVEKIT=0 is an
 #                   error. WITH_LIVEKIT=1 WITH_MATRIXRTC=0 keeps the LiveKit
-#                   client (MUC2 voice channels) without Matrix calls.
+#                   client (MUX voice channels) without Matrix calls.
 #   WITH_MLS        MLS (RFC 9420) for group chats, experimental (since
 #                   1.3.0): tacky-mls, ext/mls. The one knob OFF by default
 #                   (WITH_MLS=1 asks for it), and native and Android only

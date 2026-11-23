@@ -1218,11 +1218,11 @@ proc forget_room_kinds {} {
     foreach v [c.muc info vars KindOfRoom] { array unset $v * }
 }
 
-# --- muc2_room, muc2_kind: a MUC2 channel's row ------------------------------
+# --- mux_room, mux_kind: a MUX channel's row ------------------------------
 
-# Join $room and answer the disco#info the join asks as a MUC2 channel
+# Join $room and answer the disco#info the join asks as a MUX channel
 # whose #channel form names $parent and $kind ("" for a plain room).
-proc room_answers_muc2 {room parent kind} {
+proc room_answers_mux {room parent kind} {
     c muc join -jid $room -nick me
     set q ""
     foreach st [c.conn get_written] {
@@ -1234,9 +1234,9 @@ proc room_answers_muc2 {room parent kind} {
             j identity -category conference -type text -name Dev
             j feature -var http://jabber.org/protocol/muc
             if {$kind ne ""} {
-                j feature -var https://ns.another.im/muc2/0
+                j feature -var https://ns.another.im/mux/0
                 j x -ns jabber:x:data -type result {
-                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/muc2/0#channel }
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
                     j field -var kind { j value -body $kind }
                     j field -var room { j value -body $parent }
                 }
@@ -1245,25 +1245,25 @@ proc room_answers_muc2 {room parent kind} {
     }]
 }
 
-test chatlist-a-muc2-channel-names-its-room-and-kind {a room whose disco#info carries the MUC2 #channel form gets muc2_room and muc2_kind on its row, kept in the store and re-emitted; a channel naming a room of another domain, and a plain room, get neither} \
+test chatlist-a-mux-channel-names-its-room-and-kind {a room whose disco#info carries the MUX #channel form gets mux_room and mux_kind on its row, kept in the store and re-emitted; a channel naming a room of another domain, and a plain room, get neither} \
     {*}$chatlist_common \
     -body {
-        bookmark_insert proj.dev@muc2.example.com name Dev
-        bookmark_insert odd@muc2.example.com name Odd
+        bookmark_insert proj.dev@mux.example.com name Dev
+        bookmark_insert odd@mux.example.com name Odd
         bookmark_insert plain@muc.example.com name Plain
         set ::evs {}
         tacky listen chatlist <Item> \
-            {apply {{ev} { lappend ::evs [dict get $ev -jid] [dict getdef [dict get $ev -item] muc2_room -] }}}
-        room_answers_muc2 proj.dev@muc2.example.com proj@muc2.example.com voice
-        room_answers_muc2 odd@muc2.example.com evil@elsewhere.example text
-        room_answers_muc2 plain@muc.example.com "" ""
+            {apply {{ev} { lappend ::evs [dict get $ev -jid] [dict getdef [dict get $ev -item] mux_room -] }}}
+        room_answers_mux proj.dev@mux.example.com proj@mux.example.com voice
+        room_answers_mux odd@mux.example.com evil@elsewhere.example text
+        room_answers_mux plain@muc.example.com "" ""
         set rows [by_jid [c chatlist get]]
-        list [lmap jid {proj.dev@muc2.example.com?join odd@muc2.example.com?join plain@muc.example.com?join} {
+        list [lmap jid {proj.dev@mux.example.com?join odd@mux.example.com?join plain@muc.example.com?join} {
             set e [dict get $rows $jid]
-            list [dict getdef $e muc2_room -] [dict getdef $e muc2_kind -]
-        }] [dict get $::evs proj.dev@muc2.example.com?join] \
-            [[c store] module_get_text [c account_id] muc2_channel {proj.dev@muc2.example.com}]
-    } -result {{{proj@muc2.example.com voice} {- -} {- -}} proj@muc2.example.com {room proj@muc2.example.com kind voice}}
+            list [dict getdef $e mux_room -] [dict getdef $e mux_kind -]
+        }] [dict get $::evs proj.dev@mux.example.com?join] \
+            [[c store] module_get_text [c account_id] mux_channel {proj.dev@mux.example.com}]
+    } -result {{{proj@mux.example.com voice} {- -} {- -}} proj@mux.example.com {room proj@mux.example.com kind voice}}
 
 # --- name: a room whose bookmark names none (libtacky #21) -----------------
 

@@ -326,18 +326,18 @@ test mod-archive-a-room-that-stamps-no-ids-leaves-history-by-nick-alone-anothers
         list [mod_own "claims to be us"] [mod_own "claims again"]
     } -result {0 0}
 
-# A MUC2 room's channel (the MUC2 design §3.2): our occupant id is one for
+# A MUX room's channel (the MUX design §3.2): our occupant id is one for
 # all the room's channels, and the room's native join says it.
-set M2ROOM proj@muc2.example.com
-set M2DEV proj.dev@muc2.example.com
+set M2ROOM proj@mux.example.com
+set M2DEV proj.dev@mux.example.com
 
-test mod-archive-muc2-channel-read-before-our-presence-is-ours-by-the-rooms-join \
-    {a MUC2 channel joined, its presence not in yet, its archive page read: the message with our occupant id is ours once the room's native join says the id, another's stays theirs} \
+test mod-archive-mux-channel-read-before-our-presence-is-ours-by-the-rooms-join \
+    {a MUX channel joined, its presence not in yet, its archive page read: the message with our occupant id is ours once the room's native join says the id, another's stays theirs} \
     {*}$mod_archive_common -body {
-        $::_client muc2 join -room $::M2ROOM -nick me -command {set ::m2joined}
+        $::_client mux join -room $::M2ROOM -nick me -command {set ::m2joined}
         set native ""
         foreach st [$::_client conn get_written] {
-            if {[dict get $st tag] eq "iq" && [xsearch $st join -ns https://ns.another.im/muc2/0] ne ""} {
+            if {[dict get $st tag] eq "iq" && [xsearch $st join -ns https://ns.another.im/mux/0] ne ""} {
                 set native $st
             }
         }
@@ -350,9 +350,9 @@ test mod-archive-muc2-channel-read-before-our-presence-is-ours-by-the-rooms-join
         $::_client conn feed [j iq -type result -from $::M2DEV -id [xsearch $q -get @id] {
             j query -ns http://jabber.org/protocol/disco#info {
                 j identity -category conference -type text -name dev
-                foreach f [list {*}$::FEATURES https://ns.another.im/muc2/0] { j feature -var $f }
+                foreach f [list {*}$::FEATURES https://ns.another.im/mux/0] { j feature -var $f }
                 j x -ns jabber:x:data -type result {
-                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/muc2/0#channel }
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
                     j field -var room { j value -body $::M2ROOM }
                     j field -var kind { j value -body text }
                 }
@@ -363,7 +363,7 @@ test mod-archive-muc2-channel-read-before-our-presence-is-ours-by-the-rooms-join
         mod_archive {{me occ-me D1 "from my phone"} {bob occ-bob D2 "from bob"}} $::M2DEV
         set before [mod_own "from my phone" $chat]
         $::_client iq feed [j iq -type result -from $::M2ROOM -id [xsearch $native -get @id] {
-            j joined -ns https://ns.another.im/muc2/0 {
+            j joined -ns https://ns.another.im/mux/0 {
                 j nick -ns http://jabber.org/protocol/nick -body me
                 j occupant-id -ns $::NS_OCC -id occ-me
             }

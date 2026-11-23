@@ -1,14 +1,14 @@
 # tacky-livekit
 
 A LiveKit client for a native device, as one Rust crate with a C ABI and no
-I/O. A call on a LiveKit SFU -- a Matrix call (MatrixRTC, MSC4143), a MUC2
+I/O. A call on a LiveKit SFU -- a Matrix call (MatrixRTC, MSC4143), a MUX
 voice channel -- runs its media through it: each participant opens a
 WebSocket for signalling and two PeerConnections, and may encrypt every
 encoded frame with a key of its own that it gives the others (MatrixRTC:
 over Olm). This crate is the part of that which is binary, hot or
 rule-heavy. It was split out of tacky-matrixrtc in 1.3.0: MatrixRTC has no
 native code beyond it (its Matrix side, the membership, the token, the keys
-over Olm, is the library's Tcl), and a MUC2 voice channel uses it with no
+over Olm, is the library's Tcl), and a MUX voice channel uses it with no
 Matrix at all.
 
 - **LiveKit's signalling**, protocol 17: the protobuf a client needs, written
@@ -24,7 +24,7 @@ Matrix at all.
 
 It opens no socket, reads no clock and starts no thread. The caller passes
 the time, carries every byte, sends the keys, and owns the membership and
-the token (Matrix's events and focus, or a MUC2 channel's IQs).
+the token (Matrix's events and focus, or a MUX channel's IQs).
 
 ## Layout
 

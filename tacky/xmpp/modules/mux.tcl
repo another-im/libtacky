@@ -1,9 +1,9 @@
 if 0 {
-    tacky_muc2 - the client of a MUC2 service (https://ns.another.im/muc2/0,
-    the MUC2 design; the service's docs/protocol muc2-0, muc2-perm-0 and
-    muc2-policy-0), since 1.3.0.
+    tacky_mux - the client of a MUX service (https://ns.another.im/mux/0,
+    the MUX design; the service's docs/protocol mux-0, mux-perm-0 and
+    mux-policy-0), since 1.3.0-beta7.
 
-    A MUC2 room (room@service) is a world with members, hats and channels;
+    A MUX room (room@service) is a world with members, hats and channels;
     its JID is also its first text channel (the lobby), its other channels
     are JIDs of their own on the same service. Every text channel is a
     complete XEP-0045 room, and its chat is the muc module's: this module
@@ -13,70 +13,70 @@ if 0 {
     Tacky API (every method takes -acc and answers through -command, a
     refusal through -onerror in words: the service's <text/>, else a
     sentence per condition):
-        muc2 services                       -> list of Muc2Service: the
+        mux services                       -> list of MuxService: the
             account's server's disco#items, each item's disco#info read (at
-            most 50), those advertising https://ns.another.im/muc2/0; the
-            policy form (https://ns.another.im/muc2/policy/0) and whether we
+            most 50), those advertising https://ns.another.im/mux/0; the
+            policy form (https://ns.another.im/mux/policy/0) and whether we
             may create (the per-requester #create feature)
-        muc2 rooms -service J               -> its public rooms (disco#items
-            node https://ns.another.im/muc2/0#rooms); an item of another
+        mux rooms -service J               -> its public rooms (disco#items
+            node https://ns.another.im/mux/0#rooms); an item of another
             domain is left out
-        muc2 room -jid R                    -> Muc2Room: a room's or a
+        mux room -jid R                    -> MuxRoom: a room's or a
             channel's disco#info (#room, #channel and muc#roominfo forms),
             learnt for the chat row too (LearnInfo); for a room's JID our
             own <permissions/> there as well: member, affiliation, hats
-        muc2 channels -room R               -> list of Muc2Channel: the room's
+        mux channels -room R               -> list of MuxChannel: the room's
             space node items (XEP-0503 urn:xmpp:spaces:0 on the room JID)
-        muc2 create -service J -name N ?-slug? ?-description? ?-public?
+        mux create -service J -name N ?-slug? ?-description? ?-public?
             ?-join_model? ?-template? ?-creation_token? ?-rules_accepted?
-                                            -> Muc2Created (<create/>)
-        muc2 create_channel -room R -slug S ?-name? ?-kind? ?-privacy?
-            ?-hats? ?-category? ?-position?  -> Muc2Created (<create-channel/>)
-        muc2 update_room -room R ?-name? ?-description? ?-public?
+                                            -> MuxCreated (<create/>)
+        mux create_channel -room R -slug S ?-name? ?-kind? ?-privacy?
+            ?-hats? ?-category? ?-position?  -> MuxCreated (<create-channel/>)
+        mux update_room -room R ?-name? ?-description? ?-public?
             ?-join_model? ?-invite_create?   -> "" (<update/> to the room)
-        muc2 update_channel -jid C ?-name? ?-position? ?-category?
+        mux update_channel -jid C ?-name? ?-position? ?-category?
             ?-privacy? ?-hats? ?-slug?       -> "" (<update/> to the channel)
-        muc2 delete_channel -jid C ?-reason? -> "" (<destroy/> to a channel;
+        mux delete_channel -jid C ?-reason? -> "" (<destroy/> to a channel;
             its disco#info is asked first, and a room's JID is refused: the
             same <destroy/> there would end the whole room)
-        muc2 destroy -room R ?-reason?       -> "" (<destroy/> to the room)
-        muc2 join -room R ?-nick? ?-token? ?-subscriptions {CHANNEL LEVEL ..}?
-                                            -> Muc2Joined (<join/>); the
+        mux destroy -room R ?-reason?       -> "" (<destroy/> to the room)
+        mux join -room R ?-nick? ?-token? ?-subscriptions {CHANNEL LEVEL ..}?
+                                            -> MuxJoined (<join/>); the
             room's space node notifications are taken from then on
-        muc2 leave -room R                   -> "" (<leave/>)
-        muc2 set_subscription -room R -channel C -level L
-                                            -> list of Muc2Subscription
-        muc2 participants -room R ?-after? ?-max? ?-online? ?-hat? ?-query?
-            ?-since?                         -> Muc2Participants
-        muc2 summary -room R ?-since {CHANNEL ID ..}?
-                                            -> list of Muc2ChannelSummary
-        muc2 set_nick -room R -nick N        -> ""
-        muc2 permissions -jid J              -> Muc2Permissions (the set,
+        mux leave -room R                   -> "" (<leave/>)
+        mux set_subscription -room R -channel C -level L
+                                            -> list of MuxSubscription
+        mux participants -room R ?-after? ?-max? ?-online? ?-hat? ?-query?
+            ?-since?                         -> MuxParticipants
+        mux summary -room R ?-since {CHANNEL ID ..}?
+                                            -> list of MuxChannelSummary
+        mux set_nick -room R -nick N        -> ""
+        mux permissions -jid J              -> MuxPermissions (the set,
             our affiliation and the hats we wear)
-        muc2 catalogue -room R               -> list of Muc2Permission
-        muc2 overwrites -channel C           -> Muc2Overwrites
-        muc2 set_overwrites -channel C -version V -overwrites {OW ..}
-                                            -> Muc2Overwrites
-        muc2 hats -room R                    -> list of Muc2Hat (XEP-0317 list)
-        muc2 create_hat -room R -title T ?-uri? ?-hue? ?-permissions?
+        mux catalogue -room R               -> list of MuxPermission
+        mux overwrites -channel C           -> MuxOverwrites
+        mux set_overwrites -channel C -version V -overwrites {OW ..}
+                                            -> MuxOverwrites
+        mux hats -room R                    -> list of MuxHat (XEP-0317 list)
+        mux create_hat -room R -title T ?-uri? ?-hue? ?-permissions?
             ?-position? ?-mentionable? ?-hoist? -> the hat's URI (the
             room's result form's hats#uri, else the one asked for); giving,
             taking and destroying hats are muc's assign_hat, unassign_hat
             and destroy_hat on the room's JID
-        muc2 invite -room R ?-channel? ?-expire? ?-uses? ?-grant? ?-hats?
-            ?-label?                         -> Muc2Invite (XEP-0488 <request/>)
-        muc2 invites -room R                 -> list of Muc2Invite
-        muc2 revoke_invite -room R -id ID    -> ""
-        muc2 preview -room R -token T        -> Muc2Preview
+        mux invite -room R ?-channel? ?-expire? ?-uses? ?-grant? ?-hats?
+            ?-label?                         -> MuxInvite (XEP-0488 <request/>)
+        mux invites -room R                 -> list of MuxInvite
+        mux revoke_invite -room R -id ID    -> ""
+        mux preview -room R -token T        -> MuxPreview
 
-    Events (tacky listen muc2 <Name>, each with -acc):
+    Events (tacky listen mux <Name>, each with -acc):
         <RoomChanged> -room R -gone 0|1   created, changed or destroyed through
                                           the methods, or its #room form read
                                           otherwise than before
         <Joined> -room R -nick N -occupant_id ID
         <Left> -room R
         <JoinRefused> -room R -condition C -app A -text T
-                                          a muc2 join refused: the stanza
+                                          a mux join refused: the stanza
                                           error's condition, its application
                                           condition (approval-required for a
                                           knock filed, expired-token, ...; ""
@@ -85,9 +85,9 @@ if 0 {
         <PermissionsChanged> -room R -channel C -version V -allow {..} -until US
                                           from a join's answer, a permissions
                                           answer, or our own presence (110) in
-                                          a known MUC2 channel carrying
-                                          <permissions xmlns='https://ns.another.im/muc2/perm/0'/>
-                                          (which the MUC2 service does not
+                                          a known MUX channel carrying
+                                          <permissions xmlns='https://ns.another.im/mux/perm/0'/>
+                                          (which the MUX service does not
                                           send yet: an admin's change is
                                           learnt at the next permissions)
         <ChannelsChanged> -room R -changed {JID ..} -removed {JID ..}
@@ -107,20 +107,20 @@ if 0 {
                                           reads `channels` again
 
     Internal, for muc and chatlist:
-        $client muc2 LearnInfo $jid $stanza  a disco#info answer of $jid (muc's
+        $client mux LearnInfo $jid $stanza  a disco#info answer of $jid (muc's
             room info): its #channel form's room and kind kept in the store
-            (module state muc2_channel), told as muc2:<Channel> -jid J on the
+            (module state mux_channel), told as mux:<Channel> -jid J on the
             bus; a room that names another domain is not believed
-        $client muc2 ChannelOf $jid          -> {room R kind K}, "" for none
-        $client muc2 IsMuc2Room $room        -> 1 when $room is known as a MUC2
+        $client mux ChannelOf $jid          -> {room R kind K}, "" for none
+        $client mux IsMuxRoom $room        -> 1 when $room is known as a MUX
             room handing out invite links
-        $client muc2 JoinedRoom $room        -> {nick N occupant_id ID} of our
+        $client mux JoinedRoom $room        -> {nick N occupant_id ID} of our
             native join this session, {} for none
-        $client muc2 RoomOf $jid             -> the room a channel belongs to
-        $client muc2 KeepChannel $jid $ch    -> a channel's {room R kind K}
-            kept (muc2voice, from a voice channel's disco#info)
-        $client muc2 JoinByLink ROOM TOKEN NICK COMMAND ONERROR
-                                             muc join_by_link for a known MUC2
+        $client mux RoomOf $jid             -> the room a channel belongs to
+        $client mux KeepChannel $jid $ch    -> a channel's {room R kind K}
+            kept (muxvoice, from a voice channel's disco#info)
+        $client mux JoinByLink ROOM TOKEN NICK COMMAND ONERROR
+                                             muc join_by_link for a known MUX
             room: the native join with the token, then muc join of the lobby
             without a password, so the token stays out of the bookmark
 
@@ -128,31 +128,31 @@ if 0 {
     module to the entity asked, a space notification only from the room
     JID we joined, a presence's <permissions/> only from a channel whose
     room is known (and of the same domain) and only on our own presence.
-    Nothing is advertised (a client joins MUC2 rooms, it serves none).
+    Nothing is advertised (a client joins MUX rooms, it serves none).
 
     The parsers, pure procs over node dicts:
-    ::tacky::muc2::form_values X        -> {var {value ..} ..} of a <x/> form
-    ::tacky::muc2::forms QUERY          -> {FORM_TYPE {var {value ..} ..} ..}
+    ::tacky::mux::form_values X        -> {var {value ..} ..} of a <x/> form
+    ::tacky::mux::forms QUERY          -> {FORM_TYPE {var {value ..} ..} ..}
                                            of a disco#info <query/>
-    ::tacky::muc2::stamp S              -> microseconds of a XEP-0082 time, 0
+    ::tacky::mux::stamp S              -> microseconds of a XEP-0082 time, 0
                                            for none or nonsense
-    ::tacky::muc2::permissions NODE     -> {version V allow {..} until US} of
+    ::tacky::mux::permissions NODE     -> {version V allow {..} until US} of
                                            a <permissions/> (or a node holding
                                            one), "" for none
-    ::tacky::muc2::channel_items PUBSUB ROOM -> the Muc2Channel dicts of a
+    ::tacky::mux::channel_items PUBSUB ROOM -> the MuxChannel dicts of a
                                            space node's <items/> (or an iq
                                            holding one), ids of ROOM's domain
-    ::tacky::muc2::invite TOKEN         -> a Muc2Invite dict of a XEP-0488
-                                           <token/> with MUC2's <invite/>
-    ::tacky::muc2::room_info JID STANZA -> the Muc2Room dict of a disco#info
+    ::tacky::mux::invite TOKEN         -> a MuxInvite dict of a XEP-0488
+                                           <token/> with MUX's <invite/>
+    ::tacky::mux::room_info JID STANZA -> the MuxRoom dict of a disco#info
                                            answer, "" for an error
 }
 
 namespace eval ::tacky {}
-namespace eval ::tacky::muc2 {
-    variable NS https://ns.another.im/muc2/0
-    variable NS_PERM https://ns.another.im/muc2/perm/0
-    variable NS_POLICY https://ns.another.im/muc2/policy/0
+namespace eval ::tacky::mux {
+    variable NS https://ns.another.im/mux/0
+    variable NS_PERM https://ns.another.im/mux/perm/0
+    variable NS_POLICY https://ns.another.im/mux/policy/0
     variable NS_TOKEN urn:xmpp:muc-token-invite:0
     variable NS_SPACES urn:xmpp:spaces:0
     variable NS_BOOKMARK urn:xmpp:bookmarks:1
@@ -162,7 +162,7 @@ namespace eval ::tacky::muc2 {
     variable NS_DATA jabber:x:data
 }
 
-proc ::tacky::muc2::form_values {x} {
+proc ::tacky::mux::form_values {x} {
     set out {}
     foreach f [dict get [::tacky::forms::parse $x] fields] {
         if {[dict get $f var] eq ""} continue
@@ -171,7 +171,7 @@ proc ::tacky::muc2::form_values {x} {
     return $out
 }
 
-proc ::tacky::muc2::forms {query} {
+proc ::tacky::mux::forms {query} {
     variable NS_DATA
     set out {}
     foreach x [xsearch $query x -ns $NS_DATA] {
@@ -183,23 +183,23 @@ proc ::tacky::muc2::forms {query} {
     return $out
 }
 
-proc ::tacky::muc2::One {values var {default ""}} {
+proc ::tacky::mux::One {values var {default ""}} {
     set v [dict getdef $values $var {}]
     if {![llength $v]} { return $default }
     return [lindex $v 0]
 }
 
-proc ::tacky::muc2::Int {v {default 0}} {
+proc ::tacky::mux::Int {v {default 0}} {
     set v [string trim $v]
     if {[string is entier -strict $v]} { return [expr {$v}] }
     return $default
 }
 
-proc ::tacky::muc2::Bool {v} {
+proc ::tacky::mux::Bool {v} {
     expr {[string trim $v] in {1 true}}
 }
 
-proc ::tacky::muc2::stamp {s} {
+proc ::tacky::mux::stamp {s} {
     set s [string trim $s]
     if {$s eq "" || [catch {ParseTimestamp $s} us] || ![string is entier -strict $us]} {
         return 0
@@ -207,7 +207,7 @@ proc ::tacky::muc2::stamp {s} {
     return $us
 }
 
-proc ::tacky::muc2::permissions {node} {
+proc ::tacky::mux::permissions {node} {
     variable NS_PERM
     variable NS_HATS
     if {[dict get $node tag] ne "permissions" || [dict get $node ns] ne $NS_PERM} {
@@ -230,9 +230,9 @@ proc ::tacky::muc2::permissions {node} {
 
 # A channel's item of the space node: id the channel's JID, a XEP-0402
 # <conference/> (a feed: a <pubsub-node/> bookmark) whose <extensions/>
-# carry MUC2's <channel/>. Items of another domain, and items that are no
+# carry MUX's <channel/>. Items of another domain, and items that are no
 # channel (the space's avatar), are left out.
-proc ::tacky::muc2::channel_items {node room} {
+proc ::tacky::mux::channel_items {node room} {
     variable NS
     variable NS_BOOKMARK
     variable NS_NODE_BOOKMARK
@@ -250,7 +250,7 @@ proc ::tacky::muc2::channel_items {node room} {
     lmap p $sorted { lindex $p 0 }
 }
 
-proc ::tacky::muc2::Item {item domain} {
+proc ::tacky::mux::Item {item domain} {
     variable NS
     variable NS_BOOKMARK
     variable NS_NODE_BOOKMARK
@@ -274,7 +274,7 @@ proc ::tacky::muc2::Item {item domain} {
         node [expr {$feed ne "" ? [dict getdef $ba node ""] : ""}]
 }
 
-proc ::tacky::muc2::invite {token} {
+proc ::tacky::mux::invite {token} {
     variable NS
     variable NS_TOKEN
     if {[dict get $token tag] ne "token"} {
@@ -293,7 +293,7 @@ proc ::tacky::muc2::invite {token} {
         creator [dict getdef $ta creator ""] revoked [Bool [dict getdef $ia revoked 0]]
 }
 
-proc ::tacky::muc2::room_info {jid stanza} {
+proc ::tacky::mux::room_info {jid stanza} {
     variable NS
     variable NS_INFO
     variable NS_TOKEN
@@ -331,13 +331,13 @@ proc ::tacky::muc2::room_info {jid stanza} {
     return $out
 }
 
-snit::type tacky_muc2 {
+snit::type tacky_mux {
     option -client -readonly yes
     variable client
 
-    typevariable NS https://ns.another.im/muc2/0
-    typevariable NS_PERM https://ns.another.im/muc2/perm/0
-    typevariable NS_POLICY https://ns.another.im/muc2/policy/0
+    typevariable NS https://ns.another.im/mux/0
+    typevariable NS_PERM https://ns.another.im/mux/perm/0
+    typevariable NS_POLICY https://ns.another.im/mux/policy/0
     typevariable NS_TOKEN urn:xmpp:muc-token-invite:0
     typevariable NS_SPACES urn:xmpp:spaces:0
     typevariable NS_INFO http://jabber.org/protocol/disco#info
@@ -403,13 +403,13 @@ snit::type tacky_muc2 {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        catch {$client pubsub kind muc2 [mymethod OnSpaceEvent]}
+        catch {$client pubsub kind mux [mymethod OnSpaceEvent]}
         $client bus subscribe $self <Presence> [mymethod OnPresence]
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
-        catch {$client pubsub kind muc2 ""}
+        catch {$client pubsub kind mux ""}
     }
 
     method Me {} { jid norm [jid bare [$client cget -jid]] }
@@ -450,7 +450,7 @@ snit::type tacky_muc2 {
     }
 
     method Refuse {onerror text} {
-        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "muc2: $text" }
+        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "mux: $text" }
     }
 
     method Reply {command value} {
@@ -461,7 +461,7 @@ snit::type tacky_muc2 {
     # one tacky_onerror gives.
     method Opts {method defaults argv} {
         set o [dict merge [dict create -command "" -onerror ""] $defaults $argv]
-        dict set o -onerror [tacky_onerror $client muc2 $method \
+        dict set o -onerror [tacky_onerror $client mux $method \
             [dict get $o -command] [dict get $o -onerror]]
         return $o
     }
@@ -470,7 +470,7 @@ snit::type tacky_muc2 {
     proc Bare {method what v {needLocal 1}} {
         if {[catch {jid norm $v} j] || ![jid valid $j] || [jid resource $j] ne ""
                 || ($needLocal && [jid username $j] eq "")} {
-            error "muc2 $method: -$what is a [expr {$needLocal ? "room's or channel's" : "service's"}] bare JID"
+            error "mux $method: -$what is a [expr {$needLocal ? "room's or channel's" : "service's"}] bare JID"
         }
         return $j
     }
@@ -530,7 +530,7 @@ snit::type tacky_muc2 {
                     }
                 }
                 set s [dict create jid $jid name $name may_create [expr {"${NS}#create" in $features}]]
-                set forms [::tacky::muc2::forms $query]
+                set forms [::tacky::mux::forms $query]
                 if {[dict exists $forms $NS_POLICY]} {
                     dict set s policy [$self Policy [dict get $forms $NS_POLICY]]
                 }
@@ -542,8 +542,8 @@ snit::type tacky_muc2 {
     }
 
     method Policy {v} {
-        set I ::tacky::muc2::Int
-        set O ::tacky::muc2::One
+        set I ::tacky::mux::Int
+        set O ::tacky::mux::One
         dict create create [dict getdef $v create {}] \
             local_domains [dict getdef $v local-domains {}] \
             max_rooms_per_user [$I [$O $v max-rooms-per-user]] \
@@ -591,7 +591,7 @@ snit::type tacky_muc2 {
     }
 
     method OnRoom {jid command stanza} {
-        set info [::tacky::muc2::room_info $jid $stanza]
+        set info [::tacky::mux::room_info $jid $stanza]
         $self LearnInfo $jid $stanza
         if {$info eq "" || ![dict get $info is_room]} {
             $self Reply $command $info
@@ -605,7 +605,7 @@ snit::type tacky_muc2 {
 
     method OnRoomStanding {jid info command stanza} {
         set p ""
-        if {[xsearch $stanza -get @type] eq "result"} { set p [::tacky::muc2::permissions $stanza] }
+        if {[xsearch $stanza -get @type] eq "result"} { set p [::tacky::mux::permissions $stanza] }
         set aff [expr {$p eq "" ? "" : [dict get $p affiliation]}]
         if {$aff in {none outcast}} { set aff "" }
         dict set info member [expr {$aff ne ""}]
@@ -619,7 +619,7 @@ snit::type tacky_muc2 {
 
     method LearnInfo {jid stanza} {
         if {[catch {jid norm [jid bare $jid]} jid]} return
-        set info [::tacky::muc2::room_info $jid $stanza]
+        set info [::tacky::mux::room_info $jid $stanza]
         if {$info eq ""} return
         set ch ""
         if {[dict exists $info channel] && $NS in [dict get $info features]} {
@@ -639,7 +639,7 @@ snit::type tacky_muc2 {
             set before [dict getdef $RoomForms $jid ""]
             dict set RoomForms $jid $sum
             if {$before ne "" && $before ne $sum} {
-                $client emit muc2 <RoomChanged> -acc [$self Me] -room $jid -gone 0
+                $client emit mux <RoomChanged> -acc [$self Me] -room $jid -gone 0
             }
         }
     }
@@ -650,17 +650,17 @@ snit::type tacky_muc2 {
         catch {
             set acct [$client account_id]
             [$client store] commit [list [expr {$ch eq ""
-                ? [::tacky::core::storage::op_module_delete $acct muc2_channel [list $jid]]
-                : [::tacky::core::storage::op_module_put_text $acct muc2_channel [list $jid] $ch]}]]
+                ? [::tacky::core::storage::op_module_delete $acct mux_channel [list $jid]]
+                : [::tacky::core::storage::op_module_put_text $acct mux_channel [list $jid] $ch]}]]
         }
-        $client bus publish muc2:<Channel> -jid $jid
+        $client bus publish mux:<Channel> -jid $jid
     }
 
     method ChannelOf {jid} {
         if {[catch {jid norm $jid} jid]} { return "" }
         if {[info exists Channels($jid)]} { return $Channels($jid) }
         set v ""
-        catch {set v [[$client store] module_get_text [$client account_id] muc2_channel [list $jid]]}
+        catch {set v [[$client store] module_get_text [$client account_id] mux_channel [list $jid]]}
         if {[catch {dict get $v room}]} { set v "" }
         set Channels($jid) $v
         return $v
@@ -674,7 +674,7 @@ snit::type tacky_muc2 {
     }
 
     # Our native join of ROOM this session: {nick N occupant_id ID}, {}
-    # for none (muc2voice: our occupant id in a voice channel's room).
+    # for none (muxvoice: our occupant id in a voice channel's room).
     method JoinedRoom {room} {
         if {[catch {jid norm $room} room]} { return {} }
         dict getdef $Joined $room {}
@@ -682,7 +682,7 @@ snit::type tacky_muc2 {
 
     # Our occupant id in the room a room's or channel's JID belongs to, as
     # the room's native join this session said it (one for all its
-    # channels, the MUC2 design §3.2), "" when not joined natively.
+    # channels, the MUX design §3.2), "" when not joined natively.
     # message.tcl's MyOccupantIdFor asks it for a channel whose own
     # self-presence has not said it.
     method OwnOccupantId {jid} {
@@ -692,7 +692,7 @@ snit::type tacky_muc2 {
         dict getdef [dict get $Joined $room] occupant_id ""
     }
 
-    method IsMuc2Room {room} {
+    method IsMuxRoom {room} {
         if {[catch {jid norm $room} room]} { return 0 }
         set c [$self ChannelOf $room]
         expr {$c ne "" && [dict get $c room] eq $room}
@@ -709,11 +709,11 @@ snit::type tacky_muc2 {
     }
 
     method OnChannels {room command stanza} {
-        set items [::tacky::muc2::channel_items $stanza $room]
+        set items [::tacky::mux::channel_items $stanza $room]
         # A voice channel is joined by no MUC join, so no disco#info of it
         # passes LearnInfo: its kind is learnt from the room's own list
         # (its items are of the room's domain, channel_items), for
-        # groupcall to route its verbs (muc2voice Handles).
+        # groupcall to route its verbs (muxvoice Handles).
         foreach c $items {
             if {[dict get $c kind] eq "voice"} {
                 $self KeepChannel [dict get $c jid] [dict create room $room kind voice]
@@ -748,7 +748,7 @@ snit::type tacky_muc2 {
     method ChannelsChanged {room changed removed} {
         set changed [lsort -unique $changed]
         set removed [lsort -unique $removed]
-        $client emit muc2 <ChannelsChanged> -acc [$self Me] -room $room \
+        $client emit mux <ChannelsChanged> -acc [$self Me] -room $room \
             -changed $changed -removed $removed
     }
 
@@ -759,7 +759,7 @@ snit::type tacky_muc2 {
             -template "" -creation_token "" -rules_accepted ""} $args]
         set service [Bare create service [dict get $o -service] 0]
         set name [string trim [dict get $o -name]]
-        if {$name eq ""} { error "muc2 create: -name is empty" }
+        if {$name eq ""} { error "mux create: -name is empty" }
         set values [list name [list $name]]
         foreach {opt var} {-description description -join_model join-model -template template
                 -creation_token creation-token} {
@@ -805,8 +805,8 @@ snit::type tacky_muc2 {
         if {$room eq ""} {
             # The creator is the room's first member: its channel list
             # moves by notifications from now on, as after a join.
-            if {$c ne ""} { catch {$client pubsub Remember $r $NS_SPACES muc2} }
-            $client emit muc2 <RoomChanged> -acc [$self Me] -room $r -gone 0
+            if {$c ne ""} { catch {$client pubsub Remember $r $NS_SPACES mux} }
+            $client emit mux <RoomChanged> -acc [$self Me] -room $r -gone 0
         } else {
             $self ChannelsChanged $room [lmap ch $chans { dict get $ch jid }] {}
         }
@@ -818,7 +818,7 @@ snit::type tacky_muc2 {
             -category "" -position ""} $args]
         set room [Bare create_channel room [dict get $o -room]]
         set slug [string trim [dict get $o -slug]]
-        if {$slug eq ""} { error "muc2 create_channel: -slug is empty" }
+        if {$slug eq ""} { error "mux create_channel: -slug is empty" }
         set values [list slug [list $slug]]
         foreach {opt var} {-name name -kind kind -privacy privacy -category category -position position} {
             if {[dict get $o $opt] ne ""} { lappend values $var [list [dict get $o $opt]] }
@@ -844,7 +844,7 @@ snit::type tacky_muc2 {
             if {[dict exists $args $opt]} { lappend values $var [list [dict get $o $opt]] }
         }
         if {[dict get $o -public] ne ""} { lappend values public [list [BoolWord [dict get $o -public]]] }
-        if {![llength $values]} { error "muc2 update_room: nothing to change" }
+        if {![llength $values]} { error "mux update_room: nothing to change" }
         set form [Submit ${NS}#roomconfig $values]
         $self Ask set $room [j update -ns $NS { j #as-is $form }] \
             [mymethod Changed room $room [dict get $o -command]] [dict get $o -onerror] \
@@ -865,7 +865,7 @@ snit::type tacky_muc2 {
             if {![dict exists $args -privacy]} { lappend values privacy hats }
             lappend values hats [dict get $o -hats]
         }
-        if {![llength $values]} { error "muc2 update_channel: nothing to change" }
+        if {![llength $values]} { error "mux update_channel: nothing to change" }
         set form [Submit ${NS}#channelconfig $values]
         $self Ask set $jid [j update -ns $NS { j #as-is $form }] \
             [mymethod Changed channel $jid [dict get $o -command]] [dict get $o -onerror] \
@@ -874,7 +874,7 @@ snit::type tacky_muc2 {
 
     method Changed {what jid command stanza} {
         if {$what eq "room"} {
-            $client emit muc2 <RoomChanged> -acc [$self Me] -room $jid -gone 0
+            $client emit mux <RoomChanged> -acc [$self Me] -room $jid -gone 0
         } else {
             $self ChannelsChanged [$self RoomOf $jid] [list $jid] {}
         }
@@ -892,12 +892,12 @@ snit::type tacky_muc2 {
     }
 
     method OnDeleteInfo {jid reason command onerror stanza} {
-        set info [::tacky::muc2::room_info $jid $stanza]
+        set info [::tacky::mux::room_info $jid $stanza]
         if {$info eq "" || ![dict exists $info channel] || [dict get $info is_room]
                 || [dict get $info channel room] eq $jid} {
             $self Refuse $onerror [expr {$info ne "" && [dict get $info is_room]
-                ? "That is the room itself; muc2 destroy removes the room"
-                : "That is no channel of a MUC2 room"}]
+                ? "That is the room itself; mux destroy removes the room"
+                : "That is no channel of a MUX room"}]
             return
         }
         set room [dict get $info channel room]
@@ -917,7 +917,7 @@ snit::type tacky_muc2 {
     }
 
     # The wire's `destroy` (snit has its own on every instance: client.tcl
-    # delegates {muc2 destroy} here, as mix's own).
+    # delegates {mux destroy} here, as mix's own).
     method DestroyRoom {args} {
         set o [$self Opts destroy {-reason ""} $args]
         set room [Bare destroy room [dict get $o -room]]
@@ -928,13 +928,13 @@ snit::type tacky_muc2 {
 
     method OnDestroyed {room command stanza} {
         $self Forget $room
-        $client emit muc2 <RoomChanged> -acc [$self Me] -room $room -gone 1
-        $client emit muc2 <Left> -acc [$self Me] -room $room
+        $client emit mux <RoomChanged> -acc [$self Me] -room $room -gone 1
+        $client emit mux <Left> -acc [$self Me] -room $room
         $self Reply $command ""
     }
 
     method Forget {room} {
-        catch {$client pubsub ForgetKind $room $NS_SPACES muc2}
+        catch {$client pubsub ForgetKind $room $NS_SPACES mux}
         dict unset Joined $room
         dict unset RoomForms $room
     }
@@ -948,13 +948,13 @@ snit::type tacky_muc2 {
         set u [::tacky::muctoken::parse_uri $token]
         if {$u ne ""} {
             if {[catch {jid norm [dict get $u room]} r] || $r ne $room} {
-                error "muc2 join: the link names another room"
+                error "mux join: the link names another room"
             }
             set token [dict get $u token]
         }
         set subs {}
         foreach {ch level} [dict get $o -subscriptions] {
-            if {$level ni $LEVELS} { error "muc2 join: a level is all, mentions, none or presence" }
+            if {$level ni $LEVELS} { error "mux join: a level is all, mentions, none or presence" }
             lappend subs [Bare join subscriptions $ch] $level
         }
         set nick [string trim [dict get $o -nick]]
@@ -983,7 +983,7 @@ snit::type tacky_muc2 {
                 break
             }
         }
-        $client emit muc2 <JoinRefused> -acc [$self Me] -room $room \
+        $client emit mux <JoinRefused> -acc [$self Me] -room $room \
             -condition [dict get [stanza_error $stanza] condition] -app $app -text $text
         $self Refuse $onerror $text
     }
@@ -993,7 +993,7 @@ snit::type tacky_muc2 {
         if {$j eq ""} { set j [dict create tag joined ns $NS attrs {} body "" children {}] }
         set nick [xsearch $j nick -ns $NS_NICK -get body]
         set oid [xsearch $j occupant-id -ns $NS_OCCUPANT -get @id]
-        set perms [::tacky::muc2::permissions $j]
+        set perms [::tacky::mux::permissions $j]
         if {$perms eq ""} { set perms [dict create version "" allow {} until 0 affiliation "" hats {}] }
         set subs {}
         foreach s [xsearch $j subscriptions subscription] {
@@ -1005,14 +1005,14 @@ snit::type tacky_muc2 {
         foreach m [xsearch $j metadata -ns $NS_MAM] {
             if {[catch {jid norm [xsearch $m -get @channel]} c] || ![jid valid $c]} continue
             lappend archives [dict create channel $c \
-                start_id [xsearch $m start -get @id] start [::tacky::muc2::stamp [xsearch $m start -get @timestamp]] \
-                end_id [xsearch $m end -get @id] end [::tacky::muc2::stamp [xsearch $m end -get @timestamp]]]
+                start_id [xsearch $m start -get @id] start [::tacky::mux::stamp [xsearch $m start -get @timestamp]] \
+                end_id [xsearch $m end -get @id] end [::tacky::mux::stamp [xsearch $m end -get @timestamp]]]
         }
         dict set Joined $room [dict create nick $nick occupant_id $oid]
         # The room's channel list moves by notifications from now on: a
         # member is subscribed to the space node implicitly (§7).
-        catch {$client pubsub Remember $room $NS_SPACES muc2}
-        $client emit muc2 <Joined> -acc [$self Me] -room $room -nick $nick -occupant_id $oid
+        catch {$client pubsub Remember $room $NS_SPACES mux}
+        $client emit mux <Joined> -acc [$self Me] -room $room -nick $nick -occupant_id $oid
         $self TellPermissions $room $room $perms 1
         $self Reply $command [dict create room $room nick $nick occupant_id $oid \
             permissions $perms subscriptions $subs archives $archives]
@@ -1028,7 +1028,7 @@ snit::type tacky_muc2 {
 
     method OnLeft {room command stanza} {
         $self Forget $room
-        $client emit muc2 <Left> -acc [$self Me] -room $room
+        $client emit mux <Left> -acc [$self Me] -room $room
         $self Reply $command ""
     }
 
@@ -1037,7 +1037,7 @@ snit::type tacky_muc2 {
         set room [Bare set_subscription room [dict get $o -room]]
         set ch [Bare set_subscription channel [dict get $o -channel]]
         set level [dict get $o -level]
-        if {$level ni $LEVELS} { error "muc2 set_subscription: -level is all, mentions, none or presence" }
+        if {$level ni $LEVELS} { error "mux set_subscription: -level is all, mentions, none or presence" }
         $self Ask set $room [j update-subscription -ns $NS { j subscribe -channel $ch -level $level }] \
             [mymethod OnSubscriptions [dict get $o -command]] [dict get $o -onerror] \
             "The room kept the subscription" {item-not-found "No such channel in this room"}
@@ -1065,7 +1065,7 @@ snit::type tacky_muc2 {
         }
         set max [dict get $o -max]
         if {$max ne "" && (![string is entier -strict $max] || $max <= 0)} {
-            error "muc2 participants: -max is a positive number"
+            error "mux participants: -max is a positive number"
         }
         set after [dict get $o -after]
         set payload [j participants -ns $NS {*}$attrs {
@@ -1094,7 +1094,7 @@ snit::type tacky_muc2 {
                 if {$oid eq ""} continue
                 set row [dict create occupant_id $oid nick [dict getdef $a nick ""] \
                     affiliation [dict getdef $a affiliation ""] \
-                    online [::tacky::muc2::Bool [dict getdef $a online 0]] \
+                    online [::tacky::mux::Bool [dict getdef $a online 0]] \
                     hats [lmap h [xsearch $e hat -ns $NS_HATS] {
                         set ha [dict get $h attrs]
                         if {[dict getdef $ha uri ""] eq ""} continue
@@ -1135,8 +1135,8 @@ snit::type tacky_muc2 {
             set a [dict get $c attrs]
             if {[catch {jid norm [dict getdef $a jid ""]} j] || ![jid valid $j]} continue
             lappend out [dict create channel $j last [dict getdef $a last ""] \
-                unread [::tacky::muc2::Int [dict getdef $a unread 0]] \
-                mentions [::tacky::muc2::Int [dict getdef $a mentions 0]]]
+                unread [::tacky::mux::Int [dict getdef $a unread 0]] \
+                mentions [::tacky::mux::Int [dict getdef $a mentions 0]]]
         }
         $self Reply $command $out
     }
@@ -1145,7 +1145,7 @@ snit::type tacky_muc2 {
         set o [$self Opts set_nick {} $args]
         set room [Bare set_nick room [dict get $o -room]]
         set nick [string trim [dict get $o -nick]]
-        if {$nick eq ""} { error "muc2 set_nick: -nick is empty" }
+        if {$nick eq ""} { error "mux set_nick: -nick is empty" }
         $self Ask set $room [j nick -ns $NS_NICK -body $nick] \
             [mymethod OnNick $room $nick [dict get $o -command]] [dict get $o -onerror] \
             "The room kept our nick" {
@@ -1172,7 +1172,7 @@ snit::type tacky_muc2 {
     }
 
     method OnPermissions {jid command stanza} {
-        set p [::tacky::muc2::permissions $stanza]
+        set p [::tacky::mux::permissions $stanza]
         if {$p eq ""} { set p [dict create version "" allow {} until 0 affiliation "" hats {}] }
         $self TellPermissions [$self RoomOf $jid] $jid $p 0
         $self Reply $command $p
@@ -1184,19 +1184,19 @@ snit::type tacky_muc2 {
         set v [dict get $perms version]
         if {!$always && $v ne "" && [dict getdef $PermVersion $channel ""] eq $v} return
         dict set PermVersion $channel $v
-        $client emit muc2 <PermissionsChanged> -acc [$self Me] -room $room -channel $channel \
+        $client emit mux <PermissionsChanged> -acc [$self Me] -room $room -channel $channel \
             -version $v -allow [dict get $perms allow] -until [dict get $perms until]
     }
 
     # Our own presence in a channel (status 110), from a channel learnt as a
-    # MUC2 one: its <permissions/> are ours there.
+    # MUX one: its <permissions/> are ours there.
     method OnPresence {stanza} {
         if {[xsearch $stanza -get @type] in {unavailable error}} return
         # The cheap tests first: most presences are a contact's, with no
         # muc#user 110 and no <permissions/>, and need no store read.
         set x [lindex [xsearch $stanza x -ns $NS_MUC_USER] 0]
         if {$x eq "" || 110 ni [xsearch $x status -gather @code]} return
-        set p [::tacky::muc2::permissions $stanza]
+        set p [::tacky::mux::permissions $stanza]
         if {$p eq ""} return
         set from [xsearch $stanza -get @from]
         if {[catch {jid norm [jid bare $from]} ch] || ![jid valid $ch]} return
@@ -1247,14 +1247,14 @@ snit::type tacky_muc2 {
             set hat [dict getdef $ow hat ""]
             set who [dict getdef $ow jid ""]
             if {($hat eq "") == ($who eq "")} {
-                error "muc2 set_overwrites: each overwrite names a hat or a jid, not both"
+                error "mux set_overwrites: each overwrite names a hat or a jid, not both"
             }
             set attrs [expr {$hat ne "" ? [list -hat $hat] : [list -jid [Bare set_overwrites jid $who 0]]}]
             lappend attrs -allow [join [dict getdef $ow allow {}] " "] \
                 -deny [join [dict getdef $ow deny {}] " "]
             set until [dict getdef $ow until 0]
             if {$until ne "" && $until != 0} {
-                if {![string is entier -strict $until]} { error "muc2 set_overwrites: until is microseconds" }
+                if {![string is entier -strict $until]} { error "mux set_overwrites: until is microseconds" }
                 # The service reads whole seconds (XEP-0082 without a
                 # fraction); the expiry is rounded down to one.
                 lappend attrs -until [FormatTimestampISO [expr {$until / 1000000 * 1000000}]]
@@ -1282,7 +1282,7 @@ snit::type tacky_muc2 {
                 set row [dict create hat [dict getdef $a hat ""] jid "" \
                     allow [regexp -all -inline {[a-z0-9-]+} [dict getdef $a allow ""]] \
                     deny [regexp -all -inline {[a-z0-9-]+} [dict getdef $a deny ""]] \
-                    until [::tacky::muc2::stamp [dict getdef $a until ""]]]
+                    until [::tacky::mux::stamp [dict getdef $a until ""]]]
                 if {![catch {jid norm [dict getdef $a jid ""]} jj] && [jid valid $jj]} {
                     dict set row jid $jj
                 }
@@ -1304,16 +1304,16 @@ snit::type tacky_muc2 {
             -mentionable "" -hoist ""} $args]
         set room [Bare create_hat room [dict get $o -room]]
         set title [string trim [dict get $o -title]]
-        if {$title eq ""} { error "muc2 create_hat: -title is empty" }
-        set values [list hats#title $title muc2#hat_permissions [dict get $o -permissions]]
+        if {$title eq ""} { error "mux create_hat: -title is empty" }
+        set values [list hats#title $title mux#hat_permissions [dict get $o -permissions]]
         if {[dict get $o -uri] ne ""} { lappend values hats#uri [dict get $o -uri] }
         if {[dict get $o -hue] ne ""} {
             set hue [::tacky::hats::Hue [dict get $o -hue]]
-            if {$hue eq ""} { error "muc2 create_hat: -hue is a hue angle, 0 to 360" }
+            if {$hue eq ""} { error "mux create_hat: -hue is a hue angle, 0 to 360" }
             lappend values hats#hue $hue
         }
-        if {[dict get $o -position] ne ""} { lappend values muc2#hat_position [dict get $o -position] }
-        foreach {opt var} {-mentionable muc2#hat_mentionable -hoist muc2#hat_hoist} {
+        if {[dict get $o -position] ne ""} { lappend values mux#hat_position [dict get $o -position] }
+        foreach {opt var} {-mentionable mux#hat_mentionable -hoist mux#hat_hoist} {
             if {[dict get $o $opt] ne ""} { lappend values $var [BoolWord [dict get $o $opt]] }
         }
         $self Command $room create $values [dict get $o -command] [dict get $o -onerror]
@@ -1396,8 +1396,8 @@ snit::type tacky_muc2 {
             if {$uri eq ""} continue
             set title [lindex [dict getdef $r hats#title {}] 0]
             set hat [dict create uri $uri title [expr {$title eq "" ? $uri : $title}] \
-                position [::tacky::muc2::Int [lindex [dict getdef $r muc2#hat_position {}] 0]] \
-                permissions [concat {*}[lmap p [dict getdef $r muc2#hat_permissions {}] {
+                position [::tacky::mux::Int [lindex [dict getdef $r mux#hat_position {}] 0]] \
+                permissions [concat {*}[lmap p [dict getdef $r mux#hat_permissions {}] {
                     regexp -all -inline {[a-z0-9-]+} $p }]]]
             set hue [::tacky::hats::Hue [lindex [dict getdef $r hats#hue {}] 0]]
             if {$hue ne ""} { dict set hat hue $hue }
@@ -1415,13 +1415,13 @@ snit::type tacky_muc2 {
         foreach {opt a} {-expire delay -uses counter} {
             set v [dict get $o $opt]
             if {$v eq ""} continue
-            if {![string is entier -strict $v] || $v < 0} { error "muc2 invite: $opt is a number" }
+            if {![string is entier -strict $v] || $v < 0} { error "mux invite: $opt is a number" }
             lappend attrs -$a $v
         }
         set ext {}
         if {[dict get $o -channel] ne ""} { lappend ext -scope [Bare invite channel [dict get $o -channel]] }
         if {[dict get $o -grant] ne ""} {
-            if {[dict get $o -grant] ni {member admin}} { error "muc2 invite: -grant is member or admin" }
+            if {[dict get $o -grant] ni {member admin}} { error "mux invite: -grant is member or admin" }
             lappend ext -grant [dict get $o -grant]
         }
         if {[dict get $o -label] ne ""} { lappend ext -label [dict get $o -label] }
@@ -1436,7 +1436,7 @@ snit::type tacky_muc2 {
     }
 
     method OnInvite {room command onerror stanza} {
-        set inv [::tacky::muc2::invite $stanza]
+        set inv [::tacky::mux::invite $stanza]
         if {$inv eq "" || [dict get $inv token] eq ""} {
             $self Refuse $onerror "The room answered without a token"
             return
@@ -1457,7 +1457,7 @@ snit::type tacky_muc2 {
     method OnInvites {command stanza} {
         set out {}
         foreach t [xsearch $stanza tokens token] {
-            set inv [::tacky::muc2::invite $t]
+            set inv [::tacky::mux::invite $t]
             if {$inv ne "" && ([dict get $inv id] ne "" || [dict get $inv token] ne "")} { lappend out $inv }
         }
         $self Reply $command $out
@@ -1467,7 +1467,7 @@ snit::type tacky_muc2 {
         set o [$self Opts revoke_invite {} $args]
         set room [Bare revoke_invite room [dict get $o -room]]
         set id [string trim [dict get $o -id]]
-        if {$id eq ""} { error "muc2 revoke_invite: -id is empty" }
+        if {$id eq ""} { error "mux revoke_invite: -id is empty" }
         $self Ask set $room [j revoke -ns $NS_TOKEN { j invite -ns $NS -id $id }] \
             [list apply {{self command stanza} { $self Reply $command "" }} $self [dict get $o -command]] \
             [dict get $o -onerror] "The room kept the invite" \
@@ -1480,7 +1480,7 @@ snit::type tacky_muc2 {
         set token [string trim [dict get $o -token]]
         set u [::tacky::muctoken::parse_uri $token]
         if {$u ne ""} { set token [dict get $u token] }
-        if {$token eq ""} { error "muc2 preview: -token is empty" }
+        if {$token eq ""} { error "mux preview: -token is empty" }
         $self Ask get $room [j preview -ns $NS { j token -body $token }] \
             [mymethod OnPreview [dict get $o -command]] [dict get $o -onerror] \
             "The room showed no card" {not-authorized "The invite link is not valid"}
@@ -1489,20 +1489,20 @@ snit::type tacky_muc2 {
     method OnPreview {command stanza} {
         set v {}
         foreach x [xsearch $stanza preview x -ns $NS_DATA] {
-            set f [::tacky::muc2::form_values $x]
+            set f [::tacky::mux::form_values $x]
             if {[lindex [dict getdef $f FORM_TYPE {}] 0] eq "${NS}#room-info"} { set v $f; break }
         }
-        set O ::tacky::muc2::One
-        set I ::tacky::muc2::Int
+        set O ::tacky::mux::One
+        set I ::tacky::mux::Int
         $self Reply $command [dict create name [$O $v name] description [$O $v description] \
             avatar [$O $v avatar] members [$I [$O $v members]] online [$I [$O $v online]] \
             inviter [$O $v inviter] scope [$O $v scope] \
-            expire [::tacky::muc2::stamp [$O $v expire]]]
+            expire [::tacky::mux::stamp [$O $v expire]]]
     }
 
     # -- join by link (muc join_by_link) ---------------------------------------------
 
-    # A link to a room known as a MUC2 one: the native join redeems the
+    # A link to a room known as a MUX one: the native join redeems the
     # token, then the lobby's MUC join goes without a password (the token
     # is not kept in the bookmark, the design §5.3).
     method JoinByLink {room token nick command onerror} {

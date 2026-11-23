@@ -1773,14 +1773,14 @@ test muc-accept-invite-refused-takes-the-bookmark-back {M22: a join an accepted 
             [dict get [muc_latest room@muc.example.com?join] content state]
     } -result {1 {} pending}
 
-# The MUC2 design §5.3: a MUC2 room's invite carries a single-use token as
+# The MUX design §5.3: a MUX room's invite carries a single-use token as
 # its password, which the native join redeems; the bookmark keeps none.
-test muc-accept-invite-to-a-muc2-room-redeems-the-token-natively \
-    {accepting an invite to a room whose disco#info says MUC2 redeems its password by the native join and bookmarks the room without it} \
+test muc-accept-invite-to-a-mux-room-redeems-the-token-natively \
+    {accepting an invite to a room whose disco#info says MUX redeems its password by the native join and bookmarks the room without it} \
     {*}$muc_common \
     -body {
-        set room proj@muc2.example.com
-        set NS https://ns.another.im/muc2/0
+        set room proj@mux.example.com
+        set NS https://ns.another.im/mux/0
         c.conn feed [muc_invite sid inv-30 from $room password Zk3v]
         c muc accept_invite -chat $room?join -id [row_id_of c $room?join [muc_invite_ts $room?join]]
         set q [muc_info_query $room]

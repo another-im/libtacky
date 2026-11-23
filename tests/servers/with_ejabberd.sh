@@ -113,10 +113,10 @@ TURN_MIN_PORT=$((PORT_HOST - 32))
 TURN_MAX_PORT=$((PORT_HOST - 23))
 export XMPP_TURN_PORT="$TURN_PORT_HOST"
 
-# Federation (2026-11-22, MUC2's s2s suite): an s2s listener on the
+# Federation (2026-11-22, MUX's s2s suite): an s2s listener on the
 # loopback, XMPP_S2S_PORT, else the client port plus 47 (5269 beside 5222),
 # and the way to a peer rig on this host: XMPP_S2S_PEERS names the peer's
-# domains ("example.local muc2.example.local", space separated), each put
+# domains ("example.local mux.example.local", space separated), each put
 # in the container's /etc/hosts as 127.0.0.1, and XMPP_S2S_PEER_PORT its
 # s2s port, which this server dials for every outgoing s2s (ejabberd's one
 # outgoing_s2s_port; the peer's domain has no SRV record, and the lookup

@@ -1,5 +1,5 @@
 //! LiveKit's signalling (MatrixRTC's one transport, `type: livekit` in a
-//! membership's foci, `m.livekit` in MSC4143's transports; a MUC2 voice
+//! membership's foci, `m.livekit` in MSC4143's transports; a MUX voice
 //! channel's SFU).
 //!
 //! [`proto`] is the signalling's protobuf; [`Session`] the client's state

@@ -6,7 +6,7 @@ results and nothing more. The crate holds LiveKit's signalling as a state
 machine, the frame cryptor with every participant's keys, and the
 outbound key policy (MatrixRTC's); the call above them (membership, focus,
 tokens, the WebSocket, the PeerConnections, the key transport) is
-`tacky/xmpp`'s: matrixrtc.tcl for a Matrix call, muc2voice.tcl for a MUC2
+`tacky/xmpp`'s: matrixrtc.tcl for a Matrix call, muxvoice.tcl for a MUX
 voice channel.
 
     package require tacky::livekit 0.1

@@ -1034,8 +1034,8 @@ snit::type tacky_muc {
             $self LearnSpace $roomJid $stanza
             $self LearnKind $roomJid $info
             $self LearnName $roomJid $info
-            # A MUC2 channel's room and kind (muc2.tcl LearnInfo).
-            catch {$client muc2 LearnInfo $roomJid $stanza}
+            # A MUX channel's room and kind (mux.tcl LearnInfo).
+            catch {$client mux LearnInfo $roomJid $stanza}
         }
         $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
@@ -2913,11 +2913,11 @@ snit::type tacky_muc {
             $client bookmarks item -jid [dict get $invite room] -autojoin 1
             return
         }
-        # A password may be a MUC2 room's single-use invite token (the MUC2
+        # A password may be a MUX room's single-use invite token (the MUX
         # design §5.3): such a room (its disco#info asked first, unless it
-        # is known as one) redeems it by muc2's native join and is
+        # is known as one) redeems it by mux's native join and is
         # bookmarked without it; any other keeps it as the room password.
-        if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
+        if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
             $self AcceptInviteAs $room [dict get $invite room] $password ""
             return
         }
@@ -2928,14 +2928,14 @@ snit::type tacky_muc {
     }
 
     # accept_invite's bookmark once the room is known ($stanza its
-    # disco#info answer, "" when known already): a MUC2 room's token
+    # disco#info answer, "" when known already): a MUX room's token
     # redeemed by the native join, the bookmark then without a password;
     # else the bookmark with it. A refused native join writes no bookmark,
     # so the invite reads pending still (the refusal logged).
     method AcceptInviteAs {room jid password stanza} {
-        if {$stanza ne ""} { catch {$client muc2 LearnInfo $room $stanza} }
-        if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
-            $client muc2 join -room $room -token $password \
+        if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
+        if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
+            $client mux join -room $room -token $password \
                 -command [list apply {{client jid r} {
                     $client bookmarks item -jid $jid -autojoin 1 -password ""
                 }} $client $jid] \
@@ -6027,7 +6027,7 @@ snit::type tacky_muc {
             dict set SubRooms($room) info $info
             $self LearnKind $room $info
             $self LearnName $room $info
-            catch {$client muc2 LearnInfo $room $stanza}
+            catch {$client mux LearnInfo $room $stanza}
             # XEP-0463: a room followed alone is remembered as one that
             # versions its affiliations (MavFollowed), its next join asked.
             if {![info exists Rooms($room)]} {
@@ -6911,8 +6911,8 @@ snit::type tacky_muc {
     # `counter` or 1 (single-use by default), and answers the xmpp: URI
     # carrying it; revoke_invite_link withdraws one (a token or that URI);
     # invite_links lists those the room lets us revoke; join_by_link joins
-    # the room such a URI names, the token as the join's password (a MUC2
-    # room, its disco#info asked first: by muc2's native join, the lobby
+    # the room such a URI names, the token as the join's password (a MUX
+    # room, its disco#info asked first: by mux's native join, the lobby
     # then joined without one), and answers the room's JID; an expired
     # token is told as such. A room whose
     # disco#info has answered without the feature is not asked. The URI is
@@ -7004,12 +7004,12 @@ snit::type tacky_muc {
         set nick $opts(-nick)
         if {$nick eq ""} { catch {set nick [$client bookmarks default_nick]} }
         if {$nick eq ""} { set nick [jid username [$client cget -jid]] }
-        # A MUC2 room (muc2.tcl): its native join redeems the token and the
+        # A MUX room (mux.tcl): its native join redeems the token and the
         # room is then joined with no password, so the token stays out of
         # the bookmark; any other room takes it as the password. A link
         # usually names a room this device has not seen: its disco#info is
-        # asked first (and learnt by muc2), unless it is known as MUC2.
-        if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
+        # asked first (and learnt by mux), unless it is known as MUX.
+        if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
             $self LinkJoin $room [dict get $u token] $nick $opts(-command) $opts(-onerror) ""
             return
         }
@@ -7018,13 +7018,13 @@ snit::type tacky_muc {
             -command [mymethod LinkJoin $room [dict get $u token] $nick $opts(-command) $opts(-onerror)]
     }
 
-    # join_by_link once the room is known: natively for a MUC2 room (its
+    # join_by_link once the room is known: natively for a MUX room (its
     # disco#info answer $stanza learnt first), else with the token as the
     # password (also when the disco#info was refused or never came).
     method LinkJoin {room token nick command onerror stanza} {
-        if {$stanza ne ""} { catch {$client muc2 LearnInfo $room $stanza} }
-        if {![catch {$client muc2 IsMuc2Room $room} isMuc2] && $isMuc2} {
-            $client muc2 JoinByLink $room $token $nick $command $onerror
+        if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
+        if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
+            $client mux JoinByLink $room $token $nick $command $onerror
             return
         }
         $self join -jid $room -nick $nick -password $token \

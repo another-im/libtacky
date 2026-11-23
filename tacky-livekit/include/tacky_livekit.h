@@ -2,7 +2,7 @@
  * tacky_livekit.h - C ABI of a LiveKit client: LiveKit signalling, LiveKit
  * frame end-to-end encryption, and the outbound key policy.
  *
- * A call on a LiveKit SFU -- a Matrix call (MatrixRTC, MSC4143), a MUC2
+ * A call on a LiveKit SFU -- a Matrix call (MatrixRTC, MSC4143), a MUX
  * voice channel -- runs its media through one WebSocket and two
  * PeerConnections per participant. This library is the part of a
  * participant's device that is binary, hot or rule-heavy, and does no I/O:
@@ -27,7 +27,7 @@
  *     index.
  *
  * Nothing of the protocol that hands out the token is here: Matrix's
- * membership JSON, to-device keys and Olm, a focus's choice, a MUC2
+ * membership JSON, to-device keys and Olm, a focus's choice, a MUX
  * channel's IQs and every token are the caller's.
  *
  * Conventions, tacky_omemo.h's, for every function below:

@@ -1,6 +1,6 @@
-# MUC2 voice channels, the client side (since 1.3.0,
-# tacky/xmpp/modules/muc2voice.tcl, the MUC2 service's
-# docs/protocol/muc2-voice-0.md): groupcall's verbs on a voice channel
+# MUX voice channels, the client side (since 1.3.0,
+# tacky/xmpp/modules/muxvoice.tcl, the MUX service's
+# docs/protocol/mux-voice-0.md): groupcall's verbs on a voice channel
 # routed here, the <join/> IQ and its token, the occupancy node as the
 # subscription gate, <state/>, <moderate/>, <leave/>, <moved/>, XEP-0482
 # invites with <voice/>, and the SFU half livekit.tcl's engine over
@@ -80,19 +80,19 @@ set vc_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     set ::vc::ws::Conns {}
     set ::vc::ws::Refuse 0
     [c cget -owner] setting set -key matrix_rtc_private_focus -value ""
-    # The room's channel list as a host reads it first (muc2 channels):
+    # The room's channel list as a host reads it first (mux channels):
     # both voice channels known as such, so groupcall routes them here.
-    foreach ch [list $::VC $::VC2] { c muc2 KeepChannel $ch [list room $::ROOM kind voice] }
+    foreach ch [list $::VC $::VC2] { c mux KeepChannel $ch [list room $::ROOM kind voice] }
 } -extra-cleanup {
     catch {[c cget -owner] setting set -key matrix_rtc_private_focus -value ""}
 }]
 
-set NS https://ns.another.im/muc2/voice/0
-set NODE https://ns.another.im/muc2/voice/0#participants
-set M2 https://ns.another.im/muc2/0
-set ROOM proj@muc2.test.example.com
-set VC lounge@muc2.test.example.com
-set VC2 afk@muc2.test.example.com
+set NS https://ns.another.im/mux/voice/0
+set NODE https://ns.another.im/mux/voice/0#participants
+set M2 https://ns.another.im/mux/0
+set ROOM proj@mux.test.example.com
+set VC lounge@mux.test.example.com
+set VC2 afk@mux.test.example.com
 set ME occ-me
 set SFU wss://sfu.example.org
 
@@ -237,7 +237,7 @@ proc joined {{participants {}} {video 0}} {
 proc emitted {event {kind ""}} {
     set out {}
     foreach e $::_emitted {
-        if {[lindex $e 0] ne "groupcall" && [lindex $e 0] ne "muc2voice"} continue
+        if {[lindex $e 0] ne "groupcall" && [lindex $e 0] ne "muxvoice"} continue
         if {[lindex $e 1] ne $event} continue
         lappend out [lrange $e 2 end]
     }
@@ -259,30 +259,30 @@ proc notify {from items {retracts {}}} {
 
 # -- the parsers ------------------------------------------------------------------
 
-test muc2voice-an-item-is-parsed-into-its-flags \
+test muxvoice-an-item-is-parsed-into-its-flags \
     {participant reads the nick, since, client and server flags with their moderator (a server mute per source: the microphone's, the camera's, the screen's), the hand's time and the stage flag; an occupant-id naming another than the item id is no item} \
     -body {
         set i [item occ-a ann {self-mute} {server-mute -media camera -by occ-mod} {server-mute -by occ-mod} {camera} {hand -since 2026-11-22T10:01:00Z}]
-        set p [::tacky::muc2voice::participant $i]
+        set p [::tacky::muxvoice::participant $i]
         set bad [j item -id occ-a { j participant -ns $::NS -nick x { j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-b } }]
         list [dict get $p occupant_id] [dict get $p nick] [expr {[dict get $p since] > 0}] \
             [dict get $p self_mute] [dict get $p self_deaf] [dict get $p server_mute] [dict get $p server_mute_by] \
             [dict get $p camera] [dict get $p screen] [dict get $p hand] [expr {[dict get $p hand_since] > [dict get $p since]}] \
             [dict get $p server_mute_camera] [dict get $p server_mute_screen] \
-            [::tacky::muc2voice::participant $bad]
+            [::tacky::muxvoice::participant $bad]
     } -result {occ-a ann 1 1 0 1 occ-mod 1 0 1 1 1 0 {}}
 
-test muc2voice-a-join-answer-and-an-info-form-are-read \
+test muxvoice-a-join-answer-and-an-info-form-are-read \
     {answer reads url, token, identity, expires and e2ee; info reads the #info form and refuses a disco#info without the voice feature} \
     -body {
-        set a [::tacky::muc2voice::answer [j iq -type result { j join -ns $::NS -url wss://x -token T -identity I -expires 2026-11-22T10:10:00Z -e2ee none }]]
+        set a [::tacky::muxvoice::answer [j iq -type result { j join -ns $::NS -url wss://x -token T -identity I -expires 2026-11-22T10:10:00Z -e2ee none }]]
         set q [j query -ns http://jabber.org/protocol/disco#info {
             j identity -category conference -type audio-video -name L
             j feature -var $::NS
             j #as-is [form ${::NS}#info {voice#room r@s voice#max 9 voice#video 1 voice#screen 0 voice#e2ee none}]
         }]
-        set i [::tacky::muc2voice::info $q]
-        set none [::tacky::muc2voice::info [j query -ns http://jabber.org/protocol/disco#info { j feature -var x }]]
+        set i [::tacky::muxvoice::info $q]
+        set none [::tacky::muxvoice::info [j query -ns http://jabber.org/protocol/disco#info { j feature -var x }]]
         list [dict get $a url] [dict get $a token] [dict get $a identity] [expr {[dict get $a expires] > 0}] [dict get $a e2ee] \
             [dict get $i name] [dict get $i room] [dict get $i max] [dict get $i video] [dict get $i screen] \
             [dict get $i transport] [dict get $i e2ee] $none
@@ -290,13 +290,13 @@ test muc2voice-a-join-answer-and-an-info-form-are-read \
 
 # -- routing ------------------------------------------------------------------------
 
-test muc2voice-groupcall-routes-a-voice-channel-of-the-rooms-list-here \
-    {a channel the room's space node lists as kind voice is muc2voice's: groupcall status says kind muc2voice and sfu; a text channel stays Muji's} \
+test muxvoice-groupcall-routes-a-voice-channel-of-the-rooms-list-here \
+    {a channel the room's space node lists as kind voice is muxvoice's: groupcall status says kind muxvoice and sfu; a text channel stays Muji's} \
     {*}$vc_env -body {
         on pubsub:items {apply {{iq p} {
             ok [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:spaces:0 {
-                    foreach {jid kind} [list $::VC voice dev@muc2.test.example.com text] {
+                    foreach {jid kind} [list $::VC voice dev@mux.test.example.com text] {
                         j item -id $jid {
                             j conference -ns urn:xmpp:bookmarks:1 -name $jid {
                                 j extensions { j channel -ns $::M2 -kind $kind }
@@ -306,17 +306,17 @@ test muc2voice-groupcall-routes-a-voice-channel-of-the-rooms-list-here \
                 }
             }]
         }}}
-        c muc2 channels -room $ROOM -command [list apply {{r} {}}] -onerror [list apply {{e} {}}]
+        c mux channels -room $ROOM -command [list apply {{r} {}}] -onerror [list apply {{e} {}}]
         pump
         set s [c groupcall status -jid $VC]
-        list [c groupcall Route $VC] [c groupcall Route dev@muc2.test.example.com] \
-            [dict get $s kind] [dict get $s mode] [c muc2 ChannelOf $VC]
-    } -result {muc2voice {} muc2voice sfu {room proj@muc2.test.example.com kind voice}}
+        list [c groupcall Route $VC] [c groupcall Route dev@mux.test.example.com] \
+            [dict get $s kind] [dict get $s mode] [c mux ChannelOf $VC]
+    } -result {muxvoice {} muxvoice sfu {room proj@mux.test.example.com kind voice}}
 
 # -- joining ---------------------------------------------------------------------------
 
-test muc2voice-a-join-asks-the-token-and-dials-the-sfu-with-it \
-    {join reads the channel's disco#info, subscribes to and reads its occupancy, asks <join/> (no attribute) of the channel and dials the token's SFU URL with it; the JoinResponse is <Joined> with kind muc2voice and the focus, our <state/> goes out, and no MatrixRTC session is made} \
+test muxvoice-a-join-asks-the-token-and-dials-the-sfu-with-it \
+    {join reads the channel's disco#info, subscribes to and reads its occupancy, asks <join/> (no attribute) of the channel and dials the token's SFU URL with it; the JoinResponse is <Joined> with kind muxvoice and the focus, our <state/> goes out, and no MatrixRTC session is made} \
     {*}$vc_env -body {
         joined
         set j [Payload [asked join]]
@@ -327,9 +327,9 @@ test muc2voice-a-join-asks-the-token-and-dials-the-sfu-with-it \
             [dict get [lindex $::vc::ws::Conns 0] url] [dict get $e -kind] [dict get $e -focus] \
             [nasked state] [llength [dict get [Payload [asked state]] children]] [c groupcall in_call -jid $VC] \
             [expr {![c has matrixrtc] || ![c matrixrtc InCall -jid $VC]}]
-    } -result [list 1 $VC $NODE $VC $NS 0 $SFU/rtc?access_token=JWT-V muc2voice [list type livekit url $SFU] 1 0 1 1]
+    } -result [list 1 $VC $NODE $VC $NS 0 $SFU/rtc?access_token=JWT-V muxvoice [list type livekit url $SFU] 1 0 1 1]
 
-test muc2voice-an-encrypted-channel-is-refused-before-any-join \
+test muxvoice-an-encrypted-channel-is-refused-before-any-join \
     {a channel whose voice#e2ee is mls is refused: a <Warning> with code no-e2ee and <Left>, no <join/>, no SFU dialled} \
     {*}$vc_env -body {
         set ::E2EE mls
@@ -338,9 +338,9 @@ test muc2voice-an-encrypted-channel-is-refused-before-any-join \
         set w [lindex [emitted <Warning>] 0]
         list [dict get $w -code] [dict get $w -kind] [llength [emitted <Left>]] [nasked join] [llength $::vc::ws::Conns] \
             [c groupcall in_call -jid $VC]
-    } -result {no-e2ee muc2voice 1 0 0 0}
+    } -result {no-e2ee muxvoice 1 0 0 0}
 
-test muc2voice-a-full-channel-is-said-with-its-condition \
+test muxvoice-a-full-channel-is-said-with-its-condition \
     {a <join/> refused not-allowed with <channel-full/> is a <Warning> code channel-full in words, then <Left>; start's is <StartFailed> too} \
     {*}$vc_env -body {
         on join {apply {{iq p} { list error not-allowed "" [j channel-full -ns $::NS] }}}
@@ -351,7 +351,7 @@ test muc2voice-a-full-channel-is-said-with-its-condition \
             [llength $::vc::ws::Conns]
     } -result {channel-full {The voice channel is full} 1 1 0}
 
-test muc2voice-a-refusal-for-a-non-member-or-a-ban-says-so \
+test muxvoice-a-refusal-for-a-non-member-or-a-ban-says-so \
     {a <join/> refused forbidden with <not-member/> or <banned/> is a <Warning> whose code is the app condition, in words} \
     {*}$vc_env -body {
         set out {}
@@ -366,7 +366,7 @@ test muc2voice-a-refusal-for-a-non-member-or-a-ban-says-so \
         set out
     } -result {not-member {Only the room's members join its voice channels} banned {We are banned from this voice channel}}
 
-test muc2voice-a-channel-without-a-media-server-is-not-joined \
+test muxvoice-a-channel-without-a-media-server-is-not-joined \
     {voice#transport none (no LiveKit configured) is refused before any <join/>, with code sfu-down} \
     {*}$vc_env -body {
         on info {apply {{iq p} {
@@ -381,7 +381,7 @@ test muc2voice-a-channel-without-a-media-server-is-not-joined \
         list [dict get [lindex [emitted <Warning>] 0] -code] [nasked join]
     } -result {sfu-down 0}
 
-test muc2voice-a-token-for-a-private-or-plain-sfu-is-refused \
+test muxvoice-a-token-for-a-private-or-plain-sfu-is-refused \
     {a token naming ws: or a loopback SFU is refused (focus-untrusted) unless matrix_rtc_private_focus is 1} \
     {*}$vc_env -body {
         set out {}
@@ -398,7 +398,7 @@ test muc2voice-a-token-for-a-private-or-plain-sfu-is-refused \
         lappend out [llength $::vc::ws::Conns]
     } -result {focus-untrusted 0 focus-untrusted 0 1}
 
-test muc2voice-a-test-rigs-plain-ws-sfu-is-dialled-with-the-private-setting \
+test muxvoice-a-test-rigs-plain-ws-sfu-is-dialled-with-the-private-setting \
     {with matrix_rtc_private_focus 1 a token naming ws: on a loopback host is dialled, and ws: on a public host is still refused} \
     {*}$vc_env -body {
         [c cget -owner] setting set -key matrix_rtc_private_focus -value 1
@@ -415,8 +415,8 @@ test muc2voice-a-test-rigs-plain-ws-sfu-is-dialled-with-the-private-setting \
         set out
     } -result {focus-untrusted {} {} ws://127.0.0.1:7880/rtc?access_token=JWT-V}
 
-test muc2voice-the-calls-state-goes-out-as-groupcall-events \
-    {a voice call's snapshots reach the host as groupcall <State> (kind muc2voice): live once joined, ended once left (then idle while others stay)} \
+test muxvoice-the-calls-state-goes-out-as-groupcall-events \
+    {a voice call's snapshots reach the host as groupcall <State> (kind muxvoice): live once joined, ended once left (then idle while others stay)} \
     {*}$vc_env -body {
         joined
         update
@@ -424,12 +424,12 @@ test muc2voice-the-calls-state-goes-out-as-groupcall-events \
         c groupcall leave -jid $VC
         pump
         set all [lmap e [emitted <State>] { list [dict get $e -kind] [dict get $e -phase] }]
-        list [expr {"live" in $live}] [expr {{muc2voice ended} in $all}]
+        list [expr {"live" in $live}] [expr {{muxvoice ended} in $all}]
     } -result {1 1}
 
 # -- the occupancy gate --------------------------------------------------------------------
 
-test muc2voice-a-participant-not-in-the-occupancy-is-not-subscribed \
+test muxvoice-a-participant-not-in-the-occupancy-is-not-subscribed \
     {someone at the SFU whose identity is no occupancy item is unsubscribed; once the component publishes their item, their tracks are subscribed and they are a peer} \
     {*}$vc_env -body {
         joined [list [dict create sid PA-me identity $ME] [dict create sid PA-b identity occ-bob] \
@@ -441,7 +441,7 @@ test muc2voice-a-participant-not-in-the-occupancy-is-not-subscribed \
         list $before [lrange $after 1 end] $peersBefore [lmap e [emitted <PeerJoined>] { dict get $e -sid }]
     } -result {{{lk1 TR-x 0}} {{lk1 TR-x 1}} occ-bob {occ-bob occ-x}}
 
-test muc2voice-an-occupancy-notification-from-elsewhere-is-not-taken \
+test muxvoice-an-occupancy-notification-from-elsewhere-is-not-taken \
     {a notification of the node from another JID than the channel changes nothing; the channel's own retract makes the participant leave} \
     {*}$vc_env -body {
         joined
@@ -452,7 +452,7 @@ test muc2voice-an-occupancy-notification-from-elsewhere-is-not-taken \
             [lmap p [c groupcall participants -jid $VC] { dict get $p sid }]
     } -result {occ-bob occ-bob {}}
 
-test muc2voice-the-state-rows-carry-the-voice-flags \
+test muxvoice-the-state-rows-carry-the-voice-flags \
     {groupcall get's participant rows carry occupant_id and voice from the item, and the call's own voice and e2ee none} \
     {*}$vc_env -body {
         set ::ITEMS {}
@@ -472,51 +472,51 @@ test muc2voice-the-state-rows-carry-the-voice-flags \
         list [dict get $st kind] [dict get $st e2ee] [dict get $st voice occupant_id] [dict get $st count] \
             [dict get $p nick] [dict get $p occupant_id] [dict get $p voice server_mute] \
             [dict get $p voice server_mute_by] [dict get $p voice screen] [dict get $p jid]
-    } -result {muc2voice none occ-me 2 bob occ-bob 1 occ-mod 1 {}}
+    } -result {muxvoice none occ-me 2 bob occ-bob 1 occ-mod 1 {}}
 
-test muc2voice-watch-follows-a-channel-without-joining \
+test muxvoice-watch-follows-a-channel-without-joining \
     {watch subscribes and reads the occupancy, answering its rows with nicks; groupcall get then shows the channel idle with its participants} \
     {*}$vc_env -body {
         set ::ITEMS {occ-bob bob occ-ann ann}
         set ::got NONE
-        c muc2voice watch -jid $VC -command [list apply {{r} { set ::got $r }}]
+        c muxvoice watch -jid $VC -command [list apply {{r} { set ::got $r }}]
         pump
         set st [lindex [c groupcall get -jid $VC] 0]
         list [lmap r $::got { dict get $r nick }] [dict get $st phase] [dict get $st count] \
             [c pubsub subscribed $VC $NODE] [c groupcall in_call -jid $VC]
-    } -result {{bob ann} idle 2 muc2voice 0}
+    } -result {{bob ann} idle 2 muxvoice 0}
 
 # -- our state, moderation, leaving ---------------------------------------------------------
 
-test muc2voice-mute-deafen-and-hand-say-our-whole-state \
-    {set_mute, muc2voice set_deafen and set_hand each send <state/> with every flag that is on; deafening unsubscribes every participant's audio at the SFU and undeafening subscribes it again} \
+test muxvoice-mute-deafen-and-hand-say-our-whole-state \
+    {set_mute, muxvoice set_deafen and set_hand each send <state/> with every flag that is on; deafening unsubscribes every participant's audio at the SFU and undeafening subscribes it again} \
     {*}$vc_env -body {
         joined [list [dict create sid PA-b identity occ-bob tracks [list [dict create sid TR-b kind audio source 2] \
             [dict create sid TV-b kind video source 1]]]]
         c groupcall set_mute -jid $VC -enabled 1
         pump
-        c muc2voice set_deafen -jid $VC -enabled 1
+        c muxvoice set_deafen -jid $VC -enabled 1
         pump
-        c muc2voice set_hand -jid $VC -raised 1
+        c muxvoice set_hand -jid $VC -raised 1
         pump
         set deaf [::vc::lk::calls session subscribe]
-        c muc2voice set_deafen -jid $VC -enabled 0
+        c muxvoice set_deafen -jid $VC -enabled 0
         pump
         set states [lmap s [lrange [dict get $::seen state] 1 end] { lmap c [dict get [Payload $s] children] { dict get $c tag } }]
         list $states $deaf [lindex [::vc::lk::calls session subscribe] end] \
             [dict get [lindex [c groupcall get -jid $VC] 0] voice self_deaf]
     } -result {{self-mute {self-mute self-deaf} {self-mute self-deaf hand} {self-mute hand}} {{lk1 TR-b 0}} {lk1 TR-b 1} 0}
 
-test muc2voice-moderate-sends-one-action-and-says-a-refusal-in-words \
+test muxvoice-moderate-sends-one-action-and-says-a-refusal-in-words \
     {moderate sends <moderate occupant-id/> with the action's element (server-mute value 0, ban until, move to, ban value 0, server-mute media screen); a refusal reaches -onerror in words} \
     {*}$vc_env -body {
         set ::err ""
         set opts [list -command [list apply {{r} {}}] -onerror [list apply {{e} { set ::err $e }}]]
-        c muc2voice moderate -jid $VC -occupant_id occ-bob -action server_mute -value 0 {*}$opts
-        c muc2voice moderate -jid $VC -occupant_id occ-bob -action ban -until 1795341600000000 {*}$opts
-        c muc2voice moderate -jid $VC -occupant_id occ-bob -action move -to $VC2 {*}$opts
-        c muc2voice moderate -jid $VC -occupant_id occ-bob -action ban -value 0 {*}$opts
-        c muc2voice moderate -jid $VC -occupant_id occ-bob -action server_mute -media screen {*}$opts
+        c muxvoice moderate -jid $VC -occupant_id occ-bob -action server_mute -value 0 {*}$opts
+        c muxvoice moderate -jid $VC -occupant_id occ-bob -action ban -until 1795341600000000 {*}$opts
+        c muxvoice moderate -jid $VC -occupant_id occ-bob -action move -to $VC2 {*}$opts
+        c muxvoice moderate -jid $VC -occupant_id occ-bob -action ban -value 0 {*}$opts
+        c muxvoice moderate -jid $VC -occupant_id occ-bob -action server_mute -media screen {*}$opts
         pump
         set got [lmap s [dict get $::seen moderate] {
             set m [Payload $s]
@@ -524,12 +524,12 @@ test muc2voice-moderate-sends-one-action-and-says-a-refusal-in-words \
             list [xsearch $m -get @occupant-id] [dict get $ch tag] [dict get $ch attrs]
         }]
         on moderate {apply {{iq p} { list error forbidden }}}
-        c muc2voice moderate -jid $VC -occupant_id occ-bob -action disconnect {*}$opts
+        c muxvoice moderate -jid $VC -occupant_id occ-bob -action disconnect {*}$opts
         pump
         list $got $::err
     } -result [list [list {occ-bob server-mute {value 0}} {occ-bob ban {until 2026-11-22T10:00:00Z}} [list occ-bob move [list to $VC2]] {occ-bob ban {value 0}} {occ-bob server-mute {media screen}}] {We may not do that to that member}]
 
-test muc2voice-a-server-mute-mutes-us-and-keeps-our-unmute-out \
+test muxvoice-a-server-mute-mutes-us-and-keeps-our-unmute-out \
     {our own item server-muted mutes our microphone, and set_mute 0 is refused while it lasts} \
     {*}$vc_env -body {
         joined
@@ -544,17 +544,17 @@ test muc2voice-a-server-mute-mutes-us-and-keeps-our-unmute-out \
         list $muted [catch {c groupcall set_mute -jid $VC -enabled 0} e] $e
     } -result {1 1 {set_mute: a moderator muted us in this voice channel}}
 
-test muc2voice-leave-tells-the-sfu-and-the-channel \
-    {leave sends LiveKit's leave and a courtesy <leave/>, and <Left> carries kind muc2voice} \
+test muxvoice-leave-tells-the-sfu-and-the-channel \
+    {leave sends LiveKit's leave and a courtesy <leave/>, and <Left> carries kind muxvoice} \
     {*}$vc_env -body {
         joined
         c groupcall leave -jid $VC
         pump
         list [llength [::vc::lk::calls session leave]] [nasked leave] [xsearch [asked leave] -get @to] \
             [dict get [lindex [emitted <Left>] 0] -kind] [c groupcall in_call -jid $VC]
-    } -result [list 1 1 $VC muc2voice 0]
+    } -result [list 1 1 $VC muxvoice 0]
 
-test muc2voice-a-rejoin-the-sfu-asks-for-takes-a-new-token \
+test muxvoice-a-rejoin-the-sfu-asks-for-takes-a-new-token \
     {a LiveKit leave with action RECONNECT asks the channel for a new token with another <join/> and dials again} \
     {*}$vc_env -body {
         joined
@@ -565,11 +565,11 @@ test muc2voice-a-rejoin-the-sfu-asks-for-takes-a-new-token \
 
 # -- moved, invites -----------------------------------------------------------------------------
 
-test muc2voice-a-move-takes-us-to-the-other-channel \
+test muxvoice-a-move-takes-us-to-the-other-channel \
     {a <moved to/> headline from the channel of our call is <Moved>, <Left> and a join of the channel named; one from another JID is not taken} \
     {*}$vc_env -body {
         joined
-        c.conn feed [j message -from evil@muc2.test.example.com -to user@test.example.com/res -type headline {
+        c.conn feed [j message -from evil@mux.test.example.com -to user@test.example.com/res -type headline {
             j moved -ns $::NS -to $::VC2
         }]
         pump
@@ -583,7 +583,7 @@ test muc2voice-a-move-takes-us-to-the-other-channel \
             [c groupcall in_call -jid $VC] [c groupcall in_call -jid $VC2]
     } -result [list 0 $VC2 occ-mod 1 $VC2 0 1]
 
-test muc2voice-an-invite-with-voice-is-a-call-row-naming-the-channel \
+test muxvoice-an-invite-with-voice-is-a-call-row-naming-the-channel \
     {an XEP-0482 invite with <voice channel/> is a call_invite row with voice and room the channel, and joining from it goes to the channel's <join/>} \
     {*}$vc_env -body {
         c.conn feed [j message -from friend@test.example.com/pc -to user@test.example.com/res -type chat -id inv1 {
@@ -601,7 +601,7 @@ test muc2voice-an-invite-with-voice-is-a-call-row-naming-the-channel \
         list [dict get $cnt type] [dict get $cnt room] [dict get $cnt voice] [xsearch [asked join] -get @to]
     } -result [list call_invite $VC 1 $VC]
 
-test muc2voice-groupcall-invite-sends-voice-to-the-contact \
+test muxvoice-groupcall-invite-sends-voice-to-the-contact \
     {groupcall invite on a voice channel sends the contact an XEP-0482 <invite/> with <voice channel/>} \
     {*}$vc_env -body {
         joined
@@ -626,37 +626,37 @@ proc voice_ended {} {
 
 proc mcmd {} { list -command [list apply {{r} {}}] -onerror [list apply {{e} { set ::merr $e }}] }
 
-test muc2voice-leaving-the-room-leaves-its-call \
-    {muc2 leave of the channel's room ends our voice call at once: <Left>, LiveKit's leave, <leave/> to the channel, <State> ended} \
+test muxvoice-leaving-the-room-leaves-its-call \
+    {mux leave of the channel's room ends our voice call at once: <Left>, LiveKit's leave, <leave/> to the channel, <State> ended} \
     {*}$vc_env -body {
         joined
-        c muc2 leave -room $ROOM {*}[mcmd]
+        c mux leave -room $ROOM {*}[mcmd]
         pump
         voice_ended
     } -result {{{we left the room}} 1 1 1 0}
 
-test muc2voice-destroying-the-room-leaves-its-call \
-    {muc2 destroy of the channel's room ends our voice call at once} \
+test muxvoice-destroying-the-room-leaves-its-call \
+    {mux destroy of the channel's room ends our voice call at once} \
     {*}$vc_env -body {
         joined
-        c muc2 destroy -room $ROOM {*}[mcmd]
+        c mux destroy -room $ROOM {*}[mcmd]
         pump
         voice_ended
     } -result {{{the room was destroyed}} 1 1 1 0}
 
-test muc2voice-removing-the-voice-channel-leaves-its-call-and-no-other \
-    {the voice channel removed (muc2 delete_channel, <ChannelsChanged> -removed) ends our call there; another channel's removal leaves it alone} \
+test muxvoice-removing-the-voice-channel-leaves-its-call-and-no-other \
+    {the voice channel removed (mux delete_channel, <ChannelsChanged> -removed) ends our call there; another channel's removal leaves it alone} \
     {*}$vc_env -body {
         joined
-        c bus publish muc2:<ChannelsChanged> -room $ROOM -changed {} -removed [list dev@muc2.test.example.com]
+        c bus publish mux:<ChannelsChanged> -room $ROOM -changed {} -removed [list dev@mux.test.example.com]
         pump
         set a [c groupcall in_call -jid $VC]
-        c muc2 delete_channel -jid $VC {*}[mcmd]
+        c mux delete_channel -jid $VC {*}[mcmd]
         pump
         list $a [voice_ended]
     } -result {1 {{{the channel was removed}} 1 1 1 0}}
 
-test muc2voice-being-put-out-of-the-room-leaves-its-call \
+test muxvoice-being-put-out-of-the-room-leaves-its-call \
     {the room's MUC face putting us out (an involuntary <Left> with 307) ends our call; a voluntary leave of the lobby's chat does not} \
     {*}$vc_env -body {
         joined
@@ -686,7 +686,7 @@ proc proceed_sent {sid} {
     }]
 }
 
-test muc2voice-answering-a-call-leaves-the-voice-call-first \
+test muxvoice-answering-a-call-leaves-the-voice-call-first \
     {calls accept of a one-to-one call while in a voice channel leaves the voice call first (<Left>, LiveKit's leave, <leave/>, <State> ended), then answers} \
     {*}$vc_env -body {
         joined
@@ -697,7 +697,7 @@ test muc2voice-answering-a-call-leaves-the-voice-call-first \
         list $a [voice_ended] [proceed_sent v1-call]
     } -result {1 {{{another call was answered}} 1 1 1 0} 1}
 
-test muc2voice-answering-a-call-with-no-group-call-is-unchanged \
+test muxvoice-answering-a-call-with-no-group-call-is-unchanged \
     {calls accept with no group or voice call answers as before: a proceed, nothing left} \
     {*}$vc_env -body {
         ring_in v2-call
@@ -706,7 +706,7 @@ test muc2voice-answering-a-call-with-no-group-call-is-unchanged \
         list [proceed_sent v2-call] [llength [emitted <Left>]] [llength [::vc::lk::calls session leave]]
     } -result {1 0 0}
 
-test muc2voice-starting-a-call-leaves-the-voice-call-first \
+test muxvoice-starting-a-call-leaves-the-voice-call-first \
     {calls start of a one-to-one call while in a voice channel leaves the voice call first} \
     {*}$vc_env -body {
         joined
@@ -715,7 +715,7 @@ test muc2voice-starting-a-call-leaves-the-voice-call-first \
         lindex [voice_ended] 0
     } -result {{another call was started}}
 
-test muc2voice-a-technical-removal-from-the-room-keeps-the-call \
+test muxvoice-a-technical-removal-from-the-room-keeps-the-call \
     {an involuntary <Left> with 307 and 333 (a technical removal: the service's legacy face going away) leaves the voice call alone} \
     {*}$vc_env -body {
         joined
@@ -724,7 +724,7 @@ test muc2voice-a-technical-removal-from-the-room-keeps-the-call \
         list [c groupcall in_call -jid $VC] [llength [emitted <Left>]]
     } -result {1 0}
 
-test muc2voice-a-refused-dial-keeps-the-token-out-of-its-words \
+test muxvoice-a-refused-dial-keeps-the-token-out-of-its-words \
     {a dial the WebSocket refuses with an error quoting its URL is told without the URL's query: no access_token in the <Warning>} \
     {*}$vc_env -body {
         set ::vc::ws::Refuse 1
@@ -734,13 +734,13 @@ test muc2voice-a-refused-dial-keeps-the-token-out-of-its-words \
         list [string match *access_token* $w] [string match *JWT-V* $w] [string match "*wss://sfu.example.org/rtc*" $w]
     } -result {0 0 1}
 
-test muc2voice-every-spelling-of-a-loopback-address-is-private \
+test muxvoice-every-spelling-of-a-loopback-address-is-private \
     {a call's server named 127.1, 2130706433, 0x7f.1, 0177.0.0.1, [0:0:0:0:0:0:0:1], [::ffff:127.0.0.1] or [::ffff:7f00:1] is no public address; a public name, IPv4 and IPv6 address is} \
     -body {
         lmap u {wss://127.1 wss://2130706433 wss://0x7f.1 wss://0177.0.0.1 {wss://[0:0:0:0:0:0:0:1]}
                 {wss://[::ffff:127.0.0.1]} {wss://[::ffff:7f00:1]} wss://10.1 wss://sfu.example.org
                 wss://8.8.8.8 {wss://[2001:db8::1]}} {
-            ::tacky_muc2voice::UrlOk $u {wss} 0
+            ::tacky_muxvoice::UrlOk $u {wss} 0
         }
     } -result {0 0 0 0 0 0 0 0 1 1 1}
 
@@ -780,7 +780,7 @@ proc watch_ev {} {
 
 proc share_ev {} { lmap e [emitted <ScreenShare>] { list [dict get $e -nick] [dict get $e -enabled] } }
 
-test muc2voice-a-shared-screen-is-not-subscribed-until-watched \
+test muxvoice-a-shared-screen-is-not-subscribed-until-watched \
     {bob's screen tracks (its video and its sound) are unsubscribed at the SFU as they appear, his microphone and camera left alone; <ScreenShare> says he shares, his row says not watching and no screen, and a screen track come before the SFU had the unsubscription is not played} \
     {*}$vc_env -body {
         joined [list [bob]]
@@ -789,7 +789,7 @@ test muc2voice-a-shared-screen-is-not-subscribed-until-watched \
         list $subs [share_ev] [bob_row] [watch_ev] [llength [mockmedia::calls AttachVideoReceiver]]
     } -result {{{lk1 {TS-b TSA-b} 0}} {{bob 1}} {0 0} {} 0}
 
-test muc2voice-watch-stream-subscribes-the-screen-and-says-its-stream \
+test muxvoice-watch-stream-subscribes-the-screen-and-says-its-stream \
     {watch_stream -enabled 1 subscribes bob's screen tracks; once its video plays <StreamWatch> -watching 1 names its stream, his row says watching with the screen; -enabled 0 unsubscribes them, <StreamWatch> -watching 0 with no stream, and the row has no screen} \
     {*}$vc_env -body {
         joined [list [bob]]
@@ -801,9 +801,9 @@ test muc2voice-watch-stream-subscribes-the-screen-and-says-its-stream \
         c groupcall watch_stream -jid $VC -nick bob -enabled 0
         pump
         lappend a [lindex [::vc::lk::calls session subscribe] end] [lindex [watch_ev] end] [bob_row]
-    } -result {{lk1 {TS-b TSA-b} 1} {} {1 0} {{bob 1 1 muc2voice}} {1 1} {lk1 {TS-b TSA-b} 0} {bob 0 0 muc2voice} {0 0}}
+    } -result {{lk1 {TS-b TSA-b} 1} {} {1 0} {{bob 1 1 muxvoice}} {1 1} {lk1 {TS-b TSA-b} 0} {bob 0 0 muxvoice} {0 0}}
 
-test muc2voice-a-screen-held-back-plays-once-watched-and-again-when-rewatched \
+test muxvoice-a-screen-held-back-plays-once-watched-and-again-when-rewatched \
     {a screen track that came before our unsubscription, not played, is played on watch_stream without a new track (the SFU reuses its transceiver): <StreamWatch> -watching 1 with its stream; unwatched and watched again, the same stream is shown again at once} \
     {*}$vc_env -body {
         joined [list [bob]]
@@ -819,9 +819,9 @@ test muc2voice-a-screen-held-back-plays-once-watched-and-again-when-rewatched \
         pump
         lappend a [llength [mockmedia::calls AttachVideoReceiver]] [lindex [watch_ev] end] [bob_row] \
             [expr {[dict get [lindex [emitted <StreamWatch>] end] -stream] eq $s1}]
-    } -result {0 1 {{bob 1 1 muc2voice}} {1 1} 1 {bob 1 1 muc2voice} {1 1} 1}
+    } -result {0 1 {{bob 1 1 muxvoice}} {1 1} 1 {bob 1 1 muxvoice} {1 1} 1}
 
-test muc2voice-a-held-back-screen-plays-with-its-sound-once-watched \
+test muxvoice-a-held-back-screen-plays-with-its-sound-once-watched \
     {bob's screen video and its sound both come before our unsubscription and are held back; watch_stream plays both on the transceivers they had: the sound attached as audio (one more than our own microphone), the video as the screen} \
     {*}$vc_env -body {
         joined [list [bob]]
@@ -834,9 +834,9 @@ test muc2voice-a-held-back-screen-plays-with-its-sound-once-watched \
         c groupcall watch_stream -jid $VC -nick bob -enabled 1
         pump
         lappend a [llength [mockmedia::calls AttachAudio]] [llength [mockmedia::calls AttachVideoReceiver]] [watch_ev]
-    } -result {1 0 2 1 {{bob 1 1 muc2voice}}}
+    } -result {1 0 2 1 {{bob 1 1 muxvoice}}}
 
-test muc2voice-a-share-restarted-on-a-new-track-never-names-the-old-stream \
+test muxvoice-a-share-restarted-on-a-new-track-never-names-the-old-stream \
     {watched, unwatched, the share stopped (its track gone) and started on a new track: watching again names no stream until the new track plays, then <StreamWatch> 1 with the new one; a share stopped by a mute and started again on its own track shows the stream it had at once} \
     {*}$vc_env -body {
         joined [list [bob]]
@@ -862,9 +862,9 @@ test muc2voice-a-share-restarted-on-a-new-track-never-names-the-old-stream \
         pump
         lappend a [lrange [lindex [emitted <StreamWatch>] end] 0 end] [bob_row]
         lmap x $a { string map [list $::VC VC] $x }
-    } -result {0 {1 0} {{1 /tmp/tv-mock2.sock}} {-acc user@test.example.com -jid VC -nick bob -occupant_id occ-bob -watching 1 -stream /tmp/tv-mock2.sock -kind muc2voice} {1 1}}
+    } -result {0 {1 0} {{1 /tmp/tv-mock2.sock}} {-acc user@test.example.com -jid VC -nick bob -occupant_id occ-bob -watching 1 -stream /tmp/tv-mock2.sock -kind muxvoice} {1 1}}
 
-test muc2voice-watch-stream-takes-the-occupant-id-exactly \
+test muxvoice-watch-stream-takes-the-occupant-id-exactly \
     {two members named bob: -occupant_id watches the one it names (the second), -nick the first; a wrong occupant id is not-sharing; <StreamWatch> names the watched one by their occupant id} \
     {*}$vc_env -body {
         set ::ITEMS [list $::ME me occ-bob bob occ-bob2 bob]
@@ -885,11 +885,11 @@ test muc2voice-watch-stream-takes-the-occupant-id-exactly \
         lmap x $a { string map [list $::VC VC] $x }
     } -result {{lk1 TS-2 1} 1 {watch_stream: not-sharing: bob shares no screen in VC} 1 {watch_stream: not-sharing: occ-nobody shares no screen in VC} 1 {watch_stream: -occupant_id or -nick required} {{occ-bob 0} {occ-bob2 1}} {bob occ-bob2 0}}
 
-test muc2voice-a-soft-resume-keeps-the-watch \
+test muxvoice-a-soft-resume-keeps-the-watch \
     {the SFU's socket dropped and the session resumed on a second socket, the same session (Reconnected, bob named again with his screen): the watch, its stream and his screen's subscription stay, and no <StreamWatch> 0 is said} \
     {*}$vc_env -body {
-        set saved $::tacky::xmpp::client::muc2voice::RESUME_DELAYS_MS
-        set ::tacky::xmpp::client::muc2voice::RESUME_DELAYS_MS {20 40}
+        set saved $::tacky::xmpp::client::muxvoice::RESUME_DELAYS_MS
+        set ::tacky::xmpp::client::muxvoice::RESUME_DELAYS_MS {20 40}
         try {
             joined [list [bob]]
             c groupcall watch_stream -jid $VC -nick bob -enabled 1
@@ -907,11 +907,11 @@ test muc2voice-a-soft-resume-keeps-the-watch \
                 [lrange [::vc::lk::calls session subscribe] $n end] [watch_ev] [bob_row] \
                 [dict get [lindex [c groupcall get -jid $VC] 0] phase]
         } finally {
-            set ::tacky::xmpp::client::muc2voice::RESUME_DELAYS_MS $saved
+            set ::tacky::xmpp::client::muxvoice::RESUME_DELAYS_MS $saved
         }
-    } -result {2 1 {} {{bob 1 1 muc2voice}} {1 1} live}
+    } -result {2 1 {} {{bob 1 1 muxvoice}} {1 1} live}
 
-test muc2voice-a-screen-republished-while-watched-stays-watched \
+test muxvoice-a-screen-republished-while-watched-stays-watched \
     {bob's screen published again on a new track while we watch it: the new track is not unsubscribed, no <ScreenShare> or <StreamWatch> 0 is said, and once it plays <StreamWatch> 1 names its stream} \
     {*}$vc_env -body {
         joined [list [bob]]
@@ -925,7 +925,7 @@ test muc2voice-a-screen-republished-while-watched-stays-watched \
             [lmap e [emitted <StreamWatch>] { list [dict get $e -watching] [dict get $e -stream] }] [bob_row]
     } -result {{} {{bob 1}} {{1 /tmp/tv-mock1.sock} {1 /tmp/tv-mock2.sock}} {1 1}}
 
-test muc2voice-a-watch-ends-when-the-share-stops \
+test muxvoice-a-watch-ends-when-the-share-stops \
     {bob stopping his share (its track muted) ends the watch: <StreamWatch> -watching 0 before <ScreenShare> off, his screen tracks unsubscribed; sharing again (unmuted, or a new track) is not watched and a new screen track is unsubscribed as it comes} \
     {*}$vc_env -body {
         joined [list [bob]]
@@ -938,9 +938,9 @@ test muc2voice-a-watch-ends-when-the-share-stops \
             [lindex [::vc::lk::calls session subscribe] end]]
         ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 1 0 TS-c]]]
         lappend a [lindex [share_ev] end] [lindex [::vc::lk::calls session subscribe] end] [bob_row]
-    } -result {{<StreamWatch> <ScreenShare>} {bob 0 0 muc2voice} {bob 0} {lk1 {TS-b TSA-b} 0} {bob 1} {lk1 TS-c 0} {0 0}}
+    } -result {{<StreamWatch> <ScreenShare>} {bob 0 0 muxvoice} {bob 0} {lk1 {TS-b TSA-b} 0} {bob 1} {lk1 TS-c 0} {0 0}}
 
-test muc2voice-a-watch-ends-when-the-sharer-or-we-leave \
+test muxvoice-a-watch-ends-when-the-sharer-or-we-leave \
     {bob leaving the channel (his occupancy item retracted) ends the watch of his screen with <StreamWatch> -watching 0; so does our own leave} \
     {*}$vc_env -body {
         set ::ITEMS [list $::ME me occ-bob bob occ-ann ann]
@@ -954,9 +954,9 @@ test muc2voice-a-watch-ends-when-the-sharer-or-we-leave \
         c groupcall leave -jid $VC
         pump
         list $a [watch_ev]
-    } -result {{{bob 0 0 muc2voice}} {{bob 0 0 muc2voice} {ann 0 0 muc2voice}}}
+    } -result {{{bob 0 0 muxvoice}} {{bob 0 0 muxvoice} {ann 0 0 muxvoice}}}
 
-test muc2voice-watch-stream-refuses-no-screen-and-another-call \
+test muxvoice-watch-stream-refuses-no-screen-and-another-call \
     {watch_stream for a member who shares no screen is not-sharing; outside the call, and on a chat that is no voice channel, it is an error; -enabled 0 for a screen not watched is nothing} \
     {*}$vc_env -body {
         joined [list [bob 0]]
@@ -967,28 +967,28 @@ test muc2voice-watch-stream-refuses-no-screen-and-another-call \
         lappend a [watch_ev]
     } -result [list 1 "watch_stream: not-sharing: bob shares no screen in $VC" {TACKY GROUPCALL NOT_SHARING} \
         0 {} 1 "watch_stream: not in a call in $VC2" \
-        1 {watch_stream: a MUC2 voice channel's call only; other calls show every shared screen} {}]
+        1 {watch_stream: a MUX voice channel's call only; other calls show every shared screen} {}]
 
-test muc2voice-deafened-a-watched-screen-comes-without-its-sound \
+test muxvoice-deafened-a-watched-screen-comes-without-its-sound \
     {watching while deafened subscribes the screen's video alone; undeafening subscribes the sound of a watched screen with the rest, but never that of a screen not watched} \
     {*}$vc_env -body {
         set ::ITEMS [list $::ME me occ-bob bob occ-ann ann]
         set ann [dict create sid PA-a identity occ-ann tracks [list [dict create sid TA-a kind audio source 2] \
             [dict create sid TS-a kind video source 3] [dict create sid TSA-a kind audio source 4]]]
         joined [list [bob] $ann]
-        c muc2voice set_deafen -jid $VC -enabled 1
+        c muxvoice set_deafen -jid $VC -enabled 1
         pump
         set n [llength [::vc::lk::calls session subscribe]]
         c groupcall watch_stream -jid $VC -nick bob -enabled 1
         pump
         set a [lrange [::vc::lk::calls session subscribe] $n end]
         set n [llength [::vc::lk::calls session subscribe]]
-        c muc2voice set_deafen -jid $VC -enabled 0
+        c muxvoice set_deafen -jid $VC -enabled 0
         pump
         list $a [lsort [lrange [::vc::lk::calls session subscribe] $n end]]
     } -result {{{lk1 TS-b 1}} {{lk1 TA-a 1} {lk1 {TR-b TSA-b} 1}}}
 
-test muc2voice-a-rejoin-watches-nobody \
+test muxvoice-a-rejoin-watches-nobody \
     {a full rejoin the SFU asks for ends every watch (<StreamWatch> -watching 0), and bob's screen in the new session is unsubscribed again} \
     {*}$vc_env -body {
         joined [list [bob]]
@@ -1000,6 +1000,6 @@ test muc2voice-a-rejoin-watches-nobody \
         set n [llength [::vc::lk::calls session subscribe]]
         ::vc::sfu [dict create type Joined sid PA-me identity $ME ice_servers {} participants [list [bob]]]
         list $a [lrange [::vc::lk::calls session subscribe] $n end] [bob_row]
-    } -result {{{bob 0 0 muc2voice}} {{lk2 {TS-b TSA-b} 0}} {0 0}}
+    } -result {{{bob 0 0 muxvoice}} {{lk2 {TS-b TSA-b} 0}} {0 0}}
 
 cleanupTests

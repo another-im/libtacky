@@ -254,7 +254,7 @@ floor-distclean: floor-clean
 # (tacky-core, whose `ffi` module is the C ABI every host links),
 # tacky-crypto (the primitives), the OMEMO ratchet (tacky-omemo), Olm and
 # Megolm (tacky-olm), OTR (tacky-otr), MTProto (tacky-mtproto) and
-# the LiveKit client (tacky-livekit, MatrixRTC's and MUC2 voice's), each
+# the LiveKit client (tacky-livekit, MatrixRTC's and MUX voice's), each
 # built by its own manifest into the one shared CARGO_TARGET_DIR.
 
 # No crate here is a Cargo workspace member: since the restructure of
@@ -931,7 +931,7 @@ $(EXT_DIR)/mtproto/tackymtproto.so: $(EXT_SRC)/mtproto/mtproto.c $(TACKY_MTPROTO
 ## livekit: the `tackylivekit` Tcl 9 extension over tacky-livekit -> _build/ext/livekit/
 ##   The LiveKit client (ext/livekit/README.md): LiveKit's signalling state
 ##   machine, the frame cryptor and the key policy; the calls above them are
-##   tacky/xmpp's (matrixrtc.tcl, muc2voice.tcl). Linked statically like
+##   tacky/xmpp's (matrixrtc.tcl, muxvoice.tcl). Linked statically like
 ##   olm, its ABI exported for the fault shim (test-livekit) by the soname.
 ##   With MatrixRTC (PROTO_MATRIXRTC) also _build/ext/matrixrtc/pkgIndex.tcl:
 ##   the package tacky::matrixrtc, the same library's commands again

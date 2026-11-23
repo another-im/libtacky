@@ -186,18 +186,18 @@ namespace eval ::tacky::core::wire {
             rooms say search set_avatar set_config set_registration status
             subject unassign_hat
         }
-        muc2 {
+        mucsub {
+            subscribe subscribe_user subscribed subscribers subscriptions
+            supported unsubscribe unsubscribe_user
+        }
+        mux {
             catalogue channels create create_channel create_hat delete_channel
             destroy hats invite invites join leave overwrites participants
             permissions preview revoke_invite room rooms services set_nick
             set_overwrites set_subscription summary update_channel update_room
         }
-        muc2voice {
+        muxvoice {
             channel moderate set_deafen set_hand unwatch watch
-        }
-        mucsub {
-            subscribe subscribe_user subscribed subscribers subscriptions
-            supported unsubscribe unsubscribe_user
         }
         nick {
             fetch get publish set
@@ -694,38 +694,6 @@ namespace eval ::tacky::core::wire {
         muc/status {acc jid}
         muc/subject {acc body jid}
         muc/unassign_hat {acc jid uri user}
-        muc2/catalogue {acc room}
-        muc2/channels {acc room}
-        muc2/create {acc name service}
-        muc2/create_channel {acc room slug}
-        muc2/create_hat {acc room title}
-        muc2/delete_channel {acc jid}
-        muc2/destroy {acc room}
-        muc2/hats {acc room}
-        muc2/invite {acc room}
-        muc2/invites {acc room}
-        muc2/join {acc room}
-        muc2/leave {acc room}
-        muc2/overwrites {acc channel}
-        muc2/participants {acc room}
-        muc2/permissions {acc jid}
-        muc2/preview {acc room token}
-        muc2/revoke_invite {acc id room}
-        muc2/room {acc jid}
-        muc2/rooms {acc service}
-        muc2/services {acc}
-        muc2/set_nick {acc nick room}
-        muc2/set_overwrites {acc channel overwrites version}
-        muc2/set_subscription {acc channel level room}
-        muc2/summary {acc room}
-        muc2/update_channel {acc jid}
-        muc2/update_room {acc room}
-        muc2voice/channel {acc jid}
-        muc2voice/moderate {acc action jid occupant_id}
-        muc2voice/set_deafen {acc enabled jid}
-        muc2voice/set_hand {acc jid raised}
-        muc2voice/unwatch {acc jid}
-        muc2voice/watch {acc jid}
         mucsub/subscribe {acc jid nick}
         mucsub/subscribe_user {acc jid nick user_jid}
         mucsub/subscribed {acc jid}
@@ -734,6 +702,38 @@ namespace eval ::tacky::core::wire {
         mucsub/supported {acc jid}
         mucsub/unsubscribe {acc jid}
         mucsub/unsubscribe_user {acc jid user_jid}
+        mux/catalogue {acc room}
+        mux/channels {acc room}
+        mux/create {acc name service}
+        mux/create_channel {acc room slug}
+        mux/create_hat {acc room title}
+        mux/delete_channel {acc jid}
+        mux/destroy {acc room}
+        mux/hats {acc room}
+        mux/invite {acc room}
+        mux/invites {acc room}
+        mux/join {acc room}
+        mux/leave {acc room}
+        mux/overwrites {acc channel}
+        mux/participants {acc room}
+        mux/permissions {acc jid}
+        mux/preview {acc room token}
+        mux/revoke_invite {acc id room}
+        mux/room {acc jid}
+        mux/rooms {acc service}
+        mux/services {acc}
+        mux/set_nick {acc nick room}
+        mux/set_overwrites {acc channel overwrites version}
+        mux/set_subscription {acc channel level room}
+        mux/summary {acc room}
+        mux/update_channel {acc jid}
+        mux/update_room {acc room}
+        muxvoice/channel {acc jid}
+        muxvoice/moderate {acc action jid occupant_id}
+        muxvoice/set_deafen {acc enabled jid}
+        muxvoice/set_hand {acc jid raised}
+        muxvoice/unwatch {acc jid}
+        muxvoice/watch {acc jid}
         nick/fetch {acc jid}
         nick/get {acc jid}
         nick/publish {acc nick}
@@ -1029,20 +1029,20 @@ namespace eval ::tacky::core::wire {
         muc/people {senders bool}
         muc/set_config {form dict}
         muc/set_registration {form dict}
-        muc2/create {public bool rules_accepted bool}
-        muc2/create_channel {hats list position int}
-        muc2/create_hat {hoist bool hue double mentionable bool permissions list position int}
-        muc2/invite {expire int hats list uses int}
-        muc2/join {subscriptions dict}
-        muc2/participants {max int online bool}
-        muc2/set_overwrites {overwrites list_dict}
-        muc2/summary {since dict}
-        muc2/update_channel {hats list position int}
-        muc2/update_room {public bool}
-        muc2voice/moderate {until int value bool}
-        muc2voice/set_deafen {enabled bool}
-        muc2voice/set_hand {raised bool}
         mucsub/subscribe {events list}
+        mux/create {public bool rules_accepted bool}
+        mux/create_channel {hats list position int}
+        mux/create_hat {hoist bool hue double mentionable bool permissions list position int}
+        mux/invite {expire int hats list uses int}
+        mux/join {subscriptions dict}
+        mux/participants {max int online bool}
+        mux/set_overwrites {overwrites list_dict}
+        mux/summary {since dict}
+        mux/update_channel {hats list position int}
+        mux/update_room {public bool}
+        muxvoice/moderate {until int value bool}
+        muxvoice/set_deafen {enabled bool}
+        muxvoice/set_hand {raised bool}
         nick/set {bookmarks bool}
         omemo/accept_identity {device int}
         omemo/device_label {device int}
@@ -1483,38 +1483,6 @@ namespace eval ::tacky::core::wire {
         muc/status {acc jid jid jid}
         muc/subject {acc jid jid jid}
         muc/unassign_hat {acc jid jid jid user jid}
-        muc2/catalogue {acc jid room jid}
-        muc2/channels {acc jid room jid}
-        muc2/create {acc jid service jid}
-        muc2/create_channel {acc jid room jid}
-        muc2/create_hat {acc jid room jid}
-        muc2/delete_channel {acc jid jid jid}
-        muc2/destroy {acc jid room jid}
-        muc2/hats {acc jid room jid}
-        muc2/invite {acc jid channel jid room jid}
-        muc2/invites {acc jid room jid}
-        muc2/join {acc jid room jid}
-        muc2/leave {acc jid room jid}
-        muc2/overwrites {acc jid channel jid}
-        muc2/participants {acc jid room jid}
-        muc2/permissions {acc jid jid jid}
-        muc2/preview {acc jid room jid}
-        muc2/revoke_invite {acc jid room jid}
-        muc2/room {acc jid jid jid}
-        muc2/rooms {acc jid service jid}
-        muc2/services {acc jid}
-        muc2/set_nick {acc jid room jid}
-        muc2/set_overwrites {acc jid channel jid}
-        muc2/set_subscription {acc jid channel jid room jid}
-        muc2/summary {acc jid room jid}
-        muc2/update_channel {acc jid jid jid}
-        muc2/update_room {acc jid room jid}
-        muc2voice/channel {acc jid jid jid}
-        muc2voice/moderate {acc jid jid jid to jid}
-        muc2voice/set_deafen {acc jid jid jid}
-        muc2voice/set_hand {acc jid jid jid}
-        muc2voice/unwatch {acc jid jid jid}
-        muc2voice/watch {acc jid jid jid}
         mucsub/subscribe {acc jid jid jid}
         mucsub/subscribe_user {acc jid jid jid user_jid jid}
         mucsub/subscribed {acc jid jid jid}
@@ -1523,6 +1491,38 @@ namespace eval ::tacky::core::wire {
         mucsub/supported {acc jid jid jid}
         mucsub/unsubscribe {acc jid jid jid}
         mucsub/unsubscribe_user {acc jid jid jid user_jid jid}
+        mux/catalogue {acc jid room jid}
+        mux/channels {acc jid room jid}
+        mux/create {acc jid service jid}
+        mux/create_channel {acc jid room jid}
+        mux/create_hat {acc jid room jid}
+        mux/delete_channel {acc jid jid jid}
+        mux/destroy {acc jid room jid}
+        mux/hats {acc jid room jid}
+        mux/invite {acc jid channel jid room jid}
+        mux/invites {acc jid room jid}
+        mux/join {acc jid room jid}
+        mux/leave {acc jid room jid}
+        mux/overwrites {acc jid channel jid}
+        mux/participants {acc jid room jid}
+        mux/permissions {acc jid jid jid}
+        mux/preview {acc jid room jid}
+        mux/revoke_invite {acc jid room jid}
+        mux/room {acc jid jid jid}
+        mux/rooms {acc jid service jid}
+        mux/services {acc jid}
+        mux/set_nick {acc jid room jid}
+        mux/set_overwrites {acc jid channel jid}
+        mux/set_subscription {acc jid channel jid room jid}
+        mux/summary {acc jid room jid}
+        mux/update_channel {acc jid jid jid}
+        mux/update_room {acc jid room jid}
+        muxvoice/channel {acc jid jid jid}
+        muxvoice/moderate {acc jid jid jid to jid}
+        muxvoice/set_deafen {acc jid jid jid}
+        muxvoice/set_hand {acc jid jid jid}
+        muxvoice/unwatch {acc jid jid jid}
+        muxvoice/watch {acc jid jid jid}
         nick/fetch {acc jid jid jid}
         nick/get {acc jid jid jid}
         nick/publish {acc jid}

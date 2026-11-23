@@ -1,6 +1,6 @@
-# tacky_extdisco's fallback to the MUC2 service (extdisco.tcl's header,
-# "The MUC2 service's TURN"): our server lists no XEP-0215 services, so the
-# MUC2 service of our domain that offers them is asked instead, and its
+# tacky_extdisco's fallback to the MUX service (extdisco.tcl's header,
+# "The MUX service's TURN"): our server lists no XEP-0215 services, so the
+# MUX service of our domain that offers them is asked instead, and its
 # answer used as the server's would be; a server with services of its own
 # keeps them. The full tier finds the service in the domain's disco walk
 # (tacky_search), the call tier walks the domain itself.
@@ -9,8 +9,8 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 set ::EDF_NS urn:xmpp:extdisco:2
-set ::EDF_MUC2 https://ns.another.im/muc2/0
-set ::EDF_SVC muc2.test.example.com
+set ::EDF_MUX https://ns.another.im/mux/0
+set ::EDF_SVC mux.test.example.com
 
 proc edf_setup {} {
     set ::edf_saved [list $::tacky_extdisco::TIMEOUT_MS $::tacky_extdisco::EXPIRY_MARGIN_MS \
@@ -104,10 +104,10 @@ proc edf_walk {items features} {
     }
 }
 
-# The full tier's walk, done: a MUC2 service with XEP-0215, an upload
+# The full tier's walk, done: a MUX service with XEP-0215, an upload
 # service and a plain MUC service.
 proc edf_full_walk {{svcFeatures ""}} {
-    if {$svcFeatures eq ""} { set svcFeatures [list $::EDF_MUC2 $::EDF_NS] }
+    if {$svcFeatures eq ""} { set svcFeatures [list $::EDF_MUX $::EDF_NS] }
     edf_walk [list upload.test.example.com conference.test.example.com $::EDF_SVC] \
         [dict create upload.test.example.com urn:xmpp:http:upload:0 \
             conference.test.example.com http://jabber.org/protocol/muc \
@@ -120,8 +120,8 @@ proc edf_turn_answer {req {user u} {expires 3600}} {
             -username $user -password p -expires [edf_stamp $expires] -restricted true]]
 }
 
-test extdisco-fallback-server-without-extdisco-asks-the-muc2-service \
-    {a server that refuses XEP-0215 has the fetch asked of the MUC2 service the domain walk found, and the service's TURN is what the fetch answers} \
+test extdisco-fallback-server-without-extdisco-asks-the-mux-service \
+    {a server that refuses XEP-0215 has the fetch asked of the MUX service the domain walk found, and the service's TURN is what the fetch answers} \
     {*}$full_env -body {
         edf_full_walk
         edf_fetch
@@ -129,7 +129,7 @@ test extdisco-fallback-server-without-extdisco-asks-the-muc2-service \
         set before $::edf_got
         edf_turn_answer [edf_last services $::EDF_NS $::EDF_SVC]
         list $before [edf_to services $::EDF_NS] $::edf_got
-    } -result {{} {test.example.com muc2.test.example.com} turn:u:p@turn.test.example.com:3479?transport=udp}
+    } -result {{} {test.example.com mux.test.example.com} turn:u:p@turn.test.example.com:3479?transport=udp}
 
 test extdisco-fallback-an-empty-services-answer-falls-back-too \
     {a server that answers an empty <services/> (the feature on, nothing configured) is treated as one without it} \
@@ -143,7 +143,7 @@ test extdisco-fallback-an-empty-services-answer-falls-back-too \
     } -result turn:u:p@turn.test.example.com:3479?transport=udp
 
 test extdisco-fallback-a-server-with-services-keeps-them \
-    {a server that lists services of its own is used alone: the MUC2 service is never asked, also when what the server lists is unusable} \
+    {a server that lists services of its own is used alone: the MUX service is never asked, also when what the server lists is unusable} \
     {*}$full_env -body {
         edf_full_walk
         edf_fetch
@@ -161,7 +161,7 @@ test extdisco-fallback-a-server-with-services-keeps-them \
     } -result {{test.example.com test.example.com} {stun:stun.test.example.com:3478 stun:stun.test.example.com:3478 {}}}
 
 test extdisco-fallback-restricted-credentials-are-asked-of-the-service \
-    {a restricted service the MUC2 service lists without credentials has them asked of the service, not of our server} \
+    {a restricted service the MUX service lists without credentials has them asked of the service, not of our server} \
     {*}$full_env -body {
         edf_full_walk
         edf_fetch
@@ -173,7 +173,7 @@ test extdisco-fallback-restricted-credentials-are-asked-of-the-service \
             j service -type turn -host turn.test.example.com -username cu -password cp \
                 -expires [edf_stamp 3600]]]
         list [xsearch $creq -get @to] $::edf_got
-    } -result {muc2.test.example.com turn:cu:cp@turn.test.example.com:3479}
+    } -result {mux.test.example.com turn:cu:cp@turn.test.example.com:3479}
 
 test extdisco-fallback-the-services-answer-is-kept-and-refreshed-before-expiry \
     {the service's answer is kept until its credentials near their expiry, then the next fetch asks the server and the kept service again, with no new walk, and hands out the new credentials} \
@@ -193,10 +193,10 @@ test extdisco-fallback-the-services-answer-is-kept-and-refreshed-before-expiry \
         edf_turn_answer [edf_last services $::EDF_NS $::EDF_SVC] u2
         list $cached [edf_to services $::EDF_NS] \
             [llength [edf_requests query http://jabber.org/protocol/disco#items]] $::edf_got
-    } -result {1 {test.example.com muc2.test.example.com} 0 {turn:u1:p@turn.test.example.com:3479?transport=udp turn:u1:p@turn.test.example.com:3479?transport=udp turn:u2:p@turn.test.example.com:3479?transport=udp}}
+    } -result {1 {test.example.com mux.test.example.com} 0 {turn:u1:p@turn.test.example.com:3479?transport=udp turn:u1:p@turn.test.example.com:3479?transport=udp turn:u2:p@turn.test.example.com:3479?transport=udp}}
 
 test extdisco-fallback-a-service-gone-leaves-calls-without-turn \
-    {a MUC2 service that refuses or never answers resolves the fetch with no servers, as a server without XEP-0215 did before} \
+    {a MUX service that refuses or never answers resolves the fetch with no servers, as a server without XEP-0215 did before} \
     {*}$full_env -body {
         edf_full_walk
         edf_fetch
@@ -208,19 +208,19 @@ test extdisco-fallback-a-service-gone-leaves-calls-without-turn \
         set asked [edf_to services $::EDF_NS]
         set done [edf_wait {[llength $::edf_got] == 2}]
         list $asked $done $::edf_got
-    } -result {{test.example.com muc2.test.example.com} 1 {{} {}}}
+    } -result {{test.example.com mux.test.example.com} 1 {{} {}}}
 
-test extdisco-fallback-no-muc2-service-with-extdisco-answers-none \
-    {a domain whose MUC2 service does not offer XEP-0215 asks nobody else: the fetch answers no servers at once} \
+test extdisco-fallback-no-mux-service-with-extdisco-answers-none \
+    {a domain whose MUX service does not offer XEP-0215 asks nobody else: the fetch answers no servers at once} \
     {*}$full_env -body {
-        edf_full_walk [list $::EDF_MUC2]
+        edf_full_walk [list $::EDF_MUX]
         edf_fetch
         edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
         list [edf_to services $::EDF_NS] $::edf_got
     } -result {test.example.com {{}}}
 
 test extdisco-fallback-a-server-that-times-out-is-not-passed-over \
-    {a server that does not answer in time resolves the fetch with none: the MUC2 service is asked only when the server said it has nothing} \
+    {a server that does not answer in time resolves the fetch with none: the MUX service is asked only when the server said it has nothing} \
     {*}$full_env -body {
         edf_full_walk
         edf_fetch
@@ -238,14 +238,14 @@ test extdisco-fallback-a-fresh-session-looks-for-the-service-again \
         c.conn clear
         c bus publish <Ready>
         edf_walk [list voice.test.example.com] \
-            [dict create voice.test.example.com [list $::EDF_MUC2 $::EDF_NS]]
+            [dict create voice.test.example.com [list $::EDF_MUX $::EDF_NS]]
         edf_fetch
         edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
         edf_to services $::EDF_NS
     } -result {test.example.com voice.test.example.com}
 
 test extdisco-fallback-the-call-tier-walks-the-domain-itself \
-    {a call-tier client, without the search module's walk, finds the MUC2 service by its own disco#items and disco#info within the fetch, and keeps it for the next fetch} \
+    {a call-tier client, without the search module's walk, finds the MUX service by its own disco#items and disco#info within the fetch, and keeps it for the next fetch} \
     {*}$tier_env -body {
         set hadSearch [c has search]
         # Nothing kept, so the second fetch asks again on the same session.
@@ -254,18 +254,18 @@ test extdisco-fallback-the-call-tier-walks-the-domain-itself \
         edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
         edf_walk [list conference.test.example.com $::EDF_SVC] \
             [dict create conference.test.example.com http://jabber.org/protocol/muc \
-                $::EDF_SVC [list $::EDF_MUC2 $::EDF_NS]]
+                $::EDF_SVC [list $::EDF_MUX $::EDF_NS]]
         edf_reply [edf_last services $::EDF_NS $::EDF_SVC] $::EDF_SVC [list \
-            j services -ns $::EDF_NS {j service -type stun -host stun.muc2.test.example.com -port 3479}]
+            j services -ns $::EDF_NS {j service -type stun -host stun.mux.test.example.com -port 3479}]
         set c1 [llength [edf_requests query http://jabber.org/protocol/disco#items]]
         edf_fetch
         edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
         set c2 [llength [edf_requests query http://jabber.org/protocol/disco#items]]
         list $hadSearch $c1 $c2 [edf_to services $::EDF_NS] [lindex $::edf_got 0]
-    } -result {0 1 1 {test.example.com muc2.test.example.com test.example.com muc2.test.example.com} stun:stun.muc2.test.example.com:3479}
+    } -result {0 1 1 {test.example.com mux.test.example.com test.example.com mux.test.example.com} stun:stun.mux.test.example.com:3479}
 
 test extdisco-fallback-the-call-tier-walk-that-finds-none-is-kept \
-    {a call-tier walk that finds no MUC2 service with XEP-0215 answers no servers and is not repeated on the same session} \
+    {a call-tier walk that finds no MUX service with XEP-0215 answers no servers and is not repeated on the same session} \
     {*}$tier_env -body {
         edf_fetch
         edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
@@ -277,10 +277,10 @@ test extdisco-fallback-the-call-tier-walk-that-finds-none-is-kept \
     } -result {1 {{} {}}}
 
 test extdisco-fallback-a-service-of-another-domain-is-never-asked \
-    {the domain's walk listing a MUC2 service with XEP-0215 on another server (or on a domain that only ends like ours) has no fetch go to it; the one under our domain listed after them is asked} \
+    {the domain's walk listing a MUX service with XEP-0215 on another server (or on a domain that only ends like ours) has no fetch go to it; the one under our domain listed after them is asked} \
     {*}$full_env -body {
-        set foreign {muc2.elsewhere.example muc2.eviltest.example.com user@test.example.com}
-        set f [list $::EDF_MUC2 $::EDF_NS]
+        set foreign {mux.elsewhere.example mux.eviltest.example.com user@test.example.com}
+        set f [list $::EDF_MUX $::EDF_NS]
         set features {}
         foreach j $foreign { dict set features $j $f }
         edf_walk $foreign $features
@@ -295,20 +295,20 @@ test extdisco-fallback-a-service-of-another-domain-is-never-asked \
         edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
         edf_turn_answer [edf_last services $::EDF_NS $::EDF_SVC]
         list $alone [lrange [edf_to services $::EDF_NS] 1 end] [llength $::edf_got]
-    } -result {{test.example.com {{}}} {test.example.com muc2.test.example.com} 1}
+    } -result {{test.example.com {{}}} {test.example.com mux.test.example.com} 1}
 
 test extdisco-fallback-the-call-tier-walk-asks-nothing-of-another-domain \
-    {the call tier's own walk asks no disco#info of an item on another server, so a foreign MUC2 service neither learns of the call nor hands out its relays} \
+    {the call tier's own walk asks no disco#info of an item on another server, so a foreign MUX service neither learns of the call nor hands out its relays} \
     {*}$tier_env -body {
         edf_fetch
         edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
         set req [edf_last query http://jabber.org/protocol/disco#items test.example.com]
         edf_reply $req test.example.com [list j query -ns http://jabber.org/protocol/disco#items {
-            j item -jid muc2.elsewhere.example
-            j item -jid muc2.eviltest.example.com
+            j item -jid mux.elsewhere.example
+            j item -jid mux.eviltest.example.com
         }]
         set asked [lmap t [edf_to query http://jabber.org/protocol/disco#info] {
-            expr {[string match muc2.* $t] ? $t : [continue]}
+            expr {[string match mux.* $t] ? $t : [continue]}
         }]
         list $asked [edf_to services $::EDF_NS] $::edf_got
     } -result {{} test.example.com {{}}}

@@ -14,7 +14,7 @@ service (rooms shared by XMPP users) are both backends.
 
 Nothing here is in the wire schema; this file and the header of
 mucservice.tcl are the contract. The wire behaviour follows XEP-0045 and
-the client-behaviour list of the MUC2 design's legacy surface (identity
+the client-behaviour list of the MUX design's legacy surface (identity
 name = roomname, subject always, ids echoed on errors, self-ping answered
 by the room, occupant ids everywhere).
 

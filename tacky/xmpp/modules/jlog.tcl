@@ -61,9 +61,9 @@ proc log_redact_node {node} {
     if {$ns eq "urn:xmpp:muc-token-invite:0" && $tag in {token revoke}} {
         return [log_blank_node $node 1]
     }
-    # A MUC2 service's native join and preview carry the same token as a
+    # A MUX service's native join and preview carry the same token as a
     # <token/> child of their own namespace.
-    if {$ns eq "https://ns.another.im/muc2/0" && $tag in {join preview} && [dict exists $node children]} {
+    if {$ns eq "https://ns.another.im/mux/0" && $tag in {join preview} && [dict exists $node children]} {
         dict set node children [lmap c [dict get $node children] {
             if {[dict getdef $c tag ""] eq "token"} { log_blank_node $c } else { set c }
         }]
@@ -92,7 +92,7 @@ proc log_redact_node {node} {
 
 # A data form's field that holds a secret: one that says so
 # (text-private), or one whose var names a password, passphrase, secret or
-# token anywhere in it (a MUC2 service's creation-token), or is `pin`,
+# token anywhere in it (a MUX service's creation-token), or is `pin`,
 # whatever its type -- a room's
 # muc#roomconfig_roomsecret (XEP-0045 10.2) declared text-single, a form's
 # old_password with no type. A boolean so named
@@ -545,7 +545,7 @@ snit::type jlog_type {
         set xml [regsub -all {<(password|secret)(\s[^>]*)?>[^<]*</\1>} $xml {<\1\2>[redacted]</\1>}]
         set xml [regsub -all -nocase {(\s(?:pwd|password|passwd|credential|secret)=)('[^']*'|"[^"]*")} $xml {\1'[redacted]'}]
         set out ""
-        set xml [$self RedactMuc2Tokens $xml]
+        set xml [$self RedactMuxTokens $xml]
         set re {<field\s[^>]*?(?:var=['"](?:[^'"]*(?:password|passphrase|secret|token)[^'"]*|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
         while {[regexp -nocase -indices $re $xml m]} {
             lassign $m a b
@@ -562,11 +562,11 @@ snit::type jlog_type {
         return $out
     }
 
-    # A MUC2 native <join/> or <preview/> (https://ns.another.im/muc2/0):
+    # A MUX native <join/> or <preview/> (https://ns.another.im/mux/0):
     # the text of each <token/> in it, as log_redact_node blanks it.
-    method RedactMuc2Tokens {xml} {
+    method RedactMuxTokens {xml} {
         set out ""
-        set re {<(join|preview)\s[^>]*?https://ns\.another\.im/muc2/0[^>]*>.*?</(?:join|preview)>}
+        set re {<(join|preview)\s[^>]*?https://ns\.another\.im/mux/0[^>]*>.*?</(?:join|preview)>}
         while {[regexp -indices $re $xml m]} {
             lassign $m a b
             append out [string range $xml 0 $a-1] \

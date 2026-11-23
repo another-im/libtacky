@@ -1,11 +1,11 @@
 if 0 {
-    tacky_muc2voice - the voice channels of a MUC2 service, the client side
-    (https://ns.another.im/muc2/voice/0; the wire is the MUC2 service's
-    docs/protocol/muc2-voice-0.md, the MUC2 design section 7), since 1.3.0-beta6.
+    tacky_muxvoice - the voice channels of a MUX service, the client side
+    (https://ns.another.im/mux/voice/0; the wire is the MUX service's
+    docs/protocol/mux-voice-0.md, the MUX design section 7), since 1.3.0-beta6.
 
-    A voice channel is a JID of its own on a MUC2 service, its disco#info a
+    A voice channel is a JID of its own on a MUX service, its disco#info a
     conference/audio-video identity with the feature
-    https://ns.another.im/muc2/voice/0 and the form #info (voice#room,
+    https://ns.another.im/mux/voice/0 and the form #info (voice#room,
     voice#transport livekit, voice#participants, voice#max, voice#video,
     voice#screen, voice#stage, voice#e2ee). Its call is a group call to the
     host: groupcall's verbs on the channel's JID come here (groupcall.tcl
@@ -24,7 +24,7 @@ if 0 {
                occupant id), subscribed and read on watch, on a join and
                after every <Ready>; its notifications are taken from the
                channel's bare JID alone (the pubsub module's kind
-               muc2voice). They are the subscription gate: a participant at
+               muxvoice). They are the subscription gate: a participant at
                the SFU whose identity is no item is neither subscribed nor
                played (livekit.tcl OnParticipants, OnTrack)
       state    <state/> with <self-mute/>, <self-deaf/>, <hand/>: the whole
@@ -46,16 +46,16 @@ if 0 {
     Matrix call's focus, which also lets a private or loopback host be
     reached over plain ws: (a public ws: never).
 
-    Tacky API (module muc2voice; every method takes -acc):
-        muc2voice watch -jid C               -> list<GroupcallVoice>: the
+    Tacky API (module muxvoice; every method takes -acc):
+        muxvoice watch -jid C               -> list<GroupcallVoice>: the
             channel's occupancy, subscribed (kept across sessions) and read;
             groupcall <State> (phase idle) and <Changed> follow it from then on
-        muc2voice unwatch -jid C             -> ""
-        muc2voice channel -jid C             -> Muc2VoiceInfo: its #info form
-        muc2voice set_deafen -jid C -enabled B  -> "": nobody's sound reaches
+        muxvoice unwatch -jid C             -> ""
+        muxvoice channel -jid C             -> MuxVoiceInfo: its #info form
+        muxvoice set_deafen -jid C -enabled B  -> "": nobody's sound reaches
             us (their audio unsubscribed at the SFU), said in <state/>
-        muc2voice set_hand -jid C -raised B  -> "": the hand, said in <state/>
-        muc2voice moderate -jid C -occupant_id ID -action A ?-value B?
+        muxvoice set_hand -jid C -raised B  -> "": the hand, said in <state/>
+        muxvoice moderate -jid C -occupant_id ID -action A ?-value B?
             ?-media M? ?-until US? ?-to C2?  -> "" (<moderate/>; A one of
             server_mute, server_deaf, disconnect, ban, move, speaker;
             -value 0 lifts a mute, a deafening, a ban or a speaker)
@@ -71,22 +71,22 @@ if 0 {
     share started or stopped, <StreamWatch> -nick N -occupant_id ID -watching 1 -stream S once the
     watched screen plays and -watching 0 when the watch ends, and each
     <State> row says `watching`); its events carry
-    `-kind muc2voice` and the `-focus` {type livekit url}. Every participant
+    `-kind muxvoice` and the `-focus` {type livekit url}. Every participant
     row of <State> carries `voice` (GroupcallVoice: the occupancy item's
     flags) and `occupant_id`; the state itself our own `voice` and `e2ee`.
 
-    Events: muc2voice <Moved> -jid C -to C2 -by ID: the component moved us.
+    Events: muxvoice <Moved> -jid C -to C2 -by ID: the component moved us.
 
-    Internal (groupcall.tcl, client.tcl, message.tcl, muc2.tcl):
+    Internal (groupcall.tcl, client.tcl, message.tcl, mux.tcl):
         Handles JID       1 when groupcall's verbs on JID are ours: a channel
-                          known as voice (muc2 ChannelOf, or its disco#info)
+                          known as voice (mux ChannelOf, or its disco#info)
         Start JoinVerb LeaveVerb SetVideo SetMute SetScreenShare WatchStream
         Status Participants List InCall Get Liveness Invite LeaveAll
                           groupcall's verbs on a voice channel
         livekit.tcl's hooks (Live, SelfKey, PeerJid, JoinE2ee, LeaveSignal,
         StateExtra, ...)
         OnMessage STANZA  1 for a channel's <moved/>, taken
-        OutOfRoom ROOM WHY ?CHANNELS?   our calls there left at once: on muc2
+        OutOfRoom ROOM WHY ?CHANNELS?   our calls there left at once: on mux
                           <Left> (our leave, a destroy answered), <RoomChanged>
                           -gone, <ChannelsChanged> -removed (that channel),
                           the room's MUC face putting us out (301, 307, 321)
@@ -101,20 +101,20 @@ if 0 {
     id is dropped. No real JID is read from an item; the rows' `jid` is "".
 
     The parsers, pure procs over node dicts:
-    ::tacky::muc2voice::info QUERY       -> the #info form's dict, "" for none
-    ::tacky::muc2voice::participant ITEM -> {occupant_id ID nick N since US
+    ::tacky::muxvoice::info QUERY       -> the #info form's dict, "" for none
+    ::tacky::muxvoice::participant ITEM -> {occupant_id ID nick N since US
                                             self_mute .. server_mute
                                             server_mute_camera
                                             server_mute_screen .. speaker ..},
                                             "" for none
-    ::tacky::muc2voice::answer IQ        -> {url U token T identity I expires US
+    ::tacky::muxvoice::answer IQ        -> {url U token T identity I expires US
                                             e2ee E} of a <join/> result
 }
 
 namespace eval ::tacky {}
 # The LiveKit engine's constants for a voice call (livekit.tcl), as
 # matrixrtc.tcl's are for a Matrix call.
-namespace eval ::tacky::xmpp::client::muc2voice {
+namespace eval ::tacky::xmpp::client::muxvoice {
     variable WS_TIMEOUT_MS 10000
     variable RESUME_DELAYS_MS {500 1000 2000 4000 7000}
     variable RESUME_BUDGET_MS 30000
@@ -132,9 +132,9 @@ namespace eval ::tacky::xmpp::client::muc2voice {
     # WatchStream): yes, as Discord's "Watch" (since 1.3.0-beta6)
     variable SCREEN_OPT_IN 1
 }
-namespace eval ::tacky::muc2voice {
-    variable NS https://ns.another.im/muc2/voice/0
-    variable NODE https://ns.another.im/muc2/voice/0#participants
+namespace eval ::tacky::muxvoice {
+    variable NS https://ns.another.im/mux/voice/0
+    variable NODE https://ns.another.im/mux/voice/0#participants
     variable NS_OCC urn:xmpp:occupant-id:0
     variable NS_INFO http://jabber.org/protocol/disco#info
     variable NS_PUBSUB http://jabber.org/protocol/pubsub
@@ -143,15 +143,15 @@ namespace eval ::tacky::muc2voice {
     variable FLAGS {self-mute self_mute self-deaf self_deaf camera camera screen screen speaker speaker}
 }
 
-proc ::tacky::muc2voice::info {query} {
+proc ::tacky::muxvoice::info {query} {
     variable NS
     if {[dict get $query tag] ne "query"} {
-        set query [lindex [xsearch $query query -ns $::tacky::muc2voice::NS_INFO] 0]
+        set query [lindex [xsearch $query query -ns $::tacky::muxvoice::NS_INFO] 0]
         if {$query eq ""} { return "" }
     }
     set features [xsearch $query feature -gather @var]
     if {$NS ni $features} { return "" }
-    set f [dict getdef [::tacky::muc2::forms $query] ${NS}#info {}]
+    set f [dict getdef [::tacky::mux::forms $query] ${NS}#info {}]
     set one [list apply {{f var def} {
         set v [dict getdef $f $var {}]
         expr {[llength $v] ? [lindex $v 0] : $def}
@@ -162,15 +162,15 @@ proc ::tacky::muc2voice::info {query} {
     }
     dict create name $name room [{*}$one voice#room ""] \
         transport [{*}$one voice#transport livekit] \
-        participants [::tacky::muc2::Int [{*}$one voice#participants 0]] \
-        max [::tacky::muc2::Int [{*}$one voice#max 0]] \
-        video [::tacky::muc2::Bool [{*}$one voice#video 0]] \
-        screen [::tacky::muc2::Bool [{*}$one voice#screen 0]] \
-        stage [::tacky::muc2::Bool [{*}$one voice#stage 0]] \
+        participants [::tacky::mux::Int [{*}$one voice#participants 0]] \
+        max [::tacky::mux::Int [{*}$one voice#max 0]] \
+        video [::tacky::mux::Bool [{*}$one voice#video 0]] \
+        screen [::tacky::mux::Bool [{*}$one voice#screen 0]] \
+        stage [::tacky::mux::Bool [{*}$one voice#stage 0]] \
         e2ee [{*}$one voice#e2ee none]
 }
 
-proc ::tacky::muc2voice::participant {item} {
+proc ::tacky::muxvoice::participant {item} {
     variable NS
     variable NS_OCC
     variable FLAGS
@@ -182,7 +182,7 @@ proc ::tacky::muc2voice::participant {item} {
     # The item is the occupant's: an occupant-id naming another is no item.
     if {$occ ne "" && $occ ne $id} { return "" }
     set out [dict create occupant_id $id nick [xsearch $p -get @nick] \
-        since [::tacky::muc2::stamp [xsearch $p -get @since]]]
+        since [::tacky::mux::stamp [xsearch $p -get @since]]]
     foreach {tag key} $FLAGS {
         dict set out $key [expr {[llength [xsearch $p $tag -ns $NS]] > 0}]
     }
@@ -204,31 +204,31 @@ proc ::tacky::muc2voice::participant {item} {
     dict set out server_deaf_by [expr {$n eq "" ? "" : [xsearch $n -get @by]}]
     set h [lindex [xsearch $p hand -ns $NS] 0]
     dict set out hand [expr {$h ne ""}]
-    dict set out hand_since [expr {$h eq "" ? 0 : [::tacky::muc2::stamp [xsearch $h -get @since]]}]
+    dict set out hand_since [expr {$h eq "" ? 0 : [::tacky::mux::stamp [xsearch $h -get @since]]}]
     return $out
 }
 
-proc ::tacky::muc2voice::answer {iq} {
+proc ::tacky::muxvoice::answer {iq} {
     variable NS
     set n [lindex [xsearch $iq join -ns $NS] 0]
     if {$n eq ""} { return "" }
     set a [dict get $n attrs]
     dict create url [dict getdef $a url ""] token [dict getdef $a token ""] \
         identity [dict getdef $a identity ""] \
-        expires [::tacky::muc2::stamp [dict getdef $a expires ""]] \
+        expires [::tacky::mux::stamp [dict getdef $a expires ""]] \
         e2ee [dict getdef $a e2ee none]
 }
 
-snit::type tacky_muc2voice {
+snit::type tacky_muxvoice {
     option -client -readonly yes
     variable client
 
-    typevariable NS https://ns.another.im/muc2/voice/0
-    typevariable NODE https://ns.another.im/muc2/voice/0#participants
+    typevariable NS https://ns.another.im/mux/voice/0
+    typevariable NODE https://ns.another.im/mux/voice/0#participants
     typevariable NS_INFO http://jabber.org/protocol/disco#info
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable NS_INVITES urn:xmpp:call-invites:0
-    typevariable KIND muc2voice
+    typevariable KIND muxvoice
     # How long a channel's disco#info is believed before a join asks again.
     typevariable INFO_TTL_MS 60000
     # The most occupancy items taken from one channel (voice#max is 250 at
@@ -288,9 +288,9 @@ snit::type tacky_muc2voice {
         $client bus subscribe $self <Closing> [mymethod OnClosing]
         # Out of the room, or the channel gone: out of its call at once,
         # not when the service's reconciliation drops us (OutOfRoom).
-        $client bus subscribe $self muc2:<Left> [mymethod OnRoomLeft]
-        $client bus subscribe $self muc2:<RoomChanged> [mymethod OnRoomChanged]
-        $client bus subscribe $self muc2:<ChannelsChanged> [mymethod OnChannelsChanged]
+        $client bus subscribe $self mux:<Left> [mymethod OnRoomLeft]
+        $client bus subscribe $self mux:<RoomChanged> [mymethod OnRoomChanged]
+        $client bus subscribe $self mux:<ChannelsChanged> [mymethod OnChannelsChanged]
         $client bus subscribe $self muc:<Left> [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Destroyed> [mymethod OnMucDestroyed]
     }
@@ -306,7 +306,7 @@ snit::type tacky_muc2voice {
     # The LiveKit client half (livekit.tcl) and what it asks of us
     # =====================================================================
 
-    livekit_engine ::tacky::xmpp::client::muc2voice
+    livekit_engine ::tacky::xmpp::client::muxvoice
 
     method Lk {args} { ::tacky::livekit {*}$args }
     method Kind {jid} { return $KIND }
@@ -339,7 +339,7 @@ snit::type tacky_muc2voice {
         return $out
     }
 
-    # Our occupant id: the token's identity, else the room's (muc2 join).
+    # Our occupant id: the token's identity, else the room's (mux join).
     method SelfKey {jid} {
         if {[dict exists $Calls $jid] && [dict get $Calls $jid identity] ne ""} {
             return [dict get $Calls $jid identity]
@@ -363,9 +363,9 @@ snit::type tacky_muc2voice {
         return $n
     }
 
-    # muc2's native join of the channel's room this session, {} for none.
+    # mux's native join of the channel's room this session, {} for none.
     method Joined {jid} {
-        if {[catch {$client muc2 JoinedRoom [$self RoomOfChannel $jid]} j]} { return {} }
+        if {[catch {$client mux JoinedRoom [$self RoomOfChannel $jid]} j]} { return {} }
         return $j
     }
 
@@ -427,7 +427,7 @@ snit::type tacky_muc2voice {
         dict unset st declined
         set me [$self SelfKey $jid]
         set mine [dict getdef [dict getdef $Members $jid {}] $me {}]
-        set voice [expr {$mine eq "" ? [::tacky::muc2voice::Empty $me] : [dict remove $mine nick]}]
+        set voice [expr {$mine eq "" ? [::tacky::muxvoice::Empty $me] : [dict remove $mine nick]}]
         if {[dict exists $Sess $jid]} {
             dict set voice self_mute [dict get $Sess $jid muted]
             dict set voice self_deaf [dict getdef [dict get $Sess $jid] deaf 0]
@@ -473,7 +473,7 @@ snit::type tacky_muc2voice {
             } elseif {$jid ne $room && [$self RoomOfChannel $jid] ne $room} {
                 continue
             }
-            jlog inform "muc2voice: $jid: $reason; out of its call"
+            jlog inform "muxvoice: $jid: $reason; out of its call"
             if {[dict exists $Sess $jid]} {
                 $self Leave $jid $reason
             } else {
@@ -482,7 +482,7 @@ snit::type tacky_muc2voice {
         }
     }
 
-    # muc2 <Left>: our leave of the room, or its destruction answered.
+    # mux <Left>: our leave of the room, or its destruction answered.
     method OnRoomLeft {args} {
         $self OutOfRoom [dict getdef $args -room ""] "we left the room"
     }
@@ -533,15 +533,15 @@ snit::type tacky_muc2voice {
     method Handles {jid} {
         if {$jid eq "" || [catch {Bare $jid} b] || ![jid valid $b]} { return 0 }
         if {[dict exists $Info $b] || [dict exists $Calls $b] || [dict exists $Sess $b]} { return 1 }
-        if {[catch {$client muc2 ChannelOf $b} c] || $c eq ""} { return 0 }
+        if {[catch {$client mux ChannelOf $b} c] || $c eq ""} { return 0 }
         expr {[dict get $c kind] eq "voice"}
     }
 
-    # A channel's disco#info: its #info form kept, and muc2 told the room.
+    # A channel's disco#info: its #info form kept, and mux told the room.
     method Learn {jid stanza} {
         set jid [Bare $jid]
         if {[xsearch $stanza -get @type] ne "result"} { return "" }
-        set info [::tacky::muc2voice::info [lindex [xsearch $stanza query -ns $NS_INFO] 0]]
+        set info [::tacky::muxvoice::info [lindex [xsearch $stanza query -ns $NS_INFO] 0]]
         if {$info eq ""} { return "" }
         dict set Info $jid [dict create info $info at [clock milliseconds]]
         # The room is the channel's own service's: another domain's claim
@@ -549,7 +549,7 @@ snit::type tacky_muc2voice {
         set room [dict get $info room]
         if {![catch {jid norm $room} room] && [jid valid $room] && [jid resource $room] eq ""
                 && [jid username $room] ne "" && [jid domain $room] eq [jid domain $jid]} {
-            catch {$client muc2 KeepChannel $jid [dict create room $room kind voice]}
+            catch {$client mux KeepChannel $jid [dict create room $room kind voice]}
         }
         return $info
     }
@@ -565,7 +565,7 @@ snit::type tacky_muc2voice {
     }
 
     method RoomOfChannel {jid} {
-        if {[catch {$client muc2 RoomOf $jid} room]} { return $jid }
+        if {[catch {$client mux RoomOf $jid} room]} { return $jid }
         return $room
     }
 
@@ -595,14 +595,14 @@ snit::type tacky_muc2voice {
     method OnItems {jid cmd onerror stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             set why [stanza_error_text $stanza]
-            jlog inform "muc2voice: $jid's occupancy not read: $why"
+            jlog inform "muxvoice: $jid's occupancy not read: $why"
             if {$onerror ne ""} { {*}$onerror "The voice channel's participants could not be read: $why" }
             return
         }
         set before [$self Keys $jid]
         set m {}
         foreach i [lrange [xsearch $stanza pubsub items item] 0 [expr {$MAX_ITEMS - 1}]] {
-            set p [::tacky::muc2voice::participant $i]
+            set p [::tacky::muxvoice::participant $i]
             if {$p ne ""} { dict set m [dict get $p occupant_id] $p }
         }
         dict set Members $jid $m
@@ -625,7 +625,7 @@ snit::type tacky_muc2voice {
                         foreach i [dict get $sub children] {
                             switch -- [dict get $i tag] {
                                 item {
-                                    set p [::tacky::muc2voice::participant $i]
+                                    set p [::tacky::muxvoice::participant $i]
                                     if {$p eq ""} continue
                                     if {![dict exists $m [dict get $p occupant_id]]
                                             && [dict size $m] >= $MAX_ITEMS} continue
@@ -698,7 +698,7 @@ snit::type tacky_muc2voice {
     # =====================================================================
 
     method Refuse {verb why} {
-        return -code error -errorcode [list TACKY GROUPCALL MUC2VOICE] "$verb: $why"
+        return -code error -errorcode [list TACKY GROUPCALL MUXVOICE] "$verb: $why"
     }
 
     method Start {args} {
@@ -814,7 +814,7 @@ snit::type tacky_muc2voice {
             }
             return [list error $why $code]
         }
-        set a [::tacky::muc2voice::answer $stanza]
+        set a [::tacky::muxvoice::answer $stanza]
         if {$a eq "" || [dict get $a token] eq "" || [dict get $a identity] eq ""} {
             return [list error "the voice channel gave no token" ""]
         }
@@ -839,7 +839,7 @@ snit::type tacky_muc2voice {
         if {![dict exists $Calls $jid]} return
         set c [dict get $Calls $jid]
         dict unset Calls $jid
-        jlog inform "muc2voice: $jid: $why"
+        jlog inform "muxvoice: $jid: $why"
         $client emit groupcall <Warning> -jid $jid -reason $why -kind $KIND \
             {*}[expr {$code eq "" ? {} : [list -code $code]}]
         if {[dict get $c ours]} {
@@ -883,7 +883,7 @@ snit::type tacky_muc2voice {
         set jid [Bare $opts(-jid)]
         set to [jid norm [jid bare $opts(-to)]]
         set video [expr {[dict exists $Sess $jid] && [dict get $Sess $jid video]}]
-        set node [j invite -ns $NS_INVITES -id [::tacky::muc2voice::Rand] \
+        set node [j invite -ns $NS_INVITES -id [::tacky::muxvoice::Rand] \
             -video [expr {$video ? "true" : "false"}] -multi true {
             j voice -ns $NS -channel $jid
         }]
@@ -913,12 +913,12 @@ snit::type tacky_muc2voice {
         if {$to ne "" && ![catch {jid norm $to} to] && [jid valid $to] && [jid resource $to] eq ""
                 && [jid domain $to] eq [jid domain $from]
                 && [$self RoomOfChannel $to] eq [$self RoomOfChannel $from]} {
-            $client emit muc2voice <Moved> -acc $acc -jid $from -to $to -by $by
+            $client emit muxvoice <Moved> -acc $acc -jid $from -to $to -by $by
             if {[catch {$self Join $to $video 0 join} err]} {
-                jlog inform "muc2voice: the move to $to not followed: $err"
+                jlog inform "muxvoice: the move to $to not followed: $err"
             }
         } else {
-            $client emit muc2voice <Moved> -acc $acc -jid $from -to "" -by $by
+            $client emit muxvoice <Moved> -acc $acc -jid $from -to "" -by $by
         }
         return 1
     }
@@ -929,10 +929,10 @@ snit::type tacky_muc2voice {
 
     method Opts {method defaults argv} {
         set o [dict merge {-jid "" -command "" -onerror ""} $defaults $argv]
-        dict set o -onerror [tacky_onerror $client muc2voice $method \
+        dict set o -onerror [tacky_onerror $client muxvoice $method \
             [dict get $o -command] [dict get $o -onerror]]
         if {[dict get $o -jid] eq "" || ![jid valid [dict get $o -jid]]} {
-            error "muc2voice $method: -jid must be a channel's bare JID"
+            error "muxvoice $method: -jid must be a channel's bare JID"
         }
         dict set o -jid [Bare [dict get $o -jid]]
         return $o
@@ -1008,14 +1008,14 @@ snit::type tacky_muc2voice {
         set o [$self Opts moderate {-occupant_id "" -action "" -value 1 -media "" -until "" -to ""} $args]
         set jid [dict get $o -jid]
         set occ [dict get $o -occupant_id]
-        if {$occ eq "" || [string length $occ] > 256} { error "muc2voice moderate: -occupant_id required" }
+        if {$occ eq "" || [string length $occ] > 256} { error "muxvoice moderate: -occupant_id required" }
         set action [dict get $o -action]
         set on [expr {[string is true -strict [dict get $o -value]] ? 1 : 0}]
         set off [expr {$on ? {} : {-value 0}}]
         set media [dict get $o -media]
         switch -- $action {
             server_mute {
-                if {$media ni {"" camera screen}} { error "muc2voice moderate: -media is camera or screen" }
+                if {$media ni {"" camera screen}} { error "muxvoice moderate: -media is camera or screen" }
                 set child [j server-mute {*}$off {*}[expr {$media eq "" ? {} : [list -media $media]}]]
             }
             server_deaf { set child [j server-deaf {*}$off] }
@@ -1025,19 +1025,19 @@ snit::type tacky_muc2voice {
                 if {!$on} {
                     set child [j ban -value 0]
                 } elseif {$until ne "" && $until ne "0"} {
-                    if {![string is entier -strict $until]} { error "muc2voice moderate: -until is microseconds" }
-                    set child [j ban -until [::tacky::muc2voice::Stamp $until]]
+                    if {![string is entier -strict $until]} { error "muxvoice moderate: -until is microseconds" }
+                    set child [j ban -until [::tacky::muxvoice::Stamp $until]]
                 } else {
                     set child [j ban]
                 }
             }
             move {
                 set to [dict get $o -to]
-                if {$to eq "" || ![jid valid $to]} { error "muc2voice moderate: -to must be a channel's JID" }
+                if {$to eq "" || ![jid valid $to]} { error "muxvoice moderate: -to must be a channel's JID" }
                 set child [j move -to [Bare $to]]
             }
             speaker { set child [j speaker {*}$off] }
-            default { error "muc2voice moderate: unknown -action \"$action\"" }
+            default { error "muxvoice moderate: unknown -action \"$action\"" }
         }
         set payload [j moderate -ns $NS -occupant-id $occ { j #as-is $child }]
         $client iq request -type set -to $jid -payload $payload \
@@ -1062,17 +1062,17 @@ snit::type tacky_muc2voice {
 }
 
 # A GroupcallVoice with nothing set, for OCC.
-proc ::tacky::muc2voice::Empty {occ} {
+proc ::tacky::muxvoice::Empty {occ} {
     dict create occupant_id $occ since 0 self_mute 0 self_deaf 0 camera 0 screen 0 \
         speaker 0 server_mute 0 server_mute_by "" server_mute_camera 0 server_mute_screen 0 \
         server_deaf 0 server_deaf_by "" hand 0 hand_since 0
 }
 
 # A XEP-0082 stamp of microseconds US.
-proc ::tacky::muc2voice::Stamp {us} {
+proc ::tacky::muxvoice::Stamp {us} {
     clock format [expr {$us / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1
 }
 
-proc ::tacky::muc2voice::Rand {} {
+proc ::tacky::muxvoice::Rand {} {
     binary encode hex [::tacky::crypto::random 16]
 }

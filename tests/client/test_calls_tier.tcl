@@ -107,7 +107,7 @@ proc tier_answer_extdisco {} {
         j services -ns urn:xmpp:extdisco:2
     }]
     # A server with no services has the call tier walk the domain for a
-    # MUC2 service that offers them (extdisco.tcl): the domain lists none.
+    # MUX service that offers them (extdisco.tcl): the domain lists none.
     set id ""
     foreach w [c.conn get_written] {
         if {[dict get $w tag] eq "iq"

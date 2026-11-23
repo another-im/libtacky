@@ -1,6 +1,6 @@
 # livekit.tcl - the client half of a call on a LiveKit SFU, shared by the
 # modules whose calls run there (since 1.3.0-beta6): matrixrtc.tcl (a Matrix
-# chat's MatrixRTC call) and muc2voice.tcl (a MUC2 voice channel). Not a
+# chat's MatrixRTC call) and muxvoice.tcl (a MUX voice channel). Not a
 # module: the snit macro `livekit_engine NS`, which a module type expands
 # in its own body, so each keeps its own sessions and constants (NS, the
 # namespace of WS_TIMEOUT_MS, RESUME_DELAYS_MS, RESUME_BUDGET_MS, TICK_MS,

@@ -330,23 +330,23 @@ test jlog-stanza-dump-blanks-invitation-tokens \
         list [regexp {TOKENFFFF} $line] [regexp {token='\[redacted\]'} $line]
     } -result {0 1}
 
-# A MUC2 service's invite token in the native <join/> and <preview/>, and
-# its creation-token form field (review of feat/muc2-client, H1).
-test jlog-stanza-dump-blanks-muc2-join-preview-and-creation-tokens \
-    {a MUC2 <join/>'s and <preview/>'s <token/> and a creation-token field are blanked in a dumped stanza, by the node pass and by the text pass alone} \
+# A MUX service's invite token in the native <join/> and <preview/>, and
+# its creation-token form field (review of feat/mux-client, H1).
+test jlog-stanza-dump-blanks-mux-join-preview-and-creation-tokens \
+    {a MUX <join/>'s and <preview/>'s <token/> and a creation-token field are blanked in a dumped stanza, by the node pass and by the text pass alone} \
     {*}$probe -body {
-        set join [j iq -type set -to room@muc2.example -id j1 {
-            j join -ns https://ns.another.im/muc2/0 {
+        set join [j iq -type set -to room@mux.example -id j1 {
+            j join -ns https://ns.another.im/mux/0 {
                 j nick -ns http://jabber.org/protocol/nick -body Juliet
                 j token -body TOKENMMMM1
-                j subscribe -channel room.dev@muc2.example -level all
+                j subscribe -channel room.dev@mux.example -level all
             }
         }]
-        set preview [j iq -type get -to room@muc2.example -id p1 {
-            j preview -ns https://ns.another.im/muc2/0 { j token -body TOKENMMMM2 }
+        set preview [j iq -type get -to room@mux.example -id p1 {
+            j preview -ns https://ns.another.im/mux/0 { j token -body TOKENMMMM2 }
         }]
-        set create [j iq -type set -to muc2.example -id c1 {
-            j create -ns https://ns.another.im/muc2/0 -room proj {
+        set create [j iq -type set -to mux.example -id c1 {
+            j create -ns https://ns.another.im/mux/0 -room proj {
                 j x -ns jabber:x:data -type submit {
                     j field -var creation-token { j value -body TOKENMMMM3 }
                     j field -var name { j value -body Project }
@@ -363,7 +363,7 @@ test jlog-stanza-dump-blanks-muc2-join-preview-and-creation-tokens \
         set text [jprobe RedactXml [join [lmap st [list $join $preview $create] {
             ::tacky::core::xml::write $st }] ""]]
         list [regexp {TOKENMMMM} [join $lines]] [regexp {TOKENMMMM} $text] \
-            [string match {*Juliet*room.dev@muc2.example*} [lindex $lines 0]] \
+            [string match {*Juliet*room.dev@mux.example*} [lindex $lines 0]] \
             [string match {*Project*} [lindex $lines 2]]
     } -result {0 0 1 1}
 

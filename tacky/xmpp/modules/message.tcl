@@ -598,9 +598,9 @@ snit::type tacky_message {
         $client bus subscribe $self muc:<Destroyed> [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Subject> [mymethod OnMucSubject]
         $client bus subscribe $self muc:<RoomInfo> [mymethod OnMucRoomInfo]
-        # A MUC2 room's native join says our occupant id in all its
+        # A MUX room's native join says our occupant id in all its
         # channels (MyOccupantIdFor).
-        $client bus subscribe $self muc2:<Joined> [mymethod SettleProvisionalOwn]
+        $client bus subscribe $self mux:<Joined> [mymethod SettleProvisionalOwn]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
         $client bus subscribe $self message:<Status> [mymethod OnOwnStatus]
         $client bus subscribe $self omemo:<SessionReady> \
@@ -4927,12 +4927,12 @@ snit::type tacky_message {
                     dict set content sid [dict get $inv sid]
                     return $content
                 }
-                # A MUC2 voice channel's (since 1.3.0): whether anyone is in
-                # it as its occupancy says, once followed (muc2voice watch).
+                # A MUX voice channel's (since 1.3.0): whether anyone is in
+                # it as its occupancy says, once followed (muxvoice watch).
                 if {[dict getdef $inv voice 0]} {
                     dict set content voice 1
-                    if {[$client has muc2voice]
-                            && ![catch {$client muc2voice Liveness $room} live] && $live ne ""} {
+                    if {[$client has muxvoice]
+                            && ![catch {$client muxvoice Liveness $room} live] && $live ne ""} {
                         dict set content live $live
                     }
                     return $content
@@ -11711,15 +11711,15 @@ snit::type tacky_message {
         return [$client muc my_nick -jid $roomJid]
     }
 
-    # A MUC2 channel's is its room's, one for all its channels (the MUC2
+    # A MUX channel's is its room's, one for all its channels (the MUX
     # design §3.2): what the room's native join said, where the channel's
     # own self-presence has not said it yet and the channel vouches for ids.
     method MyOccupantIdFor {roomJid} {
         if {[$self MixChannel $roomJid]} { return [$client mix ParticipantIdOf $roomJid] }
         set mine [$client muc my_occupant_id -jid $roomJid]
-        if {$mine eq "" && [$client has muc2]
+        if {$mine eq "" && [$client has mux]
                 && ![catch {$client muc TrustsOccupantId $roomJid} t] && $t
-                && ![catch {$client muc2 OwnOccupantId $roomJid} o]} {
+                && ![catch {$client mux OwnOccupantId $roomJid} o]} {
             set mine $o
         }
         return $mine
@@ -13238,7 +13238,7 @@ snit::type tacky_message {
     # because the room had not vouched for occupant ids yet (its
     # disco#info not in: a gateway still loading answers `wait`) or our
     # own id there was not known yet (the page read before our 110
-    # self-presence, or a MUC2 channel's before its room's join): its
+    # self-presence, or a MUX channel's before its room's join): its
     # archive id, the id it carries and its own id are held
     # (ProvisionalOwn) until both are in (SettleProvisionalOwn), and the
     # row is ours then if the id is ours, as its live copy would have been
@@ -13284,7 +13284,7 @@ snit::type tacky_message {
     }
 
     # The rooms whose ids came in since (the room's disco#info answered,
-    # our self-presence, a MUC2 room's native join): each held message
+    # our self-presence, a MUX room's native join): each held message
     # (ArchivedOwnOrHold) of a room that vouches for occupant ids now and
     # whose id there is ours becomes ours; one of a room that still waits
     # stays held, one of a room that vouches for none is let go.
@@ -16271,10 +16271,10 @@ proc ParseCallInvite {msgNode} {
     set inv [lindex [xsearch $msgNode invite -ns urn:xmpp:call-invites:0] 0]
     if {$inv eq ""} { return "" }
     set video [expr {[xsearch $inv -get @video] in {true 1}}]
-    # Since 1.3.0, "come to voice": a MUC2 voice channel's <voice channel/>
-    # (the MUC2 service's muc2-voice-0), a call row naming the channel with
-    # `voice` 1, joined through muc2voice (groupcall join).
-    set ch [xsearch $inv voice -ns https://ns.another.im/muc2/voice/0 -get @channel]
+    # Since 1.3.0, "come to voice": a MUX voice channel's <voice channel/>
+    # (the MUX service's mux-voice-0), a call row naming the channel with
+    # `voice` 1, joined through muxvoice (groupcall join).
+    set ch [xsearch $inv voice -ns https://ns.another.im/mux/voice/0 -get @channel]
     if {$ch ne ""} {
         if {![jid valid $ch] || [jid username $ch] eq "" || [jid resource $ch] ne ""} { return "" }
         return [dict create kind call room [jid norm $ch] id [xsearch $inv -get @id] \

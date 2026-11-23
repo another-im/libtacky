@@ -1,5 +1,5 @@
 # A LiveKit client for a device that joins calls on a LiveKit SFU (a Matrix
-# call, MatrixRTC; a MUC2 voice channel): LiveKit's signalling (protocol 17)
+# call, MatrixRTC; a MUX voice channel): LiveKit's signalling (protocol 17)
 # as a state machine that takes and gives bytes, LiveKit's frame encryption
 # (the format of client-sdk-js's e2ee worker, which Element Call uses) with
 # its key ring, and the outbound key policy of matrix-js-sdk's

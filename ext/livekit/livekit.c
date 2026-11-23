@@ -4,7 +4,7 @@
  * (tacky_livekit.h): LiveKit's signalling as a state machine, the frame
  * cryptor with every participant's keys, and the key policy. What a call
  * on a LiveKit SFU needs natively, whoever hands out its token: MatrixRTC
- * (matrixrtc.tcl) and a MUC2 voice channel (muc2voice.tcl).
+ * (matrixrtc.tcl) and a MUX voice channel (muxvoice.tcl).
  *
  * It also carries the package `tacky::matrixrtc` (Tackymatrixrtc_Init),
  * the same commands under ::tacky::matrixrtc for the MatrixRTC module,

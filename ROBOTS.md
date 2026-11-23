@@ -48,7 +48,7 @@ Dates are when a decision was made; check `git log` for what landed since.
    │             and Ed25519 for Matrix chats through a gateway
    ├── tacky::livekit ─ tacky-livekit (Rust, sans-I/O): the LiveKit client,
    │             LiveKit signalling, frame E2EE and the key policy, for
-   │             MatrixRTC (tacky::matrixrtc, the same binding) and MUC2 voice
+   │             MatrixRTC (tacky::matrixrtc, the same binding) and MUX voice
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
 ```
 
@@ -264,7 +264,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   and the outbound key policy, a C ABI over tacky-crypto; the per-frame
   entry point has tacky-media's frame transform signature. Split out of
   tacky-matrixrtc in 1.3.0 (the user, 2026-11-22): MatrixRTC's Matrix side is
-  Tcl (matrixrtc.tcl), and a MUC2 voice channel (muc2voice.tcl) uses the
+  Tcl (matrixrtc.tcl), and a MUX voice channel (muxvoice.tcl) uses the
   client with no Matrix at all.
 - `ext/*`: eight stubs-linked Tcl extensions over one shared header layer
   (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,
@@ -426,7 +426,7 @@ configuration/building, and it should report enabled protocols". Each is a
 knob in `protocols.mk` (included by deps.mk and every `platforms/*.mk`),
 `?= 1`: `WITH_OMEMO`, `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`
 (since 1.3.0, the user 2026-11-22: the LiveKit client split out of
-tacky-matrixrtc, so a build without MatrixRTC keeps MUC2 voice channels),
+tacky-matrixrtc, so a build without MatrixRTC keeps MUX voice channels),
 and `WITH_MATRIXRTC`, which follows `WITH_OLM` and `WITH_LIVEKIT` unless
 named (its call keys go over Olm's to-device messages, its calls run on the
 LiveKit client; `WITH_MATRIXRTC=1` with `WITH_OLM=0` or `WITH_LIVEKIT=0` is
@@ -1893,12 +1893,12 @@ through the subscriber offer's msid track sid (`MsidTrack`).
 **The LiveKit engine (2026-11-22).** The SFU half of a call
 (WebSocket, session, pcs, tracks, mute, camera, screen share, deafening,
 speakers, the subscription gate, `<State>`) is `tacky/xmpp/modules/livekit.tcl`,
-a snit macro (`livekit_engine NS`) that matrixrtc.tcl and muc2voice.tcl each
+a snit macro (`livekit_engine NS`) that matrixrtc.tcl and muxvoice.tcl each
 expand, keeping their own `Sess` and constants (NS) and answering its hooks
 (`Live`, `SelfKey`, `PeerJid`, `LeftMember`, `JoinE2ee`, `SessJoined`,
 `SessPeers`, `TickHook`, `LeaveSignal`, `LeaveDone`, `GetKeys`, `StateExtra`, ...,
 listed in its header). It sorts before both module files, so it is defined
-first. A MUC2 voice channel uses it through `tacky::livekit` alone, so a
+first. A MUX voice channel uses it through `tacky::livekit` alone, so a
 `WITH_MATRIXRTC=0` build keeps voice channels.
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in

@@ -4,11 +4,11 @@
 # on session-initiate) so whatever the server advertises feeds straight
 # into tacky::media createPeer -ice-servers.
 #
-# The MUC2 service's TURN (since 1.3.0-beta7): when our server answers no
+# The MUX service's TURN (since 1.3.0-beta7): when our server answers no
 # services (an error, Prosody without the feature, or an empty
-# <services/>), the same request goes to the MUC2 service of our domain
+# <services/>), the same request goes to the MUX service of our domain
 # that offers XEP-0215 itself (disco#info lists both
-# https://ns.another.im/muc2/0 and urn:xmpp:extdisco:2), and its answer is
+# https://ns.another.im/mux/0 and urn:xmpp:extdisco:2), and its answer is
 # used exactly as the server's: credentials asked for, expiry, the cache,
 # relay-only. A server that lists services of its own keeps them, usable
 # or not, and a server that does not answer in time is not passed over;
@@ -24,13 +24,13 @@
 #
 # Public API:
 #   $client extdisco fetch -command $cmd
-#     Sends one extdisco iq to our server (and to the MUC2 service, as
+#     Sends one extdisco iq to our server (and to the MUX service, as
 #     above, when the server lists none). Asynchronously invokes
 #       {*}$cmd $iceServerUrls
 #     where $iceServerUrls is a list of libdatachannel URL strings,
 #     e.g. {stun:stun.example.com:3478
 #           turn:user%2Bid:hmac%2Bsig@turn.example.com:3478?transport=udp}
-#     The list is empty when neither the server nor a MUC2 service lists
+#     The list is empty when neither the server nor a MUX service lists
 #     usable entries, or the request times out.
 #
 # A service the server marks restricted and lists without a username and
@@ -110,16 +110,16 @@ snit::type tacky_extdisco {
     # asked for again.
     typevariable CACHE_PLAIN_MS   3600000
     typevariable EXPIRY_MARGIN_MS 30000
-    # The MUC2 service (the file header): the feature it shares with us,
+    # The MUX service (the file header): the feature it shares with us,
     # and the most items of the domain a walk of our own asks of.
-    typevariable NS_MUC2   https://ns.another.im/muc2/0
+    typevariable NS_MUX   https://ns.another.im/mux/0
     typevariable MAX_ITEMS 50
 
     variable client
     variable Pending        ;# id -> dict {cb timer services waiting to fallback}
     variable Counter 0
     variable Cache ""       ;# {until_us servers}, "" when nothing is kept
-    # The MUC2 service asked when the server lists nothing: its JID, "none"
+    # The MUX service asked when the server lists nothing: its JID, "none"
     # when this session's walk found none, "" not looked for yet.
     variable Service ""
     # Our own walks in flight (the call tier): id -> {left N order {..} found {..}}
@@ -216,7 +216,7 @@ snit::type tacky_extdisco {
     }
 
     # Fetch $id got no services from where it asked: from our server, the
-    # MUC2 service is asked next (the file header); from the service, the
+    # MUX service is asked next (the file header); from the service, the
     # fetch is answered with none, and the service, which failed us, is
     # looked for again by the next fetch.
     method NoServices {id} {
@@ -240,7 +240,7 @@ snit::type tacky_extdisco {
         $self Ask $id
     }
 
-    # {*}$cmd with the MUC2 service's JID, "" when there is none.
+    # {*}$cmd with the MUX service's JID, "" when there is none.
     method FindService {cmd} {
         if {$Service ne ""} {
             {*}$cmd [expr {$Service eq "none" ? "" : $Service}]
@@ -252,7 +252,7 @@ snit::type tacky_extdisco {
             set jid ""
             foreach s [$client search services] {
                 set f [dict get $s features]
-                if {$NS_MUC2 in $f && $NS in $f && [$self OurService [dict get $s jid]]} {
+                if {$NS_MUX in $f && $NS in $f && [$self OurService [dict get $s jid]]} {
                     set jid [dict get $s jid]
                     break
                 }
@@ -267,7 +267,7 @@ snit::type tacky_extdisco {
             [mymethod OnWalkItems $w] [mymethod OnWalkFailed $w] 0
     }
 
-    # Whether $j may be the MUC2 service whose TURN we take: a service
+    # Whether $j may be the MUX service whose TURN we take: a service
     # (no localpart, no resource) on our account's domain or one under it.
     # The domain's disco#items may list anything, a JID of another server
     # among them, and the service chosen hands out the relays a call's
@@ -313,7 +313,7 @@ snit::type tacky_extdisco {
         if {![info exists Walks($w)]} return
         if {[xsearch $stanza -get @type] eq "result"} {
             set f [xsearch $stanza query feature -gather @var]
-            if {$NS_MUC2 in $f && $NS in $f} { dict set Walks($w) found $jid 1 }
+            if {$NS_MUX in $f && $NS in $f} { dict set Walks($w) found $jid 1 }
         }
         dict incr Walks($w) left -1
         if {[dict get $Walks($w) left] <= 0} { $self WalkDone $w }
@@ -386,7 +386,7 @@ snit::type tacky_extdisco {
     method OnTimeout {id} {
         if {![info exists Pending($id)]} return
         jlog inform "extdisco: no response after ${TIMEOUT_MS}ms"
-        # A MUC2 service that did not answer in time is looked for again.
+        # A MUX service that did not answer in time is looked for again.
         if {[dict get $Pending($id) fallback]} { set Service "" }
         # What is in hand counts except what still waits for credentials.
         dict set Pending($id) cacheable 0

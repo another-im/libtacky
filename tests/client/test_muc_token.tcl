@@ -25,7 +25,7 @@ proc answer {iq type body} {
 }
 
 # A plain XEP-0045 room's disco#info answer to the iq IQ (join_by_link asks
-# it first, to tell a MUC2 room).
+# it first, to tell a MUX room).
 proc plain_room_info {iq} {
     answer $iq result {
         j query -ns http://jabber.org/protocol/disco#info {

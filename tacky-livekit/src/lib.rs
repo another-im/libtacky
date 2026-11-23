@@ -1,6 +1,6 @@
 //! A LiveKit client for a native device, without I/O.
 //!
-//! A call on a LiveKit SFU -- a Matrix call (MatrixRTC, MSC4143), a MUC2
+//! A call on a LiveKit SFU -- a Matrix call (MatrixRTC, MSC4143), a MUX
 //! voice channel -- runs its media through it: every participant opens one
 //! WebSocket to it for signalling and two PeerConnections, publishes its own
 //! tracks and subscribes to the others', and may encrypt each encoded frame

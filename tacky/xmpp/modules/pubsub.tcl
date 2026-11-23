@@ -149,7 +149,7 @@
 # (pubsub subscribed S N -> its kind, "" a host's, "-" none): to its kind's
 # handler, else out to the host as <Notification>. Anything else is left
 # to the dispatch chain as before (0). Several modules may follow the same
-# node (a MUC2 room's space node is both muc2's and spaces'): each kind is
+# node (a MUX room's space node is both mux's and spaces'): each kind is
 # kept beside the others and handed every notification; ForgetKind drops
 # one of them, Remember's "-" all.
 

@@ -906,7 +906,7 @@ snit::type tacky_calls {
     }
 
     # The account's live group calls left (groupcall LeaveAll: a Muji call's
-    # farewell, a MatrixRTC or MUC2 voice call's <leave/> and LiveKit leave,
+    # farewell, a MatrixRTC or MUX voice call's <leave/> and LiveKit leave,
     # <Left> with REASON and <State> ended), before a one-to-one call is
     # answered or started. A client without groupcall (the call tier) has
     # none.

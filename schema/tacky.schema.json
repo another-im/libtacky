@@ -331,9 +331,9 @@
         "mtproto_state": {"type": "MtprotoChatState", "doc": "Since 1.1.3. A kind `mtproto` row: where the chat stands."},
         "mtproto_ttl": {"type": "int", "doc": "Since 1.1.3. A kind `mtproto` row: the self-destruct timer in seconds, 0 for none."},
         "mtproto_verified": {"type": "bool", "doc": "Since 1.2.0. A kind `mtproto` row: the user marked the key compared with the peer (`mtproto verify`); a new chat is unverified."},
-        "muc2_kind": {"type": "string", "doc": "Since 1.3.0, beside muc2_room: the channel's kind, text, voice or feed."},
-        "muc2_room": {"type": "jid", "doc": "Since 1.3.0. A room row that is a MUC2 channel (its disco#info carries the https://ns.another.im/muc2/0#channel form): the MUC2 room it belongs to, so a host groups a room's channels under it (the lobby's is its own JID). Learnt from the channel's disco#info and kept in the account's store; absent for every other row."},
         "muted_until": {"type": "string"},
+        "mux_kind": {"type": "string", "doc": "Since 1.3.0-beta7, beside mux_room: the channel's kind, text, voice or feed."},
+        "mux_room": {"type": "jid", "doc": "Since 1.3.0-beta7. A room row that is a MUX channel (its disco#info carries the https://ns.another.im/mux/0#channel form): the MUX room it belongs to, so a host groups a room's channels under it (the lobby's is its own JID). Learnt from the channel's disco#info and kept in the account's store; absent for every other row."},
         "name": {"type": "string", "doc": "The room's bookmark name, else (since 1.2.1) the name the room's disco#info identity gives, kept across restarts (a bookmark `accept_invite` or `bookmarks join` wrote names none); for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
         "name_source": {"type": "string", "doc": "Since 1.1.3, for a person's row: what `name` comes from, `roster` (the user's own name for the contact), `pep` (the nick the person publishes) or `carried` (the nick a stranger's own message or subscribe carried, which nobody vouched for: show the address beside it); '' for a room's, a PM's or no name. A carried nick arrives with control and invisible format characters (bidi overrides, zero-width) taken out."},
         "nick": {"type": "string", "doc": "A room's: our own nick there, from its bookmark. A MUC PM's (`pm`): the occupant's nick in `room`."},
@@ -715,7 +715,7 @@
         "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
         "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (made for it, hidden from the chat list), rather than being held in a group chat."},
         "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
-        "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+        "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
         "mode": {"type": "string", "required": true, "doc": "`mesh`. Since 1.3.0 `sfu` for a MatrixRTC call."},
         "preview": {"type": "GroupcallPreview", "doc": "Our self-view for the whole call, empty until it is up or without the backend's `preview` capability (then each leg's `calls <VideoPreview>` is the self-view)."},
         "video": {"type": "bool", "required": true, "doc": "We joined with video."}
@@ -773,11 +773,11 @@
         "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
         "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
         "declined": {"type": "list<jid>", "doc": "Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call."},
-        "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything)."},
+        "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything)."},
         "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
         "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
         "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
-        "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+        "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
         "muted": {"type": "bool", "doc": "Since 1.3.0: our microphone is muted (set_mute)."},
         "participants": {"type": "list<GroupcallStateParticipant>", "required": true, "doc": "Every occupant announcing the call or preparing to, us left out; empty when ended."},
         "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
@@ -786,7 +786,7 @@
         "screen": {"type": "bool", "doc": "Since 1.3.0, a MatrixRTC call's: we share our screen (set_screen_share)."},
         "since": {"type": "timestamp_us", "required": true, "doc": "When we announced ourselves, 0 before."},
         "video": {"type": "bool", "required": true, "doc": "We joined with video."},
-        "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: our own voice state, the occupancy item's with our own self_mute, self_deaf and hand as we set them (set_mute, muc2voice set_deafen, set_hand)."},
+        "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: our own voice state, the occupancy item's with our own self_mute, self_deaf and hand as we set them (set_mute, muxvoice set_deafen, set_hand)."},
         "warning": {"type": "string", "required": true, "doc": "The call's last <Warning>, `\"\"` when none."}
       }
     },
@@ -804,19 +804,19 @@
         "joined": {"type": "bool", "required": true, "doc": "They have announced the call (past <preparing/>)."},
         "leg": {"type": "string", "required": true, "doc": "Our leg with them: `expected` (none yet, or we are not in the call), `connecting`, `active`, `ended` (it ended while they stay in the call) or `failed` (it failed, or the room hides their address)."},
         "nick": {"type": "string", "required": true, "doc": "Their nick in the call's room."},
-        "occupant_id": {"type": "string", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: their occupant id, what muc2voice moderate takes."},
+        "occupant_id": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: their occupant id, what muxvoice moderate takes."},
         "reason": {"type": "string", "required": true, "doc": "With `ended` or `failed`, why; `\"\"` otherwise."},
         "sas": {"type": "list<int>", "doc": "Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls <Security> gives them, sealed or not. Absent before."},
         "sas_emoji": {"type": "list<string>", "doc": "Since 1.0.7. The SAS as emoji (calls <Security> sas_emoji)."},
         "sas_names": {"type": "list<string>", "doc": "Since 1.0.7. The SAS emoji's names (calls <Security> sas_names)."},
-        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays. Since 1.3.0-beta6 a MUC2 voice channel's call's too, only while we watch it (`watching`)."},
+        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays. Since 1.3.0-beta6 a MUX voice channel's call's too, only while we watch it (`watching`)."},
         "stream": {"type": "string", "required": true, "doc": "Their incoming video: a frame stream's name, or on the host backend the track's id, or (since 1.3.0, a MatrixRTC call) on the page the track id it reported with calls media_track; `\"\"` without."},
         "trust": {"type": "string", "doc": "Since 1.0.7. With `omemo`, that device's trust (calls <Security> trust); `\"\"` with `none`."},
         "video": {"type": "bool", "required": true, "doc": "They announced a video content."},
         "video_muted": {"type": "bool", "doc": "Since 1.3.0. They turned their camera off, as audio_muted says it of the microphone."},
-        "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: their occupancy item (muted, deafened, by a moderator or themselves, camera, screen, hand, speaker)."},
+        "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: their occupancy item (muted, deafened, by a moderator or themselves, camera, screen, hand, speaker)."},
         "warning": {"type": "string", "required": true, "doc": "The leg's last calls <Warning>, cleared when its media comes up again."},
-        "watching": {"type": "bool", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: we watch their shared screen (groupcall watch_stream); their `screen` is empty otherwise."}
+        "watching": {"type": "bool", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: we watch their shared screen (groupcall watch_stream); their `screen` is empty otherwise."}
       }
     },
     "GroupcallStatus": {
@@ -827,19 +827,19 @@
         "active": {"type": "bool", "required": true, "doc": "Someone is in the call (count > 0)."},
         "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
         "joined": {"type": "bool", "required": true, "doc": "We are in it and have announced ourselves (past preparing)."},
-        "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+        "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
         "mode": {"type": "string", "required": true, "doc": "How the media flows: `mesh` (one session per pair of participants) for a Muji call; since 1.3.0 `sfu` (every participant to the call's server) for a MatrixRTC call."}
       }
     },
     "GroupcallVoice": {
-      "doc": "Since 1.3.0-beta6. A participant of a MUC2 voice channel as its occupancy node says (the component publishes it; the client-reported flags are their word, the server ones are enforced at the SFU).",
+      "doc": "Since 1.3.0-beta6. A participant of a MUX voice channel as its occupancy node says (the component publishes it; the client-reported flags are their word, the server ones are enforced at the SFU).",
       "kind": "object",
       "open": true,
       "fields": {
         "camera": {"type": "bool", "required": true, "doc": "They send their camera."},
         "hand": {"type": "bool", "required": true, "doc": "Their hand is raised (a stage channel)."},
         "hand_since": {"type": "timestamp_us", "doc": "Since when, 0 when not said."},
-        "nick": {"type": "string", "doc": "Their nick, in `muc2voice watch` rows only (a <State> row has its own)."},
+        "nick": {"type": "string", "doc": "Their nick, in `muxvoice watch` rows only (a <State> row has its own)."},
         "occupant_id": {"type": "string", "required": true, "doc": "Their occupant id in the room (XEP-0421), the occupancy item's id and their identity at the SFU."},
         "screen": {"type": "bool", "required": true, "doc": "They share their screen (the sidebar's live badge)."},
         "self_deaf": {"type": "bool", "required": true, "doc": "They say they hear nobody (<state/>)."},
@@ -958,7 +958,7 @@
       "kind": "object",
       "fields": {
         "known": {"type": "list<string>", "required": true, "doc": "Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build."},
-        "protocols": {"type": "list<string>", "required": true, "doc": "The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUC2 voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree), openpgp (OpenPGP for Delta Chat's chatmail and XEP-0373, tacky::crypto::openpgp). A later library may name more."},
+        "protocols": {"type": "list<string>", "required": true, "doc": "The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUX voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree), openpgp (OpenPGP for Delta Chat's chatmail and XEP-0373, tacky::crypto::openpgp). A later library may name more."},
         "version": {"type": "string", "required": true, "doc": "The release, as XEP-0092 answers it (::tacky::version when the host set one)."}
       }
     },
@@ -1321,7 +1321,7 @@
         "unknown_sender": {"type": "int", "doc": "Since 1.0.0-alpha12. `unreadable` only: how many of `count` came from senders the room did not name (a group chat's or a room private message's, read with no session since the room did not say who wrote it). A run stored by an older tacky reads 0."},
         "uri": {"type": "string", "doc": "`location` only (since 1.1.5): a page about the place (XEP-0080 <uri/>, http or https only), '' for none."},
         "video": {"type": "bool", "doc": "`call`; and `call_invite`: whether the inviter started it as a video call."},
-        "voice": {"type": "bool", "doc": "Since 1.3.0-beta6. `call_invite` only: an invite to a MUC2 voice channel (XEP-0482 with <voice channel/>), `room` the channel; groupcall join takes it as for any call invite. Absent otherwise."}
+        "voice": {"type": "bool", "doc": "Since 1.3.0-beta6. `call_invite` only: an invite to a MUX voice channel (XEP-0482 with <voice channel/>), `room` the channel; groupcall join takes it as for any call invite. Absent otherwise."}
       }
     },
     "MessageOwnReadReply": {
@@ -1561,260 +1561,6 @@
         "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. The user marked the key compared with the peer (`mtproto verify`)."}
       }
     },
-    "Muc2Archive": {
-      "doc": "A subscribed channel's archive bounds, as a MUC2 join answers them (XEP-0313 metadata).",
-      "kind": "object",
-      "fields": {
-        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
-        "end": {"type": "timestamp_us", "doc": "Its time; 0 for none."},
-        "end_id": {"type": "string", "doc": "The newest archived id; empty for an empty archive."},
-        "start": {"type": "timestamp_us", "doc": "Its time; 0 for none."},
-        "start_id": {"type": "string", "doc": "The oldest archived id; empty for an empty archive."}
-      }
-    },
-    "Muc2Channel": {
-      "doc": "A channel of a MUC2 room, an item of the room's space node (XEP-0503 urn:xmpp:spaces:0 on the room JID), as muc2 channels lists it.",
-      "kind": "object",
-      "fields": {
-        "autojoin": {"type": "bool", "doc": "The bookmark's autojoin (the lobby's is true)."},
-        "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
-        "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
-        "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
-        "mls": {"type": "bool", "doc": "Whether it is MLS-encrypted."},
-        "name": {"type": "string", "doc": "Its name."},
-        "node": {"type": "string", "doc": "A feed channel's pubsub node; empty for others."},
-        "position": {"type": "int", "doc": "Its place in the list."}
-      }
-    },
-    "Muc2ChannelInfo": {
-      "doc": "What a MUC2 room's or channel's disco#info says of the channel itself (the form https://ns.another.im/muc2/0#channel).",
-      "kind": "object",
-      "fields": {
-        "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
-        "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
-        "mls": {"type": "bool", "doc": "Whether the channel is MLS-encrypted."},
-        "position": {"type": "int", "doc": "Its place in the room's channel list."},
-        "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
-        "room": {"type": "jid", "required": true, "doc": "The room the channel belongs to (a client never derives it from the channel's JID)."},
-        "slow_mode": {"type": "int", "doc": "Seconds between two messages of one member; 0 for none."}
-      }
-    },
-    "Muc2ChannelSummary": {
-      "doc": "One text channel's catch-up line of a MUC2 summary.",
-      "kind": "object",
-      "fields": {
-        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
-        "last": {"type": "string", "doc": "Its newest archive id; empty for an empty archive."},
-        "mentions": {"type": "int", "doc": "Of them, those mentioning us."},
-        "unread": {"type": "int", "doc": "Messages after the given since not by us; 0 when no since was given."}
-      }
-    },
-    "Muc2Created": {
-      "doc": "What a MUC2 creation answered: the room and the channels made.",
-      "kind": "object",
-      "fields": {
-        "channels": {"type": "list<Muc2Channel>", "required": true, "doc": "The channels made (jid, kind, name)."},
-        "room": {"type": "jid", "required": true, "doc": "The room's JID."}
-      }
-    },
-    "Muc2Hat": {
-      "doc": "A hat of a MUC2 room, with MUC2's fields beside XEP-0317's.",
-      "kind": "object",
-      "fields": {
-        "hue": {"type": "double", "doc": "Its XEP-0392 hue; absent when none."},
-        "permissions": {"type": "list<string>", "doc": "The permissions it carries."},
-        "position": {"type": "int", "doc": "Its rank: a higher one outranks a lower."},
-        "title": {"type": "string", "required": true, "doc": "Its title."},
-        "uri": {"type": "string", "required": true, "doc": "Its URI."}
-      }
-    },
-    "Muc2Invite": {
-      "doc": "A MUC2 invite (a XEP-0488 token with MUC2's extension).",
-      "kind": "object",
-      "fields": {
-        "counter": {"type": "int", "doc": "Its uses as granted; 0 for unlimited."},
-        "creator": {"type": "jid", "doc": "Who made it."},
-        "delay": {"type": "int", "doc": "Its lifetime in seconds as granted."},
-        "expire": {"type": "timestamp_us", "doc": "When it expires; 0 for never."},
-        "grant": {"type": "string", "doc": "member or admin."},
-        "id": {"type": "string", "doc": "Its id, what revoke_invite takes."},
-        "label": {"type": "string", "doc": "The issuer's label."},
-        "landing_url": {"type": "string", "doc": "The https landing page carrying the link in its fragment; empty when the room gives none."},
-        "revoked": {"type": "bool", "doc": "Revoked: listed by invites, no longer admitting anyone."},
-        "scope": {"type": "jid", "doc": "The channel it opens besides the room; empty for the room alone."},
-        "token": {"type": "string", "doc": "The token; only when just made (the room keeps its hash alone)."},
-        "uri": {"type": "string", "doc": "The xmpp: link, xmpp:ROOM?join;password=TOKEN; only when just made."},
-        "uses": {"type": "int", "doc": "How many times it was used."}
-      }
-    },
-    "Muc2Joined": {
-      "doc": "A MUC2 room's answer to our native join.",
-      "kind": "object",
-      "fields": {
-        "archives": {"type": "list<Muc2Archive>", "doc": "Each subscribed channel's archive bounds."},
-        "nick": {"type": "string", "doc": "Our room-wide nick."},
-        "occupant_id": {"type": "string", "doc": "Our occupant id there (XEP-0421), the same in every channel of the room."},
-        "permissions": {"type": "Muc2Permissions", "doc": "Our permissions in the lobby."},
-        "room": {"type": "jid", "required": true, "doc": "The room's JID."},
-        "subscriptions": {"type": "list<Muc2Subscription>", "doc": "Our subscription levels."}
-      }
-    },
-    "Muc2Overwrite": {
-      "doc": "One overwrite of a MUC2 channel: a hat's or a member's allow and deny there.",
-      "kind": "object",
-      "fields": {
-        "allow": {"type": "list<string>", "doc": "Permissions allowed."},
-        "deny": {"type": "list<string>", "doc": "Permissions denied."},
-        "hat": {"type": "string", "doc": "The hat's URI; empty when jid names a member."},
-        "jid": {"type": "jid", "doc": "The member's bare JID; empty when hat names a hat."},
-        "until": {"type": "timestamp_us", "doc": "When it lapses; 0 for never. The service keeps whole seconds: set_overwrites sends it rounded down to one."}
-      }
-    },
-    "Muc2Overwrites": {
-      "doc": "A MUC2 channel's overwrites with the room's permissions version.",
-      "kind": "object",
-      "fields": {
-        "overwrites": {"type": "list<Muc2Overwrite>", "required": true, "doc": "The entries."},
-        "version": {"type": "string", "required": true, "doc": "The permissions version; set_overwrites passes it back."}
-      }
-    },
-    "Muc2Participant": {
-      "doc": "A member of a MUC2 room, as muc2 participants lists it.",
-      "kind": "object",
-      "fields": {
-        "affiliation": {"type": "string", "doc": "owner, admin, member."},
-        "hats": {"type": "list<Hat>", "doc": "The hats it wears."},
-        "jid": {"type": "jid", "doc": "Its bare JID, only when we hold view-jids; else absent."},
-        "nick": {"type": "string", "doc": "Its room-wide nick."},
-        "occupant_id": {"type": "string", "required": true, "doc": "Its occupant id."},
-        "online": {"type": "bool", "doc": "Whether it has a session in a channel."}
-      }
-    },
-    "Muc2Participants": {
-      "doc": "One page of a MUC2 room's members.",
-      "kind": "object",
-      "fields": {
-        "count": {"type": "int", "doc": "How many match, when the room says; -1 when not."},
-        "first": {"type": "string", "doc": "The page's first occupant id (XEP-0059)."},
-        "last": {"type": "string", "doc": "Its last occupant id: the next page's after."},
-        "participants": {"type": "list<Muc2Participant>", "required": true, "doc": "The page, highest hat first, then by nick."},
-        "version": {"type": "string", "doc": "The member list's version (m-N), for since."}
-      }
-    },
-    "Muc2Permission": {
-      "doc": "One permission of a MUC2 room's catalogue.",
-      "kind": "object",
-      "fields": {
-        "id": {"type": "string", "required": true, "doc": "Its id, as allow and overwrites name it."},
-        "kinds": {"type": "list<string>", "doc": "The channel kinds it applies to."},
-        "label": {"type": "string", "doc": "Its label in words (English, or the room's first)."},
-        "scope": {"type": "string", "doc": "room (never changed per channel) or channel."}
-      }
-    },
-    "Muc2Permissions": {
-      "doc": "A member's own effective permissions in a MUC2 room or channel (https://ns.another.im/muc2/perm/0 <permissions/>).",
-      "kind": "object",
-      "fields": {
-        "affiliation": {"type": "string", "doc": "Our affiliation in the room: owner, admin, member, or none for no member; empty when the service says nothing."},
-        "allow": {"type": "list<string>", "required": true, "doc": "The permission ids held (muc2-perm-0 §3)."},
-        "hats": {"type": "list<Hat>", "doc": "The hats we wear in the room by assignment."},
-        "until": {"type": "timestamp_us", "doc": "While timed out: when the timeout ends; 0 otherwise."},
-        "version": {"type": "string", "doc": "The room's permissions version; it changes with every hat, overwrite, privacy or affiliation change."}
-      }
-    },
-    "Muc2Policy": {
-      "doc": "A MUC2 service's creation policy (the XEP-0128 form https://ns.another.im/muc2/policy/0 in its disco#info).",
-      "kind": "object",
-      "fields": {
-        "create": {"type": "list<string>", "doc": "Who may create: admins, local, allowlist, token, anyone."},
-        "create_challenge": {"type": "string", "doc": "none, captcha or pow (XEP-0158)."},
-        "invite_max_lifetime": {"type": "int", "doc": "The longest an invite lives, in seconds."},
-        "invite_max_uses": {"type": "int", "doc": "The most uses of one invite; 0 for no bound."},
-        "local_domains": {"type": "list<string>", "doc": "The domains `local` means."},
-        "max_rooms_per_user": {"type": "int", "doc": "Live rooms one user may have created; 0 for no bound."},
-        "rules_url": {"type": "string", "doc": "Rules a creator must accept (create's rules_accepted); empty for none."},
-        "slug_max_length": {"type": "int", "doc": "The longest room or channel address."}
-      }
-    },
-    "Muc2Preview": {
-      "doc": "The card an invite token shows before joining (the form https://ns.another.im/muc2/0#room-info).",
-      "kind": "object",
-      "fields": {
-        "avatar": {"type": "string", "doc": "Its avatar's hash; empty for none."},
-        "description": {"type": "string", "doc": "Its description."},
-        "expire": {"type": "timestamp_us", "doc": "When the invite expires; 0 for never."},
-        "inviter": {"type": "string", "doc": "The issuer's nick."},
-        "members": {"type": "int", "doc": "Its member count."},
-        "name": {"type": "string", "doc": "The room's name."},
-        "online": {"type": "int", "doc": "Members online."},
-        "scope": {"type": "jid", "doc": "The channel the invite opens; empty for the room."}
-      }
-    },
-    "Muc2Room": {
-      "doc": "A MUC2 room or channel described by its disco#info (muc2 room).",
-      "kind": "object",
-      "fields": {
-        "affiliation": {"type": "string", "doc": "Our own affiliation in the room, from our <permissions/> there (room JIDs only): owner, admin or member; empty when we are no member (or the room told nothing)."},
-        "channel": {"type": "Muc2ChannelInfo", "doc": "The channel's own form; absent when the answer carries none."},
-        "channels": {"type": "int", "doc": "How many channels the room has."},
-        "description": {"type": "string", "doc": "The room's description (muc#roominfo_description)."},
-        "features": {"type": "list<string>", "doc": "Every disco feature it advertises."},
-        "hats": {"type": "list<Hat>", "doc": "The hats we wear in the room by assignment, from our <permissions/> there (room JIDs only)."},
-        "invite_create": {"type": "string", "doc": "Who may make invites: admins, moderators, members or hats:URI."},
-        "is_room": {"type": "bool", "doc": "True for a room JID (its lobby), false for one of its other channels."},
-        "jid": {"type": "jid", "required": true, "doc": "The JID asked."},
-        "join_model": {"type": "string", "doc": "A room's join model: open, knock, invite or closed."},
-        "member": {"type": "bool", "doc": "Whether we are a member of the room, from our <permissions/> there (room JIDs only; absent for a channel)."},
-        "members": {"type": "int", "doc": "A room's member count."},
-        "mls": {"type": "bool", "doc": "Whether the room uses MLS."},
-        "name": {"type": "string", "doc": "Its name (the room's, for a room; \"Room · channel\" for a channel)."},
-        "online": {"type": "int", "doc": "A room's members with a session."},
-        "public": {"type": "bool", "doc": "Listed publicly (muc_public)."},
-        "token_invite": {"type": "bool", "doc": "The room hands out XEP-0488 invite links (urn:xmpp:muc-token-invite:0): a ?join;password= link's token is redeemed by muc2 join -token."}
-      }
-    },
-    "Muc2RoomItem": {
-      "doc": "A public MUC2 room as a service lists it (disco#items node https://ns.another.im/muc2/0#rooms).",
-      "kind": "object",
-      "fields": {
-        "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
-        "name": {"type": "string", "doc": "Its name."}
-      }
-    },
-    "Muc2Service": {
-      "doc": "A MUC2 service (https://ns.another.im/muc2/0) of the account's server, as muc2 services finds it.",
-      "kind": "object",
-      "fields": {
-        "jid": {"type": "jid", "required": true, "doc": "The service's JID."},
-        "may_create": {"type": "bool", "doc": "Whether this account may create a room there now without a creation token: the per-requester feature https://ns.another.im/muc2/0#create."},
-        "name": {"type": "string", "doc": "Its disco#info identity's name."},
-        "policy": {"type": "Muc2Policy", "doc": "The service's creation policy form (https://ns.another.im/muc2/policy/0); absent when it gives none."}
-      }
-    },
-    "Muc2Subscription": {
-      "doc": "What of one MUC2 channel reaches the member's bare JID.",
-      "kind": "object",
-      "fields": {
-        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
-        "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."}
-      }
-    },
-    "Muc2VoiceInfo": {
-      "doc": "Since 1.3.0-beta6. A MUC2 voice channel's disco#info form https://ns.another.im/muc2/voice/0#info.",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "e2ee": {"type": "string", "required": true, "doc": "The media's end-to-end encryption: `none` (the SFU operator hears everything; show it), `mls` (not joined by this release)."},
-        "max": {"type": "int", "required": true, "doc": "How many it takes, 0 when not said."},
-        "name": {"type": "string", "required": true, "doc": "Its name (the conference identity's)."},
-        "participants": {"type": "int", "required": true, "doc": "How many are in it."},
-        "room": {"type": "jid", "required": true, "doc": "The MUC2 room it belongs to."},
-        "screen": {"type": "bool", "required": true, "doc": "Screen sharing is allowed."},
-        "stage": {"type": "bool", "required": true, "doc": "A stage: only speakers speak, the others raise a hand."},
-        "transport": {"type": "string", "required": true, "doc": "`livekit`; `none` while the service has no media server (grey the channel out: a join answers sfu-down)."},
-        "video": {"type": "bool", "required": true, "doc": "Cameras are allowed."}
-      }
-    },
     "MucFound": {
       "doc": "Since 1.2.0: a room member found by muc search.",
       "kind": "object",
@@ -1949,6 +1695,260 @@
         "events": {"type": "list<string>", "required": true, "doc": "The event nodes, by their last part: presence, messages, affiliations, subscribers, config, subject, system."},
         "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
         "nick": {"type": "string", "required": true, "doc": "The nick of the subscription."}
+      }
+    },
+    "MuxArchive": {
+      "doc": "A subscribed channel's archive bounds, as a MUX join answers them (XEP-0313 metadata).",
+      "kind": "object",
+      "fields": {
+        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+        "end": {"type": "timestamp_us", "doc": "Its time; 0 for none."},
+        "end_id": {"type": "string", "doc": "The newest archived id; empty for an empty archive."},
+        "start": {"type": "timestamp_us", "doc": "Its time; 0 for none."},
+        "start_id": {"type": "string", "doc": "The oldest archived id; empty for an empty archive."}
+      }
+    },
+    "MuxChannel": {
+      "doc": "A channel of a MUX room, an item of the room's space node (XEP-0503 urn:xmpp:spaces:0 on the room JID), as mux channels lists it.",
+      "kind": "object",
+      "fields": {
+        "autojoin": {"type": "bool", "doc": "The bookmark's autojoin (the lobby's is true)."},
+        "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
+        "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
+        "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
+        "mls": {"type": "bool", "doc": "Whether it is MLS-encrypted."},
+        "name": {"type": "string", "doc": "Its name."},
+        "node": {"type": "string", "doc": "A feed channel's pubsub node; empty for others."},
+        "position": {"type": "int", "doc": "Its place in the list."}
+      }
+    },
+    "MuxChannelInfo": {
+      "doc": "What a MUX room's or channel's disco#info says of the channel itself (the form https://ns.another.im/mux/0#channel).",
+      "kind": "object",
+      "fields": {
+        "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
+        "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
+        "mls": {"type": "bool", "doc": "Whether the channel is MLS-encrypted."},
+        "position": {"type": "int", "doc": "Its place in the room's channel list."},
+        "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
+        "room": {"type": "jid", "required": true, "doc": "The room the channel belongs to (a client never derives it from the channel's JID)."},
+        "slow_mode": {"type": "int", "doc": "Seconds between two messages of one member; 0 for none."}
+      }
+    },
+    "MuxChannelSummary": {
+      "doc": "One text channel's catch-up line of a MUX summary.",
+      "kind": "object",
+      "fields": {
+        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+        "last": {"type": "string", "doc": "Its newest archive id; empty for an empty archive."},
+        "mentions": {"type": "int", "doc": "Of them, those mentioning us."},
+        "unread": {"type": "int", "doc": "Messages after the given since not by us; 0 when no since was given."}
+      }
+    },
+    "MuxCreated": {
+      "doc": "What a MUX creation answered: the room and the channels made.",
+      "kind": "object",
+      "fields": {
+        "channels": {"type": "list<MuxChannel>", "required": true, "doc": "The channels made (jid, kind, name)."},
+        "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+      }
+    },
+    "MuxHat": {
+      "doc": "A hat of a MUX room, with MUX's fields beside XEP-0317's.",
+      "kind": "object",
+      "fields": {
+        "hue": {"type": "double", "doc": "Its XEP-0392 hue; absent when none."},
+        "permissions": {"type": "list<string>", "doc": "The permissions it carries."},
+        "position": {"type": "int", "doc": "Its rank: a higher one outranks a lower."},
+        "title": {"type": "string", "required": true, "doc": "Its title."},
+        "uri": {"type": "string", "required": true, "doc": "Its URI."}
+      }
+    },
+    "MuxInvite": {
+      "doc": "A MUX invite (a XEP-0488 token with MUX's extension).",
+      "kind": "object",
+      "fields": {
+        "counter": {"type": "int", "doc": "Its uses as granted; 0 for unlimited."},
+        "creator": {"type": "jid", "doc": "Who made it."},
+        "delay": {"type": "int", "doc": "Its lifetime in seconds as granted."},
+        "expire": {"type": "timestamp_us", "doc": "When it expires; 0 for never."},
+        "grant": {"type": "string", "doc": "member or admin."},
+        "id": {"type": "string", "doc": "Its id, what revoke_invite takes."},
+        "label": {"type": "string", "doc": "The issuer's label."},
+        "landing_url": {"type": "string", "doc": "The https landing page carrying the link in its fragment; empty when the room gives none."},
+        "revoked": {"type": "bool", "doc": "Revoked: listed by invites, no longer admitting anyone."},
+        "scope": {"type": "jid", "doc": "The channel it opens besides the room; empty for the room alone."},
+        "token": {"type": "string", "doc": "The token; only when just made (the room keeps its hash alone)."},
+        "uri": {"type": "string", "doc": "The xmpp: link, xmpp:ROOM?join;password=TOKEN; only when just made."},
+        "uses": {"type": "int", "doc": "How many times it was used."}
+      }
+    },
+    "MuxJoined": {
+      "doc": "A MUX room's answer to our native join.",
+      "kind": "object",
+      "fields": {
+        "archives": {"type": "list<MuxArchive>", "doc": "Each subscribed channel's archive bounds."},
+        "nick": {"type": "string", "doc": "Our room-wide nick."},
+        "occupant_id": {"type": "string", "doc": "Our occupant id there (XEP-0421), the same in every channel of the room."},
+        "permissions": {"type": "MuxPermissions", "doc": "Our permissions in the lobby."},
+        "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+        "subscriptions": {"type": "list<MuxSubscription>", "doc": "Our subscription levels."}
+      }
+    },
+    "MuxOverwrite": {
+      "doc": "One overwrite of a MUX channel: a hat's or a member's allow and deny there.",
+      "kind": "object",
+      "fields": {
+        "allow": {"type": "list<string>", "doc": "Permissions allowed."},
+        "deny": {"type": "list<string>", "doc": "Permissions denied."},
+        "hat": {"type": "string", "doc": "The hat's URI; empty when jid names a member."},
+        "jid": {"type": "jid", "doc": "The member's bare JID; empty when hat names a hat."},
+        "until": {"type": "timestamp_us", "doc": "When it lapses; 0 for never. The service keeps whole seconds: set_overwrites sends it rounded down to one."}
+      }
+    },
+    "MuxOverwrites": {
+      "doc": "A MUX channel's overwrites with the room's permissions version.",
+      "kind": "object",
+      "fields": {
+        "overwrites": {"type": "list<MuxOverwrite>", "required": true, "doc": "The entries."},
+        "version": {"type": "string", "required": true, "doc": "The permissions version; set_overwrites passes it back."}
+      }
+    },
+    "MuxParticipant": {
+      "doc": "A member of a MUX room, as mux participants lists it.",
+      "kind": "object",
+      "fields": {
+        "affiliation": {"type": "string", "doc": "owner, admin, member."},
+        "hats": {"type": "list<Hat>", "doc": "The hats it wears."},
+        "jid": {"type": "jid", "doc": "Its bare JID, only when we hold view-jids; else absent."},
+        "nick": {"type": "string", "doc": "Its room-wide nick."},
+        "occupant_id": {"type": "string", "required": true, "doc": "Its occupant id."},
+        "online": {"type": "bool", "doc": "Whether it has a session in a channel."}
+      }
+    },
+    "MuxParticipants": {
+      "doc": "One page of a MUX room's members.",
+      "kind": "object",
+      "fields": {
+        "count": {"type": "int", "doc": "How many match, when the room says; -1 when not."},
+        "first": {"type": "string", "doc": "The page's first occupant id (XEP-0059)."},
+        "last": {"type": "string", "doc": "Its last occupant id: the next page's after."},
+        "participants": {"type": "list<MuxParticipant>", "required": true, "doc": "The page, highest hat first, then by nick."},
+        "version": {"type": "string", "doc": "The member list's version (m-N), for since."}
+      }
+    },
+    "MuxPermission": {
+      "doc": "One permission of a MUX room's catalogue.",
+      "kind": "object",
+      "fields": {
+        "id": {"type": "string", "required": true, "doc": "Its id, as allow and overwrites name it."},
+        "kinds": {"type": "list<string>", "doc": "The channel kinds it applies to."},
+        "label": {"type": "string", "doc": "Its label in words (English, or the room's first)."},
+        "scope": {"type": "string", "doc": "room (never changed per channel) or channel."}
+      }
+    },
+    "MuxPermissions": {
+      "doc": "A member's own effective permissions in a MUX room or channel (https://ns.another.im/mux/perm/0 <permissions/>).",
+      "kind": "object",
+      "fields": {
+        "affiliation": {"type": "string", "doc": "Our affiliation in the room: owner, admin, member, or none for no member; empty when the service says nothing."},
+        "allow": {"type": "list<string>", "required": true, "doc": "The permission ids held (mux-perm-0 §3)."},
+        "hats": {"type": "list<Hat>", "doc": "The hats we wear in the room by assignment."},
+        "until": {"type": "timestamp_us", "doc": "While timed out: when the timeout ends; 0 otherwise."},
+        "version": {"type": "string", "doc": "The room's permissions version; it changes with every hat, overwrite, privacy or affiliation change."}
+      }
+    },
+    "MuxPolicy": {
+      "doc": "A MUX service's creation policy (the XEP-0128 form https://ns.another.im/mux/policy/0 in its disco#info).",
+      "kind": "object",
+      "fields": {
+        "create": {"type": "list<string>", "doc": "Who may create: admins, local, allowlist, token, anyone."},
+        "create_challenge": {"type": "string", "doc": "none, captcha or pow (XEP-0158)."},
+        "invite_max_lifetime": {"type": "int", "doc": "The longest an invite lives, in seconds."},
+        "invite_max_uses": {"type": "int", "doc": "The most uses of one invite; 0 for no bound."},
+        "local_domains": {"type": "list<string>", "doc": "The domains `local` means."},
+        "max_rooms_per_user": {"type": "int", "doc": "Live rooms one user may have created; 0 for no bound."},
+        "rules_url": {"type": "string", "doc": "Rules a creator must accept (create's rules_accepted); empty for none."},
+        "slug_max_length": {"type": "int", "doc": "The longest room or channel address."}
+      }
+    },
+    "MuxPreview": {
+      "doc": "The card an invite token shows before joining (the form https://ns.another.im/mux/0#room-info).",
+      "kind": "object",
+      "fields": {
+        "avatar": {"type": "string", "doc": "Its avatar's hash; empty for none."},
+        "description": {"type": "string", "doc": "Its description."},
+        "expire": {"type": "timestamp_us", "doc": "When the invite expires; 0 for never."},
+        "inviter": {"type": "string", "doc": "The issuer's nick."},
+        "members": {"type": "int", "doc": "Its member count."},
+        "name": {"type": "string", "doc": "The room's name."},
+        "online": {"type": "int", "doc": "Members online."},
+        "scope": {"type": "jid", "doc": "The channel the invite opens; empty for the room."}
+      }
+    },
+    "MuxRoom": {
+      "doc": "A MUX room or channel described by its disco#info (mux room).",
+      "kind": "object",
+      "fields": {
+        "affiliation": {"type": "string", "doc": "Our own affiliation in the room, from our <permissions/> there (room JIDs only): owner, admin or member; empty when we are no member (or the room told nothing)."},
+        "channel": {"type": "MuxChannelInfo", "doc": "The channel's own form; absent when the answer carries none."},
+        "channels": {"type": "int", "doc": "How many channels the room has."},
+        "description": {"type": "string", "doc": "The room's description (muc#roominfo_description)."},
+        "features": {"type": "list<string>", "doc": "Every disco feature it advertises."},
+        "hats": {"type": "list<Hat>", "doc": "The hats we wear in the room by assignment, from our <permissions/> there (room JIDs only)."},
+        "invite_create": {"type": "string", "doc": "Who may make invites: admins, moderators, members or hats:URI."},
+        "is_room": {"type": "bool", "doc": "True for a room JID (its lobby), false for one of its other channels."},
+        "jid": {"type": "jid", "required": true, "doc": "The JID asked."},
+        "join_model": {"type": "string", "doc": "A room's join model: open, knock, invite or closed."},
+        "member": {"type": "bool", "doc": "Whether we are a member of the room, from our <permissions/> there (room JIDs only; absent for a channel)."},
+        "members": {"type": "int", "doc": "A room's member count."},
+        "mls": {"type": "bool", "doc": "Whether the room uses MLS."},
+        "name": {"type": "string", "doc": "Its name (the room's, for a room; \"Room · channel\" for a channel)."},
+        "online": {"type": "int", "doc": "A room's members with a session."},
+        "public": {"type": "bool", "doc": "Listed publicly (muc_public)."},
+        "token_invite": {"type": "bool", "doc": "The room hands out XEP-0488 invite links (urn:xmpp:muc-token-invite:0): a ?join;password= link's token is redeemed by mux join -token."}
+      }
+    },
+    "MuxRoomItem": {
+      "doc": "A public MUX room as a service lists it (disco#items node https://ns.another.im/mux/0#rooms).",
+      "kind": "object",
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
+        "name": {"type": "string", "doc": "Its name."}
+      }
+    },
+    "MuxService": {
+      "doc": "A MUX service (https://ns.another.im/mux/0) of the account's server, as mux services finds it.",
+      "kind": "object",
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "The service's JID."},
+        "may_create": {"type": "bool", "doc": "Whether this account may create a room there now without a creation token: the per-requester feature https://ns.another.im/mux/0#create."},
+        "name": {"type": "string", "doc": "Its disco#info identity's name."},
+        "policy": {"type": "MuxPolicy", "doc": "The service's creation policy form (https://ns.another.im/mux/policy/0); absent when it gives none."}
+      }
+    },
+    "MuxSubscription": {
+      "doc": "What of one MUX channel reaches the member's bare JID.",
+      "kind": "object",
+      "fields": {
+        "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+        "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."}
+      }
+    },
+    "MuxVoiceInfo": {
+      "doc": "Since 1.3.0-beta6. A MUX voice channel's disco#info form https://ns.another.im/mux/voice/0#info.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "e2ee": {"type": "string", "required": true, "doc": "The media's end-to-end encryption: `none` (the SFU operator hears everything; show it), `mls` (not joined by this release)."},
+        "max": {"type": "int", "required": true, "doc": "How many it takes, 0 when not said."},
+        "name": {"type": "string", "required": true, "doc": "Its name (the conference identity's)."},
+        "participants": {"type": "int", "required": true, "doc": "How many are in it."},
+        "room": {"type": "jid", "required": true, "doc": "The MUX room it belongs to."},
+        "screen": {"type": "bool", "required": true, "doc": "Screen sharing is allowed."},
+        "stage": {"type": "bool", "required": true, "doc": "A stage: only speakers speak, the others raise a hand."},
+        "transport": {"type": "string", "required": true, "doc": "`livekit`; `none` while the service has no media server (grey the channel out: a join answers sfu-down)."},
+        "video": {"type": "bool", "required": true, "doc": "Cameras are allowed."}
       }
     },
     "Node": {
@@ -5921,13 +5921,13 @@
       }
     },
     "extdisco": {
-      "doc": "XEP-0215 external services (STUN/TURN) from our server, or from the domain's MUC2 service where the server lists none (since 1.3.0-beta7).",
+      "doc": "XEP-0215 external services (STUN/TURN) from our server, or from the domain's MUX service where the server lists none (since 1.3.0-beta7).",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/extdisco.tcl"],
       "methods": {
         "fetch": {
           "kind": "request",
-          "doc": "Ask our server for its XEP-0215 external services. Since 1.3.0-beta7, when the server lists none (an error, as a server without the feature answers, or an empty `<services/>`), the same is asked of the MUC2 service of the account's domain whose disco#info lists both `https://ns.another.im/muc2/0` and `urn:xmpp:extdisco:2` (the first in the domain's disco#items that is on the account's domain or a domain under it: an item of another server is never asked), and its answer is used as the server's would be, by this method and by calls and direct file transfers alike: its restricted services' credentials asked of it, its expiry, the kept answer, `ice_relay_only`. A server that lists services of its own keeps them, usable or not, and one that does not answer in time is not passed over: the two are never mixed. A client in the call tier finds the service with its own disco#items and disco#info walk within the fetch.",
+          "doc": "Ask our server for its XEP-0215 external services. Since 1.3.0-beta7, when the server lists none (an error, as a server without the feature answers, or an empty `<services/>`), the same is asked of the MUX service of the account's domain whose disco#info lists both `https://ns.another.im/mux/0` and `urn:xmpp:extdisco:2` (the first in the domain's disco#items that is on the account's domain or a domain under it: an item of another server is never asked), and its answer is used as the server's would be, by this method and by calls and direct file transfers alike: its restricted services' credentials asked of it, its expiry, the kept answer, `ice_relay_only`. A server that lists services of its own keeps them, usable or not, and one that does not answer in time is not passed over: the two are never mixed. A client in the call tier finds the service with its own disco#items and disco#info walk within the fetch.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -6479,7 +6479,7 @@
       }
     },
     "groupcall": {
-      "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's <invite/>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a <Warning>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries https://ns.another.im/matrix-rtc/0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get, since 1.3.0 set_mute, and set_screen_share for it alone; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.6); without them `start` and `join` refuse. Since 1.3.0-beta6 a MUC2 voice channel (a channel whose disco#info says https://ns.another.im/muc2/voice/0, the MUC2 service's docs/protocol/muc2-voice-0.md) is a group call the same way: its token from the channel (<join/>), its media on the LiveKit SFU the token names (the LiveKit client, tacky::livekit, as a MatrixRTC call's, without the MatrixRTC module: camera and screen share as there), its participants the channel's occupancy node, frame E2EE none (a channel that encrypts is refused); its events carry `kind` `muc2voice`, its <State> rows `voice` and `occupant_id`, and `invite` sends XEP-0482 with <voice/>. The voice-only verbs are module muc2voice's.",
+      "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's <invite/>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a <Warning>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries https://ns.another.im/matrix-rtc/0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get, since 1.3.0 set_mute, and set_screen_share for it alone; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.6); without them `start` and `join` refuse. Since 1.3.0-beta6 a MUX voice channel (a channel whose disco#info says https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md) is a group call the same way: its token from the channel (<join/>), its media on the LiveKit SFU the token names (the LiveKit client, tacky::livekit, as a MatrixRTC call's, without the MatrixRTC module: camera and screen share as there), its participants the channel's occupancy node, frame E2EE none (a channel that encrypts is refused); its events carry `kind` `muxvoice`, its <State> rows `voice` and `occupant_id`, and `invite` sends XEP-0482 with <voice/>. The voice-only verbs are module muxvoice's.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/groupcall.tcl"],
       "methods": {
@@ -6636,7 +6636,7 @@
         },
         "watch_stream": {
           "kind": "request",
-          "doc": "Watch a member's shared screen in a MUC2 voice channel's call, or stop (since 1.3.0-beta6; Discord's \"Watch\"): a voice channel shows a screen only to whoever asks, while microphones and cameras come by themselves. The member is named by occupant_id (exact, as the <State> rows carry it) or by nick (the first member with it). Enabled, the member's screen tracks (its video and its sound, the sound not while deafened) are subscribed at the call's server, and <StreamWatch> -watching 1 names its stream once it plays; disabled, they are unsubscribed and <StreamWatch> -watching 0. A watch lasts until it is stopped, the share ends, the member or we leave, or a full rejoin; several screens may be watched at once. Errors: outside a call we are in, on another call (`watch_stream: a MUC2 voice channel's call only`), and `not-sharing` ({TACKY GROUPCALL NOT_SHARING}) when the member shares no screen.",
+          "doc": "Watch a member's shared screen in a MUX voice channel's call, or stop (since 1.3.0-beta6; Discord's \"Watch\"): a voice channel shows a screen only to whoever asks, while microphones and cameras come by themselves. The member is named by occupant_id (exact, as the <State> rows carry it) or by nick (the first member with it). Enabled, the member's screen tracks (its video and its sound, the sound not while deafened) are subscribed at the call's server, and <StreamWatch> -watching 1 names its stream once it plays; disabled, they are unsubscribed and <StreamWatch> -watching 0. A watch lasts until it is stopped, the share ends, the member or we leave, or a full rejoin; several screens may be watched at once. Errors: outside a call we are in, on another call (`watch_stream: a MUX voice channel's call only`), and `not-sharing` ({TACKY GROUPCALL NOT_SHARING}) when the member shares no screen.",
           "since": "1.3.0-beta6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6655,7 +6655,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "levels": {"type": "list<GroupcallLevel>", "required": true, "doc": "Each participant whose level is known (a Muji call) or who speaks (a MatrixRTC call); one left out is silent or not known."},
             "self": {"type": "double", "required": true, "doc": "Ours, 0 to 1; -1 when not known (a Muji call with no leg up, or a backend that does not measure)."}
           }
@@ -6670,7 +6670,7 @@
             "count": {"type": "int", "required": true, "doc": "Participants, us included."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
             "joined": {"type": "bool", "required": true, "doc": "We are in it."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."}
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."}
           }
         },
         "Invited": {
@@ -6682,7 +6682,7 @@
             "from": {"type": "jid", "required": true, "doc": "The inviter's bare JID, `\"\"` when the room hides it."},
             "id": {"type": "string", "doc": "Since 1.2.0. The invite message's id (Message.id) in `chat`, what `groupcall join -message_id` and `decline -id` take."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The invite message's timestamp."},
             "video": {"type": "bool", "required": true, "doc": "Whether it is a video call."}
           }
@@ -6695,7 +6695,7 @@
             "chat": {"type": "jid", "doc": "The chat the call belongs to (see GroupcallCall.chat); absent when none."},
             "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."}
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."}
           }
         },
         "Left": {
@@ -6705,7 +6705,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "doc": "The chat the call belongs to (see GroupcallCall.chat); absent when none."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "reason": {"type": "string", "required": true, "doc": "`left`, `left the room`, `disconnected`, or why the join failed: `not connected`, `you are not on this call's guest list`, `the call has ended`, `you are not allowed into this call`, `the room never showed our call presence`, `media backend failed: ...`, ...; since 1.3.0 `declined` when the peer of a MatrixRTC call we started in a Matrix DM declined our ring (MSC4310; the chat's call row reads declined)."}
           }
         },
@@ -6715,7 +6715,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "nick": {"type": "string", "required": true, "doc": "Their nick in the call's room. For a MatrixRTC call, their Matrix user id."},
             "peer": {"type": "jid", "required": true, "doc": "Their real full JID. For a MatrixRTC call, their Matrix user's JID at the gateway (bare)."},
             "sid": {"type": "string", "required": true, "doc": "The leg's calls sid. For a MatrixRTC call, their LiveKit identity (no calls leg)."},
@@ -6728,7 +6728,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "nick": {"type": "string", "required": true, "doc": "Their nick."},
             "peer": {"type": "jid", "required": true, "doc": "Their real full JID, `\"\"` when the room hid it."},
             "reason": {"type": "string", "required": true, "doc": "`left the call` when they are out of it; anything else (`session ended`, a failure's reason) means the leg ended while they still announce the call."},
@@ -6736,13 +6736,13 @@
           }
         },
         "ScreenShare": {
-          "doc": "Someone in a MatrixRTC call started or stopped sharing a screen (since 1.3.0): ours after set_screen_share, a participant's as the call's server says their screen-share track came, went or was muted. Their screen's stream is GroupcallStateParticipant.screen once it plays. In a MUC2 voice channel's call (since 1.3.0-beta6) it fires as well, watched or not, and the screen plays only once watched (watch_stream, <StreamWatch>).",
+          "doc": "Someone in a MatrixRTC call started or stopped sharing a screen (since 1.3.0): ours after set_screen_share, a participant's as the call's server says their screen-share track came, went or was muted. Their screen's stream is GroupcallStateParticipant.screen once it plays. In a MUX voice channel's call (since 1.3.0-beta6) it fires as well, watched or not, and the screen plays only once watched (watch_stream, <StreamWatch>).",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "enabled": {"type": "bool", "required": true, "doc": "Sharing (1) or stopped (0)."},
             "jid": {"type": "jid", "required": true, "doc": "The call's id."},
-            "kind": {"type": "string", "doc": "`matrixrtc`, or (since 1.3.0-beta6) `muc2voice`."},
+            "kind": {"type": "string", "doc": "`matrixrtc`, or (since 1.3.0-beta6) `muxvoice`."},
             "nick": {"type": "string", "required": true, "doc": "Their Matrix user id (ours for our own)."},
             "peer": {"type": "jid", "required": true, "doc": "Their Matrix user's JID at the gateway (bare); our own bare JID for ours."},
             "self": {"type": "bool", "required": true, "doc": "It is our own screen."},
@@ -6755,7 +6755,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The chat it was started from."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "reason": {"type": "string", "required": true, "doc": "Why, in words for the user."}
           }
         },
@@ -6767,7 +6767,7 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat it was started from."},
             "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."}
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."}
           }
         },
         "State": {
@@ -6779,11 +6779,11 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
             "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
             "declined": {"type": "list<jid>", "doc": "Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call."},
-            "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything)."},
+            "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything)."},
             "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
             "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "muted": {"type": "bool", "doc": "Since 1.3.0: our microphone is muted (set_mute)."},
             "participants": {"type": "list<GroupcallStateParticipant>", "required": true, "doc": "Every occupant announcing the call or preparing to, us left out; empty when ended."},
             "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
@@ -6792,17 +6792,17 @@
             "screen": {"type": "bool", "doc": "Since 1.3.0, a MatrixRTC call's: we share our screen (set_screen_share)."},
             "since": {"type": "timestamp_us", "required": true, "doc": "When we announced ourselves, 0 before."},
             "video": {"type": "bool", "required": true, "doc": "We joined with video."},
-            "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUC2 voice channel's call: our own voice state, the occupancy item's with our own self_mute, self_deaf and hand as we set them (set_mute, muc2voice set_deafen, set_hand)."},
+            "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: our own voice state, the occupancy item's with our own self_mute, self_deaf and hand as we set them (set_mute, muxvoice set_deafen, set_hand)."},
             "warning": {"type": "string", "required": true, "doc": "The call's last <Warning>, `\"\"` when none."}
           }
         },
         "StreamWatch": {
-          "doc": "A member's shared screen is watched or no longer (since 1.3.0-beta6, a MUC2 voice channel's call; watch_stream): watching 1 once its video plays, with the stream the host renders (the participant row's `screen`); watching 0 when the watch ends: we stopped it, the member stopped sharing (then also <ScreenShare> off), left, or we left the call or rejoined it.",
+          "doc": "A member's shared screen is watched or no longer (since 1.3.0-beta6, a MUX voice channel's call; watch_stream): watching 1 once its video plays, with the stream the host renders (the participant row's `screen`); watching 0 when the watch ends: we stopped it, the member stopped sharing (then also <ScreenShare> off), left, or we left the call or rejoined it.",
           "since": "1.3.0-beta6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID."},
-            "kind": {"type": "string", "doc": "`muc2voice`."},
+            "kind": {"type": "string", "doc": "`muxvoice`."},
             "nick": {"type": "string", "required": true, "doc": "The sharer's nick, as their <State> row names them."},
             "occupant_id": {"type": "string", "required": true, "doc": "The sharer's occupant id, as their <State> row's occupant_id: the tile the stream belongs to when two members share a nick."},
             "stream": {"type": "string", "required": true, "doc": "Their screen's incoming video, as GroupcallStateParticipant.screen names it; `\"\"` with watching 0."},
@@ -6825,9 +6825,9 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "code": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's warning in one word: `no-focus` (nobody is in the call and the gateway names no server to hold one), `no-e2ee` (this device's media cannot encrypt the call's frames), `focus-untrusted` (the call's server is not one this device dials: not https or wss, credentials in its URL, or a private address while matrix_rtc_private_focus is not 1), `call-crossed` (a legacy Matrix call and a MatrixRTC call met in one DM: the second was turned away, or our unanswered legacy call gave way to the peer's MatrixRTC call, which is joined). Since 1.3.0-beta6, a MUC2 voice channel's (kind muc2voice): `not-member`, `banned`, `channel-full`, `sfu-down` (the service has no media server or it did not answer), `resource-constraint` (too many joins), `no-e2ee` (the channel encrypts in a way this device cannot yet), `focus-untrusted` (the SFU named is no address this device dials), else the stanza error's condition."},
+            "code": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's warning in one word: `no-focus` (nobody is in the call and the gateway names no server to hold one), `no-e2ee` (this device's media cannot encrypt the call's frames), `focus-untrusted` (the call's server is not one this device dials: not https or wss, credentials in its URL, or a private address while matrix_rtc_private_focus is not 1), `call-crossed` (a legacy Matrix call and a MatrixRTC call met in one DM: the second was turned away, or our unanswered legacy call gave way to the peer's MatrixRTC call, which is joined). Since 1.3.0-beta6, a MUX voice channel's (kind muxvoice): `not-member`, `banned`, `channel-full`, `sfu-down` (the service has no media server or it did not answer), `resource-constraint` (too many joins), `no-e2ee` (the channel encrypts in a way this device cannot yet), `focus-untrusted` (the SFU named is no address this device dials), else the stanza error's condition."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
-            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muc2voice` for a MUC2 voice channel's (muc2voice); absent for a Muji call."},
+            "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "reason": {"type": "string", "required": true, "doc": "In words for the user: a participant whose JID the room hides (no session can be made with them), a camera that did not open, since 1.2.1 an answer to the call's chat withheld because nothing there can read it encrypted (`the contact's client cannot receive an encrypted call invite, ...`), ..."}
           }
         }
@@ -9782,7 +9782,7 @@
       "methods": {
         "accept_invite": {
           "kind": "request",
-          "doc": "Accept the group chat invite stored as a message (content type `invite`), named by its chat and id: the room is bookmarked with autojoin and the password the invite carried, so it is joined. The password is kept with the stored invite and is not in its content (`message` rows); the muc `<Invite>` event of the same invitation carries it, for a host that joins by hand. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Since 1.2.1 a join the room refuses for good (not a wait-type or passing condition) takes the bookmark back to what it was, none when accepting made it, and the invites read `pending` again. Since 1.3.0 an invite carrying a password asks the room's disco#info first (unless the room is known as a MUC2 one): a MUC2 room's password is its invite token, redeemed by muc2 join, and the room is bookmarked without it, so the token is not kept in the bookmark; a refused native join bookmarks nothing and the invite reads `pending` still. Does nothing for a row that is not an invite.",
+          "doc": "Accept the group chat invite stored as a message (content type `invite`), named by its chat and id: the room is bookmarked with autojoin and the password the invite carried, so it is joined. The password is kept with the stored invite and is not in its content (`message` rows); the muc `<Invite>` event of the same invitation carries it, for a host that joins by hand. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Since 1.2.1 a join the room refuses for good (not a wait-type or passing condition) takes the bookmark back to what it was, none when accepting made it, and the invites read `pending` again. Since 1.3.0 an invite carrying a password asks the room's disco#info first (unless the room is known as a MUX one): a MUX room's password is its invite token, redeemed by mux join, and the room is bookmarked without it, so the token is not kept in the bookmark; a refused native join bookmarks nothing and the invite reads `pending` still. Does nothing for a row that is not an invite.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -10077,7 +10077,7 @@
             "uri": {"type": "string", "required": true, "doc": "The xmpp: invite URI."}
           },
           "reply": "string",
-          "notes": "Since 1.2.0. A join with the URI's password, so it works in any room the token is a password of; a room's <expired-token/> fails it with \"The invite link has expired\". Since 1.3.0 the room's disco#info is asked first (unless it is known as a MUC2 room): a MUC2 room redeems the token by muc2 join and its lobby is then joined without a password, so the token stays out of the bookmark."
+          "notes": "Since 1.2.0. A join with the URI's password, so it works in any room the token is a password of; a room's <expired-token/> fails it with \"The invite link has expired\". Since 1.3.0 the room's disco#info is asked first (unless it is known as a MUX room): a MUX room redeems the token by mux join and its lobby is then joined without a password, so the token stays out of the bookmark."
         },
         "kick": {
           "kind": "request",
@@ -10583,494 +10583,6 @@
         }
       }
     },
-    "muc2": {
-      "doc": "MUC2 (https://ns.another.im/muc2/0, the MUC2 design), since 1.3.0: multi-channel rooms on a MUC2 service, a component whose rooms are worlds with members, hats and channels. This module is the native side: services, rooms and channels discovered, created and changed, the room joined as a member, subscriptions, members, the per-channel summary, permissions, overwrites, hats and invites. A text channel is a XEP-0045 room and its chat is module muc's (its row carries muc2_room and muc2_kind); the room's channel list is its XEP-0503 space node on the room JID. A refusal is the service's text, else words by condition. Nothing is advertised.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/muc2.tcl"],
-      "methods": {
-        "catalogue": {
-          "kind": "request",
-          "doc": "The permissions a MUC2 room knows, with their labels (<catalogue/>).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "list<Muc2Permission>"
-        },
-        "channels": {
-          "kind": "request",
-          "doc": "A MUC2 room's channels that we may see: the items of its space node (urn:xmpp:spaces:0 on the room JID), in their order.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "list<Muc2Channel>",
-          "notes": "After muc2 join the room's item and retract notifications (headline, from the room JID alone) are told as <ChannelsChanged>."
-        },
-        "create": {
-          "kind": "request",
-          "doc": "Create a MUC2 room on a service (the <create/> IQ with the #roomconfig form); we are its owner.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "creation_token": {"type": "string", "doc": "A creation token, when the policy asks one."},
-            "description": {"type": "string", "doc": "Its description."},
-            "join_model": {"type": "string", "doc": "open, knock, invite (default) or closed."},
-            "name": {"type": "string", "required": true, "doc": "The room's name."},
-            "public": {"type": "bool", "doc": "Listed publicly (default false)."},
-            "rules_accepted": {"type": "bool", "doc": "The policy's rules_url accepted."},
-            "service": {"type": "jid", "required": true, "doc": "The service's JID."},
-            "slug": {"type": "string", "doc": "Its address' local part; empty for an opaque one."},
-            "template": {"type": "string", "doc": "private-group (the lobby only, default), team or community: the initial channels."}
-          },
-          "reply": "Muc2Created",
-          "notes": "A refusal is the service's text, or in words by condition: conflict (the address is or was in use), jid-malformed, not-allowed, not-authorized (a wrong token), resource-constraint (the room limit), policy-violation (the rules not accepted). <RoomChanged> follows."
-        },
-        "create_channel": {
-          "kind": "request",
-          "doc": "Create a channel in a MUC2 room (<create-channel/>; manage-channels needed).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "category": {"type": "string", "doc": "The heading it is listed under."},
-            "hats": {"type": "list<string>", "doc": "With privacy hats: the hat URIs that see it."},
-            "kind": {"type": "string", "doc": "text (default), voice or feed."},
-            "name": {"type": "string", "doc": "Its name; the slug when empty."},
-            "position": {"type": "int", "doc": "Its place; after the last when absent."},
-            "privacy": {"type": "string", "doc": "inherit (default), hats or explicit."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
-            "slug": {"type": "string", "required": true, "doc": "Its address within the room."}
-          },
-          "reply": "Muc2Created"
-        },
-        "create_hat": {
-          "kind": "request",
-          "doc": "Create or change a hat of a MUC2 room (the XEP-0317 create command with MUC2's muc2#hat_* fields; manage-hats).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "hoist": {"type": "bool", "doc": "Shown apart in the member list."},
-            "hue": {"type": "double", "doc": "Its hue, 0 to 360."},
-            "mentionable": {"type": "bool", "doc": "Members may mention it."},
-            "permissions": {"type": "list<string>", "doc": "The permissions it carries."},
-            "position": {"type": "int", "doc": "Its rank (below ours)."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
-            "title": {"type": "string", "required": true, "doc": "Its title."},
-            "uri": {"type": "string", "doc": "Its URI; the room mints one when empty."}
-          },
-          "reply": "string",
-          "notes": "Answers the hat's URI: the one the room's result form names (hats#uri), else the one asked for. Giving, taking and destroying a hat are muc assign_hat, unassign_hat and destroy_hat on the room's JID, which take MUC2's rooms as any XEP-0317 room."
-        },
-        "delete_channel": {
-          "kind": "request",
-          "doc": "Remove a channel of a MUC2 room (<destroy/> to its JID; manage-channels).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
-            "reason": {"type": "string", "doc": "Why, told to its occupants."}
-          },
-          "reply": "string"
-        },
-        "destroy": {
-          "kind": "request",
-          "doc": "Destroy a MUC2 room and all its channels (<destroy/> to the room JID; owners only).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "reason": {"type": "string", "doc": "Why."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "string",
-          "notes": "<RoomChanged> with gone follows."
-        },
-        "hats": {
-          "kind": "request",
-          "doc": "A MUC2 room's hats with their positions and permissions (the XEP-0317 list command).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "list<Muc2Hat>",
-          "notes": "Assigning, unassigning and destroying hats are muc assign_hat, unassign_hat and destroy_hat."
-        },
-        "invite": {
-          "kind": "request",
-          "doc": "Make an invite link to a MUC2 room (XEP-0488 <request/> with MUC2's <invite/>).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "channel": {"type": "jid", "doc": "A channel the invite opens too."},
-            "expire": {"type": "int", "doc": "Its lifetime in seconds (the room clamps it)."},
-            "grant": {"type": "string", "doc": "member (default) or admin (owners only)."},
-            "hats": {"type": "list<string>", "doc": "Hat URIs given with it."},
-            "label": {"type": "string", "doc": "A label for our own list."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
-            "uses": {"type": "int", "doc": "How many times it may be used; unlimited when absent."}
-          },
-          "reply": "Muc2Invite"
-        },
-        "invites": {
-          "kind": "request",
-          "doc": "The invites of a MUC2 room we may see (ours; an admin's: all), without their tokens.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "list<Muc2Invite>"
-        },
-        "join": {
-          "kind": "request",
-          "doc": "Join a MUC2 room as a member (the native <join/> IQ to the room JID): membership, not a session; a text channel's chat is then muc join's.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "nick": {"type": "string", "doc": "Our room-wide nick; the room takes the JID's local part when empty."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
-            "subscriptions": {"type": "map<string>", "doc": "Channel JID -> level (all, mentions, none, presence) to set at the join."},
-            "token": {"type": "string", "doc": "An invite token (or a whole xmpp:ROOM?join;password=TOKEN link)."}
-          },
-          "reply": "Muc2Joined",
-          "notes": "Errors in words by condition: registration-required (a knock filed, waiting for approval), not-authorized (an invite needed, or the token expired, used up or revoked), forbidden (banned), conflict (the nick is another member's), item-not-found, gone, redirect. Each refusal is also <JoinRefused> with the condition and the application condition (approval-required for a knock filed), for a host to tell them apart without reading the words. On success the room's space node notifications are taken (<ChannelsChanged>) and <Joined> and <PermissionsChanged> follow. A member's join again is no new membership: the token is not used."
-        },
-        "leave": {
-          "kind": "request",
-          "doc": "End our membership of a MUC2 room (<leave/>); the room's only owner may not.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "string",
-          "notes": "<Left> follows; the space node's notifications are no longer taken."
-        },
-        "overwrites": {
-          "kind": "request",
-          "doc": "A MUC2 channel's overwrites (manage-channels or manage-hats).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."}
-          },
-          "reply": "Muc2Overwrites"
-        },
-        "participants": {
-          "kind": "request",
-          "doc": "One page of a MUC2 room's members (<participants/> with XEP-0059).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "after": {"type": "string", "doc": "The previous page's last occupant id."},
-            "hat": {"type": "string", "doc": "Only those wearing this hat URI."},
-            "max": {"type": "int", "doc": "The page size."},
-            "online": {"type": "bool", "doc": "Only those with a session."},
-            "query": {"type": "string", "doc": "Only those whose nick starts so."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
-            "since": {"type": "string", "doc": "A version: the current one answers an empty list."}
-          },
-          "reply": "Muc2Participants"
-        },
-        "permissions": {
-          "kind": "request",
-          "doc": "Our own effective permissions in a MUC2 room or channel (<permissions/>).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's or channel's JID."}
-          },
-          "reply": "Muc2Permissions",
-          "notes": "<PermissionsChanged> follows when the version moved."
-        },
-        "preview": {
-          "kind": "request",
-          "doc": "The card of an invite token, before joining (<preview/>).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
-            "token": {"type": "string", "required": true, "doc": "The token, or the whole link."}
-          },
-          "reply": "Muc2Preview"
-        },
-        "revoke_invite": {
-          "kind": "request",
-          "doc": "Revoke an invite by its id.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The invite's id."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "string"
-        },
-        "room": {
-          "kind": "request",
-          "doc": "A MUC2 room or channel described (its disco#info: the #room and #channel forms, muc#roominfo, the features).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's or channel's JID."}
-          },
-          "reply": "Muc2Room",
-          "notes": "A channel's answer is also learnt for its chat row (ChatEntry.muc2_room, muc2_kind). For a room's JID our <permissions/> there are asked too, for member, affiliation and hats (our own standing, which the disco#info, the same for everyone, does not carry); they are told as <PermissionsChanged> when their version moved."
-        },
-        "rooms": {
-          "kind": "request",
-          "doc": "A MUC2 service's public rooms (disco#items node https://ns.another.im/muc2/0#rooms).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "service": {"type": "jid", "required": true, "doc": "The service's JID."}
-          },
-          "reply": "list<Muc2RoomItem>"
-        },
-        "services": {
-          "kind": "request",
-          "doc": "The MUC2 services of the account's server: its disco#items, each item's disco#info read, those advertising https://ns.another.im/muc2/0 kept.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "list<Muc2Service>",
-          "notes": "At most 50 items are asked. may_create is the per-requester https://ns.another.im/muc2/0#create feature."
-        },
-        "set_nick": {
-          "kind": "request",
-          "doc": "Change our nick room-wide (<nick/> to the room JID).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "nick": {"type": "string", "required": true, "doc": "The new nick."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "string",
-          "notes": "forbidden (not a member), not-allowed (no change-nick), not-acceptable (empty, too long), conflict (another member's)."
-        },
-        "set_overwrites": {
-          "kind": "request",
-          "doc": "Replace the named overwrites of a MUC2 channel (manage-channels): an entry with allow and deny both empty removes it.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
-            "overwrites": {"type": "list<Muc2Overwrite>", "required": true, "doc": "The entries to set, each naming hat or jid."},
-            "version": {"type": "string", "required": true, "doc": "The version overwrites answered: a stale one is refused (conflict)."}
-          },
-          "reply": "Muc2Overwrites",
-          "notes": "Answers the channel's overwrites with the new version."
-        },
-        "set_subscription": {
-          "kind": "request",
-          "doc": "Choose what of one channel reaches our bare JID (<update-subscription/>).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
-            "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "list<Muc2Subscription>",
-          "notes": "Answers the room's subscriptions of ours after the change."
-        },
-        "summary": {
-          "kind": "request",
-          "doc": "Each readable text channel's newest archive id, and with since its unread and mention counts (<summary/>): one round trip for a catch-up.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
-            "since": {"type": "map<string>", "doc": "Channel JID -> the archive id read up to."}
-          },
-          "reply": "list<Muc2ChannelSummary>"
-        },
-        "update_channel": {
-          "kind": "request",
-          "doc": "Change a MUC2 channel's settings (<update/> to its JID; manage-channels). The room JID names its lobby.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "category": {"type": "string", "doc": "A new heading."},
-            "hats": {"type": "list<string>", "doc": "With privacy hats: the hats that see it; given without privacy, privacy hats is sent beside them."},
-            "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
-            "name": {"type": "string", "doc": "A new name."},
-            "position": {"type": "int", "doc": "A new place."},
-            "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
-            "slug": {"type": "string", "doc": "A new address (a rename: the old JID redirects)."}
-          },
-          "reply": "string",
-          "notes": "Only the arguments given are sent; none is an error. Answers \"\"."
-        },
-        "update_room": {
-          "kind": "request",
-          "doc": "Change a MUC2 room's settings (<update/> to the room JID; manage-room).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "description": {"type": "string", "doc": "A new description."},
-            "invite_create": {"type": "string", "doc": "admins, moderators, members or hats:URI."},
-            "join_model": {"type": "string", "doc": "open, knock, invite or closed."},
-            "name": {"type": "string", "doc": "A new name."},
-            "public": {"type": "bool", "doc": "Listed publicly."},
-            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
-          },
-          "reply": "string",
-          "notes": "Only the arguments given are sent; none is an error. Answers \"\"; <RoomChanged> follows."
-        }
-      },
-      "events": {
-        "ChannelsChanged": {
-          "doc": "A MUC2 room's channel list moved: its space node told of a channel made, changed, renamed, removed or hidden from us, or we made or removed one; muc2 channels has the new list.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "changed": {"type": "list<jid>", "doc": "The channel JIDs published anew."},
-            "removed": {"type": "list<jid>", "doc": "The channel JIDs retracted."},
-            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
-          }
-        },
-        "JoinRefused": {
-          "doc": "A muc2 join was refused: beside the words -onerror gets, the stanza error's conditions, so a host tells a knock filed (registration-required with approval-required) from a refusal without reading the words.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "app": {"type": "string", "doc": "The error's application condition: approval-required (a knock filed, waiting for an admin), expired-token (an invite link expired, used up or revoked), no-such-room; empty for none."},
-            "condition": {"type": "string", "required": true, "doc": "The stanza error's condition (RFC 6120 §8.3.3): registration-required for a knock filed, not-authorized, forbidden, conflict, item-not-found, gone, redirect, bad-request."},
-            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
-            "text": {"type": "string", "doc": "The words the join's -onerror got."}
-          }
-        },
-        "Joined": {
-          "doc": "We became (or were again) a member of a MUC2 room: muc2 join's answer.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "nick": {"type": "string", "doc": "Our nick."},
-            "occupant_id": {"type": "string", "doc": "Our occupant id."},
-            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
-          }
-        },
-        "Left": {
-          "doc": "Our membership of a MUC2 room ended through muc2 leave, or the room was destroyed.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
-          }
-        },
-        "PermissionsChanged": {
-          "doc": "Our permissions in a MUC2 room or channel are known anew: from a join's answer, a permissions answer, or our own presence in a channel carrying <permissions/>.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "allow": {"type": "list<string>", "doc": "The permissions held."},
-            "channel": {"type": "jid", "doc": "The channel they hold in (the room JID for the lobby)."},
-            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
-            "until": {"type": "timestamp_us", "doc": "While timed out, its end; 0 otherwise."},
-            "version": {"type": "string", "doc": "The permissions version."}
-          }
-        },
-        "RoomChanged": {
-          "doc": "A MUC2 room changed: created, its settings changed or destroyed through our methods, or its disco#info answered otherwise than before (name, description, join model, invite rule, channel count).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "gone": {"type": "bool", "doc": "True once it was destroyed."},
-            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
-          }
-        }
-      }
-    },
-    "muc2voice": {
-      "doc": "MUC2 voice channels (https://ns.another.im/muc2/voice/0, the MUC2 service's docs/protocol/muc2-voice-0.md), since 1.3.0-beta6: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. Work in progress: frame E2EE (MLS) is not built, so a channel that encrypts its media is refused.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/muc2voice.tcl"],
-      "methods": {
-        "channel": {
-          "kind": "request",
-          "doc": "A voice channel's disco#info form: transport, size, what is allowed, encryption.",
-          "since": "1.3.0-beta6",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
-          },
-          "reply": "Muc2VoiceInfo"
-        },
-        "moderate": {
-          "kind": "request",
-          "doc": "A moderator's action on a participant (<moderate/>; the component enforces it at the SFU and mirrors it in the occupancy item): `server_mute` (value false lifts it; the participant unmutes themselves, there is no remote unmute; media camera or screen stops that instead), `server_deaf`, `disconnect`, `ban` (until a time, or for good; value false lifts it), `move` (to another voice channel of the room; the member's client follows) or `speaker` (a stage; value false back to the audience). Refused without the room's mute-members or move-members permission over that member (the hierarchy), and for oneself; disconnect, move and speaker need the member in the call.",
-          "since": "1.3.0-beta6",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "action": {"type": "string", "required": true, "doc": "server_mute, server_deaf, disconnect, ban, move or speaker."},
-            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."},
-            "media": {"type": "string", "doc": "server_mute: camera or screen to stop that source instead of the microphone."},
-            "occupant_id": {"type": "string", "required": true, "doc": "The participant's occupant id (GroupcallVoice.occupant_id)."},
-            "to": {"type": "jid", "doc": "move: the voice channel to move them to."},
-            "until": {"type": "timestamp_us", "doc": "ban: until when; absent or 0 for good."},
-            "value": {"type": "bool", "doc": "server_mute, server_deaf, ban, speaker: false lifts it (default true)."}
-          },
-          "reply": "string"
-        },
-        "set_deafen": {
-          "kind": "request",
-          "doc": "Hear nobody in the voice channel we are in, or hear them again: every participant's audio unsubscribed at the SFU (no bandwidth spent on it), and said in our <state/> so the others see it. The microphone is set_mute's. An error outside a voice call.",
-          "since": "1.3.0-beta6",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "enabled": {"type": "bool", "required": true, "doc": "true deafens, false undeafens."},
-            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
-          },
-          "reply": "string"
-        },
-        "set_hand": {
-          "kind": "request",
-          "doc": "Raise or lower our hand in the voice channel we are in (a stage channel's request to speak), said in our <state/>.",
-          "since": "1.3.0-beta6",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."},
-            "raised": {"type": "bool", "required": true, "doc": "true raises it."}
-          },
-          "reply": "string"
-        },
-        "unwatch": {
-          "kind": "request",
-          "doc": "Stop following a voice channel's occupancy (unsubscribe).",
-          "since": "1.3.0-beta6",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
-          },
-          "reply": "string"
-        },
-        "watch": {
-          "kind": "request",
-          "doc": "Follow a voice channel's occupancy without joining it: subscribe to its node (https://ns.another.im/muc2/voice/0#participants on the channel's JID; kept across sessions and read again after every reconnect) and read it. groupcall <State> (phase idle, count, participants with `voice`) and <Changed> follow it from then on.",
-          "since": "1.3.0-beta6",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
-          },
-          "reply": "list<GroupcallVoice>"
-        }
-      },
-      "events": {
-        "Moved": {
-          "doc": "The component moved us out of the voice channel of our call (a moderator's move): groupcall <Left> for it, and, when `to` is a channel of the same room, a join of that channel follows (groupcall <Joined>, or <Warning> and <Left>).",
-          "since": "1.3.0-beta6",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "by": {"type": "string", "doc": "The moderator's occupant id, '' when not said."},
-            "jid": {"type": "jid", "required": true, "doc": "The channel we were in."},
-            "to": {"type": "jid", "doc": "The channel we were moved to; '' when it is none we follow (another room's)."}
-          }
-        }
-      }
-    },
     "mucsub": {
       "doc": "ejabberd's MUC/Sub (urn:xmpp:mucsub:0, https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/): a user subscribes to a room and is sent its messages without joining it (no presence), so the room's messages reach the user's own archive and push, which is what always-on groups need on ejabberd. The subscriptions are kept in the account's store and reconciled with the server's list after each connect's domain walk; a room's events are believed only from a room in that list, and its messages are filed as the room's as if joined.",
       "scope": "account",
@@ -11221,6 +10733,494 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The room."},
             "reason": {"type": "string", "required": true, "doc": "requested (`unsubscribe`), removed (the room took us off its list), server (the server's list no longer has it), or muc's word for a room that is gone for us (destroyed, kicked, banned)."}
+          }
+        }
+      }
+    },
+    "mux": {
+      "doc": "MUX (https://ns.another.im/mux/0, the MUX design), since 1.3.0-beta7: multi-channel rooms on a MUX service, a component whose rooms are worlds with members, hats and channels. This module is the native side: services, rooms and channels discovered, created and changed, the room joined as a member, subscriptions, members, the per-channel summary, permissions, overwrites, hats and invites. A text channel is a XEP-0045 room and its chat is module muc's (its row carries mux_room and mux_kind); the room's channel list is its XEP-0503 space node on the room JID. A refusal is the service's text, else words by condition. Nothing is advertised.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/mux.tcl"],
+      "methods": {
+        "catalogue": {
+          "kind": "request",
+          "doc": "The permissions a MUX room knows, with their labels (<catalogue/>).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<MuxPermission>"
+        },
+        "channels": {
+          "kind": "request",
+          "doc": "A MUX room's channels that we may see: the items of its space node (urn:xmpp:spaces:0 on the room JID), in their order.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<MuxChannel>",
+          "notes": "After mux join the room's item and retract notifications (headline, from the room JID alone) are told as <ChannelsChanged>."
+        },
+        "create": {
+          "kind": "request",
+          "doc": "Create a MUX room on a service (the <create/> IQ with the #roomconfig form); we are its owner.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "creation_token": {"type": "string", "doc": "A creation token, when the policy asks one."},
+            "description": {"type": "string", "doc": "Its description."},
+            "join_model": {"type": "string", "doc": "open, knock, invite (default) or closed."},
+            "name": {"type": "string", "required": true, "doc": "The room's name."},
+            "public": {"type": "bool", "doc": "Listed publicly (default false)."},
+            "rules_accepted": {"type": "bool", "doc": "The policy's rules_url accepted."},
+            "service": {"type": "jid", "required": true, "doc": "The service's JID."},
+            "slug": {"type": "string", "doc": "Its address' local part; empty for an opaque one."},
+            "template": {"type": "string", "doc": "private-group (the lobby only, default), team or community: the initial channels."}
+          },
+          "reply": "MuxCreated",
+          "notes": "A refusal is the service's text, or in words by condition: conflict (the address is or was in use), jid-malformed, not-allowed, not-authorized (a wrong token), resource-constraint (the room limit), policy-violation (the rules not accepted). <RoomChanged> follows."
+        },
+        "create_channel": {
+          "kind": "request",
+          "doc": "Create a channel in a MUX room (<create-channel/>; manage-channels needed).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "category": {"type": "string", "doc": "The heading it is listed under."},
+            "hats": {"type": "list<string>", "doc": "With privacy hats: the hat URIs that see it."},
+            "kind": {"type": "string", "doc": "text (default), voice or feed."},
+            "name": {"type": "string", "doc": "Its name; the slug when empty."},
+            "position": {"type": "int", "doc": "Its place; after the last when absent."},
+            "privacy": {"type": "string", "doc": "inherit (default), hats or explicit."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "slug": {"type": "string", "required": true, "doc": "Its address within the room."}
+          },
+          "reply": "MuxCreated"
+        },
+        "create_hat": {
+          "kind": "request",
+          "doc": "Create or change a hat of a MUX room (the XEP-0317 create command with MUX's mux#hat_* fields; manage-hats).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "hoist": {"type": "bool", "doc": "Shown apart in the member list."},
+            "hue": {"type": "double", "doc": "Its hue, 0 to 360."},
+            "mentionable": {"type": "bool", "doc": "Members may mention it."},
+            "permissions": {"type": "list<string>", "doc": "The permissions it carries."},
+            "position": {"type": "int", "doc": "Its rank (below ours)."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "title": {"type": "string", "required": true, "doc": "Its title."},
+            "uri": {"type": "string", "doc": "Its URI; the room mints one when empty."}
+          },
+          "reply": "string",
+          "notes": "Answers the hat's URI: the one the room's result form names (hats#uri), else the one asked for. Giving, taking and destroying a hat are muc assign_hat, unassign_hat and destroy_hat on the room's JID, which take MUX's rooms as any XEP-0317 room."
+        },
+        "delete_channel": {
+          "kind": "request",
+          "doc": "Remove a channel of a MUX room (<destroy/> to its JID; manage-channels).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "reason": {"type": "string", "doc": "Why, told to its occupants."}
+          },
+          "reply": "string"
+        },
+        "destroy": {
+          "kind": "request",
+          "doc": "Destroy a MUX room and all its channels (<destroy/> to the room JID; owners only).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "reason": {"type": "string", "doc": "Why."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "<RoomChanged> with gone follows."
+        },
+        "hats": {
+          "kind": "request",
+          "doc": "A MUX room's hats with their positions and permissions (the XEP-0317 list command).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<MuxHat>",
+          "notes": "Assigning, unassigning and destroying hats are muc assign_hat, unassign_hat and destroy_hat."
+        },
+        "invite": {
+          "kind": "request",
+          "doc": "Make an invite link to a MUX room (XEP-0488 <request/> with MUX's <invite/>).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "doc": "A channel the invite opens too."},
+            "expire": {"type": "int", "doc": "Its lifetime in seconds (the room clamps it)."},
+            "grant": {"type": "string", "doc": "member (default) or admin (owners only)."},
+            "hats": {"type": "list<string>", "doc": "Hat URIs given with it."},
+            "label": {"type": "string", "doc": "A label for our own list."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "uses": {"type": "int", "doc": "How many times it may be used; unlimited when absent."}
+          },
+          "reply": "MuxInvite"
+        },
+        "invites": {
+          "kind": "request",
+          "doc": "The invites of a MUX room we may see (ours; an admin's: all), without their tokens.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<MuxInvite>"
+        },
+        "join": {
+          "kind": "request",
+          "doc": "Join a MUX room as a member (the native <join/> IQ to the room JID): membership, not a session; a text channel's chat is then muc join's.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "nick": {"type": "string", "doc": "Our room-wide nick; the room takes the JID's local part when empty."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "subscriptions": {"type": "map<string>", "doc": "Channel JID -> level (all, mentions, none, presence) to set at the join."},
+            "token": {"type": "string", "doc": "An invite token (or a whole xmpp:ROOM?join;password=TOKEN link)."}
+          },
+          "reply": "MuxJoined",
+          "notes": "Errors in words by condition: registration-required (a knock filed, waiting for approval), not-authorized (an invite needed, or the token expired, used up or revoked), forbidden (banned), conflict (the nick is another member's), item-not-found, gone, redirect. Each refusal is also <JoinRefused> with the condition and the application condition (approval-required for a knock filed), for a host to tell them apart without reading the words. On success the room's space node notifications are taken (<ChannelsChanged>) and <Joined> and <PermissionsChanged> follow. A member's join again is no new membership: the token is not used."
+        },
+        "leave": {
+          "kind": "request",
+          "doc": "End our membership of a MUX room (<leave/>); the room's only owner may not.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "<Left> follows; the space node's notifications are no longer taken."
+        },
+        "overwrites": {
+          "kind": "request",
+          "doc": "A MUX channel's overwrites (manage-channels or manage-hats).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."}
+          },
+          "reply": "MuxOverwrites"
+        },
+        "participants": {
+          "kind": "request",
+          "doc": "One page of a MUX room's members (<participants/> with XEP-0059).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "after": {"type": "string", "doc": "The previous page's last occupant id."},
+            "hat": {"type": "string", "doc": "Only those wearing this hat URI."},
+            "max": {"type": "int", "doc": "The page size."},
+            "online": {"type": "bool", "doc": "Only those with a session."},
+            "query": {"type": "string", "doc": "Only those whose nick starts so."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "since": {"type": "string", "doc": "A version: the current one answers an empty list."}
+          },
+          "reply": "MuxParticipants"
+        },
+        "permissions": {
+          "kind": "request",
+          "doc": "Our own effective permissions in a MUX room or channel (<permissions/>).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's or channel's JID."}
+          },
+          "reply": "MuxPermissions",
+          "notes": "<PermissionsChanged> follows when the version moved."
+        },
+        "preview": {
+          "kind": "request",
+          "doc": "The card of an invite token, before joining (<preview/>).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "token": {"type": "string", "required": true, "doc": "The token, or the whole link."}
+          },
+          "reply": "MuxPreview"
+        },
+        "revoke_invite": {
+          "kind": "request",
+          "doc": "Revoke an invite by its id.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The invite's id."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string"
+        },
+        "room": {
+          "kind": "request",
+          "doc": "A MUX room or channel described (its disco#info: the #room and #channel forms, muc#roominfo, the features).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's or channel's JID."}
+          },
+          "reply": "MuxRoom",
+          "notes": "A channel's answer is also learnt for its chat row (ChatEntry.mux_room, mux_kind). For a room's JID our <permissions/> there are asked too, for member, affiliation and hats (our own standing, which the disco#info, the same for everyone, does not carry); they are told as <PermissionsChanged> when their version moved."
+        },
+        "rooms": {
+          "kind": "request",
+          "doc": "A MUX service's public rooms (disco#items node https://ns.another.im/mux/0#rooms).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "service": {"type": "jid", "required": true, "doc": "The service's JID."}
+          },
+          "reply": "list<MuxRoomItem>"
+        },
+        "services": {
+          "kind": "request",
+          "doc": "The MUX services of the account's server: its disco#items, each item's disco#info read, those advertising https://ns.another.im/mux/0 kept.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<MuxService>",
+          "notes": "At most 50 items are asked. may_create is the per-requester https://ns.another.im/mux/0#create feature."
+        },
+        "set_nick": {
+          "kind": "request",
+          "doc": "Change our nick room-wide (<nick/> to the room JID).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "nick": {"type": "string", "required": true, "doc": "The new nick."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "forbidden (not a member), not-allowed (no change-nick), not-acceptable (empty, too long), conflict (another member's)."
+        },
+        "set_overwrites": {
+          "kind": "request",
+          "doc": "Replace the named overwrites of a MUX channel (manage-channels): an entry with allow and deny both empty removes it.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "overwrites": {"type": "list<MuxOverwrite>", "required": true, "doc": "The entries to set, each naming hat or jid."},
+            "version": {"type": "string", "required": true, "doc": "The version overwrites answered: a stale one is refused (conflict)."}
+          },
+          "reply": "MuxOverwrites",
+          "notes": "Answers the channel's overwrites with the new version."
+        },
+        "set_subscription": {
+          "kind": "request",
+          "doc": "Choose what of one channel reaches our bare JID (<update-subscription/>).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<MuxSubscription>",
+          "notes": "Answers the room's subscriptions of ours after the change."
+        },
+        "summary": {
+          "kind": "request",
+          "doc": "Each readable text channel's newest archive id, and with since its unread and mention counts (<summary/>): one round trip for a catch-up.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "since": {"type": "map<string>", "doc": "Channel JID -> the archive id read up to."}
+          },
+          "reply": "list<MuxChannelSummary>"
+        },
+        "update_channel": {
+          "kind": "request",
+          "doc": "Change a MUX channel's settings (<update/> to its JID; manage-channels). The room JID names its lobby.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "category": {"type": "string", "doc": "A new heading."},
+            "hats": {"type": "list<string>", "doc": "With privacy hats: the hats that see it; given without privacy, privacy hats is sent beside them."},
+            "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "name": {"type": "string", "doc": "A new name."},
+            "position": {"type": "int", "doc": "A new place."},
+            "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
+            "slug": {"type": "string", "doc": "A new address (a rename: the old JID redirects)."}
+          },
+          "reply": "string",
+          "notes": "Only the arguments given are sent; none is an error. Answers \"\"."
+        },
+        "update_room": {
+          "kind": "request",
+          "doc": "Change a MUX room's settings (<update/> to the room JID; manage-room).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "description": {"type": "string", "doc": "A new description."},
+            "invite_create": {"type": "string", "doc": "admins, moderators, members or hats:URI."},
+            "join_model": {"type": "string", "doc": "open, knock, invite or closed."},
+            "name": {"type": "string", "doc": "A new name."},
+            "public": {"type": "bool", "doc": "Listed publicly."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "Only the arguments given are sent; none is an error. Answers \"\"; <RoomChanged> follows."
+        }
+      },
+      "events": {
+        "ChannelsChanged": {
+          "doc": "A MUX room's channel list moved: its space node told of a channel made, changed, renamed, removed or hidden from us, or we made or removed one; mux channels has the new list.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "changed": {"type": "list<jid>", "doc": "The channel JIDs published anew."},
+            "removed": {"type": "list<jid>", "doc": "The channel JIDs retracted."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        },
+        "JoinRefused": {
+          "doc": "A mux join was refused: beside the words -onerror gets, the stanza error's conditions, so a host tells a knock filed (registration-required with approval-required) from a refusal without reading the words.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "app": {"type": "string", "doc": "The error's application condition: approval-required (a knock filed, waiting for an admin), expired-token (an invite link expired, used up or revoked), no-such-room; empty for none."},
+            "condition": {"type": "string", "required": true, "doc": "The stanza error's condition (RFC 6120 §8.3.3): registration-required for a knock filed, not-authorized, forbidden, conflict, item-not-found, gone, redirect, bad-request."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "text": {"type": "string", "doc": "The words the join's -onerror got."}
+          }
+        },
+        "Joined": {
+          "doc": "We became (or were again) a member of a MUX room: mux join's answer.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "nick": {"type": "string", "doc": "Our nick."},
+            "occupant_id": {"type": "string", "doc": "Our occupant id."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        },
+        "Left": {
+          "doc": "Our membership of a MUX room ended through mux leave, or the room was destroyed.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        },
+        "PermissionsChanged": {
+          "doc": "Our permissions in a MUX room or channel are known anew: from a join's answer, a permissions answer, or our own presence in a channel carrying <permissions/>.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "allow": {"type": "list<string>", "doc": "The permissions held."},
+            "channel": {"type": "jid", "doc": "The channel they hold in (the room JID for the lobby)."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "until": {"type": "timestamp_us", "doc": "While timed out, its end; 0 otherwise."},
+            "version": {"type": "string", "doc": "The permissions version."}
+          }
+        },
+        "RoomChanged": {
+          "doc": "A MUX room changed: created, its settings changed or destroyed through our methods, or its disco#info answered otherwise than before (name, description, join model, invite rule, channel count).",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "gone": {"type": "bool", "doc": "True once it was destroyed."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        }
+      }
+    },
+    "muxvoice": {
+      "doc": "MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md), since 1.3.0-beta6: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. Work in progress: frame E2EE (MLS) is not built, so a channel that encrypts its media is refused.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/muxvoice.tcl"],
+      "methods": {
+        "channel": {
+          "kind": "request",
+          "doc": "A voice channel's disco#info form: transport, size, what is allowed, encryption.",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
+          },
+          "reply": "MuxVoiceInfo"
+        },
+        "moderate": {
+          "kind": "request",
+          "doc": "A moderator's action on a participant (<moderate/>; the component enforces it at the SFU and mirrors it in the occupancy item): `server_mute` (value false lifts it; the participant unmutes themselves, there is no remote unmute; media camera or screen stops that instead), `server_deaf`, `disconnect`, `ban` (until a time, or for good; value false lifts it), `move` (to another voice channel of the room; the member's client follows) or `speaker` (a stage; value false back to the audience). Refused without the room's mute-members or move-members permission over that member (the hierarchy), and for oneself; disconnect, move and speaker need the member in the call.",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "action": {"type": "string", "required": true, "doc": "server_mute, server_deaf, disconnect, ban, move or speaker."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."},
+            "media": {"type": "string", "doc": "server_mute: camera or screen to stop that source instead of the microphone."},
+            "occupant_id": {"type": "string", "required": true, "doc": "The participant's occupant id (GroupcallVoice.occupant_id)."},
+            "to": {"type": "jid", "doc": "move: the voice channel to move them to."},
+            "until": {"type": "timestamp_us", "doc": "ban: until when; absent or 0 for good."},
+            "value": {"type": "bool", "doc": "server_mute, server_deaf, ban, speaker: false lifts it (default true)."}
+          },
+          "reply": "string"
+        },
+        "set_deafen": {
+          "kind": "request",
+          "doc": "Hear nobody in the voice channel we are in, or hear them again: every participant's audio unsubscribed at the SFU (no bandwidth spent on it), and said in our <state/> so the others see it. The microphone is set_mute's. An error outside a voice call.",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "true deafens, false undeafens."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
+          },
+          "reply": "string"
+        },
+        "set_hand": {
+          "kind": "request",
+          "doc": "Raise or lower our hand in the voice channel we are in (a stage channel's request to speak), said in our <state/>.",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."},
+            "raised": {"type": "bool", "required": true, "doc": "true raises it."}
+          },
+          "reply": "string"
+        },
+        "unwatch": {
+          "kind": "request",
+          "doc": "Stop following a voice channel's occupancy (unsubscribe).",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
+          },
+          "reply": "string"
+        },
+        "watch": {
+          "kind": "request",
+          "doc": "Follow a voice channel's occupancy without joining it: subscribe to its node (https://ns.another.im/mux/voice/0#participants on the channel's JID; kept across sessions and read again after every reconnect) and read it. groupcall <State> (phase idle, count, participants with `voice`) and <Changed> follow it from then on.",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
+          },
+          "reply": "list<GroupcallVoice>"
+        }
+      },
+      "events": {
+        "Moved": {
+          "doc": "The component moved us out of the voice channel of our call (a moderator's move): groupcall <Left> for it, and, when `to` is a channel of the same room, a join of that channel follows (groupcall <Joined>, or <Warning> and <Left>).",
+          "since": "1.3.0-beta6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "by": {"type": "string", "doc": "The moderator's occupant id, '' when not said."},
+            "jid": {"type": "jid", "required": true, "doc": "The channel we were in."},
+            "to": {"type": "jid", "doc": "The channel we were moved to; '' when it is none we follow (another room's)."}
           }
         }
       }
@@ -13171,7 +13171,7 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `attachment_autofetch` and `attachment_autofetch_stickers` (since 1.2.2 each `contacts`, `never` or `anyone`; unset is `contacts`): whether a file or picture a sender shares (`file download -auto`, `http download -auto`), and for the second a sticker (`http download -auto 1 -sticker 1`), is downloaded without a tap. `contacts`, the default of both (the stickers' was `everyone` before 1.2.2): only from mutual contacts since 1.2.5, a contact with a subscription both ways (`both`; to or from was enough before), or the account itself; a room's occupant counts as the contact the room shows behind the nick since 1.3.0-beta6 (the real JID it showed with the message's occupant id, or the occupant now under the nick; never the nick's own words), a room's private message alike, and an occupant whose JID the room hides does not (from 1.2.2 to 1.3.0-beta5 no occupant counted). A sender the user trusts for auto-download (`file trust_sender`, since 1.3.0-beta6) counts as a contact under both policies. A service of the account's own server counts as a contact since 1.2.2: a JID with no localpart and no resource whose domain is the account's or a subdomain of it (pubsub.example.org for example.org: the sticker catalogue's service, and a pack sheet served from there); another server's service does not, nor a user of the account's server who is not a contact. `never`: none. `anyone`: from any sender. WARNING: `anyone` lets any sender, strangers included, make this device fetch a URL of their choosing by itself, which tells that host the user's IP address and that they are online, and fetches content nobody vetted; a host should not offer it to its users. The older value `everyone` is `contacts`, not `anyone`: a store holding it is rewritten as `contacts` when it opens (the installation's settings and an account's copy, logged once at inform), and any other unknown value reads as `contacts` too. `attachment_autofetch_foreign` (the host) and `attachment_autofetch_max` (the size) apply on top of `attachment_autofetch`. `happy_eyeballs` (`0` off, unset or anything else on; since 1.2.0, on by default since 1.3.0, before which only `1` was on): XEP-0495 Happy Eyeballs, each account's SRV dial racing the targets of one SRV priority together (IPv6 first, the families alternating, 250 ms apart) before it tries the next priority, the losing attempts closed once one wins; read at each connect. An account with a proxy never races: it dials the proxy once and the proxy resolves the domain. `iap` (`1` on, unset or anything else off, since 1.2.0): XEP-0509 Initial Authentication Pipelining, a redial's SASL2 authentication sent with the stream open, before the features, where the server advertised a config version on an earlier stream (no server known to the rigs does yet). Since 1.3.0 the version and the server's pre-authentication offer are kept in the account's store, never a credential, so the first dial after a restart pipelines too; dropped when the server reports a changed configuration or the account's server changes. `preserve_history` (`0` or `1`, unset is `1`, since 1.0.0-rc1; on by default since 1.1.3): the master switch of kept history. On, no message is ever deleted: every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`), a retracted message's downloaded files stay, and `message clear_history` archives rows instead of deleting them. `0`: a correction overwrites and keeps nothing, a retraction leaves only its tombstone and deletes the message's downloaded files, `clear_history` deletes; turning it off PURGES at once, with no undo, everything kept so far: every message's kept revisions (what corrections and retractions replaced), every archived row and the downloaded files only those named, from every account's store (an account not loaded as its client starts), so a host should ask the user to confirm before it writes `0`; set to `1` again, keeping starts from then and nothing purged comes back. A build before 1.1.3 reads an unset key as off and purges the same way when it starts. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): MTProto secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `software_info_public` (`0` or `1`, unset is `0`, since 1.2.0): at 1 every account's disco#info carries a XEP-0232 software information form (XEP-0128; FORM_TYPE urn:xmpp:dataforms:softwareinfo) naming the software and the library's version as XEP-0092 would, never the OS; public, unlike `software_version_private`'s answer, since anyone may ask a client's disco#info, and hashed into the caps ver, which peers learn from the next presence. `mail_enabled` (`0` or `1`, unset is `1`, since 1.3.0): Delta Chat through the domain's mail gateway (module `chatmail`, https://ns.another.im/mail/0); at 0 the feature is not advertised and mail from the gateway is stored as its notice. `matrix_e2e_enabled` (`0` or `1`, since 1.2.0; unset is `1` since 1.3.0, `0` in 1.2): Matrix end-to-end encryption through a gateway (module `matrix`); at 0 nothing is advertised or registered and the gateway's iqs are refused; on, an account whose server has no Matrix gateway registers nothing and advertises nothing of Matrix until one is found. `matrix_encrypt_dms` (`0` or `1`, unset is `1`, since 1.2.0): a new Matrix DM we start is created encrypted. `matrix_rtc_private_focus` (`0` or `1`, unset is `0`, since 1.3.0): at `1` a MatrixRTC call's server and its JWT service may be on a private or loopback address (a test rig); at `0` they must be on public addresses. They are dialled over https and wss, except that at `1` (since 1.3.0-beta6) a MUC2 voice channel's SFU on a private or loopback address may also be dialled over plain ws; a public address is never dialled over http or ws. The setting applies to a MUC2 voice channel's SFU the same way. An account's own setting (`setting set -acc A`, the account's scope, not the installation's): `retract_hint` (`0` or `1`, unset is `1`, since 1.2.4): in a chat on OMEMO 2 a retraction rides inside the encryption, and on, a bare `<retract id/>` stands beside the ciphertext, which the server's archive (ejabberd's mod_mam) deletes the original message by; the server learns which message was retracted. At `0` nothing of the retraction is outside the envelope and the archive keeps the original's ciphertext; a retraction that cannot be sealed (a device on OMEMO 0.3 alone aside, which gets it in the clear as always) is then not sent at all, where on it goes as the bare `<retract/>`. Read at each retraction; not synced between devices. `legacy_file_metadata` (`0` or `1`, since 1.2.1; unset is `0` since 1.2.8, `1` before): at `1` an uploaded file sent under OMEMO 0.3, which has no envelope, carries its XEP-0385 SIMS beside the ciphertext so a 0.3 reader shows it by name and a voice note as one: the file's name, size and media type and a note's length go in the clear, to the peer's server and into both sides' archives (never the thumbnail, the hash or the source, which is the encrypted aesgcm:// body); at `0` or unset nothing of the file stands beside the ciphertext, the body alone, and a 0.3 reader shows a file with no name. OMEMO 2 seals the metadata either way, and the account's own server sees the name, the size and the type in the upload slot request whatever this says. `file_never_plain` (`0` or `1`, unset is `1`, since 1.2.9): at `1` every file sent through an upload (`message send_file`, `send_album`, a forward of an encrypted file, `retry_upload`, a scheduled file, `upload_slot`'s `encrypt` for a host that uploads itself) goes up encrypted (XEP-0454, AES-256-GCM), its aesgcm:// url carrying the key, in a chat without OMEMO too: one-to-one, a room, a channel, a gateway's user (a gateway that cannot open aesgcm:// refuses the message, and the row fails with its words; tackygram from 0.4.3). Without OMEMO the url and its key go in the clear in the message, so this keeps the file off the server's disk in the clear, not from anyone who reads the message, the server's operator included; such a share carries no thumbnail and no hash, its name, size and type only as `legacy_file_metadata` allows, and an album goes as one message per file. A client without XEP-0454 shows a link it cannot open. At `0` a chat without OMEMO uploads in the clear as before 1.2.9. OMEMO chats are encrypted either way; stickers already on a server (a pack's) are sent by their url and uploaded by nobody. Since 1.2.11 a file for a user or a room behind a gateway the account is registered with, in a chat without OMEMO, goes to the gateway's own upload service when the peer's bare JID lists urn:xmpp:http:upload:0 in its disco#info (a gateway serving its users' uploads advertises it on their and its rooms' JIDs, never on its domain), in the clear over TLS whatever this says: the gateway is the recipient's side and hands the bytes on to its network, so nothing of the file is stored on the account's server (`file upload` `peer`); a gateway with no such service, or that gives no slot, gets the file through the account's own service as above (so too a file whose PUT to the gateway failed, tried once more there). An album to such a chat keeps its one-row form, each file asked of the gateway first. A scheduled file still goes through the account's own service. `file_direct_fallback` (`0` or `1`, unset is `1`, since 1.2.9): at `1` a file whose upload failed for any reason but the user's cancel (the server's limit, its quota, a refused slot, the network) goes straight to the contact's device where a one-to-one chat allows (JINGLE-FT.md: a contact, not a gateway's user, with a device online that takes XEP-0234, in an OMEMO chat XEP-0391 too); at `0` the row fails and its `<Status>` says with `direct` whether `message send_direct` can still send it, for the host to ask. A file over the server's known limit, or for a server known to have no upload service, is not tried: it fails or goes direct at once. Before 1.2.9 only that case went direct, whatever was set. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, file offer, captcha, mediated invite, and a call propose where `calls_from_strangers` is unset) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies; someone this account has written to in a one-to-one chat (a message of ours in the chat of that bare JID, sent here or by another device of ours and stored from a carbon or the archive), so a stranger's answer to us is kept; someone this account has asked to subscribe to while the request waits (a roster item at subscription none with ask subscribe). The archive catch-up applies the same rule, a page of the archive judged as a whole: a message of ours on the page to the sender counts as one stored, and what the rule dropped earlier in the same catch-up run (500 at most) is stored once a later page of the run brings our message to its sender (since 1.2.0). Only messages of ours in the store count: one `message clear_history` moved away, or one older than anything this device read from the archive, does not, so a device may keep a stranger's answer another device drops. `calls_from_strangers` (`0` or `1`; unset follows `messages_from_strangers`; since 1.2.0): the same rule for a call propose (XEP-0353) alone and, since 1.3.0, an XEP-0482 invite to a direct Jingle session (which rings only when its <jingle jid/> is one of the inviter's own resources, so the session's peer is the account the rule judged), so a host can let strangers write but not ring, or the other way round. At 0 a stranger's propose, a stranger as `messages_from_strangers` has it, is dropped before anything is answered: no `<ringing/>` (which would tell the caller the device is online and its full JID), no `<reject/>`, no calls `<Incoming>`, no call record; it is told as message `<Blocked>` with reason `stranger`. A server or component (a JID with no localpart) is no stranger here either, as mod_block_strangers has it for messages, so whoever runs a domain can ring from its bare domain. Read at each propose. A client in the call tier (storage `call`) applies neither rule: the roster is in the shut store. `offer_timeout` (seconds, 10 to 600; unset or anything else is 60; since 1.2.21): how long an offer waits for the other side to accept, one timeout for both kinds (the user's ruling of 2026-11-18, libtacky #41): a call's ring (XEP-0353 propose; then missed, or unanswered for ours, and a propose older than it in offline storage never rings) and a direct file's offer (XEP-0234; then the sender ends the session `timeout` and sends the file through the server on the same row, and the receiver's offer row ends with `fail_reason` and `p2p_state` `expired`, its transfer failed with error `expired`; the receiver itself gives the offer up half a minute later, should no word come). The transport's own minute after an accept is apart from it. Read at each offer. `room_presence_status` (`0` or `1`, unset is `1`, since 1.3.0): at 1 every room we are in gets our presence's status text and XEP-0319 idle time beside our show (XEP-0045 §7.7), as our contacts do; at 0 a room gets our show alone, no status text and no idle time, which strangers in an open room would otherwise see; a room's own text set with `muc status` still goes to it. The rooms hear the change at once. `ice_relay_only` (`0` or `1`, unset is `0`, since 1.2.13): at `1` no peer learns this device's address. Calls (one-to-one, group-call legs) open their peer connection with the ICE transport policy relay on every media backend (tacky_media_peer_config.relay_only, the host's createPeer relayOnly, the page's <MediaOpen> relay_only), with only the TURN services the account's server lists (XEP-0215; since 1.3.0-beta7 the domain's MUC2 service's where the server lists none, `extdisco fetch`), and no host or server-reflexive candidate is ever sent (any the backend still reports is dropped); a call where the server lists no TURN service, or none answers with credentials, fails with reason `relay-unavailable` (calls <Failed>) and the peer gets <failed-transport/>, rather than go direct. Direct file transfers (XEP-0234) use only relayed transports: the data channel over TURN with the same policy, SOCKS5 with no listener or address of ours offered and only our own server's XEP-0065 proxy dialled or offered (a candidate of the peer's own proxy on another server is not tried), and IBB; with no TURN service a data channel is skipped for the next transport (as the sender) or replaced with IBB (as the receiver), and a file that cannot go so goes by upload. Read at each call and transfer; a host should say the setting needs a TURN service of the account's server (`extdisco fetch` answers its URLs). `room_markers_public` (`0` or `1`, unset is `0`, since 1.2.22; the user's ruling of 2026-11-18): at 1 a room that is not private gets our XEP-0333 read markers too (`message mark_displayed`); at 0 only a private room does, one whose disco#info lists muc_membersonly and muc_nonanonymous, as Conversations does, and a room at a gateway the account is registered with unless its disco#info says muc_public or muc_semianonymous. `send_chat_markers` `0` sends no marker anywhere whatever this says. Read at each read. `offline` (since 1.1.5) was removed in 1.2.0: the installation-wide offline mode is gone, a written key is kept and does nothing; an account is taken off the network on its own with `account disable` (its push targets disabled on the server first) and brought back with `account enable`. `link_previews` (`never`, `sender` or `always`; unset, or any other word, is `sender`; since 1.1.6, module `linkmeta`): XEP-0511 link previews. `never`: none is attached to what we send and none shown (Message.link_metadata absent, a received one not even kept); `sender`: the previews others attached are shown, none is made of ours; `always`: as `sender`, and `message send` attaches a preview of the body's first https link, which this device fetches (the site sees our address, as opening the link would), and `linkmeta preview` answers. A receiver never fetches anything for a preview.",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `attachment_autofetch` and `attachment_autofetch_stickers` (since 1.2.2 each `contacts`, `never` or `anyone`; unset is `contacts`): whether a file or picture a sender shares (`file download -auto`, `http download -auto`), and for the second a sticker (`http download -auto 1 -sticker 1`), is downloaded without a tap. `contacts`, the default of both (the stickers' was `everyone` before 1.2.2): only from mutual contacts since 1.2.5, a contact with a subscription both ways (`both`; to or from was enough before), or the account itself; a room's occupant counts as the contact the room shows behind the nick since 1.3.0-beta6 (the real JID it showed with the message's occupant id, or the occupant now under the nick; never the nick's own words), a room's private message alike, and an occupant whose JID the room hides does not (from 1.2.2 to 1.3.0-beta5 no occupant counted). A sender the user trusts for auto-download (`file trust_sender`, since 1.3.0-beta6) counts as a contact under both policies. A service of the account's own server counts as a contact since 1.2.2: a JID with no localpart and no resource whose domain is the account's or a subdomain of it (pubsub.example.org for example.org: the sticker catalogue's service, and a pack sheet served from there); another server's service does not, nor a user of the account's server who is not a contact. `never`: none. `anyone`: from any sender. WARNING: `anyone` lets any sender, strangers included, make this device fetch a URL of their choosing by itself, which tells that host the user's IP address and that they are online, and fetches content nobody vetted; a host should not offer it to its users. The older value `everyone` is `contacts`, not `anyone`: a store holding it is rewritten as `contacts` when it opens (the installation's settings and an account's copy, logged once at inform), and any other unknown value reads as `contacts` too. `attachment_autofetch_foreign` (the host) and `attachment_autofetch_max` (the size) apply on top of `attachment_autofetch`. `happy_eyeballs` (`0` off, unset or anything else on; since 1.2.0, on by default since 1.3.0, before which only `1` was on): XEP-0495 Happy Eyeballs, each account's SRV dial racing the targets of one SRV priority together (IPv6 first, the families alternating, 250 ms apart) before it tries the next priority, the losing attempts closed once one wins; read at each connect. An account with a proxy never races: it dials the proxy once and the proxy resolves the domain. `iap` (`1` on, unset or anything else off, since 1.2.0): XEP-0509 Initial Authentication Pipelining, a redial's SASL2 authentication sent with the stream open, before the features, where the server advertised a config version on an earlier stream (no server known to the rigs does yet). Since 1.3.0 the version and the server's pre-authentication offer are kept in the account's store, never a credential, so the first dial after a restart pipelines too; dropped when the server reports a changed configuration or the account's server changes. `preserve_history` (`0` or `1`, unset is `1`, since 1.0.0-rc1; on by default since 1.1.3): the master switch of kept history. On, no message is ever deleted: every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`), a retracted message's downloaded files stay, and `message clear_history` archives rows instead of deleting them. `0`: a correction overwrites and keeps nothing, a retraction leaves only its tombstone and deletes the message's downloaded files, `clear_history` deletes; turning it off PURGES at once, with no undo, everything kept so far: every message's kept revisions (what corrections and retractions replaced), every archived row and the downloaded files only those named, from every account's store (an account not loaded as its client starts), so a host should ask the user to confirm before it writes `0`; set to `1` again, keeping starts from then and nothing purged comes back. A build before 1.1.3 reads an unset key as off and purges the same way when it starts. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): MTProto secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `software_info_public` (`0` or `1`, unset is `0`, since 1.2.0): at 1 every account's disco#info carries a XEP-0232 software information form (XEP-0128; FORM_TYPE urn:xmpp:dataforms:softwareinfo) naming the software and the library's version as XEP-0092 would, never the OS; public, unlike `software_version_private`'s answer, since anyone may ask a client's disco#info, and hashed into the caps ver, which peers learn from the next presence. `mail_enabled` (`0` or `1`, unset is `1`, since 1.3.0): Delta Chat through the domain's mail gateway (module `chatmail`, https://ns.another.im/mail/0); at 0 the feature is not advertised and mail from the gateway is stored as its notice. `matrix_e2e_enabled` (`0` or `1`, since 1.2.0; unset is `1` since 1.3.0, `0` in 1.2): Matrix end-to-end encryption through a gateway (module `matrix`); at 0 nothing is advertised or registered and the gateway's iqs are refused; on, an account whose server has no Matrix gateway registers nothing and advertises nothing of Matrix until one is found. `matrix_encrypt_dms` (`0` or `1`, unset is `1`, since 1.2.0): a new Matrix DM we start is created encrypted. `matrix_rtc_private_focus` (`0` or `1`, unset is `0`, since 1.3.0): at `1` a MatrixRTC call's server and its JWT service may be on a private or loopback address (a test rig); at `0` they must be on public addresses. They are dialled over https and wss, except that at `1` (since 1.3.0-beta6) a MUX voice channel's SFU on a private or loopback address may also be dialled over plain ws; a public address is never dialled over http or ws. The setting applies to a MUX voice channel's SFU the same way. An account's own setting (`setting set -acc A`, the account's scope, not the installation's): `retract_hint` (`0` or `1`, unset is `1`, since 1.2.4): in a chat on OMEMO 2 a retraction rides inside the encryption, and on, a bare `<retract id/>` stands beside the ciphertext, which the server's archive (ejabberd's mod_mam) deletes the original message by; the server learns which message was retracted. At `0` nothing of the retraction is outside the envelope and the archive keeps the original's ciphertext; a retraction that cannot be sealed (a device on OMEMO 0.3 alone aside, which gets it in the clear as always) is then not sent at all, where on it goes as the bare `<retract/>`. Read at each retraction; not synced between devices. `legacy_file_metadata` (`0` or `1`, since 1.2.1; unset is `0` since 1.2.8, `1` before): at `1` an uploaded file sent under OMEMO 0.3, which has no envelope, carries its XEP-0385 SIMS beside the ciphertext so a 0.3 reader shows it by name and a voice note as one: the file's name, size and media type and a note's length go in the clear, to the peer's server and into both sides' archives (never the thumbnail, the hash or the source, which is the encrypted aesgcm:// body); at `0` or unset nothing of the file stands beside the ciphertext, the body alone, and a 0.3 reader shows a file with no name. OMEMO 2 seals the metadata either way, and the account's own server sees the name, the size and the type in the upload slot request whatever this says. `file_never_plain` (`0` or `1`, unset is `1`, since 1.2.9): at `1` every file sent through an upload (`message send_file`, `send_album`, a forward of an encrypted file, `retry_upload`, a scheduled file, `upload_slot`'s `encrypt` for a host that uploads itself) goes up encrypted (XEP-0454, AES-256-GCM), its aesgcm:// url carrying the key, in a chat without OMEMO too: one-to-one, a room, a channel, a gateway's user (a gateway that cannot open aesgcm:// refuses the message, and the row fails with its words; tackygram from 0.4.3). Without OMEMO the url and its key go in the clear in the message, so this keeps the file off the server's disk in the clear, not from anyone who reads the message, the server's operator included; such a share carries no thumbnail and no hash, its name, size and type only as `legacy_file_metadata` allows, and an album goes as one message per file. A client without XEP-0454 shows a link it cannot open. At `0` a chat without OMEMO uploads in the clear as before 1.2.9. OMEMO chats are encrypted either way; stickers already on a server (a pack's) are sent by their url and uploaded by nobody. Since 1.2.11 a file for a user or a room behind a gateway the account is registered with, in a chat without OMEMO, goes to the gateway's own upload service when the peer's bare JID lists urn:xmpp:http:upload:0 in its disco#info (a gateway serving its users' uploads advertises it on their and its rooms' JIDs, never on its domain), in the clear over TLS whatever this says: the gateway is the recipient's side and hands the bytes on to its network, so nothing of the file is stored on the account's server (`file upload` `peer`); a gateway with no such service, or that gives no slot, gets the file through the account's own service as above (so too a file whose PUT to the gateway failed, tried once more there). An album to such a chat keeps its one-row form, each file asked of the gateway first. A scheduled file still goes through the account's own service. `file_direct_fallback` (`0` or `1`, unset is `1`, since 1.2.9): at `1` a file whose upload failed for any reason but the user's cancel (the server's limit, its quota, a refused slot, the network) goes straight to the contact's device where a one-to-one chat allows (JINGLE-FT.md: a contact, not a gateway's user, with a device online that takes XEP-0234, in an OMEMO chat XEP-0391 too); at `0` the row fails and its `<Status>` says with `direct` whether `message send_direct` can still send it, for the host to ask. A file over the server's known limit, or for a server known to have no upload service, is not tried: it fails or goes direct at once. Before 1.2.9 only that case went direct, whatever was set. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, file offer, captcha, mediated invite, and a call propose where `calls_from_strangers` is unset) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies; someone this account has written to in a one-to-one chat (a message of ours in the chat of that bare JID, sent here or by another device of ours and stored from a carbon or the archive), so a stranger's answer to us is kept; someone this account has asked to subscribe to while the request waits (a roster item at subscription none with ask subscribe). The archive catch-up applies the same rule, a page of the archive judged as a whole: a message of ours on the page to the sender counts as one stored, and what the rule dropped earlier in the same catch-up run (500 at most) is stored once a later page of the run brings our message to its sender (since 1.2.0). Only messages of ours in the store count: one `message clear_history` moved away, or one older than anything this device read from the archive, does not, so a device may keep a stranger's answer another device drops. `calls_from_strangers` (`0` or `1`; unset follows `messages_from_strangers`; since 1.2.0): the same rule for a call propose (XEP-0353) alone and, since 1.3.0, an XEP-0482 invite to a direct Jingle session (which rings only when its <jingle jid/> is one of the inviter's own resources, so the session's peer is the account the rule judged), so a host can let strangers write but not ring, or the other way round. At 0 a stranger's propose, a stranger as `messages_from_strangers` has it, is dropped before anything is answered: no `<ringing/>` (which would tell the caller the device is online and its full JID), no `<reject/>`, no calls `<Incoming>`, no call record; it is told as message `<Blocked>` with reason `stranger`. A server or component (a JID with no localpart) is no stranger here either, as mod_block_strangers has it for messages, so whoever runs a domain can ring from its bare domain. Read at each propose. A client in the call tier (storage `call`) applies neither rule: the roster is in the shut store. `offer_timeout` (seconds, 10 to 600; unset or anything else is 60; since 1.2.21): how long an offer waits for the other side to accept, one timeout for both kinds (the user's ruling of 2026-11-18, libtacky #41): a call's ring (XEP-0353 propose; then missed, or unanswered for ours, and a propose older than it in offline storage never rings) and a direct file's offer (XEP-0234; then the sender ends the session `timeout` and sends the file through the server on the same row, and the receiver's offer row ends with `fail_reason` and `p2p_state` `expired`, its transfer failed with error `expired`; the receiver itself gives the offer up half a minute later, should no word come). The transport's own minute after an accept is apart from it. Read at each offer. `room_presence_status` (`0` or `1`, unset is `1`, since 1.3.0): at 1 every room we are in gets our presence's status text and XEP-0319 idle time beside our show (XEP-0045 §7.7), as our contacts do; at 0 a room gets our show alone, no status text and no idle time, which strangers in an open room would otherwise see; a room's own text set with `muc status` still goes to it. The rooms hear the change at once. `ice_relay_only` (`0` or `1`, unset is `0`, since 1.2.13): at `1` no peer learns this device's address. Calls (one-to-one, group-call legs) open their peer connection with the ICE transport policy relay on every media backend (tacky_media_peer_config.relay_only, the host's createPeer relayOnly, the page's <MediaOpen> relay_only), with only the TURN services the account's server lists (XEP-0215; since 1.3.0-beta7 the domain's MUX service's where the server lists none, `extdisco fetch`), and no host or server-reflexive candidate is ever sent (any the backend still reports is dropped); a call where the server lists no TURN service, or none answers with credentials, fails with reason `relay-unavailable` (calls <Failed>) and the peer gets <failed-transport/>, rather than go direct. Direct file transfers (XEP-0234) use only relayed transports: the data channel over TURN with the same policy, SOCKS5 with no listener or address of ours offered and only our own server's XEP-0065 proxy dialled or offered (a candidate of the peer's own proxy on another server is not tried), and IBB; with no TURN service a data channel is skipped for the next transport (as the sender) or replaced with IBB (as the receiver), and a file that cannot go so goes by upload. Read at each call and transfer; a host should say the setting needs a TURN service of the account's server (`extdisco fetch` answers its URLs). `room_markers_public` (`0` or `1`, unset is `0`, since 1.2.22; the user's ruling of 2026-11-18): at 1 a room that is not private gets our XEP-0333 read markers too (`message mark_displayed`); at 0 only a private room does, one whose disco#info lists muc_membersonly and muc_nonanonymous, as Conversations does, and a room at a gateway the account is registered with unless its disco#info says muc_public or muc_semianonymous. `send_chat_markers` `0` sends no marker anywhere whatever this says. Read at each read. `offline` (since 1.1.5) was removed in 1.2.0: the installation-wide offline mode is gone, a written key is kept and does nothing; an account is taken off the network on its own with `account disable` (its push targets disabled on the server first) and brought back with `account enable`. `link_previews` (`never`, `sender` or `always`; unset, or any other word, is `sender`; since 1.1.6, module `linkmeta`): XEP-0511 link previews. `never`: none is attached to what we send and none shown (Message.link_metadata absent, a received one not even kept); `sender`: the previews others attached are shown, none is made of ours; `always`: as `sender`, and `message send` attaches a preview of the body's first https link, which this device fetches (the site sees our address, as opening the link would), and `linkmeta preview` answers. A receiver never fetches anything for a preview.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/setting.tcl", "tacky/xmpp/modules/certtrust.tcl"],
       "methods": {

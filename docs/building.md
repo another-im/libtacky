@@ -44,7 +44,7 @@ are on by default but MLS, which is asked for:
 | `WITH_OLM=0` | Matrix encryption (Olm, Megolm) |
 | `WITH_OTR=0` | OTR secret chats |
 | `WITH_MTPROTO=0` | Telegram-style secret chats (MTProto) |
-| `WITH_LIVEKIT=0` | the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUC2 voice channels); takes MatrixRTC with it |
+| `WITH_LIVEKIT=0` | the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUX voice channels); takes MatrixRTC with it |
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm and LiveKit); voice channels stay |
 | `WITH_OPENPGP=0` | OpenPGP (Delta Chat, XEP-0373) |
 | `WITH_MLS=1` | MLS for rooms, experimental: the one protocol off by default (native and Android builds only) |

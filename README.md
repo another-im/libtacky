@@ -225,7 +225,7 @@ make all test REQUIRE=1     # the gate: a missing prerequisite fails
 
 Build options: each end-to-end protocol is a switch. `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT` (the LiveKit client
-for calls on a LiveKit SFU: MatrixRTC, MUC2 voice channels),
+for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
 `WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) and
 `WITH_OPENPGP` default to 1, `WITH_MLS` (experimental) to 0. `make config`
 prints what a build carries.

@@ -17,7 +17,7 @@
 # focus, the token, the ring, the key policy's actions, the rows and the
 # host's events. The SFU half (the WebSocket, the session, the two pcs,
 # the tracks, mute, camera, screen share, speakers, <State>) is livekit.tcl's
-# engine, expanded here (livekit_engine) and shared with muc2voice.tcl's
+# engine, expanded here (livekit_engine) and shared with muxvoice.tcl's
 # voice channels, this module answering its hooks (the members, the frame
 # E2EE, the key policy's tick, the leave). The native half is
 # tacky::matrixrtc (the LiveKit client's binding ext/livekit under that

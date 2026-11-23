@@ -3,10 +3,21 @@
 ## Unreleased
 
 Host-visible
-- Calls and direct file transfers get the MUC2 service's TURN (since
+<!-- rename-mux:keep-begin -->
+- muc2 → mux: the MUX (Multi-User eXchange) rename. Namespaces
+  `https://ns.another.im/muc2/…` are `https://ns.another.im/mux/…`, the
+  component is `mux.<domain>`, the modules are `mux` and `muxvoice`
+  (since 1.3.0-beta7: their methods, events and types, `MuxRoom`,
+  `mux <Joined>`), a chat entry's fields `mux_room` and `mux_kind`;
+  `mucservice`, `mls/1` and released history unchanged. No wire
+  compatibility with the old names: a host renames its calls, a MUC2
+  service before the rename is not found, and a channel's room and kind
+  stored under the old name are learnt again from its disco#info.
+<!-- rename-mux:keep-end -->
+- Calls and direct file transfers get the MUX service's TURN (since
   1.3.0-beta7) when the account's server lists no XEP-0215 services (an
   error or an empty answer, as Prosody without TURN gives): `extdisco
-  fetch` then asks the MUC2 service of the domain that offers XEP-0215
+  fetch` then asks the MUX service of the domain that offers XEP-0215
   (on the account's domain or one under it, never another server's)
   and uses its answer as the server's, credentials, expiry and
   `ice_relay_only` alike; a server with services of its own keeps them.
@@ -22,7 +33,7 @@ Rigs
   back). _lib.sh: `XMPP_DOMAIN` names the rig's domain (example.local
   stays the default) and `XMPP_USERS` its accounts, for a peer rig with
   a domain and a few accounts of its own; in_image.sh passes both. The
-  first user: MUC2's federation suite (its tests/e2e/run.sh starts the
+  first user: MUX's federation suite (its tests/e2e/run.sh starts the
   peer).
 - test_file_senders makes romeo and juliet strangers first
   (`server_unfriend`): an earlier suite on the same rig could leave them

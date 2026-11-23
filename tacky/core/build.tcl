@@ -4,7 +4,7 @@
 # WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC and
 # WITH_OPENPGP): one left out has no crate and no binding in the build, and the
 # modules over it answer as a client without it would. livekit (since 1.3.0)
-# is the LiveKit client calls on a LiveKit SFU run on (MatrixRTC's, MUC2 voice
+# is the LiveKit client calls on a LiveKit SFU run on (MatrixRTC's, MUX voice
 # channels'); matrixrtc has no crate of its own but the LiveKit binding's second
 # package, tacky::matrixrtc, which only a build with it registers.
 #
