@@ -104,7 +104,16 @@
 # outgoing, seals and decryptForwarded hand a channel's business to it.
 
 catch {package require tacky::xmpp::sce}
-catch {package require sha256}
+package require tacky::crypto
+
+# A ciphertext's SHA-256 as lowercase hex, what the replay and own-echo
+# memories key by (the same text tcllib's sha2::sha256 -hex gave, so the
+# memories kept in the store still match): tacky::crypto's native digest,
+# since the pure-Tcl one cost 0.8 ms a KiB on a desktop, on every MLS
+# message sent, reflected and received (mlschannel.tcl too).
+proc ::tacky::MlsCtHash {bytes} {
+    binary encode hex [::tacky::crypto::digest sha-256 $bytes]
+}
 
 snit::type tacky_mls {
     option -client -readonly yes
@@ -1765,10 +1774,10 @@ snit::type tacky_mls {
     }
 
     method RememberSent {ct inside} {
-        dict set Sent [::sha2::sha256 -hex $ct] $inside
+        dict set Sent [::tacky::MlsCtHash $ct] $inside
         if {[dict size $Sent] > $REPLAY_KEEP} { set Sent [dict remove $Sent [lindex [dict keys $Sent] 0]] }
         set kept [$self Stored sent]
-        lappend kept [::sha2::sha256 -hex $ct]
+        lappend kept [::tacky::MlsCtHash $ct]
         catch {$self Store sent [lrange $kept end-[expr {$REPLAY_KEEP - 1}] end]}
     }
 
@@ -1841,7 +1850,7 @@ snit::type tacky_mls {
             return [$self Unreadable $msgNode]
         }
         set epoch [lindex $at 1]
-        set hash [::sha2::sha256 -hex $bytes]
+        set hash [::tacky::MlsCtHash $bytes]
         # Our own, reflected: what it held.
         if {[dict exists $Sent $hash]} {
             return [$self Opened $msgNode [dict get $Sent $hash] [$self Me] [$self MyDev]]
