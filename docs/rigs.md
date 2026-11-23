@@ -128,7 +128,7 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured by tests/servers/sharded.sh: Prosody 3 rigs and ejabberd 3 rigs on 2026-11-19 at commit `c38037d9` (test_omemo* again on `7f9e1483`; test_catchup_history again alone on Prosody, test_flaky_send, test_pep_statuses and test_otr on ejabberd), MongooseIM 2 rigs and Openfire 2 rigs on 2026-11-16 at commit `5b201e0b`.
+Measured by tests/servers/sharded.sh: Prosody 3 rigs and ejabberd 3 rigs on 2026-11-23 at commit `94ddfb53` (test_album, test_otr and test_flaky_send again alone on ejabberd), MongooseIM 2 rigs and Openfire 2 rigs on 2026-11-16 at commit `5b201e0b`.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
@@ -142,7 +142,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | suite | Prosody | ejabberd | MongooseIM | Openfire |
 |---|---|---|---|---|
 | test_account_password.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_album.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 6 / 0 / 1 (notMongoose 1) | 6 / 0 / 1 (notOpenfire 1) |
+| test_album.tcl | 7 / 0 / 0 | 6 / 1 / 0 | 6 / 0 / 1 (notMongoose 1) | 6 / 0 / 1 (notOpenfire 1) |
 | test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_avatar.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 10 / 0 / 1 (notOpenfire 1) |
 | test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
@@ -207,7 +207,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_otr.tcl | 7 / 0 / 0 | 6 / 1 / 0 | 6 / 1 / 0 | 5 / 0 / 2 (notOpenfire 2) |
 | test_people_directory.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
-| test_pep_statuses.tcl | 8 / 0 / 0 | 7 / 1 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_polls.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (withServer 3) | 3 / 0 / 0 |
 | test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_pubsub_generic.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -242,9 +242,9 @@ Skipped on every rig measured (2):
 
 Failed in this run:
 
+- ejabberd `test_album.tcl` album-int-desktop-form-reaches-the-peer-as-one-album
 - ejabberd `test_flaky_send.tcl` flaky-ack-lost-resumed
 - ejabberd `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
-- ejabberd `test_pep_statuses.tcl` pep-int-specific-mood-is-heard
 - MongooseIM `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
 - Openfire `test_catchup_history.tcl` catchup-hist-drop-mid-walk
 <!-- /stats:rigs-measured -->

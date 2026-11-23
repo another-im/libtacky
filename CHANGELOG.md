@@ -1,5 +1,47 @@
 # Changes
 
+## 1.2.26 — 2026-11-24
+
+Built on 1.2.25 (420aac60). A patch of the 1.2 line, performance only:
+the store reads and sweeps that grew with a big account during a
+catch-up or a first unlock, backported from 1.3.0-rc1 (PR 52 by asxpi
+and the two bugs its 10 GB runs found). No schema, wire or on-disk
+change: an existing store opens as it did, with no index to build.
+
+Host-visible
+- A file stored into a big room no longer reads the whole room to look
+  for a caption sent before it (`looseCaptions`, once per file
+  message: about 13 s a file in a room of 1.14M rows, past the 60 s
+  ack timeout during a catch-up).
+- The one-time invite tidy of a store without its mark (an older or
+  restored one) reads the account's invites once, not again per room
+  chat it looks at (four full scans, about 125 s of a first unlock on a
+  10 GB store), and clearing one chat no longer scans the account.
+- Catch-up: the queued room walks weigh each room's newest stamp once
+  (was every room at every pick), a walk from a stamp asks the chats
+  newest first and stops early for its stored cursor (was every 1:1
+  chat), a complete run's hole sweep is one statement (was a delete per
+  chat after reading the archive's newest rows twice), and a room's
+  settle reads its own sealed rows only.
+- An orphan reaction (to a message not stored yet) no longer walks the
+  chat's rows three times when the caps are not reached. A reaction
+  with an empty target id (only a backup import files one) now counts
+  as an orphan and can be dropped by the cap.
+
+Packaging
+- tacky-core: url 2.5.9 for RUSTSEC-2026-0592 (published 2026-11-20,
+  which made `make audit` fail on 1.2.25's locks). libtacky never calls
+  the affected `Url::origin()`.
+
+Left on 1.3: the fixes that need new indexes (the TidyRoomChats
+candidates, the live disappearing-message sweep) and those whose code
+is 1.3's only (the unreadable runs' settle and paging).
+
+Tests
+- test_perf_w (W05, W07, W09), test_perf_m (M01, M03), test_perf_q
+  (looseCaptions) and test_muc (the tidy): each counts the store's work
+  beside few and many unrelated rows, and fails on 1.2.25.
+
 ## 1.2.25 — 2026-11-20
 
 Built on 1.2.24 (cea7a6f1). A patch of the 1.2 line, OMEMO: sealed
