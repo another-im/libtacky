@@ -71,13 +71,14 @@ coverage-all-build: $(LIBRESSL_LIB)
 	rm -f $(COV_ALL_PROF)/build-*.profraw
 	find $(COV_DIR)/ext -name '*.gcda' -delete
 
-# A protocol binding's suite and its fault half against the instrumented
-# tree (only the protocols built: protocols.mk); olm's reads libolm's vectors,
-# livekit's the crate's.
+# A protocol binding's suite and its fault half, where it has one (mls has
+# none), against the instrumented tree (only the protocols built:
+# protocols.mk); olm's reads libolm's vectors, livekit's the crate's.
 cov-proto-suite = $(TCLSH9) $(abspath $(EXT_SRC))/$(1)/tests/test_$(1).tcl $(COV_DIR)/ext/$(1) \
     $(if $(filter olm,$(1)),$(abspath $(TACKY_DIR))/tests/client/fixtures/matrix) \
-    $(if $(filter livekit,$(1)),$(abspath $(TACKY_LIVEKIT_DIR))/tests/vectors) && \
-    $(FAULT_RUN) $(abspath $(EXT_SRC))/$(1)/tests/test_$(1)_faults.tcl $(COV_DIR)/ext/$(1)
+    $(if $(filter livekit,$(1)),$(abspath $(TACKY_LIVEKIT_DIR))/tests/vectors) \
+    $(if $(wildcard $(EXT_SRC)/$(1)/tests/test_$(1)_faults.tcl),&& \
+    $(FAULT_RUN) $(abspath $(EXT_SRC))/$(1)/tests/test_$(1)_faults.tcl $(COV_DIR)/ext/$(1))
 
 # The extension suites and Tacky's, all against the instrumented tree.
 coverage-all-run: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
