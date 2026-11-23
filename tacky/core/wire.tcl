@@ -461,6 +461,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         spaces/list             {list space}
         spaces/browse           {list space}
         mux/services           {list mux_service}
+        mux/service            mux_service
         mux/rooms              {list mux_room_item}
         mux/room               mux_room
         mux/channels           {list mux_channel}

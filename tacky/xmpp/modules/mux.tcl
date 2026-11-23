@@ -18,6 +18,9 @@ if 0 {
             most 50), those advertising https://ns.another.im/mux/0; the
             policy form (https://ns.another.im/mux/policy/0) and whether we
             may create (the per-requester #create feature)
+        mux service -jid J                 -> MuxService: one service's
+            disco#info, of any server (since 1.3.0-rc1); refused when it
+            does not advertise https://ns.another.im/mux/0
         mux rooms -service J               -> its public rooms (disco#items
             node https://ns.another.im/mux/0#rooms); an item of another
             domain is left out
@@ -565,27 +568,48 @@ snit::type tacky_mux {
 
     method OnServiceInfo {tag jid stanza} {
         if {![info exists Services($tag)]} return
-        set query [lindex [xsearch $stanza query -ns $NS_INFO] 0]
-        if {[xsearch $stanza -get @type] eq "result" && $query ne ""} {
-            set features [xsearch $query feature -gather @var]
-            if {$NS in $features} {
-                set name ""
-                foreach i [xsearch $query identity] {
-                    if {[xsearch $i -get @category] eq "conference"} {
-                        set name [xsearch $i -get @name]
-                        break
-                    }
-                }
-                set s [dict create jid $jid name $name may_create [expr {"${NS}#create" in $features}]]
-                set forms [::tacky::mux::forms $query]
-                if {[dict exists $forms $NS_POLICY]} {
-                    dict set s policy [$self Policy [dict get $forms $NS_POLICY]]
-                }
-                dict set Services($tag) found $jid $s
-            }
-        }
+        set s [$self ServiceOf $jid $stanza]
+        if {$s ne ""} { dict set Services($tag) found $jid $s }
         dict incr Services($tag) left -1
         if {[dict get $Services($tag) left] <= 0} { $self ServicesDone $tag }
+    }
+
+    # A disco#info answer of JID as a MuxService, "" unless it is a result
+    # advertising https://ns.another.im/mux/0.
+    method ServiceOf {jid stanza} {
+        set query [lindex [xsearch $stanza query -ns $NS_INFO] 0]
+        if {[xsearch $stanza -get @type] ne "result" || $query eq ""} { return "" }
+        set features [xsearch $query feature -gather @var]
+        if {$NS ni $features} { return "" }
+        set name ""
+        foreach i [xsearch $query identity] {
+            if {[xsearch $i -get @category] eq "conference"} {
+                set name [xsearch $i -get @name]
+                break
+            }
+        }
+        set s [dict create jid $jid name $name may_create [expr {"${NS}#create" in $features}]]
+        set forms [::tacky::mux::forms $query]
+        if {[dict exists $forms $NS_POLICY]} {
+            dict set s policy [$self Policy [dict get $forms $NS_POLICY]]
+        }
+        return $s
+    }
+
+    # One MUX service, of any server (since 1.3.0-rc1): its disco#info as
+    # `services` reads each, for the policy of a room's service elsewhere.
+    method service {args} {
+        set o [$self Opts service {-jid ""} $args]
+        set jid [Bare service jid [dict get $o -jid] 0]
+        if {[jid username $jid] ne ""} { error "mux service: -jid is a service's bare JID" }
+        $self Ask get $jid [j query -ns $NS_INFO] [mymethod OnService $jid [dict get $o -command] [dict get $o -onerror]] \
+            [dict get $o -onerror] "The service did not answer"
+    }
+
+    method OnService {jid command onerror stanza} {
+        set s [$self ServiceOf $jid $stanza]
+        if {$s eq ""} { $self Refuse $onerror "$jid is no MUX service"; return }
+        $self Reply $command $s
     }
 
     method Policy {v} {
@@ -598,7 +622,8 @@ snit::type tacky_mux {
             slug_max_length [$I [$O $v slug-max-length]] \
             invite_max_lifetime [$I [$O $v invite-max-lifetime]] \
             invite_max_uses [$I [$O $v invite-max-uses]] \
-            rules_url [$O $v rules-url] anonymous_users [$O $v anonymous-users]
+            rules_url [$O $v rules-url] anonymous_users [$O $v anonymous-users] \
+            web [$O $v web]
     }
 
     method ServicesDone {tag} {

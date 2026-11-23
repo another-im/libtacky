@@ -3,6 +3,12 @@
 ## Unreleased
 
 Host-visible
+- `mux services` reads the policy form's `web` (since 1.3.0-rc1,
+  MuxPolicy.web): the web app whose guest page takes the service's
+  guests (mux's `-web`), empty when it names none; the host builds a
+  room's browser guest link from it, WEB/m/ROOM/TOKEN. `mux service
+  -jid J` (since 1.3.0-rc1) reads one service of any server the same
+  way, for the policy of a room's service elsewhere.
 - `groupcall set_screen_share -audio 1` (since 1.3.0-beta7): where the
   page captures the screen (the remote media backend: the web client),
   the screen's sound goes with it, announced to the SFU as LiveKit's

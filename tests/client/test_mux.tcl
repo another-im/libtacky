@@ -873,6 +873,47 @@ test mux-guests-room-policy-and-preview-say-whether-guests-may-come \
             [dict get $r0 guests] [dict get $v0 guests]
     } -result {1 {^[0-9]{16,}$} 1 0 0}
 
+test mux-policy-names-the-guests-web-app \
+    {the policy form's `web` (the web app whose guest page takes the service's guests) is MuxPolicy.web; absent it is empty} \
+    {*}$m2_env -body {
+        set web {{url} {
+            on info [list apply {{url iq p} {
+                ok [j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category conference -type text -name MUX
+                    j feature -var $::NS
+                    j #as-is [form https://ns.another.im/mux/policy/0 [concat {create local} [expr {$url eq "" ? {} : [list web $url]}]]]
+                }]
+            }} $url]
+            on items {apply {{iq p} { ok [j query -ns http://jabber.org/protocol/disco#items { j item -jid $::SVC }] }}}
+        }}
+        apply $web https://web.example/
+        set a [dict get [lindex [call services] 0] policy web]
+        apply $web ""
+        set b [dict get [lindex [call services] 0] policy web]
+        list $a $b
+    } -result {https://web.example/ {}}
+
+test mux-service-reads-one-service-of-any-server \
+    {service -jid asks that JID's disco#info and answers a MuxService (its name, may_create, the policy with web); a JID that is no MUX service, a refusal, and a room's JID are errors} \
+    {*}$m2_env -body {
+        on info {apply {{iq p} {
+            ok [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Elsewhere
+                j feature -var $::NS
+                j #as-is [form https://ns.another.im/mux/policy/0 {create local web https://web.example/}]
+            }]
+        }}}
+        set a [call service -jid $SVC]
+        set asked [xsearch [asked info] -get @to]
+        on info {apply {{iq p} { ok [j query -ns http://jabber.org/protocol/disco#info { j identity -category conference -type text }] }}}
+        set b [call service -jid $SVC]
+        on info {apply {{iq p} { list error item-not-found }}}
+        set c [call service -jid $SVC]
+        set d [call service -jid $ROOM]
+        list [dict get $a jid] [dict get $a name] [dict get $a may_create] [dict get $a policy web] $asked \
+            [string match "ERROR: *no MUX service" $b] [string match "ERROR: *" $c] [string match "ERROR: *bare JID" $d]
+    } -result [list $SVC Elsewhere 0 https://web.example/ $SVC 1 1 1]
+
 test mux-create-a-meeting-sends-guests-and-answers-its-invite-link \
     {create -template meeting -guests 1 sends both in the #roomconfig form; the meeting's <created><invite uri expire/> is MuxCreated.invite with the token out of its link, no id, ours; an invite naming another room is left out} \
     {*}$m2_env -body {
