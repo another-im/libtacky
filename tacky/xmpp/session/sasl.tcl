@@ -40,8 +40,10 @@
 # without <pow/> the trace stays empty ("="). Progress goes up as `pow`
 # events (state solving, progress, solved, failed). What ends it: a label
 # this client will not solve, an algorithm other than sha-256, the
-# deadline, or no solver loaded, the condition `pow-required`; a <failure/>
-# after a solution was sent, `pow-rejected`; a <failure/> whose text says
+# deadline, or no solver loaded, the condition `pow-required`; a
+# not-authorized <failure/> (or one whose text names the proof of work)
+# after a solution was sent, `pow-rejected`, any other failure there its
+# own condition, retried when passing; a <failure/> whose text says
 # "proof of work required" to a session that sent none, `pow-required`
 # (connection.tcl's codes POW_REQUIRED and POW_REJECTED). It proves nothing
 # and sends no secret, so neither the clear-text rule nor the exception
@@ -1289,11 +1291,16 @@ proc ::tacky::xmpp::session::sasl::Failure {S node} {
     set cond [Condition $node]
     set kind [Take $S kind]
     # An anonymous session's proof of work (the header): refused after one
-    # was sent, or asked for by the refusal's text.
+    # was sent (not-authorized, or a text naming the proof of work), or
+    # asked for by the refusal's text. Any other refusal after a solution
+    # -- mod_guests' temporary-auth-failure "too many guests, try again
+    # later", its per-address rate -- is no verdict on the proof and takes
+    # the usual way (Refused: a passing condition is retried).
     if {$kind eq "anonymous"} {
         set t [Child $node text]
         set text [expr {$t eq "" ? "" : [string trim [dict get $t body]]}]
-        if {[Take $S pow_sent 0]} {
+        if {[Take $S pow_sent 0]
+                && ($cond eq "not-authorized" || [string match -nocase "*proof of work*" $text])} {
             Put $S mech ""
             Fail $S "authentication failed: the server refused the proof of work ($cond[expr {$text ne "" ? ": $text" : ""}])" pow-rejected
             return

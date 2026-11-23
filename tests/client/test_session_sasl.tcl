@@ -1737,6 +1737,22 @@ test anonymous-pow-refused-after-a-solution-is-pow-rejected {a <failure/> after 
     list [dict get $e condition] [string match "*refused the proof of work*" [dict get $e reason]]
 } -result {pow-rejected 1}
 
+test anonymous-pow-a-passing-refusal-after-a-solution-is-retried {a temporary-auth-failure after a solved proof (mod_guests' "too many guests, try again later", its per-address rate) is no verdict on the proof: under -autoreconnect it ends the dial as a passing failure to be dialled again, without it it is its own condition, never pow-rejected} -body {
+    set r {}
+    foreach auto {1 0} {
+        arig::new -anonymous 1 -username "" -password "" -autoreconnect $auto
+        arig::open
+        feats "[mechs ANONYMOUS][pow_feat 0 " prefix='z'"]"
+        arig::until {[llength [out]] > 0}
+        el "<failure xmlns='$NS_SASL'><temporary-auth-failure/><text>too many guests, try again later</text></failure>"
+        set ev [notable]
+        set e [lindex [of $ev auth_error] 0]
+        lappend r [expr {$e eq "" ? "none" : [dict get $e condition]}] \
+            [expr {[llength [of $ev conn_error]] > 0}]
+    }
+    set r
+} -result {none 1 temporary-auth-failure 0}
+
 test anonymous-pow-required-by-the-refusal-text {a server that asked for no proof of work and refuses with "proof of work required" ends the authentication with pow-required; another refusal stays its own condition} -body {
     set r {}
     foreach text {{proof of work required} {go away}} {
