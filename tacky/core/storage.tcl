@@ -716,7 +716,7 @@ set ::tacky::core::storage::MESSAGE_ID_INDEX {
 # report: "the sync takes long time and took many CPU"). Their readers:
 #   chat_message_attach     messagestore attachWaiting, attachSourcesPending
 #                           (every catch-up's settle, FlushAttachTails):
-#                           keyed by chat too (since 1.3.0-beta6), as each room's
+#                           keyed by chat too (since 1.3.0-beta7), as each room's
 #                           settle asks for its own rows; a file whose index
 #                           is keyed by stamp alone has it made again
 #                           (Migrate)
@@ -761,7 +761,7 @@ set ::tacky::core::storage::SWEEP_INDEX {
         WHERE kind = 'message' AND own_id = '' AND from_jid = chat_jid
           AND instr(raw_xml, 'urn:xmpp:captcha') > 0;
 }
-# chat_message_eph_live (since 1.3.0-beta6): the countdowns still to end with
+# chat_message_eph_live (since 1.3.0-beta7): the countdowns still to end with
 # `preserve_history` on, where an ended row is retracted and keeps its
 # eph_expires (messagestore expireRow): ephemeralNext and ephemeralDue read
 # it there, where chat_message_eph_expires had them walk, row by row, every
@@ -1781,7 +1781,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             if {$unreadSql ne "" && [string first transferred_from $unreadSql] < 0} {
                 $db eval {DROP INDEX chat_message_unread}
             }
-            # chat_message_attach keyed by stamp alone (before 1.3.0-beta6): made again.
+            # chat_message_attach keyed by stamp alone (before 1.3.0-beta7): made again.
             set attachSql [$db onecolumn {SELECT sql FROM sqlite_master
                                           WHERE type = 'index' AND name = 'chat_message_attach'}]
             if {$attachSql ne "" && [string first chat_jid $attachSql] < 0} {
