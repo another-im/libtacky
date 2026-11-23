@@ -4842,7 +4842,15 @@ snit::type tacky_messagestore {
     # plus one), whatever path stored it -- a transfer's or an import's
     # rows too, which tell nobody; the id, random and never reused, tells
     # the row apart from one given its rowid after it went. NOT INDEXED
-    # keeps the walk on the rowids: by the chat's key it read the chat.
+    # keeps both walks on the rowids: by the chat's key the read went
+    # through the chat, and the mark by an id index would sort every row.
+    # Invariant, once the store is open: a row enters a chat (chat_jid,
+    # from_jid, kind) only by an INSERT; no UPDATE of chat_message sets
+    # those columns, or a row moved into the chat below the mark would never
+    # be seen (test_perf_q.tcl checks the literal statements in the
+    # sources). The one exception is the one-time JID migration as the
+    # store opens (storage MigrateJids), which re-keys them through SQL it
+    # builds, before any mark exists.
     # The walk covers every chat's rows since the mark, so past
     # AuthorsSinceMax of them (a catch-up's thousands, in other chats) the
     # chat is read whole by its key instead (full 1), which costs its own
@@ -4850,7 +4858,7 @@ snit::type tacky_messagestore {
     typevariable AuthorsSinceMax 4096
     method authorsSince {chatJid mark} {
         set full 1
-        set newMark [$db eval {SELECT rowid, id FROM chat_message
+        set newMark [$db eval {SELECT rowid, id FROM chat_message NOT INDEXED
             WHERE id != '' ORDER BY rowid DESC LIMIT 1}]
         if {[llength $mark] == 2} {
             lassign $mark since sinceId

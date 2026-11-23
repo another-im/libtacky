@@ -51,6 +51,10 @@ snit::type tacky_author {
     # room's senders the store holds, as of `mark` (messagestore
     # authorsSince), for OccupantsGone. Asked again it reads only the rows
     # stored since, where every leave of a lurker read the whole chat.
+    # Sound because, once the store is open, a row enters a chat only by
+    # an INSERT, never by an UPDATE (authorsSince). Dropped when we leave
+    # the room ourselves or it is destroyed (OnMucLeft, OnMucDestroyed),
+    # kept across an involuntary <Left> (a fresh stream's, for every room).
     variable Written
 
     # dict chatJid -> dict from_jid -> name: entries made since the last
@@ -74,7 +78,7 @@ snit::type tacky_author {
         $client bus subscribe $self muc:<NickChanged> [mymethod OnMucNickChanged]
         $client bus subscribe $self muc:<Left>        [mymethod OnMucLeft]
         # A destroyed room is left too, told as <Destroyed> alone (since 1.2.7).
-        $client bus subscribe $self muc:<Destroyed>   [mymethod OnMucLeft]
+        $client bus subscribe $self muc:<Destroyed>   [mymethod OnMucDestroyed]
     }
 
     destructor {
@@ -216,9 +220,29 @@ snit::type tacky_author {
         $self OccupantsGone [dict get $args -jid] [list "[dict get $args -jid]/[dict get $args -oldNick]"]
     }
 
-    # We left the room: nobody in it is present any more.
+    # We are out of the room: nobody in it is present any more. Its senders
+    # kept for OccupantsGone go only when we left it ourselves (-involuntary
+    # 0): muc tells an involuntary <Left> for every room on each fresh,
+    # non-resumed stream, and the rejoin that follows would read every
+    # room's chat whole again. A join after our own leave brings occupants
+    # back, and the first leave after it reads the chat whole once.
     method OnMucLeft {args} {
-        $self OccupantsGone [dict get $args -jid] *
+        set roomJid [dict get $args -jid]
+        $self OccupantsGone $roomJid *
+        if {![dict getdef $args -involuntary 1]} { $self ForgetWritten $roomJid }
+    }
+
+    # The room is gone: no join brings its occupants back.
+    method OnMucDestroyed {args} {
+        set roomJid [dict get $args -jid]
+        $self OccupantsGone $roomJid *
+        $self ForgetWritten $roomJid
+    }
+
+    method ForgetWritten {roomJid} {
+        foreach chatJid [dict keys $Written] {
+            if {[$self RoomOf $chatJid] eq $roomJid} { dict unset Written $chatJid }
+        }
     }
 
     # Occupants of $roomJid gone ($fromJids, or * for all): a presence-only
