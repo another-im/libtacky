@@ -225,4 +225,47 @@ test anonymous-host-writes-are-refused {what a host may call that would publish 
         lappend out [catch {$u push set_target -serviceJid push.example.com -node n1}]
     } -result {{TACKY ANONYMOUS} {TACKY ANONYMOUS} {TACKY ANONYMOUS} {TACKY ANONYMOUS} {TACKY ANONYMOUS} 0 error 0}
 
+test anonymous-remove-deletes-its-downloads {account remove of an anonymous account deletes the downloaded files of the attachments in its history (and nothing else in the directory), unless another account of the installation still holds the file} \
+    {*}$guest_env -body {
+        set c [guest_up]
+        set urls {https://up.example.com/a/one.jpg https://up.example.com/a/two.jpg}
+        set i 0
+        foreach url $urls {
+            $c.conn feed [j message -type chat -from friend@example.org/pc -to 4f2a9c@example.com/r1 -id m[incr i] {
+                j body -body $url
+                j x -ns jabber:x:oob { j url -body $url }
+            }]
+        }
+        update
+        set files {}
+        foreach url $urls {
+            set f [$c file AttachPath $url]
+            file mkdir [file dirname $f]
+            close [open $f w]
+            lappend files $f
+        }
+        set keep [file join [file dirname [lindex $files 0]] unrelated.bin]
+        close [open $keep w]
+        # Another account still holds the second file.
+        set twoHash [$c file UrlHash [$c file SourceKey [lindex $urls 1] ""]]
+        rename [the_backend] ::anon_backend_real
+        proc [the_backend] {args} {
+            if {[lindex $args 0] eq "attachKeyRows" && [lindex $args 1] eq $::anon_two} {
+                return [list someone@example.com {iv key}]
+            }
+            ::anon_backend_real {*}$args
+        }
+        set ::anon_two $twoHash
+        set lists [llength [$c message messagestore attachmentLists]]
+        try {
+            tacky account remove -acc example.com
+        } finally {
+            rename [the_backend] {}
+            rename ::anon_backend_real [the_backend]
+        }
+        set r [list $lists [file exists [lindex $files 0]] [file exists [lindex $files 1]] [file exists $keep]]
+        foreach f [concat $files [list $keep]] { file delete -- $f }
+        set r
+    } -result {2 0 1 1}
+
 cleanupTests

@@ -2031,7 +2031,7 @@ snit::type tacky_file {
     # attachKeyRows); none when this client has no backend.
     method OtherAccountRows {hash} {
         set backend [$client cget -owner]
-        if {$backend eq "" || [catch {$backend attachKeyRows $hash [jid bare [$client cget -jid]]} rows]} {
+        if {$backend eq "" || [catch {$backend attachKeyRows $hash [$client AccountKey]} rows]} {
             return {}
         }
         return $rows
@@ -3460,11 +3460,38 @@ snit::type tacky_file {
         set hash [$self UrlHash [$self SourceKey $url ""]]
         if {[llength [$self OtherAccountRows $hash]]} { return 1 }
         set backend [$client cget -owner]
-        if {$backend ne "" && ![catch {$backend urlShown $url [jid bare [$client cget -jid]]} shown]
+        if {$backend ne "" && ![catch {$backend urlShown $url [$client AccountKey]} shown]
                 && $shown} {
             return 1
         }
         return 0
+    }
+
+    # An anonymous account's removal (account.tcl remove, since
+    # 1.3.0-beta7): the downloaded file of every attachment in its history
+    # that no other account holds (HeldElsewhere) is deleted, with its
+    # plaintext scratch copy and read cache entry, so a guest's room files
+    # do not outlive it on disk (-data-dir/attachments, OPFS /store/data in
+    # the browser). Answers how many were deleted.
+    method ForgetDownloads {} {
+        set n 0
+        set seen {}
+        foreach atts [$client message messagestore attachmentLists] {
+            if {[catch {llength $atts}]} continue
+            foreach att $atts {
+                if {[catch {dict get $att url} url] || $url eq ""} continue
+                set srcKey [$self SourceKey $url ""]
+                set hash [$self UrlHash $srcKey]
+                if {[dict exists $seen $hash]} continue
+                dict set seen $hash 1
+                set f [$self CachedFile $hash]
+                if {$f eq "" || [$self HeldElsewhere $url]} continue
+                $self ReadCacheDrop $hash
+                catch {file delete -- [file join [$self ScratchRoot] [file tail $f]]}
+                if {![catch {file delete -- $f}]} { incr n }
+            }
+        }
+        return $n
     }
 
     # Drop the downloaded original, its key row, its read cache entry and

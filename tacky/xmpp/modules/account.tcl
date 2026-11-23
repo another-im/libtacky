@@ -2169,11 +2169,19 @@ snit::type tacky_account {
             # handlers write waits in an outbox), then every request still
             # out (a host's token among them) is answered once, by its error.
             catch {$client shutdown "account removed"}
+            # An anonymous account's downloaded files go with it, those no
+            # other account holds (file.tcl ForgetDownloads, review GR M2):
+            # read from its store, which goes with the client next.
+            if {$id eq ""} {
+                if {[catch {$client file ForgetDownloads} err]} {
+                    jlog warn "the guest's downloaded files were not all deleted: $err" -acc $jid
+                }
+            }
             catch {$client destroy}
         }
 
-        # An anonymous account had no row and no files of its own: its
-        # client's temporary store went with the client.
+        # An anonymous account had no row of its own: its client's
+        # temporary store went with the client, its files above.
         if {$id eq ""} {
             unset -nocomplain Anon([AnonKey $jid])
             return

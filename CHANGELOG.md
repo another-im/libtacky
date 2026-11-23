@@ -47,7 +47,7 @@ Host-visible
   temporary file under a random key deleted with the client, no OMEMO
   device or key published and nothing encrypted, no roster, bookmarks,
   archive or PEP lists of the account read, no push; `account remove`
-  forgets it. The nick is every `muc join` (whose `nick` is now
+  forgets it, its downloaded files no other account holds included. The nick is every `muc join` (whose `nick` is now
   optional for such an account) and `muc2 join` that names none;
   `account set -nick` changes it. `account get` answers `anonymous` and
   `nick`, and both it and `<Ready>` say `guest`: the account's every

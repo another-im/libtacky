@@ -4999,6 +4999,13 @@ snit::type tacky_messagestore {
     # The attachments column of every row that may name an aesgcm://, an
     # aescbc://, an mtproto: or an mxc:// url (file.tcl's at-rest walk, which keeps only
     # the encrypted ones), and nothing else of the rows.
+    # Every row's attachments list that is not empty (file.tcl
+    # ForgetDownloads, an anonymous account's).
+    method attachmentLists {} {
+        $db eval {SELECT attachments FROM chat_message WHERE account_id=$account
+            AND attachments IS NOT NULL AND attachments != '' AND attachments != '{}'}
+    }
+
     method omemoAttachmentLists {} {
         $db eval {SELECT attachments FROM chat_message WHERE account_id=$account
             AND (attachments LIKE '%aesgcm:%' OR attachments LIKE '%mtproto:%'
