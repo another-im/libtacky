@@ -12,6 +12,9 @@ Host-visible
   instead of one. It bounds such reconnects, not removes them: an `<a/>`
   queued behind more than one further timeout of work, with nothing read
   after, still ends the link. An ack after a hold is no RTT sample.
+- A room send that finds the room's devices changed tells omemo
+  `<TrustList>` (and may tell one more `<RoomStatus>`) for the room
+  before the message is told as sent; the list followed at idle.
 
 Fixes
 - A bounce from our own JID and a stanza the server refused find their

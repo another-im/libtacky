@@ -4788,20 +4788,27 @@ snit::type tacky_omemo {
 
     method FlushRooms {} {
         set RoomsFlushToken ""
-        set dirty $RoomsDirty
-        set RoomsDirty {}
-        dict for {room warm} $dirty {
-            # Left meanwhile: nothing to tell (OnMucLeft drops it too).
-            if {![dict exists $Rooms $room]} continue
-            if {[catch {
-                if {$warm && $Keys ne "" && ![llength [$self RoomReasons $room]]} {
-                    foreach jid [$self RoomMembers $room] { $self WarmMember $jid }
-                }
-                $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
-                $self EmitRoomStatus $room
-            } err]} {
-                jlog warn "OMEMO $room: its trust list and status not told: $err"
+        foreach room [dict keys $RoomsDirty] { $self FlushRoom $room }
+    }
+
+    # $room's <TrustList> and status, if they wait for the idle flush: told
+    # now, and no longer at idle. A send calls it before it is told as sent
+    # (PlanRoom), so the room's list never trails the devices a message went
+    # to; what changes meanwhile marks the room again.
+    method FlushRoom {room} {
+        if {![dict exists $RoomsDirty $room]} return
+        set warm [dict get $RoomsDirty $room]
+        dict unset RoomsDirty $room
+        # Left meanwhile: nothing to tell (OnMucLeft drops it too).
+        if {![dict exists $Rooms $room]} return
+        if {[catch {
+            if {$warm && $Keys ne "" && ![llength [$self RoomReasons $room]]} {
+                foreach jid [$self RoomMembers $room] { $self WarmMember $jid }
             }
+            $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
+            $self EmitRoomStatus $room
+        } err]} {
+            jlog warn "OMEMO $room: its trust list and status not told: $err"
         }
     }
 
@@ -6932,6 +6939,10 @@ snit::type tacky_omemo {
                         jlog debug "OMEMO encrypt -> $room: [llength $reach] of\
                             [llength $members] member(s), [llength [dict get $r targets]]\
                             device(s) ([join $used { }])"
+                        # The room's list as this send saw it, before the
+                        # send is told: a device that came in this burst
+                        # waits for idle otherwise (RoomChanged).
+                        $self FlushRoom $room
                         $self RoomSent $room [expr {"v2" in $used ? "v2" : "legacy"}] $left
                         dict set r left_out [lsort [dict keys $left]]
                         return $r

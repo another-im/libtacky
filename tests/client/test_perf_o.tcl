@@ -375,6 +375,65 @@ test perf-o01-a-key-change-tells-the-rooms-trust-list-at-once \
         list [lrange $told 0 1] $trust
     } -result {{<TrustList> <RoomStatus>} compromised}
 
+# The groupchat messages written to the room so far.
+proc ::t::roomSends {} {
+    variable ROOM
+    llength [lmap s [c conn get_written] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $ROOM} continue
+        set s
+    }]
+}
+
+test perf-o01-a-send-woken-by-a-new-device-tells-the-rooms-list-first \
+    {a room send parked on a member's new device goes once its bundle is in, and the room's <TrustList> with that device's key is told before the message is written, not at idle after it} \
+    {*}$::t::common -body {
+        ::t::up
+        set romeo romeo@montague.lit
+        set peers [list [omemo_peer $romeo 11] [omemo_peer $romeo 12]]
+        try {
+            srv put $romeo [::xmpp::client::omemo::devicesNode legacy] current \
+                [::xmpp::client::omemo::deviceListToNode legacy {11}]
+            foreach h $peers dev {11 12} {
+                srv put $romeo [::xmpp::client::omemo::bundlesNode legacy $dev] current \
+                    [::xmpp::client::omemo::bundleToNode [$h bundle legacy]]
+            }
+            set ::t::MEMBERS [list $::t::JBARE owner $romeo member]
+            ::t::join $::t::PRIVATE [list [list romeo $romeo/garden member occ-romeo]]
+            # Romeo lists a second device; the send waits for its bundle.
+            c omemo ApplyDevicelist $romeo legacy {11 12}
+            set ::_emitted {}
+            set ::t::told {}
+            set watch [list apply {{args} {
+                set e [lindex $::_emitted end]
+                if {[lrange $e 0 1] ne {omemo <TrustList>}
+                        || [dict get [lrange $e 2 end] -jid] ne $::t::ROOM} return
+                foreach r [dict get [lrange $e 2 end] -trustList] {
+                    if {[dict get $r device] == 12 && [dict get $r fingerprint] ne ""} {
+                        lappend ::t::told [::t::roomSends]
+                    }
+                }
+            }}]
+            trace add variable ::_emitted write $watch
+            try {
+                c message send -chat $::t::ROOM?join -body "hello lab"
+                set parked [::t::roomSends]
+                ::t::settle
+            } finally {
+                trace remove variable ::_emitted write $watch
+            }
+            set sent [lindex [lmap s [c conn get_written] {
+                if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $::t::ROOM} continue
+                set s
+            }] end]
+            set keyed [lsort -integer [lmap k [dict get [::xmpp::client::omemo::encFromNode \
+                [lindex [xsearch $sent encrypted] 0]] keys] { dict get $k device }]]
+        } finally {
+            foreach h $peers { catch {$h destroy} }
+        }
+        # Messages written when the room's list first named the key: none.
+        list $parked [::t::roomSends] $keyed [lindex $::t::told 0]
+    } -result {0 1 {11 12} 0}
+
 # O02 ---- a JID's entries found without walking every JID's ----------------------
 
 # $n decisions about other JIDs' devices, and three about romeo's: 4242
