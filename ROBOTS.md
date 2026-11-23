@@ -2299,8 +2299,15 @@ call. `#connections` and `#omemo` stay unadvertised until implemented, so
 Psi offers only the message transport. Rooms speak a provisional wire of
 our own made of XEP-0284's elements alone (round-notes WB-PROTOCOL.md 3.4).
 The host sees elements (rids as ids), never records; every value is
-sanitised on the way out (Allowed* in the module), so a board makes no
-client fetch anything.
+sanitised on the way out (AllowedElement/AllowedAttr in the module), so a
+board makes no client fetch anything. After the review (round-notes
+WBR-REVIEW.md, lane WBF-L): the sanitiser is an allow-list of Psi's
+elements with a value grammar per attribute, never a deny-list (CSS
+escapes and image-set() beat every deny-list tried); depth is checked for
+a moved subtree, history keeps bounded data and is never stored, room
+offers come only from announcers (the starter first) and only the starter
+answers a joiner. Keep it that way when the profile grows: a new element
+or attribute comes with its grammar and a test.
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

@@ -14,10 +14,18 @@ Host-visible
   drawing. In a room a provisional wire of XEP-0284's elements (the
   board named in room presence, the state fetched privately, groupchat
   edits). The host sees sanitised elements with stable ids, never SXE
-  records: no script, handler, style, external reference or url() but a
-  fragment reaches it. Boards are kept until `forget`; a restart closes
+  records: Psi's elements alone (g, path, line, rect, circle, ellipse,
+  polyline, polygon, image, text), each attribute by exact name with
+  its own value grammar (no url(), CSS function or escape), pictures a
+  data: PNG, JPEG, GIF or WebP of at most 4096 pixels a side. A board's
+  state says its `kind` (chat, room, or private for a room occupant's
+  own session) and `clear_in_encrypted_chat` (OMEMO on in its chat while
+  the board goes in the clear). Bounds against a peer hold through moves
+  (depth), history (64 KiB a record, 4 MiB a document, none stored),
+  room invitations (two a room, eight in all, not counted as live) and
+  held payloads (8 MiB). Boards are kept until `forget`; a restart closes
   a live one. A whiteboard proposal or initiate never rings as a call,
-  the setting on or off.
+  the setting on or off; one that also carries a call is the call's.
 - `mux services` reads the policy form's `web` (since 1.3.0-rc1,
   MuxPolicy.web): the web app whose guest page takes the service's
   guests (mux's `-web`), empty when it names none; the host builds a
