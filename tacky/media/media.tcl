@@ -222,7 +222,7 @@
 #     ;# page's choose their own and ignore it
 #
 #   tacky::media setScreenParent <pc> -window <handle>
-#     ;# (since 1.3.0-beta7) the window the screen picker comes up over, for a
+#     ;# (since 1.3.0-rc1) the window the screen picker comes up over, for a
 #     ;# backend that declares screenCapture: xdg-desktop-portal's
 #     ;# parent_window, `wayland:<xdg-foreign handle>` or `x11:<XID in hex>`,
 #     ;# "" for none; kept for the next screen asked for. Nothing elsewhere
@@ -767,7 +767,7 @@ proc ::tacky::media::audioLevel {pc} {
     return [dict merge $none $l]
 }
 
-# The window the screen picker comes up over (since 1.3.0-beta7), for a backend
+# The window the screen picker comes up over (since 1.3.0-rc1), for a backend
 # that captures a screen itself (screenCapture): the portal's parent_window,
 # `wayland:<handle>` or `x11:<XID>`, "" for none. Nothing elsewhere.
 proc ::tacky::media::setScreenParent {pc args} {

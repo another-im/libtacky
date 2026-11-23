@@ -38,7 +38,7 @@
 # tacky groupcall leave        -acc A -jid $room
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
 # tacky groupcall set_mute     -acc A -jid $room -enabled 0|1   ;# since 1.3.0
-# tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1 ?-audio 0|1?   ;# since 1.3.0, MatrixRTC; -audio since 1.3.0-beta7
+# tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1 ?-audio 0|1?   ;# since 1.3.0, MatrixRTC; -audio since 1.3.0-rc1
 # tacky groupcall watch_stream -acc A -jid $channel (-occupant_id ID | -nick N) -enabled 0|1   ;# since 1.3.0-beta6, MUX voice
 # tacky groupcall invite       -acc A -jid $room -to $bareJid
 # tacky groupcall status       -acc A -jid $room   ;# GroupcallStatus
@@ -587,7 +587,7 @@ snit::type tacky_groupcall {
     # Share our screen in the call, or stop (since 1.3.0): a MatrixRTC
     # call's (matrixrtc.tcl SetScreenShare). A Muji call's legs share it
     # one by one (calls set_screen_share on each leg's sid).
-    # -audio 1 (since 1.3.0-beta7): the screen's sound too, where the page
+    # -audio 1 (since 1.3.0-rc1): the screen's sound too, where the page
     # captures the screen (the remote backend) and the picked capture has
     # one; a native backend shares the picture only.
     tackymethod set_screen_share {args} {

@@ -276,7 +276,7 @@ namespace eval ::xmpp::client::omemo {
     # §7, message.tcl BuildMessageStanza); SynthesisePlain replaces it.
     variable FALLBACK_BODY "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
     # The same for an album's announcement sealed in an OMEMO 2 envelope
-    # (message.tcl AlbumAnnouncement, since 1.3.0-beta7), %d its files.
+    # (message.tcl AlbumAnnouncement, since 1.3.0-rc1), %d its files.
     variable FALLBACK_ALBUM "I sent you an OMEMO encrypted album of %d files but your client doesn't support OMEMO."
 
     # The profiles spoken, best first.
@@ -1880,7 +1880,7 @@ snit::type tacky_omemo {
         set Connected 1
         set Retired 0
         set accountJid [jid norm [jid bare [$client cget -jid]]]
-        # An anonymous account (account add -anonymous, since 1.3.0-beta7)
+        # An anonymous account (account add -anonymous, since 1.3.0-rc1)
         # is a guest's session: no identity is made and no device
         # published, and every chat goes in the clear (IsEnabled).
         if {![catch {$client anonymous} anon] && $anon} return
@@ -8093,7 +8093,7 @@ snit::type tacky_omemo {
 
     # Whether a message to $chatJid would now go out in an OMEMO 2 envelope
     # alone, with no 0.3 element beside it for any device: what an album's
-    # announcement needs (message.tcl send_album, since 1.3.0-beta7), whose
+    # announcement needs (message.tcl send_album, since 1.3.0-rc1), whose
     # thumbnails, hashes and references ride in the envelope and which a
     # reader of 0.3, having none, could not be given. Under mode modern
     # always (a device on a 0.3 list alone is left out, never written in

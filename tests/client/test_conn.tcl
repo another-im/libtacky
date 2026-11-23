@@ -469,7 +469,7 @@ test conn-auth-error-fires-onautherror {an auth failure emits <AuthError> and fi
         list [emitted <AuthError> -message] $_tauth_err [c state]
     } -result {{{authentication failed: not-authorized}} {{authentication failed: not-authorized}} disconnected}
 
-test conn-anonymous-is-handed-to-the-session {-anonymous 1 reaches the session's settings (SASL ANONYMOUS, since 1.3.0-beta7); a conn that is not anonymous says nothing of it} \
+test conn-anonymous-is-handed-to-the-session {-anonymous 1 reaches the session's settings (SASL ANONYMOUS, since 1.3.0-rc1); a conn that is not anonymous says nothing of it} \
     {*}$common \
     -body {
         c connect

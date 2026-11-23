@@ -1,6 +1,6 @@
 # tacky_mls_channel - MLS in a MUX text channel with the service as
 # Delivery Service (https://ns.another.im/mls/1, docs/protocol/mls-1.md;
-# the MUX design §9 and its MLS addendum), since 1.3.0-beta7. The mls
+# the MUX design §9 and its MLS addendum), since 1.3.0-rc1. The mls
 # module's `-ds service` profile: tacky_mls makes one of these and hands it
 # every channel's business (status, members, join, leave, what goes out to
 # a channel and what comes from one).

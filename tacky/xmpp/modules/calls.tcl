@@ -296,7 +296,7 @@
 # a peer that is not a gateway it changes nothing, so no ordinary contact
 # can replace the SAS two people compare. No XEP defines this; ours.
 #
-# Since 1.3.0-beta7 the call asks its peer's domain whether it is a gateway
+# Since 1.3.0-rc1 the call asks its peer's domain whether it is a gateway
 # as it is made (LearnGateway: disco ask, kept per domain), and a gateway's
 # call carries `gateway` (the identity's type, `telegram`) in <Security> and
 # `list`. Until the gateway's emoji come such a call has no SAS at all
@@ -1154,7 +1154,7 @@ snit::type tacky_calls {
         return
     }
 
-    # The window the screen picker comes up over (since 1.3.0-beta7): the host's
+    # The window the screen picker comes up over (since 1.3.0-rc1): the host's
     # handle for xdg-desktop-portal's ScreenCast.Start (`wayland:<xdg-foreign
     # handle>`, `x11:<XID in hex>`), told to the media backend before the
     # screen is asked for; "" leaves the picker unparented. A backend that
@@ -1533,7 +1533,7 @@ snit::type tacky_calls {
             # A file transfer's pc reports through these same four methods
             # (the page knows a pc by its sid alone); jinglefile.tcl holds
             # those sids, matrixrtc.tcl a MatrixRTC call's two and
-            # muxvoice.tcl a voice channel's two (since 1.3.0-beta7: until
+            # muxvoice.tcl a voice channel's two (since 1.3.0-rc1: until
             # then the page's reports for a voice channel's pcs, its offer,
             # answer and candidates, were dropped, and the web client never
             # got into a voice call). The call tier has none of them.

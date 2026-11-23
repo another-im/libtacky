@@ -457,7 +457,7 @@ snit::type tacky_muc {
         incr StreamSerial
         # An anonymous account has no bookmarks to come back by: the rooms
         # it is in are kept to join again at the next fresh stream
-        # (GuestRejoin, since 1.3.0-beta7).
+        # (GuestRejoin, since 1.3.0-rc1).
         if {![catch {$client anonymous} a] && $a} {
             foreach room [array names Rooms] {
                 if {![dict get $Rooms($room) joined] || [info exists Hidden($room)]} continue
@@ -740,7 +740,7 @@ snit::type tacky_muc {
         # was in join again here, a MUX room as it was first joined (the
         # native join with the link's token, then the lobby), since a
         # server that could not resume the guest gave it a new JID (since
-        # 1.3.0-beta7).
+        # 1.3.0-rc1).
         foreach {roomJid nick password} $again { $self GuestRejoin $roomJid $nick $password }
     }
 
@@ -1802,7 +1802,7 @@ snit::type tacky_muc {
     method join {args} {
         array set opts {-nick "" -password "" -history {} -command "" -onerror ""}
         array set opts $args
-        # An anonymous account's nick (account add -nick, since 1.3.0-beta7)
+        # An anonymous account's nick (account add -nick, since 1.3.0-rc1)
         # is every join's when the host names none.
         if {$opts(-nick) eq "" && ![catch {$client cget -nick} n]} { set opts(-nick) $n }
         set opts(-onerror) [tacky_onerror $client muc join $opts(-command) $opts(-onerror)]
@@ -1826,7 +1826,7 @@ snit::type tacky_muc {
             return
         }
 
-        # A MUX channel with requirements (mux-0 7.1, since 1.3.0-beta7:
+        # A MUX channel with requirements (mux-0 7.1, since 1.3.0-rc1:
         # an MLS text channel) has no XEP-0045 face: never joined as a
         # room. An MLS channel is mls channel_join's.
         if {[$client has mux] && ![catch {$client mux NoMucFace $opts(-jid)} nf] && $nf} {
@@ -2022,7 +2022,7 @@ snit::type tacky_muc {
         set own [$self OwnChildren $roomJid 0]
         dict set Rooms($roomJid) sent $own
         # An anonymous account says it is a guest, for a MUX channel joined
-        # as a MUC room (mux-0.md 8.1, since 1.3.0-beta7); another room
+        # as a MUC room (mux-0.md 8.1, since 1.3.0-rc1); another room
         # ignores the element.
         set guest_ ""
         catch {set guest_ [$client GuestMark]}
@@ -3000,7 +3000,7 @@ snit::type tacky_muc {
     method AcceptInviteAs {room jid password stanza} {
         if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
         # An invitation to a MUX channel with requirements (an MLS channel,
-        # since 1.3.0-beta7: no XEP-0045 face): the room's native join with
+        # since 1.3.0-rc1: no XEP-0045 face): the room's native join with
         # the token and the channel subscribed, then this device's own
         # external commit into its group (mls channel_join). Nobody is
         # added to an MLS channel otherwise.

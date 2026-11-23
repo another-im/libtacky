@@ -159,7 +159,7 @@ snit::type tacky_client {
     # Full JID assigned by the server after binding
     option -jid -default ""
 
-    # An anonymous account (account.tcl's, since 1.3.0-beta7): the session
+    # An anonymous account (account.tcl's, since 1.3.0-rc1): the session
     # signs in with SASL ANONYMOUS, the server names the JID, and -jid is
     # the domain until it does. -account is then the key the host named the
     # account by (the domain), every event's -acc and what the account
@@ -808,7 +808,7 @@ snit::type tacky_client {
             # An existing store opened at a newer schema may first build
             # indexes, a full read of its messages each: storage
             # <Upgrading> tells the host while they build (since
-            # 1.3.0-beta7) and <Upgraded> once the store is open, or failed
+            # 1.3.0-rc1) and <Upgraded> once the store is open, or failed
             # to open.
             set UpgradeStep ""
             try {
@@ -1216,7 +1216,7 @@ snit::type tacky_client {
 
     # An anonymous account's session is up: account <Ready> tells the host
     # the JID the server assigned (a fresh bind may assign another) and the
-    # nick (since 1.3.0-beta7). Nothing for any other account.
+    # nick (since 1.3.0-rc1). Nothing for any other account.
     method AnonymousReady {} {
         if {![$self anonymous]} return
         $self emit account <Ready> -jid [jid bare $options(-jid)] -full $options(-jid) \
@@ -1233,7 +1233,7 @@ snit::type tacky_client {
 
     # Refuse WHAT for an anonymous account: nothing of a guest is
     # published or registered at the server, by the sign-in or by a host's
-    # call (errorcode {TACKY ANONYMOUS}, since 1.3.0-beta7). Nothing for
+    # call (errorcode {TACKY ANONYMOUS}, since 1.3.0-rc1). Nothing for
     # any other account.
     method RefuseAnonymous {what} {
         if {![$self anonymous]} return

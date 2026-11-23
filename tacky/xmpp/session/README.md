@@ -102,7 +102,7 @@ Pipelining, iap.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are
 booleans, 0 by default: `-happy-eyeballs 1` has the core race each SRV
 priority's targets, and `-iap 1` sends a redial's SASL2 `<authenticate/>`
 with the stream open where an earlier stream advertised a config version
-(both since 1.2.0). `-anonymous 1` (since 1.3.0-beta7) signs in with SASL
+(both since 1.2.0). `-anonymous 1` (since 1.3.0-rc1) signs in with SASL
 ANONYMOUS (RFC 4505) and nothing else, over SASL2 with an inline Bind 2
 where the SASL2 offer lists ANONYMOUS, else RFC 6120 SASL and the bind
 after the restart, never FAST, no username or password, no `from` in the

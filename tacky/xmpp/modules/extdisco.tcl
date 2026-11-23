@@ -4,7 +4,7 @@
 # on session-initiate) so whatever the server advertises feeds straight
 # into tacky::media createPeer -ice-servers.
 #
-# The MUX service's TURN (since 1.3.0-beta7): when our server answers no
+# The MUX service's TURN (since 1.3.0-rc1): when our server answers no
 # services (an error, Prosody without the feature, or an empty
 # <services/>), the same request goes to the MUX service of our domain
 # that offers XEP-0215 itself (disco#info lists both

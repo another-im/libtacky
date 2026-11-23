@@ -47,7 +47,7 @@ are on by default but MLS, which is asked for:
 | `WITH_LIVEKIT=0` | the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUX voice channels); takes MatrixRTC with it |
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm and LiveKit); voice channels stay |
 | `WITH_OPENPGP=0` | OpenPGP (Delta Chat, XEP-0373) |
-| `WITH_MLS=0` | MLS (RFC 9420) for MUX channels and rooms; on by default since 1.3.0-beta7, in every build (native, Android, iOS, Windows, the browser) |
+| `WITH_MLS=0` | MLS (RFC 9420) for MUX channels and rooms; on by default since 1.3.0-rc1, in every build (native, Android, iOS, Windows, the browser) |
 
 A protocol left out is not in the library at all: its methods answer an
 error, nothing of it goes on the wire, and what arrives of it reads as it

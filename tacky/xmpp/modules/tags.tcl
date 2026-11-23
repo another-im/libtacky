@@ -107,7 +107,7 @@ package require sha1
 # Event:
 #   tags <Changed> -tags {...} -active I     the list or the active tag moved
 #
-# Workspaces (since 1.3.0-beta7): a host draws each custom tag as a
+# Workspaces (since 1.3.0-rc1): a host draws each custom tag as a
 # workspace -- a view with its own symbol, colour, notification setting and
 # rules -- and the tag is the record, extended by these keys:
 #   symbol        one glyph the host draws the workspace by
@@ -130,7 +130,7 @@ package require sha1
 # chats added by hand and a kind shows both), the skip_ keys are not.
 # The lists go on the wire as one element each with the values between
 # spaces (<types>people bots</types>), the shape a version before
-# 1.3.0-beta7 keeps for a key it does not know and writes back as it came,
+# 1.3.0-rc1 keeps for a key it does not know and writes back as it came,
 # so an older device that saves the list keeps them (and matches without
 # them: such a workspace looks wider there).
 # Auto workspaces the user deleted are remembered (`Gone`, synced as
@@ -138,7 +138,7 @@ package require sha1
 # auto workspace's id is `t` and the first 8 hex digits of the SHA-1 of its
 # key, so two devices making the same one make one tag.
 #
-# A workspace's pins (since 1.3.0-beta7): `pins`, the chats pinned in that
+# A workspace's pins (since 1.3.0-rc1): `pins`, the chats pinned in that
 # workspace, first pinned first, each {acc A jid J} (the account, and the
 # chat JID as the chat list keys it: bare, room@service?join, room/nick),
 # changed by the workspaces' `pin`, `unpin` and `move`, never by `set`
@@ -155,7 +155,7 @@ package require sha1
 # first / ends the account; %, space and the other blanks of a nick
 # percent-encoded): <pins>me@x.example/bob@y.example me@x.example/r@m.example?join</pins>;
 # an empty <pins/> is a workspace whose pins were all taken off (a version
-# before 1.3.0-beta7 that saves the list drops it, and the workspace shows
+# before 1.3.0-rc1 that saves the list drops it, and the workspace shows
 # the account lists' pins again). There is no limit on how many.
 
 snit::type tacky_tags {
@@ -173,7 +173,7 @@ snit::type tacky_tags {
     }
     typevariable FILTER_KEYS {accounts auto bot channel chat_accounts chats color domains exclude exclude_accounts groups jid kind muted notify pins skip_accounts skip_domains skip_types symbol types unread}
     # The workspace keys whose lists travel as one element, values between
-    # spaces (since 1.3.0-beta7).
+    # spaces (since 1.3.0-rc1).
     typevariable WORD_KEYS {domains skip_accounts skip_domains skip_types types}
     typevariable TYPES {people bots groups channels rooms secret}
     typevariable COLORS {blue green teal purple pink red orange grey}
@@ -191,7 +191,7 @@ snit::type tacky_tags {
     variable Custom {}
     # The list's stamp, microseconds; 0 for a list never written.
     variable Ts 0
-    # The auto keys of the workspaces the user deleted (since 1.3.0-beta7).
+    # The auto keys of the workspaces the user deleted (since 1.3.0-rc1).
     variable Gone {}
     # The synced tags list of every live account (attach/detach; chatlist.tcl).
     variable Agents {}
@@ -331,7 +331,7 @@ snit::type tacky_tags {
         return ""
     }
 
-    # An auto workspace's id (since 1.3.0-beta7): the custom tag whose `auto` is
+    # An auto workspace's id (since 1.3.0-rc1): the custom tag whose `auto` is
     # $auto, made when there is none -- named $name, with $filter and the
     # id the key gives -- unless the user deleted it before (""). With
     # -id, a custom tag that has no `auto` yet takes this one instead (a
@@ -372,7 +372,7 @@ snit::type tacky_tags {
     }
 
     # Never make the auto workspace $auto again, and remove it if it is
-    # there (since 1.3.0-beta7).
+    # there (since 1.3.0-rc1).
     tackymethod dismiss {args} {
         array set opts {-auto ""}
         array set opts $args
@@ -708,7 +708,7 @@ snit::type tacky_tags {
         return $out
     }
 
-    # -- a workspace's pins (since 1.3.0-beta7) ---------------------------
+    # -- a workspace's pins (since 1.3.0-rc1) ---------------------------
 
     # pin, unpin or move (workspaces' verbs) in the custom tag -id: -acc and
     # -jid name the chat, move's -place is its 1-based place in the
@@ -843,7 +843,7 @@ snit::type tacky_tags {
             }
             if {!$selectors} { return 0 }
         }
-        # The workspace rules (since 1.3.0-beta7): kinds and domains left
+        # The workspace rules (since 1.3.0-rc1): kinds and domains left
         # out, then the ones taken.
         set type [ChatType $entry]
         set domain [DomainOf [dict get $entry jid]]
@@ -884,7 +884,7 @@ snit::type tacky_tags {
     }
 
     # The kind of chat a row is, for `types` and `skip_types` (since
-    # 1.3.0-beta7): secret (an OTR or MTProto secret chat), rooms (a MUX
+    # 1.3.0-rc1): secret (an OTR or MTProto secret chat), rooms (a MUX
     # room's channel), channels or groups (a room or a MIX channel, by its
     # `channel` flag), bots or people (anyone else, by `bot`).
     proc ChatType {entry} {
@@ -997,7 +997,7 @@ snit::type tacky_tags {
     }
 
     # {filter notify ...}: every workspace with a notification setting of
-    # its own (since 1.3.0-beta7), for push.tcl's mute lists.
+    # its own (since 1.3.0-rc1), for push.tcl's mute lists.
     method notifyFilters {} {
         set out {}
         foreach t $Custom {
@@ -1042,7 +1042,7 @@ snit::type tacky_tags {
         set list [$self Parse $xml]
         set Custom $list
         # Deleted auto workspaces are kept from both sides: a version before
-        # 1.3.0-beta7 that saved the list dropped them.
+        # 1.3.0-rc1 that saved the list dropped them.
         foreach k [$self ParseGone $xml] {
             if {$k ni $Gone} { lappend Gone $k }
         }
@@ -1160,9 +1160,9 @@ snit::type tacky_tags {
     }
 }
 
-# tacky_workspaces - the workspaces' API (since 1.3.0-beta7): the tags'
+# tacky_workspaces - the workspaces' API (since 1.3.0-rc1): the tags'
 # verbs under the successor's name, one list behind both. The `tags`
-# module is deprecated since 1.3.0-beta7 and kept working for older hosts;
+# module is deprecated since 1.3.0-rc1 and kept working for older hosts;
 # a host written now uses this one (`workspaces <Changed>` is told with
 # every `tags <Changed>`).
 #   tacky workspaces list | active | select | set | remove | order | match

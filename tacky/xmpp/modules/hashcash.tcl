@@ -13,7 +13,7 @@
 #       fragment: "malformed: ...", "too hard: ...").
 #   ::tacky::hashcash::solve PREFIX LABEL DEADLINE_MS DONE FAIL ?PROGRESS? ?EVERY_MS?
 #       Starts a solve in slices of the event loop and returns its token.
-#       PROGRESS (since 1.3.0-beta7, the anonymous login's proof of work)
+#       PROGRESS (since 1.3.0-rc1, the anonymous login's proof of work)
 #       hears the counters tried so far, at most once per EVERY_MS (500).
 #       DONE hears the solution; FAIL hears {deadline SECONDS} when the
 #       solve outlasted DEADLINE_MS, or {malformed MESSAGE} when the native

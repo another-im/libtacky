@@ -396,7 +396,7 @@ snit::type tacky_chatsync {
         set KeptItems {}
         set KeptDrafts {}
         # An anonymous account has no chat state of its own in PEP (since
-        # 1.3.0-beta7).
+        # 1.3.0-rc1).
         if {![catch {$client anonymous} anon] && $anon} return
         $self Read $NS_MUTE OnMuteResult
         $self Read $NS_DRAFT OnDraftResult
@@ -714,7 +714,7 @@ snit::type tacky_chatsync {
     }
 
     method PublishPins {} {
-        # An anonymous account's pins stay on this device (since 1.3.0-beta7).
+        # An anonymous account's pins stay on this device (since 1.3.0-rc1).
         if {![catch {$client anonymous} anon] && $anon} return
         set node [j pins -ns $NS_PINS {
             dict for {jid list} $Pins {
@@ -978,7 +978,7 @@ snit::type tacky_chatsync {
     # off, which another device would read as a mute for good; the mirror
     # follows. A mute still running carries its back.
     method PublishMutes {} {
-        # An anonymous account's mutes stay on this device (since 1.3.0-beta7).
+        # An anonymous account's mutes stay on this device (since 1.3.0-rc1).
         if {![catch {$client anonymous} anon] && $anon} return
         set now [clock seconds]
         set lapsed 0

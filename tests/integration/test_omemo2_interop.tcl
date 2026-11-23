@@ -437,7 +437,7 @@ namespace eval ::test::omemo2_int {
             ::test::omemo2_int::deviceProfiles $::test::omemo2_int::V2
         } -result {v2}
 
-    # An album (since 1.3.0-beta7) to a peer on OMEMO 2 alone keeps its form
+    # An album (since 1.3.0-rc1) to a peer on OMEMO 2 alone keeps its form
     # sealed: the announcement, three source messages and the caption, each
     # an OMEMO 2 envelope. The bot does not know albums; it answers what it
     # opened (CONTENT:, bot.py): the announcement's three shares, each

@@ -1600,7 +1600,7 @@ test scram-keys-kept-per-session-and-dropped-with-the-password {the SCRAM keys a
     cut
 } -result {1 sha-256 4096 1 1 1 {}}
 
-# -- SASL ANONYMOUS (RFC 4505), since 1.3.0-beta7 ------------------------------
+# -- SASL ANONYMOUS (RFC 4505), since 1.3.0-rc1 ------------------------------
 
 test anonymous-rfc-6120-signs-in-and-takes-the-servers-jid {an anonymous session offered PLAIN, SCRAM and ANONYMOUS over RFC 6120 says ANONYMOUS with the empty message "=", no username anywhere, and the JID the bind answers, a localpart the server chose, is the ready one} -body {
     arig::new -anonymous 1 -username "" -password ""
@@ -1753,7 +1753,7 @@ test anonymous-pick-in-the-clear-and-under-an-exception {ANONYMOUS sends no secr
 } -result {ANONYMOUS ANONYMOUS {error {no supported SASL mechanism offered}}}
 
 # -- proof of work before an anonymous session (mux docs/guests.md G2a),
-# since 1.3.0-beta7 ------------------------------------------------------------
+# since 1.3.0-rc1 ------------------------------------------------------------
 
 proc pow_feat {suffix {attrs ""}} {
     return "<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'$attrs>$suffix</pow>"

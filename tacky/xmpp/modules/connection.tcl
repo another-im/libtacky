@@ -104,7 +104,7 @@
 #   -username, -password   SASL credentials (SCRAM; PLAIN only under TLS)
 #   -anonymous 0|1         Sign in with SASL ANONYMOUS (RFC 4505) and nothing
 #                          else: no username or password, the server picks
-#                          the JID, -bound-jid tells it (since 1.3.0-beta7)
+#                          the JID, -bound-jid tells it (since 1.3.0-rc1)
 #   -resource              Requested resource for binding
 #   -onbound cmd           Called after a fresh bind, before -onready
 #   -onautherror cmd       Called with message on SASL/bind failure
@@ -1448,7 +1448,7 @@ snit::type conn {
                     set replaced 1
                 }
                 # code: what a host matches on rather than the message's
-                # text, since 1.3.0-beta7: NO_ANONYMOUS for an anonymous
+                # text, since 1.3.0-rc1: NO_ANONYMOUS for an anonymous
                 # session on a server that offers no SASL ANONYMOUS;
                 # POW_REQUIRED when its server asks for a proof of work
                 # none was sent for (or this client could not solve it),
@@ -1469,7 +1469,7 @@ snit::type conn {
             }
             pow {
                 # An anonymous login's proof of work (sasl.tcl, since
-                # 1.3.0-beta7): solving, progress, solved or failed.
+                # 1.3.0-rc1): solving, progress, solved or failed.
                 if {$options(-emit) ne ""} {
                     {*}$options(-emit) conn <PowProgress> -state [dict get $ev state] \
                         -difficulty [dict get $ev difficulty] -tries [dict get $ev tries] \

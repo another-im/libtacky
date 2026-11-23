@@ -16,12 +16,12 @@
 #      on every WebSocket stream (below);
 #   5. PLAIN, only under TLS.
 #
-# An anonymous session (-anonymous 1, since 1.3.0-beta7) takes none of
+# An anonymous session (-anonymous 1, since 1.3.0-rc1) takes none of
 # these: it signs in with ANONYMOUS (RFC 4505) or not at all -- its message
 # empty ("=", RFC 6120 6.4.2) or the proof of work's trace (below) -- and
 # the JID it is bound to is the server's choice (session.tcl's Ready checks
 # the domain alone). Its header carries no `from` (stream.tcl). Since
-# 1.3.0-beta7 it signs in over XEP-0388 SASL2 with an inline XEP-0386 Bind 2
+# 1.3.0-rc1 it signs in over XEP-0388 SASL2 with an inline XEP-0386 Bind 2
 # when the SASL2 offer lists ANONYMOUS (XEP-0388 1.0.4: to a stream naming
 # no user a server offers what it can provide without one; ejabberd with
 # the anotherim-server patch, upstream after 26.09), the <success/> naming
@@ -33,7 +33,7 @@
 # XEP-0509 pipelining (the proof of work's prefix is the stream's own).
 #
 # Proof of work before an anonymous session (mux docs/guests.md G2a,
-# `https://ns.another.im/pow/0`, since 1.3.0-beta7). Features carrying
+# `https://ns.another.im/pow/0`, since 1.3.0-rc1). Features carrying
 # `<pow xmlns='https://ns.another.im/pow/0' algo='sha-256' prefix='PREFIX'>SUFFIX</pow>`
 # beside the mechanisms ask for mod_register_pow's SHA-256 hashcash: the
 # digest of PREFIX followed by a decimal COUNTER must end with the hex

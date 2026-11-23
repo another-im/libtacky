@@ -583,7 +583,7 @@ snit::type tacky_pubsub {
 
     method publishItem {node item fields command {live ""}} {
         # An anonymous account publishes nothing to its PEP, whatever asks
-        # (since 1.3.0-beta7): the server would keep it for the session.
+        # (since 1.3.0-rc1): the server would keep it for the session.
         if {![catch {$client anonymous} anon] && $anon} {
             $self Refuse $command not-allowed "An anonymous account publishes nothing"
             return
@@ -603,7 +603,7 @@ snit::type tacky_pubsub {
 
     method publishPrivate {node item fields command {live ""}} {
         # An anonymous account publishes nothing to its PEP, whatever asks
-        # (since 1.3.0-beta7): the server would keep it for the session.
+        # (since 1.3.0-rc1): the server would keep it for the session.
         if {![catch {$client anonymous} anon] && $anon} {
             $self Refuse $command not-allowed "An anonymous account publishes nothing"
             return

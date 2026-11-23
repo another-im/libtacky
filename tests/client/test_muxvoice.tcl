@@ -330,7 +330,7 @@ test muxvoice-a-join-asks-the-token-and-dials-the-sfu-with-it \
     } -result [list 1 $VC $NODE $VC $NS 0 $SFU/rtc?access_token=JWT-V muxvoice [list type livekit url $SFU] 1 0 1 1]
 
 test muxvoice-a-pages-reports-reach-the-voice-channels-pcs \
-    {on the page's media (the remote backend) calls.tcl's RemotePc finds a voice channel's two pcs by their sids (<channel>#pub, <channel>#sub), so the page's offer, answer and candidates reach the call (since 1.3.0-beta7; they were dropped and the web client never got in); an unknown sid is none} \
+    {on the page's media (the remote backend) calls.tcl's RemotePc finds a voice channel's two pcs by their sids (<channel>#pub, <channel>#sub), so the page's offer, answer and candidates reach the call (since 1.3.0-rc1; they were dropped and the web client never got in); an unknown sid is none} \
     {*}$vc_env -body {
         ::tacky::media open remote -sfu-caps {multiReceive recvonlyOffer sendonly}
         joined
@@ -1014,7 +1014,7 @@ test muxvoice-a-rejoin-watches-nobody \
     } -result {{{bob 0 0 muxvoice}} {{lk2 {TS-b TSA-b} 0}} {0 0}}
 
 
-# -- MLS frame keys (mls-1 §12, since 1.3.0-beta7) ------------------------------------
+# -- MLS frame keys (mls-1 §12, since 1.3.0-rc1) ------------------------------------
 #
 # The seams: the voice channel's group (mls VoiceGroup, SendFrameKey,
 # channel_leave, Usable) recorded in ::vk(sent) and answered ready; the

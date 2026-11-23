@@ -778,7 +778,7 @@ snit::type tacky_message {
         set MdsKnown 0
         set MdsAnswered 0
         set SeedOwn {}
-        # An anonymous account (since 1.3.0-beta7) has no other device to
+        # An anonymous account (since 1.3.0-rc1) has no other device to
         # have read anything, and no archive of its own to walk (DoCatchup).
         if {[catch {$client anonymous} anon] || !$anon} {
             $client iq request -type get \
@@ -1183,7 +1183,7 @@ snit::type tacky_message {
         # Whether the account has an archive at all, asked beside the walk
         # (OnOwnFeatures): one known to have none is not asked.
         # An anonymous account's archive is not walked: nothing of the
-        # account is kept (since 1.3.0-beta7); its rooms are their own.
+        # account is kept (since 1.3.0-rc1); its rooms are their own.
         set anon [expr {![catch {$client anonymous} a] && $a}]
         if {$anon} {
             # Taken as an account without one, and not said as a warning.
@@ -3967,7 +3967,7 @@ snit::type tacky_message {
 
     # {*}$cmd when a receipt or a marker may go to the other party of
     # $chatJid: one that sees our presence (SeesOurPresence), at once, or,
-    # since 1.3.0-beta7 (libtacky #53), a user of a gateway the account is
+    # since 1.3.0-rc1 (libtacky #53), a user of a gateway the account is
     # registered with (roster transportUser: the domain a roster item at
     # to or both, as XEP-0100 registration leaves it) whose domain says it
     # is one (a disco identity of category gateway, roster IfGateway: asked
@@ -5860,7 +5860,7 @@ snit::type tacky_message {
     #            outside L: nodes that go beside any encryption, never in it
     #                       (the <store/> hint, https://ns.another.im/push-hint/0);
     #            fallback_body T: the OMEMO fallback body in place of
-    #                       FALLBACK_BODY (a sealed album's, since 1.3.0-beta7).
+    #                       FALLBACK_BODY (a sealed album's, since 1.3.0-rc1).
     #
     # OMEMO fail-closed: the wire form encrypts or throws, never cleartext.
     # See security invariant #2 in tacky/xmpp/modules/omemo.tcl.
@@ -7240,7 +7240,7 @@ snit::type tacky_message {
     # the caption attached to the last. Into an OMEMO chat whose every
     # device, the recipients' and our own other ones, reads OMEMO 2 (omemo
     # EnvelopeAlone: mode modern, or auto with no device written in 0.3)
-    # the album keeps its form sealed (since 1.3.0-beta7; the user's ask
+    # the album keeps its form sealed (since 1.3.0-rc1; the user's ask
     # of 2026-11-23): each file uploaded encrypted, as an OMEMO chat's
     # single file is, then the same N+2 messages, each an OMEMO 2 message:
     # the announcement's shares, hashes and thumbnails, each source's
@@ -7332,7 +7332,7 @@ snit::type tacky_message {
         # file keeps to itself.
         # An OMEMO chat whose every device, the recipients' and our own
         # other ones, would be written in OMEMO 2 alone (omemo
-        # EnvelopeAlone) keeps the album form, sealed (since 1.3.0-beta7):
+        # EnvelopeAlone) keeps the album form, sealed (since 1.3.0-rc1):
         # the announcement, the source messages and the caption each in an
         # OMEMO 2 envelope, the files uploaded encrypted. One with a device
         # on OMEMO 0.3, which has no envelope to carry an announcement,
@@ -7517,7 +7517,7 @@ snit::type tacky_message {
     # AlbumWire), and the row turns pending as any upload's does. The
     # sources and the caption follow it (AfterWrite, SendAttachTail).
     # An album sealed in OMEMO 2 envelopes (encryption `omemo`, since
-    # 1.3.0-beta7) goes as an OMEMO single file does once it is up:
+    # 1.3.0-rc1) goes as an OMEMO single file does once it is up:
     # RetrySend builds the announcement (RowParts, AlbumAnnouncement) and
     # encrypts it, the row pending until the keys are there.
     method AlbumSend {chatJid oid ts} {
@@ -7566,7 +7566,7 @@ snit::type tacky_message {
     # its id, its metadata, its sha-256 and its thumbnail (by cid, and inline
     # when small: ThumbParts, SfsNode's dataThumb), and no <sources/>; the
     # thumbnails' bytes (XEP-0231) once each; the <store/> hint. Sealed
-    # ($encMode omemo, since 1.3.0-beta7) all of it rides in the OMEMO 2
+    # ($encMode omemo, since 1.3.0-rc1) all of it rides in the OMEMO 2
     # envelope with an empty body -- kept, not left out: our readers (1.2
     # too) take a :2 envelope with no <body/> for a signal (omemo
     # NoteSignal), and one that carries a XEP-0466 timer for the timer's
@@ -7842,7 +7842,7 @@ snit::type tacky_message {
         }]
     }
 
-    # A sealed album's source message (since 1.3.0-beta7): in its OMEMO 2
+    # A sealed album's source message (since 1.3.0-rc1): in its OMEMO 2
     # envelope the url as the body, <attach-to/> the announcement, the
     # <sources id/> with the file's XEP-0448 <encrypted/> source (its key)
     # or, for a url in the clear, its <url-data/>, and the XEP-0428 mark
@@ -9712,7 +9712,7 @@ snit::type tacky_message {
         # A sealed album (send_album in an OMEMO 2 chat) is never sent again
         # in the clear: its announcement would name every file, its size,
         # type, hash and thumbnail, and its sources, each an encrypted
-        # file's url with its key, could not follow (since 1.3.0-beta7).
+        # file's url with its key, could not follow (since 1.3.0-rc1).
         # Refused: the row stays as it is, its <Status> saying why. The
         # files' urls decide, not the row's stamp: a row already restamped
         # "" (a store written before the refusal) carries the same keys.
@@ -10554,7 +10554,7 @@ snit::type tacky_message {
 
     # delete_files -chat $chatJid -id $id -files $places
     # Delete some files of one message from this device (since
-    # 1.3.0-beta7): the attachments at the 0-based places $places of
+    # 1.3.0-rc1): the attachments at the 0-based places $places of
     # Message.content.attachments leave the row, which keeps the rest and
     # everything else it had (messagestore dropFiles), and their
     # downloaded copies (plaintext or ciphertext at rest) are dropped as
@@ -11038,7 +11038,7 @@ snit::type tacky_message {
         # the caption with the last, as send_album sends one file by one.
         # The original's ids go with the first only, so a gateway forwarding
         # natively forwards the original once.
-        # -files (since 1.3.0-beta7): only the files at those 0-based
+        # -files (since 1.3.0-rc1): only the files at those 0-based
         # places of the row's attachments (Message.content.attachments) go,
         # in the row's order, each once; an empty list, a place out of
         # range or a file with nothing to share yet (no url) is an error
@@ -12171,7 +12171,7 @@ snit::type tacky_message {
     }
 
     # Whether $roomJid is a MUX channel with MLS (mlschannel.tcl, since
-    # 1.3.0-beta7): no XEP-0045 face, its chat ${roomJid}?join as a room's,
+    # 1.3.0-rc1): no XEP-0045 face, its chat ${roomJid}?join as a room's,
     # our nick and occupant id its room's native join's (one for all its
     # channels), and it takes our sends without a join, as a MIX channel.
     method MlsChannel {roomJid} {

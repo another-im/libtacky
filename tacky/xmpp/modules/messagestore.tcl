@@ -4148,7 +4148,7 @@ snit::type tacky_messagestore {
     }
 
     # Some files of the message row at $ts leave it on this device
-    # (`message delete_files`, since 1.3.0-beta7): its attachments become
+    # (`message delete_files`, since 1.3.0-rc1): its attachments become
     # $keep (the rest, in their order, the caller's choice) and the urls of
     # those that went leave its body, which falls back to the first kept
     # file's url when nothing else is left of it, as a file's row reads;
@@ -5004,7 +5004,7 @@ snit::type tacky_messagestore {
     }
 
     # A failed row's words (fail_text, the row's `error`) set or replaced:
-    # what a refused resend said (message.tcl resend). Since 1.3.0-beta7.
+    # what a refused resend said (message.tcl resend). Since 1.3.0-rc1.
     method setFailText {chatJid ts text} {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET fail_text=$text

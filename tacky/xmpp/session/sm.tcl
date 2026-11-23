@@ -403,7 +403,7 @@ proc ::tacky::xmpp::session::sm::IsStanza {node} {
 }
 
 # The <enable/> this session asks with: resumable, but for an anonymous
-# session (-anonymous 1, since 1.3.0-beta7), which asks for acks alone. A
+# session (-anonymous 1, since 1.3.0-rc1), which asks for acks alone. A
 # resume signs in first, and an anonymous sign-in is a new user, so the
 # server finds no previous session of it (ejabberd 26.09: "Previous session
 # not found") while it keeps the old one waiting for a resume out to its

@@ -1,6 +1,6 @@
 # Chat list tags (`https://ns.another.im/tags/0`)
 
-> **Deprecated since 1.3.0-beta7: use workspaces.** The tags are drawn by
+> **Deprecated since 1.3.0-rc1: use workspaces.** The tags are drawn by
 > hosts as workspaces (§3a) and the API is module `workspaces` (the same
 > verbs and the same list); module `tags` keeps working for older hosts.
 > The wire node and payload below are the workspaces' too.
@@ -58,7 +58,7 @@ other devices through each account's node.
   never lost. Caveat: an older version that saves the tag again writes the
   `<chat/>` without `acc`, and the pick falls back to every account for
   all devices.
-- Since 1.3.0-beta7 the workspace keys (§3a): new children of `<tag/>`
+- Since 1.3.0-rc1 the workspace keys (§3a): new children of `<tag/>`
   (`symbol`, `color`, `notify`, `auto`, `skip_accounts`, `types`,
   `skip_types`, `domains`, `skip_domains`, `pins`), each one element with text,
   the lists' values between spaces, and `<gone/>` children of `<tags/>`.
@@ -166,7 +166,7 @@ named in the singular):
 - Tags appear in the order the user put them (`tags order`), new ones
   last; the item carries them in that order.
 
-### 3a. Workspaces (since 1.3.0-beta7)
+### 3a. Workspaces (since 1.3.0-rc1)
 
 A host may draw each custom tag as a workspace. The tag carries its look
 and its rules:

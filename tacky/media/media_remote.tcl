@@ -33,7 +33,7 @@
 #     -> an SFU publisher: share a screen the user picks (getDisplayMedia)
 #        as one more send-only video track, its msid track id `screen`,
 #        and report the new offer (a MatrixRTC call's screen share).
-#        -audio 1 (since 1.3.0-beta7): the screen's sound too, the picked
+#        -audio 1 (since 1.3.0-rc1): the screen's sound too, the picked
 #        capture's audio track on one more send-only audio line, its msid
 #        track id `screen_audio` (groupcall set_screen_share -audio 1)
 #   calls <MediaRemoveScreen> -sid $sid   (since 1.3.0)
@@ -335,7 +335,7 @@ proc ::tacky::media::remote::AddTrack {h track args} {
         if {![dict get $Peer($h) opened] || [dict get $Peer($h) sfu] ne "publisher"} {
             error "addTrack: a screen goes on an SFU publisher that is up"
         }
-        # -audio 1 (since 1.3.0-beta7): its sound too, on a line of its own.
+        # -audio 1 (since 1.3.0-rc1): its sound too, on a line of its own.
         if {[dict getdef $opts -audio 0]} {
             Event $h <MediaAddScreen> -audio 1
         } else {

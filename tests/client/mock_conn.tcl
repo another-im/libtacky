@@ -29,7 +29,7 @@ snit::type mock_conn {
     option -url -default ""
     option -username -default ""
     option -password -default ""
-    # SASL ANONYMOUS (an anonymous account's conn, since 1.3.0-beta7).
+    # SASL ANONYMOUS (an anonymous account's conn, since 1.3.0-rc1).
     option -anonymous -default 0
     option -resource -default ""
     # The device credentials the real conn takes (connection.tcl's header).

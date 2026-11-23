@@ -232,7 +232,7 @@ snit::type tacky_roster {
     method OnReady {args} {
         $self StopWaiting
         set Owed 0
-        # An anonymous account has no roster to read (since 1.3.0-beta7).
+        # An anonymous account has no roster to read (since 1.3.0-rc1).
         if {![catch {$client anonymous} anon] && $anon} return
         if {[$self StreamHas urn:xmpp:features:rosterver] || ![$self PostAuthFeaturesUnknown]} {
             $self request

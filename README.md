@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.3.0-beta6. Licence GPL-3.0.
+Version 1.3.0-rc1. Licence GPL-3.0.
 
 ## What you get
 
@@ -228,7 +228,7 @@ Build options: each end-to-end protocol is a switch. `WITH_OMEMO`,
 for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
 `WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) and
 `WITH_OPENPGP` and `WITH_MLS` (MLS for MUX channels and rooms, since
-1.3.0-beta7 in every build) default to 1. `make config`
+1.3.0-rc1 in every build) default to 1. `make config`
 prints what a build carries.
 
 | target | what it does |

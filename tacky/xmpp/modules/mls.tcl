@@ -90,7 +90,7 @@
 #   <Status> -jid ROOM -on -ready -members -people -epoch -strangers -full
 #
 # A MUX channel with MLS (https://ns.another.im/mls/1, docs/protocol/
-# mls-1.md, since 1.3.0-beta7) is the component Ds's (mlschannel.tcl):
+# mls-1.md, since 1.3.0-rc1) is the component Ds's (mlschannel.tcl):
 #   channel_join -jid C        into its group (external commit)
 #   channel_leave -jid C       out of it (a SelfRemove)
 #   channel_status -jid C      -> MlsChannelStatus
@@ -111,7 +111,7 @@ snit::type tacky_mls {
 
     typevariable NS https://ns.another.im/mls/0
     # A MUX channel's profile, the service as Delivery Service (since
-    # 1.3.0-beta7): mlschannel.tcl, this module's component Ds.
+    # 1.3.0-rc1): mlschannel.tcl, this module's component Ds.
     typevariable NS1 https://ns.another.im/mls/1
     typevariable MODULE mls
     # One-time key packages kept published.

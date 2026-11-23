@@ -9,7 +9,7 @@ Host-visible
   room's browser guest link from it, WEB/m/ROOM/TOKEN. `mux service
   -jid J` (since 1.3.0-rc1) reads one service of any server the same
   way, for the policy of a room's service elsewhere.
-- `groupcall set_screen_share -audio 1` (since 1.3.0-beta7): where the
+- `groupcall set_screen_share -audio 1` (since 1.3.0-rc1): where the
   page captures the screen (the remote media backend: the web client),
   the screen's sound goes with it, announced to the SFU as LiveKit's
   SCREEN_SHARE_AUDIO, so a member who watches the screen hears it; a
@@ -17,7 +17,7 @@ Host-visible
   `calls <MediaAddScreen> -audio 1` and puts the capture's audio track
   on its own send-only line, msid track id `screen_audio`;
   `<MediaRemoveScreen>` takes both lines off.
-- MUX guests on the host's side (since 1.3.0-beta7): MuxRoom.guests
+- MUX guests on the host's side (since 1.3.0-rc1): MuxRoom.guests
   (the room's `guests`), MuxPolicy.anonymous_users (empty when the
   service says its server has no anonymous logins) and MuxPreview.guests
   are read; `mux create` and `update_room` take `-guests`; a meeting
@@ -27,7 +27,7 @@ Host-visible
   uses a link has left (its `counter` in `invites`, 0 once used up),
   absent when it has no count, where `counter` reads 0 for both. A host
   builds a guest's web link from the same token.
-- `message forward -files` (since 1.3.0-beta7): only the files at
+- `message forward -files` (since 1.3.0-rc1): only the files at
   those 0-based places of Message.content.attachments go, in the
   message's order, one forward each as an album goes; the original's
   ids with the first chosen, the caption with the last; with no
@@ -35,7 +35,7 @@ Host-visible
   place out of range or a chosen file with no url yet is an error,
   nothing sent. An OMEMO-sealed file into a chat in the clear goes up
   again as before (anotherim-js #144).
-- `message delete_files` (since 1.3.0-beta7): some files of one
+- `message delete_files` (since 1.3.0-rc1): some files of one
   message leave it on this device only, kept in the store across
   restarts: the message stays with the rest and comes again as
   message <Edited>, the files leave media lists and the preview, and
@@ -43,7 +43,7 @@ Host-visible
   them. Nothing goes on the wire, nothing is retracted; every file
   chosen deletes the message as `message delete`. Our own message
   still being sent is refused.
-- Albums in OMEMO 2 chats (since 1.3.0-beta7): `message send_album` into
+- Albums in OMEMO 2 chats (since 1.3.0-rc1): `message send_album` into
   an OMEMO chat whose every device, the recipients' and our own other
   ones, reads OMEMO 2 (mode modern, or auto with no device on 0.3) keeps
   the album form instead of one file per message: the files go up
@@ -70,14 +70,14 @@ Host-visible
 - muc2 → mux: the MUX (Multi-User eXchange) rename. Namespaces
   `https://ns.another.im/muc2/…` are `https://ns.another.im/mux/…`, the
   component is `mux.<domain>`, the modules are `mux` and `muxvoice`
-  (since 1.3.0-beta7: their methods, events and types, `MuxRoom`,
+  (since 1.3.0-rc1: their methods, events and types, `MuxRoom`,
   `mux <Joined>`), a chat entry's fields `mux_room` and `mux_kind`;
   `mucservice`, `mls/1` and released history unchanged. No wire
   compatibility with the old names: a host renames its calls, a MUC2
   service before the rename is not found, and a channel's room and kind
   stored under the old name are learnt again from its disco#info.
 <!-- rename-mux:keep-end -->
-- Calls through a gateway (since 1.3.0-beta7): a call asks its peer's
+- Calls through a gateway (since 1.3.0-rc1): a call asks its peer's
   domain whether it is a gateway (disco#info category gateway) and says
   so as `gateway` (the identity's type, `telegram`) in calls `<Security>`
   and `list`. Such a call shows no SAS of ours (sas, sas_emoji and
@@ -86,7 +86,7 @@ Host-visible
   video it did not start with: set_video on its audio call is
   `<Renegotiated> -rejected` at once, before a camera or the screen
   picker is opened (tackygram refuses the content-add; #153).
-- The screen picker's parent window (since 1.3.0-beta7): calls set_video
+- The screen picker's parent window (since 1.3.0-rc1): calls set_video
   `-parent_window` and groupcall set_screen_share `-parent_window`
   (`wayland:<xdg-foreign handle>`, `x11:<XID in hex>`) reach the webrtc
   backend's xdg-desktop-portal ScreenCast.Start, so the picker comes up
@@ -94,14 +94,14 @@ Host-visible
   `setScreenParent`, and the optional `tacky_media_set_screen_parent` of
   libtackymedia_webrtc, resolved by name.
 - Calls and direct file transfers get the MUX service's TURN (since
-  1.3.0-beta7) when the account's server lists no XEP-0215 services (an
+  1.3.0-rc1) when the account's server lists no XEP-0215 services (an
   error or an empty answer, as Prosody without TURN gives): `extdisco
   fetch` then asks the MUX service of the domain that offers XEP-0215
   (on the account's domain or one under it, never another server's)
   and uses its answer as the server's, credentials, expiry and
   `ice_relay_only` alike; a server with services of its own keeps them.
   Nothing to set.
-- storage `<Upgrading>` and `<Upgraded>` (since 1.3.0-beta7): an
+- storage `<Upgrading>` and `<Upgraded>` (since 1.3.0-rc1): an
   account's store opened with message indexes to build tells the host
   (`acc`, `step` `indexes`, `done`, `total`) before the first build and
   after each, then `<Upgraded>` once the store is open; never for a new
@@ -165,7 +165,7 @@ Host-visible
   `POW_REQUIRED` (asked for and not given, or not solvable here) and
   `POW_REJECTED` (the solution refused). `tacky::hashcash::solve` takes
   an optional progress command.
-- Workspaces on the tags (since 1.3.0-beta7): a host that draws tags as
+- Workspaces on the tags (since 1.3.0-rc1): a host that draws tags as
   workspaces keeps its symbol, colour and notification setting on the
   tag (TagFilter `symbol`, `color`, `notify`) and its rules: accounts
   left out (`skip_accounts`, checked first), kinds of chat taken or left
@@ -178,7 +178,7 @@ Host-visible
   `auto` says which it is. Synced in the same tags/0 item: the new lists
   as one element each (the shape an older version keeps), the dismissed
   keys as `<gone/>` beside the tags.
-- A workspace's own pins (since 1.3.0-beta7): `workspaces pin`, `unpin`
+- A workspace's own pins (since 1.3.0-rc1): `workspaces pin`, `unpin`
   and `move` (`-id`, `-acc`, `-jid`, move's `-place`) change the pinned
   chats of one workspace alone, kept in order as TagFilter `pins` (each
   `acc`, `jid`) and synced with the list as one `<pins/>` element. A
@@ -188,7 +188,7 @@ Host-visible
   device reads) are not written. No limit on how many.
 - Module `workspaces`: the same list and verbs under the successor's
   name, `workspaces <Changed>` told with `tags <Changed>`. Module `tags`
-  is deprecated since 1.3.0-beta7 and keeps working for older hosts.
+  is deprecated since 1.3.0-rc1 and keeps working for older hosts.
 - A workspace's own notification setting reaches push: a chat with no
   setting of its own in a workspace set to Off (Mentions, for a
   one-to-one chat) goes on the apush muted list, looked at again when
@@ -276,7 +276,7 @@ Tests
   gains `untrusted`, `authenticator` (RFC 9420 epoch authenticator, for a
   fork check) and `lock`; a conflict is retried after 2 s and a rate
   refusal backs off (the service's per-session rate). muxvoice is "since
-  1.3.0-beta7" (muc2voice in beta6). <!-- rename-mux:keep -->
+  1.3.0-rc1" (muc2voice in beta6). <!-- rename-mux:keep -->
 - MLS channels after the joint review (REVIEW-01.md Job 2 in
   round-notes/muc2-mls, the review's own directory) <!-- rename-mux:keep -->
   and the user's rule: a leaf is `unvouched` only on a fact (its credential does not

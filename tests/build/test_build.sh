@@ -29,7 +29,7 @@ SQLCIPHER_VER=$(sed -n 's/^SQLCIPHER_VER *:= *//p' deps.mk)
 
 # make's database, for a rule's prerequisites, without building anything.
 # WITH_MLS=0 unless a case names it (MLS is on by default since
-# 1.3.0-beta7): the cases' archive lists were written without it, and a
+# 1.3.0-rc1): the cases' archive lists were written without it, and a
 # make environment may carry either value.
 database() { $MAKE -f Makefile -pq __no_such_goal__ WITH_MLS=0 "$@" 2>/dev/null; }
 
@@ -404,7 +404,7 @@ test_mls_is_on_by_default_and_off_when_asked() {
     return 0
 }
 
-# iOS, Windows and the browser carry MLS too (since 1.3.0-beta7): each
+# iOS, Windows and the browser carry MLS too (since 1.3.0-rc1): each
 # platform file has the crate's cargo rule and hands its archive on, and
 # the Makefile has the binding's cross rules.
 test_mls_builds_on_every_platform() {

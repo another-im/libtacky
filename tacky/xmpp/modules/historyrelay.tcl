@@ -63,7 +63,7 @@
 # its bound for BOUND_MS. With something to ask
 # for and nobody to ask it looks again every RETRY_MS, RETRY_MAX times.
 #
-# Members of an MLS channel (since 1.3.0-beta7, the MUX MLS addendum's A4,
+# Members of an MLS channel (since 1.3.0-rc1, the MUX MLS addendum's A4,
 # mls-1 §10). A MUX channel with MLS whose `history-from-members` is on
 # lets its members' devices fill each other's history in, not only the
 # account's own: the asker asks a device of another account that is a
@@ -154,7 +154,7 @@ snit::type tacky_historyrelay {
     variable Telling 0
     # How many times in a row Pump found nobody to ask.
     variable Idle 0
-    # The holder, for a channel's member (since 1.3.0-beta7): asker full
+    # The holder, for a channel's member (since 1.3.0-rc1): asker full
     # JID -> {channel C secret S until MS}, the one-time key its <info/>
     # answer handed out.
     variable MemberKeys {}
@@ -381,7 +381,7 @@ snit::type tacky_historyrelay {
         $client iq respond -for $stanza -payload [j relay -ns $NS -id $rid { j #as-is $envelope }]
     }
 
-    # -- the holder, for a channel's member (since 1.3.0-beta7) ---------------
+    # -- the holder, for a channel's member (since 1.3.0-rc1) ---------------
 
     # Whether a channel's member may be answered at all: history from
     # members on for that channel here, the relay on.
@@ -600,7 +600,7 @@ snit::type tacky_historyrelay {
         lmap o [lsort -integer -index 1 [lsort -integer -decreasing -index 2 $out]] { lindex $o 0 }
     }
 
-    # Members' devices to ask (since 1.3.0-beta7): for each MLS channel
+    # Members' devices to ask (since 1.3.0-rc1): for each MLS channel
     # whose members may fill each other's history, the other accounts'
     # vouched devices the user verified, online here (presence) and
     # speaking this: {full-JID channel device} each, not deaf.
@@ -656,7 +656,7 @@ snit::type tacky_historyrelay {
             return
         }
         # Members of an MLS channel whose history they may fill in for each
-        # other (since 1.3.0-beta7): that channel's messages alone.
+        # other (since 1.3.0-rc1): that channel's messages alone.
         foreach m [$self MemberCandidates] {
             lassign $m jid c dev
             if {![llength [$self Wanted $jid 1 ${c}?join]]} continue

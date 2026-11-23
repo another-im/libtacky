@@ -1983,7 +1983,7 @@ test omemo-muc-webxdc-sealed-update-of-a-member-is-filed-under-its-occupant-id {
             }] [expr {[llength [::t::rows]] - $before}]
     } -result {{{occ-romeo {{"move":"e4"}}}} 0}
 
-# -- Albums (since 1.3.0-beta7) ------------------------------------------------
+# -- Albums (since 1.3.0-rc1) ------------------------------------------------
 #
 # A room whose members all read OMEMO 2 and that can reference a message
 # (stable ids and an archive) gets an album sealed: the announcement, then,

@@ -967,7 +967,7 @@ test tags-order-refuses-what-it-cannot-move {a built-in or an unknown id is refu
             [lmap t [tacky tags order -ids [list $a $b]] {dict get $t name}] [llength $::tag_events]
     } -result {1 {a built-in tag cannot be moved: all} 1 {no such tag: tnothere} 1 {tags order needs -ids} {{All chats} Unread {Group chats} A B} 0}
 
-# -- workspaces (since 1.3.0-beta7) ---------------------------------------------
+# -- workspaces (since 1.3.0-rc1) ---------------------------------------------
 
 test tags-ws-keys-kept-canonical {the workspace keys are kept canonical: symbol, colour and notify as given, the lists lowercased and unique, a domain without its @} \
     {*}$tags_env -body {
@@ -1096,7 +1096,7 @@ test tags-ws-notify-and-rules-from-another-device {a workspace's notification se
         list $first [dict get [tag_get tphone001] filter notify]
     } -result {{color orange notify mentions skip_domains gw.example symbol ⚙ types {people groups}} none}
 
-test tags-ws-workspaces-module-is-the-same-list {module workspaces (since 1.3.0-beta7, the successor of the deprecated tags) answers on the same list: made there, listed by tags; ensured there, the same id; told as workspaces <Changed>} \
+test tags-ws-workspaces-module-is-the-same-list {module workspaces (since 1.3.0-rc1, the successor of the deprecated tags) answers on the same list: made there, listed by tags; ensured there, the same id; told as workspaces <Changed>} \
     {*}$tags_env -body {
         set ::ws_events 0
         tacky listen workspaces <Changed> {apply {{ev} {incr ::ws_events}}}
@@ -1108,7 +1108,7 @@ test tags-ws-workspaces-module-is-the-same-list {module workspaces (since 1.3.0-
             [expr {$::ws_events >= 2}]
     } -result {1 1 1 1}
 
-# -- a workspace's pins (since 1.3.0-beta7) -------------------------------------
+# -- a workspace's pins (since 1.3.0-rc1) -------------------------------------
 
 # The jids of a pins list.
 proc tags_pin_jids {pins} { lmap p $pins {dict get $p jid} }
@@ -1188,7 +1188,7 @@ test tags-ws-pins-on-the-wire {a workspace's pins go as one <pins/> element, ACC
             [regexp {<pins */>|<pins></pins>} $xml] $back
     } -result {1 1 {{pins {{acc user@example.com jid room@muc.example?join} {acc user@example.com jid {room@muc.example/Big 100% Nick}}}} {pins {}}}}
 
-test tags-ws-pins-older-device-keeps-them {a list from a version before 1.3.0-beta7 that kept <pins/> as an unknown key's text is read back as the workspace's pins; a word without an account is left out} \
+test tags-ws-pins-older-device-keeps-them {a list from a version before 1.3.0-rc1 that kept <pins/> as an unknown key's text is read back as the workspace's pins; a word without an account is left out} \
     {*}$tags_env -body {
         tacky_tags fresh -owner tacky
         fresh applyRemote [expr {[fresh ts] + 10}] {<tags xmlns='https://ns.another.im/tags/0'><tag id='t00000002' name='W'><pins>me@x.example/a@y.example nobody me@x.example/r@m.example?join</pins></tag></tags>} ""

@@ -1,5 +1,5 @@
 # Anonymous accounts against a real server (account.tcl's "Anonymous
-# accounts", since 1.3.0-beta7; the guests of 2026-11-23): a guest signs
+# accounts", since 1.3.0-rc1; the guests of 2026-11-23): a guest signs
 # in with SASL ANONYMOUS on the server's own domain, is told the JID the
 # server assigned, joins a room juliet made under the nick it was added
 # with, writes there, and is forgotten at logout.

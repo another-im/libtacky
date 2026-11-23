@@ -862,7 +862,7 @@ test history-relay-settles-the-runs-at-a-session's-start {a run an earlier build
         set out
     } -result {1000000 bob@example.com}
 
-# -- members of an MLS channel (since 1.3.0-beta7, mls-1 §10) ---------------------
+# -- members of an MLS channel (since 1.3.0-rc1, mls-1 §10) ---------------------
 
 set hr_ch proj.secret@mux.example.com
 

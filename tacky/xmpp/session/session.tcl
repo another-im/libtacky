@@ -34,7 +34,7 @@ namespace eval ::tacky::xmpp::session {
     # the defaults the Rust session's settings had until 2026-10-07.
     # -iap (XEP-0509, iap.tcl) and -happy-eyeballs (XEP-0495, eyeballs.tcl)
     # are booleans since 1.1.6, spoken since 1.2.0; -iap is off by default,
-    # -happy-eyeballs on since 1.3.0. -anonymous 1 (since 1.3.0-beta7)
+    # -happy-eyeballs on since 1.3.0. -anonymous 1 (since 1.3.0-rc1)
     # signs in with SASL ANONYMOUS (RFC 4505) and nothing else, no
     # username, the server naming the JID (sasl.tcl, Ready).
     variable Defaults {

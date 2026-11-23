@@ -142,7 +142,7 @@ export XMPP_SERVER="ejabberd"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
 # Anonymous sign-in (SASL ANONYMOUS, RFC 4505; libtacky's anonymous
-# accounts since 1.3.0-beta7, integration/test_anonymous.tcl): on the rig's
+# accounts since 1.3.0-rc1, integration/test_anonymous.tcl): on the rig's
 # own domain beside the users' method, as the guests design runs it
 # (auth_method [mnesia, anonymous], anonymous_protocol sasl_anon; ejabberd
 # purges an anonymous user's data when its session ends). Prosody cannot

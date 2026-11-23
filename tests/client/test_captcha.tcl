@@ -645,7 +645,7 @@ test captcha-hashcash-refuses-a-prefix-longer-than-a-jid \
     } -result {{} 1 malformed}
 
 test captcha-hashcash-progress-is-reported-between-slices \
-    {a solve given a progress command hears the counters tried, at most once per interval, before its answer (since 1.3.0-beta7, the anonymous login's proof of work); without one it is solved as before} \
+    {a solve given a progress command hears the counters tried, at most once per interval, before its answer (since 1.3.0-rc1, the anonymous login's proof of work); without one it is solved as before} \
     -body {
         set ::hcProg {}
         set ::hcDone ""

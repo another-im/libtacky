@@ -1,6 +1,6 @@
 # An existing store opened at a newer schema builds the message indexes the
 # release added (tacky::core::storage BuildMissingIndexes, since
-# 1.3.0-beta7), one full read of chat_message each, and says so while it
+# 1.3.0-rc1), one full read of chat_message each, and says so while it
 # does: tacky_store's -onupgrade is told `indexes DONE TOTAL`, which an
 # account's client turns into storage <Upgrading> and, once the store is
 # open, <Upgraded>. Nothing is told for a new or empty store, nor for one
@@ -16,7 +16,7 @@ proc su_clean {} {
 }
 
 # A store at [su_path] as 1.3.0-beta6 left it: made now, $n messages in it,
-# then the indexes 1.3.0-beta7 added dropped and chat_message_attach keyed
+# then the indexes 1.3.0-rc1 added dropped and chat_message_attach keyed
 # by stamp alone again.
 proc su_old_store {n} {
     su_clean
@@ -59,7 +59,7 @@ proc su_reopen {} {
 }
 
 test store-upgrade-an-older-store-is-told-each-index-it-builds \
-    {a store with messages and without the indexes 1.3.0-beta7 added is told indexes 0 4 before the first build and after each, the last 4 4; the indexes are there after} \
+    {a store with messages and without the indexes 1.3.0-rc1 added is told indexes 0 4 before the first build and after each, the last 4 4; the indexes are there after} \
     -setup { su_old_store 50 } -cleanup { su_clean } -body {
         su_reopen
     } -result {{{indexes 0 4} {indexes 1 4} {indexes 2 4} {indexes 3 4} {indexes 4 4}} 3 1}

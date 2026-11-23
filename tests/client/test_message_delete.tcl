@@ -694,7 +694,7 @@ test message-delete-expired-webxdc-app-state-goes-with-it \
         del_webxdc_rows
     } -result {0 0}
 
-# `message delete_files` (since 1.3.0-beta7, anotherim-js #144 item 3): some
+# `message delete_files` (since 1.3.0-rc1, anotherim-js #144 item 3): some
 # files of one message leave it on this device; the message stays with the
 # rest, nothing goes on the wire.
 proc del_album {{ts 1000000} {body https://x/a.jpg}} {

@@ -75,14 +75,14 @@ test jsonify-file-thumbnail-get {a kept thumbnail crosses as an object, its byte
              [::tacky::core::wire::jsonify convert file/get_thumbnail {data {} mime {} width 0 height 0} string]
     } -result {{{"data":"AAo=","mime":"image/webp","width":4,"height":3}} {{"data":"","mime":"","width":0,"height":0}}}
 
-test jsonify-mux-guests-and-a-meetings-link {a room's and a card's guests cross as booleans, a meeting's invite as an object with numbers (since 1.3.0-beta7)} \
+test jsonify-mux-guests-and-a-meetings-link {a room's and a card's guests cross as booleans, a meeting's invite as an object with numbers (since 1.3.0-rc1)} \
     -body {
         set c ::tacky::core::wire::jsonify
         list [$c convert mux/room {jid r@m guests 1} string] [$c convert mux/preview {name N guests 0 expire 5} string] \
              [$c convert mux/create {room r@m channels {} invite {id {} token T uri xmpp:r@m expire 7 counter 0 uses 0 revoked 0}} string]
     } -result {{{"jid":"r@m","guests":true}} {{"name":"N","guests":false,"expire":5}} {{"room":"r@m","channels":[],"invite":{"id":"","token":"T","uri":"xmpp:r@m","expire":7,"counter":0,"uses":0,"revoked":false}}}}
 
-test jsonify-mux-invites-uses-left-is-a-number {an invite's uses_left crosses as a number where the room counts uses, and is absent where it does not (since 1.3.0-beta7)} \
+test jsonify-mux-invites-uses-left-is-a-number {an invite's uses_left crosses as a number where the room counts uses, and is absent where it does not (since 1.3.0-rc1)} \
     -body {
         ::tacky::core::wire::jsonify convert mux/invites {{id a counter 0 uses 1 uses_left 0} {id b counter 0 uses 2}} string
     } -result {[{"id":"a","counter":0,"uses":1,"uses_left":0},{"id":"b","counter":0,"uses":2}]}
@@ -128,12 +128,12 @@ test jsonify-tag-filter-pick-accounts {a tag filter's chat_accounts and exclude_
         ::tacky::core::wire::jsonify convert tags/set {id t00000001 name W builtin 0 filter {chat_accounts {a@x.example {me@x.example you@y.example}} chats {a@x.example b@x.example} exclude b@x.example exclude_accounts {b@x.example me@x.example}}} string
     } -result {{"id":"t00000001","name":"W","builtin":false,"filter":{"chat_accounts":{"a@x.example":["me@x.example","you@y.example"]},"chats":["a@x.example","b@x.example"],"exclude":["b@x.example"],"exclude_accounts":{"b@x.example":["me@x.example"]}}}}
 
-test jsonify-tag-filter-workspace-lists {a workspace's lists cross as arrays, one word too; its symbol, colour and notify as strings (since 1.3.0-beta7)} \
+test jsonify-tag-filter-workspace-lists {a workspace's lists cross as arrays, one word too; its symbol, colour and notify as strings (since 1.3.0-rc1)} \
     -body {
         ::tacky::core::wire::jsonify convert tags/set {id t00000001 name W builtin 0 filter {auto {account me@x.example} color teal domains corp.example notify mentions skip_accounts {a@x.example b@x.example} skip_domains {gw.example *.spam.example} skip_types bots symbol ♥ types {people groups}}} string
     } -result {{"id":"t00000001","name":"W","builtin":false,"filter":{"auto":"account me@x.example","color":"teal","domains":["corp.example"],"notify":"mentions","skip_accounts":["a@x.example","b@x.example"],"skip_domains":["gw.example","*.spam.example"],"skip_types":["bots"],"symbol":"♥","types":["people","groups"]}}}
 
-test jsonify-tag-filter-workspace-pins {a workspace's pins cross as an array of {acc, jid} objects, and an emptied list as [] (an absent key is no list of its own; since 1.3.0-beta7)} \
+test jsonify-tag-filter-workspace-pins {a workspace's pins cross as an array of {acc, jid} objects, and an emptied list as [] (an absent key is no list of its own; since 1.3.0-rc1)} \
     -body {
         list [::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t1 name W builtin 0 filter {pins {{acc me@x.example jid {r@m.example/Big Nick}} {acc me@x.example jid a@y.example}}}]] string] \
             [::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t2 name E builtin 0 filter {pins {}}]] string] \

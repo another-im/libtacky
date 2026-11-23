@@ -359,7 +359,7 @@ test push-mute-a-lapsed-room-mute-goes-back-to-the-room-level \
         list [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
     } -result {- {{some@conf.example.com bob}}}
 
-# -- the workspaces' own notification settings (since 1.3.0-beta7) ------------
+# -- the workspaces' own notification settings (since 1.3.0-rc1) ------------
 
 proc mute_contact {jid} {
     $::_client roster StoreItem [j item -jid $jid -name $jid -subscription both]

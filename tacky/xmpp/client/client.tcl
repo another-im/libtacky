@@ -364,7 +364,7 @@ snit::type tacky_type {
     # The chat list's tags (modules/tags.tcl): one list for the installation,
     # synced on every account's node (pte_seal.tcl; chatlist.tcl declares it).
     component tags -public tags
-    # The same list under its successor's name (since 1.3.0-beta7; tags is
+    # The same list under its successor's name (since 1.3.0-rc1; tags is
     # deprecated): modules/tags.tcl's tacky_workspaces.
     component workspaces -public workspaces
     component storage -public storage
@@ -597,7 +597,7 @@ snit::type tacky_type {
     }
 
     # The call tier's throwaway stores (`client`) and an anonymous account's
-    # (tacky-guest-*, since 1.3.0-beta7) a crash, a kill or a closed browser
+    # (tacky-guest-*, since 1.3.0-rc1) a crash, a kill or a closed browser
     # tab left in the cache directory: each is deleted with its client, so
     # what is there once this process holds the profile's lock is no live
     # client's. Their key died with them, so nothing in them can be read;
@@ -1121,7 +1121,7 @@ snit::type tacky_type {
             set extra [list -data-dir $options(-data-dir) \
                             -cache-dir $options(-cache-dir)]
             set tier full
-            # An anonymous account (account.tcl's, since 1.3.0-beta7) keeps
+            # An anonymous account (account.tcl's, since 1.3.0-rc1) keeps
             # nothing: in either tier its store is a temporary file under a
             # random key, as the call tier's, deleted with the client, and
             # it signs in with SASL ANONYMOUS under the nick it was added with.

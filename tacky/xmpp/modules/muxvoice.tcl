@@ -1,7 +1,7 @@
 if 0 {
     tacky_muxvoice - the voice channels of a MUX service, the client side
     (https://ns.another.im/mux/voice/0; the wire is the MUX service's
-    docs/protocol/mux-voice-0.md, the MUX design section 7), since 1.3.0-beta7 (as muc2voice in 1.3.0-beta6). (rename-mux:keep)
+    docs/protocol/mux-voice-0.md, the MUX design section 7), since 1.3.0-rc1 (as muc2voice in 1.3.0-beta6). (rename-mux:keep)
 
     A voice channel is a JID of its own on a MUX service, its disco#info a
     conference/audio-video identity with the feature
@@ -38,7 +38,7 @@ if 0 {
       invite   XEP-0482 <invite/> with a <voice channel/> child (message.tcl
                ParseCallInvite makes it a call row naming the channel)
 
-    Frame E2EE: a channel whose voice#e2ee is `mls` (since 1.3.0-beta7,
+    Frame E2EE: a channel whose voice#e2ee is `mls` (since 1.3.0-rc1,
     mls-1 §12) runs LiveKit's frame cryptor (tacky::livekit's, as
     MatrixRTC's calls) with keys sent as application messages of the voice
     channel's own MLS group (mlschannel.tcl): the group joined first, our
@@ -933,7 +933,7 @@ snit::type tacky_muxvoice {
     }
 
     # The voice <join/>: with MUX's <guest/> for an anonymous account
-    # (mux-0.md 8.1, since 1.3.0-beta7).
+    # (mux-0.md 8.1, since 1.3.0-rc1).
     method JoinPayload {} {
         set g ""
         catch {set g [$client GuestMark]}

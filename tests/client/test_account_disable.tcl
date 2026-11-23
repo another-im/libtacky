@@ -197,7 +197,7 @@ test disable-then-remove-while-push-waits {an account removed while its disable 
 
 cleanupTests
 
-# -- account disconnect / connect (since 1.3.0-beta7): off for now, not disabled --
+# -- account disconnect / connect (since 1.3.0-rc1): off for now, not disabled --
 
 test disconnect-closes-and-keeps-enabled {account disconnect closes the stream with <Closing> "account disconnected", keeps the account enabled, and says <Disconnected>} \
     {*}$captured -body {

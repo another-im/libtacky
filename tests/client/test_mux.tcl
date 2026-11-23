@@ -342,7 +342,7 @@ test mux-create-channel-sends-its-fields \
             [dict get [lindex $::ev(ChannelsChanged) 0] -changed]
     } -result {{slug dev name Dev privacy hats hats {h:a h:b}} proj.dev@mux.test.example.com proj.dev@mux.test.example.com}
 
-test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-beta7 (mux-0 7.1): a channel item's <requires/> is its rows' requires (mls when it names https://ns.another.im/mls/1); create_channel and update_channel send `requires` as a multi-valued field (an empty list clears it); such a channel has no XEP-0045 face: muc join refuses it before anything goes out, naming what this client lacks} \
+test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-rc1 (mux-0 7.1): a channel item's <requires/> is its rows' requires (mls when it names https://ns.another.im/mls/1); create_channel and update_channel send `requires` as a multi-valued field (an empty list clears it); such a channel has no XEP-0045 face: muc join refuses it before anything goes out, naming what this client lacks} \
     {*}$m2_env -body {
         set MLS https://ns.another.im/mls/1
         on pubsub {apply {{iq p} {
@@ -840,7 +840,7 @@ test mux-preview-reads-the-room-info-card \
             [dict get $r inviter] [expr {[dict get $r expire] > 0}]
     } -result {Zk3v Project 12 Romeo 1}
 
-# -- guests, the host's side (since 1.3.0-beta7, mux-0 4.1, 8.1, 10) -------------------
+# -- guests, the host's side (since 1.3.0-rc1, mux-0 4.1, 8.1, 10) -------------------
 
 test mux-guests-room-policy-and-preview-say-whether-guests-may-come \
     {a room's #room form `guests`, the policy form's `anonymous-users` and the card's `guests` are read: MuxRoom.guests, MuxPolicy.anonymous_users, MuxPreview.guests; absent they are 0 and empty} \

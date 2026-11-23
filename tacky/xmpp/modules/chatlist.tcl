@@ -842,7 +842,7 @@ snit::type tacky_chatlist {
                 && $m2 ne ""} {
             dict set entry mux_room [dict get $m2 room]
             dict set entry mux_kind [dict get $m2 kind]
-            # An MLS text channel (mlschannel.tcl, since 1.3.0-beta7).
+            # An MLS text channel (mlschannel.tcl, since 1.3.0-rc1).
             dict set entry mux_mls [expr {[dict getdef $m2 mls 0] == 1}]
             # What a client needs to use it (mux-0 7.1), as learnt.
             dict set entry requires [dict getdef $m2 requires {}]

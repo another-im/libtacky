@@ -10960,7 +10960,7 @@ test message-forward-aesgcm-reupload-completes \
         set res
     } -result {-1 https://dl.example/GET/fresh.png https://dl.example/GET/fresh.png 1 pending https://dl.example/GET/fresh.png}
 
-# Forwarding some files of a row (`forward -files`, since 1.3.0-beta7,
+# Forwarding some files of a row (`forward -files`, since 1.3.0-rc1,
 # anotherim-js #144 item 3): the 0-based places in Message.content.attachments
 # a host ticked, in the row's order, one forward each as an album goes.
 proc fwd_files_att {url {path ""}} {

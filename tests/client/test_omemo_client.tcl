@@ -3069,7 +3069,7 @@ test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still wait
         list $keys [::test::omemoclient::signalsToRomeo]
     } -result {{} {{received received} {displayed store} {origin-id reactions store}}}
 
-# ---- albums sealed in OMEMO 2 envelopes (since 1.3.0-beta7) --------------------
+# ---- albums sealed in OMEMO 2 envelopes (since 1.3.0-rc1) --------------------
 #
 # Into a chat whose every device reads OMEMO 2, an album keeps its form: the
 # announcement, a source message per file and the caption each in an OMEMO 2

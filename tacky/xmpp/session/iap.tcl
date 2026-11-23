@@ -22,7 +22,7 @@
 # the session across its redials, is dropped when the server stops
 # advertising a version, and is never used on a stream that is not
 # encrypted, nor by a component, bare, OAuth-discovery or (since
-# 1.3.0-beta7) anonymous dial. Since 1.3.0 it also outlives the process:
+# 1.3.0-rc1) anonymous dial. Since 1.3.0 it also outlives the process:
 # each change is told as an `iap_kept` event
 # (the kept dict, or "" once dropped), which the host stores (the client's
 # conn keeps it in the account's store, module state `account` `iap`) and

@@ -1464,7 +1464,7 @@ snit::macro livekit_engine {ns} {
     # video sender, so there only in a call whose camera was never on, and
     # off is the track muted at the SFU and the screen let go (that pc keeps
     # its tracks). The host app's pcs do not renegotiate: refused.
-    # -audio 1 (since 1.3.0-beta7) is the page's screen with its sound
+    # -audio 1 (since 1.3.0-rc1) is the page's screen with its sound
     # (getDisplayMedia's audio track: a tab's or the system's): one more
     # send-only audio line on the publisher (<MediaAddScreen> -audio 1, the
     # page's msid track id `screen_audio`), announced with TrackSource

@@ -201,7 +201,7 @@ snit::type tacky_bookmarks {
         $self CancelJoinRetries
         set AwaitInfo 1
         set FetchedFrom ""
-        # An anonymous account keeps no bookmarks (since 1.3.0-beta7).
+        # An anonymous account keeps no bookmarks (since 1.3.0-rc1).
         if {![catch {$client anonymous} anon] && $anon} {
             set AwaitInfo 0
             return

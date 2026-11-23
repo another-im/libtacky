@@ -145,7 +145,7 @@ test callstate-call-tier-store-in-the-cache-dir \
     } -result {call 1 1}
 
 test callstate-call-tier-stores-a-crash-left-are-swept-at-start \
-    {the throwaway stores (and their -wal/-shm) a killed process left in the cache directory, the call tier's and (since 1.3.0-beta7) an anonymous account's, are deleted when the next one takes the profile; other files stay (the review's E-L1, review GR M3)} \
+    {the throwaway stores (and their -wal/-shm) a killed process left in the cache directory, the call tier's and (since 1.3.0-rc1) an anonymous account's, are deleted when the next one takes the profile; other files stay (the review's E-L1, review GR M3)} \
     {*}$callstate_env -body {
         t destroy
         foreach f {tacky-call-abc.aps tacky-call-abc.aps-wal tacky-call-abc.aps-shm
@@ -412,7 +412,7 @@ test callstate-a-pin-reaches-the-dial-after-a-restart \
             [$c conn get_connects] [$c conn cget -tls-overrides]
     } -result [list 1 1 [list [dict create host example.com sha256 $CALLSTATE_PIN]]]
 
-# account disconnect (since 1.3.0-beta7) is for this process alone: the
+# account disconnect (since 1.3.0-rc1) is for this process alone: the
 # next one connects the account again, while a disabled one stays off.
 test callstate-disconnect-is-not-kept-across-a-restart \
     {an account disconnected is connected again by the next process; one disabled is not} \

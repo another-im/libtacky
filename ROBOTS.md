@@ -834,7 +834,7 @@ answer is each occupant's client's choice, and the readers we count come
 from whoever sends markers, in any room. Rig: integration/test_muc_readers.tcl
 (a private room; a public room gets none, then the setting sends it).
 
-**1:1 markers to a gateway's users (#53, 2026-11-23, since 1.3.0-beta7).**
+**1:1 markers to a gateway's users (#53, 2026-11-23, since 1.3.0-rc1).**
 A receipt or a 1:1 `displayed` goes only to a party that sees our
 presence (message SeesOurPresence: from/both, a room's occupant, ourselves)
 or, now, to a user of a gateway the account is registered with (roster

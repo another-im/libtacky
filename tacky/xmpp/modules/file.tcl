@@ -3468,7 +3468,7 @@ snit::type tacky_file {
     }
 
     # An anonymous account's removal (account.tcl remove, since
-    # 1.3.0-beta7): the downloaded file of every attachment in its history
+    # 1.3.0-rc1): the downloaded file of every attachment in its history
     # that no other account holds (HeldElsewhere) is deleted, with its
     # plaintext scratch copy and read cache entry, so a guest's room files
     # do not outlive it on disk (-data-dir/attachments, OPFS /store/data in

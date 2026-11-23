@@ -227,7 +227,7 @@ it.
 - Reactions, read receipts, call logs and unencrypted messages are not
   handed over.
 
-## Members of an MLS channel (since libtacky 1.3.0-beta7)
+## Members of an MLS channel (since libtacky 1.3.0-rc1)
 
 A MUX text channel with MLS (`https://ns.another.im/mls/1`, the channel's
 `requires`) gives a device only what came since it joined (`history

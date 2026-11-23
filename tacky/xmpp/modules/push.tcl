@@ -280,7 +280,7 @@ snit::type tacky_push {
         set Support unknown
         set Ready 1
         set Acked {}
-        # An anonymous account registers no push (since 1.3.0-beta7): not
+        # An anonymous account registers no push (since 1.3.0-rc1): not
         # ready for it, so nothing declared reaches the wire either.
         if {![catch {$client anonymous} anon] && $anon} {
             set Ready 0
@@ -948,7 +948,7 @@ snit::type tacky_push {
             }
         }
         # The workspaces' own notification settings (tags.tcl, since
-        # 1.3.0-beta7): a chat with no setting of its own is as loud as the
+        # 1.3.0-rc1): a chat with no setting of its own is as loud as the
         # loudest workspace it is in that has one -- Off takes it to the
         # muted list (a room off the mentions list with it), Mentions a
         # one-to-one chat to the muted list (it has no mentions to let

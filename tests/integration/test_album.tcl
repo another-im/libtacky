@@ -234,7 +234,7 @@ namespace eval ::test::album_int {
         } -result [list [list {} {fwd words 0} $::test::album_int::ROMEO] \
             [list omemo {fwd words 1} $::test::album_int::ROMEO] {{{} 1} {{fwd album} 1}}]
 
-    # Some files of an album (`forward -files`, since 1.3.0-beta7,
+    # Some files of an album (`forward -files`, since 1.3.0-rc1,
     # anotherim-js #144 item 3): juliet forwards romeo's second file alone
     # back to him in the clear, then his first alone under OMEMO; each
     # arrives as one forward of that file, the other left behind; then she

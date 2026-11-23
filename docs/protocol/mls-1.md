@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/mls/1` |
-| **Status** | Implemented in libtacky (since 1.3.0-beta7); the service side is the MUX component's. features.md: 🟡 PARTIAL until the e2e against the component |
-| **Since** | libtacky v1.3.0-beta7 |
+| **Status** | Implemented in libtacky (since 1.3.0-rc1); the service side is the MUX component's. features.md: 🟡 PARTIAL until the e2e against the component |
+| **Since** | libtacky v1.3.0-rc1 |
 | **Wire** | the MUX component's `docs/protocol/mux-mls-1.md` (the definition, the IQs, the fan-out, the errors, §8 the client's checks); `requires` from `mux-0.md` §7.1 |
 | **Code** | `tacky/xmpp/modules/mlschannel.tcl` (the `-ds service` profile, the mls module's component), `mls.tcl` (verbs, hooks), `tacky-mls/src/ds.rs` (the device's and the service's halves over OpenMLS 0.9), `historyrelay.tcl` (history from members) |
 

@@ -15,7 +15,7 @@
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
 #                            ?-i2p 0|1?
-#   the anonymous form (since 1.3.0-beta7): a guest's account on the
+#   the anonymous form (since 1.3.0-rc1): a guest's account on the
 #   server's domain, kept in memory only (see Anonymous accounts below)
 # tacky::backend account add -acc $jid -oauth_token $t ?-oauth_refresh_token $r?
 #                            ?-oauth_token_endpoint $u? ?-oauth_client_id $c?
@@ -91,7 +91,7 @@
 # tacky::backend account disconnect -acc $jid
 # tacky::backend account connect -acc $jid
 # tacky::backend account disconnected -acc $jid -> 0|1
-#   since 1.3.0-beta7: `disconnect` closes the account's stream now and
+#   since 1.3.0-rc1: `disconnect` closes the account's stream now and
 #   holds every dial (the client's own retries, resume, network_changed,
 #   set_online, the backend's connect) as `disable` does, but for this
 #   process alone: nothing is written, so the next start connects it again,
@@ -206,14 +206,14 @@
 # refused token is renewed once with the refresh token, and forgotten
 # when there is none or the renewal fails.
 
-# Anonymous accounts (since 1.3.0-beta7; the guests of 2026-11-23). `add
+# Anonymous accounts (since 1.3.0-rc1; the guests of 2026-11-23). `add
 # -acc DOMAIN -anonymous 1 -nick N` makes an account that signs in to DOMAIN
 # with SASL ANONYMOUS (RFC 4505): no password, no token, the JID the server
 # assigns at each fresh bind (account <Ready> says it; conn <Bound> too) --
 # ejabberd names it with 16 or more digits on its own domain, or as its
 # anonymous_username says. The stream header names no `from`; the sign-in
 # is SASL2 with an inline Bind 2 where the SASL2 offer lists ANONYMOUS
-# (since 1.3.0-beta7: ejabberd with anotherim-server's patch, upstream after
+# (since 1.3.0-rc1: ejabberd with anotherim-server's patch, upstream after
 # 26.09), else RFC 6120 SASL and the bind (ejabberd 26.09 offers SASL2 only
 # to a stream naming a user); never FAST (sasl.tcl). The server may well let
 # a guest publish to its PEP for the session (ejabberd purges it at logout);
@@ -355,7 +355,7 @@ snit::type tacky_account {
     # Kept across enables and answers: the user answers the last one shown.
     variable CertShown -array {}
     # The accounts `disconnect` took off the network for this process
-    # (1.3.0-beta7): enabled in the row, held off here until `connect`,
+    # (1.3.0-rc1): enabled in the row, held off here until `connect`,
     # `enable` or the next start.
     variable Disconnected -array {}
 
@@ -666,7 +666,7 @@ snit::type tacky_account {
         foreach field $valid_columns {
             dict set result $field [$self Field $row $field]
         }
-        # Since 1.3.0-beta7: whether the account is anonymous, and its nick.
+        # Since 1.3.0-rc1: whether the account is anonymous, and its nick.
         dict set result anonymous [$self Field $row anonymous]
         dict set result guest [$self Field $row anonymous]
         dict set result nick [$self Field $row nick]
@@ -2361,7 +2361,7 @@ snit::type tacky_account {
     }
 
     # The account off the network for this process alone (since
-    # 1.3.0-beta7): what `disable` does to the stream -- push targets
+    # 1.3.0-rc1): what `disable` does to the stream -- push targets
     # disabled on the server first, calls ended, the stream closed, every
     # dial held -- with nothing written, so the next start connects it
     # again. A disabled account is off already: nothing to do.

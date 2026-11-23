@@ -1,7 +1,7 @@
 if 0 {
     tacky_mux - the client of a MUX service (https://ns.another.im/mux/0,
     the MUX design; the service's docs/protocol mux-0, mux-perm-0 and
-    mux-policy-0), since 1.3.0-beta7.
+    mux-policy-0), since 1.3.0-rc1.
 
     A MUX room (room@service) is a world with members, hats and channels;
     its JID is also its first text channel (the lobby), its other channels
@@ -280,7 +280,7 @@ proc ::tacky::mux::Item {item domain} {
     set kind [dict getdef $ea kind [expr {$feed ne "" ? "feed" : "text"}]]
     if {$kind ni {text voice feed}} { set kind text }
     set ba [dict get $bm attrs]
-    # What a client needs to join it (since 1.3.0-beta7, mux-0 7.1): the
+    # What a client needs to join it (since 1.3.0-rc1, mux-0 7.1): the
     # feature vars of its <requires/>, beside <channel/> or inside it.
     set requires {}
     foreach r [concat [xsearch $bm extensions requires -ns $NS] [xsearch $bm extensions channel requires -ns $NS]] {
@@ -430,7 +430,7 @@ snit::type tacky_mux {
     # Rooms joined natively this session: room -> {nick N occupant_id ID}.
     variable Joined {}
     # An anonymous account's native joins this process (since
-    # 1.3.0-beta7): room -> the token it joined with ("" for none), kept in
+    # 1.3.0-rc1): room -> the token it joined with ("" for none), kept in
     # memory only, so that a guest the server gave a new JID after a lost
     # session joins again as it first did (muc.tcl LeaveStale; a
     # members-only room entered by link lets it back in).
@@ -478,7 +478,7 @@ snit::type tacky_mux {
         set err [stanza_error $stanza]
         set c [dict get $err condition]
         # A channel whose requirements this client lacks (mux-0 7.1, since
-        # 1.3.0-beta7): the word `missing_features`, then each feature the
+        # 1.3.0-rc1): the word `missing_features`, then each feature the
         # service's <requires/> names, a line each.
         if {$c eq "not-acceptable"} {
             set missing [::tacky::mux::requires_of [lindex [xsearch $stanza error] 0]]
@@ -703,7 +703,7 @@ snit::type tacky_mux {
                     && [jid username $room] ne "" && [jid domain $room] eq [jid domain $jid]} {
                 set ch [dict create room $room kind [dict get $c kind]]
                 if {[dict get $ch kind] ni {text voice feed}} { dict set ch kind text }
-                # What it requires (since 1.3.0-beta7): ChatEntry mux_mls
+                # What it requires (since 1.3.0-rc1): ChatEntry mux_mls
                 # for an MLS text channel, and the gate of Supports.
                 set req [dict getdef $c requires {}]
                 if {[llength $req]} { dict set ch requires $req }
@@ -825,7 +825,7 @@ snit::type tacky_mux {
             if {[dict get $c kind] eq "voice"} {
                 set keep [dict create room $room kind voice]
             }
-            # A channel's requirements (since 1.3.0-beta7) are learnt from
+            # A channel's requirements (since 1.3.0-rc1) are learnt from
             # the room's list too: no MUC join passes LearnInfo for one.
             if {[llength [dict get $c requires]]} {
                 if {$keep eq ""} { set keep [dict create room $room kind [dict get $c kind]] }
@@ -953,7 +953,7 @@ snit::type tacky_mux {
             if {[dict get $o $opt] ne ""} { lappend values $var [list [dict get $o $opt]] }
         }
         if {[llength [dict get $o -hats]]} { lappend values hats [dict get $o -hats] }
-        # What a client needs to join it (since 1.3.0-beta7, mux-0 7.1):
+        # What a client needs to join it (since 1.3.0-rc1, mux-0 7.1):
         # feature vars, https://ns.another.im/mls/1 for an MLS text
         # channel (refused on a public channel).
         if {[llength [dict get $o -requires]]} { lappend values requires [dict get $o -requires] }
@@ -1000,7 +1000,7 @@ snit::type tacky_mux {
             if {![dict exists $args -privacy]} { lappend values privacy hats }
             lappend values hats [dict get $o -hats]
         }
-        # What a client needs (an owner's change-config, since 1.3.0-beta7):
+        # What a client needs (an owner's change-config, since 1.3.0-rc1):
         # the whole list; a channel given requirements puts every
         # XEP-0045 occupant out (MLS turned on), an empty list ends them.
         if {[dict exists $args -requires]} {
@@ -1105,7 +1105,7 @@ snit::type tacky_mux {
             if {$level ni $LEVELS} { error "mux join: a level is all, mentions, none or presence" }
             set ch [Bare join subscriptions $ch]
             # A channel whose requirements this client lacks is not
-            # subscribed to (since 1.3.0-beta7): the service would refuse it.
+            # subscribed to (since 1.3.0-rc1): the service would refuse it.
             if {$level ne "none" && [llength [$self Missing $ch]]} continue
             # An MLS channel's levels are all and none (mls-1 §6.1: the
             # service cannot read mentions).
@@ -1116,13 +1116,13 @@ snit::type tacky_mux {
             dict set GuestJoins $room $token
         }
         set nick [string trim [dict get $o -nick]]
-        # An anonymous account's nick (account add -nick, since 1.3.0-beta7)
+        # An anonymous account's nick (account add -nick, since 1.3.0-rc1)
         # when the host names none: the JID's local part is the server's
         # random one there.
         if {$nick eq "" && ![catch {$client cget -nick} n]} { set nick [string trim $n] }
         # Our entity capabilities (XEP-0115), which the service reads to
         # refuse a channel whose requirements we lack (mux-0 7.1, since
-        # 1.3.0-beta7).
+        # 1.3.0-rc1).
         set caps ""
         catch {
             set own [$client caps own]
