@@ -10,7 +10,7 @@ TACKY_DIR ?= .
 # The end-to-end encryption protocols, each its own knob
 # (the user, 2026-11-11: "make all the e2ee protocols optional ... during
 # configuration/building, and it should report enabled protocols"), all on
-# by default but WITH_MLS:
+# by default:
 #
 #   WITH_OMEMO      OMEMO (XEP-0384): tacky-omemo, ext/omemo
 #   WITH_OLM        Matrix's Olm and Megolm (through a gateway): tacky-olm, ext/olm
@@ -31,11 +31,11 @@ TACKY_DIR ?= .
 #                   WITH_MATRIXRTC=1 with WITH_OLM=0 or WITH_LIVEKIT=0 is an
 #                   error. WITH_LIVEKIT=1 WITH_MATRIXRTC=0 keeps the LiveKit
 #                   client (MUX voice channels) without Matrix calls.
-#   WITH_MLS        MLS (RFC 9420) for group chats, experimental (since
-#                   1.3.0): tacky-mls, ext/mls. The one knob OFF by default
-#                   (WITH_MLS=1 asks for it), and native and Android only
-#                   for now: the browser, iOS and Windows builds have no
-#                   rules for it yet.
+#   WITH_MLS        MLS (RFC 9420) for group chats (since 1.3.0): tacky-mls,
+#                   ext/mls. On by default since 1.3.0-beta7, in every build
+#                   (native, Android, iOS, Windows and the browser's, which
+#                   takes OpenMLS's `js` feature on wasm32): an MLS channel
+#                   of a MUX service is unreadable without it.
 #
 # A protocol at 0 is not built at all: its crate is not compiled, its
 # binding not built (and its _build/ext/ directory removed, so nothing on
@@ -67,11 +67,9 @@ ifneq ($(filter-out 0 1,$(WITH_OPENPGP)),)
 $(error WITH_OPENPGP=$(WITH_OPENPGP): 1 builds OpenPGP, 0 leaves it out)
 endif
 TACKY_CRYPTO_FEATURES := $(if $(filter 1,$(WITH_OPENPGP)),,--no-default-features --features capi)
-# MLS (RFC 9420) for group chats: tacky-mls over OpenMLS, ext/mls. Off unless
-# asked for (WITH_MLS=1), and then in the native and Android builds only:
-# the browser, iOS and Windows builds have no rules for it yet
-# (platforms/*.mk), so they must stay at 0.
-WITH_MLS       ?= 0
+# MLS (RFC 9420) for group chats: tacky-mls over OpenMLS, ext/mls; on in
+# every build since 1.3.0-beta7 (WITH_MLS=0 leaves it out).
+WITH_MLS       ?= 1
 PROTOCOLS_KNOWN := omemo olm otr mtproto livekit matrixrtc mls
 $(foreach p,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC MLS,$(if $(filter-out 0 1,$(WITH_$(p))),\
     $(error WITH_$(p)=$(WITH_$(p)): 1 builds the protocol, 0 leaves it out)))

@@ -49,6 +49,7 @@
 #   Olm and Megolm    libtacky_olm.a                    the same, its own workspace (vodozemac)
 #   OTR               libtacky_otr.a                    the same, its own workspace (with tacky-crypto)
 #   MTProto           libtacky_mtproto.a                the same, its own workspace (with tacky-crypto)
+#   MLS               libtacky_mls.a                    the same, its own workspace (OpenMLS), WITH_MLS=1
 #
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
 # 2026-09-22) takes every path below the way `android-lib`
@@ -129,6 +130,7 @@ TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
+TACKY_MLS_DIR      := $(TACKY_DIR)/tacky-mls
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -177,13 +179,16 @@ W_OTR := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_otr.a
 W_MTPROTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_mtproto.a
 # The LiveKit client (tacky-livekit, over tacky-crypto), the same way.
 W_LIVEKIT := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_livekit.a
+# MLS (tacky-mls, over OpenMLS and RustCrypto), the same way; only with
+# WITH_MLS=1 (WINDOWS_ARCHIVES).
+W_MLS := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_mls.a
 
 # A protocol's crate only when the build carries it (protocols.mk).
 WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) \
                     $(foreach p,$(PROTOCOLS),$(W_$(call proto-upper,$(p))))
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
-        libressl-win rust-ffi-win omemo-win olm-win otr-win mtproto-win livekit-win libtacky-win
+        libressl-win rust-ffi-win omemo-win olm-win otr-win mtproto-win livekit-win mls-win libtacky-win
 .DEFAULT_GOAL := help
 # A recipe that fails halfway must not leave its target behind as if it had
 # not.
@@ -195,7 +200,7 @@ help:
 	@echo "  windows-deps        LibreSSL and the Rust archives"
 	@echo "  verify-windows      list every archive with its size and object format"
 	@echo "  libressl-win        one component at a time: also rust-ffi-win,"
-	@echo "  omemo-win         omemo-win, olm-win, otr-win, mtproto-win, livekit-win"
+	@echo "  omemo-win         omemo-win, olm-win, otr-win, mtproto-win, livekit-win, mls-win"
 	@echo "  libtacky-win        windows-deps, then libtacky's win-lib -> dist/libtacky-win.a"
 	@echo "  clean-windows       drop $(WIN_OUT)"
 	@echo
@@ -377,6 +382,15 @@ $(W_LIVEKIT): $(wildcard $(TACKY_LIVEKIT_DIR)/src/*.rs $(TACKY_LIVEKIT_DIR)/src/
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_LIVEKIT_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
+# MLS: tacky-mls over OpenMLS and RustCrypto, pure Rust.
+mls-win: $(W_MLS)
+
+$(W_MLS): $(wildcard $(TACKY_MLS_DIR)/src/*.rs) $(TACKY_MLS_DIR)/Cargo.toml $(TACKY_MLS_DIR)/Cargo.lock | check-mingw
+	$(check-rust-target)
+	mkdir -p $(W_CARGO_HOME)
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_MLS_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
+
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's win-lib, handed everything above under
 # the names below -- one place for the paths, so docker/in-image-windows.sh
@@ -418,8 +432,10 @@ libtacky-win: windows-deps
 	    WIN_OTR_A=$(W_OTR) \
 	    WIN_MTPROTO_A=$(W_MTPROTO) \
 	    WIN_LIVEKIT_A=$(W_LIVEKIT) \
+	    WIN_MLS_A=$(W_MLS) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
 	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
+	    WITH_MLS=$(WITH_MLS) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 

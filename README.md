@@ -227,7 +227,8 @@ Build options: each end-to-end protocol is a switch. `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT` (the LiveKit client
 for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
 `WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) and
-`WITH_OPENPGP` default to 1, `WITH_MLS` (experimental) to 0. `make config`
+`WITH_OPENPGP` and `WITH_MLS` (MLS for MUX channels and rooms, since
+1.3.0-beta7 in every build) default to 1. `make config`
 prints what a build carries.
 
 | target | what it does |

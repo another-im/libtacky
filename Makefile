@@ -811,6 +811,7 @@ IOS_OLM_A    ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_
 IOS_OTR_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_otr.a)
 IOS_MTPROTO_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_mtproto.a)
 IOS_LIVEKIT_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_livekit.a)
+IOS_MLS_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_mls.a)
 
 # Our extensions against the cross interpreter's headers: the Android rules'
 # flags with the iOS compiler. -fvisibility=hidden as everywhere; the
@@ -869,6 +870,12 @@ $(I_EXT_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackylivekit.o
+
+# MLS's binding, only with WITH_MLS=1 (PROTO_EXTS), as Android's.
+$(I_EXT_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c
+	mkdir -p $(@D)
+	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackymls.o
 
 $(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
@@ -1000,6 +1007,7 @@ WIN_OLM_A      ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_
 WIN_OTR_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_otr.a
 WIN_MTPROTO_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_mtproto.a
 WIN_LIVEKIT_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_livekit.a
+WIN_MLS_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_mls.a
 
 # Our Tcl extensions, compiled against the MinGW interpreter's headers.
 # Same sources as the native rules above; the compiler, the include root and
@@ -1059,6 +1067,12 @@ $(W_EXT_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackylivekit.o
+
+# MLS's binding, only with WITH_MLS=1 (PROTO_EXTS), as Android's.
+$(W_EXT_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c
+	mkdir -p $(@D)
+	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackymls.o
 
 $(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
