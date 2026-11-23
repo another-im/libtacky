@@ -1771,6 +1771,28 @@ test matrixrtc-sharing-the-screen-adds-a-screen-share-track-and-stopping-takes-i
         string map [list $pub PUB] $out
     } -result {{PUB screen -kind video -direction sendonly} {PUB screen -device-id screen} {-cid screen -name screen -kind video -source screen_share -muted 0} {{PUB -sdp {} -type offer}} 1 {{@juliet:capulet.lit 1 1}} {TR_myscreen 1} {{PUB screen}} 0 {@juliet:capulet.lit 0 1}}
 
+test matrixrtc-sharing-the-screen-with-its-sound-adds-a-screen-share-audio-track \
+    {set_screen_share -enabled 1 -audio 1 (since 1.3.0-beta7) on the page's kind of backend: the screen's addTrack asks for its sound too, a second track announced to the SFU as cid screen_audio, TrackSource screen_share_audio, before the one new offer; -enabled 0 mutes both published tracks at the SFU and takes the screen off the pc once; -audio that is no boolean is an error} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        set before [llength [mockmedia::calls SetLocalDescription]]
+        set bad [catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1 -audio maybe} err]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1 -audio 1
+        ::mxg::pump
+        set out [list $bad $err [lindex [mockmedia::calls AddTrack] end] \
+            [lmap c [lrange [::mxr::lk::calls session add_track] end-1 end] { lrange $c 1 end }] \
+            [llength [lrange [mockmedia::calls SetLocalDescription] $before end]]]
+        ::mxr::sfu [dict create type TrackPublished cid screen track [dict create sid TR_myscreen]]
+        ::mxr::sfu [dict create type TrackPublished cid screen_audio track [dict create sid TR_mysound]]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 0
+        ::mxg::pump
+        lappend out [lmap c [lrange [::mxr::lk::calls session mute] end-1 end] { lrange $c 1 end }] [mockmedia::calls RemoveTrack]
+        string map [list $pub PUB] $out
+    } -result {1 {set_screen_share: -audio is 0 or 1} {PUB screen -kind video -direction sendonly -audio 1} {{-cid screen -name screen -kind video -source screen_share -muted 0} {-cid screen_audio -name screen_audio -kind audio -source screen_share_audio -muted 0}} 1 {{TR_myscreen 1} {TR_mysound 1}} {{PUB screen}}}
+
 test matrixrtc-sharing-the-screen-where-the-backend-cannot-renegotiate-is-refused \
     {set_screen_share on a backend that does not renegotiate a pc that is up (the host app's) is an error and adds nothing; on a Muji call or outside a call it is an error too} \
     {*}$::mxr::env -body {

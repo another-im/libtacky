@@ -3,6 +3,14 @@
 ## Unreleased
 
 Host-visible
+- `groupcall set_screen_share -audio 1` (since 1.3.0-beta7): where the
+  page captures the screen (the remote media backend: the web client),
+  the screen's sound goes with it, announced to the SFU as LiveKit's
+  SCREEN_SHARE_AUDIO, so a member who watches the screen hears it; a
+  native backend shares the picture alone and ignores it. The page gets
+  `calls <MediaAddScreen> -audio 1` and puts the capture's audio track
+  on its own send-only line, msid track id `screen_audio`;
+  `<MediaRemoveScreen>` takes both lines off.
 - `message forward -files` (since 1.3.0-beta7): only the files at
   those 0-based places of Message.content.attachments go, in the
   message's order, one forward each as an album goes; the original's

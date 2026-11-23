@@ -190,3 +190,15 @@ test media-remote-a-screen-on-an-open-publisher-asks-the-page \
         ::tacky::media removeTrack pub screen
         list $early [catch {::tacky::media removeTrack pub audio}] [lrange $::rb_page 1 end]
     } -result {1 1 {{<MediaAddScreen> -sid tk-pub} {<MediaRemoveScreen> -sid tk-pub}}}
+
+test media-remote-a-screen-with-its-sound-asks-the-page-for-both \
+    {the track `screen` added with -audio 1 (since 1.3.0-beta7) is <MediaAddScreen> -audio 1: the page puts the capture's sound on a line of its own, msid `screen_audio`; -audio 0 is the picture alone} \
+    {*}$rb_env -body {
+        ::tacky::media createPeer pub -command rb_pc_sink -sid tk-pub -emit rb_page -sfu publisher
+        ::tacky::media addTrack pub audio -kind audio -direction sendonly
+        ::tacky::media setLocalDescription pub -type offer
+        ::tacky::media addTrack pub screen -kind video -direction sendonly -audio 1
+        ::tacky::media removeTrack pub screen
+        ::tacky::media addTrack pub screen -kind video -direction sendonly -audio 0
+        lrange $::rb_page 1 end
+    } -result {{<MediaAddScreen> -sid tk-pub -audio 1} {<MediaRemoveScreen> -sid tk-pub} {<MediaAddScreen> -sid tk-pub}}

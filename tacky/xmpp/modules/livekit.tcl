@@ -1464,8 +1464,14 @@ snit::macro livekit_engine {ns} {
     # video sender, so there only in a call whose camera was never on, and
     # off is the track muted at the SFU and the screen let go (that pc keeps
     # its tracks). The host app's pcs do not renegotiate: refused.
+    # -audio 1 (since 1.3.0-beta7) is the page's screen with its sound
+    # (getDisplayMedia's audio track: a tab's or the system's): one more
+    # send-only audio line on the publisher (<MediaAddScreen> -audio 1, the
+    # page's msid track id `screen_audio`), announced with TrackSource
+    # SCREEN_SHARE_AUDIO, so the others hear it while they watch; a native
+    # backend's screen has no sound and takes no -audio.
     method SetScreenShare {args} {
-        array set opts {-jid "" -enabled 1 -parent_window ""}
+        array set opts {-jid "" -enabled 1 -parent_window "" -audio 0}
         array set opts $args
         set jid [Bare $opts(-jid)]
         if {![dict exists $Sess $jid] || [dict get $Sess $jid state] ne "joined"} {
@@ -1493,6 +1499,7 @@ snit::macro livekit_engine {ns} {
                     jlog debug "livekit: the screen picker's parent window not set: $err"
                 }
             }
+            set sound 0
             if {$native && [dict getdef $sh track 0]} {
                 # The screen's track is still there from before: the
                 # screen again on its sender, unmuted.
@@ -1501,19 +1508,29 @@ snit::macro livekit_engine {ns} {
                 set tsid [dict getdef [dict get $Sess $jid published] screen ""]
                 if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 0} }
             } else {
-                if {![$self MediaCatch $jid addTrack $pc screen -kind video -direction sendonly]} {
+                set sound [expr {!$native && $opts(-audio) ? 1 : 0}]
+                set more [expr {$sound ? {-audio 1} : {}}]
+                if {![$self MediaCatch $jid addTrack $pc screen -kind video -direction sendonly {*}$more]} {
                     error "set_screen_share: the screen could not be added"
                 }
                 $self MediaCatch $jid attachVideoSender $pc screen -device-id screen
                 $self E2ee bind $jid $pc screen -direction send
                 dict unset Sess $jid published screen
                 $self Lk session add_track $lk -cid screen -name screen -kind video -source screen_share -muted 0
+                if {$sound} {
+                    $self E2ee bind $jid $pc screen_audio -direction send
+                    dict unset Sess $jid published screen_audio
+                    $self Lk session add_track $lk -cid screen_audio -name screen_audio -kind audio \
+                        -source screen_share_audio -muted 0
+                }
                 $self MediaCatch $jid setLocalDescription $pc -type offer
             }
-            dict set Sess $jid screen [dict create on 1 track 1 native $native]
+            dict set Sess $jid screen [dict create on 1 track 1 native $native audio $sound]
         } else {
-            set tsid [dict getdef [dict get $Sess $jid published] screen ""]
-            if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 1} }
+            foreach cid {screen screen_audio} {
+                set tsid [dict getdef [dict get $Sess $jid published] $cid ""]
+                if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 1} }
+            }
             if {$native} {
                 # The sender stays (the pc keeps its tracks): muted, and the
                 # screen let go for the camera's device, which stays off.
@@ -1521,9 +1538,14 @@ snit::macro livekit_engine {ns} {
                 $self MediaCatch $jid setVideoDevice $pc -id [$self CameraId]
                 dict set Sess $jid screen [dict create on 0 track 1 native 1]
             } else {
+                # The page takes the screen's sound line off with its picture's.
                 $self MediaCatch $jid removeTrack $pc screen
                 catch {$self E2ee unbind $jid $pc screen}
                 dict unset Sess $jid published screen
+                if {[dict getdef $sh audio 0]} {
+                    catch {$self E2ee unbind $jid $pc screen_audio}
+                    dict unset Sess $jid published screen_audio
+                }
                 dict set Sess $jid screen {}
             }
         }

@@ -29,12 +29,16 @@
 #        and report the new offer with `calls local_description` (the
 #        camera turned on mid-call); a page that cannot (getUserMedia
 #        refused) reports `calls media_failed` for the sid instead
-#   calls <MediaAddScreen> -sid $sid   (since 1.3.0)
+#   calls <MediaAddScreen> -sid $sid ?-audio 1?  (since 1.3.0)
 #     -> an SFU publisher: share a screen the user picks (getDisplayMedia)
 #        as one more send-only video track, its msid track id `screen`,
-#        and report the new offer (a MatrixRTC call's screen share)
+#        and report the new offer (a MatrixRTC call's screen share).
+#        -audio 1 (since 1.3.0-beta7): the screen's sound too, the picked
+#        capture's audio track on one more send-only audio line, its msid
+#        track id `screen_audio` (groupcall set_screen_share -audio 1)
 #   calls <MediaRemoveScreen> -sid $sid   (since 1.3.0)
-#     -> stop that track and take it off the pc, then report the new offer
+#     -> stop that track (and the screen's sound) and take its lines off
+#        the pc, then report the new offer
 #
 #   calls local_description -sid $sid -sdp $sdp -type offer|answer
 #   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
@@ -331,7 +335,12 @@ proc ::tacky::media::remote::AddTrack {h track args} {
         if {![dict get $Peer($h) opened] || [dict get $Peer($h) sfu] ne "publisher"} {
             error "addTrack: a screen goes on an SFU publisher that is up"
         }
-        Event $h <MediaAddScreen>
+        # -audio 1 (since 1.3.0-beta7): its sound too, on a line of its own.
+        if {[dict getdef $opts -audio 0]} {
+            Event $h <MediaAddScreen> -audio 1
+        } else {
+            Event $h <MediaAddScreen>
+        }
         return
     }
     if {[dict get $opts -kind] eq "video"} {

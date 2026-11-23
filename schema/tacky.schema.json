@@ -4591,11 +4591,12 @@
           }
         },
         "MediaAddScreen": {
-          "doc": "Share a screen on an SFU publisher that is up (the remote media backend; since 1.3.0): ask the user for one (getDisplayMedia), add it as one more send-only video track whose msid track id is `screen` (the cid the call's server was told), then report the new offer with local_description. A MatrixRTC call's groupcall set_screen_share.",
+          "doc": "Share a screen on an SFU publisher that is up (the remote media backend; since 1.3.0): ask the user for one (getDisplayMedia), add it as one more send-only video track whose msid track id is `screen` (the cid the call's server was told), then report the new offer with local_description. A MatrixRTC call's or a MUX voice channel's groupcall set_screen_share.",
           "since": "1.3.0",
           "dynamic": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "audio": {"type": "bool", "doc": "Since 1.3.0-beta7: the screen's sound too (groupcall set_screen_share audio 1): the picked capture's audio track on one more send-only audio line, its msid track id `screen_audio`, in the same offer."},
             "sid": {"type": "string", "required": true, "doc": "The pc's session, as its <MediaOpen> gave it."}
           }
         },
@@ -4739,7 +4740,7 @@
           }
         },
         "MediaRemoveScreen": {
-          "doc": "Stop the screen <MediaAddScreen> shared and take its track off the pc, then report the new offer with local_description (the remote media backend; since 1.3.0).",
+          "doc": "Stop the screen <MediaAddScreen> shared and take its track off the pc (and its sound's, since 1.3.0-beta7), then report the new offer with local_description (the remote media backend; since 1.3.0).",
           "since": "1.3.0",
           "dynamic": true,
           "args": {
@@ -6735,6 +6736,7 @@
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "audio": {"type": "bool", "doc": "Since 1.3.0-beta7: share the screen's sound too, announced to the call's server as LiveKit's TrackSource SCREEN_SHARE_AUDIO (the others hear it while they watch the screen). Only where the page captures the screen (the remote media backend, calls <MediaAddScreen> audio 1) and its capture has sound; a native backend shares the picture alone and ignores it. getDisplayMedia may give no audio track (the user did not tick the sound, or the browser or the picked surface has none): then the sound's track is simply absent and the picture goes alone. Default 0."},
             "enabled": {"type": "bool", "required": true, "doc": "Share the screen (1) or stop (0)."},
             "jid": {"type": "jid", "required": true, "doc": "The call's id, the Matrix chat's bare JID."},
             "parent_window": {"type": "string", "doc": "Since 1.3.0-beta7, with enabled 1: the window the webrtc backend's screen picker comes up over, as calls set_video's parent_window."}
