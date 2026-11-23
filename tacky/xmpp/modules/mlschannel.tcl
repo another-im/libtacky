@@ -125,14 +125,14 @@ snit::type tacky_mls_channel {
 
     method Fresh {} {
         dict create group "" sender "" max 300 history since-join hfm 0 state none \
-            joined -1 after "" removed 0 error "" room "" updated 0 requires {}
+            joined -1 after "" removed 0 error "" room "" updated 0 requires {} joined_at 0
     }
 
     method SaveChannels {} {
         set out {}
         dict for {c v} $Channels {
             dict set out $c [dict filter $v key group sender max history hfm state joined after \
-                removed room updated requires]
+                removed room updated requires joined_at]
         }
         catch {$mls Store channels $out}
     }
@@ -296,7 +296,8 @@ snit::type tacky_mls_channel {
             set epoch [lindex [tacky::mls::call epoch [$mls Device] [$self GroupId $c]] 0]
         }
         dict create jid $c state $state epoch $epoch devices $devices people [dict size $people] \
-            unvouched $unvouched joined_epoch [dict get $v joined] max_devices [dict get $v max] \
+            unvouched $unvouched joined_epoch [dict get $v joined] joined_at [dict get $v joined_at] \
+            max_devices [dict get $v max] \
             history [dict get $v history] history_from_members [dict get $v hfm] \
             error [dict get $v error]
     }
@@ -577,6 +578,7 @@ snit::type tacky_mls_channel {
 
     method Joined {c} {
         $mls Save
+        $self Set $c joined_at [clock microseconds]
         $self Notice $c joined
         dict set Reported $c {}
         $self Recount $c

@@ -844,6 +844,8 @@ snit::type tacky_chatlist {
             dict set entry mux_kind [dict get $m2 kind]
             # An MLS text channel (mlschannel.tcl, since 1.3.0-beta7).
             dict set entry mux_mls [expr {[dict getdef $m2 mls 0] == 1}]
+            # What a client needs to use it (mux-0 7.1), as learnt.
+            dict set entry requires [dict getdef $m2 requires {}]
         }
         # A broadcast channel: the kind its https://ns.another.im/room/1 form names
         # (muc KindOf), kept across restarts.

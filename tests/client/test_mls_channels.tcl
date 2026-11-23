@@ -363,9 +363,11 @@ test mlsc-a-channel-with-no-group-gets-ours {the first device to join a channel 
         mlsc_until {[dict get [mlsc_status] state] eq "ready"}
         set c [lindex [mlsc_written commit $NS1] 0]
         set p [lindex [dict get $c children] 0]
+        set st [mlsc_status]
+        dict set st joined_at [expr {[dict get $st joined_at] > 0}]
         list [xsearch $p -get @epoch] [llength [xsearch $p message]] [llength [xsearch $p group-info]] \
-            $::ds(state) [mlsc_status]
-    } -result [list 0 0 1 1 [list jid $CH state ready epoch 0 devices 1 people 1 unvouched 0 joined_epoch 0 max_devices 300 history since-join history_from_members 1 error {}]]
+            $::ds(state) $st
+    } -result [list 0 0 1 1 [list jid $CH state ready epoch 0 devices 1 people 1 unvouched 0 joined_epoch 0 joined_at 1 max_devices 300 history since-join history_from_members 1 error {}]]
 
 test mlsc-joins-by-an-external-commit-from-the-served-group-info {a channel whose group another device made is joined by an external commit built from the GroupInfo the service serves, after every leaf checked against its OMEMO identity; the commit names the epoch it was built in and hands the service the GroupInfo after it} \
     -constraints mls {*}$mlsc_env -body {

@@ -290,7 +290,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool requires list}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
@@ -655,7 +655,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mls/available bool
         mls/status {dict {on bool ready bool members int people int epoch int strangers int full bool}}
         mls/members {list {dict {jid string device int fingerprint string trust string}}}
-        mls/channel_status {dict {epoch int devices int people int unvouched int joined_epoch int max_devices int history_from_members bool}}
+        mls/channel_status {dict {epoch int devices int people int unvouched int joined_epoch int joined_at int max_devices int history_from_members bool}}
         mls/channel_members {list {dict {device int verified bool vouched bool leaf int}}}
         historytransfer/devices {list {dict {jid string resource string name string form string device int label string}}}
         omemo/wipe_own_device   omemo_wipe
@@ -776,7 +776,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/<LinkVerifyFailed>   {dict {device int}}
         historyrelay/<Relayed>      {dict {count int chats {list string} device int}}
         mls/<Status>                {dict {on bool ready bool members int people int epoch int strangers int full bool}}
-        mls/<ChannelStatus>         {dict {epoch int devices int people int unvouched int joined_epoch int max_devices int history_from_members bool}}
+        mls/<ChannelStatus>         {dict {epoch int devices int people int unvouched int joined_epoch int joined_at int max_devices int history_from_members bool}}
         historytransfer/<Accepted>  {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Requested> {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Progress>  {dict {done int total int}}
