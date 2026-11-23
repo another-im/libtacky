@@ -58,10 +58,11 @@ Host-visible
   ANONYMOUS ends the first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
   field, "" for every other refusal): guests cannot join there.
 - A server that asks an anonymous login for a proof of work first
-  (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'>` beside the
-  mechanisms, mod_register_pow's SHA-256 hashcash) has it solved with
+  (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
+  prefix='PREFIX'>SUFFIX</pow>` beside the mechanisms, mod_register_pow's
+  SHA-256 hashcash) has it solved with
   `tacky::hashcash` in event-loop slices, at most 90 s, the connect
-  timeout waiting, and the ANONYMOUS trace is `pow:LABEL:COUNTER`; new
+  timeout waiting, and the ANONYMOUS trace is `pow:PREFIX:SUFFIX:COUNTER`; new
   event `conn <PowProgress>` (`state` solving, progress, solved, failed;
   `difficulty`, `tries`, `elapsed_ms`). `conn <AuthError>` `code`
   `POW_REQUIRED` (asked for and not given, or not solvable here) and

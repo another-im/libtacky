@@ -720,7 +720,7 @@ Events:
 - `<ConnError>`: A connection failure the session retries by itself.
 - `<Disconnected>`: The session ended for good.
 - `<Features>`: The server's post-auth features, on every ready, and again when the server's own come after it (a SASL2 + Bind 2 sign-in, where the ready carries the bind's inline features and what the pre-auth features offered the session).
-- `<PowProgress>`: Since 1.3.0-beta7: an anonymous login's proof of work, which the server asked for in its stream features (`<pow xmlns='https://ns.another.im/pow/0'/>`, the registration CAPTCHA's SHA-256 hashcash): `solving` when it starts, `progress` about every half second, then `solved` (the ANONYMOUS sign-in follows) or `failed` (conn \<AuthError\> `code` POW_REQUIRED follows). Solved in slices of the event loop (the browser build's worker), at most 90 s; the connect timeout waits for it. A host shows a short wait ("Checking your browser…").
+- `<PowProgress>`: Since 1.3.0-beta7: an anonymous login's proof of work, which the server asked for in its stream features (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256' prefix='PREFIX'>SUFFIX</pow>`, the registration CAPTCHA's SHA-256 hashcash): `solving` when it starts, `progress` about every half second, then `solved` (the ANONYMOUS sign-in follows) or `failed` (conn \<AuthError\> `code` POW_REQUIRED follows). Solved in slices of the event loop (the browser build's worker), at most 90 s; the connect timeout waits for it. A host shows a short wait ("Checking your browser…").
 - `<State>`: The session's state changed; `waiting` carries retry_in and attempt.
 
 ## setting

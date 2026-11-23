@@ -151,7 +151,8 @@ export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 export XMPP_ANON_DOMAIN="$DOMAIN"
 # XMPP_ANON_POW=N: the proof of work an anonymous login must solve first
 # (muc2/mux docs/guests.md G2a: `anonymous_pow: N`, captcha_pow's unit, the
-# challenge in the stream features' <pow xmlns='https://ns.another.im/pow/0'/>).
+# challenge in the stream features' <pow xmlns='https://ns.another.im/pow/0'
+# prefix='PREFIX'>SUFFIX</pow>, answered pow:PREFIX:SUFFIX:COUNTER).
 # Only anotherim-server's patched ejabberd (ejabberd-sasl-anonymous.patch on
 # its feat/anonymous-host, run with XMPP_IMAGE) knows the option; stock
 # 26.09 refuses to start with it, so it is opt-in, and test_anonymous.tcl's

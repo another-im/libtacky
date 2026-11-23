@@ -28,16 +28,15 @@
 #
 # Proof of work before an anonymous session (muc2/mux docs/guests.md G2a,
 # `https://ns.another.im/pow/0`, since 1.3.0-beta7). Features carrying
-# `<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'>LABEL</pow>`
+# `<pow xmlns='https://ns.another.im/pow/0' algo='sha-256' prefix='PREFIX'>SUFFIX</pow>`
 # beside the mechanisms ask for mod_register_pow's SHA-256 hashcash: the
 # digest of PREFIX followed by a decimal COUNTER must end with the hex
-# SUFFIX. LABEL names both: a `prefix` attribute, else LABEL is
-# PREFIX:SUFFIX (the last colon), else LABEL is the suffix alone and the
-# prefix the domain, as a registration form without `from` has it. The
+# SUFFIX (the server issues PREFIX for that stream alone). The
 # session solves it with ::tacky::hashcash (event-loop slices, so the
 # thread answers throughout; the browser build runs the same in its
 # worker), at most POW_DEADLINE_MS, the connect watchdog held meanwhile,
-# and sends ANONYMOUS with the trace `pow:LABEL:COUNTER` (RFC 4505, UTF-8);
+# and sends ANONYMOUS with the trace `pow:PREFIX:SUFFIX:COUNTER` (RFC 4505,
+# UTF-8);
 # without <pow/> the trace stays empty ("="). Progress goes up as `pow`
 # events (state solving, progress, solved, failed). What ends it: a label
 # this client will not solve, an algorithm other than sha-256, the
@@ -669,21 +668,17 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
 
 # -- proof of work before an anonymous session (the header) -----------------
 
-# {prefix P suffix S} of a <pow/> node, or an error saying why not.
+# {PREFIX SUFFIX} of a <pow/> node, or an error saying why not.
 proc ::tacky::xmpp::session::sasl::PowLabel {S node} {
-    set algo [string tolower [dict getdef [dict get $node attrs] algo sha-256]]
+    set attrs [dict get $node attrs]
+    set algo [string tolower [dict getdef $attrs algo sha-256]]
     if {$algo ne "sha-256"} {
         error "the server's proof of work is $algo, which this client cannot solve"
     }
-    set label [string trim [dict get $node body]]
-    if {[dict exists $node attrs prefix]} {
-        return [list [dict get $node attrs prefix] $label $label]
+    if {![dict exists $attrs prefix] || [dict get $attrs prefix] eq ""} {
+        error "the server's proof of work names no prefix"
     }
-    set at [string last : $label]
-    if {$at > 0} {
-        return [list [string range $label 0 [expr {$at - 1}]] [string range $label [expr {$at + 1}] end] $label]
-    }
-    return [list [Cfg $S -domain] $label $label]
+    return [list [dict get $attrs prefix] [string trim [dict get $node body]]]
 }
 
 proc ::tacky::xmpp::session::sasl::PowBegin {S pick} {
@@ -693,7 +688,7 @@ proc ::tacky::xmpp::session::sasl::PowBegin {S pick} {
         Fail $S "authentication failed: $parts" pow-required
         return
     }
-    lassign $parts prefix suffix label
+    lassign $parts prefix suffix
     if {[info commands ::tacky::hashcash::solve] eq ""} {
         Fail $S "authentication failed: the server asks for a proof of work and no solver is loaded" pow-required
         return
@@ -712,7 +707,7 @@ proc ::tacky::xmpp::session::sasl::PowBegin {S pick} {
     set started [clock milliseconds]
     Put $S pow_started $started
     set token [::tacky::hashcash::solve $prefix $suffix $POW_DEADLINE_MS \
-        [list ::tacky::xmpp::session::sasl::PowSolved $S $gen $prefix $label $n] \
+        [list ::tacky::xmpp::session::sasl::PowSolved $S $gen $prefix $suffix $n] \
         [list ::tacky::xmpp::session::sasl::PowFailed $S $gen $n] \
         [list ::tacky::xmpp::session::sasl::PowProgress $S $gen $n $started] $POW_PROGRESS_MS]
     Put $S pow_token $token
@@ -732,7 +727,7 @@ proc ::tacky::xmpp::session::sasl::PowProgress {S gen n started tries} {
         elapsed_ms [expr {[clock milliseconds] - $started}]]
 }
 
-proc ::tacky::xmpp::session::sasl::PowSolved {S gen prefix label n solution} {
+proc ::tacky::xmpp::session::sasl::PowSolved {S gen prefix suffix n solution} {
     variable NS_SASL
     if {![PowLive $S $gen]} return
     Put $S pow_token ""
@@ -744,7 +739,7 @@ proc ::tacky::xmpp::session::sasl::PowSolved {S gen prefix label n solution} {
     set ct [dict get [Get $S config] -connect-timeout]
     liveness::P $S dial_deadline [expr {$ct > 0 ? [tacky::core::stream now] + $ct : ""}]
     Put $S pow_sent 1
-    set trace [encoding convertto utf-8 "pow:$label:$counter"]
+    set trace [encoding convertto utf-8 "pow:$prefix:$suffix:$counter"]
     session::Send $S [E auth $NS_SASL [dict create mechanism ANONYMOUS] {} [Response $trace]]
 }
 

@@ -1672,8 +1672,8 @@ test anonymous-pick-in-the-clear-and-under-an-exception {ANONYMOUS sends no secr
 # -- proof of work before an anonymous session (muc2/mux docs/guests.md G2a),
 # since 1.3.0-beta7 ------------------------------------------------------------
 
-proc pow_feat {label {attrs ""}} {
-    return "<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'$attrs>$label</pow>"
+proc pow_feat {suffix {attrs ""}} {
+    return "<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'$attrs>$suffix</pow>"
 }
 
 # The ANONYMOUS trace of the <auth/> among NODES, decoded; "" when none.
@@ -1684,29 +1684,21 @@ proc anon_trace {nodes} {
     return ""
 }
 
-# Whether the trace pow:LABEL:COUNTER solves PREFIX and SUFFIX.
+# Whether the trace pow:PREFIX:SUFFIX:COUNTER solves PREFIX and SUFFIX.
 proc pow_ok {trace prefix suffix} {
     set counter [lindex [split $trace :] end]
     string match "*[string tolower $suffix]" [binary encode hex [tacky::crypto::digest sha-256 [encoding convertto utf-8 "$prefix$counter"]]]
 }
 
-test anonymous-pow-solved-and-sent-as-the-trace {features offering <pow/> beside ANONYMOUS have the challenge solved (the prefix attribute, PREFIX:SUFFIX in the label, or the suffix alone with the domain as prefix) and the <auth/> carries pow:LABEL:COUNTER; pow events say solving and solved} -body {
-    set r {}
-    foreach {feat prefix suffix label} [list \
-            [pow_feat 0a " prefix='q7Zr'"] q7Zr 0a 0a \
-            [pow_feat Kp2x:b] Kp2x b Kp2x:b \
-            [pow_feat c] example.test c c] {
-        arig::new -anonymous 1 -username "" -password ""
-        arig::open
-        feats "[mechs ANONYMOUS]$feat"
-        arig::until {[llength [set w [out]]] > 0 || [llength [mockstream::take [arig::h]]]}
-        set trace [anon_trace $w]
-        set states [lmap e [of [notable] pow] { dict get $e state }]
-        lappend r [string match "pow:$label:*" $trace] [pow_ok $trace $prefix $suffix] \
-            [lindex $states 0] [lindex $states end]
-    }
-    set r
-} -result {1 1 solving solved 1 1 solving solved 1 1 solving solved}
+test anonymous-pow-solved-and-sent-as-the-trace {features offering <pow prefix='P'>SUFFIX</pow> beside ANONYMOUS have the challenge solved and the <auth/> carries pow:PREFIX:SUFFIX:COUNTER, whose digest ends with the suffix; pow events say solving and solved} -body {
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    feats "[mechs ANONYMOUS][pow_feat 0a " prefix='q7Zr'"]"
+    arig::until {[llength [set w [out]]] > 0}
+    set trace [anon_trace $w]
+    set states [lmap e [of [notable] pow] { dict get $e state }]
+    list [string match "pow:q7Zr:0a:*" $trace] [pow_ok $trace q7Zr 0a] [lindex $states 0] [lindex $states end]
+} -result {1 1 solving solved}
 
 # A solver that records what it was asked and answers when the test says.
 proc pow_stub_install {} {
@@ -1733,7 +1725,7 @@ test anonymous-pow-holds-the-connect-watchdog-and-reports-progress {while the pr
     set w [out]
     lappend r [anon_trace $w] [expr {[::tacky::xmpp::session::Dget $::arig::S liveness dial_deadline] ne ""}] \
         [lmap e [of [notable] pow] { list [dict get $e state] [dict get $e difficulty] [dict get $e tries] }]
-} -cleanup pow_stub_remove -result {1 0 {} 90000 pow:00:12345 1 {{solving 2 0} {progress 2 4096} {solved 2 12346}}}
+} -cleanup pow_stub_remove -result {1 0 {} 90000 pow:pp:00:12345 1 {{solving 2 0} {progress 2 4096} {solved 2 12346}}}
 
 test anonymous-pow-refused-after-a-solution-is-pow-rejected {a <failure/> after a solution was sent ends the authentication with the condition pow-rejected} -body {
     arig::new -anonymous 1 -username "" -password ""
@@ -1758,14 +1750,14 @@ test anonymous-pow-required-by-the-refusal-text {a server that asked for no proo
     set r
 } -result {pow-required not-authorized}
 
-test anonymous-pow-it-will-not-solve-sends-nothing {a challenge this client will not solve -- not hex, too hard, another algorithm -- ends the authentication with pow-required and nothing is written} -body {
+test anonymous-pow-it-will-not-solve-sends-nothing {a challenge this client will not solve -- not hex, too hard, another algorithm, no prefix -- ends the authentication with pow-required and nothing is written} -body {
     set r {}
     foreach feat [list [pow_feat zz " prefix='p'"] [pow_feat [string repeat 0 21] " prefix='p'"] \
-            "<pow xmlns='https://ns.another.im/pow/0' algo='sha-1' prefix='p'>0</pow>"] {
+            "<pow xmlns='https://ns.another.im/pow/0' algo='sha-1' prefix='p'>0</pow>" [pow_feat 0]] {
         arig::new -anonymous 1 -username "" -password ""
         arig::open
         feats "[mechs ANONYMOUS]$feat"
         lappend r [llength [out]] [dict get [lindex [of [notable] auth_error] 0] condition]
     }
     set r
-} -result {0 pow-required 0 pow-required 0 pow-required}
+} -result {0 pow-required 0 pow-required 0 pow-required 0 pow-required}
