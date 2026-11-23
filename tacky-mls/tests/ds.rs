@@ -380,12 +380,17 @@ fn commit_ds_keeps_held_proposals() {
     // Today's `commit` drops held proposals (mls/0's rule); a service
     // would refuse the result (the Remove left out).
     let carol = Device::new(&ident("carol", 3)).unwrap();
-    let (c, _) = alice.commit_ds(G, &[carol.key_package().unwrap()], &[]).unwrap();
+    let (c, _, _) = alice.commit_ds(G, &[carol.key_package().unwrap()], &[]).unwrap();
     // The service refuses it for a reason of its own: the proposals stay.
     alice.discard_keeping(G, true).unwrap();
     assert_eq!(alice.pending_proposals(G).unwrap(), 1, "kept");
     drop(c);
-    let (commit, welcome) = alice.commit_ds(G, &[carol.key_package().unwrap()], &[]).unwrap();
+    let (commit, welcome, after) = alice.commit_ds(G, &[carol.key_package().unwrap()], &[]).unwrap();
+    // The GroupInfo the commit hands the service describes the epoch after
+    // it, signed by alice, with the external_pub a joiner needs.
+    let view = ds::inspect_group_info(&after, None).unwrap();
+    assert_eq!(view.epoch, 2);
+    assert_eq!(view.leaves.len(), 2, "alice and carol (bob removed)");
     match svc.check(&commit).unwrap() {
         Verdict::Commit { removed, added, external, .. } => {
             assert_eq!(removed, vec![bob_leaf]);
@@ -396,6 +401,13 @@ fn commit_ds_keeps_held_proposals() {
     }
     alice.merge(G).unwrap();
     assert!(matches!(bob.process(&commit).unwrap(), Processed::Commit { active: false, external: false, .. }));
+    // A joiner from that GroupInfo, the one the commit made.
+    svc.track(&after, None).unwrap();
+    let gina = Device::new(&ident("gina", 7)).unwrap();
+    let probe = gina.join_external(&after, None, G).unwrap();
+    assert!(ds::inspect_group_info(&after, None).is_ok());
+    gina.delete(G).unwrap();
+    drop(probe);
     carol.join_ds(&welcome.unwrap(), G).unwrap();
     let m = carol.encrypt(G, b"carol by welcome").unwrap();
     assert_eq!(said(alice.process(&m).unwrap()), b"carol by welcome");

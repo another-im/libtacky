@@ -255,10 +255,10 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             vec![commit, welcome.unwrap_or_default()]
         }
         "commit_ds" => {
-            // commit_ds H GROUP N KEYPACKAGE*N LEAF...
+            // commit_ds H GROUP N KEYPACKAGE*N LEAF... -> COMMIT WELCOME GROUPINFO
             let (packages, leaves) = packages_and_leaves(args)?;
-            let (commit, welcome) = device.commit_ds(arg(args, 1)?, &packages, &leaves)?;
-            vec![commit, welcome.unwrap_or_default()]
+            let (commit, welcome, info) = device.commit_ds(arg(args, 1)?, &packages, &leaves)?;
+            vec![commit, welcome.unwrap_or_default(), info]
         }
         "discard_keeping" => {
             device.discard_keeping(arg(args, 1)?, args.get(2).is_some_and(|a| *a == b"1"))?;

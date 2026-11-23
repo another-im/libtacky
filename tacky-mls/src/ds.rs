@@ -300,16 +300,19 @@ impl Device {
     /// A commit of every proposal this device holds (external Removes,
     /// SelfRemoves) with its own path; pending, as [`Device::commit`]'s.
     pub fn commit_pending(&self, group_id: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>), Error> {
-        self.commit_ds(group_id, &[], &[])
+        let (commit, welcome, _) = self.commit_ds(group_id, &[], &[])?;
+        Ok((commit, welcome))
     }
 
     /// One commit of the proposals this device holds (the service's
     /// external Removes, SelfRemoves, Updates: a service refuses a commit
     /// that leaves a Remove it holds out) plus the leaves `remove` and the
     /// devices of `key_packages`, with the committer's path; the welcome
-    /// for those added. Pending, as [`Device::commit`]'s (which drops the
-    /// held proposals first, mls/0's rule).
-    pub fn commit_ds(&self, group_id: &[u8], key_packages: &[Vec<u8>], remove: &[u32]) -> Result<(Vec<u8>, Option<Vec<u8>>), Error> {
+    /// for those added; and the GroupInfo after it (with the tree and the
+    /// external_pub, signed by this device), which the commit hands the
+    /// service. Pending, as [`Device::commit`]'s (which drops the held
+    /// proposals first, mls/0's rule): merged on the service's verdict.
+    pub fn commit_ds(&self, group_id: &[u8], key_packages: &[Vec<u8>], remove: &[u32]) -> Result<(Vec<u8>, Option<Vec<u8>>, Vec<u8>), Error> {
         let packages = Self::packages_in(&self.provider, key_packages)?;
         let bundle = self.with(group_id, |group| {
             if remove.contains(&group.own_leaf_index().u32()) {
@@ -323,17 +326,24 @@ impl Device {
                 .propose_adds(packages)
                 .load_psks(self.provider.storage())
                 .map_err(err("committing"))?
+                .create_group_info(true)
+                .use_ratchet_tree_extension(true)
                 .build(self.provider.rand(), self.provider.crypto(), &self.signer, |_| true)
                 .map_err(err("committing"))?
                 .stage_commit(&self.provider)
                 .map_err(err("committing"))
         })?;
-        let (commit, welcome, _) = bundle.into_messages();
+        let (commit, welcome, info) = bundle.into_messages();
         let welcome = match welcome {
             Some(w) => Some(w.tls_serialize_detached().map_err(err("writing the welcome"))?),
             None => None,
         };
-        Ok((commit.tls_serialize_detached().map_err(err("writing the commit"))?, welcome))
+        let info = info.ok_or_else(|| Error("the commit made no group info".into()))?;
+        Ok((
+            commit.tls_serialize_detached().map_err(err("writing the commit"))?,
+            welcome,
+            info.tls_serialize_detached().map_err(err("writing the group info"))?,
+        ))
     }
 
     /// How many proposals this device holds for the next commit.
