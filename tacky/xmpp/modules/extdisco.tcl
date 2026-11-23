@@ -16,7 +16,8 @@
 # disco walk (tacky_search, run at each fresh session; a fetch before the
 # walk is done finds none) or, in a client without that module (the call
 # tier), of a walk of its own (disco#items, then disco#info of each, at
-# most MAX_ITEMS) within the fetch's timeout. The service found is kept
+# most MAX_ITEMS) within the fetch's timeout, and only one on our domain
+# or a domain under it: an item of another server is never asked. The service found is kept
 # for the session, and forgotten when it fails to answer. Without one,
 # calls run with host candidates only, as before (LAN-reachable peers
 # will still connect; everything else needs a TURN service).
@@ -251,7 +252,7 @@ snit::type tacky_extdisco {
             set jid ""
             foreach s [$client search services] {
                 set f [dict get $s features]
-                if {$NS_MUC2 in $f && $NS in $f} {
+                if {$NS_MUC2 in $f && $NS in $f && [$self OurService [dict get $s jid]]} {
                     set jid [dict get $s jid]
                     break
                 }
@@ -264,6 +265,23 @@ snit::type tacky_extdisco {
         set Walks($w) [dict create cmd $cmd left 0 order {} found {}]
         $client disco collect [jid domain [$client cget -jid]] "" \
             [mymethod OnWalkItems $w] [mymethod OnWalkFailed $w] 0
+    }
+
+    # Whether $j may be the MUC2 service whose TURN we take: a service
+    # (no localpart, no resource) on our account's domain or one under it.
+    # The domain's disco#items may list anything, a JID of another server
+    # among them, and the service chosen hands out the relays a call's
+    # media goes through and learns when we call: one of another domain
+    # is never asked, not even its disco#info.
+    method OurService {j} {
+        if {[catch {
+            set ok [expr {[jid username $j] eq "" && [jid resource $j] eq ""}]
+            set d [jid norm [jid domain $j]]
+            set mine [jid norm [jid domain [$client cget -jid]]]
+        }] || !$ok || $mine eq ""} { return 0 }
+        set tail .$mine
+        expr {$d eq $mine || ([string length $d] > [string length $tail]
+            && [string range $d end-[expr {[string length $tail] - 1}] end] eq $tail)}
     }
 
     method OnWalkFailed {w args} {
@@ -279,7 +297,7 @@ snit::type tacky_extdisco {
         foreach it $items {
             set j [dict get $it jid]
             if {[dict get $it node] ne "" || [catch {jid norm $j} j]
-                    || ![jid valid $j] || $j in $order} continue
+                    || ![jid valid $j] || ![$self OurService $j] || $j in $order} continue
             lappend order $j
         }
         set order [lrange $order 0 $MAX_ITEMS-1]

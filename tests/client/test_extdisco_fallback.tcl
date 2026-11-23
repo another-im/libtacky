@@ -276,4 +276,41 @@ test extdisco-fallback-the-call-tier-walk-that-finds-none-is-kept \
         list [llength [edf_requests query http://jabber.org/protocol/disco#items]] $::edf_got
     } -result {1 {{} {}}}
 
+test extdisco-fallback-a-service-of-another-domain-is-never-asked \
+    {the domain's walk listing a MUC2 service with XEP-0215 on another server (or on a domain that only ends like ours) has no fetch go to it; the one under our domain listed after them is asked} \
+    {*}$full_env -body {
+        set foreign {muc2.elsewhere.example muc2.eviltest.example.com user@test.example.com}
+        set f [list $::EDF_MUC2 $::EDF_NS]
+        set features {}
+        foreach j $foreign { dict set features $j $f }
+        edf_walk $foreign $features
+        edf_fetch
+        edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
+        set alone [list [edf_to services $::EDF_NS] $::edf_got]
+        # A fresh session's walk lists ours as well, after them.
+        c bus publish <Ready>
+        edf_walk [concat $foreign [list $::EDF_SVC]] [dict set features $::EDF_SVC $f]
+        set ::edf_got {}
+        edf_fetch
+        edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
+        edf_turn_answer [edf_last services $::EDF_NS $::EDF_SVC]
+        list $alone [lrange [edf_to services $::EDF_NS] 1 end] [llength $::edf_got]
+    } -result {{test.example.com {{}}} {test.example.com muc2.test.example.com} 1}
+
+test extdisco-fallback-the-call-tier-walk-asks-nothing-of-another-domain \
+    {the call tier's own walk asks no disco#info of an item on another server, so a foreign MUC2 service neither learns of the call nor hands out its relays} \
+    {*}$tier_env -body {
+        edf_fetch
+        edf_error [edf_last services $::EDF_NS test.example.com] test.example.com
+        set req [edf_last query http://jabber.org/protocol/disco#items test.example.com]
+        edf_reply $req test.example.com [list j query -ns http://jabber.org/protocol/disco#items {
+            j item -jid muc2.elsewhere.example
+            j item -jid muc2.eviltest.example.com
+        }]
+        set asked [lmap t [edf_to query http://jabber.org/protocol/disco#info] {
+            expr {[string match muc2.* $t] ? $t : [continue]}
+        }]
+        list $asked [edf_to services $::EDF_NS] $::edf_got
+    } -result {{} test.example.com {{}}}
+
 cleanupTests

@@ -7,6 +7,7 @@ Host-visible
   1.3.0-beta7) when the account's server lists no XEP-0215 services (an
   error or an empty answer, as Prosody without TURN gives): `extdisco
   fetch` then asks the MUC2 service of the domain that offers XEP-0215
+  (on the account's domain or one under it, never another server's)
   and uses its answer as the server's, credentials, expiry and
   `ice_relay_only` alike; a server with services of its own keeps them.
   Nothing to set.
