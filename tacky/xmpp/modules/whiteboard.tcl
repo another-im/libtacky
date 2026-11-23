@@ -771,7 +771,26 @@ snit::type tacky_whiteboard {
         dict create jid [dict get $s chat] sid $sid from [dict get $s from] \
             mine [dict get $s mine] state [dict get $s state] editable $editable \
             started [dict get $s started] updated [dict get $s updated] \
-            title [dict get $s title] reason [dict get $s reason]
+            title [dict get $s title] reason [dict get $s reason] \
+            kind [ApiKind $s] clear_in_encrypted_chat [$self ClearInEncrypted $s]
+    }
+
+    # Where a board is, as the host files it: chat (a contact's), room (a
+    # room's, named in presence) or private (a room occupant's own session
+    # with us, Psi's direct one: the occupant's private chat, never the
+    # room's).
+    proc ApiKind {s} {
+        if {[dict get $s kind] eq "muc"} { return room }
+        if {[jid resource [dict get $s chat]] ne ""} { return private }
+        return chat
+    }
+
+    # 1 when the board's chat is end-to-end encrypted (OMEMO on for it) and
+    # the board is not (no #omemo payload is spoken): the host says so.
+    method ClearInEncrypted {s} {
+        if {![$client has omemo] || [ApiKind $s] eq "private"} { return 0 }
+        if {[catch {$client omemo IsEnabled [dict get $s chat]} on] || !$on} { return 0 }
+        return 1
     }
 
     method EmitState {sid} {
@@ -1928,7 +1947,7 @@ snit::type tacky_whiteboard {
     method EmitInvite {sid} {
         set s [dict get $Sessions $sid]
         $client emit whiteboard <Invite> -jid [dict get $s chat] -sid $sid \
-            -from [dict get $s from] -title [dict get $s title]
+            -from [dict get $s from] -title [dict get $s title] -kind [ApiKind $s]
         $self EmitState $sid
     }
 

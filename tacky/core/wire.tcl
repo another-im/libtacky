@@ -253,7 +253,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         poll        {options {list poll_option} allow_multiple bool hide_results bool closed bool deadline int votes {map {list int}} total int results bool my_choices {list int} verified bool}
         poll_option {count int voters list}
         webxdc_update {serial int timestamp int is_own bool}
-        whiteboard_session {mine bool editable bool started int updated int}
+        whiteboard_session {mine bool editable bool started int updated int clear_in_encrypted_chat bool}
         whiteboard_root {attrs {map string}}
         whiteboard_element {attrs {map string}}
         whiteboard_op {attrs {map string} unset list}
@@ -777,7 +777,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         polls/<Updated>         {dict {poll poll timestamp int}}
         polls/results           poll
         webxdc/<Update>         {dict {serial int}}
-        whiteboard/<State>      {dict {mine bool editable bool started int updated int}}
+        whiteboard/<State>      {dict {mine bool editable bool started int updated int clear_in_encrypted_chat bool}}
         whiteboard/<Edit>       {dict {mine bool rev int reset bool root whiteboard_root ops {list whiteboard_op}}}
         mucsub/<Subscribed>     {dict {events list}}
         mucsub/<SubscriberChanged> {dict {subscribed bool}}

@@ -1229,3 +1229,38 @@ test whiteboard-an-archived-payload-is-never-applied \
         }]
         expr {[llength [wb_ev Edit]] - $n}
     } -result 0
+
+# -- what the host is told about a board's place (review WBR M5, M6) ---------
+
+test whiteboard-an-occupants-direct-board-is-the-private-chats \
+    {Psi's direct session from a room occupant is told with kind private and the occupant's room/nick, never as the room's: the room's sessions do not list it and the room's address does not reach it; a room's board is kind room, a contact's chat} \
+    {*}$wb_on -body {
+        wb_join_room
+        wb_feed [j iq -type set -from $ROOM/bob -to $ME -id d9 {
+            j jingle -ns $NS_J -action session-initiate -initiator $ROOM/bob -sid s60 {
+                j content -creator initiator -name whiteboard {
+                    j description -ns $NS_APP
+                    j transport -ns $NS_TR { j host -body $ROOM/bob }
+                }
+            }
+        }]
+        set inv [lindex [wb_ev Invite] end]
+        set st [lindex [wb_ev State] end]
+        set inRoom [lmap r [tacky whiteboard sessions -acc $acc -jid $ROOM] { dict get $r sid }]
+        set code [catch {tacky whiteboard document -acc $acc -jid $ROOM -sid s60} err opts]
+        wb_room_presence carol rb9
+        wb_psi_propose s61
+        list [dict get $inv -kind] [dict get $inv -jid] [dict get $st -kind] $inRoom [dict get $opts -errorcode] \
+            [lmap e [lrange [wb_ev Invite] end-1 end] { dict get $e -kind }]
+    } -result [list private $ROOM/bob private {} {WHITEBOARD UNKNOWN} {room chat}]
+
+test whiteboard-a-board-in-an-encrypted-chat-says-it-is-not \
+    {with OMEMO on for the contact's chat the board's state carries clear_in_encrypted_chat 1 (its strokes go in the clear: Psi's #omemo is not spoken), with it off 0} \
+    {*}$wb_on -body {
+        $::_client omemo set_enabled -jid juliet@capulet.lit -value 1
+        wb_psi_propose s62
+        set on [dict get [lindex [wb_ev State] end] -clear_in_encrypted_chat]
+        $::_client omemo set_enabled -jid juliet@capulet.lit -value 0
+        set row [lindex [tacky whiteboard sessions -acc $acc -jid juliet@capulet.lit] 0]
+        list $on [dict get $row clear_in_encrypted_chat]
+    } -result {1 0}
