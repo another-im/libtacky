@@ -966,3 +966,117 @@ test tags-order-refuses-what-it-cannot-move {a built-in or an unknown id is refu
             [catch {tacky tags order} e3] $e3 \
             [lmap t [tacky tags order -ids [list $a $b]] {dict get $t name}] [llength $::tag_events]
     } -result {1 {a built-in tag cannot be moved: all} 1 {no such tag: tnothere} 1 {tags order needs -ids} {{All chats} Unread {Group chats} A B} 0}
+
+# -- workspaces (since 1.3.0-beta7) ---------------------------------------------
+
+test tags-ws-keys-kept-canonical {the workspace keys are kept canonical: symbol, colour and notify as given, the lists lowercased and unique, a domain without its @} \
+    {*}$tags_env -body {
+        dict get [tacky tags set -name W -filter [list symbol " ♥ " color Teal notify mentions \
+            skip_accounts {Bob@Work.example bob@work.example} types {People groups people} \
+            skip_types {bots} domains {@Corp.example *.corp.example} skip_domains {gw.example}]] filter
+    } -result {color teal domains {corp.example *.corp.example} notify mentions skip_accounts bob@work.example skip_domains gw.example skip_types bots symbol ♥ types {people groups}}
+
+test tags-ws-keys-refused-when-wrong {strict set refuses a kind, colour, notification, domain or symbol it does not know} \
+    {*}$tags_env -body {
+        lmap f {{types {people gateways}} {color mauve} {notify loud} {domains {a@b.example}} {symbol {two words}}} {
+            list [catch {tacky tags set -name X -filter $f} e] $e
+        }
+    } -result {{1 {tags set: types takes people, bots, groups, channels, rooms, secret, got "gateways"}} {1 {tags set: color takes blue, green, teal, purple, pink, red, orange, grey, got "mauve"}} {1 {tags set: notify takes all, mentions, none, got "loud"}} {1 {tags set: domains takes domains, got "a@b.example"}} {1 {tags set: symbol must be one glyph, got "two words"}}}
+
+test tags-ws-chat-type {ChatType: secret, rooms, channels, groups, bots, people} \
+    {*}$tags_env -body {
+        lmap e {
+            {jid a@x kind secret} {jid a@x/e2e-1 kind mtproto} {jid r.dev@m2 kind muc mux_room r@m2}
+            {jid c@x kind muc channel 1} {jid g@x kind muc} {jid g@x?join kind mix}
+            {jid b@x kind chat bot 1} {jid p@x kind chat} {jid p@x}
+        } { ::tacky_tags::ChatType $e }
+    } -result {secret secret rooms channels groups groups bots people people}
+
+test tags-ws-match-precedence {an account left out or not taken first, then a chat left out by hand, then one added by hand, then kinds and domains} \
+    {*}$tags_env -body {
+        set f [list accounts [list $acc] exclude {left@corp.example} chats {bot@gw.example} \
+            types {people} skip_types {bots} domains {corp.example} skip_domains {spam.corp.example}]
+        set skip [list skip_accounts [list $acc] chats {bot@gw.example}]
+        set rows {
+            {jid alice@corp.example kind chat}
+            {jid left@corp.example kind chat}
+            {jid bot@gw.example kind chat bot 1}
+            {jid bot2@corp.example kind chat bot 1}
+            {jid eve@other.example kind chat}
+            {jid room@corp.example?join kind muc}
+            {jid x@spam.corp.example kind chat}
+        }
+        list [lmap r $rows {::tacky_tags::Matches $f $acc $r}] \
+            [::tacky_tags::Matches $f $acc2 {jid alice@corp.example kind chat}] \
+            [::tacky_tags::Matches $skip $acc {jid bot@gw.example kind chat}] \
+            [::tacky_tags::Matches $skip $acc2 {jid bot@gw.example kind chat}]
+    } -result {{1 0 1 0 0 0 0} 0 0 1}
+
+test tags-ws-match-domains-and-types {a domain takes its subdomains with *.; several kinds are any of them; types is a selector, so chats added by hand show beside it} \
+    {*}$tags_env -body {
+        set sub {domains {*.corp.example}}
+        set two {types {groups channels}}
+        set beside {types {groups} chats {alice@x.example}}
+        list [lmap j {corp.example a@corp.example a@eu.corp.example a@notcorp.example} {::tacky_tags::Matches $sub $acc [list jid $j kind chat]}] \
+            [lmap e {{jid g@x kind muc} {jid c@x kind muc channel 1} {jid p@x kind chat}} {::tacky_tags::Matches $two $acc $e}] \
+            [lmap e {{jid alice@x.example kind chat} {jid g@x kind muc} {jid bob@x kind chat}} {::tacky_tags::Matches $beside $acc $e}]
+    } -result {{1 1 1 0} {1 1 0} {1 1 0}}
+
+test tags-ws-ensure-makes-one {ensure makes the auto workspace once, its id from the key, and answers the same tag again; set keeps its auto and ignores one from the host} \
+    {*}$tags_env -body {
+        set id [tacky tags ensure -auto "account User@Example.com" -name user -filter [list accounts [list $acc]]]
+        set t [tag_get $id]
+        set again [tacky tags ensure -auto "account user@example.com" -name other -filter {}]
+        set edited [tacky tags set -id $id -name Mine -filter {symbol ★ auto {account forged@x.example}}]
+        list [expr {$id eq "t[string range [::sha1::sha1 -hex {account user@example.com}] 0 7]"}] \
+            [dict get $t filter] [expr {$again eq $id}] [dict get $edited filter] \
+            [catch {tacky tags ensure -auto "bogus x" -name n} e] $e
+    } -result {1 {accounts user@example.com auto {account user@example.com}} 1 {symbol ★ auto {account user@example.com}} 1 {tags ensure: -auto must be `account <acc>` or `room <acc> <room>`}}
+
+test tags-ws-removed-auto-not-made-again {an auto workspace removed is gone: ensure makes it no more; one removed with -gone 0 (a room left) is made again} \
+    {*}$tags_env -body {
+        set a [tacky tags ensure -auto "account $acc" -name a]
+        set r [tacky tags ensure -auto "room $acc room@mux.example" -name R -filter {chats {room@mux.example}}]
+        tacky tags remove -id $a
+        tacky tags remove -id $r -gone 0
+        list [tacky tags ensure -auto "account $acc" -name a] \
+            [expr {[tacky tags ensure -auto "room $acc room@mux.example" -name R] ne ""}]
+    } -result {{} 1}
+
+test tags-ws-dismiss-and-adopt {dismiss removes the auto workspace and keeps it from coming back; ensure -id gives a tag with no auto the key (a host's room tag moved here)} \
+    {*}$tags_env -body {
+        tacky tags ensure -auto "room $acc a@mux.example" -name A
+        tacky tags dismiss -auto "room $acc a@mux.example"
+        tacky tags dismiss -auto "room $acc never@mux.example"
+        set old [dict get [tacky tags set -name Old -filter {chats {b@mux.example}}] id]
+        set adopted [tag_get [tacky tags ensure -auto "room $acc b@mux.example" -id $old]]
+        list [lmap t [tacky tags list] {dict get $t name}] \
+            [tacky tags ensure -auto "room $acc a@mux.example" -name A] \
+            [tacky tags ensure -auto "room $acc never@mux.example" -name N] \
+            [dict get $adopted id] [expr {[dict get $adopted id] eq $old}] [dict get $adopted filter auto]
+    } -match glob -result {{{All chats} Unread {Group chats} Old} {} {} t* 1 {room user@example.com b@mux.example}}
+
+test tags-ws-on-the-wire {the workspace lists go as one element each, values between spaces, the deleted auto keys as <gone/> beside the tags; a fresh module reads both back} \
+    {*}$tags_env -body {
+        tacky tags set -name W -filter {types {people bots} skip_accounts {a@x.example b@x.example} symbol ⚙ color orange}
+        tacky tags dismiss -auto "account $acc"
+        set xml [tacky setting get -key tags_custom]
+        tacky_tags fresh -owner tacky
+        set filter [dict get [lindex [fresh list] end] filter]
+        set gone [fresh ParseGone $xml]
+        fresh destroy
+        list [regexp {<gone>account user@example.com</gone>} $xml] [regexp {<types>people bots</types>} $xml] \
+            [regexp {<skip_accounts>a@x.example b@x.example</skip_accounts>} $xml] $filter $gone
+    } -result {1 1 1 {color orange skip_accounts {a@x.example b@x.example} symbol ⚙ types {people bots}} {{account user@example.com}}}
+
+test tags-ws-remote-gone-kept-from-both {a newer list from another device replaces the tags but the deleted auto keys of both sides are kept (an older device drops them)} \
+    {*}$tags_env -body {
+        tacky tags dismiss -auto "account $acc"
+        tacky_tags fresh -owner tacky
+        set ts [expr {[fresh ts] + 10}]
+        fresh applyRemote $ts {<tags xmlns='https://ns.another.im/tags/0'><gone>room user@example.com r@m.example</gone><tag id='t00000001' name='T'/></tags>} ""
+        set names [lmap t [fresh list] {dict get $t name}]
+        set gone [fresh ParseGone [lindex [fresh snapshot] 1]]
+        fresh destroy
+        list $names $gone
+    } -result {{{All chats} Unread {Group chats} T} {{account user@example.com} {room user@example.com r@m.example}}}

@@ -115,3 +115,8 @@ test jsonify-tag-filter-pick-accounts {a tag filter's chat_accounts and exclude_
     -body {
         ::tacky::core::wire::jsonify convert tags/set {id t00000001 name W builtin 0 filter {chat_accounts {a@x.example {me@x.example you@y.example}} chats {a@x.example b@x.example} exclude b@x.example exclude_accounts {b@x.example me@x.example}}} string
     } -result {{"id":"t00000001","name":"W","builtin":false,"filter":{"chat_accounts":{"a@x.example":["me@x.example","you@y.example"]},"chats":["a@x.example","b@x.example"],"exclude":["b@x.example"],"exclude_accounts":{"b@x.example":["me@x.example"]}}}}
+
+test jsonify-tag-filter-workspace-lists {a workspace's lists cross as arrays, one word too; its symbol, colour and notify as strings (since 1.3.0-beta7)} \
+    -body {
+        ::tacky::core::wire::jsonify convert tags/set {id t00000001 name W builtin 0 filter {auto {account me@x.example} color teal domains corp.example notify mentions skip_accounts {a@x.example b@x.example} skip_domains {gw.example *.spam.example} skip_types bots symbol ♥ types {people groups}}} string
+    } -result {{"id":"t00000001","name":"W","builtin":false,"filter":{"auto":"account me@x.example","color":"teal","domains":["corp.example"],"notify":"mentions","skip_accounts":["a@x.example","b@x.example"],"skip_domains":["gw.example","*.spam.example"],"skip_types":["bots"],"symbol":"♥","types":["people","groups"]}}}

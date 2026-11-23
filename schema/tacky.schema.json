@@ -2885,21 +2885,30 @@
       }
     },
     "TagFilter": {
-      "doc": "The display filters a tag is made of, each optional. `exclude` (on the accounts `exclude_accounts` gives a chat, when it names it), `accounts`, `unread` and `muted` hold for every chat (a chosen one too); a chat in `chats` is then shown (only on the accounts `chat_accounts` gives it, when it names the chat); any other is shown when the selectors `groups`, `jid`, `kind`, `bot` and `channel` all hold (AND), and, with no selector, only when `chats` is empty (a tag of chosen chats alone is those chats; an empty filter matches everything). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
+      "doc": "The display filters a tag is made of, each optional (since 1.3.0-beta7 also the keys a host that draws tags as workspaces keeps: `symbol`, `color`, `notify`, `auto`, and the rules `skip_accounts` (checked first), `types`, `skip_types`, `domains`, `skip_domains` (after `chats`; `types` and `domains` are selectors)). `exclude` (on the accounts `exclude_accounts` gives a chat, when it names it), `accounts`, `unread` and `muted` hold for every chat (a chosen one too); a chat in `chats` is then shown (only on the accounts `chat_accounts` gives it, when it names the chat); any other is shown when the selectors `groups`, `jid`, `kind`, `bot` and `channel` all hold (AND), and, with no selector, only when `chats` is empty (a tag of chosen chats alone is those chats; an empty filter matches everything). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
       "kind": "object",
       "open": true,
       "fields": {
         "accounts": {"type": "list<jid>", "doc": "Only chats of these accounts (bare JIDs); absent or empty for any account."},
+        "auto": {"type": "string", "doc": "What made the tag, for a host that draws tags as workspaces: `account <acc>` (one per account) or `room <acc> <room>` (one per MUX room joined), JIDs bare and lowercased; absent for one the user made. Set by `ensure` alone: `set` ignores one from the host and keeps the tag's own. Since 1.3.0-beta7."},
         "bot": {"type": "bool", "doc": "A selector like `kind`: only chats whose row's `bot` is true (true) or false (false); absent for both. With kind `chat`, true is a Bots folder and false a People one. Since 1.2.0; an older version keeps the key and ignores it."},
         "channel": {"type": "bool", "doc": "A selector like `kind`: only chats whose row's `channel` is true (true) or false (false); absent for both. With kind `muc`, true is a Channels folder and false a Groups one. Since 1.2.0; an older version keeps the key and ignores it."},
         "chat_accounts": {"type": "map<list<jid>>", "doc": "The accounts a chat of `chats` was picked on: chat bare JID (as in `chats`) to account bare JIDs; a chat named here is shown only on those accounts' rows, a chat not named on every account's. Every key must be in `chats` (`tags set` refuses one that is not); an empty list is no entry. Synced as `<chat acc='...'/>`; a version before 1.3.0 ignores it (the chat on every account) and drops it when it saves the tag again. Since 1.3.0."},
         "chats": {"type": "list<jid>", "doc": "Chats always shown, whatever the selectors say: bare JIDs, lowercased, a room without its `?join`. A tag with chats and no selector shows these alone. Since 1.2.0; an older version keeps the key and ignores it."},
+        "color": {"type": "string", "doc": "A workspace's colour, a palette name: `blue`, `green`, `teal`, `purple`, `pink`, `red`, `orange` or `grey` (the host picks the shade for its theme). Since 1.3.0-beta7; an older version keeps the key and ignores it."},
+        "domains": {"type": "list<string>", "doc": "A selector: only chats whose JID's domain is one of these (lowercased, no `@`); `*.example.org` takes example.org and its subdomains. Synced as one `<domains/>` element, the domains between spaces. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
         "exclude": {"type": "list<jid>", "doc": "Chats never shown, a chosen one or one the selectors pick: bare JIDs, lowercased, a room without its `?join`. Since 1.2.0; an older version keeps the key and ignores it."},
         "exclude_accounts": {"type": "map<list<jid>>", "doc": "The same as `chat_accounts` for `exclude`: an excluded chat named here is left out only on those accounts' rows. Every key must be in `exclude`. Synced as `<exclude acc='...'/>`; a version before 1.3.0 ignores it (the chat left out on every account) and drops it when it saves the tag again. Since 1.3.0."},
         "groups": {"type": "list<string>", "doc": "Only chats whose roster item is in at least one of these roster groups."},
         "jid": {"type": "string", "doc": "A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`. Only `*` (any run) and `?` (any one character) are wildcards; every other character, `[`, `]` and `\\` among them, stands for itself."},
         "kind": {"type": "string", "doc": "`chat` for private chats (a contact or a room PM), `muc` for group chats; absent for both."},
         "muted": {"type": "bool", "doc": "Only muted chats (true) or only chats that are not muted (false); absent for both."},
+        "notify": {"type": "string", "doc": "A workspace's own notifications: `all`, `mentions` or `none`; absent to follow the chats' own. The host applies it. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
+        "skip_accounts": {"type": "list<jid>", "doc": "Never chats of these accounts (bare JIDs), checked first. Synced as one `<skip_accounts/>` element, the JIDs between spaces. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
+        "skip_domains": {"type": "list<string>", "doc": "Never chats of these domains (as `domains`), whatever else holds but a chat in `chats`. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
+        "skip_types": {"type": "list<string>", "doc": "Never these kinds of chat (as `types`), whatever else holds but a chat in `chats`. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
+        "symbol": {"type": "string", "doc": "A workspace's symbol: one glyph (at most 4 characters, no space), drawn by the host. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
+        "types": {"type": "list<string>", "doc": "A selector: only these kinds of chat, any of them: `people`, `bots`, `groups`, `channels` (rooms and MIX channels by the row's `channel`), `rooms` (a MUX room's channels: the row's `mux_room`), `secret` (OTR and MTProto secret chats). Synced as one `<types/>` element, the words between spaces. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
         "unread": {"type": "bool", "doc": "Only chats with unread messages or marked unread (`ChatEntry.marked_unread`, since 1.2.14) (true), or only chats with neither (false); absent for both."}
       }
     },
@@ -14308,6 +14317,28 @@
           "args": {},
           "reply": "string"
         },
+        "dismiss": {
+          "kind": "request",
+          "doc": "Never make the auto workspace `auto` again (`ensure` answers '' for it from now on, on every device: synced as `<gone/>` beside the tags), and remove the tag that has it if there is one. Refused for a key that is no `account <acc>` or `room <acc> <room>`.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "auto": {"type": "string", "required": true, "doc": "The auto key, as TagFilter.auto."}
+          },
+          "reply": "string"
+        },
+        "ensure": {
+          "kind": "request",
+          "doc": "The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "auto": {"type": "string", "required": true, "doc": "`account <acc>` or `room <acc> <room>`."},
+            "filter": {"type": "dict", "required": false, "doc": "The new tag's TagFilter; `auto` in it is ignored."},
+            "id": {"type": "string", "required": false, "doc": "A custom tag with no `auto` to give the key to."},
+            "name": {"type": "string", "required": false, "doc": "The new tag's name; required when one is made."}
+          },
+          "reply": "string",
+          "notes": "Answers the tag's id; '' for a key the user removed (`remove`) or dismissed. The tag itself comes with `<Changed>` and `list`."
+        },
         "list": {
           "kind": "request",
           "doc": "Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made or as `order` put them.",
@@ -14337,9 +14368,10 @@
         },
         "remove": {
           "kind": "request",
-          "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in.",
+          "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. An auto workspace removed is not made again by `ensure` (since 1.3.0-beta7) unless `gone` is false.",
           "since": "1.0.0-beta2",
           "args": {
+            "gone": {"type": "bool", "required": false, "doc": "For an auto workspace: false when its cause went (a room left), so a later `ensure` makes it again; true (the default) when the user removed it. Since 1.3.0-beta7."},
             "id": {"type": "string", "required": true, "doc": "The tag's id."}
           },
           "reply": "string"

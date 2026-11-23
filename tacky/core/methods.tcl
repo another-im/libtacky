@@ -282,7 +282,7 @@ namespace eval ::tacky::core::wire {
             delete list mark_viewed publish
         }
         tags {
-            active list match order remove select set
+            active dismiss ensure list match order remove select set
         }
         tune {
             clear get list set
@@ -910,6 +910,8 @@ namespace eval ::tacky::core::wire {
         stories/list {acc}
         stories/mark_viewed {acc id jid}
         stories/publish {acc path}
+        tags/dismiss {auto}
+        tags/ensure {auto}
         tags/match {id}
         tags/order {ids}
         tags/remove {id}
@@ -1104,7 +1106,9 @@ namespace eval ::tacky::core::wire {
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
         stories/publish {expires int}
+        tags/ensure {filter dict}
         tags/order {ids list}
+        tags/remove {gone bool}
         tags/set {filter dict}
         tune/set {length int rating int}
         vcard/get {cached bool}

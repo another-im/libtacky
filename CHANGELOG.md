@@ -103,6 +103,19 @@ Host-visible
   `POW_REQUIRED` (asked for and not given, or not solvable here) and
   `POW_REJECTED` (the solution refused). `tacky::hashcash::solve` takes
   an optional progress command.
+- Workspaces on the tags (since 1.3.0-beta7): a host that draws tags as
+  workspaces keeps its symbol, colour and notification setting on the
+  tag (TagFilter `symbol`, `color`, `notify`) and its rules: accounts
+  left out (`skip_accounts`, checked first), kinds of chat taken or left
+  out (`types`, `skip_types`: people, bots, groups, channels, rooms,
+  secret) and domains (`domains`, `skip_domains`, `*.` for subdomains),
+  after the chats added and left out by hand. `tags ensure -auto` makes
+  the one workspace per account (`account <acc>`) or MUX room
+  (`room <acc> <room>`) once, its id from the key, and never again
+  after `tags remove` (unless `-gone 0`) or `tags dismiss`; TagFilter
+  `auto` says which it is. Synced in the same tags/0 item: the new lists
+  as one element each (the shape an older version keeps), the dismissed
+  keys as `<gone/>` beside the tags.
 
 Store
 - Four index builds at the first open of an existing store (PR 52):

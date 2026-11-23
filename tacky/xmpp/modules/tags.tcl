@@ -1,3 +1,5 @@
+package require sha1
+
 # tacky_tags - the chat list's tags: folders, as a named set of
 # display filters a host narrows its list of conversations by. The user
 # (2026-10-05): "Tags is basically set of filters (where All chats is no
@@ -97,11 +99,44 @@
 #   tacky tags active                        -> id
 #   tacky tags select -id I                  -> ""
 #   tacky tags set ?-id I? -name N -filter F -> the Tag
-#   tacky tags remove -id I                  -> ""
+#   tacky tags remove -id I ?-gone B?        -> ""
+#   tacky tags ensure -auto K ?-id I? ?-name N? ?-filter F? -> its id, or ""
+#   tacky tags dismiss -auto K               -> ""
 #   tacky tags order -ids L                  -> list of Tag
 #   tacky tags match -id I ?-acc A?          -> list of {acc A jid J}
 # Event:
 #   tags <Changed> -tags {...} -active I     the list or the active tag moved
+#
+# Workspaces (since 1.3.0-beta7): a host draws each custom tag as a
+# workspace -- a view with its own symbol, colour, notification setting and
+# rules -- and the tag is the record, extended by these keys:
+#   symbol        one glyph the host draws the workspace by
+#   color         a palette name: blue green teal purple pink red orange grey
+#   notify        all | mentions | none: the workspace's own notifications
+#   auto          what made it: `account <acc>` (one per account) or
+#                 `room <acc> <room>` (one per MUX room joined); set by
+#                 `ensure` alone, kept through `set`
+#   skip_accounts a list of accounts whose chats it never shows
+#   types         a list of kinds of chat it shows (any of them): people,
+#                 bots, groups, channels, rooms (a MUX room's channels),
+#                 secret (OTR and MTProto secret chats); ChatType
+#   skip_types    kinds of chat it never shows
+#   domains       a list of domains, `*.example.org` for its subdomains too:
+#                 only chats of one of them
+#   skip_domains  domains whose chats it never shows
+# The rule's order (Matches): an account left out or not taken, then a chat
+# left out by hand, then one added by hand, then the kinds and domains,
+# then the older selectors. `types` and `domains` are selectors (a tag of
+# chats added by hand and a kind shows both), the skip_ keys are not.
+# The lists go on the wire as one element each with the values between
+# spaces (<types>people bots</types>), the shape a version before
+# 1.3.0-beta7 keeps for a key it does not know and writes back as it came,
+# so an older device that saves the list keeps them (and matches without
+# them: such a workspace looks wider there).
+# Auto workspaces the user deleted are remembered (`Gone`, synced as
+# <gone>K</gone> beside the tags) and never made again by `ensure`; an
+# auto workspace's id is `t` and the first 8 hex digits of the SHA-1 of its
+# key, so two devices making the same one make one tag.
 
 snit::type tacky_tags {
     option -owner -readonly yes
@@ -116,20 +151,28 @@ snit::type tacky_tags {
         unread     {Unread}      {unread 1}
         groupchats {Group chats} {kind muc}
     }
-    typevariable FILTER_KEYS {accounts bot channel chat_accounts chats exclude exclude_accounts groups jid kind muted unread}
+    typevariable FILTER_KEYS {accounts auto bot channel chat_accounts chats color domains exclude exclude_accounts groups jid kind muted notify skip_accounts skip_domains skip_types symbol types unread}
+    # The workspace keys whose lists travel as one element, values between
+    # spaces (since 1.3.0-beta7).
+    typevariable WORD_KEYS {domains skip_accounts skip_domains skip_types types}
+    typevariable TYPES {people bots groups channels rooms secret}
+    typevariable COLORS {blue green teal purple pink red orange grey}
+    typevariable NOTIFY {all mentions none}
     # The per-chat account lists and the chat list each narrows.
     typevariable PICK_ACCOUNT_KEYS {chat_accounts chats exclude_accounts exclude}
     # The list criteria and the element each value is written as.
     typevariable LIST_KEYS {accounts account chats chat exclude exclude groups group}
     # The criteria that pick chats; with none of them a tag that lists
     # chats shows those alone.
-    typevariable SELECTOR_KEYS {groups jid kind bot channel}
+    typevariable SELECTOR_KEYS {groups jid kind bot channel types domains}
 
     variable backend
     # The custom tags, each {id I name N filter F}, as made.
     variable Custom {}
     # The list's stamp, microseconds; 0 for a list never written.
     variable Ts 0
+    # The auto keys of the workspaces the user deleted (since 1.3.0-beta7).
+    variable Gone {}
     # The synced tags list of every live account (attach/detach; chatlist.tcl).
     variable Agents {}
 
@@ -222,7 +265,13 @@ snit::type tacky_tags {
                 }
             }
         }
+        # `auto` is ensure's: what a host sends is ignored, the tag's own kept.
+        dict unset given auto
         set filter [dict merge [$self Normalize $given 1] $foreign]
+        if {$id ne "" && [set at [$self CustomIndex $id]] >= 0
+                && [dict exists [lindex $Custom $at] filter auto]} {
+            dict set filter auto [dict get [lindex $Custom $at] filter auto]
+        }
         if {$id eq ""} {
             set id [$self NewId]
             lappend Custom [dict create id $id name $name filter $filter]
@@ -238,14 +287,108 @@ snit::type tacky_tags {
     }
 
     tackymethod remove {args} {
+        array set opts {-gone 1}
+        array set opts $args
         set id [IdArg remove $args]
         if {[IsBuiltin $id]} { error "a built-in tag cannot be removed: $id" }
         set at [$self CustomIndex $id]
         if {$at < 0} { error "no such tag: $id" }
+        # An auto workspace removed by the user is not made again; one its
+        # cause went from (a room left: -gone 0) may be.
+        set f [dict get [lindex $Custom $at] filter]
+        if {[dict exists $f auto] && [AsBool $opts(-gone)] && [dict get $f auto] ni $Gone} {
+            lappend Gone [dict get $f auto]
+        }
         set Custom [lreplace $Custom $at $at]
         set active [$self Setting $ACTIVE_KEY]
         if {$active eq $id} { $backend setting set -key $ACTIVE_KEY -value all }
         $self Changed
+        return ""
+    }
+
+    # An auto workspace's id (since 1.3.0-beta7): the custom tag whose `auto` is
+    # $auto, made when there is none -- named $name, with $filter and the
+    # id the key gives -- unless the user deleted it before (""). With
+    # -id, a custom tag that has no `auto` yet takes this one instead (a
+    # host's own record of which tag was a room's, moved here).
+    tackymethod ensure {args} {
+        array set opts {-auto "" -id "" -name "" -filter {}}
+        array set opts $args
+        set auto [NormAuto $opts(-auto)]
+        if {$auto eq ""} { error "tags ensure: -auto must be `account <acc>` or `room <acc> <room>`" }
+        if {$auto in $Gone} { return "" }
+        foreach t $Custom {
+            if {[dict exists $t filter auto] && [dict get $t filter auto] eq $auto} {
+                return [dict get $t id]
+            }
+        }
+        if {$opts(-id) ne "" && [set at [$self CustomIndex $opts(-id)]] >= 0} {
+            set t [lindex $Custom $at]
+            if {![dict exists $t filter auto]} {
+                dict set t filter auto $auto
+                set Custom [lreplace $Custom $at $at $t]
+                $self Changed
+                return $opts(-id)
+            }
+        }
+        set name [string trim $opts(-name)]
+        if {$name eq ""} { error "tags ensure needs -name" }
+        set given $opts(-filter)
+        if {[catch {dict size $given}]} { error "tags ensure: -filter is not a dict" }
+        dict unset given auto
+        set filter [$self Normalize $given 1]
+        dict set filter auto $auto
+        set id t[string range [::sha1::sha1 -hex $auto] 0 7]
+        if {[$self Find $id] ne ""} { set id [$self NewId] }
+        lappend Custom [dict create id $id name $name filter [dict create {*}[lsort -stride 2 $filter]]]
+        $self Changed
+        return $id
+    }
+
+    # Never make the auto workspace $auto again, and remove it if it is
+    # there (since 1.3.0-beta7).
+    tackymethod dismiss {args} {
+        array set opts {-auto ""}
+        array set opts $args
+        set auto [NormAuto $opts(-auto)]
+        if {$auto eq ""} { error "tags dismiss: -auto must be `account <acc>` or `room <acc> <room>`" }
+        set moved 0
+        if {$auto ni $Gone} { lappend Gone $auto; set moved 1 }
+        set kept {}
+        foreach t $Custom {
+            if {[dict exists $t filter auto] && [dict get $t filter auto] eq $auto} {
+                set moved 1
+                if {[$self Setting $ACTIVE_KEY] eq [dict get $t id]} {
+                    $backend setting set -key $ACTIVE_KEY -value all
+                }
+                continue
+            }
+            lappend kept $t
+        }
+        set Custom $kept
+        if {$moved} { $self Changed }
+        return ""
+    }
+
+    # `account <acc>` or `room <acc> <room>`, the JIDs bare and lowercased;
+    # "" for anything else.
+    proc NormAuto {value} {
+        set words [regexp -all -inline {\S+} $value]
+        switch -- [lindex $words 0] {
+            account {
+                if {[llength $words] != 2} { return "" }
+                set a [NormJid [lindex $words 1]]
+                if {$a eq ""} { return "" }
+                return "account $a"
+            }
+            room {
+                if {[llength $words] != 3} { return "" }
+                set a [NormJid [lindex $words 1]]
+                set r [NormChat [lindex $words 2]]
+                if {$a eq "" || $r eq ""} { return "" }
+                return "room $a $r"
+            }
+        }
         return ""
     }
 
@@ -370,6 +513,61 @@ snit::type tacky_tags {
                     set accounts [NormAccounts $value]
                     if {[llength $accounts]} { dict set out accounts $accounts }
                 }
+                skip_accounts {
+                    set accounts [NormAccounts $value]
+                    if {[llength $accounts]} { dict set out skip_accounts $accounts }
+                }
+                types - skip_types {
+                    set kept {}
+                    foreach w $value {
+                        set w [string tolower [string trim $w]]
+                        if {$w eq "" || $w in $kept} continue
+                        # A kind a newer version knows stays from another
+                        # device (it matches nothing here).
+                        if {$w ni $TYPES && $strict} {
+                            error "tags set: $key takes [join $TYPES {, }], got \"$w\""
+                        }
+                        lappend kept $w
+                    }
+                    if {[llength $kept]} { dict set out $key $kept }
+                }
+                domains - skip_domains {
+                    set kept {}
+                    foreach d $value {
+                        set d [string tolower [string trim $d]]
+                        regsub {^@} $d {} d
+                        if {$d eq "" || $d in $kept} continue
+                        if {![regexp {^(\*\.)?[^\s@/*]+$} $d]} {
+                            if {!$strict} continue
+                            error "tags set: $key takes domains, got \"$d\""
+                        }
+                        lappend kept $d
+                    }
+                    if {[llength $kept]} { dict set out $key $kept }
+                }
+                symbol {
+                    set value [string trim $value]
+                    if {$value eq ""} continue
+                    if {[string length $value] > 4 || [regexp {\s} $value]} {
+                        if {!$strict} continue
+                        error "tags set: symbol must be one glyph, got \"$value\""
+                    }
+                    dict set out symbol $value
+                }
+                color - notify {
+                    set value [string tolower [string trim $value]]
+                    if {$value eq ""} continue
+                    set allowed [expr {$key eq "color" ? $COLORS : $NOTIFY}]
+                    if {$value ni $allowed} {
+                        if {!$strict} continue
+                        error "tags set: $key takes [join $allowed {, }], got \"$value\""
+                    }
+                    dict set out $key $value
+                }
+                auto {
+                    set value [NormAuto $value]
+                    if {$value ne ""} { dict set out auto $value }
+                }
                 default {
                     if {$strict} { error "tags set: unknown filter key \"$key\"" }
                     if {$value ne ""} { dict set out $key $value }
@@ -458,6 +656,9 @@ snit::type tacky_tags {
         regsub {\?join$} [dict get $entry jid] {} bare
         set bare [string tolower $bare]
         set me [NormJid $acc]
+        if {[dict exists $filter skip_accounts] && $me in [dict get $filter skip_accounts]} {
+            return 0
+        }
         if {[dict exists $filter exclude] && $bare in [dict get $filter exclude]
                 && [PickedOn $filter exclude_accounts $bare $me]} {
             return 0
@@ -486,6 +687,20 @@ snit::type tacky_tags {
             }
             if {!$selectors} { return 0 }
         }
+        # The workspace rules (since 1.3.0-beta7): kinds and domains left
+        # out, then the ones taken.
+        set type [ChatType $entry]
+        set domain [DomainOf [dict get $entry jid]]
+        if {[dict exists $filter skip_types] && $type in [dict get $filter skip_types]} { return 0 }
+        if {[dict exists $filter skip_domains] && [DomainHits [dict get $filter skip_domains] $domain]} { return 0 }
+        if {[dict exists $filter types] && [llength [dict get $filter types]]
+                && $type ni [dict get $filter types]} {
+            return 0
+        }
+        if {[dict exists $filter domains] && [llength [dict get $filter domains]]
+                && ![DomainHits [dict get $filter domains] $domain]} {
+            return 0
+        }
         if {[dict exists $filter kind] && [dict get $filter kind] ne ""
                 && [dict get $entry kind] ne [dict get $filter kind]} {
             return 0
@@ -510,6 +725,41 @@ snit::type tacky_tags {
             if {!$hit} { return 0 }
         }
         return 1
+    }
+
+    # The kind of chat a row is, for `types` and `skip_types` (since
+    # 1.3.0-beta7): secret (an OTR or MTProto secret chat), rooms (a MUX
+    # room's channel), channels or groups (a room or a MIX channel, by its
+    # `channel` flag), bots or people (anyone else, by `bot`).
+    proc ChatType {entry} {
+        set kind [expr {[dict exists $entry kind] ? [dict get $entry kind] : "chat"}]
+        if {$kind in {secret mtproto}} { return secret }
+        if {[dict exists $entry mux_room] && [dict get $entry mux_room] ne ""} { return rooms }
+        if {$kind in {muc mix}} {
+            return [expr {[dict exists $entry channel] && [AsBool [dict get $entry channel]] ? "channels" : "groups"}]
+        }
+        return [expr {[dict exists $entry bot] && [AsBool [dict get $entry bot]] ? "bots" : "people"}]
+    }
+
+    # The domain of a chat JID (a full one, a room's with ?join), lowercased.
+    proc DomainOf {jid} {
+        regsub {\?join$} $jid {} jid
+        regsub {/.*$} $jid {} jid
+        set at [string last @ $jid]
+        return [string tolower [string range $jid [expr {$at + 1}] end]]
+    }
+
+    # Whether $domain is one of $list: equal, or under a `*.` one.
+    proc DomainHits {list domain} {
+        foreach d $list {
+            if {[string match {\*.*} $d]} {
+                set base [string range $d 2 end]
+                if {$domain eq $base || [string match *.$base $domain]} { return 1 }
+            } elseif {$domain eq $d} {
+                return 1
+            }
+        }
+        return 0
     }
 
     # Whether the chat $bare of `chats` or `exclude` holds on account $me:
@@ -548,8 +798,12 @@ snit::type tacky_tags {
         set Ts 0
         set ts [$self Setting $TS_KEY]
         if {[string is entier -strict $ts] && $ts > 0} { set Ts $ts }
+        set Gone {}
         set xml [$self Setting $CUSTOM_KEY]
-        if {$xml ne "" && ![catch {$self Parse $xml} list]} { set Custom $list }
+        if {$xml ne "" && ![catch {$self Parse $xml} list]} {
+            set Custom $list
+            set Gone [$self ParseGone $xml]
+        }
     }
 
     # The settings were replaced underneath (storage import): read the list
@@ -610,6 +864,11 @@ snit::type tacky_tags {
         if {![string is entier -strict $ts] || $ts <= $Ts} { return 0 }
         set list [$self Parse $xml]
         set Custom $list
+        # Deleted auto workspaces are kept from both sides: a version before
+        # 1.3.0-beta7 that saved the list dropped them.
+        foreach k [$self ParseGone $xml] {
+            if {$k ni $Gone} { lappend Gone $k }
+        }
         set Ts $ts
         $self Save
         $self Emit
@@ -620,7 +879,9 @@ snit::type tacky_tags {
     # The custom list as the item carries it (the module header).
     method Serialize {} {
         set custom $Custom
+        set gone $Gone
         return [::tacky::core::xml::write [j tags -ns $NS {
+            foreach k $gone { j gone -body $k }
             foreach t $custom {
                 j tag -id [dict get $t id] -name [dict get $t name] {
                     set filter [dict get $t filter]
@@ -640,6 +901,8 @@ snit::type tacky_tags {
                         } elseif {[dict exists $LIST_KEYS $key]} {
                             set one [dict get $LIST_KEYS $key]
                             foreach v $value { j $one -body $v }
+                        } elseif {$key in $WORD_KEYS} {
+                            j $key -body [join $value " "]
                         } else {
                             j $key -body $value
                         }
@@ -647,6 +910,18 @@ snit::type tacky_tags {
                 }
             }
         }]]
+    }
+
+    # The deleted auto workspaces $xml names (<gone/> beside the tags).
+    method ParseGone {xml} {
+        set node [::tacky::core::xml::parse $xml]
+        set out {}
+        foreach child [dict get $node children] {
+            if {[dict get $child tag] ne "gone"} continue
+            set k [NormAuto [xsearch $child -get body]]
+            if {$k ne "" && $k ni $out} { lappend out $k }
+        }
+        return $out
     }
 
     # The custom list in $xml; an error when it is no <tags/> of ours. A

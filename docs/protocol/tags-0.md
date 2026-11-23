@@ -53,6 +53,16 @@ other devices through each account's node.
   never lost. Caveat: an older version that saves the tag again writes the
   `<chat/>` without `acc`, and the pick falls back to every account for
   all devices.
+- Since 1.3.0-beta7 the workspace keys (§3a): new children of `<tag/>`
+  (`symbol`, `color`, `notify`, `auto`, `skip_accounts`, `types`,
+  `skip_types`, `domains`, `skip_domains`), each one element with text,
+  the lists' values between spaces, and `<gone/>` children of `<tags/>`.
+  An older version keeps each new `<tag/>` child as an unknown criterion
+  (one text value, written back as it came) and ignores it when
+  matching, so on it a workspace with kinds, domains or accounts left
+  out shows more chats; it drops `<gone/>` when it saves the list again,
+  which a newer reader makes up for by keeping the dismissed keys of
+  both sides (§5).
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -151,6 +161,55 @@ named in the singular):
 - Tags appear in the order the user put them (`tags order`), new ones
   last; the item carries them in that order.
 
+### 3a. Workspaces (since 1.3.0-beta7)
+
+A host may draw each custom tag as a workspace. The tag carries its look
+and its rules:
+
+```xml
+<tags xmlns='https://ns.another.im/tags/0'>
+  <gone>account old@example.com</gone>
+  <gone>room me@example.com left@mux.example.com</gone>
+  <tag id='t3f1c0a9b' name='me'>
+    <account>me@example.com</account>
+    <auto>account me@example.com</auto>
+  </tag>
+  <tag id='t6d02e7c4' name='Work'>
+    <color>orange</color>
+    <domains>corp.example *.corp.example</domains>
+    <exclude>noisy@corp.example</exclude>
+    <notify>mentions</notify>
+    <skip_accounts>me@example.com</skip_accounts>
+    <skip_types>bots</skip_types>
+    <symbol>⚙</symbol>
+    <types>people groups</types>
+  </tag>
+</tags>
+```
+
+- `symbol` one glyph (at most 4 characters, no space); `color` one of
+  `blue green teal purple pink red orange grey`; `notify` one of `all
+  mentions none` (applied by the host).
+- `auto`: `account <acc>` or `room <acc> <room>`, bare lowercased JIDs:
+  the workspace one per account or per MUX room joined, made by `tags
+  ensure`, its id `t` and the first 8 hex digits of SHA-1(key) so two
+  devices make the same tag. `tags set` keeps it and ignores one sent.
+- `skip_accounts`, `types`, `skip_types`, `domains`, `skip_domains`:
+  one element each, the values between spaces. Kinds (`tags.tcl:ChatType`):
+  `secret` (row kind `secret` or `mtproto`), `rooms` (a row with
+  `mux_room`), `channels` / `groups` (kind `muc` or `mix`, by
+  `channel`), `bots` / `people` (anyone else, by `bot`). A domain is the
+  chat JID's after `@`; `*.example.org` takes example.org and its
+  subdomains.
+- Matching order: `skip_accounts`, then as before `exclude`, `accounts`,
+  `unread`, `muted`, then a chat in `chats` is shown; then `skip_types`
+  and `skip_domains` leave out, `types` (any of them) and `domains` must
+  hold, then the older selectors. `types` and `domains` are selectors: a
+  tag of chosen chats with them is not those chats alone.
+- `<gone>K</gone>` beside the tags: an auto key the user removed (`tags
+  remove`, unless `-gone 0`) or dismissed (`tags dismiss`); `ensure`
+  never makes it again.
+
 On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, published with the private options; see
 [chatpins-0.md](chatpins-0.md) section 3 for the full publish, which differs
@@ -200,7 +259,9 @@ and `tags.tcl:Parse`):
    with no `id`, no `name`, a built-in's id or an id seen before is left
    out. Criteria are normalised leniently: a known key with a value that is
    none of its own is dropped; an unknown key is kept as its text.
-4. The list replaces the custom tags whole, takes the item's stamp, is
+4. The list replaces the custom tags whole (the `<gone/>` keys are added
+   to ours, never dropped: an older version drops them when it saves),
+   takes the item's stamp, is
    announced (`tags <Changed>`) and is passed on to every other account's
    node (`tags.tcl:Publish $from`), so all accounts converge.
 
