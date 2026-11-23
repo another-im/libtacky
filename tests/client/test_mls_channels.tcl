@@ -624,6 +624,40 @@ test mlsc-seals-what-goes-and-opens-what-comes {a message to the channel goes as
             [expr {[dict get $row sender_fp] eq [$::_client omemo Fingerprint $acc 777]}] $againOk
     } -result {1 0 https://ns.another.im/mls/1 1 {sealed for the channel} {hello from the laptop} mls 1 1}
 
+# The replay and own-echo memories key a ciphertext by its SHA-256: the
+# native digest, never tcllib's pure-Tcl sha2::sha256 (0.8 ms a KiB on a
+# desktop, several on a phone, on every message sent, reflected and
+# received); the keys are the same lowercase hex, so the echo still finds
+# what we sealed.
+test mlsc-the-ciphertext-hash-is-the-native-digest {sealing and a member's message hash their ciphertexts without tcllib's sha2::sha256, and the member's message opens} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_follow [list $peer]
+        set ::mlsc_tcl_sha 0
+        catch {package require sha256}
+        rename ::sha2::sha256 ::sha2::sha256__counted
+        proc ::sha2::sha256 {args} { incr ::mlsc_tcl_sha; tailcall ::sha2::sha256__counted {*}$args }
+        try {
+            $::_client write [j message -to $CH -type groupchat -id m1 {
+                j body -body "sealed for the channel"
+                j origin-id -ns urn:xmpp:sid:0 -id m1
+            }]
+            mlsc_settle
+            set ct [mlsc_text $peer "hello from the laptop"]
+            ds_fanout app [lindex [mls epoch $peer $::ds(group)] 0] $acc $ct 1 \
+                [list [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-laptop]]
+            mlsc_settle
+        } finally {
+            rename ::sha2::sha256 {}
+            rename ::sha2::sha256__counted ::sha2::sha256
+        }
+        list $::mlsc_tcl_sha [dict get [lindex [mlsc_rows] end] content body]
+    } -result {0 {hello from the laptop}}
+
 test mlsc-a-message-the-service-gives-to-another-jid-is-not-shown {the service's stamped from, the credential's JID and the envelope's from must agree: a member's message stamped as another JID's, or with an envelope from another JID, makes no row} \
     -constraints mls {*}$mlsc_env -body {
         mlsc_up

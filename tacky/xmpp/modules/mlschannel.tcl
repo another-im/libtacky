@@ -1699,7 +1699,7 @@ snit::type tacky_mls_channel {
     method OnApp {c node m isMam} {
         set bytes [$self Bytes $m]
         if {$bytes eq ""} { return "" }
-        set hash [::sha2::sha256 -hex $bytes]
+        set hash [::tacky::MlsCtHash $bytes]
         if {[dict exists $Sent $hash]} {
             lassign [dict get $Sent $hash] inside ownId
             if {[$self FrameKeyOf $inside] ne ""} { return "" }
@@ -2010,7 +2010,7 @@ snit::type tacky_mls_channel {
         set epoch [lindex [tacky::mls::call epoch $d $g] 0]
         set id [xsearch $stanza -get @id]
         set origin [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
-        dict set Sent [::sha2::sha256 -hex $ct] [list $inside [expr {$origin ne "" ? $origin : $id}]]
+        dict set Sent [::tacky::MlsCtHash $ct] [list $inside [expr {$origin ne "" ? $origin : $id}]]
         if {[dict size $Sent] > $APPLIED_KEEP} { set Sent [dict remove $Sent [lindex [dict keys $Sent] 0]] }
         set attrs [list -to $c -type groupchat]
         if {$id ne ""} { lappend attrs -id $id }
