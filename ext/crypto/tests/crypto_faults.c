@@ -7,7 +7,7 @@
  * tackycrypto.o a second time, into _build/fault/tackycrypto/, with this file
  * and -Wl,--wrap for the calls no input makes fail -- the generator
  * (tacky_crypto_random), the key derivation, GCM both ways, AES-CTR, the digest (in one
- * call and streamed), HMAC and PBKDF2 -- and each wrapper answers a
+ * call and streamed, and its copy), HMAC and PBKDF2 -- and each wrapper answers a
  * tacky-crypto error code while the
  * environment variable TACKYCRYPTO_FAULT names its function (a space-separated
  * list; Tcl's env array is the process environment), and otherwise calls
@@ -90,6 +90,15 @@ tacky_crypto_digest_t *
 __wrap_tacky_crypto_digest_new(int hash)
 {
     return failing("tacky_crypto_digest_new") ? NULL : __real_tacky_crypto_digest_new(hash);
+}
+
+/* hashcash_solve's copy of the hashed prefix, one per try: none. */
+tacky_crypto_digest_t *__real_tacky_crypto_digest_copy(const tacky_crypto_digest_t *ctx);
+tacky_crypto_digest_t *__wrap_tacky_crypto_digest_copy(const tacky_crypto_digest_t *ctx);
+tacky_crypto_digest_t *
+__wrap_tacky_crypto_digest_copy(const tacky_crypto_digest_t *ctx)
+{
+    return failing("tacky_crypto_digest_copy") ? NULL : __real_tacky_crypto_digest_copy(ctx);
 }
 
 int __real_tacky_crypto_digest_finish(tacky_crypto_digest_t *ctx, uint8_t *out, size_t out_len);

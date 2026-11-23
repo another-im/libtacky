@@ -53,6 +53,7 @@ check "digest_file fails closed without a context" {[faulted tacky_crypto_digest
 check "digest_file fails closed at the finish" {[faulted tacky_crypto_digest_finish {tacky::crypto::digest_file sha-256 [info script]}] eq [list $CRYPTO "digest failed"]}
 check "hashcash_solve fails closed without a context, never as a miss" {[faulted tacky_crypto_digest_new {tacky::crypto::hashcash_solve example.com a}] eq [list $CRYPTO "digest failed"]}
 check "hashcash_solve fails closed at a try's finish, never as a miss" {[faulted tacky_crypto_digest_finish {tacky::crypto::hashcash_solve example.com a}] eq [list $CRYPTO "digest failed"]}
+check "hashcash_solve fails closed when a try's copy of the prefix fails, never as a miss" {[faulted tacky_crypto_digest_copy {tacky::crypto::hashcash_solve example.com a}] eq [list $CRYPTO "digest failed"]}
 check "hmac fails closed" {[faulted tacky_crypto_hmac {tacky::crypto::hmac sha-256 k d}] eq [list $CRYPTO "hmac failed"]}
 check "pbkdf2 fails closed" {[faulted tacky_crypto_pbkdf2 {tacky::crypto::pbkdf2 sha-256 p s 1 32}] eq [list $CRYPTO "pbkdf2 failed"]}
 check "hkdf fails closed" {[faulted tacky_crypto_hkdf_sha256 {tacky::crypto::hkdf "" k i 32}] eq [list $CRYPTO "hkdf failed"]}
