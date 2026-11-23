@@ -38,14 +38,21 @@ if 0 {
     stable ids (the element records' rids), told as `whiteboard <Edit>`
     ops (add, set, move, remove; parents first, `before` the next sibling
     the host already has) and changed through `whiteboard edit`.
-    Everything a host gets is sanitised here (Allowed*): allow-listed SVG
-    elements only (others hidden with their subtrees), no on* handler, no
-    style, no href but `#...` or a data: raster image, no url() but
-    url(#...), no namespaced attribute but xlink:href and xml:space, so
-    nothing on a board makes a client fetch anything. The bounds of
-    sxe.tcl (records, depth, data) hold for every peer's edits; here at
-    most MAX_LIVE boards not closed, MAX_KEPT kept, MAX_BUFFER payloads
-    waiting for a snapshot and MAX_SXE_CHARS of edits per <sxe/>.
+    Everything a host gets is sanitised here (AllowedElement,
+    AllowedAttr): Psi's elements alone (svg, g, path, line, rect, circle,
+    ellipse, polyline, polygon, image, and text for ours; others hidden
+    with their subtrees, only a g holding elements), each element's
+    attributes by exact name, every value one of its attribute's grammar
+    (colours, numbers, lengths, path data, points, a transform of
+    numbers, keywords; no url(), no function, backslash or quote), an
+    image's href a data: PNG, JPEG, GIF or WebP whose header says at most
+    MAX_IMAGE_SIDE pixels a side, so nothing on a board makes a client
+    fetch anything or multiply what it draws. The bounds of sxe.tcl
+    (records, depth through moves too, data, history) hold for every
+    peer's edits; here at most MAX_LIVE boards not closed, MAX_KEPT kept,
+    MAX_BUFFER payloads waiting for a snapshot and MAX_SXE_CHARS of edits
+    per <sxe/>; a kept board's drawing is read when it is asked for, and a
+    big one is written seldom (SaveSoon).
 
     A board is kept (module state `whiteboard`, its records under
     `whiteboard_doc`) when it closes and across a restart, which closes a
@@ -76,15 +83,59 @@ namespace eval whiteboard {
     variable NS_XML http://www.w3.org/XML/1998/namespace
     variable FEATURES {urn:xmpp:sxe:0 urn:xmpp:jingle:transports:sxe
         urn:xmpp:jingle:apps:svg-whiteboard:0}
-    # What a host may see (WB-PROTOCOL.md 3.2 and the coordinator's
-    # sanitiser ruling of 2026-11-23): no script, foreignObject, style,
-    # animation, link, filter or font element.
-    variable ELEMENTS {svg g defs path line rect circle ellipse polyline polygon
-        text tspan image title desc linearGradient radialGradient stop clipPath
-        mask pattern marker symbol use}
+    # What a host may see: Psi's profile (WB-PROTOCOL.md 1.7) and the text
+    # we draw, nothing else (review WBR C1, H1): no use, symbol, pattern,
+    # marker, mask, clipPath, defs or gradient (nothing to reference, no
+    # instance to multiply), no script, foreignObject, style, animation,
+    # link, filter or font.
+    variable ELEMENTS {svg g path line rect circle ellipse polyline polygon text image}
+    # The attributes each may carry (exact case), every one with a value
+    # grammar of its own (ValueOk), COMMON on all of them.
+    variable COMMON {id transform fill fill-opacity fill-rule stroke stroke-width
+        stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit
+        stroke-dasharray stroke-dashoffset opacity vector-effect}
+    variable ATTRS {
+        svg {version baseProfile viewBox width height preserveAspectRatio}
+        g {}
+        path {d}
+        line {x1 y1 x2 y2}
+        rect {x y width height rx ry}
+        circle {cx cy r}
+        ellipse {cx cy rx ry}
+        polyline {points}
+        polygon {points}
+        text {x y font-size font-family font-weight font-style text-anchor}
+        image {x y width height preserveAspectRatio href xlink:href}
+    }
     variable ID_RE {^[A-Za-z0-9._:-]{1,64}$}
     variable NAME_RE {^[A-Za-z][A-Za-z0-9_.-]{0,63}$}
-    variable ATTR_RE {^[A-Za-z][A-Za-z0-9_.:-]{0,63}$}
+    # The longest value but a picture's (a long stroke's d).
+    variable MAX_VALUE 262144
+    # A picture's sides, at most (Psi scales to 1600).
+    variable MAX_IMAGE_SIDE 4096
+    variable NUM {[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?}
+    # CSS's named colours (and transparent): letters alone.
+    variable COLOURS {aliceblue antiquewhite aqua aquamarine azure beige bisque black
+        blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate
+        coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod
+        darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange
+        darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray
+        darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey
+        dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold
+        goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory
+        khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral
+        lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink
+        lightsalmon lightseagreen lightskyblue lightslategray lightslategrey
+        lightsteelblue lightyellow lime limegreen linen magenta maroon
+        mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
+        mediumslateblue mediumspringgreen mediumturquoise mediumvioletred
+        midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive
+        olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise
+        palevioletred papayawhip peachpuff peru pink plum powderblue purple
+        rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen
+        seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
+        steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke
+        yellow yellowgreen transparent}
 }
 
 # --- the sanitiser (pure) ----------------------------------------------
@@ -106,56 +157,179 @@ proc whiteboard::AllowedElement {ns name} {
     return $name
 }
 
-# The name a host sees an attribute under, or "" when it is dropped: no
-# handler (on*), no style, no namespace but xlink (href alone) and xml
-# (space alone).
-proc whiteboard::AllowedAttrName {ns name} {
+# The name a host sees an attribute of element $elem under, or "" when it
+# is dropped: its name exactly as the allow-list has it (no case trick),
+# no namespace but xlink's for an image's href, and its value one of the
+# name's grammar (ValueOk).
+proc whiteboard::AllowedAttr {elem ns name value} {
     variable NS_XLINK
-    variable NS_XML
-    variable ATTR_RE
-    if {![regexp $ATTR_RE $name]} { return "" }
-    set local [lindex [split $name :] end]
-    set lower [string tolower $local]
-    if {[string match on* $lower] || $lower eq "style"} { return "" }
+    variable ATTRS
+    variable COMMON
     if {$ns eq $NS_XLINK} {
-        return [expr {$lower eq "href" ? "xlink:href" : ""}]
+        if {$name ni {xlink:href href}} { return "" }
+        set name xlink:href
+    } elseif {$ns ne "" || [string first : $name] >= 0} {
+        return ""
     }
-    if {$ns eq $NS_XML} {
-        return [expr {$lower eq "space" ? "xml:space" : ""}]
-    }
-    if {$ns ne "" || [string first : $name] >= 0} { return "" }
-    if {$lower in {src srcset action formaction}} { return "" }
-    return $local
+    if {![dict exists $ATTRS $elem]} { return "" }
+    if {$name ni $COMMON && $name ni [dict get $ATTRS $elem]} { return "" }
+    if {![whiteboard::ValueOk $name $value]} { return "" }
+    return $name
 }
 
-# Whether a value may stand: an href is a fragment or a data: raster
-# image, any url() a fragment, nothing a CSS escape or import could hide
-# a URL in.
-proc whiteboard::AllowedValue {name value} {
-    set v [string trim $value]
-    if {$name in {href xlink:href}} {
-        if {[string match #* $v]} { return [regexp {^#[A-Za-z0-9._:-]+$} $v] }
-        return [regexp -nocase {^data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]*$} $v]
+# Whether $value is one of attribute $name's grammar: a colour, a number,
+# a length, path data, points, a transform of numbers, a keyword, a data:
+# raster picture of bounded size. Nothing else: no backslash, quote,
+# url(), image-set() or other function a CSS parser could fetch with.
+proc whiteboard::ValueOk {name value} {
+    variable ID_RE
+    variable MAX_VALUE
+    variable NUM
+    if {$name in {href xlink:href}} { return [whiteboard::PictureOk $value] }
+    if {[string length $value] > $MAX_VALUE} { return 0 }
+    set v [string trim $value " \t\r\n"]
+    set len "(?:$NUM)(?:px|em|ex|pt|pc|cm|mm|in|%)?"
+    set sep {(?:[ \t\r\n]*,[ \t\r\n]*|[ \t\r\n]+)}
+    switch -- $name {
+        id { return [regexp $ID_RE $v] }
+        fill - stroke { return [whiteboard::ColourOk $v] }
+        fill-opacity - stroke-opacity - opacity - stroke-miterlimit - version {
+            return [regexp "^$NUM\$" $v]
+        }
+        stroke-width - stroke-dashoffset - x - y - x1 - y1 - x2 - y2 - width - height -
+        rx - ry - cx - cy - r - font-size {
+            return [regexp "^$len\$" $v]
+        }
+        stroke-dasharray {
+            return [expr {$v eq "none" || [regexp "^${len}(?:${sep}${len}){0,63}\$" $v]}]
+        }
+        fill-rule { return [expr {$v in {nonzero evenodd}}] }
+        stroke-linecap { return [expr {$v in {butt round square}}] }
+        stroke-linejoin { return [expr {$v in {miter round bevel}}] }
+        vector-effect { return [expr {$v in {none non-scaling-stroke}}] }
+        baseProfile { return [expr {$v in {none full basic tiny}}] }
+        font-weight { return [expr {$v in {normal bold bolder lighter 100 200 300 400 500 600 700 800 900}}] }
+        font-style { return [expr {$v in {normal italic oblique}}] }
+        text-anchor { return [expr {$v in {start middle end}}] }
+        font-family { return [regexp {^[A-Za-z0-9][A-Za-z0-9 ,-]{0,63}$} $v] }
+        d { return [regexp {^[MmLlHhVvCcSsQqTtAaZz0-9eE.,+ \t\r\n-]*$} $v] }
+        points { return [regexp {^[0-9eE.,+ \t\r\n-]*$} $v] }
+        viewBox { return [regexp "^$NUM$sep$NUM$sep$NUM$sep$NUM\$" $v] }
+        preserveAspectRatio {
+            return [regexp {^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max))(?:[ \t]+(?:meet|slice))?$} $v]
+        }
+        transform {
+            if {[string length $v] > 4096} { return 0 }
+            set fn "(?:matrix|translate|scale|rotate|skewX|skewY)\[ \t\r\n\]*\\(\[ \t\r\n\]*${NUM}(?:${sep}${NUM}){0,5}\[ \t\r\n\]*\\)"
+            return [regexp "^${fn}(?:(?:\[ \t\r\n\]*,\[ \t\r\n\]*|\[ \t\r\n\]*)${fn})*\$" $v]
+        }
     }
-    set lower [string tolower $value]
-    if {[string first "\\" $value] >= 0 && [string first url $lower] >= 0} { return 0 }
-    if {[string first @import $lower] >= 0} { return 0 }
-    set i 0
-    while {[set j [string first url( $lower $i]] >= 0} {
-        set rest [string trimleft [string range $value [expr {$j + 4}] end] " \t\r\n\"'"]
-        if {![string match #* $rest]} { return 0 }
-        set i [expr {$j + 4}]
-    }
-    return 1
+    return 0
 }
 
-# A host's element as it would be sent, refused with WHITEBOARD BAD_OP
-# when it is something the sanitiser would hide.
-proc whiteboard::CheckOpAttr {name value} {
-    if {[whiteboard::AllowedAttrName [whiteboard::AttrNs $name] $name] eq ""
-            || ![whiteboard::AllowedValue $name $value]} {
+proc whiteboard::ColourOk {v} {
+    variable COLOURS
+    if {$v in {none currentColor}} { return 1 }
+    if {[regexp {^#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$} $v]} { return 1 }
+    expr {[string tolower $v] in $COLOURS && [regexp {^[A-Za-z]+$} $v]}
+}
+
+# A data: URI of a PNG, JPEG, GIF or WebP picture, base64, at most
+# sxe's MAX_CHDATA, its header that of its type and its sides at most
+# MAX_IMAGE_SIDE (a small file can decode to gigabytes).
+proc whiteboard::PictureOk {value} {
+    variable MAX_IMAGE_SIDE
+    if {[string length $value] > $::sxe::MAX_CHDATA} { return 0 }
+    if {![regexp -nocase {^data:image/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=\s]*)$} $value -> type b64]} {
+        return 0
+    }
+    set dims [whiteboard::PictureSize [string tolower $type] $b64]
+    if {[llength $dims] != 2} { return 0 }
+    lassign $dims w h
+    expr {$w > 0 && $h > 0 && $w <= $MAX_IMAGE_SIDE && $h <= $MAX_IMAGE_SIDE}
+}
+
+# {width height} from a picture's header ($b64 its base64), "" when it is
+# not one of $type or none is found. A JPEG's frame header may come after
+# its metadata: the rest is read when the first 64 KiB do not hold it.
+proc whiteboard::PictureSize {type b64} {
+    set head [whiteboard::Unbase64 $b64 65536]
+    set dims [whiteboard::SizeOf $type $head]
+    if {$dims eq "" && $type eq "jpeg" && [string length $b64] > 65536} {
+        set dims [whiteboard::SizeOf $type [whiteboard::Unbase64 $b64 -1]]
+    }
+    return $dims
+}
+
+proc whiteboard::Unbase64 {b64 chars} {
+    if {$chars >= 0} { set b64 [string range $b64 0 [expr {$chars + 1023}]] }
+    regsub -all {\s} $b64 {} b64
+    if {$chars >= 0} { set b64 [string range $b64 0 $chars-1] }
+    if {$chars >= 0} { set b64 [string range $b64 0 [expr {[string length $b64] / 4 * 4 - 1}]] }
+    if {[catch {binary decode base64 $b64} bytes]} { return "" }
+    return $bytes
+}
+
+proc whiteboard::SizeOf {type b} {
+    switch -- $type {
+        png {
+            if {[string range $b 0 7] ne "\x89PNG\r\n\x1a\n" || [string range $b 12 15] ne "IHDR"} { return "" }
+            if {[binary scan $b @16IuIu w h] != 2} { return "" }
+            return [list $w $h]
+        }
+        gif {
+            if {[string range $b 0 5] ni {GIF87a GIF89a}} { return "" }
+            if {[binary scan $b @6susu w h] != 2} { return "" }
+            return [list $w $h]
+        }
+        webp {
+            if {[string range $b 0 3] ne "RIFF" || [string range $b 8 11] ne "WEBP"} { return "" }
+            switch -- [string range $b 12 15] {
+                "VP8 " {
+                    if {[string range $b 23 25] ne "\x9d\x01\x2a"
+                            || [binary scan $b @26susu w h] != 2} { return "" }
+                    return [list [expr {$w & 0x3fff}] [expr {$h & 0x3fff}]]
+                }
+                VP8L {
+                    if {[string index $b 20] ne "\x2f" || [binary scan $b @21iu bits] != 1} { return "" }
+                    return [list [expr {($bits & 0x3fff) + 1}] [expr {(($bits >> 14) & 0x3fff) + 1}]]
+                }
+                VP8X {
+                    if {[binary scan $b @24cucucu@27cucucu w0 w1 w2 h0 h1 h2] != 6} { return "" }
+                    return [list [expr {($w0 | $w1 << 8 | $w2 << 16) + 1}] [expr {($h0 | $h1 << 8 | $h2 << 16) + 1}]]
+                }
+            }
+            return ""
+        }
+        jpeg {
+            if {[string range $b 0 1] ne "\xff\xd8"} { return "" }
+            set i 2
+            set n [string length $b]
+            while {$i + 4 <= $n} {
+                if {[binary scan $b @${i}cucu ff m] != 2 || $ff != 0xff} { return "" }
+                # Fill bytes, then the markers with no length.
+                if {$m == 0xff} { incr i; continue }
+                if {$m == 0x01 || ($m >= 0xd0 && $m <= 0xd7)} { incr i 2; continue }
+                if {[binary scan $b @[expr {$i + 2}]Su len] != 1 || $len < 2} { return "" }
+                if {$m >= 0xc0 && $m <= 0xcf && $m ni {196 200 204}} {
+                    if {[binary scan $b @[expr {$i + 5}]SuSu h w] != 2} { return "" }
+                    return [list $w $h]
+                }
+                if {$m == 0xd9 || $m == 0xda} { return "" }
+                incr i [expr {2 + $len}]
+            }
+            return ""
+        }
+    }
+    return ""
+}
+
+# A host's attribute of element $elem as it would be sent, refused with
+# WHITEBOARD BAD_OP when the sanitiser would drop it.
+proc whiteboard::CheckOpAttr {elem name value} {
+    if {[whiteboard::AllowedAttr $elem [whiteboard::AttrNs $name] $name $value] eq ""} {
         return -code error -errorcode {WHITEBOARD BAD_OP} \
-            "whiteboard edit: attribute $name is not allowed (or its value is)"
+            "whiteboard edit: attribute $name is not allowed on $elem (or its value is)"
     }
 }
 
@@ -185,13 +359,14 @@ proc whiteboard::Project {doc} {
         return $view
     }
     dict set view root $root
-    lassign [whiteboard::AttrsOf $doc $root] attrs owned
+    lassign [whiteboard::AttrsOf $doc $root svg] attrs owned
     dict set view rootAttrs $attrs
     foreach r $owned { dict set view owner $r $root }
     whiteboard::ProjectKids $doc $root "" view
     return $view
 }
 
+# Only a g holds elements a host sees (the root aside).
 proc whiteboard::ProjectKids {doc rid hostParent viewVar} {
     upvar 1 $viewVar view
     foreach k [sxe::children $doc $rid] {
@@ -199,7 +374,7 @@ proc whiteboard::ProjectKids {doc rid hostParent viewVar} {
         if {$e eq ""} continue
         dict set view elems $k [dict get $e elem]
         foreach r [dict get $e owned] { dict set view owner $r $k }
-        whiteboard::ProjectKids $doc $k $k view
+        if {[dict get $e elem name] eq "g"} { whiteboard::ProjectKids $doc $k $k view }
     }
 }
 
@@ -210,11 +385,12 @@ proc whiteboard::ElementOf {doc rid hostParent} {
     if {$rec eq "" || [dict get $rec type] ne "element"} { return "" }
     set name [whiteboard::AllowedElement [dict get $rec ns] [dict get $rec name]]
     if {$name eq "" || $name eq "svg"} { return "" }
-    lassign [whiteboard::AttrsOf $doc $rid] attrs owned
+    lassign [whiteboard::AttrsOf $doc $rid $name] attrs owned
+    # A <text>'s own character data, nobody else's.
     set text ""
     foreach k [sxe::children $doc $rid] {
         if {[sxe::get $doc $k type] eq "text"} {
-            append text [sxe::get $doc $k chdata]
+            if {$name eq "text"} { append text [sxe::get $doc $k chdata] }
             lappend owned $k
         }
     }
@@ -222,33 +398,38 @@ proc whiteboard::ElementOf {doc rid hostParent} {
         weight [dict get $rec weight]] owned $owned
 }
 
-proc whiteboard::AttrsOf {doc rid} {
+proc whiteboard::AttrsOf {doc rid elem} {
     set attrs {}
     set owned {}
     foreach a [sxe::attrs $doc $rid] {
         lappend owned $a
-        set name [whiteboard::AllowedAttrName [sxe::get $doc $a ns] [sxe::get $doc $a name]]
-        if {$name eq ""} continue
         set value [sxe::get $doc $a chdata]
-        if {![whiteboard::AllowedValue $name $value]} continue
+        set name [whiteboard::AllowedAttr $elem [sxe::get $doc $a ns] [sxe::get $doc $a name] $value]
+        if {$name eq ""} continue
         dict set attrs $name $value
     }
     list $attrs $owned
 }
 
-# Whether element $rid is one a host sees: allowed, as are its ancestors
-# up to the SVG root.
+# The name a host sees element $rid under ("" for none).
+proc whiteboard::NameOf {doc rid} {
+    set rec [sxe::get $doc $rid]
+    if {$rec eq "" || [dict get $rec type] ne "element"} { return "" }
+    whiteboard::AllowedElement [dict get $rec ns] [dict get $rec name]
+}
+
+# Whether element $rid is one a host sees: allowed, under the SVG root
+# through g elements alone.
 proc whiteboard::Visible {doc rid} {
     set root [sxe::root $doc]
     if {$rid eq "" || $rid eq $root} { return 0 }
+    set name [whiteboard::NameOf $doc $rid]
+    if {$name eq "" || $name eq "svg"} { return 0 }
     set n 0
-    while {$rid ne $root} {
-        set rec [sxe::get $doc $rid]
-        if {$rec eq "" || [dict get $rec type] ne "element" || [incr n] > 64} { return 0 }
-        set name [whiteboard::AllowedElement [dict get $rec ns] [dict get $rec name]]
-        if {$name eq "" || $name eq "svg"} { return 0 }
-        set rid [dict get $rec parent]
-        if {$rid eq ""} { return 0 }
+    set p [sxe::get $doc $rid parent]
+    while {$p ne $root} {
+        if {$p eq "" || [whiteboard::NameOf $doc $p] ne "g" || [incr n] > $::sxe::MAX_DEPTH} { return 0 }
+        set p [sxe::get $doc $p parent]
     }
     return 1
 }
@@ -420,8 +601,12 @@ snit::type tacky_whiteboard {
     # A joiner's wait for the state, and an accepted proposal's for the
     # session-initiate.
     typevariable SYNC_WAIT_MS 30000
-    # A board's records are written this long after its last change.
+    # A board's records are written this long after a change, and one
+    # more millisecond for every SAVE_MS_PER_CHARS characters of its data,
+    # at most SAVE_MAX_DELAY_MS: a big drawing is written seldom.
     typevariable SAVE_DELAY_MS 2000
+    typevariable SAVE_MS_PER_CHARS 1024
+    typevariable SAVE_MAX_DELAY_MS 60000
     # A host's ops per edit call, at most.
     typevariable MAX_OPS 2000
     variable Loaded 0
@@ -439,8 +624,9 @@ snit::type tacky_whiteboard {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        foreach sid [dict keys $Sessions] {
-            catch {$self SaveNow $sid}
+        # What is not written yet (every other board is).
+        dict for {sid s} $Sessions {
+            if {[dict get $s save] ne ""} { catch {$self SaveNow $sid} }
         }
         cancel_instance_timers $selfns
     }
@@ -501,7 +687,7 @@ snit::type tacky_whiteboard {
             host 0 jmi 0 jingle 0 initiator "" content whiteboard creator initiator \
             hosts {} sync offline peer_synced 0 counter 0 seen {} buffer {} \
             rev 0 authors {} last_sender "" last_id "" announcers {} offers {} \
-            timer "" save "" held ""]
+            timer "" save "" held "" loaded 1]
         set s [dict merge $s $args]
         dict set s doc [sxe::new]
         dict set s view [whiteboard::Project [dict get $s doc]]
@@ -609,9 +795,14 @@ snit::type tacky_whiteboard {
 
     method SaveSoon {sid} {
         if {![dict exists $Sessions $sid] || [dict get $Sessions $sid save] ne ""} return
-        dict set Sessions $sid save [after $SAVE_DELAY_MS [mymethod SaveNow $sid]]
+        set chars [dict getdef $Sessions $sid doc chars 0]
+        set ms [expr {min($SAVE_MAX_DELAY_MS, $SAVE_DELAY_MS + $chars / $SAVE_MS_PER_CHARS)}]
+        dict set Sessions $sid save [after $ms [mymethod SaveNow $sid]]
     }
 
+    # The board's row and, when its drawing is in memory and has records,
+    # the drawing (sxe::serialize: no history, so at most the document's
+    # bounded data).
     method SaveNow {sid} {
         if {![dict exists $Sessions $sid]} return
         set s [dict get $Sessions $sid]
@@ -619,18 +810,21 @@ snit::type tacky_whiteboard {
             catch {after cancel [dict get $s save]}
             dict set Sessions $sid save ""
         }
+        set withDoc [dict get $s loaded]
         # An invitation never joined has no drawing to keep.
-        if {![dict size [dict get $s doc records]]} return
+        if {$withDoc && ![dict size [dict get $s doc records]]} return
         set meta [dict create chat [dict get $s chat] kind [dict get $s kind] \
             from [dict get $s from] mine [dict get $s mine] state [dict get $s state] \
             reason [dict get $s reason] title [dict get $s title] \
             started [dict get $s started] updated [dict get $s updated] \
             rev [dict get $s rev] authors [dict get $s authors] ts [dict get $s updated]]
         set acc [$client account_id]
-        catch {[$client store] commit [list \
-            [::tacky::core::storage::op_module_put_text $acc whiteboard $sid $meta] \
-            [::tacky::core::storage::op_module_put_text $acc whiteboard_doc $sid \
-                [sxe::serialize [dict get $s doc]]]]}
+        set ops [list [::tacky::core::storage::op_module_put_text $acc whiteboard $sid $meta]]
+        if {$withDoc} {
+            lappend ops [::tacky::core::storage::op_module_put_text $acc whiteboard_doc $sid \
+                [sxe::serialize [dict get $s doc]]]
+        }
+        catch {[$client store] commit $ops}
     }
 
     method Drop {sid} {
@@ -645,31 +839,54 @@ snit::type tacky_whiteboard {
         }
     }
 
-    # The kept boards, once: a board live when the process ended is closed
-    # (reason restart).
+    # The kept boards' rows, once: a board live when the process ended is
+    # closed (reason restart). Their drawings stay in the store until one
+    # is asked for (Drawing). A row that cannot be read is skipped and
+    # logged; the others load.
     method Load {} {
         if {$Loaded} return
         set Loaded 1
         if {[catch {[$client store] module_prefix [$client account_id] whiteboard} rows]} return
         foreach {sid raw} $rows {
             if {[dict exists $Sessions $sid]} continue
-            set meta [encoding convertfrom utf-8 $raw]
-            if {[catch {dict size $meta}]} continue
-            set text ""
-            catch {set text [[$client store] module_get_text [$client account_id] whiteboard_doc $sid]}
-            set doc [sxe::deserialize $text]
-            set state [dict getdef $meta state closed]
-            set reason [dict getdef $meta reason ""]
-            if {$state ne "closed"} { set state closed; set reason restart }
-            $self NewSession $sid [dict getdef $meta chat ""] [dict getdef $meta kind chat] \
-                from [dict getdef $meta from ""] mine [dict getdef $meta mine 0] \
-                state $state reason $reason title [dict getdef $meta title ""] \
-                started [dict getdef $meta started 0] updated [dict getdef $meta updated 0] \
-                rev [dict getdef $meta rev 0] authors [dict getdef $meta authors {}]
-            dict set Sessions $sid doc $doc
-            dict set Sessions $sid view [whiteboard::Project $doc]
-            if {[dict getdef $meta state closed] ne "closed"} { $self SaveSoon $sid }
+            if {[catch {$self LoadRow $sid $raw} err]} {
+                jlog warn "whiteboard: kept board $sid not loaded: $err"
+                catch {dict unset Sessions $sid}
+            }
         }
+    }
+
+    method LoadRow {sid raw} {
+        set meta [encoding convertfrom utf-8 $raw]
+        dict size $meta
+        set state [dict getdef $meta state closed]
+        set reason [dict getdef $meta reason ""]
+        if {$state ne "closed"} { set state closed; set reason restart }
+        $self NewSession $sid [dict getdef $meta chat ""] [dict getdef $meta kind chat] \
+            from [dict getdef $meta from ""] mine [dict getdef $meta mine 0] \
+            state $state reason $reason title [dict getdef $meta title ""] \
+            started [dict getdef $meta started 0] updated [dict getdef $meta updated 0] \
+            rev [dict getdef $meta rev 0] authors [dict getdef $meta authors {}] loaded 0
+        if {[dict getdef $meta state closed] ne "closed"} { $self SaveSoon $sid }
+    }
+
+    # A kept board's drawing into memory, the first time it is asked for; a
+    # drawing that cannot be read is an empty one (logged).
+    method Drawing {sid} {
+        if {[dict get $Sessions $sid loaded]} return
+        dict set Sessions $sid loaded 1
+        set text ""
+        catch {set text [[$client store] module_get_text [$client account_id] whiteboard_doc $sid]}
+        if {[catch {
+            set doc [sxe::deserialize $text]
+            set view [whiteboard::Project $doc]
+        } err]} {
+            jlog warn "whiteboard: the drawing of $sid not read: $err"
+            set doc [sxe::new]
+            set view [whiteboard::Project $doc]
+        }
+        dict set Sessions $sid doc $doc
+        dict set Sessions $sid view $view
     }
 
     method Trim {} {
@@ -770,7 +987,10 @@ snit::type tacky_whiteboard {
                 if {[catch {dict size $attrs}]} {
                     return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: attrs is no map"
                 }
-                dict for {k v} $attrs { whiteboard::CheckOpAttr $k $v }
+                dict for {k v} $attrs { whiteboard::CheckOpAttr $name $k $v }
+                if {[dict getdef $op text ""] ne "" && $name ne "text"} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: only a text has text"
+                }
                 set w [sxe::weight_after $doc $parent $before]
                 set rid [sxe::local_new doc element [dict create parent $parent weight $w \
                     ns $NS_SVG name $name] $id]
@@ -795,7 +1015,8 @@ snit::type tacky_whiteboard {
                 if {[catch {dict size $attrs}]} {
                     return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: attrs is no map"
                 }
-                dict for {k v} $attrs { whiteboard::CheckOpAttr $k $v }
+                set elem [whiteboard::NameOf $doc $id]
+                dict for {k v} $attrs { whiteboard::CheckOpAttr $elem $k $v }
                 set have {}
                 foreach a [sxe::attrs $doc $id] {
                     dict set have [sxe::get $doc $a name] $a
@@ -814,7 +1035,10 @@ snit::type tacky_whiteboard {
                 foreach k [dict getdef $op unset {}] {
                     if {[dict exists $have $k]} { sxe::local_remove doc [dict get $have $k] }
                 }
-                if {[dict exists $op text] && $id ne $root} {
+                if {[dict exists $op text] && $elem ne "text" && [dict get $op text] ne ""} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: only a text has text"
+                }
+                if {[dict exists $op text] && $elem eq "text"} {
                     set texts [lmap k [sxe::children $doc $id] {
                         if {[sxe::get $doc $k type] ne "text"} continue
                         set k
@@ -847,6 +1071,9 @@ snit::type tacky_whiteboard {
                 if {[sxe::IsAncestorOrSelf $doc $id $parent]} {
                     return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: $id cannot go inside itself"
                 }
+                if {[sxe::depth $doc $parent] + 1 + [sxe::height $doc $id] > $::sxe::MAX_DEPTH} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: nested too deep"
+                }
                 set before [$self OpBefore $doc $view $parent [dict getdef $op before ""]]
                 if {$before eq $id} { return "" }
                 # The weight among the siblings without the moved element.
@@ -867,7 +1094,7 @@ snit::type tacky_whiteboard {
     method OpParent {view parent} {
         upvar 1 doc doc
         if {$parent eq ""} { return [dict get $view root] }
-        if {![whiteboard::Visible $doc $parent]} {
+        if {![whiteboard::Visible $doc $parent] || [whiteboard::NameOf $doc $parent] ne "g"} {
             return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: no element $parent"
         }
         return $parent
@@ -906,6 +1133,7 @@ snit::type tacky_whiteboard {
         set copy [dict getdef $args -copy_of ""]
         if {$copy ne "" } {
             set copy [$self Lookup invite -sid $copy]
+            $self Drawing $copy
             # The drawing as it stands, a new session: nothing removed yet,
             # our own rids under a fresh prefix.
             set doc [sxe::deserialize [sxe::serialize [dict get $Sessions $copy doc]]]
@@ -1044,6 +1272,7 @@ snit::type tacky_whiteboard {
 
     tackymethod document {args} {
         set sid [$self Lookup document {*}$args]
+        $self Drawing $sid
         set s [dict get $Sessions $sid]
         set doc [dict get $s doc]
         set view [dict get $s view]
@@ -1061,6 +1290,7 @@ snit::type tacky_whiteboard {
 
     tackymethod svg {args} {
         set sid [$self Lookup svg {*}$args]
+        $self Drawing $sid
         whiteboard::Svg [dict get $Sessions $sid doc] [dict get $Sessions $sid view]
     }
 

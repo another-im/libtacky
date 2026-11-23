@@ -31,7 +31,15 @@
 # MAX_HISTORY versions kept per record (an older version asked back is
 # the oldest kept); a <new/> past one is dropped as
 # if never sent, a <set/> growing data past MAX_CHDATA or the document's
-# past MAX_CHARS is dropped.
+# past MAX_CHARS is dropped. A move (a <set/> of parent) that would put
+# the moved element or anything under it past MAX_DEPTH keeps the old
+# parent, as one that would make a record its own ancestor does, so no
+# element is ever deeper than MAX_DEPTH and parents never form a cycle.
+# History keeps the data of older versions only within
+# MAX_HISTORY_RECORD_CHARS a record and MAX_HISTORY_CHARS a document
+# (older versions past it keep their other fields, a revert to one of them
+# leaving the data as it is), and the store's form keeps no history at
+# all. At most MAX_REMOVED removed rids are remembered (the newest).
 #
 # A document dict:
 #   records  rid -> {type T parent P weight W ns NS name N chdata C
@@ -39,7 +47,7 @@
 #            (fields: {parent P weight W ns NS name N chdata C}; for a
 #            processing instruction name is the target, chdata the data)
 #   kids     parent rid ("" for the document) -> {rid 1 ...}
-#   removed  rid -> 1
+#   removed  rid -> 1, the newest MAX_REMOVED
 #   prolog   the document's prolog text, never parsed
 #   importing 0|1
 #   queue    edits waiting to be sent (nodes)
@@ -47,6 +55,7 @@
 #            sxe::take_touched last emptied it
 #   prefix, counter   our rids are PREFIX.COUNTER (base 36), as Iris's
 #   count, chars      the live records, all their data's characters
+#   hchars            the characters of data kept in older versions
 #
 # Public procs:
 #   sxe::new ?prefix?                      -> an empty document dict
@@ -75,6 +84,7 @@
 #   sxe::root doc                          -> the root element's rid or ""
 #   sxe::get doc rid ?field?               -> a record (or one field)
 #   sxe::depth doc rid                     -> element levels above it
+#   sxe::height doc rid                    -> element levels below it
 #   sxe::weight_after doc parent before    -> the primary-weight a new
 #                                             child before `before` ("" =
 #                                             last) takes
@@ -92,6 +102,9 @@ namespace eval sxe {
     variable MAX_NAME 256
     variable MAX_RID 128
     variable MAX_HISTORY 32
+    variable MAX_HISTORY_RECORD_CHARS 65536
+    variable MAX_HISTORY_CHARS 4194304
+    variable MAX_REMOVED 8192
     variable MAX_PROLOG 65536
     variable CHDATA_CHUNK 8192
 }
@@ -99,7 +112,7 @@ namespace eval sxe {
 proc sxe::new {{prefix ""}} {
     if {$prefix eq ""} { set prefix [sxe::RandomPrefix] }
     dict create records {} kids {} removed {} prolog "" importing 0 queue {} \
-        touched {} prefix $prefix counter 0 count 0 chars 0
+        touched {} prefix $prefix counter 0 count 0 chars 0 hchars 0
 }
 
 proc sxe::RandomPrefix {} {
@@ -222,20 +235,46 @@ proc sxe::attrs {doc rid} {
 }
 
 proc sxe::depth {doc rid} {
+    variable MAX_RECORDS
     set n 0
     set p [dict get $doc records $rid parent]
     while {$p ne "" && [dict exists $doc records $p]} {
-        incr n
-        if {$n > 4096} break
+        # Parents form no cycle (ApplySet); the guard is for a store's
+        # broken form alone.
+        if {[incr n] > $MAX_RECORDS} break
         set p [dict get $doc records $p parent]
     }
     return $n
 }
 
+# The element levels under element $rid: 0 for one with no element child.
+# Walked level by level, never recursively.
+proc sxe::height {doc rid} {
+    variable MAX_RECORDS
+    set h 0
+    set level [list $rid]
+    while 1 {
+        set next {}
+        foreach r $level {
+            if {![dict exists $doc kids $r]} continue
+            foreach k [dict keys [dict get $doc kids $r]] {
+                if {[dict get $doc records $k type] eq "element"} { lappend next $k }
+            }
+        }
+        if {![llength $next] || $h > $MAX_RECORDS} { return $h }
+        incr h
+        set level $next
+    }
+}
+
+# Whether $ancestor is $rid or above it, walked to the top (depth is
+# bounded and parents form no cycle); 1 when the walk does not end, so a
+# store's broken form makes no move.
 proc sxe::IsAncestorOrSelf {doc ancestor rid} {
+    variable MAX_RECORDS
     set guard 0
-    while {$rid ne "" && [incr guard] < 4096} {
-        if {$rid eq $ancestor} { return 1 }
+    while {$rid ne ""} {
+        if {$rid eq $ancestor || [incr guard] > $MAX_RECORDS} { return 1 }
         if {![dict exists $doc records $rid]} { return 0 }
         set rid [dict get $doc records $rid parent]
     }
@@ -248,7 +287,8 @@ proc sxe::Fields {rec} {
 }
 
 # The fields of version $v: those of the greatest kept version <= v, the
-# oldest kept one when there is none.
+# oldest kept one when there is none; the data as it is now when that
+# version's was not kept (BoundHistory).
 proc sxe::FieldsAt {rec v} {
     set best ""
     set first ""
@@ -256,8 +296,39 @@ proc sxe::FieldsAt {rec v} {
         if {$first eq ""} { set first $f }
         if {$ver <= $v} { set best $f }
     }
-    if {$best eq ""} { return $first }
-    return $best
+    if {$best eq ""} { set best $first }
+    dict merge [dict create chdata [dict get $rec chdata]] $best
+}
+
+# The characters of data the versions of $states other than $ver keep.
+proc sxe::HistChars {states ver} {
+    set n 0
+    foreach {sv f} $states {
+        if {$sv != $ver && [dict exists $f chdata]} { incr n [string length [dict get $f chdata]] }
+    }
+    return $n
+}
+
+# $states with the data of the older versions dropped, oldest first, until
+# what they keep is at most $budget characters ($ver's, the current one's,
+# is the record's own and not counted).
+proc sxe::BoundHistory {states ver budget} {
+    if {[sxe::HistChars $states $ver] <= $budget} { return $states }
+    set vers [lsort -integer -decreasing [dict keys $states]]
+    set sum 0
+    foreach sv $vers {
+        if {$sv == $ver} continue
+        set f [dict get $states $sv]
+        if {![dict exists $f chdata]} continue
+        set len [string length [dict get $f chdata]]
+        if {$sum + $len <= $budget} {
+            incr sum $len
+            continue
+        }
+        dict unset f chdata
+        dict set states $sv $f
+    }
+    return $states
 }
 
 proc sxe::HasName {type} { expr {$type in {element attr}} }
@@ -314,12 +385,20 @@ proc sxe::Delete {docVar rid queueKids queueSelf} {
     if {$queueSelf} {
         sxe::Queue doc [j remove -ns $NS -target $rid]
     }
-    set parent [dict get $doc records $rid parent]
-    dict incr doc chars [expr {-[string length [dict get $doc records $rid chdata]]}]
+    variable MAX_REMOVED
+    set rec [dict get $doc records $rid]
+    set parent [dict get $rec parent]
+    dict incr doc chars [expr {-[string length [dict get $rec chdata]]}]
+    dict incr doc hchars [expr {-[sxe::HistChars [dict get $rec states] [dict get $rec version]]}]
     dict unset doc records $rid
     dict unset doc kids $rid
     sxe::Unlink doc $rid $parent
     dict set doc removed $rid 1
+    # The newest removed rids alone: halved when past the bound.
+    if {[dict size [dict get $doc removed]] > $MAX_REMOVED} {
+        dict set doc removed [lrange [dict get $doc removed] \
+            [expr {2 * ([dict size [dict get $doc removed]] - $MAX_REMOVED / 2)}] end]
+    }
     dict incr doc count -1
     sxe::Touch doc $rid
 }
@@ -426,6 +505,9 @@ proc sxe::ApplySet {docVar e} {
     upvar 1 $docVar doc
     variable MAX_CHDATA
     variable MAX_HISTORY
+    variable MAX_DEPTH
+    variable MAX_HISTORY_RECORD_CHARS
+    variable MAX_HISTORY_CHARS
     set a [dict getdef $e attrs {}]
     set rid [dict getdef $a target ""]
     if {![dict exists $doc records $rid]} return
@@ -479,12 +561,18 @@ proc sxe::ApplySet {docVar e} {
         # A conflict: every field back to version v - 1.
         set next [sxe::FieldsAt $rec [expr {$v - 1}]]
     }
-    # A record never becomes its own ancestor: the old parent stays.
-    if {[dict get $next parent] ne [dict get $prev parent] && [dict get $next parent] ne ""
-            && [sxe::IsAncestorOrSelf $doc $rid [dict get $next parent]]} {
-        dict set next parent [dict get $prev parent]
+    # A record never becomes its own ancestor, and no element goes deeper
+    # than MAX_DEPTH with what is under it: the old parent stays.
+    set np [dict get $next parent]
+    if {$np ne [dict get $prev parent] && $np ne ""} {
+        if {[sxe::IsAncestorOrSelf $doc $rid $np]
+                || ($type eq "element" && [dict exists $doc records $np]
+                    && [sxe::depth $doc $np] + 1 + [sxe::height $doc $rid] > $MAX_DEPTH)} {
+            dict set next parent [dict get $prev parent]
+        }
     }
     set states [dict get $rec states]
+    set oldH [sxe::HistChars $states [dict get $rec version]]
     # A history rewinding the version (an import) voids the later states.
     set kept {}
     foreach {sv sf} $states { if {$sv <= $ver} { lappend kept $sv $sf } }
@@ -492,6 +580,11 @@ proc sxe::ApplySet {docVar e} {
     if {[dict size $kept] > $MAX_HISTORY} {
         set kept [lrange $kept [expr {2 * ([dict size $kept] - $MAX_HISTORY)}] end]
     }
+    # The older versions' data within the record's and the document's
+    # budget.
+    set room [expr {$MAX_HISTORY_CHARS - ([dict get $doc hchars] - $oldH)}]
+    set kept [sxe::BoundHistory $kept $ver [expr {max(0, min($MAX_HISTORY_RECORD_CHARS, $room))}]]
+    dict incr doc hchars [expr {[sxe::HistChars $kept $ver] - $oldH}]
     dict incr doc chars [expr {[string length [dict get $next chdata]] - [string length [dict get $prev chdata]]}]
     dict set rec version $ver
     dict set rec states $kept
@@ -742,26 +835,39 @@ proc sxe::decode_prolog {uri} {
 
 # --- the store's form ----------------------------------------------------
 
+# Form 2: the records as they stand, no history (a board is kept to be
+# looked at or copied, never resumed), and the removed rids.
 proc sxe::serialize {doc} {
-    list 1 [dict get $doc prefix] [dict get $doc counter] [dict get $doc prolog] \
-        [dict get $doc records] [dict keys [dict get $doc removed]]
+    set records [dict create]
+    dict for {rid rec} [dict get $doc records] {
+        dict unset rec states
+        dict set records $rid $rec
+    }
+    list 2 [dict get $doc prefix] [dict get $doc counter] [dict get $doc prolog] \
+        $records [dict keys [dict get $doc removed]]
 }
 
+# A stored document (form 1, with history, or 2); an empty one for
+# anything else. Each record's history is its current version alone.
 proc sxe::deserialize {text} {
-    if {[catch {lassign $text ver prefix counter prolog records removed}] || $ver ne "1"} {
+    variable MAX_REMOVED
+    if {[catch {lassign $text ver prefix counter prolog records removed}] || $ver ni {1 2}} {
         return [sxe::new]
     }
     set doc [sxe::new $prefix]
     dict set doc counter $counter
     dict set doc prolog $prolog
-    dict set doc records $records
     dict set doc count [dict size $records]
-    foreach r $removed { dict set doc removed $r 1 }
+    foreach r [lrange $removed end-[expr {$MAX_REMOVED - 1}] end] { dict set doc removed $r 1 }
     set chars 0
+    set recs [dict create]
     dict for {rid rec} $records {
+        dict set rec states [list [dict get $rec version] [sxe::Fields $rec]]
+        dict set recs $rid $rec
         dict set doc kids [dict get $rec parent] $rid 1
         incr chars [string length [dict get $rec chdata]]
     }
+    dict set doc records $recs
     dict set doc chars $chars
     return $doc
 }

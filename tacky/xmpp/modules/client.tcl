@@ -1915,8 +1915,13 @@ snit::type tacky_client {
         # Welcomes; a send of ours such a channel refused.
         if {[$self has mls] && [$mls OnChannelMessage $stanza]} return
         # A whiteboard's <sxe/> payload (whiteboard.tcl): bodyless, to us or
-        # a room's groupchat, which muc would take.
-        if {[$whiteboard OnMessage $stanza]} return
+        # a room's groupchat, which muc would take. A board's failure is
+        # logged and the message goes on down the chain.
+        if {[catch {$whiteboard OnMessage $stanza} took]} {
+            jlog warn "whiteboard: [string range $took 0 199]" -obj $self
+            set took 0
+        }
+        if {$took} return
         if {[$muc OnMessage $stanza]} return
         # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
         # handler for (mucsub.tcl).

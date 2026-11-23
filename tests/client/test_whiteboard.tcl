@@ -112,11 +112,36 @@ proc wb_psi_initiate {sid {iqid j1}} {
         }
     }]
 }
+# A picture's first bytes: a PNG's signature and IHDR (w x h), a GIF's,
+# a JPEG's SOI, an APP0 and a frame header, a WebP's (VP8X) header.
+proc wb_png_bytes {w h} {
+    set ihdr [binary format IIccccc $w $h 8 6 0 0 0]
+    return "\x89PNG\r\n\x1a\n[binary format I 13]IHDR$ihdr[binary format I 0]"
+}
+proc wb_picture {type w h} {
+    switch -- $type {
+        png { set b [wb_png_bytes $w $h] }
+        gif { set b "GIF89a[binary format ss $w $h]\x00\x00\x00" }
+        jpeg {
+            set app0 "\xff\xe0[binary format S 16]JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            set b "\xff\xd8$app0\xff\xc0[binary format S 17]\x08[binary format SS $h $w]\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01"
+        }
+        webp {
+            set w1 [expr {$w - 1}]
+            set h1 [expr {$h - 1}]
+            set b "RIFF[binary format i 30]WEBPVP8X[binary format i 10]\x00\x00\x00\x00[binary format ccc [expr {$w1 & 255}] [expr {($w1 >> 8) & 255}] [expr {$w1 >> 16}]][binary format ccc [expr {$h1 & 255}] [expr {($h1 >> 8) & 255}] [expr {$h1 >> 16}]]"
+        }
+    }
+    return "data:image/$type;base64,[binary encode base64 $b]"
+}
+# A 1x1 PNG's header, 44 base64 characters with no padding.
+set PNG [wb_picture png 1 1]
+
 # Psi's snapshot of its board (WB-PROTOCOL.md 1.6): a null-namespace
 # rect, a version on a <new/>, an image whose data comes split with the
 # chunks carrying one version, sent as two <sxe/>s.
 proc wb_psi_snapshot {sid} {
-    set png {data:image/png;base64,iVBORw0KGgo}
+    set png $::PNG
     wb_psi_sxe $sid 2 [list [wb_state [list \
         document-begin {prolog data:text/xml,} \
         new {rid 3f9c1a2b7d04.1 type element ns http://www.w3.org/2000/svg name svg} \
@@ -130,7 +155,7 @@ proc wb_psi_snapshot {sid} {
     wb_psi_sxe $sid 3 [list [wb_state [list \
         new {rid aa01bc02cd03.a type element name image parent 3f9c1a2b7d04.1 primary-weight 2} \
         new [list rid aa01bc02cd03.b type attr ns http://www.w3.org/1999/xlink name xlink:href chdata $png parent aa01bc02cd03.a version 1] \
-        set {target aa01bc02cd03.b version 1 replacefrom 33 replacen 0 chdata AAAA} \
+        set [list target aa01bc02cd03.b version 1 replacefrom [string length $png] replacen 0 chdata AAAA] \
         document-end {last-sender {} last-id {}} \
     ]]]
 }
@@ -214,7 +239,7 @@ test whiteboard-psis-snapshot-opens-the-board-in-one-reset-edit \
         list $sent [dict get $e -reset] [dict get $e -mine] [dict get $e -root attrs viewBox] \
             [lmap o $ops { list [dict get $o op] [dict get $o id] [dict get $o name] [dict get $o attrs] }] \
             [dict get [lindex [wb_ev State] end] -state]
-    } -result {{connect accept-state} 1 0 {0 0 600 400} {{add aa01bc02cd03.7 rect {x 10 fill #ff0000}} {add aa01bc02cd03.a image {xlink:href {data:image/png;base64,iVBORw0KGgoAAAA}}}} open}
+    } -result [list {connect accept-state} 1 0 {0 0 600 400} [list {add aa01bc02cd03.7 rect {x 10 fill #ff0000}} [list add aa01bc02cd03.a image [list xlink:href ${PNG}AAAA]]] open]
 
 test whiteboard-psis-live-edit-is-an-edit-and-a-duplicate-is-dropped \
     {after the snapshot Psi's <set/> of the next version is a set op from juliet; the same <sxe/> id again is dropped; a stroke is an add} \
@@ -302,7 +327,7 @@ test whiteboard-a-spoofed-sender-gets-nothing \
     } -result {0 error item-not-found open}
 
 test whiteboard-the-sanitiser-hides-what-could-run-or-fetch \
-    {a script element, a foreignObject, an on* handler, a style, an external image href and a url() that is no fragment never reach the host; a data: png, a #fragment and url(#g) do} \
+    {a script element, a foreignObject, an on* handler, a style, an external image href, any url() (url(#g) too: nothing on a board is a paint server) and a use never reach the host} \
     {*}$wb_on -body {
         wb_join_psi s9
         set ::wb_events {}
@@ -324,7 +349,7 @@ test whiteboard-the-sanitiser-hides-what-could-run-or-fetch \
         set svg [tacky whiteboard svg -acc $acc -jid juliet@capulet.lit -sid s9]
         list [lmap o $ops { list [dict get $o id] [dict get $o name] [dict get $o attrs] }] \
             [regexp -nocase {script|onclick|evil|style|foreign} $svg]
-    } -result {{{x.4 rect {stroke url(#g)}} {x.9 image {}} {x.b use {href #shape}}} 0}
+    } -result {{{x.4 rect {}} {x.9 image {}}} 0}
 
 test whiteboard-edit-refuses-what-the-sanitiser-would-hide-all-or-nothing \
     {an op with a handler attribute, an external href or a script element refuses the whole call (WHITEBOARD BAD_OP) and nothing is sent; a reused id too} \
@@ -739,3 +764,247 @@ test whiteboard-past-the-live-bound-invitations-are-dropped \
         }
         list [lmap e [wb_ev Invite] { dict get $e -sid }] [dict get $opts -errorcode]
     } -result {s30 {WHITEBOARD BUSY}}
+
+# -- the sanitiser's grammars (review WBR C1, H1, L1, L3) -----------------
+
+# Psi's <new/>s of one $elem under the root carrying attribute $name =
+# $value each (rids w.N), applied as one edit; the host's attrs of each.
+proc wb_rect_attrs {sid id pairs {elem rect}} {
+    set edits {}
+    set n 0
+    foreach {name value} $pairs {
+        incr n
+        lappend edits new [list rid w$id.$n type element name $elem parent 3f9c1a2b7d04.1 primary-weight [expr {10 + $n}]]
+        lappend edits new [list rid w$id.$n.a type attr name $name chdata $value parent w$id.$n]
+    }
+    wb_psi_sxe $sid $id [list [wb_state $edits]]
+    set doc [tacky whiteboard document -acc $::acc -jid juliet@capulet.lit -sid $sid]
+    set out {}
+    foreach e [dict get $doc elements] {
+        if {[string match w$id.* [dict get $e id]]} { lappend out [dict get $e attrs] }
+    }
+    return $out
+}
+
+test whiteboard-css-escapes-and-image-functions-never-pass \
+    {mask, clip-path and marker-* are gone, and a fill or stroke whose value hides a URL from a naive url( check (u\rl(, \75 rl(, image-set, -webkit-image-set, cross-fade, src(, upper case, spaces, quotes) is dropped; only a colour keyword or hex stands} \
+    {*}$wb_on -body {
+        wb_join_psi c1
+        set evil {}
+        foreach v [list {u\rl(https://evil.example/t.png)} {\75 rl(https://evil.example/t.png)} \
+                {image-set('https://evil.example/t.png' 1x)} {-webkit-image-set(url(https://e.example/x) 1x)} \
+                {cross-fade(url(https://e.example/x), red)} {src("https://e.example/x")} \
+                {URL(https://e.example/x)} {url( #ok)} {url(#ok)} {red\;} {"red"} {#ff0000 url(x)}] {
+            lappend evil fill $v stroke $v
+        }
+        foreach n {mask clip-path marker-start marker-mid marker-end} {
+            lappend evil $n url(#ok)
+        }
+        set got [wb_rect_attrs c1 10 $evil]
+        set ok [wb_rect_attrs c1 11 {fill red stroke #0f0 fill none stroke currentColor fill #11223344 stroke Blue}]
+        list [lsort -unique $got] $ok
+    } -result {{{}} {{fill red} {stroke #0f0} {fill none} {stroke currentColor} {fill #11223344} {stroke Blue}}}
+
+test whiteboard-each-attribute-has-its-grammar \
+    {numbers, lengths, path data, points, transforms of numbers, keywords and ids pass; a function, a backslash, a quote or a stray letter in any of them does not} \
+    {*}$wb_on -body {
+        set good {x 10 width 50% stroke-width 2.5px opacity .5 transform {matrix(1 0 0 1 10 -5) rotate(45)}
+            fill-rule evenodd stroke-linecap round stroke-dasharray {4 2} id e1a2 vector-effect non-scaling-stroke}
+        set bad {x 10q width calc(1px) stroke-width {2\70 x} opacity 'a' transform {translate(url(#a))}
+            fill-rule {evenodd;} stroke-linecap Round stroke-dasharray {4 x} id {a b} vector-effect inherit
+            transform {matrix(1 0 0 1 0 0) foo(1)} d {M 0 0}}
+        wb_join_psi c2
+        set g [wb_rect_attrs c2 10 $good]
+        set b [wb_rect_attrs c2 11 $bad]
+        set pg [wb_rect_attrs c2 12 {d {M 1 1 L 5e2,5 Z} d {m1-1c.5.5 1 1 2 2z}} path]
+        set pb [wb_rect_attrs c2 13 {d {M 1 1 url(x)} d {M 1 1 \75} d {M1 1"} x 1} path]
+        set lg [wb_rect_attrs c2 14 {points {1,2 3,4 5e1 6}} polyline]
+        set lb [wb_rect_attrs c2 15 {points {1,2 (3)}} polyline]
+        list [llength [lsearch -all -exact $g {}]] [lsort -unique $b] [llength [lsearch -all -exact $pg {}]] \
+            [lsort -unique $pb] $lg [lsort -unique $lb]
+    } -result {0 {{}} 0 {{}} {{points {1,2 3,4 5e1 6}}} {{}}}
+
+test whiteboard-only-psis-elements-are-shown \
+    {use, symbol, pattern, marker, mask, clipPath, defs, a gradient, tspan, title and a rect inside a rect are hidden (no instance to multiply, nothing to reference); svg, g, path, line, rect, circle, ellipse, polyline, polygon, text and image are shown, a g's children too} \
+    {*}$wb_on -body {
+        wb_join_psi c3
+        set edits {}
+        set n 0
+        foreach name {use symbol pattern marker mask clipPath defs linearGradient radialGradient tspan title desc
+                g path line rect circle ellipse polyline polygon text image} {
+            incr n
+            lappend edits new [list rid h.$n type element name $name parent 3f9c1a2b7d04.1 primary-weight [expr {10 + $n}]]
+        }
+        lappend edits new {rid h.in type element name rect parent h.13} \
+            new {rid h.nest type element name rect parent h.16}
+        wb_psi_sxe c3 10 [list [wb_state $edits]]
+        set doc [tacky whiteboard document -acc $acc -jid juliet@capulet.lit -sid c3]
+        lmap e [dict get $doc elements] {
+            if {![string match h.* [dict get $e id]]} continue
+            list [dict get $e name] [dict get $e parent]
+        }
+    } -result {{g {}} {rect h.13} {path {}} {line {}} {rect {}} {circle {}} {ellipse {}} {polyline {}} {polygon {}} {text {}} {image {}}}
+
+test whiteboard-use-is-refused-to-the-host-too \
+    {edit refuses a use, a pattern, a marker or a mask element and a url() value, all or nothing} \
+    {*}$wb_on -body {
+        wb_join_psi c4
+        set out {}
+        foreach ops [list [list [dict create op add name use attrs [dict create href #x]]] \
+                [list [dict create op add name pattern]] [list [dict create op add name marker]] \
+                [list [dict create op add name mask]] \
+                [list [dict create op add name rect attrs [dict create fill url(#a)]]] \
+                [list [dict create op add name rect attrs [dict create clip-path url(#a)]]]] {
+            catch {tacky whiteboard edit -acc $acc -jid juliet@capulet.lit -sid c4 -ops $ops} err opts
+            lappend out [dict getdef $opts -errorcode ""]
+        }
+        lsort -unique $out
+    } -result {{WHITEBOARD BAD_OP}}
+
+test whiteboard-an-upper-case-href-never-reaches-the-export \
+    {HREF, Href, xlink:HREF and an un-namespaced xlink:href are not href: dropped from the element and from whiteboard svg (an HTML parser would lower-case them into a live link)} \
+    {*}$wb_on -body {
+        wb_join_psi c5
+        wb_psi_sxe c5 10 [list [wb_state {
+            new {rid u.1 type element name image parent 3f9c1a2b7d04.1 primary-weight 20}
+            new {rid u.1.a type attr name HREF chdata https://evil.example/x parent u.1}
+            new {rid u.1.b type attr name Href chdata https://evil.example/y parent u.1 primary-weight 1}
+            new {rid u.1.c type attr ns http://www.w3.org/1999/xlink name xlink:HREF chdata https://evil.example/z parent u.1 primary-weight 2}
+            new {rid u.1.d type attr name xlink:href chdata https://evil.example/w parent u.1 primary-weight 3}
+            new {rid u.1.e type attr name X chdata 5 parent u.1 primary-weight 4}
+        }]]
+        set svg [tacky whiteboard svg -acc $acc -jid juliet@capulet.lit -sid c5]
+        set doc [tacky whiteboard document -acc $acc -jid juliet@capulet.lit -sid c5]
+        list [regexp -nocase {evil|HREF="h} $svg] [dict get [lindex [dict get $doc elements] end] attrs]
+    } -result {0 {}}
+
+test whiteboard-a-picture-is-shown-only-within-4096-pixels-a-side \
+    {a PNG, GIF, JPEG or WebP data: picture whose header says at most 4096 x 4096 is shown; one larger (a decompression bomb), one whose bytes are no picture of its type, or one with no header is dropped} \
+    {*}$wb_on -body {
+        wb_join_psi c6
+        set pairs {}
+        foreach {type w h} {png 1600 1200 gif 10 10 jpeg 4096 300 webp 640 480
+                png 30000 30000 gif 5000 1 jpeg 300 4097 webp 16383 2} {
+            lappend pairs [wb_picture $type $w $h]
+        }
+        lappend pairs [string map {image/png image/gif} [wb_picture png 10 10]] {data:image/png;base64,} \
+            "data:image/jpeg;base64,[binary encode base64 \xff\xd8\xff\xd9]"
+        set edits {}
+        set n 0
+        foreach v $pairs {
+            incr n
+            lappend edits new [list rid i.$n type element name image parent 3f9c1a2b7d04.1 primary-weight [expr {30 + $n}]] \
+                new [list rid i.$n.h type attr ns http://www.w3.org/1999/xlink name xlink:href chdata $v parent i.$n]
+        }
+        wb_psi_sxe c6 10 [list [wb_state $edits]]
+        set doc [tacky whiteboard document -acc $acc -jid juliet@capulet.lit -sid c6]
+        lmap e [dict get $doc elements] {
+            if {![string match i.* [dict get $e id]]} continue
+            dict exists $e attrs xlink:href
+        }
+    } -result {1 1 1 1 0 0 0 0 0 0 0}
+
+# -- depth, the store and a broken board (review WBR H2, H3, M4) ------------
+
+proc wb_sessions {} {
+    set [$::_client whiteboard info vars Sessions]
+}
+
+test whiteboard-a-peers-moves-never-nest-past-the-bound \
+    {Psi builds two chains of 31 g and moves the top of one under the leaf of the other: the move is refused (the old parent stays), no element is deeper than 32 levels, and the board still answers document and svg} \
+    {*}$wb_on -body {
+        wb_join_psi d1
+        set edits {}
+        foreach chain {d e} w {20 21} {
+            set p 3f9c1a2b7d04.1
+            for {set i 1} {$i <= 31} {incr i} {
+                lappend edits new [list rid $chain.$i type element name g parent $p primary-weight $w]
+                set p $chain.$i
+            }
+        }
+        wb_psi_sxe d1 10 [list [wb_state $edits]]
+        wb_psi_sxe d1 11 [list [wb_state {set {target d.1 version 1 parent e.31}}]]
+        set doc [dict get [wb_sessions] d1 doc]
+        set deepest 0
+        dict for {rid rec} [dict get $doc records] {
+            set deepest [expr {max($deepest, [sxe::depth $doc $rid])}]
+        }
+        list [sxe::get $doc d.1 parent] [expr {$deepest <= 32}] \
+            [llength [dict get [tacky whiteboard document -acc $acc -jid juliet@capulet.lit -sid d1] elements]] \
+            [string length [tacky whiteboard svg -acc $acc -jid juliet@capulet.lit -sid d1]]
+    } -match glob -result {3f9c1a2b7d04.1 1 64 *}
+
+test whiteboard-a-move-too-deep-is-refused-to-the-host \
+    {edit's move of a g whose subtree would go past 32 levels is WHITEBOARD BAD_OP} \
+    {*}$wb_on -body {
+        wb_join_psi d2
+        set ops {}
+        set p ""
+        for {set i 1} {$i <= 20} {incr i} {
+            lappend ops [dict create op add name g id a$i parent $p]
+            set p a$i
+        }
+        set p ""
+        for {set i 1} {$i <= 20} {incr i} {
+            lappend ops [dict create op add name g id b$i parent $p]
+            set p b$i
+        }
+        tacky whiteboard edit -acc $acc -jid juliet@capulet.lit -sid d2 -ops $ops
+        catch {tacky whiteboard edit -acc $acc -jid juliet@capulet.lit -sid d2 -ops [list [dict create op move id a1 parent b20]]} err opts
+        list [dict get $opts -errorcode] [sxe::get [dict get [wb_sessions] d2 doc] a1 parent]
+    } -result {{WHITEBOARD BAD_OP} 3f9c1a2b7d04.1}
+
+test whiteboard-a-broken-kept-board-hides-no-other \
+    {after a restart a kept board whose row is no map is skipped and one whose drawing cannot be read is listed with an empty drawing; the boards after them load and answer, and the drawings are read only when asked for} \
+    {*}$wb_on -body {
+        set a [$::_client account_id]
+        set good [sxe::new p]
+        set root [sxe::local_new good element [dict create ns $NS_SVG name svg]]
+        sxe::local_new good element [dict create parent $root name rect]
+        set meta [dict create chat juliet@capulet.lit kind chat from "" mine 1 state closed reason left \
+            title "" started 1 updated 1 rev 1 authors {}]
+        [$::_client store] commit [list \
+            [::tacky::core::storage::op_module_put_text $a whiteboard a0 "\{not a map"] \
+            [::tacky::core::storage::op_module_put_text $a whiteboard a1 $meta] \
+            [::tacky::core::storage::op_module_put_text $a whiteboard_doc a1 {1 p 0 {} {x {type element}} {}}] \
+            [::tacky::core::storage::op_module_put_text $a whiteboard b2 $meta] \
+            [::tacky::core::storage::op_module_put_text $a whiteboard_doc b2 [sxe::serialize $good]]]
+        set ns [namespace qualifiers [$::_client whiteboard info vars Sessions]]
+        set ${ns}::Sessions {}
+        set ${ns}::Loaded 0
+        set rows [lsort [lmap r [tacky whiteboard sessions -acc $acc] { dict get $r sid }]]
+        set lazy [lmap sid {a1 b2} { dict get [wb_sessions] $sid loaded }]
+        set n1 [llength [dict get [tacky whiteboard document -acc $acc -jid juliet@capulet.lit -sid a1] elements]]
+        set n2 [llength [dict get [tacky whiteboard document -acc $acc -jid juliet@capulet.lit -sid b2] elements]]
+        list $rows $lazy $n1 $n2 [dict get [wb_sessions] b2 loaded]
+    } -result {{a1 b2} {0 0} 0 1 1}
+
+test whiteboard-a-failing-board-never-swallows-a-message \
+    {an error inside the whiteboard's message handling is logged and the message goes on down the chain: a chat message with a body and an <sxe/> of a broken board is still stored and told} \
+    {*}$wb_on -body {
+        set ::wb_new {}
+        tacky listen -tag wbnew message <New> {apply {{ev} { lappend ::wb_new $ev }}}
+        set var [$::_client whiteboard info vars Sessions]
+        dict set $var zz {not a board}
+        set m [j message -from $PSI -to $ME -type chat -id b1 { j body -body hello }]
+        set sxe [j sxe -ns $NS_SXE -session zz -id 1]
+        dict lappend m children $sxe
+        wb_feed $m
+        llength $::wb_new
+    } -result 1
+
+test whiteboard-the-store-keeps-no-history \
+    {forty one-character sets of a 200 KiB picture: the board's stored drawing is under twice the picture (no copies per version)} \
+    {*}$wb_on -body {
+        wb_join_psi d3
+        set big ${PNG}[string repeat A 204800]
+        wb_psi_sxe d3 10 [list [wb_state [list \
+            new {rid g.1 type element name image parent 3f9c1a2b7d04.1 primary-weight 9} \
+            new [list rid g.1.h type attr ns http://www.w3.org/1999/xlink name xlink:href chdata $big parent g.1]]]]
+        for {set v 1} {$v <= 40} {incr v} {
+            wb_psi_sxe d3 [expr {10 + $v}] [list [wb_state [list set [list target g.1.h version $v replacefrom 100 replacen 1 chdata B]]]]
+        }
+        $::_client whiteboard SaveNow d3
+        set text [[$::_client store] module_get_text [$::_client account_id] whiteboard_doc d3]
+        expr {[string length $text] < 2 * [string length $big]}
+    } -result 1

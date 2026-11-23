@@ -327,3 +327,133 @@ test sxe-a-document-survives-the-store \
         list [expr {[sx_dump $back] eq [sx_dump $doc]}] [dict exists $back removed aa01bc02cd03.9] \
             [sxe::new_rid back] [sxe::children $back 3f9c1a2b7d04.1]
     } -result {1 1 pre.2 {pre.1 aa01bc02cd03.7}}
+
+# -- bounds against a peer's moves and history (review WBR H2, H3, M4) ------
+
+# A chain of $n g elements under $parent, rids $prefix.1 .. $prefix.$n,
+# put straight into the document (no Place: a stored or deep form).
+proc sx_chain {docVar parent prefix n} {
+    upvar 1 $docVar doc
+    set p $parent
+    for {set i 1} {$i <= $n} {incr i} {
+        set rid $prefix.$i
+        set f [dict create parent $p weight 0.0 ns "" name g chdata ""]
+        dict set doc records $rid [dict merge $f [dict create type element version 0 states [list 0 $f]]]
+        dict set doc kids $p $rid 1
+        dict incr doc count
+        set p $rid
+    }
+}
+proc sx_max_depth {doc} {
+    set m 0
+    dict for {rid rec} [dict get $doc records] {
+        if {[dict get $rec type] eq "element"} { set m [expr {max($m, [sxe::depth $doc $rid])}] }
+    }
+    return $m
+}
+
+test sxe-a-move-never-puts-a-subtree-past-max-depth \
+    {a <set/> moving an element whose subtree is deep under another deep chain keeps the old parent when anything of it would go past MAX_DEPTH; a move that fits is taken; so the document never gets deeper than MAX_DEPTH and the snapshot still works} \
+    -setup {
+        set saved $::sxe::MAX_DEPTH
+        set ::sxe::MAX_DEPTH 4
+    } -body {
+        set doc [sxe::new]
+        sx_apply doc {
+            new {rid r type element name svg}
+            new {rid a type element name g parent r}
+            new {rid b type element name g parent a}
+            new {rid c type element name g parent b}
+            new {rid x type element name g parent r primary-weight 1}
+            new {rid y type element name g parent x}
+            new {rid z type element name g parent y}
+        }
+        # a (two levels under it) under z (depth 3): c would be at 6.
+        sx_apply doc {set {target a version 1 parent z}}
+        set refused [list [sxe::get $doc a parent] [sxe::get $doc a version]]
+        # c (none under it) under y (depth 2): at 3, fits.
+        sx_apply doc {set {target c version 1 parent y}}
+        list $refused [sxe::get $doc c parent] [sx_max_depth $doc] [llength [sxe::snapshot $doc]]
+    } -cleanup {
+        set ::sxe::MAX_DEPTH $saved
+    } -result {{r 1} y 3 7}
+
+test sxe-a-move-makes-no-cycle-however-deep-the-tree \
+    {the ancestor test walks to the top: moving the top of a chain deeper than 4096 levels (a stored form) under its own leaf keeps the old parent instead of making a cycle} \
+    -body {
+        set doc [sxe::new]
+        sx_apply doc {new {rid r type element name svg}}
+        sx_chain doc r k 4200
+        sx_apply doc {set {target k.1 version 1 parent k.4200}}
+        list [sxe::get $doc k.1 parent] [sxe::get $doc k.1 version] [sxe::IsAncestorOrSelf $doc k.1 k.4200]
+    } -result {r 1 1}
+
+test sxe-history-keeps-no-copies-of-large-data \
+    {forty one-character <set/>s of a 100 KiB value keep the older versions' data within MAX_HISTORY_RECORD_CHARS, the document's within MAX_HISTORY_CHARS, the store form keeps no history at all; a conflict on a small value still reverts it} \
+    -body {
+        set doc [sxe::new]
+        set big "data:image/png;base64,[string repeat A 102400]"
+        sx_apply doc [list \
+            new {rid r type element name svg} \
+            new {rid i type element name image parent r} \
+            new [list rid i.h type attr name href chdata $big parent i] \
+            new {rid i.x type attr name x chdata 0 parent i primary-weight 1}]
+        for {set v 1} {$v <= 40} {incr v} {
+            sx_apply doc [list set [list target i.h version $v replacefrom 30 replacen 1 chdata B]]
+        }
+        set kept 0
+        foreach {sv f} [dict get $doc records i.h states] {
+            if {$sv != 40 && [dict exists $f chdata]} { incr kept [string length [dict get $f chdata]] }
+        }
+        set stored [string length [sxe::serialize $doc]]
+        sx_apply doc {set {target i.x version 1 chdata mine}}
+        sx_apply doc {set {target i.x version 1 chdata theirs}}
+        list [expr {$kept <= $::sxe::MAX_HISTORY_RECORD_CHARS}] [expr {[dict get $doc hchars] <= $::sxe::MAX_HISTORY_CHARS}] \
+            [expr {$stored < 2 * 102400}] [sxe::get $doc i.x chdata] \
+            [string length [sxe::get $doc i.h chdata]] [sxe::get $doc i.h version]
+    } -result {1 1 1 0 102422 40}
+
+test sxe-the-documents-history-budget-holds-across-records \
+    {with MAX_HISTORY_CHARS small, sets on two records keep at most that much older data together, and removing a record gives its share back} \
+    -setup {
+        set saved $::sxe::MAX_HISTORY_CHARS
+        set ::sxe::MAX_HISTORY_CHARS 100
+    } -body {
+        set doc [sxe::new]
+        sx_apply doc {
+            new {rid r type element name svg}
+            new {rid a type text parent r chdata x}
+            new {rid t type element name text parent r}
+            new {rid t.1 type text parent t chdata x}
+            new {rid t.2 type text parent t chdata y primary-weight 1}
+        }
+        for {set v 1} {$v <= 10} {incr v} {
+            sx_apply doc [list set [list target t.1 version $v chdata [string repeat a 30]$v]]
+            sx_apply doc [list set [list target t.2 version $v chdata [string repeat b 30]$v]]
+        }
+        set h [dict get $doc hchars]
+        sx_apply doc {remove {target t}}
+        list [expr {$h <= 100}] [expr {$h > 0}] [dict get $doc hchars]
+    } -cleanup {
+        set ::sxe::MAX_HISTORY_CHARS $saved
+    } -result {1 1 0}
+
+test sxe-removed-rids-are-bounded \
+    {past MAX_REMOVED removed rids the oldest are forgotten (the newest half kept), in memory and in the store form; a recent one's <new/> is still ignored} \
+    -setup {
+        set saved $::sxe::MAX_REMOVED
+        set ::sxe::MAX_REMOVED 8
+    } -body {
+        set doc [sxe::new]
+        sx_apply doc {new {rid r type element name svg}}
+        for {set i 1} {$i <= 20} {incr i} {
+            sx_apply doc [list new [list rid p$i type element name path parent r]]
+            sx_apply doc [list remove [list target p$i]]
+        }
+        sx_apply doc {new {rid p20 type element name path parent r}}
+        set stored [lindex [sxe::serialize $doc] 5]
+        list [expr {[dict size [dict get $doc removed]] <= 8}] [dict exists $doc removed p20] \
+            [dict exists $doc records p20] [expr {[llength $stored] <= 8}]
+    } -cleanup {
+        set ::sxe::MAX_REMOVED $saved
+    } -result {1 1 0 1}
