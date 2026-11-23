@@ -21,8 +21,9 @@
 # FAST token is presented again with the next count. What is kept lives in
 # the session across its redials, is dropped when the server stops
 # advertising a version, and is never used on a stream that is not
-# encrypted, nor by a component, bare or OAuth-discovery dial. Since 1.3.0
-# it also outlives the process: each change is told as an `iap_kept` event
+# encrypted, nor by a component, bare, OAuth-discovery or (since
+# 1.3.0-beta7) anonymous dial. Since 1.3.0 it also outlives the process:
+# each change is told as an `iap_kept` event
 # (the kept dict, or "" once dropped), which the host stores (the client's
 # conn keeps it in the account's store, module state `account` `iap`) and
 # hands back as `-iap-kept` at the next configure, so a new process's first
@@ -158,6 +159,9 @@ proc ::tacky::xmpp::session::iap::Wanted {S} {
     set cfg [Get $S config]
     if {![dict get $cfg -iap] || [dict get $cfg -mode] ne "client"} { return 0 }
     if {[dict get $cfg -oauth-discover]} { return 0 }
+    # An anonymous sign-in answers the stream's own proof of work, which a
+    # kept offer cannot carry (sasl.tcl).
+    if {[dict get $cfg -anonymous]} { return 0 }
     if {[Get $S encrypted] ne "1" || [Get $S authenticated]} { return 0 }
     return [expr {[Kept $S] ne ""}]
 }

@@ -1617,21 +1617,104 @@ test anonymous-rfc-6120-signs-in-and-takes-the-servers-jid {an anonymous session
     lappend r [dict get $ready jid] [dict get [st link] sasl_mechanism]
 } -result {auth:ANONYMOUS = 17a3f0c2@example.test/desk ANONYMOUS}
 
-test anonymous-never-takes-sasl2 {an anonymous session offered SASL2 (with FAST and Bind 2) beside RFC 6120 SASL takes neither SASL2 nor a token: its stream header names no from, the <auth/> is RFC 6120's ANONYMOUS with "=", and the bind follows the restart (ejabberd 26.09 offers SASL2 only to a header naming a user and holds the sign-in to that user)} -body {
-    arig::new -anonymous 1 -username "" -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE
+# The pre-auth features of a server that offers SASL2 to a stream naming no
+# user (ejabberd with the anotherim-server patch, upstream after 26.09):
+# RFC 6120's list MECHS, SASL2's list SASL2 with Bind 2 (carbons and SM
+# inline), inline SM and FAST, and the channel-binding types ejabberd names
+# for its -PLUS on every stream.
+proc anon_sasl2 {sasl2 {mechs {SCRAM-SHA-256-PLUS PLAIN ANONYMOUS}} {extra ""}} {
+    global NS_SASL NS_SASL2 NS_BIND2 NS_SM NS_FAST NS_CARBONS
+    set m2 ""
+    foreach x $sasl2 { append m2 "<mechanism>$x</mechanism>" }
+    return "[mechs {*}$mechs][cbtypes tls-server-end-point]<authentication xmlns='$NS_SASL2'>$m2<inline>\
+        <bind xmlns='$NS_BIND2'><inline><feature var='$NS_CARBONS'/><feature var='$NS_SM'/></inline></bind>\
+        <sm xmlns='$NS_SM'/><fast xmlns='$NS_FAST'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline></authentication>$extra"
+}
+
+# The SASL2 <success/> of an anonymous sign-in bound to JID, SM enabled
+# without resumption.
+proc anon_bound {jid {extra ""}} {
+    global NS_SASL2 NS_BIND2 NS_SM
+    return "<success xmlns='$NS_SASL2'><authorization-identifier>$jid</authorization-identifier>\
+        <bound xmlns='$NS_BIND2'><enabled xmlns='$NS_SM'/></bound>$extra</success>"
+}
+
+# What an anonymous <authenticate/> carries besides its mechanism: the
+# children's tags, the initial response decoded, the user agent's id and
+# whether it names a device, the bind's children with the SM enable's
+# resume attribute.
+proc anon_authenticate {a} {
+    global NS_SASL2 NS_BIND2 NS_SM
+    set ua [child $a user-agent $NS_SASL2]
+    set bind [child $a bind $NS_BIND2]
+    list [lmap c [dict get $a children] {dict get $c tag}] [initial $a] [attr $ua id] \
+        [expr {[child $ua device] ne ""}] [lmap c [dict get $bind children] {dict get $c tag}] \
+        [attr [child $bind enable $NS_SM] resume]
+}
+
+test anonymous-sasl2-signs-in-with-bind-2 {an anonymous session offered ANONYMOUS over SASL2 (a server that offers it to a header naming no user) signs in there in one round trip: its header names no from, the <authenticate/> is ANONYMOUS with "=", a user agent with a fresh UUID v4 and no device, and an inline Bind 2 with SM enabled without resumption; no FAST token is presented or asked for (one is held) nor kept from the <success/>, no resume, no upgrade; the channel-binding types beside ANONYMOUS alone are no stripped -PLUS; the <success/>'s JID, a localpart the server chose, is the ready one, with no restart and no RFC 6120 bind} -body {
+    arig::new -anonymous 1 -username "" -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE \
+        -device-name "Ann's phone" -user-agent-id 0b8f6c7e-3c1a-4d2e-9f00-1234567890ab
     arig::open
     set hdr [lindex [mockstream::headers [arig::h]] 0]
-    feats [sasl2 1 "" {PLAIN ANONYMOUS}]
+    feats [anon_sasl2 ANONYMOUS]
     set w [out]
-    set r [list [dict exists $hdr from] [shape $w] [dict get [lindex $w 0] body]]
-    el "<success xmlns='$NS_SASL'/>"
-    mockstream::header [arig::h] {id s2}
-    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
-    set iq [lindex [out] 0]
-    el "<iq type='result' id='[attr $iq id]'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>1234567890123456789@example.test/abc</jid></bind></iq>"
+    lassign [anon_authenticate [lindex $w 0]] kids init uaid device bindkids resume
+    set r [list [dict exists $hdr from] [shape $w] $kids $init \
+        [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} $uaid] \
+        [expr {$uaid ne "0b8f6c7e-3c1a-4d2e-9f00-1234567890ab"}] $device $bindkids $resume]
+    el [anon_bound guest-0123456789abcdef@example.test/abc "<token xmlns='$NS_FAST' token='tok-9' expiry='2036-01-01T00:00:00Z'/>"]
     set ev [notable]
-    lappend r [lmap e $ev {dict get $e type}] [dict get [lindex [of $ev ready] 0] jid] [dict get [st link] sasl2]
-} -result {0 auth:ANONYMOUS = ready 1234567890123456789@example.test/abc 0}
+    lappend r [lmap e $ev {dict get $e type}] [dict get [lindex [of $ev ready] 0] jid] \
+        [dict get [st link] sasl2] [dict get [st link] sasl_mechanism] [llength [out]]
+} -result {0 authenticate:ANONYMOUS {initial-response user-agent bind} {} 1 1 0 {tag enable enable} {} ready guest-0123456789abcdef@example.test/abc 1 ANONYMOUS 0}
+
+test anonymous-sasl2-user-agent-id-is-new-at-each-sign-in {two anonymous sign-ins of one session over SASL2 name two user-agent ids, neither the device's: the server cannot tie a guest's throwaway JIDs together by it} -body {
+    set ids {}
+    foreach i {1 2} {
+        arig::new -anonymous 1 -username "" -password "" -user-agent-id 0b8f6c7e-3c1a-4d2e-9f00-1234567890ab
+        arig::open
+        feats [anon_sasl2 ANONYMOUS]
+        lappend ids [attr [child [lindex [out] 0] user-agent $NS_SASL2] id]
+    }
+    list [llength [lsort -unique $ids]] [expr {"0b8f6c7e-3c1a-4d2e-9f00-1234567890ab" in $ids}]
+} -result {2 0}
+
+test anonymous-takes-sasl2-only-when-it-lists-anonymous {a SASL2 offer without ANONYMOUS beside an RFC 6120 list with it (ejabberd 26.09, which offers SASL2 only to a header naming a user, would offer none; a server listing ANONYMOUS under <mechanisms/> alone) leaves the anonymous session on RFC 6120 SASL: <auth/> ANONYMOUS with "=", the bind after the restart; with no SASL2 offer at all the same} -body {
+    set r {}
+    foreach f [list [anon_sasl2 {SCRAM-SHA-256-PLUS PLAIN}] [mechs PLAIN ANONYMOUS]] {
+        arig::new -anonymous 1 -username "" -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE
+        arig::open
+        feats $f
+        set w [out]
+        lappend r [shape $w] [dict get [lindex $w 0] body]
+        el "<success xmlns='$NS_SASL'/>"
+        mockstream::header [arig::h] {id s2}
+        feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+        set iq [lindex [out] 0]
+        el "<iq type='result' id='[attr $iq id]'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>guest-00ff@example.test/abc</jid></bind></iq>"
+        lappend r [dict get [lindex [of [notable] ready] 0] jid] [dict get [st link] sasl2]
+    }
+    set r
+} -result {auth:ANONYMOUS = guest-00ff@example.test/abc 0 auth:ANONYMOUS = guest-00ff@example.test/abc 0}
+
+test anonymous-sasl2-bound-to-another-domain-is-refused {over SASL2 too the server picks only the localpart of an anonymous session: a <success/> naming a JID on another domain is refused as an unexpected bind} -body {
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    feats [anon_sasl2 ANONYMOUS]
+    out
+    el [anon_bound guest-01@other.test/abc]
+    set e [lindex [of [notable] auth_error] 0]
+    list [dict get $e type] [dict get $e reason]
+} -result {auth_error {Server bound an unexpected JID}}
+
+test anonymous-sasl2-never-pipelines {an anonymous session under -iap 1 keeps no SASL2 offer for XEP-0509 and never pipelines one: the proof of work it may be asked for is the stream's own} -body {
+    arig::new -anonymous 1 -username "" -password "" -iap 1
+    arig::open
+    feats "[anon_sasl2 ANONYMOUS]<config-version xmlns='urn:xmpp:iap:0'>v1</config-version>"
+    ::tacky::xmpp::session::Dset $::arig::S iap kept [dict create value v1 scheme "" features [anon_sasl2 ANONYMOUS] for x]
+    list [::tacky::xmpp::session::iap::Wanted $::arig::S]
+} -result {0}
 
 test anonymous-without-anonymous-offered-sends-nothing {a server offering no ANONYMOUS ends an anonymous session's authentication with the reason and the condition no-anonymous, over RFC 6120 and SASL2, and no credential is tried} -body {
     set r {}
@@ -1777,6 +1860,56 @@ test anonymous-pow-it-will-not-solve-sends-nothing {a challenge this client will
     }
     set r
 } -result {0 pow-required 0 pow-required 0 pow-required 0 pow-required}
+
+test anonymous-sasl2-pow-solved-before-the-authenticate {over SASL2 too the proof of work is solved before anything is written, the connect watchdog held meanwhile; the <authenticate/> then carries the trace pow:PREFIX:SUFFIX:COUNTER as its initial response, with the user agent and the Bind 2 request, and the <success/> binds} -setup pow_stub_install -body {
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    feats [anon_sasl2 ANONYMOUS {SCRAM-SHA-256-PLUS PLAIN ANONYMOUS} [pow_feat 00 " prefix='pp'"]]
+    set r [list [llength [out]] [::tacky::xmpp::session::Dget $::arig::S liveness dial_deadline]]
+    {*}[dict get $::pow_stub done] pp12345
+    set w [out]
+    lassign [anon_authenticate [lindex $w 0]] kids init
+    lappend r [shape $w] $kids $init \
+        [expr {[::tacky::xmpp::session::Dget $::arig::S liveness dial_deadline] ne ""}]
+    el [anon_bound guest-0123456789abcdef@example.test/abc]
+    set ev [notable]
+    lappend r [lmap e [of $ev pow] {dict get $e state}] [dict get [lindex [of $ev ready] 0] jid] [dict get [st link] sasl2]
+} -cleanup pow_stub_remove -result {0 {} authenticate:ANONYMOUS {initial-response user-agent bind} pow:pp:00:12345 1 {solving solved} guest-0123456789abcdef@example.test/abc 1}
+
+test anonymous-sasl2-pow-solved-for-real {the real solver over SASL2: the trace's digest ends with the suffix} -body {
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    feats [anon_sasl2 ANONYMOUS {ANONYMOUS} [pow_feat 0a " prefix='q7Zr'"]]
+    arig::until {[llength [set w [out]]] > 0}
+    set trace [initial [lindex $w 0]]
+    list [shape $w] [string match "pow:q7Zr:0a:*" $trace] [pow_ok $trace q7Zr 0a]
+} -result {authenticate:ANONYMOUS 1 1}
+
+test anonymous-sasl2-pow-refusals {over SASL2 a not-authorized <failure/> after a solution is pow-rejected, a temporary-auth-failure after one is no verdict on the proof (its own condition, a passing one), and a challenge this client will not solve ends with pow-required before anything is written} -body {
+    set r {}
+    foreach cond {not-authorized temporary-auth-failure} {
+        arig::new -anonymous 1 -username "" -password "" -autoreconnect 0
+        arig::open
+        feats [anon_sasl2 ANONYMOUS {ANONYMOUS} [pow_feat 0 " prefix='z'"]]
+        arig::until {[llength [out]] > 0}
+        el "<failure xmlns='$NS_SASL2'><$cond/></failure>"
+        lappend r [dict get [lindex [of [notable] auth_error] 0] condition]
+    }
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    feats [anon_sasl2 ANONYMOUS {ANONYMOUS} [pow_feat [string repeat 0 9] " prefix='p'"]]
+    lappend r [llength [out]] [dict get [lindex [of [notable] auth_error] 0] condition]
+} -result {pow-rejected temporary-auth-failure 0 pow-required}
+
+test anonymous-sasl2-plain-sasl-pow-too {with SASL2 offered without ANONYMOUS the proof of work goes with the RFC 6120 <auth/>, as before} -setup pow_stub_install -body {
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    feats [anon_sasl2 PLAIN {PLAIN ANONYMOUS} [pow_feat 00 " prefix='pp'"]]
+    set r [llength [out]]
+    {*}[dict get $::pow_stub done] pp7
+    set w [out]
+    lappend r [shape $w] [anon_trace $w]
+} -cleanup pow_stub_remove -result {0 auth:ANONYMOUS pow:pp:00:7}
 
 test anonymous-asks-for-acks-not-resumption {an anonymous session enables stream management without resume (a resume signs in first, as a new anonymous user, so the server finds no previous session while it keeps the old one, and its rooms' nick, waiting for one); another session asks for resumption as before} -body {
     set r {}

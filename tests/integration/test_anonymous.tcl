@@ -19,6 +19,12 @@
 # challenge is solved, conn <PowProgress> says so, and the guest signs in.
 # Without that image the case skips; the wire is also proved in-process
 # (tests/client/test_session_sasl.tcl's anonymous-pow-* cases).
+#
+# A rig whose server offers SASL2 to a stream naming no user (ejabberd with
+# anotherim-server's SASL2-anonymous patch, upstream after 26.09: run it as
+# XMPP_IMAGE and say so with XMPP_ANON_SASL2=1) runs `anonymousSasl2Rig`:
+# the guest signs in over SASL2 with Bind 2, never FAST. Every other case
+# runs over whichever the server offers; on 26.09 that is RFC 6120 SASL.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -38,6 +44,8 @@ namespace eval ::test::anonymous_int {
     ::tcltest::testConstraint anonymousRig [expr {$ANON ne ""}]
     ::tcltest::testConstraint anonymousPowRig [expr {$ANON ne ""
         && [info exists ::env(XMPP_ANON_POW)] && $::env(XMPP_ANON_POW) ne ""}]
+    ::tcltest::testConstraint anonymousSasl2Rig [expr {$ANON ne ""
+        && [info exists ::env(XMPP_ANON_SASL2)] && $::env(XMPP_ANON_SASL2) eq "1"}]
     ::tcltest::testConstraint noAnonymousRig [expr {$ANON eq ""
         && [info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "prosody"}]
 
@@ -248,6 +256,22 @@ namespace eval ::test::anonymous_int {
                 [dict get [lindex [set $v] 0] -difficulty] [jid domain $jid]
         } -result [list solving solved [expr {[info exists ::env(XMPP_ANON_POW)] ? $::env(XMPP_ANON_POW) : ""}] \
             $::test::anonymous_int::ANON]
+
+    test anonymous-int-signs-in-over-sasl2-with-bind-2 \
+        {on a server that offers SASL2 to a stream naming no user the guest signs in there: ANONYMOUS over SASL2 with an inline Bind 2 (no restart), no FAST token asked for, and the JID the <success/> names on the anonymous domain; a second guest after a logout the same way under another JID} \
+        {*}$common -constraints {withServer anonymousSasl2Rig} -body {
+            variable ANON
+            set r {}
+            foreach nick {Guest Other} {
+                set jid [dict get [guestUp $nick] -jid]
+                set link [dict get [[tacky client $ANON] conn status] link]
+                lappend r [dict get $link sasl_mechanism] [dict get $link sasl2] [dict get $link bind2] \
+                    [dict get $link fast] [jid domain $jid]
+                lappend jids $jid
+                tacky account remove -acc $ANON
+            }
+            lappend r [expr {[lindex $jids 0] ne [lindex $jids 1]}]
+        } -result [list ANONYMOUS 1 1 0 $::test::anonymous_int::ANON ANONYMOUS 1 1 0 $::test::anonymous_int::ANON 1]
 
     test anonymous-int-refused-where-the-server-offers-no-anonymous \
         {on a server whose domain offers no ANONYMOUS the guest's first connect ends with conn <AuthError> code NO_ANONYMOUS, and no other mechanism is tried} \

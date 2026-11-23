@@ -17,14 +17,20 @@
 #   5. PLAIN, only under TLS.
 #
 # An anonymous session (-anonymous 1, since 1.3.0-beta7) takes none of
-# these: it signs in with ANONYMOUS (RFC 4505) or not at all, over RFC 6120
-# SASL only -- never SASL2, Bind 2 or FAST, even when offered: ejabberd
-# 26.09 offers SASL2 only when the stream header's `from` names a user and
-# then holds the sign-in to that user, which an anonymous one never is
-# (the header carries no `from`, stream.tcl) -- its message empty ("=",
-# RFC 6120 6.4.2), and the JID it is bound to after the restart is the
-# server's choice (session.tcl's Ready checks the domain alone; ejabberd
-# names it with 16 or more digits).
+# these: it signs in with ANONYMOUS (RFC 4505) or not at all -- its message
+# empty ("=", RFC 6120 6.4.2) or the proof of work's trace (below) -- and
+# the JID it is bound to is the server's choice (session.tcl's Ready checks
+# the domain alone). Its header carries no `from` (stream.tcl). Since
+# 1.3.0-beta7 it signs in over XEP-0388 SASL2 with an inline XEP-0386 Bind 2
+# when the SASL2 offer lists ANONYMOUS (XEP-0388 1.0.4: to a stream naming
+# no user a server offers what it can provide without one; ejabberd with
+# the anotherim-server patch, upstream after 26.09), the <success/> naming
+# the JID it bound, and over RFC 6120 SASL with the bind after the restart
+# otherwise (ejabberd 26.09 offers SASL2 only to a header naming a user).
+# Never FAST (no token is presented or asked for), no XEP-0480 upgrade, no
+# resume, no <device/>, and a <user-agent/> id new at each sign-in; the
+# XEP-0440 rules of SASL2 are not applied (no credential to bind), nor
+# XEP-0509 pipelining (the proof of work's prefix is the stream's own).
 #
 # Proof of work before an anonymous session (mux docs/guests.md G2a,
 # `https://ns.another.im/pow/0`, since 1.3.0-beta7). Features carrying
@@ -474,6 +480,10 @@ proc ::tacky::xmpp::session::sasl::SelectBound {offered creds bindable cbtypes} 
 # them; RFC 6120 SASL is not either, the XEP leaving rule 4 undefined there
 # and rule 5 a SHOULD that `y` already answers.
 proc ::tacky::xmpp::session::sasl::Sasl2Rules {S offered cbtypes} {
+    # An anonymous sign-in sends no credential for a binding to keep: an
+    # offer of ANONYMOUS alone beside the server's types (ejabberd names
+    # them for its -PLUS on every stream) is no stripped one to refuse.
+    if {[Cfg $S -anonymous]} return
     set b [Bindable $S]
     if {[dict get $b exporter] eq "" && [dict get $b end-point] eq "" && ![dict get $b own-tls]} return
     set plus [lsearch -all -inline -glob $offered *-PLUS]
@@ -632,11 +642,18 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
     # The proof of work an anonymous session is asked for (the header).
     Put $S pow [Child $features pow $NS_POW]
     Put $S pow_sent 0
-    # An anonymous session never takes SASL2 (nor Bind 2 or FAST with it):
-    # ejabberd 26.09 offers SASL2 only to a stream whose header names a
-    # user and holds the sign-in to that user, which an anonymous one never
-    # is, so RFC 6120 SASL and the bind after the restart are its way in.
-    if {[Cfg $S -anonymous]} { set offer "" }
+    # An anonymous session takes SASL2 (with Bind 2, never FAST) only from
+    # an offer that lists ANONYMOUS: ejabberd 26.09 offers SASL2 only to a
+    # stream whose header names a user (an anonymous one names none) and
+    # lists ANONYMOUS under <mechanisms/> alone, so RFC 6120 SASL and the
+    # bind after the restart stay its way in there. An offer without
+    # ANONYMOUS beside a <mechanisms/> is left for that one; with nothing
+    # else offered, SASL2 is where the session says no-anonymous.
+    if {[Cfg $S -anonymous] && $offer ne ""
+            && "ANONYMOUS" ni [Offered $offer mechanism $NS_SASL2]
+            && [Child $features mechanisms $NS_SASL] ne ""} {
+        set offer ""
+    }
     set cbtypes [CbTypes $features]
     Put $S cbtypes $cbtypes
     # No restart follows a SASL2 sign-in: what else these offer stays the
@@ -711,7 +728,7 @@ proc ::tacky::xmpp::session::sasl::PowBegin {S pick} {
         return
     }
     Begun $S $pick
-    Note $S ANONYMOUS "" 0
+    Note $S ANONYMOUS "" [Take $S sasl2 0]
     # The connect watchdog waits for the solve (its own deadline bounds it).
     liveness::P $S dial_deadline ""
     set gen [Get $S generation]
@@ -752,6 +769,11 @@ proc ::tacky::xmpp::session::sasl::PowSolved {S gen prefix suffix n solution} {
     liveness::P $S dial_deadline [expr {$ct > 0 ? [tacky::core::stream now] + $ct : ""}]
     Put $S pow_sent 1
     set trace [encoding convertto utf-8 "pow:$prefix:$suffix:$counter"]
+    if {[Take $S sasl2 0]} {
+        Authenticate2 $S [Take $S offer] [dict create mech ANONYMOUS kind anonymous gs2 "" cbtype "" cb ""] \
+            $trace "" {}
+        return
+    }
     session::Send $S [E auth $NS_SASL [dict create mechanism ANONYMOUS] {} [Response $trace]]
 }
 
@@ -842,6 +864,13 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
             PickFailed $S $pick $popts
             return
         }
+        # The proof of work first, as over RFC 6120 SASL: the
+        # <authenticate/> goes out when it is solved (PowSolved).
+        if {[Take $S pow] ne ""} {
+            stream::Phase $S sasl
+            PowBegin $S $pick
+            return
+        }
         set initial [Initial $S $pick]
     } elseif {$token ne ""} {
         set m [dict get $token mechanism]
@@ -872,6 +901,24 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
     }
     stream::Phase $S sasl
     Begun $S $pick
+    Authenticate2 $S $offer $pick $initial $token $fastMechs
+}
+
+# The <authenticate/> of the mechanism PICK with its first message INITIAL
+# (the token TOKEN's proof for an HT one, "" when none is presented) and
+# what goes inline with it, answering OFFER (FASTMECHS its XEP-0484
+# mechanisms). An anonymous session's carries the trace (the proof of
+# work's, or none) as its initial response, a user agent naming no device
+# under a fresh id, and the bind; never a FAST token, a token request, an
+# upgrade or a resume.
+proc ::tacky::xmpp::session::sasl::Authenticate2 {S offer pick initial token fastMechs} {
+    variable NS_SASL2
+    variable NS_FAST
+    variable NS_SM
+    variable NS_UPGRADE
+    variable UPGRADES
+    set anonymous [Cfg $S -anonymous]
+    set inline [Child $offer inline $NS_SASL2]
     set name [dict get $pick mech]
 
     # Ask for a token on every password or OAuth login the server can issue
@@ -888,14 +935,18 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
         lappend kids [E initial-response $NS_SASL2 {} {} [Response $initial]]
     }
     set ua [list [E software $NS_SASL2 {} {} [bind::Software $S]]]
-    if {[Cfg $S -device-name] ne ""} {
+    if {[Cfg $S -device-name] ne "" && !$anonymous} {
         lappend ua [E device $NS_SASL2 {} {} [Cfg $S -device-name]]
     }
-    lappend kids [E user-agent $NS_SASL2 [dict create id [UserAgent $S]] $ua]
+    # A guest's id is new at every sign-in: the device's own would tie
+    # its throwaway JIDs together on the server.
+    set uaid [expr {$anonymous ? [RandomUuid] : [UserAgent $S]}]
+    lappend kids [E user-agent $NS_SASL2 [dict create id $uaid] $ua]
     # Resume and bind together: the server resumes if it can and binds
     # afresh if it cannot (XEP-0386 §3.3). A resume the offer has no room
     # for (no inline <sm/>) waits for the post-authentication features.
-    if {[Child $inline sm $NS_SM] ne "" && [sm::Resumable $S]} {
+    # An anonymous sign-in is a new user, with nothing to resume (sm.tcl).
+    if {!$anonymous && [Child $inline sm $NS_SM] ne "" && [sm::Resumable $S]} {
         set resume [sm::Request $S]
         if {$resume ne ""} { lappend kids $resume }
     }
@@ -912,7 +963,7 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
     # XEP-0480: with the password in hand, let the server keep the hashes it
     # offers to upgrade to. Never on a token login (no password to derive
     # from) or an OAuth one (which does not prove the password).
-    if {$token eq "" && [Cfg $S -password] ne "" && $name ni {OAUTHBEARER X-OAUTH2}} {
+    if {!$anonymous && $token eq "" && [Cfg $S -password] ne "" && $name ni {OAUTHBEARER X-OAUTH2}} {
         set asked {}
         foreach u [Children $offer upgrade $NS_UPGRADE] {
             set u [string trim [dict get $u body]]
@@ -943,6 +994,16 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
 # the Rust session gave it until 2026-10-21; that one nibble is all that
 # changed, and a FAST token a server keyed on the old id is refused once and
 # the password signs in again.
+# A random UUID v4 (RFC 9562), for an anonymous session's <user-agent/>.
+proc ::tacky::xmpp::session::sasl::RandomUuid {} {
+    binary scan [tacky::crypto::random 16] cu* b
+    lset b 6 [expr {([lindex $b 6] & 0x0f) | 0x40}]
+    lset b 8 [expr {([lindex $b 8] & 0x3f) | 0x80}]
+    set hex [binary encode hex [binary format cu* $b]]
+    return [join [list [string range $hex 0 7] [string range $hex 8 11] [string range $hex 12 15] \
+        [string range $hex 16 19] [string range $hex 20 31]] -]
+}
+
 proc ::tacky::xmpp::session::sasl::UserAgent {S} {
     set id [Cfg $S -user-agent-id]
     if {$id ne ""} { return $id }
@@ -1300,27 +1361,7 @@ proc ::tacky::xmpp::session::sasl::Success {S node} {
 proc ::tacky::xmpp::session::sasl::Failure {S node} {
     set cond [Condition $node]
     set kind [Take $S kind]
-    # An anonymous session's proof of work (the header): refused after one
-    # was sent (not-authorized, or a text naming the proof of work), or
-    # asked for by the refusal's text. Any other refusal after a solution
-    # -- mod_guests' temporary-auth-failure "too many guests, try again
-    # later", its per-address rate -- is no verdict on the proof and takes
-    # the usual way (Refused: a passing condition is retried).
-    if {$kind eq "anonymous"} {
-        set t [Child $node text]
-        set text [expr {$t eq "" ? "" : [string trim [dict get $t body]]}]
-        if {[Take $S pow_sent 0]
-                && ($cond eq "not-authorized" || [string match -nocase "*proof of work*" $text])} {
-            Put $S mech ""
-            Fail $S "authentication failed: the server refused the proof of work ($cond[expr {$text ne "" ? ": $text" : ""}])" pow-rejected
-            return
-        }
-        if {[string match -nocase "*proof of work required*" $text]} {
-            Put $S mech ""
-            Fail $S "authentication failed: the server requires a proof of work ($text)" pow-required
-            return
-        }
-    }
+    if {[PowFailure $S $node $cond $kind]} return
     if {[Take $S mech] eq ""} {
         Refused $S $cond
         return
@@ -1337,6 +1378,32 @@ proc ::tacky::xmpp::session::sasl::Failure {S node} {
         return
     }
     Refused $S $cond
+}
+
+# An anonymous session's proof of work (the header), from a <failure/>
+# NODE (RFC 6120's or SASL2's) naming COND to a mechanism of KIND: refused
+# after one was sent (not-authorized, or a text naming the proof of work),
+# or asked for by the refusal's text; 1 when it ended the authentication so.
+# Any other refusal after a solution -- mod_guests' temporary-auth-failure
+# "too many guests, try again later", its per-address rate -- is no verdict
+# on the proof and takes the usual way (Refused: a passing condition is
+# retried).
+proc ::tacky::xmpp::session::sasl::PowFailure {S node cond kind} {
+    if {$kind ne "anonymous"} { return 0 }
+    set t [Child $node text]
+    set text [expr {$t eq "" ? "" : [string trim [dict get $t body]]}]
+    if {[Take $S pow_sent 0]
+            && ($cond eq "not-authorized" || [string match -nocase "*proof of work*" $text])} {
+        Put $S mech ""
+        Fail $S "authentication failed: the server refused the proof of work ($cond[expr {$text ne "" ? ": $text" : ""}])" pow-rejected
+        return 1
+    }
+    if {[string match -nocase "*proof of work required*" $text]} {
+        Put $S mech ""
+        Fail $S "authentication failed: the server requires a proof of work ($text)" pow-required
+        return 1
+    }
+    return 0
 }
 
 # The <failure/> that ends an OAuth mechanism. On a discovery dial it is the
@@ -1381,6 +1448,7 @@ proc ::tacky::xmpp::session::sasl::Failure2 {S node} {
     iap::Done $S
     set cond [Condition $node]
     set kind [Take $S kind]
+    if {[PowFailure $S $node $cond $kind]} return
     if {[Take $S mech] eq ""} {
         Refused $S $cond
         return
@@ -1539,6 +1607,9 @@ proc ::tacky::xmpp::session::sasl::Success2 {S node} {
     # the token in its <success/> is dropped with it, as the Rust session's
     # queued event was, and never reaches the host after its auth_error.
     if {![Get $S conn]} return
+    # An anonymous session asked for no token and keeps none, whatever the
+    # server put in its <success/>.
+    if {[Cfg $S -anonymous]} return
     # A <token/> naming no token is none: a login that presented its token
     # with invalidate is told it is spent all the same.
     if {$token ne "" && [dict exists $token attrs token] && [dict get $token attrs token] ne ""} {

@@ -125,9 +125,14 @@ Host-visible
   `account set -nick` changes it. `account get` answers `anonymous` and
   `nick`, and both it and `<Ready>` say `guest`: the account's every
   MUX join (native, voice, or a channel joined as a MUC room) carries
-  MUX's `<guest/>`. The sign-in is RFC 6120 SASL with no `from` in the
-  stream header, never SASL2, Bind 2 or FAST (ejabberd 26.09 offers
-  SASL2 only to a header naming a user). A server that offers no
+  MUX's `<guest/>`. The stream header names no `from`; the sign-in is
+  XEP-0388 SASL2 with an inline XEP-0386 Bind 2 (one round trip, no
+  restart) where the SASL2 offer lists ANONYMOUS (ejabberd with
+  anotherim-server's patch, upstream after 26.09), else RFC 6120 SASL
+  and the bind (ejabberd 26.09 offers SASL2 only to a header naming a
+  user); never FAST, no XEP-0480 upgrade, no XEP-0509 pipelining, and
+  over SASL2 a user agent naming no device under an id new at each
+  sign-in. A server that offers no
   ANONYMOUS ends the first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
   field, "" for every other refusal): guests cannot join there. A
   host's call that would publish or register the guest at the server
@@ -145,7 +150,8 @@ Host-visible
 - A server that asks an anonymous login for a proof of work first
   (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
   prefix='PREFIX'>SUFFIX</pow>` beside the mechanisms, mod_register_pow's
-  SHA-256 hashcash) has it solved with
+  SHA-256 hashcash) has it solved, before the SASL2 `<authenticate/>` as
+  before the RFC 6120 `<auth/>`, with
   `tacky::hashcash` in event-loop slices, at most 8 hex digits and 90 s, the connect
   timeout waiting, and the ANONYMOUS trace is `pow:PREFIX:SUFFIX:COUNTER`; new
   event `conn <PowProgress>` (`state` solving, progress, solved, failed;

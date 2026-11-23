@@ -210,10 +210,12 @@
 # -acc DOMAIN -anonymous 1 -nick N` makes an account that signs in to DOMAIN
 # with SASL ANONYMOUS (RFC 4505): no password, no token, the JID the server
 # assigns at each fresh bind (account <Ready> says it; conn <Bound> too) --
-# ejabberd names it with 16 or more digits on its own domain. The stream
-# header names no `from` and the sign-in is RFC 6120 SASL, then the bind:
-# never SASL2, Bind 2 or FAST, which ejabberd 26.09 offers only to a stream
-# naming a user and holds to that user (sasl.tcl). The server may well let
+# ejabberd names it with 16 or more digits on its own domain, or as its
+# anonymous_username says. The stream header names no `from`; the sign-in
+# is SASL2 with an inline Bind 2 where the SASL2 offer lists ANONYMOUS
+# (since 1.3.0-beta7: ejabberd with anotherim-server's patch, upstream after
+# 26.09), else RFC 6120 SASL and the bind (ejabberd 26.09 offers SASL2 only
+# to a stream naming a user); never FAST (sasl.tcl). The server may well let
 # a guest publish to its PEP for the session (ejabberd purges it at logout);
 # the client publishes nothing: a host's call that would (push set_target,
 # vcard set_nick, avatar publish, nick publish) is refused with errorcode
