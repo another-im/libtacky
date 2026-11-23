@@ -166,6 +166,9 @@ USERS=(
   # test_muc_rejoin.tcl: the account whose link fails, and the rooms' owner.
   "mucjoina:mucjoinapass"
   "mucjoinb:mucjoinbpass"
+  # test_room_resume.tcl: the account whose link is cut, and the rooms' owner.
+  "roomresa:roomresapass"
+  "roomresb:roomresbpass"
   # test_account_password.tcl: an account whose password that suite
   # changes (and changes back).
   "pwchange:pwchangepass"
