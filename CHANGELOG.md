@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+Fixes
+- A bounce from our own JID and a stanza the server refused find their
+  chats through chat_message_pending, not by reading every row of the
+  account.
+
 ## 1.3.0-rc2 — 2026-11-24
 
 The 1.3 line's second release candidate: profile covers; a MUX room's

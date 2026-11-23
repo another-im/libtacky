@@ -1329,9 +1329,11 @@ snit::type tacky_messagestore {
 
     # The chats holding a pending row of ours with this own id (a stanza
     # the session refused after it was queued names no chat of its own).
+    # By chat_message_pending: for the DISTINCT the planner walked the
+    # account's key in chat order instead, every row of the account.
     method pendingChatsOf {ownId} {
         if {$ownId eq ""} { return {} }
-        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+        Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_pending
             WHERE account_id=$account AND own_id != '' AND own_id=$ownId
               AND kind='message' AND server_status='pending'}
     }
@@ -5022,10 +5024,11 @@ snit::type tacky_messagestore {
     # peer's side comes after our server's ack.
     # The chats holding a send of ours under $ownId that a bounce may still
     # fail: pending, or acked ('') and stamped at $since or later
-    # (message.tcl OwnBounceChat). Since 1.3.0.
+    # (message.tcl OwnBounceChat). Since 1.3.0. By chat_message_pending,
+    # as pendingChatsOf.
     method ownIdChats {ownId since} {
         set since [Int $since]
-        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+        Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_pending
             WHERE account_id=$account AND own_id != '' AND own_id=$ownId
               AND kind='message'
               AND (server_status='pending' OR (server_status='' AND timestamp >= $since))}

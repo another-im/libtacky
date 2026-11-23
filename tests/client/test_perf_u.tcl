@@ -158,4 +158,44 @@ test perf-u02-the-invite-tidy-reads-the-invites-once \
                 AND raw_xml LIKE '%<password>[hidden]</password>%'}]
     } -result {1 0 0 3}
 
+# U03: ownIdChats, pendingChatsOf
+
+# Our sends under own id `dup` in three chats: pending, acked at 5000 s,
+# acked at 1000 s (before the bounce's floor).
+proc u03_sends {} {
+    foreach {chat ts status} {
+        a@example.com 5000000000 pending
+        b@example.com 5000000000 ""
+        c@example.com 1000000 ""
+    } {
+        store store [list [u_msg chat_jid $chat timestamp $ts from_jid juliet@example.com \
+            own_id dup server_status $status]]
+    }
+}
+
+test perf-u03-own-id-chats-take-the-pending-index \
+    {the chats a bounce or a refusal may fail are looked up by chat_message_pending, not by the account's key} \
+    {*}$u_common -body {
+        u03_sends
+        lmap p [u_plans [u_db] {
+            store ownIdChats dup 4000000000
+            store pendingChatsOf dup
+        }] { string match {*USING INDEX chat_message_pending *} $p }
+    } -result {1 1}
+
+test perf-u03-own-id-chats-cost-the-same-beside-a-big-account \
+    {the chats holding a send under an own id cost the same beside 3,000 rows of other chats as beside 30} \
+    {*}$u_common -body {
+        u03_sends
+        set sizes {}
+        foreach n {30 3000} {
+            u_fill o$n@example.com $n 2000000000
+            set got {}
+            lappend sizes [u_ops [u_db] {
+                set got [list [store ownIdChats dup 4000000000] [store pendingChatsOf dup]]
+            }]
+        }
+        list {*}$got [u_flat {*}$sizes]
+    } -result {{a@example.com b@example.com} a@example.com flat}
+
 cleanupTests
