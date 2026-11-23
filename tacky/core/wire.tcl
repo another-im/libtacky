@@ -295,6 +295,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
         avatar_meta {bytes int width int height int}
+        cover_meta  {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int expires int}
         activity    {received int expires int}
@@ -584,6 +585,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         avatar/metadata         avatar_meta
         avatar/data             base64
         avatar/inject           string
+        cover/metadata          cover_meta
+        cover/data              base64
         nick/get                string
         mood/get                mood
         mood/list               {list mood}
@@ -850,6 +853,7 @@ snit::type ::tacky::core::wire::jsonify_type {
     -argschemas {
         avatar/publish          {data base64 png base64}
         avatar/inject           {data base64}
+        cover/publish           {data base64}
         storage/unlock          {key base64 deviceKey base64 mainKey base64 mainDeviceKey base64}
         storage/set_pin         {deviceKey base64 mainDeviceKey base64}
         storage/set_device_key  {key base64 mainKey base64}

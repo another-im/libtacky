@@ -80,6 +80,9 @@ namespace eval ::tacky::core::wire {
             bound_jid network_changed pull resume set_active set_online
             suspend
         }
+        cover {
+            data disable invisible metadata publish refresh visible
+        }
         debugtap {
             off on write
         }
@@ -447,6 +450,13 @@ namespace eval ::tacky::core::wire {
         conn/pull {acc event}
         conn/set_active {active}
         conn/set_online {online}
+        cover/data {acc hash}
+        cover/disable {acc}
+        cover/invisible {acc jid}
+        cover/metadata {acc jid}
+        cover/publish {acc data}
+        cover/refresh {acc jid}
+        cover/visible {acc jid}
         debugtap/off {tap}
         debugtap/write {stanza tap}
         disco/info {acc jid}
@@ -996,6 +1006,7 @@ namespace eval ::tacky::core::wire {
         color/of {lightness double saturation double}
         conn/set_active {active bool}
         conn/set_online {online bool}
+        cover/publish {height int width int}
         debugtap/off {tap int}
         debugtap/write {tap int}
         ephemeral/set_timer {seconds int}
@@ -1285,6 +1296,13 @@ namespace eval ::tacky::core::wire {
         conn/set_active {acc jid}
         conn/set_online {acc jid}
         conn/suspend {acc jid}
+        cover/data {acc jid}
+        cover/disable {acc jid}
+        cover/invisible {acc jid jid jid}
+        cover/metadata {acc jid jid jid}
+        cover/publish {acc jid}
+        cover/refresh {acc jid jid jid}
+        cover/visible {acc jid jid jid}
         debugtap/on {acc jid}
         disco/info {acc jid jid jid}
         disco/items {acc jid jid jid}

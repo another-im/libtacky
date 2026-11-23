@@ -3,6 +3,12 @@
 ## Unreleased
 
 Host-visible
+- Profile covers (`https://ns.another.im/cover/0`, docs/protocol/cover-0.md):
+  module `cover` with `publish`, `disable`, `metadata`, `data`, `refresh`,
+  `visible`, `invisible` and `<Update>`, type `CoverMeta`. The picture is
+  published as an avatar is (a data and a metadata PEP node, at most
+  72 KiB, any image type) under the profile's visibility; contacts' covers
+  arrive by `+notify` and are fetched while shown, our own always.
 - `bookmarks set_listed -jid ROOM -channels {JID ..}` and Bookmark.listed:
   the MUX room's other channels a chat list shows as rows of their own,
   kept in the room's bookmark (`https://ns.another.im/chatlist-channels/0`,
