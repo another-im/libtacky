@@ -539,8 +539,14 @@ impl Device {
                     ProcessedMessageContent::StagedCommitMessage(staged) if staged.add_proposals().next().is_some() => {
                         return Err(Error("refused: a commit that adds a member".into()));
                     }
+                    ProcessedMessageContent::StagedCommitMessage(staged) => {
+                        ds::commit_allowed(group, &sender, staged).map_err(|why| Error(format!("refused: {why}")))?;
+                    }
                     ProcessedMessageContent::ProposalMessage(p) if matches!(p.proposal(), Proposal::Add(_)) => {
                         return Err(Error("refused: an add proposal".into()));
+                    }
+                    ProcessedMessageContent::ProposalMessage(p) => {
+                        ds::proposal_allowed(group, p.sender(), p.proposal()).map_err(|why| Error(format!("refused: {why}")))?;
                     }
                     _ => {}
                 }

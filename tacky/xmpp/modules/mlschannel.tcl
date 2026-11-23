@@ -66,6 +66,10 @@ snit::type tacky_mls_channel {
     typevariable READY_WAIT_MS 20000
     # How often a join refused for its epoch (conflict) is tried again.
     typevariable JOIN_TRIES 5
+    # The service's rate (mls-1 §10a): a retry after a conflict waits this
+    # long at least, one refused for its rate BACKOFF_MS doubled each time.
+    typevariable RETRY_MS 2000
+    typevariable BACKOFF_MS 5000
     # An archive page.
     typevariable PAGE 50
     # A commit of ours the service did not answer in time is dropped.
@@ -133,6 +137,14 @@ snit::type tacky_mls_channel {
     # channel -> {{JID FRAME-KEY} ...}: keys whose occupant id the list
     # read so far does not name, looked at again once it is read anew.
     variable KeysWaiting {}
+    # channel -> {JID nick ...}: the participant list's nick for each JID
+    # (a row's nick comes from its vouched JID, the A7 review's M3).
+    variable JidNicks {}
+    # channel -> the epoch its disco#info said last.
+    variable LastInfo {}
+    # channel -> {{identity index key} ...}: our voice frame keys due while
+    # the group was verifying, sent once it is ready (M5).
+    variable KeysOut {}
 
     constructor args {
         $self configurelist $args
@@ -142,6 +154,8 @@ snit::type tacky_mls_channel {
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self mux:<Joined> [mymethod OnRoomJoined]
         $client bus subscribe $self mux:<Left> [mymethod OnRoomLeft]
+        # A trust decision changes what our own policy declines (H2).
+        $client bus subscribe $self omemo:<TrustChanged> [mymethod OnTrustChanged]
     }
 
     destructor {
@@ -163,14 +177,15 @@ snit::type tacky_mls_channel {
 
     method Fresh {} {
         dict create group "" sender "" max 300 history since-join hfm 0 state none \
-            joined -1 after "" removed 0 error "" room "" updated 0 requires {} joined_at 0
+            joined -1 after "" removed 0 error "" room "" updated 0 requires {} joined_at 0 \
+            pinned 0 lock "" pending {}
     }
 
     method SaveChannels {} {
         set out {}
         dict for {c v} $Channels {
             dict set out $c [dict filter $v key group sender max history hfm state joined after \
-                removed room updated requires joined_at]
+                removed room updated requires joined_at pinned lock pending]
         }
         catch {$mls Store channels $out}
     }
@@ -192,7 +207,7 @@ snit::type tacky_mls_channel {
     method IsChannel {jid} {
         if {[catch {jid norm [jid bare $jid]} jid]} { return 0 }
         expr {[dict exists $Channels $jid] && [dict get $Channels $jid group] ne ""
-            && [dict get $Channels $jid state] ne "off"}
+            && ([dict get $Channels $jid state] ne "off" || [dict get $Channels $jid pinned])}
     }
 
     method Handles {jid} { $self IsChannel $jid }
@@ -215,21 +230,38 @@ snit::type tacky_mls_channel {
         set info [$self InfoOf $stanza]
         if {$info eq ""} {
             if {[dict exists $Channels $c] && [dict get $Channels $c state] ne "off"} {
-                $self Off $c
+                # Never a silent downgrade (the A7 review's H3, mls-1 §9): a
+                # channel this device was in is locked until the user says.
+                if {[dict get $Channels $c pinned]} {
+                    $self Lock $c off ""
+                } else {
+                    $self Off $c
+                }
             }
             if {$command ne ""} { {*}$command 0 }
             return
         }
         set v [$self Get $c]
         if {[dict get $v group] ne "" && [dict get $v group] ne [dict get $info group]} {
-            # A group id that changed (MLS off and on again): the old group
-            # is gone.
+            if {[dict get $v pinned]} {
+                # Another group under the same channel: locked, the old
+                # group kept, until the user takes the new one (H3).
+                $self Lock $c regroup $info
+                if {$command ne ""} { {*}$command 0 }
+                return
+            }
             catch {tacky::mls::call delete [$mls Device] [binary decode base64 [dict get $v group]]}
             dict set v joined -1
             dict set v state none
             dict set v after ""
         }
+        if {[dict get $v state] eq "locked"} {
+            dict set Channels $c $v
+            if {$command ne ""} { {*}$command 0 }
+            return
+        }
         foreach k {group sender max history hfm requires} { dict set v $k [dict get $info $k] }
+        dict set LastInfo $c [dict get $info epoch]
         if {[dict get $v state] eq "off"} { dict set v state none }
         catch {dict set v room [$client mux RoomOf $c]}
         dict set Channels $c $v
@@ -286,6 +318,52 @@ snit::type tacky_mls_channel {
         $self Tell $c
     }
 
+    # The channel's encryption turned off (WHY off: a disabled row or
+    # disco#info without the requirement) or its group replaced (WHY
+    # regroup, INFO the new fields), on a channel this device was in: the
+    # group kept, nothing sent or joined, the host told; channel_unlock is
+    # the user's confirmation (the A7 review's H3, mls-1 §9).
+    method Lock {c why info} {
+        if {[$self Get $c state] eq "locked"} return
+        jlog warn "mls: $c: its encryption was [expr {$why eq "off" ? "turned off" : "replaced"}]; locked until the user confirms"
+        $self Set $c state locked lock $why pending $info error [expr {$why eq "off"
+            ? "Encryption was turned off by the owner" : "The channel's encryption group was replaced"}]
+        $self SaveChannels
+        $self Release $c
+        $self Notice $c locked [dict create reason $why]
+        $self Tell $c
+    }
+
+    # The user confirmed a locked channel: turned off, it is a plaintext
+    # channel from now on (the pin dropped); regrouped, the old group goes
+    # and the new one is joined.
+    method Unlock {c} {
+        if {[$self Get $c state] ne "locked"} { error "not_locked" }
+        set why [$self Get $c lock]
+        set info [$self Get $c pending]
+        set g [$self Get $c group]
+        if {$g ne ""} { catch {tacky::mls::call delete [$mls Device] [binary decode base64 $g]} }
+        $mls Save
+        if {$why eq "off"} {
+            $self Set $c pinned 0 lock "" pending {} error ""
+            $self Off $c
+            return
+        }
+        set v [$self Get $c]
+        foreach k {group sender max history hfm requires} {
+            if {[dict exists $info $k]} { dict set v $k [dict get $info $k] }
+        }
+        dict set v state none
+        dict set v joined -1
+        dict set v after ""
+        dict set v lock ""
+        dict set v pending {}
+        dict set v error ""
+        dict set Channels $c $v
+        $self SaveChannels
+        $self Join $c
+    }
+
     # -- status --------------------------------------------------------------------
 
     method GroupId {c} { binary decode base64 [$self Get $c group] }
@@ -302,17 +380,29 @@ snit::type tacky_mls_channel {
         set d [$mls Device]
         set out {}
         foreach {i identity key} [tacky::mls::call leaves $d [$self GroupId $c]] {
-            lassign [$mls Classify $identity $key] state jid dev
-            if {$state eq "ok" && ![$mls Allowed $jid $dev]} { set state bad }
-            if {$state eq "ok"} {
-                switch -- [$self Member $c $jid] {
-                    wait { set state unpinned }
-                    no { set state bad }
-                }
-            }
-            lappend out $i $state $jid $dev
+            lappend out $i {*}[$self Verdict $c $identity $key]
         }
         return $out
+    }
+
+    # A leaf's verdict: {VERDICT JID DEV}, VERDICT ok, unpinned (being
+    # judged), untrusted (its credential checks but this device's own trust
+    # policy declines it: our sends hold, the rows are marked, nobody is
+    # asked to remove it; the A7 review's H2), gone (off its JID's device
+    # list) or bad (the credential does not verify, names no device, or its
+    # JID is not in the channel's participant list).
+    method Verdict {c identity key} {
+        lassign [$mls Classify $identity $key] state jid dev
+        if {$state eq "ok" && ![$mls Allowed $jid $dev]} {
+            set state [expr {[$mls Gone $jid $dev] ? "gone" : "untrusted"}]
+        }
+        if {$state in {ok untrusted}} {
+            switch -- [$self Member $c $jid] {
+                wait { set state unpinned }
+                no { set state bad }
+            }
+        }
+        list $state $jid $dev
     }
 
     # Whether $jid is in the channel's participant list (mls-1 §8): ok, no,
@@ -388,6 +478,11 @@ snit::type tacky_mls_channel {
         }
         dict set Members $c [dict create jids $jids at [clock milliseconds] asking 0]
         dict set Occupants $c $occs
+        set byJid {}
+        foreach p [dict getdef $result participants {}] {
+            if {[dict exists $p jid] && [dict getdef $p nick ""] ne ""} { dict set byJid [dict get $p jid] [dict get $p nick] }
+        }
+        dict set JidNicks $c $byJid
         set waiting [dict getdef $KeysWaiting $c {}]
         dict unset KeysWaiting $c
         foreach w $waiting { catch {$self OnFrameKey $c {*}$w 1} }
@@ -417,23 +512,29 @@ snit::type tacky_mls_channel {
         set people {}
         set unvouched 0
         set epoch 0
-        if {$has && $state in {ready compromised verifying}} {
+        set untrusted 0
+        set auth ""
+        if {$has && $state in {ready compromised verifying untrusted locked}} {
             foreach {i verdict jid dev} [$self Judge $c] {
                 incr devices
-                if {$verdict eq "ok"} { dict set people $jid 1 } else { incr unvouched }
+                if {$verdict in {ok untrusted}} { dict set people $jid 1 } else { incr unvouched }
+                if {$verdict eq "untrusted"} { incr untrusted }
             }
             set epoch [lindex [tacky::mls::call epoch [$mls Device] [$self GroupId $c]] 0]
+            # For a comparison out of band (a fork, the A7 review's L9).
+            catch {set auth [binary encode hex [lindex [tacky::mls::call epoch_authenticator [$mls Device] [$self GroupId $c]] 0]]}
         }
         dict create jid $c state $state epoch $epoch devices $devices people [dict size $people] \
             unvouched $unvouched joined_epoch [dict get $v joined] joined_at [dict get $v joined_at] \
             max_devices [dict get $v max] \
             history [dict get $v history] history_from_members [dict get $v hfm] \
-            error [dict get $v error]
+            error [dict get $v error] untrusted $untrusted authenticator $auth \
+            lock [dict get $v lock]
     }
 
     method Tell {c} {
         set st [$self Status $c]
-        if {[dict exists $Waiters $c] && [dict get $st state] in {ready failed compromised removed left off}} {
+        if {[dict exists $Waiters $c] && [dict get $st state] in {ready failed compromised removed left off locked untrusted}} {
             set ok [expr {[dict get $st state] eq "ready"}]
             set ws [dict get $Waiters $c]
             dict unset Waiters $c
@@ -467,7 +568,7 @@ snit::type tacky_mls_channel {
             set verified [expr {![catch {$client omemo handle} h] && $h ne ""
                 && ![catch {::tacky_pte_seal::OwnDeviceVerified $h $jid $dev} v] && $v}]
             lappend out [dict create jid $jid device $dev fingerprint $fp trust $trust \
-                verified $verified vouched [expr {$verdict eq "ok"}] leaf $i]
+                verified $verified vouched [expr {$verdict in {ok untrusted}}] leaf $i]
         }
         return $out
     }
@@ -527,6 +628,7 @@ snit::type tacky_mls_channel {
             disabled "End-to-end encryption was turned off"
             unvouched "A device that is not verified joined the channel"
             refused "The channel's service did what it may not; nothing is sent there"
+            locked "The channel's encryption was turned off or replaced; nothing is sent until you confirm"
         } $kind]
         set msg [dict create timestamp [clock microseconds] chat_jid $chat from_jid "" \
             body $body server_status "" notice $notice]
@@ -571,6 +673,12 @@ snit::type tacky_mls_channel {
     method Joining {c tries isMls} {
         if {!$isMls} {
             dict unset Busy $c
+            return
+        }
+        # A channel requiring what this client lacks besides MLS is not
+        # joined (mls-1 note 96eb81c: unknown requires vars refused).
+        if {![catch {$client mux Missing $c} missing] && [llength $missing]} {
+            $self Fail $c "The channel needs features this app lacks: [join $missing {, }]"
             return
         }
         $client iq request -type get -to $c -payload [j group-info -ns $NS] \
@@ -704,9 +812,15 @@ snit::type tacky_mls_channel {
         set cond [dict get [stanza_error $stanza] condition]
         catch {tacky::mls::call delete $d $g}
         $mls Save
-        if {$cond eq "conflict" && $tries + 1 < $JOIN_TRIES} {
+        # The service counts every attempt (mls-1 §10a: one commit per
+        # 2 s, 30 a minute): a conflict is tried again after RETRY_MS and
+        # a bit; a rate refusal (resource-constraint, type wait) backs off.
+        set wait [expr {[xsearch $stanza error -get @type] eq "wait" || $cond eq "resource-constraint"}]
+        if {($cond eq "conflict" || $wait) && $tries + 1 < $JOIN_TRIES} {
             dict unset Busy $c
-            $self Join $c [expr {$tries + 1}]
+            set ms [expr {$wait ? $BACKOFF_MS * (1 << $tries) : $RETRY_MS + int(rand() * 1000)}]
+            $self Set $c state joining
+            after $ms [list catch [mymethod Join $c [expr {$tries + 1}]]]
             return
         }
         $self Fail $c [$self Refusal $stanza "The channel did not take the join"]
@@ -741,14 +855,17 @@ snit::type tacky_mls_channel {
         set cond [dict get [stanza_error $stanza] condition]
         dict unset Busy $c
         if {$cond eq "conflict"} {
-            # Another device made it first: joined like anyone else.
-            $self Join $c 1
+            # Another device made it first: joined like anyone else, after
+            # the service's rate allows (RETRY_MS).
+            after [expr {$RETRY_MS + int(rand() * 1000)}] [list catch [mymethod Join $c 1]]
             return
         }
         $self Fail $c [$self Refusal $stanza "The channel did not take its group"]
     }
 
     method Joined {c} {
+        # "Was MLS": a downgrade from now on needs the user (H3).
+        $self Set $c pinned 1 removed 0
         # Its live wire is the room's subscription at level all (mls-1
         # §6.1; mentions the service cannot read): set, whatever the host
         # asked at the room's join.
@@ -816,26 +933,33 @@ snit::type tacky_mls_channel {
         set waiting 0
         set me [$self Me]
         set mine [$mls MyDev]
+        set untrusted 0
         foreach {i state jid dev} [$self Judge $c] {
             switch -- $state {
                 ok {}
+                untrusted { incr untrusted }
                 unpinned {
                     set waiting 1
                     $mls PinLeaf $c $jid $dev
                 }
-                default { lappend bad $i $jid $dev }
+                gone { lappend bad $i $jid $dev gone }
+                default { lappend bad $i $jid $dev unvouched }
             }
         }
         set senderOk [$self SenderOk $c]
         set was [$self Get $c state]
-        # A fault of the service's (Compromised) stays until a leave.
+        # A fault of the service's (Compromised) stays until a leave; a
+        # lock until the user confirms.
         if {$was eq "compromised" && [string match "The channel's service*" [$self Get $c error]]} return
+        if {$was eq "locked"} return
         if {!$senderOk} {
             set state compromised
         } elseif {[llength $bad]} {
             set state compromised
         } elseif {$waiting} {
             set state verifying
+        } elseif {$untrusted} {
+            set state untrusted
         } else {
             set state ready
         }
@@ -843,11 +967,9 @@ snit::type tacky_mls_channel {
         # Each unvouched leaf asked out once an epoch; one of our own JID
         # whose device OMEMO no longer lists, as gone.
         set rep [dict getdef $Reported $c {}]
-        foreach {i jid dev} $bad {
+        foreach {i jid dev reason} $bad {
             if {[dict exists $rep $epoch/$i]} continue
             dict set rep $epoch/$i 1
-            set reason unvouched
-            if {$jid eq $me && $dev != $mine && [$mls Gone $jid $dev]} { set reason gone }
             $client iq request -type set -to $c -payload [j remove -ns $NS -leaf $i {
                 j reason -body $reason
             }] -command [list apply {{args} {}}]
@@ -856,8 +978,20 @@ snit::type tacky_mls_channel {
         }
         dict set Reported $c $rep
         $self SaveChannels
-        if {$state eq "ready"} { $self Release $c }
+        if {$state eq "ready"} {
+            $self Release $c
+            $self FlushKeys $c
+        } elseif {$state eq "compromised"} {
+            dict unset KeysOut $c
+        }
         if {$state ne $was || $state ne "ready"} { $self Tell $c }
+    }
+
+    # The voice frame keys queued while the group was verifying (M5).
+    method FlushKeys {c} {
+        set due [dict getdef $KeysOut $c {}]
+        dict unset KeysOut $c
+        foreach k $due { catch {$self SendFrameKey $c {*}$k} }
     }
 
     # -- the archive walk ----------------------------------------------------------
@@ -882,7 +1016,16 @@ snit::type tacky_mls_channel {
 
     method OnWalkPage {c result} {
         if {[dict exists $result error] && [dict get $result error] ne ""} {
-            jlog inform "mls: $c: the archive answered [dict get $result error]"
+            jlog warn "mls: $c: the archive answered [dict getdef $result error_condition [dict get $result error]]"
+            # The id we walk after is gone (retention, a reset floor): we
+            # cannot catch up; joined again (the A7 review's M4).
+            if {[dict getdef $result error_condition ""] eq "item-not-found"} {
+                dict unset Walks $c
+                $self Set $c after ""
+                $self SaveChannels
+                $self Rejoin $c
+                return
+            }
             $self WalkDone $c
             return
         }
@@ -917,6 +1060,19 @@ snit::type tacky_mls_channel {
         dict unset Walks $c
         foreach st $waiting { catch {$self Live $c $st} }
         $self Recount $c
+        # A walk that left us behind the channel's epoch (rows we were not
+        # given: a reset floor) is a dead end: joined again (M4).
+        if {[$self Has $c]} { $self Discover $c [mymethod BehindCheck $c] }
+    }
+
+    method BehindCheck {c isMls} {
+        if {!$isMls || ![$self Has $c] || [dict exists $Busy $c] || [dict exists $Walks $c]} return
+        set theirs [dict getdef $LastInfo $c -1]
+        set ours [lindex [tacky::mls::call epoch [$mls Device] [$self GroupId $c]] 0]
+        if {$theirs > $ours} {
+            jlog inform "mls: $c: the channel is at epoch $theirs, we at $ours after a walk; joining again"
+            $self Rejoin $c
+        }
     }
 
     # -- what comes from a channel -------------------------------------------------
@@ -1060,7 +1216,10 @@ snit::type tacky_mls_channel {
                 }
                 return ""
             }
-            proposal { $self OnProposal $c $m; return "" }
+            proposal {
+                if {[$self OnProposal $c $m] eq "later" && $sid ne ""} { dict unset Applied $c $sid }
+                return ""
+            }
             commit-needed { $self OnHint $c; return "" }
             enabled {
                 $self Notice $c enabled [dict create by [xsearch $m -get @by]]
@@ -1069,7 +1228,11 @@ snit::type tacky_mls_channel {
             }
             disabled {
                 $self Notice $c disabled [dict create by [xsearch $m -get @by]]
-                $self Off $c
+                if {[$self Get $c pinned]} {
+                    $self Lock $c off ""
+                } else {
+                    $self Off $c
+                }
                 return ""
             }
             app { return [$self OnApp $c $node $m $isMam] }
@@ -1098,14 +1261,19 @@ snit::type tacky_mls_channel {
             if {[catch {tacky::mls::call peek $bytes} p]} return
             set at [lindex $p 1]
         }
+        # A row of another group (an old one under this channel: a backup
+        # import, MLS off and on) is none of ours: skipped, no rejoin (L7).
+        if {![catch {tacky::mls::call peek $bytes} pk] && [lindex $pk 0] ne $g} { return }
         if {$at < $ours} return
         if {$at > $ours} {
             # A commit past our epoch: we missed one, the archive has it.
             if {!$isMam} { $self Walk $c }
             return later
         }
+        # The service stamps every handshake row: one without its stamp is
+        # its fault, refused as a wrong one (the A7 review's M1).
         set stamped [xsearch $m -get @from]
-        if {$stamped ne "" && [catch {jid norm $stamped} stamped]} { set stamped "-" }
+        if {$stamped eq "" || [catch {jid norm $stamped} stamped]} { set stamped "-" }
         set before [lmap {i id k} [tacky::mls::call leaves $d $g] { set id }]
         if {[catch {tacky::mls::call process_ds $d $bytes $stamped} got]} {
             # Our own commit, merged at its verdict, comes back here too.
@@ -1117,10 +1285,12 @@ snit::type tacky_mls_channel {
                 # nothing is sent, the channel says so.
                 $self Compromised $c [expr {[string match "*adds*" $got]
                     ? "The channel's service took a commit that adds a member"
-                    : "The channel's service gave a commit to another sender"}]
+                    : [string match "*stamped*" $got]
+                    ? "The channel's service gave a commit to another sender"
+                    : "The channel's service took a commit mls/1 forbids ([string range $got [string first refused: $got]+9 end])"}]
                 return
             }
-            jlog inform "mls: $c: a commit at our epoch does not apply ($got); joining again"
+            jlog warn "mls: $c: a commit at our epoch does not apply ($got); joining again"
             $self Rejoin $c
             return
         }
@@ -1159,11 +1329,16 @@ snit::type tacky_mls_channel {
         if {$bytes eq ""} return
         set d [$mls Device]
         set stamped [xsearch $m -get @from]
-        if {$stamped ne "" && [catch {jid norm $stamped} stamped]} { set stamped "-" }
+        if {$stamped eq "" || [catch {jid norm $stamped} stamped]} { set stamped "-" }
         if {[catch {tacky::mls::call process_ds $d $bytes $stamped} got]} {
             # A stale one (its epoch gone), our own, or an external one
-            # that is no Remove (tacky-mls refuses it): nothing kept.
-            jlog debug "mls: $c: a proposal not kept: $got"
+            # that is no Remove (tacky-mls refuses it): nothing kept. One
+            # of a later epoch is the walk's to bring again in its turn (M4).
+            jlog warn "mls: $c: a proposal not kept: $got"
+            if {![catch {tacky::mls::call peek $bytes} pk]
+                    && [lindex $pk 1] > [lindex [tacky::mls::call epoch $d [$self GroupId $c]] 0]} {
+                return later
+            }
             return
         }
         $mls Save
@@ -1231,6 +1406,10 @@ snit::type tacky_mls_channel {
         $mls Save
         jlog inform "mls: $c: our commit was refused ($cond)"
         if {$cond eq "conflict"} { $self Walk $c }
+        if {$cond eq "resource-constraint"} {
+            # Too fast for the service: the held proposals again later.
+            after $BACKOFF_MS [list catch [mymethod CommitHeld $c]]
+        }
         $self Release $c
     }
 
@@ -1276,7 +1455,14 @@ snit::type tacky_mls_channel {
             return [list $out 1 $ownId]
         }
         if {[dict exists $OpenedMsgs $hash]} {
-            lassign [dict get $OpenedMsgs $hash] content jid dev
+            lassign [dict get $OpenedMsgs $hash] content jid dev osid
+            # The same ciphertext under another archive id: the service
+            # replayed it; not a second row (the A7 review's L4).
+            set sid [$self StanzaId $c $node]
+            if {$osid ne "" && $sid ne "" && $sid ne $osid} {
+                jlog warn "mls: $c: a message replayed under another id ($sid, first $osid): dropped"
+                return ""
+            }
             set out [$self Shape $c $node $content $jid $dev]
             if {$out eq ""} { return "" }
             set own [expr {$jid eq [$self Me]}]
@@ -1316,14 +1502,10 @@ snit::type tacky_mls_channel {
     # participant list), at most HOLD_MS (A7 b); $final 1 once that wait
     # is over.
     method Judged {c node m sender key plain hash isMam final} {
-        lassign [$mls Classify $sender $key] state jid dev
-        if {$state eq "ok" && ![$mls Allowed $jid $dev]} { set state bad }
-        if {$state eq "ok"} {
-            switch -- [$self Member $c $jid] {
-                wait { set state unpinned }
-                no { set state bad }
-            }
-        }
+        lassign [$self Verdict $c $sender $key] state jid dev
+        # A device this device's own policy does not trust is still the
+        # sender: shown, its row marked (untrusted_sender, OMEMO's).
+        if {$state eq "untrusted"} { set state ok }
         if {$state eq "unpinned" && !$final} {
             if {$jid ne ""} { $mls PinLeaf $c $jid $dev }
             dict set HeldMsgs $hash [dict create c $c node $node m $m sender $sender key $key \
@@ -1351,7 +1533,7 @@ snit::type tacky_mls_channel {
             $self OnFrameKey $c $jid $fk
             return ""
         }
-        dict set OpenedMsgs $hash [list [dict get $env content] $jid $dev]
+        dict set OpenedMsgs $hash [list [dict get $env content] $jid $dev [$self StanzaId $c $node]]
         if {[dict size $OpenedMsgs] > $APPLIED_KEEP} {
             set OpenedMsgs [dict remove $OpenedMsgs [lindex [dict keys $OpenedMsgs] 0]]
         }
@@ -1374,7 +1556,7 @@ snit::type tacky_mls_channel {
             dict with h {}
             lassign [$mls Classify $sender $key] state jid dev
             set over [expr {$now >= $until}]
-            if {$state eq "ok" && [$mls Allowed $jid $dev]} {
+            if {$state eq "ok"} {
                 set member [$self Member $c $jid]
                 if {$member eq "wait" && !$over} continue
             } elseif {$state eq "unpinned" && !$over} {
@@ -1441,6 +1623,11 @@ snit::type tacky_mls_channel {
     # Our frame key for the voice channel $c, sent as an application
     # message of its group (§12.1). An error when the group is not ready.
     method SendFrameKey {c identity index key} {
+        if {[$self Get $c state] eq "verifying" && [$self Has $c]} {
+            # A newcomer being judged: sent once it is vouched (M5).
+            dict lappend KeysOut $c [list $identity $index $key]
+            return
+        }
         if {[$self Get $c state] ne "ready" || ![$self Has $c]} { error "the voice channel's group is not ready" }
         set st [j message -to $c -type groupchat -id fk[clock microseconds] {
             j frame-key -ns $NS_VOICE -channel $c -identity $identity -index $index \
@@ -1484,18 +1671,32 @@ snit::type tacky_mls_channel {
         if {[catch {jid norm $c/$nick} full] || ![jid valid $full]} { return "" }
         set out [$mls Opened $node $content $jid $dev]
         dict set out attrs from $full
+        # An occupant id the participant list gives another JID is not
+        # this row's (M3): dropped, so the row is not keyed as theirs.
+        set occ [xsearch $out occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        set owner [dict getdef [dict getdef $Occupants $c {}] $occ ""]
+        if {$occ ne "" && $owner ne "" && $owner ne $jid} {
+            dict set out children [lmap ch [dict get $out children] {
+                if {[dict get $ch tag] eq "occupant-id"} continue
+                set ch
+            }]
+        }
         return $out
     }
 
     # The sender's nick: the room's participant list by occupant id where
     # it is known, else the local part of the JID.
+    # The sender's nick from its vouched JID through the participant list,
+    # never from the occupant id the service stamps (the A7 review's M3):
+    # an occupant id the list gives another JID is ignored and said.
     method NickOf {c node jid} {
         set occ [xsearch $node occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
-        set room [$self Get $c room]
-        if {$occ ne "" && $room ne "" && [info exists ::_mlsds_nicks($self,$room)]
-                && [dict exists $::_mlsds_nicks($self,$room) $occ]} {
-            return [dict get $::_mlsds_nicks($self,$room) $occ]
+        set owner [dict getdef [dict getdef $Occupants $c {}] $occ ""]
+        if {$occ ne "" && $owner ne "" && $owner ne $jid} {
+            jlog warn "mls: $c: a row of $jid stamped with $owner's occupant id; the id ignored"
         }
+        set nick [dict getdef [dict getdef $JidNicks $c {}] $jid ""]
+        if {$nick ne ""} { return $nick }
         set local [jid username $jid]
         expr {$local eq "" ? $jid : $local}
     }
@@ -1509,7 +1710,7 @@ snit::type tacky_mls_channel {
         set content 0
         foreach child [dict get $stanza children] {
             if {[dict get $child tag] eq "mls" && [dict getdef $child ns ""] eq $NS} { return $stanza }
-            if {![$mls IsOutsideChild $child]} { set content 1 }
+            if {![$mls IsOutsideChild $child] || [dict get $child tag] eq "subject"} { set content 1 }
         }
         if {!$content} { return $stanza }
         set state [$self Get $c state]
@@ -1532,7 +1733,7 @@ snit::type tacky_mls_channel {
             foreach st $held { catch {$client write $st} }
             return
         }
-        if {$state in {failed none off left removed}} {
+        if {$state in {failed none off left removed locked}} {
             dict unset Held $c
             foreach st $held {
                 set id [xsearch $st -get @id]
@@ -1547,7 +1748,9 @@ snit::type tacky_mls_channel {
     method Seal {c stanza} {
         set d [$mls Device]
         set g [$self GroupId $c]
-        lassign [$mls Envelope $c $stanza] plain inside outside
+        # A subject is content here (mls/0's rule keeps it outside for a
+        # room; the A7 review's L11): inside the envelope.
+        lassign [$mls Envelope $c $stanza {subject}] plain inside outside
         set ct [lindex [tacky::mls::call encrypt $d $g $plain] 0]
         $mls Save
         set epoch [lindex [tacky::mls::call epoch $d $g] 0]
@@ -1587,6 +1790,12 @@ snit::type tacky_mls_channel {
         dict set msgNode mls_decrypted 1
         dict set msgNode omemo_unreadable not_for_us
         return $msgNode
+    }
+
+    method OnTrustChanged {args} {
+        dict for {c v} $Channels {
+            if {[dict get $v state] in {ready verifying untrusted}} { catch {$self Recount $c} }
+        }
     }
 
     # -- rooms and sessions ----------------------------------------------------------
@@ -1632,10 +1841,12 @@ snit::type tacky_mls_channel {
         foreach ch $items {
             if {![dict getdef $ch mls 0] || [dict getdef $ch kind text] ne "text"} continue
             set c [dict get $ch jid]
-            if {[$self Has $c] && [$self Get $c state] in {ready verifying compromised}} {
+            if {[$self Has $c] && [$self Get $c state] in {ready verifying compromised untrusted}} {
                 $self Walk $c
                 continue
             }
+            # Removed, left or locked: the user's to join again (no loop).
+            if {[$self Get $c state] in {removed left locked}} continue
             $self Join $c
         }
     }

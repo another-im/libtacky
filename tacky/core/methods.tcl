@@ -166,8 +166,8 @@ namespace eval ::tacky::core::wire {
         }
         mls {
             available channel_enable channel_invite channel_join channel_leave
-            channel_members channel_remove channel_set channel_status disable
-            enable members status voice_keys
+            channel_members channel_remove channel_set channel_status
+            channel_unlock disable enable members status voice_keys
         }
         mood {
             clear get list set
@@ -630,6 +630,7 @@ namespace eval ::tacky::core::wire {
         mls/channel_remove {acc jid leaf}
         mls/channel_set {acc history_from_members jid}
         mls/channel_status {acc jid}
+        mls/channel_unlock {acc jid}
         mls/disable {acc jid}
         mls/enable {acc jid}
         mls/members {acc jid}
@@ -1431,6 +1432,7 @@ namespace eval ::tacky::core::wire {
         mls/channel_remove {acc jid jid jid}
         mls/channel_set {acc jid jid jid}
         mls/channel_status {acc jid jid jid}
+        mls/channel_unlock {acc jid jid jid}
         mls/disable {acc jid jid jid}
         mls/enable {acc jid jid jid}
         mls/members {acc jid jid jid}

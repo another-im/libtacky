@@ -513,3 +513,52 @@ fn a_second_own_device_joins_by_external_commit() {
     let m = alice2.encrypt(G, b"from my laptop").unwrap();
     assert_eq!(said(alice.process_ds(&m, b"").unwrap()), b"from my laptop");
 }
+
+/// The A7 review's H1: a commit of a service's group may carry only the
+/// proposals mls/1 allows; process_ds refuses the rest unapplied (OpenMLS
+/// would apply them): an inline Remove of another member's device, a
+/// GroupContextExtensions change replacing external_senders, a path whose
+/// new leaf names another JID. An inline Remove of the committer's own
+/// other device is allowed.
+#[test]
+fn process_ds_refuses_forbidden_proposals_unapplied() {
+    let (mut svc, alice, bob) = alice_bob();
+    let alice2 = Device::new(&ident("alice", 11)).unwrap();
+    let info = bob.group_info(G, true).unwrap();
+    svc.track(&info, None).unwrap();
+    let c = alice2.join_external(&info, None, G).unwrap();
+    svc.check(&c).unwrap();
+    alice.process_ds(&c, b"alice@example.org").unwrap();
+    bob.process_ds(&c, b"alice@example.org").unwrap();
+    let epoch = bob.epoch(G).unwrap();
+    let alice_leaf = alice.own_leaf(G).unwrap();
+    let alice2_leaf = alice2.own_leaf(G).unwrap();
+    let bob_leaf = bob.own_leaf(G).unwrap();
+
+    // Bob removes alice's device inline: refused by alice2, unapplied.
+    let (kick, _, _) = bob.commit_ds(G, &[], &[alice_leaf]).unwrap();
+    let e = alice2.process_ds(&kick, b"bob@example.org").unwrap_err();
+    assert!(e.0.contains("another member's device"), "{e}");
+    assert_eq!(alice2.epoch(G).unwrap(), epoch);
+    bob.discard(G).unwrap();
+
+    // A GroupContextExtensions change (a new external sender): refused.
+    let rogue = Service::new(b"muc2:rogue.example.org").unwrap();
+    let gce = bob.commit_forbidden(G, Some(&[rogue.external_sender()]), None).unwrap();
+    let e = alice.process_ds(&gce, b"bob@example.org").unwrap_err();
+    assert!(e.0.contains("GroupContextExtensions"), "{e}");
+    assert_eq!(alice.epoch(G).unwrap(), epoch);
+    bob.discard(G).unwrap();
+
+    // A path whose leaf now names another JID: refused.
+    let swap = bob.commit_forbidden(G, None, Some(&ident("alice", 77))).unwrap();
+    let e = alice.process_ds(&swap, b"bob@example.org").unwrap_err();
+    assert!(e.0.contains("names another JID"), "{e}");
+    assert_eq!(alice.epoch(G).unwrap(), epoch);
+    bob.discard(G).unwrap();
+
+    // Alice removes her own other device inline: allowed.
+    let (own, _, _) = alice.commit_ds(G, &[], &[alice2_leaf]).unwrap();
+    assert!(matches!(bob.process_ds(&own, b"alice@example.org").unwrap(), Processed::Commit { .. }));
+    assert_ne!(bob_leaf, alice2_leaf);
+}

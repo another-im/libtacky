@@ -98,6 +98,7 @@
 #   channel_enable -jid C ?-on 1|0?   an owner turns MLS on or off
 #   channel_remove -jid C -leaf N ?-reason R?   ask the service to remove a device
 #   channel_set -jid C -history_from_members 0|1
+#   channel_unlock -jid C      the user confirms a downgrade (state locked)
 #   channel_invite -jid C -to JID ?-reason R?   an invitation (the only way in)
 #   <ChannelStatus> -jid C -state ... (MlsChannelStatus's fields)
 # outgoing, seals and decryptForwarded hand a channel's business to it.
@@ -854,6 +855,16 @@ snit::type tacky_mls {
     tackymethod channel_leave {args} {
         set c [jid norm [dict get $args -jid]]
         if {[$Ds IsChannel $c]} { $Ds Leave $c }
+        return ""
+    }
+
+    # channel_unlock -jid CHANNEL: the user confirms a locked channel (its
+    # encryption turned off by the owner, or its group replaced: the A7
+    # review's H3): turned off, it is used in clear from now on; replaced,
+    # the old group goes and the new one is joined. Refused not_locked.
+    tackymethod channel_unlock {args} {
+        set c [jid norm [dict get $args -jid]]
+        $Ds Unlock $c
         return ""
     }
 
@@ -1675,12 +1686,13 @@ snit::type tacky_mls {
 
     # The XEP-0420 envelope of $stanza's content for $to: {PLAIN INSIDE
     # OUTSIDE}, the serialised envelope, the children it holds and the
-    # ones that stay beside it (mls/0's and mls/1's alike).
-    method Envelope {to stanza} {
+    # ones that stay beside it (mls/0's and mls/1's alike); the tags in
+    # INNER go inside whatever OUTSIDE says (a channel's subject).
+    method Envelope {to stanza {inner {}}} {
         set inside {}
         set outside {}
         foreach child [dict get $stanza children] {
-            if {[IsOutside $child]} { lappend outside $child } else {
+            if {[IsOutside $child] && [dict get $child tag] ni $inner} { lappend outside $child } else {
                 # A child of <message/> inherits jabber:client on the wire;
                 # inside the envelope each names its own.
                 if {![dict exists $child ns] || [dict get $child ns] eq ""} { dict set child ns jabber:client }

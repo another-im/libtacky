@@ -1301,7 +1301,7 @@
         "id": {"type": "string", "doc": "`call_invite`: the XEP-0482 invite id the answers to it name."},
         "inviter": {"type": "jid", "doc": "`invite` and `call_invite`: who invites, as a bare JID; `\"\"` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides; since 1.2.0 also a relayed invite naming its inviter by occupant JID, which before read as the room's own bare JID). For a relayed (XEP-0045) invite it is only the room's word."},
         "jid": {"type": "jid", "doc": "Since 1.3.0 `mls_stranger`: the bare JID of the device added, which has no affiliation in the room; '' for a device whose credential does not check (no JID is vouched for). Since 1.3.0 `muc_membership`: the person's real bare JID where the room says it, '' where it does not. `contact` only (since 1.1.5): the shared contact's bare JID, '' when the card names only phones. Since 1.0.0-beta4 `omemo_session`: the bare JID the device belongs to (the peer, or in a room the member). Since 1.3.0-beta7 `mls_channel` `unvouched`: the JID the device's credential claims, \"\" when it names none."},
-        "kind": {"type": "string", "doc": "Since 1.3.0 `muc_membership`: `joined`, `left`, `removed`, `banned` or `renamed`. `service` only (since 1.1.5, https://ns.another.im/service/0, docs/protocol/service-0.md): what happened: `pin` (the row's reply_to_ts is the pinned message), `ttl`, `screenshot`, `joined`, `theme`, `gift`, `photo-suggested`, `custom`, or another a newer gateway sends, which a host shows as `body`. Since 1.3.0-beta7 `mls_channel`: joined, left, removed, enabled, disabled, unvouched, or refused (the service took a commit mls/1 forbids: one that adds a member, or one given to another sender; `reason` says which)."},
+        "kind": {"type": "string", "doc": "Since 1.3.0 `muc_membership`: `joined`, `left`, `removed`, `banned` or `renamed`. `service` only (since 1.1.5, https://ns.another.im/service/0, docs/protocol/service-0.md): what happened: `pin` (the row's reply_to_ts is the pinned message), `ttl`, `screenshot`, `joined`, `theme`, `gift`, `photo-suggested`, `custom`, or another a newer gateway sends, which a host shows as `body`. Since 1.3.0-beta7 `mls_channel`: joined, left, removed, enabled, disabled, unvouched, locked (the channel's encryption turned off or its group replaced; `reason` off or regroup), or refused (the service took a commit mls/1 forbids: one that adds a member, or one given to another sender; `reason` says which)."},
         "last_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted."},
         "lat": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): latitude in decimal degrees, WGS84."},
         "leaf": {"type": "int", "doc": "Since 1.3.0-beta7. `mls_channel` `unvouched` only: the device's leaf index in the channel's group (mls channel_remove)."},
@@ -1477,7 +1477,7 @@
         "leaf": {"type": "int", "required": true, "doc": "Its leaf index in the group, for channel_remove."},
         "trust": {"type": "string", "required": true, "doc": "OMEMO's trust in it (`trusted`, `undecided`, `untrusted`, `verified`, ...), `own` for this device, `unknown` for one whose credential does not check."},
         "verified": {"type": "bool", "required": true, "doc": "OMEMO-verified by the user."},
-        "vouched": {"type": "bool", "required": true, "doc": "Its MLS credential checks under its OMEMO identity and OMEMO would encrypt to it (docs/protocol/mls-1.md §8); a device that is not makes the channel compromised."}
+        "vouched": {"type": "bool", "required": true, "doc": "Its MLS credential checks under its OMEMO identity, it is on its JID's device list and its JID is in the channel's participant list (mls-1 §8). A device this device's own trust policy declines is still vouched (its `trust` says so; the channel is `untrusted`, never asked to remove it); one that is not vouched makes the channel compromised."}
       }
     },
     "MlsChannelStatus": {
@@ -1485,6 +1485,7 @@
       "kind": "object",
       "open": false,
       "fields": {
+        "authenticator": {"type": "string", "doc": "The epoch authenticator (RFC 9420 §8.7), hex: two members comparing it (with `epoch`) out of band see a fork the service could make; \"\" when not in the group."},
         "devices": {"type": "int", "doc": "The devices in the group, this one included."},
         "epoch": {"type": "int", "doc": "The group's epoch; 0 until joined."},
         "error": {"type": "string", "doc": "Why it failed or is compromised, in words; \"\" otherwise."},
@@ -1493,9 +1494,11 @@
         "jid": {"type": "jid", "required": true, "doc": "The channel."},
         "joined_at": {"type": "timestamp_us", "doc": "When this device last joined the group (history since-join: what came before it opens only from members' devices, history_from_members); 0 when never."},
         "joined_epoch": {"type": "int", "doc": "The epoch this device joined at (history since-join: nothing before it opens here); -1 when not in the group."},
+        "lock": {"type": "string", "doc": "A `locked` channel's cause: `off` (encryption turned off by the owner) or `regroup` (its group replaced); \"\" otherwise."},
         "max_devices": {"type": "int", "doc": "The channel's cap on devices (mls#max-devices)."},
         "people": {"type": "int", "doc": "The distinct JIDs among the vouched devices."},
-        "state": {"type": "string", "required": true, "doc": "`off` (not an MLS channel, or not known as one yet), `none` (MLS, this device not in its group), `joining`, `verifying` (in the group, a device's OMEMO key still being fetched: sends wait), `ready`, `compromised` (a device whose credential does not check or whose JID is not in the channel's participant list is in the group, the group names another external sender, or the service took a commit mls/1 forbids: nothing is sent; an unvouched device is asked out, a service fault stays until a leave), `left` (channel_leave), `removed` (the group put this device out: its access was taken), `failed` (`error` says why; channel_join tries again)."},
+        "state": {"type": "string", "required": true, "doc": "`off` (not an MLS channel, or not known as one yet), `none` (MLS, this device not in its group), `joining`, `verifying` (in the group, a device's OMEMO key still being fetched or its JID being looked up in the channel's participant list: sends wait), `ready`, `untrusted` (since 1.3.0-beta7's A7 fixes: every device checks, but this device's own trust policy declines one, e.g. a contact's unverified new device under blind trust: our sends wait, its rows are marked untrusted_sender, nobody is asked to remove it; trusting or removing it ends this), `compromised` (nothing is sent: a device whose credential does not verify, that is gone from its JID's device list or whose JID is not in the participant list is in the group, and the service is asked to remove it; or the group names another external sender; or the service took a commit mls/1 forbids, `error` says which, which stays until channel_leave and channel_join), `locked` (a channel this device was in had its encryption turned off by the owner or its group replaced: the group kept, nothing sent, `lock` says which, until channel_unlock), `left` (channel_leave), `removed` (the group put this device out; it stays out until channel_join), `failed` (`error` says why)."},
+        "untrusted": {"type": "int", "doc": "Devices whose credential checks but which this device's own trust policy declines (state `untrusted`)."},
         "unvouched": {"type": "int", "doc": "Devices whose credential does not check (or whose key is still fetched)."}
       }
     },
@@ -1989,7 +1992,7 @@
       }
     },
     "MuxVoiceInfo": {
-      "doc": "Since 1.3.0-beta6. A MUX voice channel's disco#info form https://ns.another.im/mux/voice/0#info.",
+      "doc": "Since 1.3.0-beta7 (Muc2VoiceInfo in 1.3.0-beta6). A MUX voice channel's disco#info form https://ns.another.im/mux/voice/0#info.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -9491,7 +9494,7 @@
       }
     },
     "mls": {
-      "doc": "Since 1.3.0. Messaging Layer Security (RFC 9420) for a group chat's messages (https://ns.another.im/mls/0, docs/protocol/mls-0.md): one group secret every member derives, so a message costs nothing per member, where OMEMO wraps a key for every device. The room stays an ordinary XEP-0045 room; a client that does not speak this sees a line saying so in place of each message. `enable` turns it on for a room: this device makes the group and adds the members' devices that published key packages, or waits for the welcome of a device that did. From then on a message, a correction, a reaction and a retraction to that room go out sealed, and what comes is opened before it is stored. A member is known by their OMEMO identity, which signs their MLS key. Only where the build carries it (`available`): since 1.3.0-beta7 every build unless made with WITH_MLS=0. Only members-only, non-anonymous rooms. A device is added to a room's group only when OMEMO would encrypt to it (trusted, or undecided under blind trust), and removed by the next member who speaks once OMEMO would not, once its JID loses its affiliation, or once it turned MLS off for the room (`disable`). Rows it opens are Message `encryption` `mls`, with the sender's OMEMO fingerprint as `sender_fp` and `untrusted_sender` as OMEMO's; a sealed message this device cannot read is `unreadable:https://ns.another.im/mls/0` when it is in no group for the room, or counted in the chat's run of unreadable messages (not_for_us) when it is of an epoch before this device joined. Since 1.3.0-beta7 also a MUX text channel whose requirements name https://ns.another.im/mls/1 (docs/protocol/mls-1.md, the `-ds service` profile): the channel's service is the Delivery Service, ordering commits by IQ with one verdict per epoch, serving the group's GroupInfo and tree, fanning handshake and application messages out as bodyless groupchat from the channel into its archive, and proposing removals only. Such a channel has no XEP-0045 face: no muc join, no MUC/Sub; its chat is channel?join, filled by this module (ChatEntry mux_mls). A device joins by an external commit after checking the whole tree: every leaf's credential bound to its OMEMO identity and allowed as OMEMO would encrypt to it, the group's external sender exactly the channel's; an unvouched leaf holds every send and is reported to the service. The `channel_*` verbs and <ChannelStatus> are a channel's; the room verbs (`enable`, `status`, ...) stay mls/0's. Built in every build since 1.3.0-beta7 (WITH_MLS=1 the default, the browser and iOS included). Live rows come as the MUC/Sub `messages` item the service sends a subscribed member's bare JID (the room's join subscribes the channel at level all); a commit that adds anyone, or whose committer is not the JID the service stamped, is not applied (the channel is compromised, the service's fault said); a member's message from a device not judged yet (its OMEMO key fetched, its JID read in the channel's participant list) is held up to 30 s, then shown or dropped. A leaf's JID must be in the channel's participant list.",
+      "doc": "Since 1.3.0. Messaging Layer Security (RFC 9420) for a group chat's messages (https://ns.another.im/mls/0, docs/protocol/mls-0.md): one group secret every member derives, so a message costs nothing per member, where OMEMO wraps a key for every device. The room stays an ordinary XEP-0045 room; a client that does not speak this sees a line saying so in place of each message. `enable` turns it on for a room: this device makes the group and adds the members' devices that published key packages, or waits for the welcome of a device that did. From then on a message, a correction, a reaction and a retraction to that room go out sealed, and what comes is opened before it is stored. A member is known by their OMEMO identity, which signs their MLS key. Only where the build carries it (`available`): since 1.3.0-beta7 every build unless made with WITH_MLS=0. Only members-only, non-anonymous rooms. A device is added to a room's group only when OMEMO would encrypt to it (trusted, or undecided under blind trust), and removed by the next member who speaks once OMEMO would not, once its JID loses its affiliation, or once it turned MLS off for the room (`disable`). Rows it opens are Message `encryption` `mls`, with the sender's OMEMO fingerprint as `sender_fp` and `untrusted_sender` as OMEMO's; a sealed message this device cannot read is `unreadable:https://ns.another.im/mls/0` when it is in no group for the room, or counted in the chat's run of unreadable messages (not_for_us) when it is of an epoch before this device joined. Since 1.3.0-beta7 also a MUX text channel whose requirements name https://ns.another.im/mls/1 (docs/protocol/mls-1.md, the `-ds service` profile): the channel's service is the Delivery Service, ordering commits by IQ with one verdict per epoch, serving the group's GroupInfo and tree, fanning handshake and application messages out as bodyless groupchat from the channel into its archive, and proposing removals only. Such a channel has no XEP-0045 face: no muc join, no MUC/Sub; its chat is channel?join, filled by this module (ChatEntry mux_mls). A device joins by an external commit after checking the whole tree: every leaf's credential bound to its OMEMO identity and allowed as OMEMO would encrypt to it, the group's external sender exactly the channel's; an unvouched leaf holds every send and is reported to the service. The `channel_*` verbs and <ChannelStatus> are a channel's; the room verbs (`enable`, `status`, ...) stay mls/0's. Built in every build since 1.3.0-beta7 (WITH_MLS=1 the default, the browser and iOS included). Live rows come as the MUC/Sub `messages` item the service sends a subscribed member's bare JID (the room's join subscribes the channel at level all); a commit that adds anyone, or whose committer is not the JID the service stamped, is not applied (the channel is compromised, the service's fault said); a member's message from a device not judged yet (its OMEMO key fetched, its JID read in the channel's participant list) is held up to 30 s, then shown or dropped. A leaf's JID must be in the channel's participant list. Since the A7 review (1.3.0-beta7): a commit is applied only when its proposals are mls/1's (the held ones by reference, a SelfRemove, an Update keeping its JID, an ExternalInit, an inline Remove of the committer's own devices) and its path keeps the committer's JID; a handshake row without the service's stamp is refused as a wrong one; a device is reported to the service only on cryptographic facts, never for this device's own trust policy; a downgrade (encryption turned off, the group replaced) of a channel this device was in locks it until `channel_unlock`; a row's nick comes from its sender's vouched JID; a catch-up that cannot reach the channel's epoch joins again; a removed device stays out until channel_join.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/mls.tcl", "tacky/xmpp/modules/mlschannel.tcl"],
       "methods": {
@@ -9596,6 +9599,17 @@
           },
           "reply": "MlsChannelStatus"
         },
+        "channel_unlock": {
+          "kind": "request",
+          "doc": "The user's confirmation of a `locked` channel (mls-1 §9): its encryption was turned off by the owner (a disabled row, or the channel's info without the requirement), or its group was replaced (another mls#group-id), on a channel this device had joined; until then the local group is kept and nothing is sent. Turned off: the channel is used in clear from now on. Replaced: the old group goes and the new one is joined (an external commit). Ask the user first, in one line: their messages there would no longer be end-to-end encrypted, or they would join a new encrypted group.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The MLS channel."}
+          },
+          "reply": "string",
+          "notes": "\"\"; refused `not_locked` for a channel that is not locked."
+        },
         "disable": {
           "kind": "request",
           "doc": "This device stops sealing what it sends to the room and tells the room so (https://ns.another.im/mls/0 `leave`): from then on its messages go in the clear, and the next member who speaks removes it from the group; until then what others send sealed is still opened. Warn the user in one line: their messages go in the clear, the others' stay sealed.",
@@ -9655,6 +9669,7 @@
           "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "authenticator": {"type": "string", "doc": "The epoch authenticator (RFC 9420 §8.7), hex: two members comparing it (with `epoch`) out of band see a fork the service could make; \"\" when not in the group."},
             "devices": {"type": "int", "doc": "The devices in the group, this one included."},
             "epoch": {"type": "int", "doc": "The group's epoch; 0 until joined."},
             "error": {"type": "string", "doc": "Why it failed or is compromised, in words; \"\" otherwise."},
@@ -9663,9 +9678,11 @@
             "jid": {"type": "jid", "required": true, "doc": "The channel."},
             "joined_at": {"type": "timestamp_us", "doc": "When this device last joined the group (history since-join: what came before it opens only from members' devices, history_from_members); 0 when never."},
             "joined_epoch": {"type": "int", "doc": "The epoch this device joined at (history since-join: nothing before it opens here); -1 when not in the group."},
+            "lock": {"type": "string", "doc": "A `locked` channel's cause: `off` (encryption turned off by the owner) or `regroup` (its group replaced); \"\" otherwise."},
             "max_devices": {"type": "int", "doc": "The channel's cap on devices (mls#max-devices)."},
             "people": {"type": "int", "doc": "The distinct JIDs among the vouched devices."},
-            "state": {"type": "string", "required": true, "doc": "`off` (not an MLS channel, or not known as one yet), `none` (MLS, this device not in its group), `joining`, `verifying` (in the group, a device's OMEMO key still being fetched: sends wait), `ready`, `compromised` (a device whose credential does not check or whose JID is not in the channel's participant list is in the group, the group names another external sender, or the service took a commit mls/1 forbids: nothing is sent; an unvouched device is asked out, a service fault stays until a leave), `left` (channel_leave), `removed` (the group put this device out: its access was taken), `failed` (`error` says why; channel_join tries again)."},
+            "state": {"type": "string", "required": true, "doc": "`off` (not an MLS channel, or not known as one yet), `none` (MLS, this device not in its group), `joining`, `verifying` (in the group, a device's OMEMO key still being fetched or its JID being looked up in the channel's participant list: sends wait), `ready`, `untrusted` (since 1.3.0-beta7's A7 fixes: every device checks, but this device's own trust policy declines one, e.g. a contact's unverified new device under blind trust: our sends wait, its rows are marked untrusted_sender, nobody is asked to remove it; trusting or removing it ends this), `compromised` (nothing is sent: a device whose credential does not verify, that is gone from its JID's device list or whose JID is not in the participant list is in the group, and the service is asked to remove it; or the group names another external sender; or the service took a commit mls/1 forbids, `error` says which, which stays until channel_leave and channel_join), `locked` (a channel this device was in had its encryption turned off by the owner or its group replaced: the group kept, nothing sent, `lock` says which, until channel_unlock), `left` (channel_leave), `removed` (the group put this device out; it stays out until channel_join), `failed` (`error` says why)."},
+            "untrusted": {"type": "int", "doc": "Devices whose credential checks but which this device's own trust policy declines (state `untrusted`)."},
             "unvouched": {"type": "int", "doc": "Devices whose credential does not check (or whose key is still fetched)."}
           }
         },
@@ -11343,14 +11360,14 @@
       }
     },
     "muxvoice": {
-      "doc": "MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md), since 1.3.0-beta6: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. Work in progress: frame E2EE (MLS) is not built, so a channel that encrypts its media is refused. Since 1.3.0-beta7 a voice channel whose voice#e2ee is `mls` (its requires names https://ns.another.im/mls/1) is joined with frame encryption: the voice channel's own MLS group first (our external commit), then <join/>, our key at index 0 set and sent in the group before anything is published (mls-1 §12); a commit that adds a leaf sends our current key again, one that removes a leaf a new key (index + 1), and every hour a new one; members' keys come as the group's application messages, taken only from the JID the participant list gives their occupant id; a participant without a key plays nothing; leaving ends with a SelfRemove. A device that cannot (no MLS, no frame hook) is refused no-e2ee and never joins in clear. `mls voice_keys` says where the keys stand.",
+      "doc": "MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md), since 1.3.0-beta7: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. Work in progress: frame E2EE (MLS) is not built, so a channel that encrypts its media is refused. Since 1.3.0-beta7 a voice channel whose voice#e2ee is `mls` (its requires names https://ns.another.im/mls/1) is joined with frame encryption: the voice channel's own MLS group first (our external commit), then <join/>, our key at index 0 set and sent in the group before anything is published (mls-1 §12); a commit that adds a leaf sends our current key again, one that removes a leaf a new key (index + 1), and every hour a new one; members' keys come as the group's application messages, taken only from the JID the participant list gives their occupant id; a participant without a key plays nothing; leaving ends with a SelfRemove. A device that cannot (no MLS, no frame hook) is refused no-e2ee and never joins in clear. `mls voice_keys` says where the keys stand.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/muxvoice.tcl"],
       "methods": {
         "channel": {
           "kind": "request",
           "doc": "A voice channel's disco#info form: transport, size, what is allowed, encryption.",
-          "since": "1.3.0-beta6",
+          "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
@@ -11360,7 +11377,7 @@
         "moderate": {
           "kind": "request",
           "doc": "A moderator's action on a participant (<moderate/>; the component enforces it at the SFU and mirrors it in the occupancy item): `server_mute` (value false lifts it; the participant unmutes themselves, there is no remote unmute; media camera or screen stops that instead), `server_deaf`, `disconnect`, `ban` (until a time, or for good; value false lifts it), `move` (to another voice channel of the room; the member's client follows) or `speaker` (a stage; value false back to the audience). Refused without the room's mute-members or move-members permission over that member (the hierarchy), and for oneself; disconnect, move and speaker need the member in the call.",
-          "since": "1.3.0-beta6",
+          "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "action": {"type": "string", "required": true, "doc": "server_mute, server_deaf, disconnect, ban, move or speaker."},
@@ -11376,7 +11393,7 @@
         "set_deafen": {
           "kind": "request",
           "doc": "Hear nobody in the voice channel we are in, or hear them again: every participant's audio unsubscribed at the SFU (no bandwidth spent on it), and said in our <state/> so the others see it. The microphone is set_mute's. An error outside a voice call.",
-          "since": "1.3.0-beta6",
+          "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "enabled": {"type": "bool", "required": true, "doc": "true deafens, false undeafens."},
@@ -11387,7 +11404,7 @@
         "set_hand": {
           "kind": "request",
           "doc": "Raise or lower our hand in the voice channel we are in (a stage channel's request to speak), said in our <state/>.",
-          "since": "1.3.0-beta6",
+          "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."},
@@ -11398,7 +11415,7 @@
         "unwatch": {
           "kind": "request",
           "doc": "Stop following a voice channel's occupancy (unsubscribe).",
-          "since": "1.3.0-beta6",
+          "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
@@ -11408,7 +11425,7 @@
         "watch": {
           "kind": "request",
           "doc": "Follow a voice channel's occupancy without joining it: subscribe to its node (https://ns.another.im/mux/voice/0#participants on the channel's JID; kept across sessions and read again after every reconnect) and read it. groupcall <State> (phase idle, count, participants with `voice`) and <Changed> follow it from then on.",
-          "since": "1.3.0-beta6",
+          "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."}
@@ -11419,7 +11436,7 @@
       "events": {
         "Moved": {
           "doc": "The component moved us out of the voice channel of our call (a moderator's move): groupcall <Left> for it, and, when `to` is a channel of the same room, a join of that channel follows (groupcall <Joined>, or <Warning> and <Left>).",
-          "since": "1.3.0-beta6",
+          "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "by": {"type": "string", "doc": "The moderator's occupant id, '' when not said."},

@@ -355,6 +355,7 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             device.discard_keeping(arg(args, 1)?, args.get(2).is_some_and(|a| *a == b"1"))?;
             vec![]
         }
+        "epoch_authenticator" => vec![device.epoch_authenticator(arg(args, 1)?)?],
         "pending_proposals" => vec![dec(device.pending_proposals(arg(args, 1)?)? as u64)],
         "export_secret" => {
             // export_secret H GROUP LABEL CONTEXT LENGTH

@@ -42,6 +42,74 @@ pub fn credential_names(credential: &[u8], jid: &[u8]) -> bool {
     named.eq_ignore_ascii_case(jid)
 }
 
+/// The bare JID a credential states (`<bare JID>/<device>/<sig>`).
+fn jid_of(credential: &[u8]) -> &[u8] {
+    credential.split(|&b| b == b'/').next().unwrap_or_default()
+}
+
+fn same_jid(a: &[u8], b: &[u8]) -> bool {
+    jid_of(a).eq_ignore_ascii_case(jid_of(b))
+}
+
+/// What a commit of a service's group may carry (mls/1 §5.2, the A7
+/// review's H1), checked before anything is applied: proposals by
+/// reference (the ones this device holds: the service's Removes, a
+/// moderator's Remove, SelfRemoves, Updates, each checked when it came),
+/// an ExternalInit (a join), a SelfRemove, an Update whose leaf keeps its
+/// JID, and an inline Remove only of a leaf of the committer's own JID.
+/// Never a GroupContextExtensions change, a PreSharedKey, a ReInit or any
+/// other type; never a path whose new leaf names another JID. OpenMLS
+/// 0.9.2 leaves the removed leaf's identity to the application
+/// (public_group/validation.rs:565-571).
+pub(crate) fn commit_allowed(group: &MlsGroup, committer: &[u8], staged: &StagedCommit) -> Result<(), String> {
+    for q in staged.queued_proposals() {
+        let inline = matches!(q.proposal_or_ref_type(), ProposalOrRefType::Proposal);
+        match q.proposal() {
+            Proposal::Remove(r) if inline => {
+                let target = group.member(r.removed()).map(|c| c.serialized_content().to_vec()).unwrap_or_default();
+                if !same_jid(&target, committer) {
+                    return Err("a commit that removes another member's device".into());
+                }
+            }
+            Proposal::Remove(_) | Proposal::SelfRemove | Proposal::ExternalInit(_) => {}
+            Proposal::Update(u) => {
+                if let Sender::Member(l) = q.sender() {
+                    let before = group.member(*l).map(|c| c.serialized_content().to_vec()).unwrap_or_default();
+                    if !same_jid(u.leaf_node().credential().serialized_content(), &before) {
+                        return Err("an update that names another JID".into());
+                    }
+                }
+            }
+            other => return Err(format!("a commit carrying a {:?} proposal", other.proposal_type())),
+        }
+    }
+    if let Some(leaf) = staged.update_path_leaf_node() {
+        if !same_jid(leaf.credential().serialized_content(), committer) {
+            return Err("a commit whose path names another JID".into());
+        }
+    }
+    Ok(())
+}
+
+/// What a member's proposal of a service's group may be: a Remove, a
+/// SelfRemove, an Update keeping its JID (checked again when a commit
+/// takes it up); nothing else.
+pub(crate) fn proposal_allowed(group: &MlsGroup, sender: &Sender, proposal: &Proposal) -> Result<(), String> {
+    match proposal {
+        Proposal::Remove(_) | Proposal::SelfRemove => Ok(()),
+        Proposal::Update(u) => {
+            if let Sender::Member(l) = sender {
+                let before = group.member(*l).map(|c| c.serialized_content().to_vec()).unwrap_or_default();
+                if !same_jid(u.leaf_node().credential().serialized_content(), &before) {
+                    return Err("an update that names another JID".into());
+                }
+            }
+            Ok(())
+        }
+        other => Err(format!("a {:?} proposal", other.proposal_type())),
+    }
+}
+
 /// An external sender's index as a number.
 pub(crate) fn sender_index(index: &SenderExtensionIndex) -> u32 {
     // SenderExtensionIndex keeps its number to the crate; its TLS form is
@@ -352,6 +420,52 @@ impl Device {
             welcome,
             info.tls_serialize_detached().map_err(err("writing the group info"))?,
         ))
+    }
+
+    /// A member's commit mls/1 forbids, for the suites (as
+    /// [`Service::add`] is a hostile service's): `external_senders`
+    /// replaced by `senders` (a GroupContextExtensions proposal) when
+    /// given, else a path whose new leaf states `identity`. Pending, as
+    /// [`Device::commit`]'s.
+    #[doc(hidden)]
+    pub fn commit_forbidden(&self, group_id: &[u8], senders: Option<&[(Vec<u8>, Vec<u8>)]>, identity: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+        let bundle = self.with(group_id, |group| {
+            let mut builder = group.commit_builder().force_self_update(true);
+            if let Some(senders) = senders {
+                let list: ExternalSendersExtension = senders
+                    .iter()
+                    .map(|(id, key)| ExternalSender::new(key.clone().into(), BasicCredential::new(id.clone()).into()))
+                    .collect();
+                let ext = Extensions::from_vec(vec![
+                    Extension::ExternalSenders(list),
+                    Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(&[], &[ProposalType::SelfRemove], &[])),
+                ])
+                .map_err(err("the extensions"))?;
+                builder = builder.propose_group_context_extensions(ext).map_err(err("committing"))?;
+            }
+            if let Some(identity) = identity {
+                let cwk = CredentialWithKey {
+                    credential: BasicCredential::new(identity.to_vec()).into(),
+                    signature_key: self.signer.to_public_vec().into(),
+                };
+                builder = builder.leaf_node_parameters(LeafNodeParameters::builder().with_credential_with_key(cwk).build());
+            }
+            builder
+                .load_psks(self.provider.storage())
+                .map_err(err("committing"))?
+                .build(self.provider.rand(), self.provider.crypto(), &self.signer, |_| true)
+                .map_err(err("committing"))?
+                .stage_commit(&self.provider)
+                .map_err(err("committing"))
+        })?;
+        let (commit, _, _) = bundle.into_messages();
+        commit.tls_serialize_detached().map_err(err("writing the commit"))
+    }
+
+    /// The epoch authenticator (RFC 9420 §8.7): what two members compare
+    /// out of band to tell a fork of the group (the A7 review's L9).
+    pub fn epoch_authenticator(&self, group_id: &[u8]) -> Result<Vec<u8>, Error> {
+        self.with(group_id, |g| Ok(g.epoch_authenticator().as_slice().to_vec()))
     }
 
     /// How many proposals this device holds for the next commit.

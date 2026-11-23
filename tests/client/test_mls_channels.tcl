@@ -91,9 +91,19 @@ proc ds_reset {} {
     set ::ds(subs) {}
     set ::ds(joins) {}
     set ::ds(token) ""
+    set ::ds(requires) [list $::NS1]
+    set ::ds(purged) 0
+    set ::ds(commit_at) {}
+    set ::ds(mls) 1
 }
 
 proc ds_info {} {
+    if {!$::ds(mls)} {
+        return [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name secret
+            j feature -var https://ns.another.im/mux/0
+        }]
+    }
     j query -ns http://jabber.org/protocol/disco#info {
         j identity -category conference -type text -name secret
         j feature -var https://ns.another.im/mux/0
@@ -114,7 +124,7 @@ proc ds_info {} {
             j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
             j field -var kind { j value -body text }
             j field -var room { j value -body $::ROOM }
-            j field -var requires -type list-multi { j value -body $::NS1 }
+            j field -var requires -type list-multi { foreach r $::ds(requires) { j value -body $r } }
         }
     }
 }
@@ -222,6 +232,7 @@ proc ds_run {} {
                     -body [binary encode base64 $::ds(gi)]]
             }
             commit {
+                lappend ::ds(commit_at) [clock milliseconds]
                 set epoch [xsearch $p -get @epoch]
                 set msg [xsearch $p message -get body]
                 set gi [binary decode base64 [xsearch $p group-info -get body]]
@@ -303,6 +314,8 @@ proc ds_room {iq p tag} {
 proc ds_mam {iq q} {
     set qid [xsearch $q -get @queryid]
     set after [lindex [xsearch $q set after -get body] 0]
+    # The archive no longer holds the id asked after (retention).
+    if {$::ds(purged) && $after ne ""} { ds_error $iq item-not-found; return }
     set out {}
     set on [expr {$after eq ""}]
     foreach {id m} $::ds(archive) {
@@ -437,9 +450,10 @@ test mlsc-a-channel-with-no-group-gets-ours {the first device to join a channel 
         set p [lindex [dict get $c children] 0]
         set st [mlsc_status]
         dict set st joined_at [expr {[dict get $st joined_at] > 0}]
+        dict set st authenticator [string length [dict get $st authenticator]]
         list [xsearch $p -get @epoch] [llength [xsearch $p message]] [llength [xsearch $p group-info]] \
             $::ds(state) $st
-    } -result [list 0 0 1 1 [list jid $CH state ready epoch 0 devices 1 people 1 unvouched 0 joined_epoch 0 joined_at 1 max_devices 300 history since-join history_from_members 1 error {}]]
+    } -result [list 0 0 1 1 [list jid $CH state ready epoch 0 devices 1 people 1 unvouched 0 joined_epoch 0 joined_at 1 max_devices 300 history since-join history_from_members 1 error {} untrusted 0 authenticator 64 lock {}]]
 
 test mlsc-joins-by-an-external-commit-from-the-served-group-info {a channel whose group another device made is joined by an external commit built from the GroupInfo the service serves, after every leaf checked against its OMEMO identity; the commit names the epoch it was built in and hands the service the GroupInfo after it} \
     -constraints mls {*}$mlsc_env -body {
@@ -833,5 +847,229 @@ test mlsc-a-frame-key-is-taken-only-for-its-senders-occupant-id {a voice channel
         mlsc_settle
         list $::mlsc_keys [llength [lmap r [mlsc_rows] { if {[dict get $r encryption] ne "mls"} continue; set r }]]
     } -result [list [list [list $CH occ1 3]] 0]
+
+
+# -- the A7 review's client fixes ----------------------------------------------------
+
+proc mlsc_ready_with {peers} {
+    $::_client mls channel_join -jid $::CH
+    mlsc_until {[dict get [mlsc_status] state] in {ready untrusted compromised}}
+    mlsc_follow $peers
+    mlsc_settle
+}
+
+proc mlsc_removes_asked {} { llength $::ds(removes) }
+
+# An MLS device of bob@example.com (OMEMO device 555), its key pinned here.
+proc mlsc_bob {} {
+    set bobo [::drafts_h::other bob@example.com 555]
+    catch {$::_client omemo FetchDevicelist bob@example.com legacy}
+    mlsc_settle
+    catch {$::_client omemo FetchBundle bob@example.com 555 legacy}
+    mlsc_settle
+    mlsc_until {[$::_client omemo Fingerprint bob@example.com 555] ne ""}
+    lassign [mls new ""] bob
+    lappend ::mlsc_peers $bob
+    set key [lindex [mls signature_key $bob] 0]
+    set sig [[dict get $bobo h] sign [binary format a*ca*ca*ca* $::NS0 0 bob@example.com 0 555 0 $key]]
+    mls set_identity $bob "bob@example.com/555/[binary encode base64 $sig]"
+    set ::mlsc_dev($bob) [list bob@example.com 555]
+    return $bob
+}
+
+test mlsc-a7-h2-a-device-our-own-policy-declines-is-never-reported {a device whose credential checks but which this device's own trust policy declines (the user marked it untrusted) holds our sends (state untrusted) and is never asked out; its messages are shown, marked untrusted_sender} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        set lap [mlsc_peer [mlsc_other 778]]
+        mlsc_peer_creates $peer
+        mlsc_peer_joins $lap 0
+        mlsc_follow [list $peer]
+        $::_client omemo trust -jid $acc -device 778 -state untrusted
+        mlsc_ready_with [list $peer $lap]
+        $::_client write [j message -to $CH -type groupchat -id u1 { j body -body "held" }]
+        mlsc_settle
+        ds_fanout app $::ds(epoch) $acc [mlsc_text $lap "from the distrusted laptop"]
+        mlsc_settle
+        set row [lindex [mlsc_rows] end]
+        list [dict get [mlsc_status] state] [dict get [mlsc_status] untrusted] [mlsc_removes_asked] [llength [mlsc_apps]] \
+            [dict get $row content body] [dict getdef $row untrusted_sender 0]
+    } -result {untrusted 1 0 0 {from the distrusted laptop} 1}
+
+test mlsc-a7-h3-a-disabled-row-locks-a-channel-we-were-in {the service's <mls type=disabled/> on a channel this device joined does not turn it plaintext: locked, the group kept, nothing sent, until channel_unlock; then it is off} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        mlsc_ready_with {}
+        set m [j message -type groupchat -from $CH -id d1 {
+            j mls -ns $NS1 -type disabled -by owner@example.com
+            j stanza-id -ns urn:xmpp:sid:0 -by $::CH -id dis1
+        }]
+        $::_client conn feed [ds_wrap $m]
+        mlsc_settle
+        set locked [list [dict get [mlsc_status] state] [dict get [mlsc_status] lock] [$::_client mls IsChannel $CH] \
+            [lindex [mls has [$::_client mls Device] $::ds(group)] 0]]
+        $::_client write [j message -to $CH -type groupchat -id l1 { j body -body "not in clear" }]
+        mlsc_settle
+        set sentClear [llength [lmap w [$::_client conn get_written] {
+            if {[dict get $w tag] ne "message" || [xsearch $w -get @id] ne "l1"} continue; set w }]]
+        $::_client mls channel_unlock -jid $CH
+        mlsc_settle
+        list $locked $sentClear [dict get [mlsc_status] state] [catch {$::_client mls channel_unlock -jid $CH}]
+    } -result {{locked off 1 1} 0 off 1}
+
+test mlsc-a7-h3-a-replaced-group-id-locks-until-the-user-takes-it {disco#info naming another group id for a channel this device was in: locked (regroup), the old group kept; channel_unlock joins the new group} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        mlsc_ready_with {}
+        set ::ds(group) [string repeat H 32]
+        set ::ds(state) 0
+        set ::ds(epoch) 0
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "locked"}
+        set lk [dict get [mlsc_status] lock]
+        $::_client mls channel_unlock -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        list $lk [dict get [mlsc_status] devices]
+    } -result {regroup 1}
+
+test mlsc-a7-m1-a-commit-row-without-a-stamp-is-a-service-fault {a commit row the service fanned out without its stamped from is refused unapplied (compromised), never taken as nothing to check} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        mlsc_ready_with [list $peer]
+        lassign [mls commit_ds $peer $::ds(group) 0] c2 w2 gi2
+        mls merge $peer $::ds(group)
+        mls service_check $::ds(svc) $c2
+        set id s[incr ::ds(seq)]
+        set m [j message -type groupchat -from $CH -id f$id {
+            j mls -ns $::NS1 -type commit -epoch $::ds(epoch) -body [binary encode base64 $c2]
+            j stanza-id -ns urn:xmpp:sid:0 -by $::CH -id $id
+        }]
+        $::_client conn feed [ds_wrap $m]
+        mlsc_settle
+        list [dict get [mlsc_status] state] [dict get [mlsc_status] epoch]
+    } -result {compromised 1}
+
+test mlsc-a7-m3-the-nick-comes-from-the-vouched-jid {a row's nick comes from the sender's vouched JID through the participant list; an occupant id the list gives another JID is ignored} \
+    -constraints mls {*}$mlsc_env -body {
+        set ::ds(members) [list $acc bob@example.com carol@example.com]
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        set bob [mlsc_bob]
+        mlsc_peer_creates $peer
+        mlsc_peer_joins $bob 0
+        mlsc_follow [list $peer]
+        mlsc_ready_with [list $peer $bob]
+        # occ3 is carol's: the service stamps bob's row with it.
+        ds_fanout app $::ds(epoch) bob@example.com [mlsc_text $bob "bob's, not carol's"] 1 \
+            [list [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ3]]
+        mlsc_settle
+        set row [lindex [mlsc_rows] end]
+        list [dict get $row content body] [dict get $row from_jid] [dict get $row occupant_id]
+    } -result [list "bob's, not carol's" $CH/bob {}]
+
+test mlsc-a7-m4-a-purged-walk-position-joins-again {the archive no longer holding the id the walk goes on after (retention) is a dead end: the device joins the group again by a fresh external commit} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        mlsc_ready_with [list $peer]
+        set before [llength $::ds(commits)]
+        # The id the walk goes on after is purged from the archive.
+        [$::_client mls Ds] Set $CH after s-purged
+        set ::ds(purged) 1
+        # A commit past our epoch (one missed): a walk, which fails.
+        lassign [mls commit_ds $peer $::ds(group) 0] c2 w2 gi2
+        mls merge $peer $::ds(group)
+        ds_take $c2 $gi2 $acc 0
+        lassign [mls commit_ds $peer $::ds(group) 0] c3 w3 gi3
+        mls merge $peer $::ds(group)
+        ds_take $c3 $gi3 $acc 1
+        mlsc_settle
+        set ::ds(purged) 0
+        mlsc_until {[llength $::ds(commits)] > $before + 2 && [dict get [mlsc_status] state] eq "ready"}
+        list [dict get [mlsc_status] epoch] [lindex $::ds(commits) end]
+    } -result [list 4 $acc]
+
+test mlsc-a7-m5-a-voice-key-due-while-verifying-goes-once-ready {a frame key due while the group is verifying (a newcomer being judged) is queued, not lost, and sent once the group is ready} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        mlsc_ready_with {}
+        set dsc [$::_client mls Ds]
+        $dsc Set $CH state verifying
+        $dsc SendFrameKey $CH occ1 2 [string repeat k 32]
+        set during [llength [mlsc_apps]]
+        $dsc Recount $CH
+        list $during [llength [mlsc_apps]] [dict get [mlsc_status] state]
+    } -result {0 1 ready}
+
+test mlsc-a7-a-removed-device-stays-out {a device the group put out stays removed: the room's channel list does not join it again (no rejoin loop); channel_join does} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        mlsc_ready_with [list $peer]
+        set leaf [lindex [mls own_leaf [$::_client mls Device] $::ds(group)] 0]
+        ds_remove $leaf
+        mls process $peer [mlsc_last proposal]
+        lassign [mls commit_pending $peer $::ds(group)] c2
+        mls merge $peer $::ds(group)
+        set ::ds(held) {}
+        ds_take $c2 "" $acc
+        mlsc_settle
+        set n [llength [mlsc_written commit $NS1]]
+        [$::_client mls Ds] OnRoomChannels $ROOM [list [dict create jid $CH kind text mls 1]]
+        mlsc_settle
+        list [dict get [mlsc_status] state] [expr {[llength [mlsc_written commit $NS1]] - $n}] \
+            [lsort -unique [lmap r [mlsc_rows] { dict getdef [dict getdef $r content {}] kind "" }]]
+    } -result {removed 0 {joined removed}}
+
+test mlsc-a7-l7-a-row-of-another-group-makes-no-rejoin {a commit row of another group id (an old group under the channel) is skipped: no rejoin, the group stays} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        mlsc_ready_with {}
+        set n [llength [mlsc_written commit $NS1]]
+        lassign [mls new ""] other
+        lappend ::mlsc_peers $other
+        mls create_ds_raw $other [string repeat Z 32] $::ds(sender)
+        lassign [mls commit_ds $other [string repeat Z 32] 0] cz
+        ds_fanout commit $::ds(epoch) $acc $cz
+        mlsc_settle
+        list [dict get [mlsc_status] state] [expr {[llength [mlsc_written commit $NS1]] - $n}]
+    } -result {ready 0}
+
+test mlsc-a7-l4-a-replay-under-another-id-is-one-row {the same ciphertext fanned out again under another archive id is not a second row} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        mlsc_ready_with [list $peer]
+        set ct [mlsc_text $peer "once"]
+        ds_fanout app $::ds(epoch) $acc $ct
+        ds_fanout app $::ds(epoch) $acc $ct
+        mlsc_settle
+        llength [lmap r [mlsc_rows] { if {[dict getdef [dict getdef $r content {}] body ""] ne "once"} continue; set r }]
+    } -result 1
+
+test mlsc-a7-unknown-requirements-are-not-joined {a channel requiring a feature this client lacks besides MLS is not joined: failed, nothing committed} \
+    -constraints mls {*}$mlsc_env -body {
+        set ::ds(requires) [list $NS1 urn:x:nobody-has-this]
+        mlsc_up
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "failed"}
+        list [string match "*urn:x:nobody-has-this*" [dict get [mlsc_status] error]] [llength [mlsc_written commit $NS1]]
+    } -result {1 0}
+
+test mlsc-a7-a-conflict-is-tried-again-after-the-services-rate {a join refused for its epoch is made again no sooner than 2 s later (the service counts every attempt, mls-1 §10a)} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        set ::ds(refuse) {conflict}
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        expr {[lindex $::ds(commit_at) 1] - [lindex $::ds(commit_at) 0] >= 2000}
+    } -result 1
 
 cleanupTests

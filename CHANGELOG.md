@@ -129,6 +129,23 @@ Tests
   rotated on a remove and hourly), a member's key taken only for the
   occupant id the participant list gives its sender; `mls voice_keys`
   (MlsVoiceKeys); a device that cannot encrypt is refused no-e2ee.
+- The A7 review's client fixes for MLS channels: tacky-mls `process_ds`
+  applies a commit only when its proposals are mls/1's (held by
+  reference, SelfRemove, an Update keeping its JID, ExternalInit, an
+  inline Remove of the committer's own devices) and its path keeps the
+  committer's JID; a handshake row without the service's stamp is refused;
+  `unvouched` reports only cryptographic facts, a device this device's own
+  trust declines makes the channel `untrusted` (sends held, rows marked);
+  a downgrade of a channel this device was in (encryption off, the group
+  replaced) is state `locked` until the new `mls channel_unlock`; a row's
+  nick comes from its vouched JID; dead-end catch-ups join again; voice
+  keys due while verifying go once ready; a removed device stays out; rows
+  of another group id are skipped; a replay under another id is one row;
+  channels requiring unknown features are not joined; MlsChannelStatus
+  gains `untrusted`, `authenticator` (RFC 9420 epoch authenticator, for a
+  fork check) and `lock`; a conflict is retried after 2 s and a rate
+  refusal backs off (the service's per-session rate). muxvoice is "since
+  1.3.0-beta7" (muc2voice in beta6).
 - historyrelay between members of an MLS channel whose
   `history-from-members` is on (mls-1 §10): a member's verified device
   that is vouched in the channel's group is asked for, and answers, that
