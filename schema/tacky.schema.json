@@ -202,6 +202,7 @@
       "fields": {
         "autojoin": {"type": "bool", "required": true},
         "jid": {"type": "jid", "required": true},
+        "listed": {"type": "list<jid>", "doc": "Since 1.3.0-rc2. A MUX room's bookmark (its lobby's): the room's other channels the user shows in the chat list as rows of their own, in the order set with bookmarks set_listed (<channels xmlns='https://ns.another.im/chatlist-channels/0'> in its extensions, docs/protocol/chatlist-channels-0.md); empty for none and for any other room."},
         "name": {"type": "string"},
         "nick": {"type": "string"},
         "notification": {"type": "string", "doc": "The room's XEP-0492 notification setting as this client applies it, what `bookmarks get_notification` answers with no category: `always`, `on-mention`, `never` or `unspecified` (since 1.1.3)."},
@@ -4168,6 +4169,18 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "string"
+        },
+        "set_listed": {
+          "kind": "request",
+          "doc": "Name the channels of a MUX room the chat list shows as rows of their own, in the room's (its lobby's) XEP-0402 bookmark: <channels xmlns='https://ns.another.im/chatlist-channels/0'> with a <channel jid/> each in its extensions, replaced whole (every other extension kept) and republished, so every device of the account lists the same ones; Bookmark.listed carries it.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channels": {"type": "list<jid>", "required": true, "doc": "The channels' bare JIDs, in order; empty removes the list. The room's own JID and repeats are left out."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "string",
+          "notes": "Fails on a room with no bookmark (none is made for it) and on a JID with no local part. A list already as asked sends nothing. The channels are not joined or left by it."
         },
         "set_nick_all": {
           "kind": "request",

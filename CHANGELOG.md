@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- `bookmarks set_listed -jid ROOM -channels {JID ..}` and Bookmark.listed:
+  the MUX room's other channels a chat list shows as rows of their own,
+  kept in the room's bookmark (`https://ns.another.im/chatlist-channels/0`,
+  docs/protocol/chatlist-channels-0.md), so every device lists the same.
+
 ## 1.3.0-rc1 — 2026-11-23
 
 The 1.3 line's first release candidate: MUC2 is MUX (Multi-User
