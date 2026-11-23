@@ -98,6 +98,7 @@
 #   channel_enable -jid C ?-on 1|0?   an owner turns MLS on or off
 #   channel_remove -jid C -leaf N ?-reason R?   ask the service to remove a device
 #   channel_set -jid C -history_from_members 0|1
+#   channel_invite -jid C -to JID ?-reason R?   an invitation (the only way in)
 #   <ChannelStatus> -jid C -state ... (MlsChannelStatus's fields)
 # outgoing, seals and decryptForwarded hand a channel's business to it.
 
@@ -927,6 +928,49 @@ snit::type tacky_mls {
             }} $Ds $c [dict get $o -command]]
         return
     }
+
+    # channel_invite -jid CHANNEL -to JID ?-reason R?: invite someone into an
+    # MLS channel the only way one gets in (mls-1 §4, the user's ruling:
+    # nobody is added without knowing it): a token of the room scoped to the
+    # channel (mux invite), sent as a XEP-0249 invitation naming the
+    # channel, which their server keeps (and pushes) while they are away.
+    # Accepting it (muc accept_invite) makes their own device join the room
+    # and then the group by its own external commit. -command hears the
+    # token's MuxInvite.
+    method channel_invite {args} {
+        set o [dict merge {-reason "" -command "" -onerror ""} $args]
+        set c [jid norm [dict get $o -jid]]
+        set to [dict get $o -to]
+        if {![jid valid $to] || [jid username $to] eq ""} { error "mls channel_invite: -to is a user's JID" }
+        set onerror [tacky_onerror $client mls channel_invite [dict get $o -command] [dict get $o -onerror]]
+        set room [$client mux RoomOf $c]
+        if {$room eq $c} {
+            # The channel's room not learnt yet: its disco#info first.
+            $Ds Discover $c [list apply {{self c o onerror isMls} {
+                if {!$isMls} {
+                    if {$onerror ne ""} { {*}$onerror "not_mls" }
+                    return
+                }
+                if {[$self Client mux RoomOf $c] eq $c} {
+                    if {$onerror ne ""} { {*}$onerror "The channel's room is not known" }
+                    return
+                }
+                $self channel_invite {*}$o -onerror $onerror
+            }} $self $c $o $onerror]
+            return
+        }
+        $client mux invite -room $room -channel $c -uses 1 -onerror $onerror \
+            -command [list apply {{client c to reason command invite} {
+                $client muc direct_invite -jid $c -to $to -password [dict get $invite token] -reason $reason
+                if {$command ne ""} { {*}$command $invite }
+            }} $client $c [jid norm [jid bare $to]] [dict get $o -reason] [dict get $o -command]]
+        return
+    }
+
+    method Client {args} { $client {*}$args }
+
+    # For the suites: the channels' profile, or a call on it.
+    method Ds {args} { if {![llength $args]} { return $Ds }; $Ds {*}$args }
 
     # The MUX channels with MLS this account knows (chatlist).
     method Channels {} { $Ds Channels }

@@ -505,6 +505,20 @@ impl Device {
 
     /// Open a message of a group this device is in; a commit is applied.
     pub fn process(&self, message: &[u8]) -> Result<Processed, Error> {
+        self.process_with(message, None)
+    }
+
+    /// [`Device::process`] for a service's group (https://ns.another.im/mls/1):
+    /// a commit or proposal that adds anyone is refused, and a handshake
+    /// whose sender's credential does not state `stamped` (the bare JID
+    /// the service stamped on it; empty: not checked) is refused too --
+    /// in both cases before anything is applied: the group stays where it
+    /// was. Nobody joins such a group but by their own external commit.
+    pub fn process_ds(&self, message: &[u8], stamped: &[u8]) -> Result<Processed, Error> {
+        self.process_with(message, Some(stamped))
+    }
+
+    fn process_with(&self, message: &[u8], ds: Option<&[u8]>) -> Result<Processed, Error> {
         let message = MlsMessageIn::tls_deserialize_exact(message).map_err(err("the message"))?;
         let protocol: ProtocolMessage = message.try_into_protocol_message().map_err(err("the message"))?;
         let id = protocol.group_id().as_slice().to_vec();
@@ -512,6 +526,25 @@ impl Device {
             let processed = group.process_message(&self.provider, protocol).map_err(err("opening"))?;
             let sender = processed.credential().serialized_content().to_vec();
             let external = matches!(processed.sender(), Sender::NewMemberCommit);
+            if let Some(stamped) = ds {
+                let handshake = matches!(
+                    processed.content(),
+                    ProcessedMessageContent::StagedCommitMessage(_) | ProcessedMessageContent::ProposalMessage(_)
+                );
+                let member = matches!(processed.sender(), Sender::Member(_) | Sender::NewMemberCommit);
+                if handshake && member && !stamped.is_empty() && !ds::credential_names(&sender, stamped) {
+                    return Err(Error("refused: the sender's credential is not the JID the service stamped".into()));
+                }
+                match processed.content() {
+                    ProcessedMessageContent::StagedCommitMessage(staged) if staged.add_proposals().next().is_some() => {
+                        return Err(Error("refused: a commit that adds a member".into()));
+                    }
+                    ProcessedMessageContent::ProposalMessage(p) if matches!(p.proposal(), Proposal::Add(_)) => {
+                        return Err(Error("refused: an add proposal".into()));
+                    }
+                    _ => {}
+                }
+            }
             match processed.into_content() {
                 ProcessedMessageContent::ApplicationMessage(m) => Ok(Processed::Application { sender, plaintext: m.into_bytes() }),
                 ProcessedMessageContent::StagedCommitMessage(staged) => {

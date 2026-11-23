@@ -250,6 +250,19 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
         }
         "join_ds" => vec![device.join_ds(arg(args, 1)?, arg(args, 2)?)?],
         "self_remove" => vec![device.self_remove(arg(args, 1)?)?],
+        "process_ds" => match device.process_ds(arg(args, 1)?, args.get(2).copied().unwrap_or_default())? {
+            // process_ds H MESSAGE ?STAMPED-JID?: as process, a service's group's rules.
+            Processed::Application { sender, plaintext } => vec![b"application".to_vec(), sender, plaintext],
+            Processed::Commit { epoch, active, committer, external } => {
+                vec![b"commit".to_vec(), dec(epoch), flag(active), committer, flag(external)]
+            }
+            Processed::Proposal { kind, from, leaf } => vec![
+                b"proposal".to_vec(),
+                kind.into_bytes(),
+                from.into_bytes(),
+                leaf.map(|l| dec(u64::from(l))).unwrap_or_default(),
+            ],
+        },
         "commit_pending" => {
             let (commit, welcome) = device.commit_pending(arg(args, 1)?)?;
             vec![commit, welcome.unwrap_or_default()]

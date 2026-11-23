@@ -1063,6 +1063,9 @@ snit::type tacky_mux {
             # A channel whose requirements this client lacks is not
             # subscribed to (since 1.3.0-beta7): the service would refuse it.
             if {$level ne "none" && [llength [$self Missing $ch]]} continue
+            # An MLS channel's levels are all and none (mls-1 §6.1: the
+            # service cannot read mentions).
+            if {$level eq "mentions" && [dict getdef [$self ChannelOf $ch] mls 0]} { set level all }
             lappend subs $ch $level
         }
         if {![catch {$client anonymous} anon] && $anon} {

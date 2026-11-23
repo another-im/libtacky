@@ -2999,6 +2999,21 @@ snit::type tacky_muc {
     # so the invite reads pending still (the refusal logged).
     method AcceptInviteAs {room jid password stanza} {
         if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
+        # An invitation to a MUX channel with requirements (an MLS channel,
+        # since 1.3.0-beta7: no XEP-0045 face): the room's native join with
+        # the token and the channel subscribed, then this device's own
+        # external commit into its group (mls channel_join). Nobody is
+        # added to an MLS channel otherwise.
+        if {![catch {$client mux NoMucFace $room} nf] && $nf} {
+            set r [$client mux RoomOf $room]
+            $client mux join -room $r -token $password -subscriptions [list $room all] \
+                -command [list apply {{client c r joined} {
+                    catch {$client bookmarks item -jid $r -autojoin 1 -password ""}
+                    if {[$client has mls]} { catch {$client mls channel_join -jid $c} }
+                }} $client $room $r] \
+                -onerror [mymethod AcceptInviteRefused $room]
+            return
+        }
         if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
             $client mux join -room $room -token $password \
                 -command [list apply {{client jid r} {

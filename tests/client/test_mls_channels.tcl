@@ -86,6 +86,11 @@ proc ds_reset {} {
     set ::ds(seq) 0
     set ::ds(commits) {}
     set ::ds(removes) {}
+    # The channel's participants (bare JIDs), as the service answers them.
+    set ::ds(members) [list $::acc]
+    set ::ds(subs) {}
+    set ::ds(joins) {}
+    set ::ds(token) ""
 }
 
 proc ds_info {} {
@@ -104,6 +109,12 @@ proc ds_info {} {
             j field -var mls#max-devices { j value -body 300 }
             j field -var history { j value -body since-join }
             j field -var history-from-members { j value -body 1 }
+        }
+        j x -ns jabber:x:data -type result {
+            j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
+            j field -var kind { j value -body text }
+            j field -var room { j value -body $::ROOM }
+            j field -var requires -type list-multi { j value -body $::NS1 }
         }
     }
 }
@@ -124,18 +135,29 @@ proc ds_error {iq cond {extra ""}} {
 }
 
 # Fan $kind (commit, proposal, app) out from $from: archived, and fed to
-# this client live unless $live is 0.
+# this client live unless $live is 0, the way mls-1 §6.1 delivers it: the
+# MUC/Sub `messages` item to the member's bare JID.
 proc ds_fanout {kind epoch from bytes {live 1} {extra {}}} {
     set id s[incr ::ds(seq)]
-    set m [j message -type groupchat -from $::CH -to $::acc/phone -id f$id {
+    set m [j message -type groupchat -from $::CH -id f$id {
         j mls -ns $::NS1 -type $kind -epoch $epoch -from $from -body [binary encode base64 $bytes]
         j store -ns urn:xmpp:hints
         foreach e $extra { j #as-is $e }
         j stanza-id -ns urn:xmpp:sid:0 -by $::CH -id $id
     }]
     lappend ::ds(archive) $id $m
-    if {$live} { $::_client conn feed $m }
+    if {$live} { $::_client conn feed [ds_wrap $m] }
     return $id
+}
+
+proc ds_wrap {m} {
+    j message -from $::CH -to $::acc {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mucsub:nodes:messages {
+                j item -id [xsearch $m stanza-id -get @id] { j #as-is $m }
+            }
+        }
+    }
 }
 
 # The service's own external Remove of $leaf, held and fanned out.
@@ -170,13 +192,26 @@ proc ds_take {bytes infoB from {live 1}} {
 proc ds_run {} {
     foreach st [$::_client conn get_written] {
         if {[dict get $st tag] ne "iq" || [xsearch $st -get @type] ni {get set}} continue
-        if {[xsearch $st -get @to] ne $::CH} continue
+        set to [xsearch $st -get @to]
+        if {$to ni [list $::CH $::ROOM]} continue
         set id [xsearch $st -get @id]
         if {$id in $::ds(answered)} continue
         lappend ::ds(answered) $id
         set p [lindex [dict get $st children] 0]
         set tag [dict get $p tag]
+        if {$to eq $::ROOM} {
+            ds_room $st $p $tag
+            continue
+        }
         switch -- $tag {
+            participants {
+                ds_result $st [j participants -ns https://ns.another.im/mux/0 {
+                    set n 0
+                    foreach jid $::ds(members) {
+                        j participant -occupant-id occ[incr n] -nick [lindex [split $jid @] 0] -jid $jid
+                    }
+                }]
+            }
             query {
                 if {[dict get $p ns] eq "urn:xmpp:mam:2"} { ds_mam $st $p; continue }
                 ds_result $st [ds_info]
@@ -224,6 +259,43 @@ proc ds_run {} {
             }
             default { ds_error $st feature-not-implemented }
         }
+    }
+}
+
+# The room's IQs: the native join (with a token), its channel node, a
+# subscription change, an invite token.
+proc ds_room {iq p tag} {
+    switch -- $tag {
+        join {
+            lappend ::ds(joins) [list [xsearch $p token -get body] [xsearch $p subscribe -get {@channel @level}]]
+            ds_result $iq [j joined -ns https://ns.another.im/mux/0 {
+                j nick -ns http://jabber.org/protocol/nick -body me
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id occ1
+            }]
+        }
+        pubsub {
+            ds_result $iq [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id $::CH {
+                        j conference -ns urn:xmpp:bookmarks:1 -name secret {
+                            j extensions {
+                                j channel -ns https://ns.another.im/mux/0 -kind text
+                                j requires -ns https://ns.another.im/mux/0 { j feature -var $::NS1 }
+                            }
+                        }
+                    }
+                }
+            }]
+        }
+        update-subscription - subscribe {
+            lappend ::ds(subs) [xsearch $p subscribe -get {@channel @level}]
+            ds_result $iq
+        }
+        request {
+            set ::ds(token) TOK[incr ::ds(seq)]
+            ds_result $iq [j token -ns urn:xmpp:muc-token-invite:0 -body $::ds(token)]
+        }
+        default { ds_result $iq }
     }
 }
 
@@ -537,14 +609,13 @@ test mlsc-a-commit-past-our-epoch-walks-the-archive {a commit of an epoch past o
         list [dict get [mlsc_status] devices] [dict get [mlsc_status] state]
     } -result {3 ready}
 
-test mlsc-a-welcome-for-this-device-joins {a welcome for this device (an offline invitee a member added from its key package), from a vouched member, joins the channel's group} \
+test mlsc-a-welcome-is-dropped {mls/1 has no Welcomes (mls-1 §4, nobody is added without knowing it): one that comes for this device is dropped, and the device stays out of the group} \
     -constraints mls {*}$mlsc_env -body {
         mlsc_up
         set peer [mlsc_peer [mlsc_other 777]]
         mlsc_peer_creates $peer
         $::_client mls Publish
         mlsc_settle
-        # Our device's key package, as the peer would take it from PEP.
         set kp ""
         foreach w [$::_client conn get_written] {
             set it [lindex [xsearch $w pubsub publish item] 0]
@@ -553,18 +624,176 @@ test mlsc-a-welcome-for-this-device-joins {a welcome for this device (an offline
             set kp [binary decode base64 [lindex [xsearch $it device kp -get body] 0]]
             break
         }
-        $::_client mls channel_join -jid $CH
-        mlsc_until {[dict get [mlsc_status] state] in {ready failed joining}}
         lassign [mls commit_ds $peer $::ds(group) 1 $kp] commit welcome gi
-        ds_take $commit $gi $acc 0
         mls merge $peer $::ds(group)
         $::_client conn feed [j message -type normal -from $CH -to $acc {
-            j mls -ns $NS1 -type welcome -epoch 1 -device [$::_client omemo handle] -body [binary encode base64 $welcome]
+            j mls -ns $NS1 -type welcome -epoch 1 -device [$::_client omemo device_id] -body [binary encode base64 $welcome]
             j store -ns urn:xmpp:hints
         }]
         mlsc_settle
-        list [dict get [mlsc_status] state] [dict get [mlsc_status] devices]
-    } -result {ready 2}
+        list [dict get [mlsc_status] state] [dict get [mlsc_status] devices] [llength [mlsc_written commit $NS1]]
+    } -result {off 0 0}
+
+test mlsc-a-commit-that-adds-is-not-merged {a commit carrying an Add (the service let a member add someone, which mls/1 refuses) is not applied: the channel is compromised with the service's fault said, a notice is filed, and nothing is sent there} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_follow [list $peer]
+        set ghost [mlsc_peer [mlsc_other 780]]
+        lassign [mls key_package $ghost] gkp
+        lassign [mls commit_ds $peer $::ds(group) 1 $gkp] commit welcome gi
+        mls merge $peer $::ds(group)
+        mls service_check $::ds(svc) $commit
+        ds_fanout commit $::ds(epoch) $acc $commit
+        incr ::ds(epoch)
+        mlsc_settle
+        $::_client write [j message -to $CH -type groupchat -id x1 { j body -body "not after that" }]
+        mlsc_settle
+        list [dict get [mlsc_status] state] [dict get [mlsc_status] epoch] [string match "*adds*" [dict get [mlsc_status] error]] \
+            [llength [mlsc_apps]] [lsort -unique [lmap r [mlsc_rows] { dict getdef [dict getdef $r content {}] kind "" }]]
+    } -result {compromised 1 1 0 {joined refused}}
+
+test mlsc-a-commit-given-to-another-sender-is-not-merged {a commit whose stamped from is not the committer's credential JID (A7 a) is not applied: compromised, nothing sent} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_follow [list $peer]
+        lassign [mls commit_ds $peer $::ds(group) 0] c2 w2 gi2
+        mls merge $peer $::ds(group)
+        mls service_check $::ds(svc) $c2
+        ds_fanout commit $::ds(epoch) mallory@example.com $c2
+        mlsc_settle
+        list [dict get [mlsc_status] state] [dict get [mlsc_status] epoch] [string match "*another sender*" [dict get [mlsc_status] error]]
+    } -result {compromised 1 1}
+
+test mlsc-a-leaf-not-in-the-participant-list-is-unvouched {a leaf whose credential checks but whose JID the channel's participant list does not name (asked again once) is unvouched: compromised, reported; the list naming it makes the channel ready} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        set bobo [::drafts_h::other bob@example.com 555]
+        catch {$::_client omemo FetchDevicelist bob@example.com legacy}
+        mlsc_settle
+        catch {$::_client omemo FetchBundle bob@example.com 555 legacy}
+        mlsc_settle
+        mlsc_until {[$::_client omemo Fingerprint bob@example.com 555] ne ""}
+        lassign [mls new ""] bob
+        lappend ::mlsc_peers $bob
+        set key [lindex [mls signature_key $bob] 0]
+        set sig [[dict get $bobo h] sign [binary format a*ca*ca*ca* $NS0 0 bob@example.com 0 555 0 $key]]
+        mls set_identity $bob "bob@example.com/555/[binary encode base64 $sig]"
+        mlsc_peer_creates $peer
+        mlsc_peer_joins $bob 0
+        mlsc_follow [list $peer]
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "compromised"}
+        mlsc_settle
+        set before [list [dict get [mlsc_status] unvouched] $::ds(removes)]
+        lappend ::ds(members) bob@example.com
+        set ::ds(removes) {}
+        $::_client mls Ds ReadMembersAgain
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        list {*}$before [dict get [mlsc_status] people]
+    } -result {1 {{1 unvouched}} 2}
+
+test mlsc-a-message-from-a-leaf-not-judged-yet-is-held-then-shown {a member's message that comes before its device's OMEMO key is here is not dropped nor counted unreadable (A7 b): held, then shown once the key is fetched} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_follow [list $peer]
+        # A second device of ours, its bundle on the server but its key not
+        # fetched here, joins and speaks at once.
+        set o2 [::drafts_h::other $acc 790]
+        lassign [mls new ""] late
+        lappend ::mlsc_peers $late
+        set key [lindex [mls signature_key $late] 0]
+        set sig [[dict get $o2 h] sign [binary format a*ca*ca*ca* $NS0 0 $acc 0 790 0 $key]]
+        mls set_identity $late "$acc/790/[binary encode base64 $sig]"
+        set ::mlsc_dev($late) [list $acc 790]
+        mlsc_peer_joins $late
+        mlsc_follow [list $peer]
+        ds_fanout app $::ds(epoch) $acc [mlsc_text $late "before my key"]
+        update
+        set early [llength [lmap r [mlsc_rows] { if {[dict get $r encryption] ne "mls"} continue; set r }]]
+        catch {$::_client omemo FetchDevicelist $acc legacy}
+        mlsc_settle
+        mlsc_until {[$::_client omemo Fingerprint $acc 790] ne ""}
+        $::_client mls Ds SettleHeld
+        mlsc_settle
+        list $early [lmap r [mlsc_rows] { if {[dict get $r encryption] ne "mls"} continue; dict get $r content body }]
+    } -result {0 {{before my key}}}
+
+test mlsc-a-second-own-device-joins-by-external-commit {another device of our own account joins the channel as anyone does, by its own external commit; this device applies it, vouches for it and reads it} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_follow [list $peer]
+        set laptop [mlsc_peer [mlsc_other 778]]
+        mlsc_peer_joins $laptop
+        mlsc_follow [list $peer]
+        mlsc_settle
+        ds_fanout app $::ds(epoch) $acc [mlsc_text $laptop "from my laptop"]
+        mlsc_settle
+        list [dict get [mlsc_status] state] [dict get [mlsc_status] devices] \
+            [lindex [lmap r [mlsc_rows] { if {[dict get $r encryption] ne "mls"} continue; dict get $r content body }] end]
+    } -result {ready 3 {from my laptop}}
+
+test mlsc-the-live-wire-is-the-mucsub-wrapper {mls-1 §6.1: a channel's rows come live as the MUC/Sub messages item to our bare JID; one whose inner message is another JID's is dropped} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_follow [list $peer]
+        set ct [mlsc_text $peer "wrapped"]
+        set m [j message -type groupchat -from other@mux.example.com {
+            j mls -ns $NS1 -type app -epoch $::ds(epoch) -from $acc -body [binary encode base64 $ct]
+            j stanza-id -ns urn:xmpp:sid:0 -by other@mux.example.com -id z1
+        }]
+        $::_client conn feed [ds_wrap $m]
+        mlsc_settle
+        set none [llength [lmap r [mlsc_rows] { if {[dict get $r encryption] ne "mls"} continue; set r }]]
+        ds_fanout app $::ds(epoch) $acc $ct
+        mlsc_settle
+        list $none [lmap r [mlsc_rows] { if {[dict get $r encryption] ne "mls"} continue; dict get $r content body }]
+    } -result {0 wrapped}
+
+test mlsc-an-invitation-is-the-only-way-in {channel_invite makes a token of the room scoped to the channel and sends a XEP-0249 invitation naming the channel; accepting one joins the room with the token, the channel subscribed at all, and then this device's own external commit into the group} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        # The inviting side.
+        $::_client mls channel_invite -jid $CH -to bob@example.com -reason "come"
+        mlsc_settle
+        set inv ""
+        foreach w [$::_client conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w x -ns jabber:x:conference] ne ""} { set inv $w }
+        }
+        set x [lindex [xsearch $inv x -ns jabber:x:conference] 0]
+        set sent [list [xsearch $inv -get @to] [xsearch $x -get @jid] [expr {[xsearch $x -get @password] eq $::ds(token)}]]
+        # The invited side (this client, invited by bob).
+        $::_client conn feed [j message -from bob@example.com/pc -to $acc/phone -id i1 {
+            j x -ns jabber:x:conference -jid $::CH -password TOKX -reason come
+        }]
+        mlsc_settle
+        set row [lindex [dict get [$::_client message messagestore get latest bob@example.com] messages] end]
+        $::_client muc accept_invite -chat bob@example.com -id [dict get $row id]
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        list $sent [lindex $::ds(joins) end] [dict get [mlsc_status] devices]
+    } -result [list [list bob@example.com $CH 1] [list TOKX [list $CH all]] 2]
 
 test mlsc-leave-sends-a-self-remove {leaving the channel's group sends a SelfRemove proposal at the group's epoch and forgets the group here} \
     -constraints mls {*}$mlsc_env -body {

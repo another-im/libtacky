@@ -57,6 +57,8 @@ snit::type tacky_mls_channel {
     typevariable NS_MAM urn:xmpp:mam:2
     typevariable NS_MUX https://ns.another.im/mux/0
     typevariable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
+    typevariable NS_EVENT http://jabber.org/protocol/pubsub#event
+    typevariable NODE_MESSAGES urn:xmpp:mucsub:nodes:messages
     # How often a join refused for its epoch (conflict) is tried again.
     typevariable JOIN_TRIES 5
     # An archive page.
@@ -72,6 +74,11 @@ snit::type tacky_mls_channel {
     # A channel's leaves whose keys are being fetched are waited for this
     # long before the ones still unknown count as unvouched.
     typevariable PIN_WAIT_MS 10000
+    # How long a message from a leaf not judged yet waits (A7 b).
+    typevariable HOLD_MS 30000
+    # How long a leaf's JID missing from the participant list waits for the
+    # list to be read again.
+    typevariable MEMBERS_GAP_MS 5000
     # How long a self-update of the group may wait (PCS, §5.3: daily).
     typevariable DAY_MS 86400000
 
@@ -100,6 +107,18 @@ snit::type tacky_mls_channel {
     # twice) is the same row, never one that does not open (its keys are
     # spent).
     variable OpenedMsgs {}
+    # channel -> {jids {JID 1 ...} at MS asking 0|1}: the channel's
+    # participant list (bare JIDs; an MLS channel is non-anonymous, mls-1
+    # §8), the membership a leaf's JID is checked against.
+    variable Members {}
+    # channel,JID -> MS: when a leaf's JID was first missing from the list
+    # (it is asked again once before the leaf counts as unvouched).
+    variable Absent {}
+    # Application messages opened from a leaf not judged yet (its OMEMO key
+    # being fetched, its JID not in the list read so far): hash ->
+    # {c node m sender key plain mam until}, shown or dropped once the
+    # judgement settles, at most HOLD_MS later (A7 b).
+    variable HeldMsgs {}
 
     constructor args {
         $self configurelist $args
@@ -271,9 +290,94 @@ snit::type tacky_mls_channel {
         foreach {i identity key} [tacky::mls::call leaves $d [$self GroupId $c]] {
             lassign [$mls Classify $identity $key] state jid dev
             if {$state eq "ok" && ![$mls Allowed $jid $dev]} { set state bad }
+            if {$state eq "ok"} {
+                switch -- [$self Member $c $jid] {
+                    wait { set state unpinned }
+                    no { set state bad }
+                }
+            }
             lappend out $i $state $jid $dev
         }
         return $out
+    }
+
+    # Whether $jid is in the channel's participant list (mls-1 §8): ok, no,
+    # or wait while the list is read (a JID missing from it is asked again
+    # once before it counts as no). Our own JID always is.
+    method Member {c jid} {
+        if {$jid eq [$self Me]} { return ok }
+        set m [dict getdef $Members $c {}]
+        if {![dict exists $m jids]} {
+            $self ReadMembers $c
+            return wait
+        }
+        if {[dict exists [dict get $m jids] $jid]} {
+            dict unset Absent $c,$jid
+            return ok
+        }
+        set now [clock milliseconds]
+        if {![dict exists $Absent $c,$jid]} {
+            dict set Absent $c,$jid $now
+            $self ReadMembers $c
+            return wait
+        }
+        if {[dict get $m at] > [dict get $Absent $c,$jid]} { return no }
+        if {$now - [dict get $Absent $c,$jid] > $MEMBERS_GAP_MS} {
+            # The list never came back: the JID is not shown to be a member.
+            return no
+        }
+        $self ReadMembers $c
+        return wait
+    }
+
+    # The channel's participant list, asked at the channel's JID (else
+    # its room's); every leaf judged again once it is here.
+    method ReadMembers {c} {
+        if {[dict getdef [dict getdef $Members $c {}] asking 0]} return
+        dict set Members $c asking 1
+        if {[catch {$client mux participants -room $c -max 1000 \
+                -command [mymethod OnMembers $c $c] -onerror [mymethod OnMembersFailed $c]} err]} {
+            $self OnMembersFailed $c $err
+        }
+    }
+
+    # Every channel's participant list read again (a member's change
+    # told by the room, and the suites).
+    method ReadMembersAgain {} {
+        foreach c [dict keys $Members] {
+            dict set Members $c asking 0
+            $self ReadMembers $c
+        }
+    }
+
+    method OnMembersFailed {c text} {
+        set room [$self Get $c room]
+        if {$room ne "" && $room ne $c && ![catch {$client mux participants -room $room -max 1000 \
+                -command [mymethod OnMembers $c $room] -onerror [mymethod OnMembersGone $c]}]} return
+        $self OnMembersGone $c $text
+    }
+
+    method OnMembersGone {c text} {
+        jlog inform "mls: $c: its participant list was not read: $text"
+        dict set Members $c asking 0
+    }
+
+    method OnMembers {c from result} {
+        set jids {}
+        set nicks {}
+        foreach p [dict getdef $result participants {}] {
+            if {[dict exists $p jid]} { dict set jids [dict get $p jid] 1 }
+            set occ [dict getdef $p occupant_id ""]
+            if {$occ ne "" && [dict getdef $p nick ""] ne ""} { dict set nicks $occ [dict get $p nick] }
+        }
+        dict set Members $c [dict create jids $jids at [clock milliseconds] asking 0]
+        set room [$self Get $c room]
+        if {$room ne ""} {
+            set known [expr {[info exists ::_mlsds_nicks($self,$room)] ? $::_mlsds_nicks($self,$room) : {}}]
+            set ::_mlsds_nicks($self,$room) [dict merge $known $nicks]
+        }
+        if {[$self Has $c]} { catch {$self Recount $c} }
+        $self SettleHeld
     }
 
     # Whether the group's external_senders is the service's published one
@@ -396,6 +500,7 @@ snit::type tacky_mls_channel {
             enabled "End-to-end encryption was turned on"
             disabled "End-to-end encryption was turned off"
             unvouched "A device that is not verified joined the channel"
+            refused "The channel's service did what it may not; nothing is sent there"
         } $kind]
         set msg [dict create timestamp [clock microseconds] chat_jid $chat from_jid "" \
             body $body server_status "" notice $notice]
@@ -537,6 +642,7 @@ snit::type tacky_mls_channel {
         dict for {c v} $Channels {
             if {[dict get $v state] in {ready verifying compromised}} { catch {$self Recount $c} }
         }
+        $self SettleHeld
     }
 
     # The external commit (§5.2): built from the served GroupInfo, already
@@ -617,6 +723,16 @@ snit::type tacky_mls_channel {
     }
 
     method Joined {c} {
+        # Its live wire is the room's subscription at level all (mls-1
+        # §6.1; mentions the service cannot read): set, whatever the host
+        # asked at the room's join.
+        set room [$self Get $c room]
+        if {$room eq ""} { catch {set room [$client mux RoomOf $c]} }
+        if {$room ne "" && $room ne $c} {
+            catch {$client mux set_subscription -room $room -channel $c -level all \
+                -command [list apply {{args} {}}] -onerror [list apply {{e} { jlog inform "mls: subscription: $e" }}]}
+        }
+        dict unset Members $c
         $mls Save
         $self Set $c joined_at [clock microseconds]
         $self Notice $c joined
@@ -685,6 +801,8 @@ snit::type tacky_mls_channel {
         }
         set senderOk [$self SenderOk $c]
         set was [$self Get $c state]
+        # A fault of the service's (Compromised) stays until a leave.
+        if {$was eq "compromised" && [string match "The channel's service*" [$self Get $c error]]} return
         if {!$senderOk} {
             set state compromised
         } elseif {[llength $bad]} {
@@ -781,6 +899,34 @@ snit::type tacky_mls_channel {
     method OnMessage {stanza} {
         set from [xsearch $stanza -get @from]
         if {$from eq "" || [catch {jid norm [jid bare $from]} c]} { return 0 }
+        # The live wire (mls-1 §6.1): the MUC/Sub `messages` item the
+        # service sends a subscribed member's bare JID, the channel's
+        # groupchat inside it. 0 for a wrapper with no <mls/> in it: muc's
+        # and mucsub's.
+        if {[jid resource $from] eq "" && [xsearch $stanza -get @type] in {"" normal}} {
+            set inner {}
+            foreach ev [xsearch $stanza event -ns $NS_EVENT] {
+                foreach items [xsearch $ev items] {
+                    if {[xsearch $items -get @node] ne $NODE_MESSAGES} continue
+                    foreach it [xsearch $items item] {
+                        foreach m [xsearch $it message] {
+                            if {[llength [xsearch $m mls -ns $NS]]} { lappend inner $m }
+                        }
+                    }
+                }
+            }
+            if {[llength $inner]} {
+                foreach m $inner {
+                    # The wrapper is the channel's word on its own messages only.
+                    if {[catch {jid norm [jid bare [xsearch $m -get @from]]} mc] || $mc ne $c} {
+                        jlog warn "mls: $c relayed a message of '[xsearch $m -get @from]': dropped"
+                        continue
+                    }
+                    $self OnMessage $m
+                }
+                return 1
+            }
+        }
         set node [lindex [xsearch $stanza mls -ns $NS] 0]
         set type [xsearch $stanza -get @type]
         if {$node eq ""} {
@@ -804,7 +950,10 @@ snit::type tacky_mls_channel {
         if {[jid resource $from] ne ""} { return 1 }
         set kind [xsearch $node -get @type]
         if {$kind eq "welcome"} {
-            $self OnWelcome $c $stanza $node
+            # mls/1 has no Welcomes (mls-1 §4, the user's ruling: nobody is
+            # added without knowing it; a device joins by its own external
+            # commit): one that comes is nobody's business here.
+            jlog inform "mls: $c sent a welcome; mls/1 has none: dropped"
             return 1
         }
         if {$type ne "groupchat"} { return 1 }
@@ -928,23 +1077,27 @@ snit::type tacky_mls_channel {
             if {!$isMam} { $self Walk $c }
             return later
         }
-        if {[catch {tacky::mls::call process $d $bytes} got]} {
+        set stamped [xsearch $m -get @from]
+        if {$stamped ne "" && [catch {jid norm $stamped} stamped]} { set stamped "-" }
+        if {[catch {tacky::mls::call process_ds $d $bytes $stamped} got]} {
             # Our own commit, merged at its verdict, comes back here too.
             if {[string match "*own message*" $got]} return
+            if {[string match "*refused:*" $got]} {
+                # A commit that adds someone, or whose committer is not the
+                # JID the service stamped (mls-1 §4, §8, A7 a): not merged.
+                # The service took it, so the group moved on without us:
+                # nothing is sent, the channel says so.
+                $self Compromised $c [expr {[string match "*adds*" $got]
+                    ? "The channel's service took a commit that adds a member"
+                    : "The channel's service gave a commit to another sender"}]
+                return
+            }
             jlog inform "mls: $c: a commit at our epoch does not apply ($got); joining again"
             $self Rejoin $c
             return
         }
         lassign $got what epoch active committer external
         $mls Save
-        # The service stamps who sent it; the committer's credential must
-        # be that JID (§8), else the group is judged anew below and the
-        # mismatch said.
-        set from [xsearch $m -get @from]
-        if {$from ne "" && [regexp {^([^/]+)/} $committer -> cj]
-                && ![catch {jid norm $from} from] && ![catch {jid norm $cj} cj] && $from ne $cj} {
-            jlog warn "mls: $c: a commit the service gives to $from is signed by $cj"
-        }
         if {$active ne "1"} {
             # Put out of the group (access lost, or our SelfRemove taken).
             catch {tacky::mls::call delete $d $g}
@@ -966,7 +1119,9 @@ snit::type tacky_mls_channel {
         set bytes [$self Bytes $m]
         if {$bytes eq ""} return
         set d [$mls Device]
-        if {[catch {tacky::mls::call process $d $bytes} got]} {
+        set stamped [xsearch $m -get @from]
+        if {$stamped ne "" && [catch {jid norm $stamped} stamped]} { set stamped "-" }
+        if {[catch {tacky::mls::call process_ds $d $bytes $stamped} got]} {
             # A stale one (its epoch gone), our own, or an external one
             # that is no Remove (tacky-mls refuses it): nothing kept.
             jlog debug "mls: $c: a proposal not kept: $got"
@@ -1046,6 +1201,17 @@ snit::type tacky_mls_channel {
         $self Walk $c
     }
 
+    # The service did what it may not (a commit that adds, a commit given
+    # to another sender): nothing is sent to the group any more, and the
+    # user is told (A7 a). Leaving and joining again is the user's.
+    method Compromised {c why} {
+        jlog warn "mls: $c: $why; nothing is sent there"
+        $self Set $c state compromised error $why
+        $self SaveChannels
+        $self Notice $c refused [dict create reason $why]
+        $self Tell $c
+    }
+
     # The group moved on without us: dropped, and joined again.
     method Rejoin {c} {
         catch {tacky::mls::call delete [$mls Device] [$self GroupId $c]}
@@ -1088,7 +1254,7 @@ snit::type tacky_mls_channel {
         if {[string is wideinteger -strict $at] && $at < [$self Get $c joined]} {
             return [list [$self NotForUs $node] 0 ""]
         }
-        if {[catch {tacky::mls::call process $d $bytes} got]} {
+        if {[catch {tacky::mls::call process_ds $d $bytes ""} got]} {
             jlog debug "mls: $c: a message does not open: $got"
             return [list [$self NotForUs $node] 0 ""]
         }
@@ -1099,10 +1265,34 @@ snit::type tacky_mls_channel {
         foreach {i identity k} [tacky::mls::call leaves $d $g] {
             if {$identity eq $sender} { set key $k; break }
         }
+        return [$self Judged $c $node $m $sender $key $plain $hash $isMam 0]
+    }
+
+    # An opened application message, its sender judged: {NODE IS_OWN
+    # OWN_ID}, "" for one not shown, or "" now and held while the sender's
+    # leaf is not judged yet (its OMEMO key fetched, its JID read in the
+    # participant list), at most HOLD_MS (A7 b); $final 1 once that wait
+    # is over.
+    method Judged {c node m sender key plain hash isMam final} {
         lassign [$mls Classify $sender $key] state jid dev
+        if {$state eq "ok" && ![$mls Allowed $jid $dev]} { set state bad }
+        if {$state eq "ok"} {
+            switch -- [$self Member $c $jid] {
+                wait { set state unpinned }
+                no { set state bad }
+            }
+        }
+        if {$state eq "unpinned" && !$final} {
+            if {$jid ne ""} { $mls PinLeaf $c $jid $dev }
+            dict set HeldMsgs $hash [dict create c $c node $node m $m sender $sender key $key \
+                plain $plain mam $isMam until [expr {[clock milliseconds] + $HOLD_MS}]]
+            after $HOLD_MS [list catch [mymethod SettleHeld]]
+            return ""
+        }
         if {$state ne "ok"} {
-            jlog inform "mls: $c: a message from a device whose key does not check ($jid/$dev) is not shown"
-            return [list [$self NotForUs $node] 0 ""]
+            jlog inform "mls: $c: a message from a device that is not vouched ($jid/$dev) is not shown"
+            catch {$self Recount $c}
+            return ""
         }
         set stamped [xsearch $m -get @from]
         if {$stamped eq "" || [catch {jid norm $stamped} stamped] || $stamped ne $jid} {
@@ -1128,6 +1318,33 @@ snit::type tacky_mls_channel {
         list $out $own $ownId
     }
 
+    # The held messages whose sender's judgement settled (or whose wait is
+    # over): shown, filed in the channel's chat, or dropped.
+    method SettleHeld {} {
+        set now [clock milliseconds]
+        dict for {hash h} $HeldMsgs {
+            dict with h {}
+            lassign [$mls Classify $sender $key] state jid dev
+            set over [expr {$now >= $until}]
+            if {$state eq "ok" && [$mls Allowed $jid $dev]} {
+                set member [$self Member $c $jid]
+                if {$member eq "wait" && !$over} continue
+            } elseif {$state eq "unpinned" && !$over} {
+                continue
+            }
+            dict unset HeldMsgs $hash
+            if {[catch {$self Judged $c $node $m $sender $key $plain $hash $mam 1} r]} {
+                jlog warn "mls: $c: a held message: $r"
+                continue
+            }
+            if {$r eq ""} continue
+            lassign $r out own ownId
+            if {[catch {$client message ingestLive ${c}?join $out $own $ownId} err]} {
+                jlog warn "mls: $c: a held message was not filed: $err"
+            }
+        }
+    }
+
     # $node in the room shape: from channel/NICK, the envelope's content
     # (but what is the server's to say), the outside children that may
     # stand in the clear, our marks.
@@ -1150,42 +1367,6 @@ snit::type tacky_mls_channel {
         }
         set local [jid username $jid]
         expr {$local eq "" ? $jid : $local}
-    }
-
-    # A welcome (§6.3) to our bare JID: taken when it is for this device,
-    # for a channel whose group we hold none of, and its sender a vouched
-    # member.
-    method OnWelcome {c stanza m} {
-        if {[xsearch $stanza -get @type] ni {normal ""}} return
-        if {![$mls Usable]} return
-        if {[xsearch $m -get @device] ne [$mls MyDev]} return
-        if {![$self IsChannel $c]} {
-            $self Discover $c [list apply {{self c stanza m isMls} {
-                if {$isMls} { $self OnWelcome $c $stanza $m }
-            }} $self $c $stanza $m]
-            return
-        }
-        if {[$self Has $c]} return
-        set bytes [$self Bytes $m]
-        if {$bytes eq ""} return
-        set d [$mls Device]
-        set g [$self GroupId $c]
-        if {[catch {tacky::mls::call welcome_sender $d $bytes $g} who]} {
-            jlog inform "mls: $c: a welcome that does not open: $who"
-            return
-        }
-        lassign $who identity key epoch
-        if {[lindex [$mls Classify $identity $key] 0] ne "ok"} {
-            jlog warn "mls: $c: a welcome from a device that does not check; not taken"
-            return
-        }
-        if {[catch {tacky::mls::call join_ds $d $bytes $g} err]} {
-            jlog inform "mls: $c: a welcome not taken: $err"
-            return
-        }
-        $mls Spent $bytes
-        $self Set $c joined $epoch removed 0
-        $self Joined $c
     }
 
     # -- what goes to a channel -----------------------------------------------------

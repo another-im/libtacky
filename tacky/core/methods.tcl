@@ -165,7 +165,7 @@ namespace eval ::tacky::core::wire {
             participants register_nick retract set_access set_config set_nick
         }
         mls {
-            available channel_enable channel_join channel_leave
+            available channel_enable channel_invite channel_join channel_leave
             channel_members channel_remove channel_set channel_status disable
             enable members status
         }
@@ -623,6 +623,7 @@ namespace eval ::tacky::core::wire {
         mix/set_nick {acc channel nick}
         mls/available {acc}
         mls/channel_enable {acc jid}
+        mls/channel_invite {acc jid to}
         mls/channel_join {acc jid}
         mls/channel_leave {acc jid}
         mls/channel_members {acc jid}
@@ -1422,6 +1423,7 @@ namespace eval ::tacky::core::wire {
         mix/set_nick {acc jid channel jid}
         mls/available {acc jid}
         mls/channel_enable {acc jid jid jid}
+        mls/channel_invite {acc jid jid jid to jid}
         mls/channel_join {acc jid jid jid}
         mls/channel_leave {acc jid jid jid}
         mls/channel_members {acc jid jid jid}

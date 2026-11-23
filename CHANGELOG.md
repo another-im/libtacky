@@ -115,7 +115,14 @@ Tests
   `mls_channel` (joined, left, removed, enabled, disabled, unvouched). A
   device whose credential does not check makes the channel
   `compromised`: nothing is sent until the service removed it. The
-  room's native join joins its MLS channels.
+  room's native join joins its MLS channels. Nobody is added: no Add, no
+  Welcome; `channel_invite` sends a room token scoped to the channel as a
+  XEP-0249 invitation, and accepting it (`muc accept_invite`) joins the
+  room and the group by the invitee's own external commit. Live rows come
+  as the MUC/Sub messages item to the bare JID; a commit that adds, or
+  whose committer is not the stamped sender, is not applied (`refused`
+  notice); a leaf's JID must be in the channel's participant list; a
+  message from a leaf not judged yet is held up to 30 s.
 - historyrelay between members of an MLS channel whose
   `history-from-members` is on (mls-1 §10): a member's verified device
   that is vouched in the channel's group is asked for, and answers, that
@@ -144,6 +151,8 @@ Internal
   published external sender, `group_info`, `ratchet_tree`,
   `join_external` with the SelfRemoves it takes up, `join_ds`,
   `self_remove`, `commit_ds` keeping the proposals held, `commit_pending`,
+  `process_ds` (refuses, unapplied, a commit or proposal that adds and a
+  handshake whose credential is not the stamped JID),
   `discard_keeping`, `pending_proposals`, `external_senders`,
   `export_secret`; `inspect_group_info` and `external_sender` without a
   device) and the service's (`service_*`). Every key package's leaf

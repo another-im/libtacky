@@ -34,6 +34,13 @@ pub fn ds_capabilities() -> Capabilities {
     Capabilities::new(None, None, Some(&[ExtensionType::LastResort]), Some(&[ProposalType::SelfRemove]), None)
 }
 
+/// Whether a credential (`<bare JID>/<device>/<signature>`, mls/0's
+/// shape) states the bare JID `jid`, case aside.
+pub fn credential_names(credential: &[u8], jid: &[u8]) -> bool {
+    let named = credential.split(|&b| b == b'/').next().unwrap_or_default();
+    named.eq_ignore_ascii_case(jid)
+}
+
 /// An external sender's index as a number.
 pub(crate) fn sender_index(index: &SenderExtensionIndex) -> u32 {
     // SenderExtensionIndex keeps its number to the crate; its TLS form is

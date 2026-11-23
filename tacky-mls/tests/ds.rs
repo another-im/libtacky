@@ -465,3 +465,51 @@ fn key_packages_carry_self_remove() {
     let dave = Device::new(b"d@example.org/4/s").unwrap();
     room.add(b"room@conference.example.org", &[dave.key_package().unwrap()]).unwrap();
 }
+
+/// The service's group admits nobody but by their own external commit
+/// (mls/1 §4, the user's ruling: nobody is added without knowing it): a
+/// member's commit that adds a device is refused by process_ds before
+/// anything is applied, as is a handshake whose credential is not the JID
+/// the service stamped; the group stays where it was and reads on.
+#[test]
+fn process_ds_refuses_adds_and_a_foreign_stamp_unapplied() {
+    let (mut svc, alice, bob) = alice_bob();
+    let carol = Device::new(&ident("carol", 3)).unwrap();
+    let (commit, _, _) = alice.commit_ds(G, &[carol.key_package().unwrap()], &[]).unwrap();
+    svc.check(&commit).unwrap();
+    let e = bob.process_ds(&commit, b"alice@example.org").unwrap_err();
+    assert!(e.0.contains("adds"), "{e}");
+    assert_eq!(bob.epoch(G).unwrap(), 1, "nothing applied");
+    alice.discard(G).unwrap();
+
+    // A plain update by alice, stamped as someone else's: refused unapplied;
+    // stamped as alice's: applied.
+    let (update, _, _) = alice.commit_ds(G, &[], &[]).unwrap();
+    let e = bob.process_ds(&update, b"mallory@example.org").unwrap_err();
+    assert!(e.0.contains("stamped"), "{e}");
+    assert_eq!(bob.epoch(G).unwrap(), 1);
+    assert!(matches!(bob.process_ds(&update, b"Alice@Example.org").unwrap(), Processed::Commit { epoch: 2, .. }));
+    alice.merge(G).unwrap();
+    let m = alice.encrypt(G, b"still reading").unwrap();
+    assert_eq!(said(bob.process_ds(&m, b"").unwrap()), b"still reading");
+}
+
+/// A second device of a member's own account joins as anyone does: by its
+/// own external commit from the served GroupInfo; the first device applies
+/// it (process_ds, stamped with their shared JID) and both read each other.
+#[test]
+fn a_second_own_device_joins_by_external_commit() {
+    let (mut svc, alice, bob) = alice_bob();
+    let alice2 = Device::new(&ident("alice", 11)).unwrap();
+    let info = bob.group_info(G, true).unwrap();
+    svc.track(&info, None).unwrap();
+    let c = alice2.join_external(&info, None, G).unwrap();
+    match svc.check(&c).unwrap() {
+        Verdict::Commit { external, added, .. } => assert!(external && added == vec![ident("alice", 11)]),
+        v => panic!("{v:?}"),
+    }
+    assert!(matches!(alice.process_ds(&c, b"alice@example.org").unwrap(), Processed::Commit { external: true, .. }));
+    bob.process_ds(&c, b"alice@example.org").unwrap();
+    let m = alice2.encrypt(G, b"from my laptop").unwrap();
+    assert_eq!(said(alice.process_ds(&m, b"").unwrap()), b"from my laptop");
+}

@@ -38,24 +38,44 @@ channel_join` joins one.
    once) is deleted and the join made again, five times at most.
    `item-not-found` for the GroupInfo: this device makes the group and
    hands the service an epoch-0 `<commit/>` with its GroupInfo alone.
-5. A welcome to our bare JID naming our device, from a member whose
-   credential checks, joins too (`join_ds`).
+5. Nobody joins otherwise: mls/1 has no Add and no Welcome (the wire's
+   §4, the user's ruling that nobody is added without knowing it). A
+   Welcome that comes is dropped; a commit that adds anyone is not applied.
+   A device of one's own account joins by its own external commit too.
+
+## Invitations
+
+`mls channel_invite -jid C -to J`: a single-use token of C's room scoped
+to C (`mux invite`), sent as a XEP-0249 invitation naming C, which J's
+server keeps and pushes while J is away. J accepts with `muc
+accept_invite`: J's device joins the room with the token, C subscribed
+at `all`, then C's group by its own external commit. A channel with
+requirements is never bookmarked or joined as a XEP-0045 room.
 
 ## Trust, after every commit
 
-Every leaf: vouched (its credential checks and OMEMO would encrypt to the
+Every leaf: vouched (its credential checks, OMEMO would encrypt to the
 device: trusted, or undecided under blind trust, and on its JID's device
-list) or not. One that is not makes the channel `compromised`: nothing is
+list; and its JID is in the channel's participant list, asked at the
+channel, read again once before a missing JID counts) or not. One that is not makes the channel `compromised`: nothing is
 sealed to the group, every send waits, and the service is asked once an
 epoch to remove the leaf (`<remove reason='unvouched'/>`, `gone` for a
 device of our own JID its OMEMO list no longer names). The group's
 `external_senders` is compared again each time. An application message
 is shown only when the service's stamped `from`, the credential's JID and
-the envelope's `<from/>` agree and its sender's leaf is vouched.
+the envelope's `<from/>` agree and its sender's leaf is vouched; one from a
+leaf not judged yet (its key being fetched, its JID not read yet) is held
+up to 30 s, then shown or dropped. A commit whose committer is not the JID
+the service stamped, or that adds anyone, is not applied (tacky-mls
+`process_ds` refuses it unapplied): the channel is `compromised`, a notice
+`mls_channel` `refused` says the service's fault, nothing is sent.
 
 ## Order
 
-Everything comes as bodyless groupchat from the channel's bare JID. The
+Everything comes as bodyless groupchat from the channel's bare JID,
+delivered live as the MUC/Sub `messages` item to our bare JID (the room's
+join subscribes the channel at `all`; libtacky sets it after joining the
+group), never to a full JID: the channel has no presence. The
 module walks the channel's archive forward (XEP-0313, `after` the last id
 it applied, kept), files each page into `CHANNEL?join` (as a MIX channel's
 is) and applies handshakes in the archive's order; a live message that
@@ -82,8 +102,4 @@ devices where the channel's `history-from-members` is on
 
 ## Not yet
 
-Voice frame keys over MLS (wire §12); adding an offline invitee from its
-key package (welcomes are received, not made); live delivery depends on
-the component's answer to how a device without a MUC face receives the
-fan-out (the module takes whatever groupchat with `<mls/>` the channel
-sends, and walks the archive).
+Voice frame keys over MLS (wire §12).
