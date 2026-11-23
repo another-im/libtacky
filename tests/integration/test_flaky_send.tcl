@@ -280,6 +280,11 @@ namespace eval ::test::flaky {
         variable ROMEO
         variable JULIET
         variable proxy
+        # What Romeo wrote since the sign-in acknowledged first: else the
+        # start's burst (some 34 KB with MLS's key packages) still fills
+        # stream management's byte window (sm.tcl WINDOW_BYTES), and the
+        # send waits for an <a/> the drop below would lose.
+        until {[dict get [[tacky client $ROMEO] conn status] unacked] == 0} 15000 "romeo's start acknowledged"
         $proxy mode s2c drop
         set got [expect_events [list [list message <New> -acc $JULIET -jid $ROMEO]]]
         tacky message send -acc $ROMEO -chat $JULIET -body $body
