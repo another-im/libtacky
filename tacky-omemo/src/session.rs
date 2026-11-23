@@ -475,7 +475,7 @@ impl<P: Profile> Session<P> {
         for base in &self.accepted {
             writer.bytes(17, base);
         }
-        debug_assert_eq!(writer.len(), len);
+        assert_eq!(writer.len(), len, "the record's length as computed");
         writer.finish_secret()
     }
 
