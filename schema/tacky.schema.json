@@ -537,6 +537,18 @@
       "kind": "enum",
       "values": ["camera", "screen"]
     },
+    "CoverMeta": {
+      "doc": "Stored profile cover metadata (https://ns.another.im/cover/0).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "bytes": {"type": "int", "doc": "The image's size in bytes, when the metadata said."},
+        "hash": {"type": "string", "required": true, "doc": "The image's SHA-1 in hex, the key `data` takes."},
+        "height": {"type": "int", "doc": "Height in pixels, when the metadata said."},
+        "type": {"type": "string", "doc": "The image's MIME type, when the metadata said."},
+        "width": {"type": "int", "doc": "Width in pixels, when the metadata said."}
+      }
+    },
     "DataForm": {
       "doc": "A XEP-0004 data form as form.tcl encodes it.",
       "kind": "object",
@@ -5882,6 +5894,94 @@
             "attempt": {"type": "int", "doc": "`waiting` only: the count of consecutive failures."},
             "retry_in": {"type": "int", "doc": "`waiting` only: milliseconds until the next dial."},
             "state": {"type": "ConnState", "required": true, "doc": "The new state."}
+          }
+        }
+      }
+    },
+    "cover": {
+      "doc": "Profile covers: the wide picture behind a person's avatar and name, published over PEP as an avatar is (https://ns.another.im/cover/0, docs/protocol/cover-0.md); our own (publish, disable) and the cache of everyone else's. With none, a host shows the account's colour.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/cover.tcl"],
+      "methods": {
+        "data": {
+          "kind": "request",
+          "doc": "The cover image bytes stored under a hash; empty when none is.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "hash": {"type": "string", "required": true, "doc": "The image's SHA-1, from `metadata` or <Update>."}
+          },
+          "reply": "base64"
+        },
+        "disable": {
+          "kind": "request",
+          "doc": "Remove our cover: publish an empty metadata item and drop our local copy. Answers \"\" once the server has it.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "invisible": {
+          "kind": "notify",
+          "doc": "The host no longer shows this JID's cover.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          }
+        },
+        "metadata": {
+          "kind": "request",
+          "doc": "The stored cover metadata for a JID; empty when it has none, or none is known yet.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          },
+          "reply": "CoverMeta"
+        },
+        "publish": {
+          "kind": "request",
+          "doc": "Publish our cover from image bytes, which are sent as given (cropping, scaling and encoding are the host's): the data item, then the metadata. At most 72 KiB (73,728 bytes): a larger image is refused before anything is sent (errorcode {TACKY COVER TOO_LARGE}). Answers \"\" once the server has both; <Update> follows for our own JID.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "data": {"type": "base64", "required": true, "doc": "The image bytes."},
+            "height": {"type": "int", "required": false, "doc": "Height in pixels."},
+            "type": {"type": "string", "required": false, "doc": "The image's MIME type (image/jpeg by default); anything but image/* is refused."},
+            "width": {"type": "int", "required": false, "doc": "Width in pixels."}
+          },
+          "reply": "string"
+        },
+        "refresh": {
+          "kind": "request",
+          "doc": "Read a JID's cover metadata node again, past the cache. Answers \"\" once it is read; the image, when it changed and the JID is shown, follows as <Update>.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          },
+          "reply": "string"
+        },
+        "visible": {
+          "kind": "notify",
+          "doc": "The host shows this JID's cover (a profile page): fetch it when it changed and emit <Update>; every mark re-emits <Update> for what the cache holds. Our own account's cover is always fetched.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          }
+        }
+      },
+      "events": {
+        "Update": {
+          "doc": "A JID's cover changed: its image is stored under hash, or hash is empty when the cover was removed.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "hash": {"type": "string"},
+            "jid": {"type": "jid"}
           }
         }
       }

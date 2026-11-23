@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+Host-visible
+- Profile covers (`https://ns.another.im/cover/0`, docs/protocol/cover-0.md):
+  module `cover` with `publish`, `disable`, `metadata`, `data`, `refresh`,
+  `visible`, `invisible` and `<Update>`, type `CoverMeta`. The picture is
+  published as an avatar is (a data and a metadata PEP node, at most
+  72 KiB, any image type) under the profile's visibility; contacts' covers
+  arrive by `+notify` and are fetched while shown, our own always.
+
 ## 1.3.0-rc1 — 2026-11-23
 
 The 1.3 line's first release candidate: MUC2 is MUX (Multi-User

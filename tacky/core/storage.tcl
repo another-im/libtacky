@@ -1474,6 +1474,7 @@ namespace eval ::tacky::core::storage {
         omemo_muc      {^occ/(.+)/[^/]+$}
         avatar_meta    {^(.+)$}
         avatar_none    {^(.+)$}
+        cover_meta     {^(.+)$}
         muc_features   {^(.+)$}
         mucsub         {^(.+)$}
         muc_occupant   {^(\S+) \S+$}

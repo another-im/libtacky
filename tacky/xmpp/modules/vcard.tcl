@@ -26,8 +26,8 @@ if 0 {
         tacky vcard set_visibility -acc $acc -level contacts|basic|public
             The three-way choice of modern XMPP (XEP-0222 access models):
             contacts only; the picture and the nickname public, the rest
-            for contacts; everything public. The avatar's two nodes and
-            the nick's go to access_model open (basic, public) or presence
+            for contacts; everything public. The avatar's two nodes, the
+            cover's two (cover.tcl) and the nick's go to access_model open (basic, public) or presence
             (contacts), node by node (a node not there yet is skipped, and
             later publishes carry the choice), and the vCard4 item is
             published again at public or contacts with its vcard-temp
@@ -1558,7 +1558,8 @@ snit::type tacky_vcard {
     # module state vcard/visibility once chosen.
 
     typevariable PICTURE_NODES {urn:xmpp:avatar:data urn:xmpp:avatar:metadata
-        http://jabber.org/protocol/nick}
+        http://jabber.org/protocol/nick
+        https://ns.another.im/cover/0#data https://ns.another.im/cover/0#metadata}
 
     method Chosen {} {
         set v ""
