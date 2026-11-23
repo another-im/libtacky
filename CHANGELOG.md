@@ -15,6 +15,9 @@ Host-visible
 - A room send that finds the room's devices changed tells omemo
   `<TrustList>` (and may tell one more `<RoomStatus>`) for the room
   before the message is told as sent; the list followed at idle.
+- A seal or unseal walk cancelled from inside a file's seal or unseal no
+  longer tells a last file `<Sweep>` with an empty `mode`, and one
+  started again there runs one chain of steps.
 
 Fixes
 - A bounce from our own JID and a stanza the server refused find their

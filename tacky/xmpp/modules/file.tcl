@@ -2204,13 +2204,15 @@ snit::type tacky_file {
         set files 0
         set bytes 0
         set seen 0
-        set end [llength $SweepQueue]
-        if {!$SweepListed && $SweepAt < $end} {
-            set SweepFiles [$self AttachListing]
-            set SweepListed 1
-        }
-        while {$SweepAt < $end && $files < $SWEEP_STEP_FILES
+        # The queue's length is read at every turn, not once: a Seal or an
+        # Unseal can cancel the walk or start another (SweepCancel,
+        # SweepStart), which empties or replaces the queue and unlists it.
+        while {$SweepAt < [llength $SweepQueue] && $files < $SWEEP_STEP_FILES
                 && $bytes < $SWEEP_STEP_BYTES && $seen < $SWEEP_STEP_ENTRIES} {
+            if {!$SweepListed} {
+                set SweepFiles [$self AttachListing]
+                set SweepListed 1
+            }
             # An index, not a pop: popping copied the rest of the queue per
             # entry.
             set hash [lindex $SweepQueue $SweepAt]
@@ -2247,8 +2249,11 @@ snit::type tacky_file {
                 }
             }
         }
+        # A Seal or an Unseal cancelled the walk, or started another, whose
+        # step is queued already: nothing more of this one.
+        if {$SweepMode eq "" || $SweepJob ne ""} return
         $self EmitSweep
-        if {$SweepAt < $end} {
+        if {$SweepAt < [llength $SweepQueue]} {
             set SweepJob [after idle [mymethod SweepStep]]
             return
         }
