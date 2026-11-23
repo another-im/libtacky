@@ -543,6 +543,10 @@ snit::type tacky_message {
     # An album source message's id -> {chat ts} of its row, while the
     # server has not acked it (SourceWrite, AckSources).
     variable SourceOwners {}
+    # chat -> 1 where a sealed album's source message waits for keys
+    # (SourceWrite's NOT_READY), looked at again when OMEMO says keys came
+    # (FlushSealedSources).
+    variable SealedWaits {}
     # chat -> the own ids of rows whose caption waits for an album's other
     # files (after_oids, CaptionWaitsOn), and the pending look at them.
     variable CaptionWaits {}
@@ -7219,8 +7223,13 @@ snit::type tacky_message {
     # the announcement's shares, hashes and thumbnails, each source's
     # <attach-to/> and XEP-0448 <encrypted/> source (SealedSourceStanza)
     # and the caption inside the envelope; beside it only the server's
-    # elements (ids, <store/>, the push hint) and a fallback body naming an
-    # encrypted album of N files. The row is encrypted `omemo`, and a
+    # elements (ids, <store/>, the push hint) and the fallback body, the
+    # announcement's naming an encrypted album of N files (the count is in
+    # the clear, as the N source messages show it anyway; a client without
+    # OMEMO shows N+2 fallback texts). Sources that wait for keys go when
+    # OMEMO has them (FlushSealedSources); `resend -plaintext` refuses the
+    # album, and an encrypted file's source never goes in the clear
+    # (SourceWrite). The row is encrypted `omemo`, and a
     # retry rebuilds and seals the announcement (RowParts). Into any other
     # encrypted chat -- one with a device on OMEMO 0.3, which has no
     # envelope to carry an announcement -- each file goes as a send_file
@@ -7532,7 +7541,11 @@ snit::type tacky_message {
     # when small: ThumbParts, SfsNode's dataThumb), and no <sources/>; the
     # thumbnails' bytes (XEP-0231) once each; the <store/> hint. Sealed
     # ($encMode omemo, since 1.3.0-beta7) all of it rides in the OMEMO 2
-    # envelope with an empty body, BuildMessageStanza adding the <store/>
+    # envelope with an empty body -- kept, not left out: our readers (1.2
+    # too) take a :2 envelope with no <body/> for a signal (omemo
+    # NoteSignal), and one that carries a XEP-0466 timer for the timer's
+    # sealed negotiation, which is no row at all; another client may draw
+    # the empty body as an empty message -- BuildMessageStanza adding the <store/>
     # beside it, and the fallback body beside the ciphertext says an album
     # of N files came.
     method AlbumAnnouncement {atts {encMode ""}} {
@@ -7751,12 +7764,28 @@ snit::type tacky_message {
         set url [dict get $src url]
         set row [$messagestore rowAt $chatJid $ts]
         if {$row ne "" && [dict get $row encryption] eq "omemo"} {
-            if {[catch {$self SealedSourceStanza $chatJid $msgType $toJid $src} stanza]} {
-                # Kept in src_pending: the next connect sends it again
-                # (FlushAttachTails).
-                jlog warn "album $chatJid: a source message was not sealed: $stanza"
+            if {[catch {$self SealedSourceStanza $chatJid $msgType $toJid $src} stanza opts]} {
+                if {[lindex [dict get $opts -errorcode] 0] eq "TACKY_OMEMO_NOT_READY"} {
+                    # Kept in src_pending: it goes once OMEMO has the keys
+                    # (FlushSealedSources), or on the next connect
+                    # (FlushAttachTails).
+                    jlog debug "album $chatJid: a source message waits for keys: $stanza"
+                    dict set SealedWaits $chatJid 1
+                } else {
+                    # No key will come for it: dropped, as a stanza that
+                    # cannot be sealed is never sent.
+                    jlog warn "album $chatJid: a source message cannot be sealed, dropped: $stanza"
+                    $self DropSource $chatJid $ts $id
+                }
                 return
             }
+        } elseif {[is_media_key_url $url]} {
+            # An encrypted file's url carries its key: never in the clear,
+            # whatever became of its row (gone, or sent again without
+            # encryption).
+            jlog warn "album $chatJid: an encrypted file's source is not sent in the clear, dropped"
+            $self DropSource $chatJid $ts $id
+            return
         } else {
             set stanza [$self PlainSourceStanza $msgType $toJid $src]
         }
@@ -7813,6 +7842,37 @@ snit::type tacky_message {
             j no-push -ns https://ns.another.im/push-hint/0 -kind sources
             j store -ns urn:xmpp:hints
         }]
+    }
+
+    # A source message that will not go: off its row's src_pending.
+    method DropSource {chatJid ts id} {
+        dict set SourceOwners $id [list $chatJid $ts]
+        $self AckSources [list $id]
+    }
+
+    # Sealed sources that waited for keys (SourceWrite) go now: omemo said
+    # a session, a device list or our own account is ready. Each chat once
+    # per look; one still not ready waits again.
+    method FlushSealedSources {} {
+        if {![dict size $SealedWaits]} return
+        set chats [dict keys $SealedWaits]
+        set SealedWaits {}
+        foreach row [$messagestore attachSourcesPending] {
+            set chatJid [dict get $row chat_jid]
+            if {$chatJid ni $chats || [dict get $row encryption] ne "omemo"} continue
+            if {[IsRoomChatJid $chatJid]} {
+                # A room not joined: its join's catch-up sends them
+                # (FlushAttachTails).
+                regsub {\?join$} $chatJid {} roomJid
+                if {[catch {$client muc is_joined -jid $roomJid} j] || !$j} continue
+            }
+            set attach [dict get $row attach]
+            set silent [string is true -strict [dict getdef $attach silent 0]]
+            foreach src [dict getdef $attach src_pending {}] {
+                if {[$self IsWired [dict get $src id]]} continue
+                $self SourceWrite $chatJid [dict get $row timestamp] $src $silent
+            }
+        }
     }
 
     # A source message goes out, wired like a row's message.
@@ -9069,6 +9129,7 @@ snit::type tacky_message {
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
         $self FlushSignalsOf $peerJid
+        $self FlushSealedSources
     }
 
     # Called via bus when omemo's account-level state (store + own
@@ -9085,6 +9146,7 @@ snit::type tacky_message {
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
         if {[llength $HeldSignals]} { $self FlushHeldSignals }
+        $self FlushSealedSources
     }
 
     # Called via bus when a MUC room is joined - sync its archive; the
@@ -9585,6 +9647,24 @@ snit::type tacky_message {
         # from the stamp, so a silent rewrite leaves it displayed as
         # encrypted while the body goes out in clear.
         set stamp {}
+        # A sealed album (send_album in an OMEMO 2 chat) is never sent again
+        # in the clear: its announcement would name every file, its size,
+        # type, hash and thumbnail, and its sources, each an encrypted
+        # file's url with its key, could not follow (since 1.3.0-beta7).
+        # Refused: the row stays as it is, its <Status> saying why.
+        if {$opts(-plaintext) && $enc eq "omemo"} {
+            set raw [$messagestore rowByOwnId $chatJid $oid]
+            if {$raw ne "" && [dict getdef [dict get $raw attach] form ""] eq "album"
+                    && [RowCarriesAesgcm $raw]} {
+                jlog warn "resend $chatJid oid=$oid: an encrypted album is not sent without encryption"
+                $client emit message <Status> -jid $chatJid \
+                    -timestamp [dict get $raw timestamp] \
+                    -server_status [dict get $raw server_status] \
+                    -fail_reason [dict getdef $raw fail_reason ""] \
+                    -error "an encrypted album is not sent without encryption"
+                return
+            }
+        }
         if {$opts(-plaintext)} {
             set enc ""
             $messagestore setEncryption $chatJid $ts ""

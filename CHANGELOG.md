@@ -9,11 +9,17 @@ Host-visible
   the album form instead of one file per message: the files go up
   encrypted, and the announcement (shares, hashes, thumbnails), each
   file's source message (its XEP-0448 source attached to the
-  announcement) and the caption go each in an OMEMO 2 envelope, nothing
-  of the album beside it but a fallback body naming an encrypted album
-  of N files; the receiver makes the one album row, encrypted. A chat
-  with a device on OMEMO 0.3, which has no envelope, and a room without
-  stable ids still go file by file.
+  announcement) and the caption go each in an OMEMO 2 envelope; the
+  receiver makes the one album row, encrypted. Beside the envelopes go
+  the server's elements, the push hint on the sources and the caption,
+  and a fallback body on each of the N+2 messages, the announcement's
+  naming an encrypted album of N files: the file count is in the clear,
+  as the number of source messages already shows it, and a client
+  without OMEMO shows N+2 fallback texts. A chat with a device on OMEMO
+  0.3, which has no envelope, and a room without stable ids or whose
+  member list is not in yet still go file by file. `resend -plaintext`
+  refuses such an album (its <Status> says why), and an encrypted
+  file's source never goes in the clear.
 <!-- rename-mux:keep-begin -->
 - muc2 → mux: the MUX (Multi-User eXchange) rename. Namespaces
   `https://ns.another.im/muc2/…` are `https://ns.another.im/mux/…`, the

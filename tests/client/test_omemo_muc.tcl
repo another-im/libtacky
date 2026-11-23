@@ -2060,3 +2060,112 @@ test omemo-muc-album-in-a-room-without-stable-ids-goes-file-by-file {a room that
         list [llength $rows] [lsort -unique [lmap r $rows { llength [dict get $r attachments] }]] \
             [lsort -unique [lmap r $rows { dict get $r encryption }]] [llength [::t::sent]]
     } -result {3 1 omemo 3}
+
+# The review's room cases (r14 AR M2, L1, L4).
+
+test omemo-muc-album-sources-go-once-a-new-members-keys-come {a member's new :2 device heard between the announcement and its reflection: the sources wait for its keys, then go, none left pending (r14 AR M2)} \
+    {*}$::t::common -body {
+        ::t::albumRoom $::t::PRIVATE
+        c roster StoreItem [j item -jid $::t::ROMEO -subscription both]
+        c conn clear
+        c message send_album -chat $::t::ROOM?join -files [::t::albumFiles] -caption trip
+        ::t::settle
+        set a [lindex [::t::sent] 0]
+        ::t::device $::t::ROMEO 12
+        ::t::publish $::t::ROMEO v2 {11 12}
+        c conn feed [j message -from $::t::ROMEO -to $::t::JFULL -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node [::xmpp::client::omemo::devicesNode v2] {
+                    j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode v2 {11 12}] }
+                }
+            }
+        }]
+        update
+        set echo [dict replace $a attrs [dict create from $::t::ROOM/juliet to $::t::JFULL \
+            type groupchat id [xsearch $a -get @id]]]
+        dict lappend echo children [j stanza-id -ns urn:xmpp:sid:0 -id rs-album -by $::t::ROOM] \
+            [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet]
+        c conn feed $echo
+        ::t::settle
+        set srcs [lmap s [::t::sent] {
+            if {[xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind] ne "sources"} continue
+            set s }]
+        set row [lindex [::t::rows] 0]
+        list sources [llength $srcs] \
+            pending [llength [dict getdef [dict get $row attach] src_pending {}]] \
+            keyed [lsort -unique [lmap s $srcs { ::t::keyed $s }]]
+    } -result {sources 3 pending 0 keyed {{11 12}}}
+
+test omemo-muc-album-file-by-file-while-the-member-list-is-pending {a room whose member list is not in yet is no envelope alone: an album there would go file by file (r14 AR L1)} \
+    {*}$::t::common -body {
+        set ::t::hold 1
+        ::t::albumRoom $::t::PRIVATE
+        set r [list [c omemo RoomMemberList $::t::ROOM] [c omemo EnvelopeAlone $::t::ROOM?join]]
+        set ::t::hold 0
+        ::t::settle
+        lappend r [c omemo RoomMemberList $::t::ROOM] [c omemo EnvelopeAlone $::t::ROOM?join]
+    } -result {pending 0 complete 1}
+
+# A member's groupchat message whose :2 envelope holds $inner beside the body.
+proc ::t::groupchatInner {h real nick occ text inner} {
+    variable ROOM; variable JBARE; variable JFULL
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content {
+            j body -ns jabber:client -body $text
+            foreach n $inner { j #as-is $n }
+        }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $ROOM
+        j from -jid $real
+    }]]
+    set r [$h encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    if {[dict get $r status] ne "ok"} { error "cannot encrypt: $r" }
+    set n [incr ::t::seq]
+    return [j message -from $ROOM/$nick -type groupchat -id g$n {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        j body -body [format $::xmpp::client::omemo::FALLBACK_ALBUM 3]
+        j stanza-id -ns urn:xmpp:sid:0 -id rs$n -by $ROOM
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+    }]
+}
+
+test omemo-muc-album-sealed-read-from-the-archive {romeo's sealed album in the room's archive -- announcement, three sources, caption -- is one encrypted row with the three files and the caption after the catch-up (r14 AR L4)} \
+    {*}$::t::common -body {
+        ::t::albumRoom $::t::PRIVATE
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        set files [::t::albumFiles]
+        set shares [lmap f $files i {1 2 3} {
+            j file-sharing -ns urn:xmpp:sfs:0 -id s$i {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j media-type -body [dict get $f mime]
+                    j name -body [dict get $f name]
+                    j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body [dict get $f hash]
+                }
+            }
+        }]
+        # The archive's ids are its result ids (arch1 the announcement).
+        set msgs [list [::t::groupchatInner $h $::t::ROMEO romeo occ-romeo "" $shares]]
+        foreach f $files i {1 2 3} {
+            set enc [c message EsfsSource [dict get $f url]]
+            lappend msgs [::t::groupchatInner $h $::t::ROMEO romeo occ-romeo [dict get $f url] \
+                [list [j attach-to -ns urn:xmpp:message-attaching:1 -id arch1] \
+                      [j sources -ns urn:xmpp:sfs:0 -id s$i { j #as-is $enc }] \
+                      [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]]
+        }
+        lappend msgs [::t::groupchatInner $h $::t::ROMEO romeo occ-romeo trip \
+            [list [j attach-to -ns urn:xmpp:message-attaching:1 -id arch1] \
+                  [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]]
+        ::t::mamPage $msgs
+        set shown [lmap m [dict get [c message messagestore get latest $::t::ROOM?join 100] messages] {
+            if {[dict get $m content type] eq "omemo_session"} continue
+            set m
+        }]
+        set m [lindex $shown 0]
+        list [llength $shown] [dict get $m content type] \
+            [expr {[lmap a [dict get $m content attachments] { dict get $a url }]
+                eq [lmap f $files { dict get $f url }]}] \
+            [dict get $m content caption] [dict get [lindex [::t::rows] 0] encryption]
+    } -result {1 media 1 trip omemo}

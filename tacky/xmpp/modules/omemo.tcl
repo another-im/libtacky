@@ -8097,8 +8097,9 @@ snit::type tacky_omemo {
     # thumbnails, hashes and references ride in the envelope and which a
     # reader of 0.3, having none, could not be given. Under mode modern
     # always (a device on a 0.3 list alone is left out, never written in
-    # 0.3); under legacy never; under auto when every list of the
-    # recipients' (the peer, or a room's members) and of our own account is
+    # 0.3); under legacy never; under auto when the room's member list is
+    # in and every list of the recipients' (the peer, or a room's members)
+    # and of our own account is
     # known, and no usable device of theirs or of our other devices would be
     # written in 0.3 (DeviceProfile, Plan's rule), at least one of theirs in
     # :2. From the lists as known; nothing is fetched, so a chat whose lists
@@ -8114,10 +8115,13 @@ snit::type tacky_omemo {
         set ps [$self ModeProfiles $chat]
         if {"v2" ni $ps} { return 0 }
         if {"legacy" ni $ps} { return 1 }
+        # A room whose member list is not in yet is not known: PlanRoom
+        # waits for it, and its members may be on 0.3.
+        if {$room && [$self RoomMemberList $chat] in {none pending}} { return 0 }
         set peers [expr {$room ? [$self RoomMembers $chat] : [list $chat]}]
         set peers [lsearch -all -inline -not -exact $peers $accountJid]
         # The chat with oneself: our other devices are its recipients.
-        set selfChat [expr {![llength $peers]}]
+        set selfChat [expr {!$room && ![llength $peers]}]
         set any 0
         foreach jid [linsert $peers end $accountJid] {
             set own [expr {$jid eq $accountJid}]
