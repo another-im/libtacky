@@ -788,6 +788,7 @@ mod tests {
         while s.wants_write() {
             s.write_tls(&mut wire).unwrap();
         }
+        crate::net::tls::SHIFTED.with(|c| c.set(0));
         assert_eq!(feed(t, &wire), TACKY_NET_TLS_OK);
         let mut out = Vec::new();
         let rc = loop {
@@ -802,8 +803,7 @@ mod tests {
         };
         assert_eq!(rc, TACKY_NET_TLS_EOF);
         assert!(out == big, "{} bytes of {}", out.len(), big.len());
-        // SAFETY: live handle.
-        let shifted = unsafe { (*t).inner.shifted };
+        let shifted = crate::net::tls::SHIFTED.with(|c| c.get());
         assert!(shifted <= wire.len(), "{shifted} bytes moved for {} fed", wire.len());
         unsafe { tacky_net_tls_destroy(t) };
         let _ = std::fs::remove_file(ca);
