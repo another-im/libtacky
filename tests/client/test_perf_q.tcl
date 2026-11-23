@@ -470,4 +470,81 @@ test perf-q09-loose-captions-read-the-attach-to-index-not-the-chat \
         list [q_flat {*}$sizes] $got
     } -result {flat {{the caption}}}
 
+# Q10: the ids a shown row goes by (its reactions)
+
+test perf-q10-a-page-does-not-walk-the-chats-aliases \
+    {a page costs the same beside 3,000 correction aliases in the chat as beside 30, and a reaction filed under a correction's id still shows} \
+    {*}$q_common -body {
+        set out {}
+        set sizes {}
+        foreach n {30 3000} {
+            set chat a$n@example.com
+            q_fill $chat 20
+            set account [set [store info vars account]]
+            # Aliases of other messages (corrections of rows no page shows),
+            # and one of the newest row, under which a reaction is filed.
+            [q_db] eval {
+                WITH RECURSIVE k(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM k WHERE i + 1 < $n)
+                INSERT INTO message_alias (account_id, chat_jid, alias_id, target_id)
+                SELECT $account, $chat, 'fix' || i, 'gone' || i FROM k
+            }
+            store addAlias $chat corr $chat-s19
+            store applyReaction $chat corr bob@example.com Bob 0 {+1} 2000000000
+            set page {}
+            lappend sizes [q_ops [q_db] { set page [store get latest $chat 20] }]
+            set newest [lindex [dict get $page messages] end]
+            lappend out [llength [dict get $page messages]] [dict get $newest reactions]
+        }
+        list {*}$out [q_flat {*}$sizes]
+    } -result {20 {+1 {reactors Bob mine 0}} 20 {+1 {reactors Bob mine 0}} flat}
+
+# The query plans (EXPLAIN QUERY PLAN's detail column, joined by " | ") of
+# the statements $script runs on $db that read $table, in order: the SQL
+# the methods run, as test_perf_u.tcl's u_plans takes it.
+proc q_plans {db table script} {
+    set ::q_sql {}
+    $db trace {apply {{sql} { lappend ::q_sql $sql }}}
+    try {
+        uplevel 1 $script
+    } finally {
+        $db trace {}
+    }
+    set out {}
+    foreach sql $::q_sql {
+        if {![regexp "FROM $table\\M" $sql]} continue
+        set plan {}
+        $db eval "EXPLAIN QUERY PLAN $sql" r { lappend plan $r(detail) }
+        lappend out [join $plan " | "]
+    }
+    return $out
+}
+
+test perf-q10-the-aliases-are-read-by-their-target \
+    {a page's and aliasesOf's reads of a row's aliases are probes of message_alias_target, made again on a file without it} -body {
+        set dir [file join [temporaryDirectory] perf-q10-[pid]]
+        file delete -force $dir
+        file mkdir $dir
+        set path [file join $dir m.db]
+        tacky_store create q_file -path $path
+        [q_file db] eval {DROP INDEX IF EXISTS message_alias_target}
+        q_file destroy
+        tacky_store create q_file -path $path
+        tacky_messagestore create store -store q_file -account [q_file account_id juliet@example.com]
+        try {
+            q_fill c@example.com 3
+            store addAlias c@example.com corr c@example.com-s2
+            store applyReaction c@example.com corr bob@example.com Bob 0 {+1} 2000000000
+            set plans [q_plans [q_db] message_alias {
+                store get latest c@example.com 3
+                store aliasesOf c@example.com c@example.com-s2
+            }]
+        } finally {
+            store destroy
+            q_file destroy
+            file delete -force $dir
+        }
+        list [expr {[llength $plans] >= 2}] [lsearch -all -inline -not -glob $plans \
+            "*USING INDEX message_alias_target (account_id=? AND chat_jid=? AND target_id=?)*"]
+    } -result {1 {}}
+
 cleanupTests

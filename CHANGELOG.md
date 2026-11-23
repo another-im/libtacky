@@ -29,6 +29,14 @@ Fixes
 - An archive page no longer reads every row of a chat we never wrote in
   to seed its read point (newestOwnTs asks chat_message_own_id first).
 
+Store
+- message_alias_target (account_id, chat_jid, target_id) is built at the
+  first open of an existing store and told with storage `<Upgrading>`: a
+  page's reactions no longer walk every alias of the chat per row (a
+  page of 50 in a room of 22.5k aliases 7.5 s -> about 30 ms cold).
+  One-time cost: 0.25 s on a 10 GB store (3.88M rows, 74.8k aliases),
+  about 0.03 s at 400k rows.
+
 ## 1.3.0-rc2 — 2026-11-24
 
 The 1.3 line's second release candidate: profile covers; a MUX room's
