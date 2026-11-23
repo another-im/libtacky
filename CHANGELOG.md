@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Host-visible
+- An unanswered SM ack request no longer ends the session at the first
+  `-ack-timeout` when the core read bytes after the `<r/>` and holds
+  nothing unsent (`queued_out` 0): the ack gets one more timeout, once
+  in a row (an `<a/>` resets it), logged at info. A process busy past
+  the timeout keeps a healthy session; a server that keeps sending but
+  never acks, or a one-way link, is dropped after up to two timeouts
+  instead of one. It bounds such reconnects, not removes them: an `<a/>`
+  queued behind more than one further timeout of work, with nothing read
+  after, still ends the link. An ack after a hold is no RTT sample.
+
 Fixes
 - A bounce from our own JID and a stanza the server refused find their
   chats through chat_message_pending, not by reading every row of the
