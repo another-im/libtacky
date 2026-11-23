@@ -12,6 +12,13 @@
 # instead: its domain offers no ANONYMOUS, and the account is refused with
 # conn <AuthError> code NO_ANONYMOUS, nothing else tried (`noAnonymousRig`,
 # Prosody alone: what MongooseIM and Openfire offer is theirs to say).
+#
+# A rig whose server asks an anonymous login for a proof of work first
+# (XMPP_ANON_POW, with_ejabberd.sh's `anonymous_pow`, anotherim-server's
+# patched image only) runs `anonymousPowRig`: the challenge is solved, conn
+# <PowProgress> says so, and the guest signs in. Until that image exists the
+# case is skipped everywhere; the wire is proved in-process
+# (tests/client/test_session_sasl.tcl's anonymous-pow-* cases).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -29,6 +36,8 @@ namespace eval ::test::anonymous_int {
     variable Seq 0
 
     ::tcltest::testConstraint anonymousRig [expr {$ANON ne ""}]
+    ::tcltest::testConstraint anonymousPowRig [expr {$ANON ne ""
+        && [info exists ::env(XMPP_ANON_POW)] && $::env(XMPP_ANON_POW) ne ""}]
     ::tcltest::testConstraint noAnonymousRig [expr {$ANON eq ""
         && [info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "prosody"}]
 
@@ -183,6 +192,24 @@ namespace eval ::test::anonymous_int {
             waitUntil {[api user_resources $args] eq {[]}} 10000
             list [tacky account list] [tacky account exists -acc $ANON] [api check_account $args]
         } -result [list $::test::anonymous_int::JULIET 0 1]
+
+    test anonymous-int-solves-the-servers-proof-of-work \
+        {a server that asks an anonymous login for a proof of work has it solved: conn <PowProgress> says solving then solved, at the rig's difficulty, and the guest signs in and is told its JID} \
+        {*}$common -constraints {withServer anonymousPowRig} -body {
+            variable ANON
+            set v [namespace current]::_pow
+            set $v {}
+            set t [tacky listen conn <PowProgress> -acc $ANON [list apply {{v ev} { lappend $v $ev }} $v]]
+            try {
+                set jid [dict get [guestUp] -jid]
+            } finally {
+                tacky unlisten $t
+            }
+            set states [lmap e [set $v] { dict get $e -state }]
+            list [lindex $states 0] [lindex $states end] \
+                [dict get [lindex [set $v] 0] -difficulty] [jid domain $jid]
+        } -result [list solving solved [expr {[info exists ::env(XMPP_ANON_POW)] ? $::env(XMPP_ANON_POW) : ""}] \
+            $::test::anonymous_int::ANON]
 
     test anonymous-int-refused-where-the-server-offers-no-anonymous \
         {on a server whose domain offers no ANONYMOUS the guest's first connect ends with conn <AuthError> code NO_ANONYMOUS, and no other mechanism is tried} \

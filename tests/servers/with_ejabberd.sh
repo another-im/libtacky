@@ -149,6 +149,18 @@ export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 # mix methods on one host and is not given a guest host: anonymous sign-in
 # there is unsupported, and its rig exports no XMPP_ANON_DOMAIN.
 export XMPP_ANON_DOMAIN="$DOMAIN"
+# XMPP_ANON_POW=N: the proof of work an anonymous login must solve first
+# (muc2/mux docs/guests.md G2a: `anonymous_pow: N`, captcha_pow's unit, the
+# challenge in the stream features' <pow xmlns='https://ns.another.im/pow/0'/>).
+# Only anotherim-server's patched ejabberd (ejabberd-sasl-anonymous.patch on
+# its feat/anonymous-host, run with XMPP_IMAGE) knows the option; stock
+# 26.09 refuses to start with it, so it is opt-in, and test_anonymous.tcl's
+# proof-of-work case runs only when it is set (`anonymousPowRig`).
+ANON_POW_LINE="# no anonymous_pow (XMPP_ANON_POW)"
+if [ -n "${XMPP_ANON_POW-}" ]; then
+  ANON_POW_LINE="anonymous_pow: ${XMPP_ANON_POW}"
+  export XMPP_ANON_POW
+fi
 
 # ─── Callbacks ───────────────────────────────────────────────────────────────
 
@@ -350,6 +362,7 @@ certfiles:
 # host (XMPP_ANON_DOMAIN above).
 auth_method: [mnesia, anonymous]
 anonymous_protocol: sasl_anon
+${ANON_POW_LINE}
 
 sql_type: sqlite
 sql_database: /opt/ejabberd/database/ejabberd.sqlite
