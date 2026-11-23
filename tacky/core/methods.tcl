@@ -42,8 +42,8 @@ namespace eval ::tacky::core::wire {
         }
         bookmarks {
             autojoin compat default_nick force_join get get_notification item
-            leave nick pin remove request set_nick_all set_notification
-            storage
+            leave nick pin remove request set_listed set_nick_all
+            set_notification storage
         }
         calls {
             accept audio_level conference_info data_low data_message
@@ -369,6 +369,7 @@ namespace eval ::tacky::core::wire {
         bookmarks/pin {acc jid pinned}
         bookmarks/remove {acc jid}
         bookmarks/request {acc}
+        bookmarks/set_listed {acc channels jid}
         bookmarks/set_nick_all {acc nick}
         bookmarks/set_notification {acc jid value}
         bookmarks/storage {acc}
@@ -976,6 +977,7 @@ namespace eval ::tacky::core::wire {
         bookmarks/item {autojoin bool}
         bookmarks/pin {pinned bool}
         bookmarks/remove {leave bool}
+        bookmarks/set_listed {channels list}
         calls/audio_level {local double remote double}
         calls/history {before int limit int}
         calls/set_hold {on bool}
@@ -1203,6 +1205,7 @@ namespace eval ::tacky::core::wire {
         bookmarks/pin {acc jid jid jid}
         bookmarks/remove {acc jid jid jid}
         bookmarks/request {acc jid}
+        bookmarks/set_listed {acc jid channels list jid jid}
         bookmarks/set_nick_all {acc jid}
         bookmarks/set_notification {acc jid jid jid}
         bookmarks/storage {acc jid}

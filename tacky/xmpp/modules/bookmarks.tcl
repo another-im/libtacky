@@ -75,6 +75,13 @@
 #     bookmark is refused, a pin already as asked sends nothing. `get`
 #     answers it as each row's `pinned`, and the row's `notification` is
 #     get_notification's answer for this client's identity.
+# tacky bookmarks set_listed -acc $jid -jid $roomJid -channels {JID ..}
+#     The MUX room's other channels the chat list shows as rows of their
+#     own: <channels xmlns='https://ns.another.im/chatlist-channels/0'>
+#     with a <channel jid/> each, in the room's (the lobby's) bookmark
+#     extensions, replaced whole and republished; an empty list removes
+#     it. A room with no bookmark is refused, a list already as asked
+#     sends nothing. `get` answers it as each row's `listed`.
 # tacky bookmarks compat -acc $jid
 #     -> unknown | supported | unsupported: whether the server unifies these
 #     bookmarks with XEP-0048's (urn:xmpp:bookmarks:1#compat on the
@@ -470,6 +477,7 @@ snit::type tacky_bookmarks {
                 autojoin [dict get $row autojoin] nick [dict get $row nick] \
                 password [dict get $row password] \
                 pinned [PinnedIn [dict get $row extensions]] \
+                listed [ListedIn [dict get $row extensions]] \
                 notification [NotifyResolve [dict get $row extensions] {*}[$self OwnIdentity]] \
                 room_state [$self RoomState $jid] \
                 room_reason [$self ResolveMucReason $jid] \
@@ -1846,6 +1854,67 @@ snit::type tacky_bookmarks {
         set extNode [dict get $row extensions]
         if {[PinnedIn $extNode] == $pinned} return
         $self item -jid $jid -extensions [PinMerge $extNode $pinned]
+        return
+    }
+
+    # -- Channels shown in the chat list (https://ns.another.im/chatlist-channels/0)
+    #
+    # A MUX room is one row of the chat list, its lobby. The other channels
+    # the user wants as rows of their own are named in the lobby's bookmark
+    # (the room's, which every member keeps), so every device of the
+    # account lists the same ones; a voice channel has no bookmark of its
+    # own to carry it. <channels/> in the bookmark's <extensions/>, one
+    # <channel jid/> each, in the order given; every other extension is
+    # kept (XEP-0402 4.2). docs/protocol/chatlist-channels-0.md.
+    typevariable LISTED_NS https://ns.another.im/chatlist-channels/0
+
+    proc ListedIn {extNode} {
+        if {$extNode eq ""} { return {} }
+        set out {}
+        foreach holder [xsearch $extNode channels -ns $LISTED_NS] {
+            foreach j [xsearch $holder channel -gather @jid] {
+                if {[catch {jid norm [jid bare $j]} n] || ![jid valid $n] || $n in $out} continue
+                lappend out $n
+            }
+        }
+        return $out
+    }
+
+    proc ListedMerge {extNode jids} {
+        set children {}
+        if {$extNode ne ""} {
+            foreach child [dict get $extNode children] {
+                if {[dict get $child tag] eq "channels" && [dict get $child ns] eq $LISTED_NS} continue
+                lappend children $child
+            }
+        }
+        if {[llength $jids]} {
+            set kids [lmap j $jids { dict create tag channel ns $LISTED_NS \
+                attrs [list jid $j] body "" tail "" children {} }]
+            lappend children [dict create tag channels ns $LISTED_NS attrs {} \
+                body "" tail "" children $kids]
+        }
+        return [dict create tag extensions ns urn:xmpp:bookmarks:1 attrs {} \
+            body "" tail "" children $children]
+    }
+
+    tackymethod set_listed {args} {
+        set jid [jid norm [jid bare [dict get $args -jid]]]
+        set jids {}
+        foreach j [dict get $args -channels] {
+            set n [jid norm [jid bare $j]]
+            if {![jid valid $n] || [jid username $n] eq ""} {
+                error "bookmarks set_listed: not a channel JID: $j"
+            }
+            if {$n ne $jid && $n ni $jids} { lappend jids $n }
+        }
+        set row [$self Row $jid]
+        if {$row eq ""} {
+            error "bookmarks set_listed: no bookmark for $jid"
+        }
+        set extNode [dict get $row extensions]
+        if {[ListedIn $extNode] eq $jids} return
+        $self item -jid $jid -extensions [ListedMerge $extNode $jids]
         return
     }
 }

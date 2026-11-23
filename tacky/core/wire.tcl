@@ -259,7 +259,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc_invite_link {expires_in int uses_left int}
         room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool hats bool occupants int contacts list form form}
         roster_item {approved bool groups list last_seen int}
-        bookmark    {autojoin bool pinned bool}
+        bookmark    {autojoin bool pinned bool listed list}
         sticker_pack {restricted bool held bool stickers {list sticker}}
         sticker     {size int width int height int suggest list}
         story       {published int expires int viewed bool}

@@ -41,7 +41,7 @@ test bookmarks-get-item-shape {get returns the full item dict incl. derived room
     -body {
         bm_insert room@muc.example.com name "Room" autojoin 1 nick me password pw
         c bookmarks get
-    } -result {{jid room@muc.example.com name Room autojoin 1 nick me password pw pinned 0 notification unspecified room_state idle room_reason {} room_error {}}}
+    } -result {{jid room@muc.example.com name Room autojoin 1 nick me password pw pinned 0 listed {} notification unspecified room_state idle room_reason {} room_error {}}}
 
 test bookmarks-jid-input-canonicalized {-jid accepts a chat JID with ?join suffix} \
     {*}$bookmarks_common \
@@ -1123,3 +1123,109 @@ test bookmarks-gateway-back-joins-its-refused-rooms \
             lappend out [lmap r {-1001 -1002} { bm_joining $r@tg.example.com }]
         }
     } -result {0 0 0 {0 0} {1 1 0} 0 {0 0} {1 1}}
+
+# -- Channels shown in the chat list (https://ns.another.im/chatlist-channels/0)
+
+# Answer every iq written so far (bm_settle's first form, redefined above).
+proc bm_ack {} {
+    foreach iq [c.conn get_written] {
+        if {[dict get $iq tag] ne "iq"} continue
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id]]
+    }
+}
+
+proc bm_listed {jid} {
+    foreach item [c bookmarks get] {
+        if {[dict get $item jid] eq $jid} { return [dict get $item listed] }
+    }
+    return missing
+}
+
+test bookmarks-set-listed-wire-shape \
+    {set_listed republishes the room's bookmark with <channels/> naming each channel in order, the room itself and repeats left out} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@mux.example.com name "Room" nick me
+        c.conn clear
+        c bookmarks set_listed -jid room@mux.example.com \
+            -channels {room.voice@mux.example.com Room.Dev@mux.example.com room@mux.example.com room.voice@mux.example.com}
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        list [xsearch $conf extensions channels channel -ns https://ns.another.im/chatlist-channels/0 -gather @jid] \
+            [xsearch $conf -get @name] [bm_listed room@mux.example.com]
+    } -result {{room.voice@mux.example.com room.dev@mux.example.com} Room {room.voice@mux.example.com room.dev@mux.example.com}}
+
+test bookmarks-set-listed-empty-removes \
+    {an empty list republishes the bookmark without <channels/>, keeping the pin} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@mux.example.com name "Room"
+        c bookmarks pin -jid room@mux.example.com -pinned 1
+        bm_ack
+        c bookmarks set_listed -jid room@mux.example.com -channels {room.dev@mux.example.com}
+        bm_ack
+        c.conn clear
+        c bookmarks set_listed -jid room@mux.example.com -channels {}
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        list [llength [xsearch $conf extensions channels -ns https://ns.another.im/chatlist-channels/0]] \
+            [llength [xsearch $conf extensions pinned -ns urn:xmpp:bookmarks-pinning:0]] \
+            [bm_listed room@mux.example.com]
+    } -result {0 1 {}}
+
+test bookmarks-set-listed-refusals \
+    {set_listed refuses a room with no bookmark and a JID with no local part, sending nothing} \
+    {*}$bookmarks_common \
+    -body {
+        c.conn clear
+        set a [catch {c bookmarks set_listed -jid room@mux.example.com -channels {}} e1]
+        bm_insert room@mux.example.com name "Room"
+        set b [catch {c bookmarks set_listed -jid room@mux.example.com -channels {mux.example.com}} e2]
+        list $a $e1 $b $e2 [llength [c.conn get_written]]
+    } -result {1 {bookmarks set_listed: no bookmark for room@mux.example.com} 1 {bookmarks set_listed: not a channel JID: mux.example.com} 0}
+
+test bookmarks-set-listed-same-sends-nothing \
+    {a list already as asked publishes nothing} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@mux.example.com name "Room"
+        c bookmarks set_listed -jid room@mux.example.com -channels {room.dev@mux.example.com}
+        bm_ack
+        c.conn clear
+        c bookmarks set_listed -jid room@mux.example.com?join -channels {room.dev@mux.example.com}
+        llength [c.conn get_written]
+    } -result 0
+
+test bookmarks-listed-from-another-device \
+    {another device's bookmark with <channels/> reads as listed, a bad JID left out, and set_notification keeps it} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@mux.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 \
+                            -autojoin false -name "Room" {
+                            j nick -body me
+                            j extensions {
+                                j channels -ns https://ns.another.im/chatlist-channels/0 {
+                                    j channel -jid room.dev@mux.example.com
+                                    j channel -jid {not a jid@@}
+                                    j channel -jid room.voice@mux.example.com
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        set before [bm_listed room@mux.example.com]
+        c.conn clear
+        c bookmarks set_notification -jid room@mux.example.com -value never
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        set held [lindex [xsearch $conf extensions channels -ns https://ns.another.im/chatlist-channels/0] 0]
+        list $before [xsearch $held channel -gather @jid]
+    } -result {{room.dev@mux.example.com room.voice@mux.example.com} {room.dev@mux.example.com {not a jid@@} room.voice@mux.example.com}}
+
