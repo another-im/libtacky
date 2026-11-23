@@ -1766,9 +1766,9 @@ test anonymous-pow-required-by-the-refusal-text {a server that asked for no proo
     set r
 } -result {pow-required not-authorized}
 
-test anonymous-pow-it-will-not-solve-sends-nothing {a challenge this client will not solve -- not hex, too hard, another algorithm, no prefix -- ends the authentication with pow-required and nothing is written} -body {
+test anonymous-pow-it-will-not-solve-sends-nothing {a challenge this client will not solve -- not hex, too hard (past 8 hex digits for a login), another algorithm, no prefix -- ends the authentication with pow-required and nothing is written} -body {
     set r {}
-    foreach feat [list [pow_feat zz " prefix='p'"] [pow_feat [string repeat 0 21] " prefix='p'"] \
+    foreach feat [list [pow_feat zz " prefix='p'"] [pow_feat [string repeat 0 9] " prefix='p'"] \
             "<pow xmlns='https://ns.another.im/pow/0' algo='sha-1' prefix='p'>0</pow>" [pow_feat 0]] {
         arig::new -anonymous 1 -username "" -password ""
         arig::open

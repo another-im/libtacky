@@ -39,7 +39,8 @@
 # UTF-8);
 # without <pow/> the trace stays empty ("="). Progress goes up as `pow`
 # events (state solving, progress, solved, failed). What ends it: a label
-# this client will not solve, an algorithm other than sha-256, the
+# this client will not solve (past POW_MAX_DIGITS, 8 hex digits), an
+# algorithm other than sha-256, the
 # deadline, or no solver loaded, the condition `pow-required`; a
 # not-authorized <failure/> (or one whose text names the proof of work)
 # after a solution was sent, `pow-rejected`, any other failure there its
@@ -153,6 +154,11 @@ namespace eval ::tacky::xmpp::session::sasl {
     variable POW_DEADLINE_MS 90000
     # How often a solve in progress is reported.
     variable POW_PROGRESS_MS 500
+    # The hardest login proof solved: 8 hex digits (16^8 digests, seconds
+    # natively), below hashcash's own 20, so that a hostile server cannot
+    # have a guest burn POW_DEADLINE_MS of a core on every attempt (review
+    # GR L2); the server's default is registration's plus one digit.
+    variable POW_MAX_DIGITS 8
     variable UPGRADES {UPGR-SCRAM-SHA-256 UPGR-SCRAM-SHA-1}
     variable EXCEPTION_ONLY "the server's certificate is accepted only by an exception; only a channel-bound mechanism is used on it"
     # R3's floor on SCRAM's iteration count (RFC 7677's 4096, a server
@@ -695,7 +701,11 @@ proc ::tacky::xmpp::session::sasl::PowBegin {S pick} {
         Fail $S "authentication failed: the server asks for a proof of work and no solver is loaded" pow-required
         return
     }
+    variable POW_MAX_DIGITS
     set why [::tacky::hashcash::problem $suffix $prefix]
+    if {$why eq "" && [string length $suffix] > $POW_MAX_DIGITS} {
+        set why "too hard: [string length $suffix] hex digits, at most $POW_MAX_DIGITS for a login"
+    }
     if {$why ne ""} {
         Fail $S "authentication failed: the server's proof of work is $why" pow-required
         return
