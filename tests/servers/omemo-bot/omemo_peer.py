@@ -82,6 +82,7 @@ class Decrypted(NamedTuple):
     profile: str                 # the version that opened it: legacy or v2
     got: List[str]               # the versions of every <encrypted/> in the stanza, in order
     device: DeviceInformation
+    content: Tuple[str, ...] = ()  # a :2 envelope's <content/> children, by local name, in order
 
 
 class StorageImpl(Storage):
@@ -160,6 +161,12 @@ def sce_open(plaintext: bytes, sender: str, recipient: str, groupchat: bool = Fa
         if child.tag.rsplit("}", 1)[-1] == "body":
             return child.text or ""
     return None
+
+
+def sce_content(plaintext: bytes) -> Tuple[str, ...]:
+    """The local names of a :2 envelope's <content/> children, in order (sce_open checked it)."""
+    content = ET.fromstring(plaintext).find(f"{{{NS_SCE}}}content")
+    return tuple(child.tag.rsplit("}", 1)[-1] for child in content)
 
 
 def encrypted_elements(stanza: Message) -> List[Tuple[str, ET.Element]]:
@@ -354,13 +361,15 @@ class OmemoPlugin(XEP_0384):
             except MessageNotForUs as e:
                 last = e
                 continue
+            content: Tuple[str, ...] = ()
             if plaintext is None:
                 body = None
             elif ns == NS_TWO:
                 body = sce_open(plaintext, sender_bare, expect_to, stanza["type"] == "groupchat")
+                content = sce_content(plaintext)
             else:
                 body = plaintext.decode("utf-8")
-            return Decrypted(body, PROFILE[ns], got, device)
+            return Decrypted(body, PROFILE[ns], got, device, content)
         if last is not None:
             raise last
         raise ValueError(f"no <encrypted/> this peer reads (mode {self.mode}, stanza carries {got})")

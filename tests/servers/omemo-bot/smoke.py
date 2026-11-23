@@ -149,6 +149,7 @@ def sce_cases(res: Results) -> None:
     a, b, room = "a@example.local", "b@example.local", "r@conference.example.local"
     env = omemo_peer.sce_envelope("hi <&>", a, b)
     res.check("sce-roundtrip", omemo_peer.sce_open(env, a, b) == "hi <&>", env.decode()[:60] + "...")
+    res.check("sce-content", omemo_peer.sce_content(env) == ("body",), repr(omemo_peer.sce_content(env)))
 
     def refused(name: str, data: bytes, sender: str, to: str, groupchat: bool = False) -> None:
         try:

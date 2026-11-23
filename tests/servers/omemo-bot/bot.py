@@ -18,6 +18,11 @@ What a bot does with a message it can open (1:1, chat or normal):
                     of every <encrypted/> our stanza carried, in order
                     (e.g. "legacy,v2") -- so a test can assert the profile
     BURST:<n>       sends n unprompted messages "burst 0".."burst n-1"
+    an OMEMO 2 envelope with an empty body, or one whose content attaches
+    to another message (<attach-to/>: an album's announcement, its source
+    messages, a caption), is not echoed: the bot answers
+    "CONTENT:<name>=<n>,... rx=<p>", the envelope's <content/> children
+    but the body counted by local name, sorted
     JOIN:<room>     joins the room (also accepted unencrypted, and on a
                     XEP-0045 mediated or XEP-0249 direct invite), answering
                     "JOINED:<room>" the way the request came (encrypted or not)
@@ -53,6 +58,7 @@ import os
 import re
 import sys
 import traceback
+from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 from slixmpp.clientxmpp import ClientXMPP
@@ -229,6 +235,16 @@ class OmemoEchoBot(ClientXMPP):
         if dec.body is None:
             return  # an empty message: key transport, heartbeat
         text = dec.body
+        inside = [t for t in dec.content if t != "body"]
+        if inside and (text == "" or "attach-to" in inside):
+            counts = Counter(inside)
+            text = "CONTENT:" + ",".join(f"{t}={counts[t]}" for t in sorted(counts)) \
+                + f" rx={dec.profile}"
+            try:
+                await self._reply(sender, mtype, text, True)
+            except Exception:
+                self.log.error("encrypted reply failed:\n%s", traceback.format_exc())
+            return
 
         m = re.match(r"^\s*BURST:(\d+)\s*$", text)
         if m:

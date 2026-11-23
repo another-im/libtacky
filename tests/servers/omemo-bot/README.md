@@ -73,6 +73,11 @@ What a bot does with a message it can open (see bot.py):
   that opened our message (`legacy` or `v2`), `got` the versions of every
   `<encrypted/>` our stanza carried, in order (`legacy,v2`).
 - `BURST:<n>`: sends `burst 0` .. `burst <n-1>` unprompted.
+- An OMEMO 2 envelope with an empty body, or whose content attaches to
+  another message (`<attach-to/>`: an album's announcement, its source
+  messages, a caption): answers `CONTENT:<name>=<n>,... rx=<p>`, the
+  envelope's `<content/>` children but the body counted by local name,
+  sorted, rather than echoing it.
 - `JOIN:<room>` (also unencrypted), or a XEP-0045 mediated or XEP-0249
   direct invite: joins the room (it must be a member of a members-only one).
 - In a room: every live message from someone else that is not another

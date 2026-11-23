@@ -437,6 +437,57 @@ namespace eval ::test::omemo2_int {
             ::test::omemo2_int::deviceProfiles $::test::omemo2_int::V2
         } -result {v2}
 
+    # An album (since 1.3.0-beta7) to a peer on OMEMO 2 alone keeps its form
+    # sealed: the announcement, three source messages and the caption, each
+    # an OMEMO 2 envelope. The bot does not know albums; it answers what it
+    # opened (CONTENT:, bot.py): the announcement's three shares, each
+    # source's <attach-to/> and <sources/>, the caption's <attach-to/>. On
+    # the wire nothing of the album stands beside the ciphertext.
+    test omemo2-int-v2-peer-album-sealed \
+        {an album to a Kaidan-like peer (OMEMO 2 only) goes as four envelopes and the caption's, each opened by the peer to the album's parts, nothing of them in the clear} \
+        {*}[with botV2 omemo2] -body {
+            set peer $::test::omemo2_int::V2
+            set me $::test::omemo2_int::ME
+            # One exchange first: the bot learns this device and the session
+            # is set both ways, so its five answers, written at once, are
+            # not raced by its own device-list update (bot.py answers them
+            # concurrently).
+            ::test::omemo2_int::exchange $peer "INFO:album warm-up" "INFO:album warm-up"
+            set files [lmap n {a b c} i {1 2 3} {
+                dict create url "aesgcm://up.example/x/$n.jpg#[string repeat 0$i 12][string repeat cd 32]" \
+                    name $n.jpg size [expr {$i * 10}] mime image/jpeg \
+                    hash [binary encode base64 [string repeat $i 32]]
+            }]
+            set var ::test::omemo2_int::_album
+            set $var {}
+            set tag [tacky listen message <New> -acc $me -jid $peer [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[dict get $m is_outgoing]} return
+                set text [string trimright [::test::helpers::msgText $m]]
+                if {[string match CONTENT:* $text]} { lappend $var $text }
+            }} $var]]
+            set mark [::test::omemo2_int::consoleMark]
+            tacky message send_album -acc $me -chat $peer -files $files -caption "album caption"
+            ::test::omemo2_int::waitFor {[llength [set ::test::omemo2_int::_album]] >= 5}
+            tacky unlisten $tag
+            set got [set $var]
+            set sent [::test::omemo2_int::stanzas $mark out $peer]
+            set clear {}
+            foreach xml $sent {
+                regsub -all {<encrypted\s.*?</encrypted>} $xml {} rest
+                foreach w {file-sharing urn:xmpp:sfs attach-to aesgcm "album caption" esfs up.example} {
+                    if {[string first $w $rest] >= 0} { lappend clear $w }
+                }
+            }
+            list sent [llength $sent] \
+                [lsort -unique [lmap x $sent { ::test::omemo2_int::peerProfilesIn $x $peer }]] \
+                clear [lsort -unique $clear] \
+                shares [llength [lsearch -all $got "*file-sharing=3*"]] \
+                sources [llength [lsearch -all $got "*attach-to=1*sources=1*"]] \
+                caption [llength [lmap t $got { if {![string match *attach-to=1* $t] || [string match *sources=* $t]} continue; set t }]] \
+                rx [lsort -unique [lmap t $got { lindex [split $t] end }]]
+        } -result {sent 5 v2 clear {} shares 1 sources 3 caption 1 rx rx=v2}
+
     test omemo2-int-dual-peer \
         {a peer that speaks both is spoken to in v2, and answers in v2} \
         {*}[with botDual omemo2] -body {
