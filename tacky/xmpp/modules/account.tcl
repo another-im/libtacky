@@ -88,6 +88,17 @@
 #   i2p both set)
 # tacky::backend account enable -acc $jid
 # tacky::backend account disable -acc $jid
+# tacky::backend account disconnect -acc $jid
+# tacky::backend account connect -acc $jid
+# tacky::backend account disconnected -acc $jid -> 0|1
+#   since 1.3.0-beta7: `disconnect` closes the account's stream now and
+#   holds every dial (the client's own retries, resume, network_changed,
+#   set_online, the backend's connect) as `disable` does, but for this
+#   process alone: nothing is written, so the next start connects it again,
+#   and `connect` connects it at once. `connect` refuses a disabled account
+#   ({TACKY ACCOUNT DISABLED}): `enable` is for that. Events
+#   account <Disconnected> -acc and <Connected> -acc say each; `get`'s
+#   `disconnected` and `disconnected` say which accounts are held so.
 # tacky::backend account certificates -acc $jid
 # tacky::backend account trust_certificate -acc $jid -host $h -sha256 $fp
 # tacky::backend account ignore_certificate_errors -acc $jid -host $h
@@ -341,6 +352,10 @@ snit::type tacky_account {
     # ignore_certificate_errors binds its exception to (certtrust.tcl shown).
     # Kept across enables and answers: the user answers the last one shown.
     variable CertShown -array {}
+    # The accounts `disconnect` took off the network for this process
+    # (1.3.0-beta7): enabled in the row, held off here until `connect`,
+    # `enable` or the next start.
+    variable Disconnected -array {}
 
     constructor args {
         $self configurelist $args
@@ -653,6 +668,7 @@ snit::type tacky_account {
         dict set result anonymous [$self Field $row anonymous]
         dict set result guest [$self Field $row anonymous]
         dict set result nick [$self Field $row nick]
+        dict set result disconnected [info exists Disconnected($jid)]
         return $result
     }
 
@@ -788,7 +804,7 @@ snit::type tacky_account {
                 {*}[$self endpointOptions $row]
         }
         if {$moved} { $self RouteChanged $jid $row $client $before $after }
-        if {$client ne "" && $connect && [dict get $row enabled] &&
+        if {$client ne "" && $connect && [dict get $row enabled] && ![info exists Disconnected($jid)] &&
                 ($moved || [$client conn state] in {disconnected waiting})} {
             $client connect
         }
@@ -2162,7 +2178,7 @@ snit::type tacky_account {
         set id [$self Id $jid]
         # A sign-in under way would make the account again at oauth_finish.
         $self OAuthDrop $jid
-        unset -nocomplain Renewed($jid) LastCert($jid) CertShown($jid)
+        unset -nocomplain Renewed($jid) LastCert($jid) CertShown($jid) Disconnected($jid)
 
         $options(-owner) emit account <Removed> -acc $jid
 
@@ -2218,6 +2234,11 @@ snit::type tacky_account {
     method enable {args} {
         set jid [dict get $args -acc]
         set row [$self Require $jid]
+        # Enabled is connected: a `disconnect` of this process is over.
+        if {[info exists Disconnected($jid)]} {
+            unset Disconnected($jid)
+            $options(-owner) emit account <Connected> -acc $jid
+        }
         set client [$options(-owner) client $jid]
 
         # An anonymous account: no credential to hand on, nothing stored.
@@ -2337,8 +2358,43 @@ snit::type tacky_account {
         $client unregister {*}[dict remove $args -acc]
     }
 
+    # The account off the network for this process alone (since
+    # 1.3.0-beta7): what `disable` does to the stream -- push targets
+    # disabled on the server first, calls ended, the stream closed, every
+    # dial held -- with nothing written, so the next start connects it
+    # again. A disabled account is off already: nothing to do.
+    tackymethod disconnect {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        if {![dict get $row enabled] || [info exists Disconnected($jid)]} { return "" }
+        set Disconnected($jid) 1
+        $options(-owner) emit account <Disconnected> -acc $jid
+        set client [$self live_client -acc $jid]
+        if {$client ne ""} { catch {$client disable "account disconnected"} }
+        return ""
+    }
+
+    # A disconnected (or merely offline) enabled account connects now.
+    # A disabled one is refused: it is `enable`'s.
+    tackymethod connect {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        if {![dict get $row enabled]} {
+            return -code error -errorcode {TACKY ACCOUNT DISABLED} \
+                "account connect: $jid is disabled; enable it first"
+        }
+        $self enable -acc $jid
+        return ""
+    }
+
+    # Whether `disconnect` holds the account off in this process.
+    tackymethod disconnected {args} {
+        return [info exists Disconnected([dict get $args -acc])]
+    }
+
     method disable {args} {
         set jid [dict get $args -acc]
+        unset -nocomplain Disconnected($jid)
         $options(-owner) emit account <Disabled> -acc $jid
         set client [$self live_client -acc $jid]
         if {$client ne ""} {

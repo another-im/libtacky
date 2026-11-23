@@ -412,6 +412,23 @@ test callstate-a-pin-reaches-the-dial-after-a-restart \
             [$c conn get_connects] [$c conn cget -tls-overrides]
     } -result [list 1 1 [list [dict create host example.com sha256 $CALLSTATE_PIN]]]
 
+# account disconnect (since 1.3.0-beta7) is for this process alone: the
+# next one connects the account again, while a disabled one stays off.
+test callstate-disconnect-is-not-kept-across-a-restart \
+    {an account disconnected is connected again by the next process; one disabled is not} \
+    {*}$callstate_env -body {
+        callstate_account alice@example.com
+        callstate_account bob@example.com
+        t account disconnect -acc alice@example.com
+        t account disable -acc bob@example.com
+        set held [list [t account disconnected -acc alice@example.com] [t account get -acc alice@example.com -field enabled]]
+        t destroy
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        list $held [t account disconnected -acc alice@example.com] \
+            [[t client alice@example.com] conn get_connects] [[t client bob@example.com] conn get_connects]
+    } -result {{1 1} 0 1 0}
+
 test callstate-a-pin-reaches-the-call-tier \
     {a call-tier client dials with the account's pins, and the full client it is promoted to keeps them} \
     {*}$callstate_env -body {

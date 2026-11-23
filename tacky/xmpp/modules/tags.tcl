@@ -830,6 +830,27 @@ snit::type tacky_tags {
 
     method Emit {} {
         $backend emit tags <Changed> -tags [$self All] -active [$self ActiveId]
+        # The successor's name for the same list (tacky_workspaces below).
+        $backend emit workspaces <Changed> -tags [$self All] -active [$self ActiveId]
+        # A workspace's notification setting is in each account's push mute
+        # lists (push.tcl MuteLists): they are looked at again.
+        foreach acc [$backend account list] {
+            if {[catch {$backend account live_client -acc $acc} client] || $client eq ""} continue
+            catch {$client push MuteChanged}
+        }
+    }
+
+    # {filter notify ...}: every workspace with a notification setting of
+    # its own (since 1.3.0-beta7), for push.tcl's mute lists.
+    method notifyFilters {} {
+        set out {}
+        foreach t $Custom {
+            set f [dict get $t filter]
+            if {[dict exists $f notify] && [dict get $f notify] in $NOTIFY} {
+                lappend out $f [dict get $f notify]
+            }
+        }
+        return $out
     }
 
     # The list's stamp, for an agent to tell an older item from a newer.
@@ -978,4 +999,25 @@ snit::type tacky_tags {
         }
         return $out
     }
+}
+
+# tacky_workspaces - the workspaces' API (since 1.3.0-beta7): the tags'
+# verbs under the successor's name, one list behind both. The `tags`
+# module is deprecated since 1.3.0-beta7 and kept working for older hosts;
+# a host written now uses this one (`workspaces <Changed>` is told with
+# every `tags <Changed>`).
+#   tacky workspaces list | active | select | set | remove | order | match
+#                    | ensure | dismiss                as `tags` takes them
+snit::type tacky_workspaces {
+    option -owner -readonly yes
+
+    tackymethod list {args} { return [$options(-owner) tags list {*}$args] }
+    tackymethod active {args} { return [$options(-owner) tags active {*}$args] }
+    tackymethod select {args} { return [$options(-owner) tags select {*}$args] }
+    tackymethod set {args} { return [$options(-owner) tags set {*}$args] }
+    tackymethod remove {args} { return [$options(-owner) tags remove {*}$args] }
+    tackymethod order {args} { return [$options(-owner) tags order {*}$args] }
+    tackymethod match {args} { return [$options(-owner) tags match {*}$args] }
+    tackymethod ensure {args} { return [$options(-owner) tags ensure {*}$args] }
+    tackymethod dismiss {args} { return [$options(-owner) tags dismiss {*}$args] }
 }

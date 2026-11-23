@@ -250,6 +250,11 @@ snit::type tacky_push {
         foreach ev {bookmarks:<Changed> muc:<Joined> muc:<NickChanged> muc:<Left> muc:<Destroyed>} {
             $client bus subscribe $self $ev [mymethod MuteChanged]
         }
+        # A chat that comes or changes may fall under a workspace's own
+        # notification setting (MuteLists): looked at again while one has one.
+        foreach ev {roster:<Changed> chats:<Updated>} {
+            $client bus subscribe $self $ev [mymethod WorkspaceRowsChanged]
+        }
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
     }
@@ -838,6 +843,11 @@ snit::type tacky_push {
             [$client account_id] $STORE_MODULE $STORE_KEY_MUTED_AT $MutedAt]]
     }
 
+    method WorkspaceRowsChanged {args} {
+        if {[catch {[$client cget -owner] tags notifyFilters} ws] || ![llength $ws]} return
+        $self MuteChanged
+    }
+
     # Anything that may move the lists: one re-check after a quiet spell,
     # however many changes came in it.
     method MuteChanged {args} {
@@ -935,6 +945,43 @@ snit::type tacky_push {
                     if {$nick eq ""} continue
                     lappend mentions [list $at "$bare $nick"]
                 }
+            }
+        }
+        # The workspaces' own notification settings (tags.tcl, since
+        # 1.3.0-beta7): a chat with no setting of its own is as loud as the
+        # loudest workspace it is in that has one -- Off takes it to the
+        # muted list (a room off the mentions list with it), Mentions a
+        # one-to-one chat to the muted list (it has no mentions to let
+        # through) and leaves a room on mentions as its default is. All
+        # loosens nothing: the chat's own level stands.
+        set ws {}
+        catch {set ws [[$client cget -owner] tags notifyFilters]}
+        if {[llength $ws] && ![catch {$client chatlist get} rows]} {
+            set me [jid bare [$client cget -jid]]
+            set loudness {none 0 mentions 1 all 2}
+            set inMuted [dict create]
+            foreach p $muted { dict set inMuted [lindex [lindex $p 1] 0] 1 }
+            foreach entry $rows {
+                set chat [dict get $entry jid]
+                set room [string match {*\?join} $chat]
+                set bare [regsub {\?join$} $chat {}]
+                if {$bare eq "" || [catch {jid valid $bare} ok] || !$ok} continue
+                if {[jid resource $bare] ne ""} continue
+                set bare [jid norm $bare]
+                if {[dict exists $inMuted $bare] || [$client notify HasPolicy $chat]} continue
+                set loud -1
+                foreach {filter notify} $ws {
+                    if {[::tacky_tags::Matches $filter $me $entry]} {
+                        set loud [expr {max($loud, [dict get $loudness $notify])}]
+                    }
+                }
+                if {$loud < 0 || $loud == 2 || ($loud == 1 && $room)} continue
+                set mentions [lmap p $mentions {
+                    if {[lindex [lindex $p 1] 0] eq $bare} continue
+                    set p
+                }]
+                lappend muted [list 0 $bare]
+                dict set inMuted $bare 1
             }
         }
         $self ArmUntil $next $now

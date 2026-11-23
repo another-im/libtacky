@@ -364,6 +364,9 @@ snit::type tacky_type {
     # The chat list's tags (modules/tags.tcl): one list for the installation,
     # synced on every account's node (pte_seal.tcl; chatlist.tcl declares it).
     component tags -public tags
+    # The same list under its successor's name (since 1.3.0-beta7; tags is
+    # deprecated): modules/tags.tcl's tacky_workspaces.
+    component workspaces -public workspaces
     component storage -public storage
     # `storage info` is the lock screen's request; snit keeps `info` for its
     # own introspection on every instance, so the module names the method
@@ -652,6 +655,7 @@ snit::type tacky_type {
         # The chat list's tags (modules/tags.tcl): the installation's, read
         # from its settings; before the clients, whose synced tags list attaches here.
         install tags using tacky_tags ${selfns}::tags -owner $self
+        install workspaces using tacky_workspaces ${selfns}::workspaces -owner $self
         foreach jid [$self account list] {
             $self emit account <Added> -acc $jid
         }
@@ -1197,7 +1201,7 @@ snit::type tacky_type {
                 -fast-token-expiry [dict get $row fast_token_expiry] \
                 -fast-token-invalidate [$account InvalidatePending $jid] \
                 -oauth-token [dict get $row oauth_token] \
-                -enabled [dict get $row enabled] \
+                -enabled [expr {[dict get $row enabled] && ![$account disconnected -acc $jid]}] \
                 -owner $self \
                 {*}$anonOpts \
                 {*}$extra

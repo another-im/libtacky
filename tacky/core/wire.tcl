@@ -451,6 +451,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         tags/set                tag
         tags/order              {list tag}
         tags/match              {list tag_match}
+        workspaces/list         {list tag}
+        workspaces/set          tag
+        workspaces/order        {list tag}
+        workspaces/match        {list tag_match}
         spaces/list             {list space}
         spaces/browse           {list space}
         mux/services           {list mux_service}
@@ -515,7 +519,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         mucsub/supported        bool
         account/list            list
         account/exists          bool
-        account/get             {dict {enabled bool port int fast_token_count int tor bool i2p bool anonymous bool guest bool}}
+        account/get             {dict {enabled bool port int fast_token_count int tor bool i2p bool anonymous bool guest bool disconnected bool}}
+        account/disconnected    bool
         account/link_device     {dict {omemo_device int}}
         account/add_from_uri    string
         account/parse_uri       xmpp_link
@@ -832,6 +837,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<ScreenShare> {dict {enabled bool self bool}}
         groupcall/<StreamWatch> {dict {watching bool}}
         tags/<Changed>          {dict {tags {list tag}}}
+        workspaces/<Changed>    {dict {tags {list tag}}}
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
     } \

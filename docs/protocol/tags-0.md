@@ -1,5 +1,10 @@
 # Chat list tags (`https://ns.another.im/tags/0`)
 
+> **Deprecated since 1.3.0-beta7: use workspaces.** The tags are drawn by
+> hosts as workspaces (§3a) and the API is module `workspaces` (the same
+> verbs and the same list); module `tags` keeps working for older hosts.
+> The wire node and payload below are the workspaces' too.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/tags/0` (node and payload) |

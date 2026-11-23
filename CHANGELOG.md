@@ -116,6 +116,19 @@ Host-visible
   `auto` says which it is. Synced in the same tags/0 item: the new lists
   as one element each (the shape an older version keeps), the dismissed
   keys as `<gone/>` beside the tags.
+- Module `workspaces`: the same list and verbs under the successor's
+  name, `workspaces <Changed>` told with `tags <Changed>`. Module `tags`
+  is deprecated since 1.3.0-beta7 and keeps working for older hosts.
+- A workspace's own notification setting reaches push: a chat with no
+  setting of its own in a workspace set to Off (Mentions, for a
+  one-to-one chat) goes on the apush muted list, looked at again when
+  the workspaces, the roster or the chats change.
+- `account disconnect` / `account connect`: off the network for this
+  process alone (the stream closed, push targets disabled on the server
+  first, every dial held, nothing written: the next start connects it)
+  and on again at once; `connect` refuses a disabled account
+  ({TACKY ACCOUNT DISABLED}). Events account `<Disconnected>` and
+  `<Connected>`, `account disconnected`, AccountInfo `disconnected`.
 
 Store
 - Four index builds at the first open of an existing store (PR 52):

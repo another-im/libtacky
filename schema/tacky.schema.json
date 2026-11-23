@@ -9,6 +9,7 @@
       "fields": {
         "acc": {"type": "string"},
         "anonymous": {"type": "bool", "doc": "Since 1.3.0-beta7. 1 for an anonymous account (account add -anonymous 1): `jid` is then its domain, and nothing but the endpoint fields and `nick` is set."},
+        "disconnected": {"type": "bool", "doc": "Since 1.3.0-beta7. Whether `disconnect` holds the account off the network in this process (`enabled` stays 1)."},
         "enabled": {"type": "bool", "required": true},
         "fast_token_count": {"type": "int", "doc": "How many times the account's XEP-0484 FAST token has been presented (its last `count`); null when no token is held or it was never presented."},
         "guest": {"type": "bool", "doc": "Since 1.3.0-beta7. 1 for an anonymous account: its joins of MUX rooms (native, voice, or a channel joined as a MUC room) carry MUX's `<guest/>`, and the room treats the session as a guest (fewer rights than everyone)."},
@@ -3207,6 +3208,16 @@
           },
           "reply": "string"
         },
+        "connect": {
+          "kind": "request",
+          "doc": "Connect an enabled account now: one `disconnect` held off (`<Connected>` says it is held no more), or one offline for any other reason. Refused for a disabled account, which `enable` connects.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Fails with -errorcode {TACKY ACCOUNT DISABLED} on a disabled account."
+        },
         "disable": {
           "kind": "notify",
           "doc": "Disconnect the account and keep it disabled, across restarts: the per-account offline mode. While the stream is up, every push target the account declared (`push set_target`) is first disabled on the server (XEP-0357 `disable`, waiting at most 2 s for the answers; the targets stay declared and the device token is untouched, and the first fresh session after `enable` enables them again); then what the account has going ends (calls hang up, transfers fail, requests still out are answered `account disabled`), its stream closes and the account dials nothing (`connect`, `conn resume`, `network_changed`, `set_online`, a resource conflict, the connect at unlock) and makes no link preview until `enable`; its outbox is kept for that connect. An `enable` before the push answers keeps the stream and enables the targets again at once. Its conn state is `disconnected`. Since 1.2.0 the push withdrawal is done here (it was the installation `offline` setting's, now removed).",
@@ -3214,6 +3225,24 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           }
+        },
+        "disconnect": {
+          "kind": "request",
+          "doc": "Take the account off the network for this process: what `disable` does to the stream (push targets disabled on the server first, at most 2 s; calls and transfers ended; the stream closed; no dial on the session's retries, `conn resume`, `network_changed`, `set_online` or the backend's connect) but nothing is written, so the next start connects it again, and `connect` (or `enable`) connects it at once. Its conn state is `disconnected`; `<Disconnected>` says so. A disabled account, or one disconnected already, is left as it is.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "disconnected": {
+          "kind": "request",
+          "doc": "Whether `disconnect` holds the account off the network in this process.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "bool"
         },
         "enable": {
           "kind": "notify",
@@ -3505,9 +3534,23 @@
           },
           "notes": "Emitted once per host, fingerprint and reason until the user answers or the account is enabled again (a registration: until the user answers or connects it again); the session's own retries do not repeat it. Never from the browser build, whose TLS is the page's. A request of no account (`http request`, the directory lookup) reports as `setting <CertificateUntrusted>` instead."
         },
+        "Connected": {
+          "doc": "A `disconnect` is over (`connect`, `enable`): the account dials again.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid"}
+          }
+        },
         "Disabled": {
           "doc": "An account was disabled.",
           "since": "0.18.0-alpha1",
+          "args": {
+            "acc": {"type": "jid"}
+          }
+        },
+        "Disconnected": {
+          "doc": "The account was taken off the network for this process (`disconnect`); it stays enabled.",
+          "since": "1.3.0-beta7",
           "args": {
             "acc": {"type": "jid"}
           }
@@ -14306,20 +14349,20 @@
       }
     },
     "tags": {
-      "doc": "The chat list's tags (like folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node https://ns.another.im/tags/0, sealed to the account's own devices and signed as drafts are (pte_seal), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
+      "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The chat list's tags (like folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node https://ns.another.im/tags/0, sealed to the account's own devices and signed as drafts are (pte_seal), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/tags.tcl"],
       "methods": {
         "active": {
           "kind": "request",
-          "doc": "The active tag's id (`all` until one is chosen). This device's choice, kept in the installation's settings, not synced.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The active tag's id (`all` until one is chosen). This device's choice, kept in the installation's settings, not synced.",
           "since": "1.0.0-beta2",
           "args": {},
           "reply": "string"
         },
         "dismiss": {
           "kind": "request",
-          "doc": "Never make the auto workspace `auto` again (`ensure` answers '' for it from now on, on every device: synced as `<gone/>` beside the tags), and remove the tag that has it if there is one. Refused for a key that is no `account <acc>` or `room <acc> <room>`.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Never make the auto workspace `auto` again (`ensure` answers '' for it from now on, on every device: synced as `<gone/>` beside the tags), and remove the tag that has it if there is one. Refused for a key that is no `account <acc>` or `room <acc> <room>`.",
           "since": "1.3.0-beta7",
           "args": {
             "auto": {"type": "string", "required": true, "doc": "The auto key, as TagFilter.auto."}
@@ -14328,7 +14371,7 @@
         },
         "ensure": {
           "kind": "request",
-          "doc": "The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
           "since": "1.3.0-beta7",
           "args": {
             "auto": {"type": "string", "required": true, "doc": "`account <acc>` or `room <acc> <room>`."},
@@ -14341,14 +14384,14 @@
         },
         "list": {
           "kind": "request",
-          "doc": "Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made or as `order` put them.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made or as `order` put them.",
           "since": "1.0.0-beta2",
           "args": {},
           "reply": "list<Tag>"
         },
         "match": {
           "kind": "request",
-          "doc": "The chats one tag shows, over every account's chat list (`chatlist get`) or one account's: the rows whose fields satisfy every filter the tag has. A host that holds the rows applies the same rule itself; this is the reference and what a host without the rows asks.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The chats one tag shows, over every account's chat list (`chatlist get`) or one account's: the rows whose fields satisfy every filter the tag has. A host that holds the rows applies the same rule itself; this is the reference and what a host without the rows asks.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": false, "doc": "One account's chats only; absent for every account that is signed in."},
@@ -14359,7 +14402,7 @@
         },
         "order": {
           "kind": "request",
-          "doc": "Put the custom tags in a new order: the ids given first, in that order, every custom tag left out after them as it was; the built-ins stay first. Synced as any change and told as `<Changed>` when the order moved. Refused for a built-in or an id that is no custom tag.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Put the custom tags in a new order: the ids given first, in that order, every custom tag left out after them as it was; the built-ins stay first. Synced as any change and told as `<Changed>` when the order moved. Refused for a built-in or an id that is no custom tag.",
           "since": "1.2.0",
           "args": {
             "ids": {"type": "list<string>", "required": true, "doc": "Custom tag ids in their new order."}
@@ -14368,7 +14411,7 @@
         },
         "remove": {
           "kind": "request",
-          "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. An auto workspace removed is not made again by `ensure` (since 1.3.0-beta7) unless `gone` is false.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. An auto workspace removed is not made again by `ensure` (since 1.3.0-beta7) unless `gone` is false.",
           "since": "1.0.0-beta2",
           "args": {
             "gone": {"type": "bool", "required": false, "doc": "For an auto workspace: false when its cause went (a room left), so a later `ensure` makes it again; true (the default) when the user removed it. Since 1.3.0-beta7."},
@@ -14378,7 +14421,7 @@
         },
         "select": {
           "kind": "request",
-          "doc": "Make a tag the active one on this device; `<Changed>` says so. Fails on an id that is no tag.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Make a tag the active one on this device; `<Changed>` says so. Fails on an id that is no tag.",
           "since": "1.0.0-beta2",
           "args": {
             "id": {"type": "string", "required": true, "doc": "The tag's id."}
@@ -14387,7 +14430,7 @@
         },
         "set": {
           "kind": "request",
-          "doc": "Make a custom tag (no id) or change one (its id): its name and its filters, whole. A built-in id is refused, as is an empty name, a `kind` other than `chat` or `muc`, a non-boolean `unread` or `muted`, and a filter key this version does not know.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Make a custom tag (no id) or change one (its id): its name and its filters, whole. A built-in id is refused, as is an empty name, a `kind` other than `chat` or `muc`, a non-boolean `unread` or `muted`, and a filter key this version does not know.",
           "since": "1.0.0-beta2",
           "args": {
             "filter": {"type": "dict", "required": true, "doc": "The TagFilter, whole; {} for no filter at all."},
@@ -14399,7 +14442,7 @@
       },
       "events": {
         "Changed": {
-          "doc": "The tags or the active one changed, here or on another device: the whole list and the active id, so a host redraws its tabs from the event alone.",
+          "doc": "Deprecated since 1.3.0-beta7, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The tags or the active one changed, here or on another device: the whole list and the active id, so a host redraws its tabs from the event alone.",
           "since": "1.0.0-beta2",
           "args": {
             "active": {"type": "string", "required": true, "doc": "The active tag's id."},
@@ -14828,6 +14871,109 @@
             "app_id": {"type": "string", "required": true, "doc": "The instance."},
             "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, or room?join."},
             "serial": {"type": "int", "required": true, "doc": "The new update's serial."}
+          }
+        }
+      }
+    },
+    "workspaces": {
+      "doc": "The workspaces (since 1.3.0-beta7; the successor of the deprecated `tags`, the same synced list behind both): the views a host draws as a rail, each a named set of rules with a symbol, a colour and a notification setting (TagFilter), one per account and per MUX room made by `ensure`, the user's own made by `set`. The three built-ins (`all`, `unread`, `groupchats`) are listed for older hosts. The list belongs to the installation and is synced to the user's other devices through every account's private PEP node https://ns.another.im/tags/0, sealed and signed (pte_seal), newest list winning; the active one is this device's. Each verb answers as `tags`' of the same name; `<Changed>` is told with every `tags <Changed>`.",
+      "scope": "process",
+      "tcl": ["tacky/xmpp/modules/tags.tcl"],
+      "methods": {
+        "active": {
+          "kind": "request",
+          "doc": "The active tag's id (`all` until one is chosen). This device's choice, kept in the installation's settings, not synced.",
+          "since": "1.3.0-beta7",
+          "args": {},
+          "reply": "string"
+        },
+        "dismiss": {
+          "kind": "request",
+          "doc": "Never make the auto workspace `auto` again (`ensure` answers '' for it from now on, on every device: synced as `<gone/>` beside the tags), and remove the tag that has it if there is one. Refused for a key that is no `account <acc>` or `room <acc> <room>`.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "auto": {"type": "string", "required": true, "doc": "The auto key, as TagFilter.auto."}
+          },
+          "reply": "string"
+        },
+        "ensure": {
+          "kind": "request",
+          "doc": "The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "auto": {"type": "string", "required": true, "doc": "`account <acc>` or `room <acc> <room>`."},
+            "filter": {"type": "dict", "required": false, "doc": "The new tag's TagFilter; `auto` in it is ignored."},
+            "id": {"type": "string", "required": false, "doc": "A custom tag with no `auto` to give the key to."},
+            "name": {"type": "string", "required": false, "doc": "The new tag's name; required when one is made."}
+          },
+          "reply": "string",
+          "notes": "Answers the tag's id; '' for a key the user removed (`remove`) or dismissed. The tag itself comes with `<Changed>` and `list`."
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made or as `order` put them.",
+          "since": "1.3.0-beta7",
+          "args": {},
+          "reply": "list<Tag>"
+        },
+        "match": {
+          "kind": "request",
+          "doc": "The chats one tag shows, over every account's chat list (`chatlist get`) or one account's: the rows whose fields satisfy every filter the tag has. A host that holds the rows applies the same rule itself; this is the reference and what a host without the rows asks.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": false, "doc": "One account's chats only; absent for every account that is signed in."},
+            "id": {"type": "string", "required": true, "doc": "The tag's id."}
+          },
+          "reply": "list<TagMatch>",
+          "notes": "Fails on an id that is no tag."
+        },
+        "order": {
+          "kind": "request",
+          "doc": "Put the custom tags in a new order: the ids given first, in that order, every custom tag left out after them as it was; the built-ins stay first. Synced as any change and told as `<Changed>` when the order moved. Refused for a built-in or an id that is no custom tag.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "ids": {"type": "list<string>", "required": true, "doc": "Custom tag ids in their new order."}
+          },
+          "reply": "list<Tag>"
+        },
+        "remove": {
+          "kind": "request",
+          "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. An auto workspace removed is not made again by `ensure` (since 1.3.0-beta7) unless `gone` is false.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "gone": {"type": "bool", "required": false, "doc": "For an auto workspace: false when its cause went (a room left), so a later `ensure` makes it again; true (the default) when the user removed it. Since 1.3.0-beta7."},
+            "id": {"type": "string", "required": true, "doc": "The tag's id."}
+          },
+          "reply": "string"
+        },
+        "select": {
+          "kind": "request",
+          "doc": "Make a tag the active one on this device; `<Changed>` says so. Fails on an id that is no tag.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "id": {"type": "string", "required": true, "doc": "The tag's id."}
+          },
+          "reply": "string"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Make a custom tag (no id) or change one (its id): its name and its filters, whole. A built-in id is refused, as is an empty name, a `kind` other than `chat` or `muc`, a non-boolean `unread` or `muted`, and a filter key this version does not know.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "filter": {"type": "dict", "required": true, "doc": "The TagFilter, whole; {} for no filter at all."},
+            "id": {"type": "string", "required": false, "doc": "The tag to change; absent to make one."},
+            "name": {"type": "string", "required": true, "doc": "The tag's name, trimmed, not empty."}
+          },
+          "reply": "Tag"
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "The tags or the active one changed, here or on another device: the whole list and the active id, so a host redraws its tabs from the event alone.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "active": {"type": "string", "required": true, "doc": "The active tag's id."},
+            "tags": {"type": "list<Tag>", "required": true, "doc": "Every tag, as `tags list` answers."}
           }
         }
       }

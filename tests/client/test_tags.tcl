@@ -1080,3 +1080,30 @@ test tags-ws-remote-gone-kept-from-both {a newer list from another device replac
         fresh destroy
         list $names $gone
     } -result {{{All chats} Unread {Group chats} T} {{account user@example.com} {room user@example.com r@m.example}}}
+
+test tags-ws-notify-and-rules-from-another-device {a workspace's notification setting, symbol, colour and rules changed on another own device reach this one with its newer list, and a notify change there moves this one's too} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        set ts [expr {[clock microseconds] + 5000000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other $ts {{tphone001 Work {notify mentions symbol ⚙ color orange types {people groups} skip_domains gw.example}}}]
+        set first [dict get [tag_get tphone001] filter]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other [expr {$ts + 1000}] {{tphone001 Work {notify none symbol ⚙ color orange types {people groups} skip_domains gw.example}}}]
+        list $first [dict get [tag_get tphone001] filter notify]
+    } -result {{color orange notify mentions skip_domains gw.example symbol ⚙ types {people groups}} none}
+
+test tags-ws-workspaces-module-is-the-same-list {module workspaces (since 1.3.0-beta7, the successor of the deprecated tags) answers on the same list: made there, listed by tags; ensured there, the same id; told as workspaces <Changed>} \
+    {*}$tags_env -body {
+        set ::ws_events 0
+        tacky listen workspaces <Changed> {apply {{ev} {incr ::ws_events}}}
+        set id [dict get [tacky workspaces set -name Work -filter {notify none}] id]
+        set auto [tacky workspaces ensure -auto "account $acc" -name me]
+        list [expr {[dict get [tag_get $id] filter notify] eq "none"}] \
+            [expr {$auto eq [tacky tags ensure -auto "account $acc" -name x]}] \
+            [expr {[lmap t [tacky workspaces list] {dict get $t id}] eq [tag_ids]}] \
+            [expr {$::ws_events >= 2}]
+    } -result {1 1 1 1}

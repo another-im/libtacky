@@ -13,11 +13,12 @@
 namespace eval ::tacky::core::wire {
     variable methods {
         account {
-            add add_from_uri certificates change_password disable enable
-            exists get ignore_certificate_errors invalidate_fast_token
-            link_device list oauth_begin oauth_finish outage_status parse_uri
-            remove server_info set trust_certificate unregister
-            untrust_certificate user_agent_id xml_console
+            add add_from_uri certificates change_password connect disable
+            disconnect disconnected enable exists get
+            ignore_certificate_errors invalidate_fast_token link_device list
+            oauth_begin oauth_finish outage_status parse_uri remove
+            server_info set trust_certificate unregister untrust_certificate
+            user_agent_id xml_console
         }
         activity {
             clear get list set
@@ -297,13 +298,19 @@ namespace eval ::tacky::core::wire {
         webxdc {
             send_app send_realtime send_update updates
         }
+        workspaces {
+            active dismiss ensure list match order remove select set
+        }
     }
     variable required {
         account/add {acc}
         account/add_from_uri {uri}
         account/certificates {acc}
         account/change_password {acc password}
+        account/connect {acc}
         account/disable {acc}
+        account/disconnect {acc}
+        account/disconnected {acc}
         account/enable {acc}
         account/exists {acc}
         account/get {acc}
@@ -937,6 +944,13 @@ namespace eval ::tacky::core::wire {
         webxdc/send_realtime {acc app_id data jid}
         webxdc/send_update {acc app_id jid}
         webxdc/updates {acc app_id jid}
+        workspaces/dismiss {auto}
+        workspaces/ensure {auto}
+        workspaces/match {id}
+        workspaces/order {ids}
+        workspaces/remove {id}
+        workspaces/select {id}
+        workspaces/set {filter name}
     }
     variable argtypes {
         account/add {anonymous bool i2p bool tor bool}
@@ -1115,12 +1129,19 @@ namespace eval ::tacky::core::wire {
         vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
+        workspaces/ensure {filter dict}
+        workspaces/order {ids list}
+        workspaces/remove {gone bool}
+        workspaces/set {filter dict}
     }
     variable jidargs {
         account/add {acc jid}
         account/certificates {acc jid}
         account/change_password {acc jid}
+        account/connect {acc jid}
         account/disable {acc jid}
+        account/disconnect {acc jid}
+        account/disconnected {acc jid}
         account/enable {acc jid}
         account/exists {acc jid}
         account/get {acc jid}
@@ -1722,5 +1743,6 @@ namespace eval ::tacky::core::wire {
         webxdc/send_realtime {acc jid jid jid}
         webxdc/send_update {acc jid jid jid}
         webxdc/updates {acc jid jid jid}
+        workspaces/match {acc jid}
     }
 }

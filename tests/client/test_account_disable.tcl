@@ -12,6 +12,16 @@ package require tacky::testhelpers
 
 proc the_backend {} { return [info object namespace ::tacky]::backend }
 
+set common_setup {
+    foreach acc {a@example.com b@example.com c@example.com} {
+        tacky account add -acc $acc -password pw
+    }
+    tacky account enable -acc a@example.com
+    tacky account enable -acc b@example.com
+    proc conn_of {acc} { return [tacky client $acc].conn }
+}
+# The same with the emits kept in ::_emitted, for the events' tests.
+set captured [tacky_env -mock conn -capture-emit 1 -extra-setup $common_setup]
 set common [tacky_env -mock conn -stub-emit 1 -extra-setup {
     foreach acc {a@example.com b@example.com c@example.com} {
         tacky account add -acc $acc -password pw
@@ -186,3 +196,72 @@ test disable-then-remove-while-push-waits {an account removed while its disable 
     } -result {0 b@example.com}
 
 cleanupTests
+
+# -- account disconnect / connect (since 1.3.0-beta7): off for now, not disabled --
+
+test disconnect-closes-and-keeps-enabled {account disconnect closes the stream with <Closing> "account disconnected", keeps the account enabled, and says <Disconnected>} \
+    {*}$captured -body {
+        set ::disconnect_closing {}
+        [tacky client a@example.com] bus subscribe ::disconnect_test <Closing> {apply {{args} {lappend ::disconnect_closing $args}}}
+        tacky account disconnect -acc a@example.com
+        list [[conn_of a@example.com] get_closed] [[conn_of b@example.com] get_closed] \
+            [lsort [tacky account list -enabled 1]] [tacky account disconnected -acc a@example.com] \
+            [dict get [tacky account get -acc a@example.com] disconnected] $::disconnect_closing \
+            [expr {{account <Disconnected> -acc a@example.com} in $::_emitted}]
+    } -result {1 0 {a@example.com b@example.com} 1 1 {{-reason {account disconnected}}} 1}
+
+test disconnect-holds-every-dial {a disconnected account dials on neither its own connect, resume, a resource conflict, the backend's connect, network_changed nor set_online} \
+    {*}$common -body {
+        tacky account disconnect -acc a@example.com
+        set a [conn_of a@example.com]
+        set before [$a get_connects]
+        [tacky client a@example.com] connect
+        set resumed [tacky conn resume -acc a@example.com]
+        [tacky client a@example.com] OnResourceConflict
+        [the_backend] connect
+        tacky conn network_changed
+        tacky conn set_online -online 1
+        list [expr {[$a get_connects] - $before}] $resumed
+    } -result {0 0}
+
+test disconnect-not-redialled-by-a-settings-change {a change to the account's connection fields does not dial a disconnected account} \
+    {*}$common -body {
+        tacky account disconnect -acc a@example.com
+        set a [conn_of a@example.com]
+        set before [$a get_connects]
+        tacky account set -acc a@example.com -password other
+        expr {[$a get_connects] - $before}
+    } -result 0
+
+test connect-dials-a-disconnected-account {account connect dials it at once and says <Connected>; it is held no more} \
+    {*}$captured -body {
+        tacky account disconnect -acc a@example.com
+        set a [conn_of a@example.com]
+        set before [$a get_connects]
+        tacky account connect -acc a@example.com
+        list [expr {[$a get_connects] - $before}] [tacky account disconnected -acc a@example.com] \
+            [expr {{account <Connected> -acc a@example.com} in $::_emitted}]
+    } -result {1 0 1}
+
+test connect-refuses-a-disabled-account {account connect refuses a disabled account with TACKY ACCOUNT DISABLED and dials nothing; disconnect leaves it alone} \
+    {*}$common -body {
+        tacky account disable -acc a@example.com
+        set a [conn_of a@example.com]
+        set before [$a get_connects]
+        set r [catch {tacky account connect -acc a@example.com} msg opts]
+        tacky account disconnect -acc a@example.com
+        list $r [dict get $opts -errorcode] [expr {[$a get_connects] - $before}] \
+            [tacky account disconnected -acc a@example.com] [lsort [tacky account list -enabled 1]]
+    } -result {1 {TACKY ACCOUNT DISABLED} 0 0 b@example.com}
+
+test disable-ends-a-disconnect {a disconnected account disabled is disabled (kept off), and enable connects it} \
+    {*}$common -body {
+        tacky account disconnect -acc a@example.com
+        tacky account disable -acc a@example.com
+        set d [tacky account disconnected -acc a@example.com]
+        set a [conn_of a@example.com]
+        set before [$a get_connects]
+        tacky account enable -acc a@example.com
+        list $d [expr {[$a get_connects] - $before}] [lsort [tacky account list -enabled 1]]
+    } -result {0 1 {a@example.com b@example.com}}
+
