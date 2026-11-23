@@ -789,8 +789,23 @@ snit::type tacky_client {
         if {$options(-store) ne ""} {
             set store $options(-store)
         } else {
-            install store using tacky_store $self.store \
-                -path $options(-store-path) -rawkey $options(-rawkey)
+            # An existing store opened at a newer schema may first build
+            # indexes, a full read of its messages each: storage
+            # <Upgrading> tells the host while they build (since
+            # 1.3.0-beta7) and <Upgraded> once the store is open, or failed
+            # to open.
+            set UpgradeStep ""
+            try {
+                install store using tacky_store $self.store \
+                    -path $options(-store-path) -rawkey $options(-rawkey) \
+                    -onupgrade [mymethod OnStoreUpgrade]
+            } finally {
+                if {$UpgradeStep ne ""} {
+                    set acc [jid bare $options(-jid)]
+                    catch {tacky emit storage <Upgraded> -acc $acc -step $UpgradeStep}
+                    set UpgradeStep ""
+                }
+            }
         }
 
         install setting using tacky_setting $self.setting \
@@ -1138,6 +1153,22 @@ snit::type tacky_client {
         polls/<Updated>         {-timestamp -id -jid}
         groupcall/<Invited>     {-timestamp -id -chat}
         notify/<Notify>         {-timestamp -message_id -jid}
+    }
+
+    # The step of the store's upgrade under way while the constructor opens
+    # it (OnStoreUpgrade), for its <Upgraded>.
+    variable UpgradeStep ""
+
+    # tacky_store -onupgrade: storage <Upgrading> for each step before the
+    # last; the constructor tells <Upgraded> once the store is open.
+    method OnStoreUpgrade {step done total} {
+        set UpgradeStep $step
+        if {$done < $total} {
+            # Straight to the host: the bus `emit` publishes on is not
+            # there yet while the constructor opens the store.
+            set acc [jid bare $options(-jid)]
+            tacky emit storage <Upgrading> -acc $acc -step $step -done $done -total $total
+        }
     }
 
     method emit {module event args} {

@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 80 modules, 738 methods, 247 events, 244 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 80 modules, 738 methods, 249 events, 244 types.
 
 ## Contents
 
@@ -455,6 +455,8 @@ Events:
     storage <MigrateProgress> {done?: int, total?: int}         reserved, not emitted yet
     storage <Split> {}
     storage <Unlocked> {tier?: string}
+    storage <Upgraded> {acc: jid, step: string}
+    storage <Upgrading> {acc: jid, done: int, step: string, total: int}
 
 - `<Destroyed>`: The store was destroyed.
 - `<Exported>`: A backup was written.
@@ -463,6 +465,8 @@ Events:
 - `<MigrateProgress>`: Progress of a store migration. Both clients listen for it (StorageController.cpp, state/storage.ts) and the web mock sends it; no Tacky module emits it today.
 - `<Split>`: The store was split into two tiers.
 - `<Unlocked>`: The store unlocked.
+- `<Upgraded>`: An account's store finished the one-time work `<Upgrading>` told of and is open (or failed to open: the account's client then reports why as it would without the upgrade). Told once after the last `<Upgrading>`.
+- `<Upgrading>`: An account's store, opened at a newer libtacky, is doing one-time work before the account can start: today building the message indexes a release added, one full read of the account's history each (seconds on a store of hundreds of thousands of messages). Told with `done` 0 before the first piece and again after each piece but the last; `<Upgraded>` follows the last. Not told for a new or empty store, nor when there is nothing to do, so a host shows it as an "Updating your messages" progress while it lasts. The account's client is being built meanwhile: its methods answer once it is done.
 
 ## account
 

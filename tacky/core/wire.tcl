@@ -705,6 +705,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         stickers/<CreateProgress> {dict {done int total int}}
         schedule/<Changed>      {dict {count int}}
         storage/<MigrateProgress> {dict {done int total int}}
+        storage/<Upgrading>     {dict {done int total int}}
         message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string omemo_profiles {list string} omemo_left_out {list string}}}
         message/<Confirmed>     {dict {timestamp int newtimestamp int server_status string}}
         message/<Reactions>     {dict {timestamp int reactions {map {dict {reactors list mine bool}}}}}

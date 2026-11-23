@@ -1676,12 +1676,55 @@ proc ::tacky::core::storage::MessageIdOf {bytes} {
     string map {+ - / _ = ""} [binary encode base64 $bytes]
 }
 
+# Build, one by one, the indexes on chat_message that BATCHES (the SQL texts
+# Migrate runs as they are) create and the file lacks: an index a newer
+# schema adds, or one Migrate dropped to make again with another key.
+# Each is one full read of the table, on an encrypted store of 400k rows
+# seconds (the CHANGELOG's figure), so PROGRESS (tacky_store -onupgrade) is
+# told `indexes DONE TOTAL` before the first and after each; the host's
+# callback runs at once (the event reaches the host synchronously, the
+# event loop is not needed), so the start is shown before the long
+# statement. Nothing is told for a store without messages, where each build
+# is instant, nor when none is missing. The statements are the batches'
+# own, so the batches' evals that follow find them made.
+proc ::tacky::core::storage::BuildMissingIndexes {db progress batches} {
+    set have [$db eval {SELECT name FROM sqlite_master WHERE type = 'index'}]
+    set todo {}
+    foreach sql $batches {
+        foreach stmt [split $sql ";"] {
+            if {[regexp {^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+ON\s+chat_message\s*\(} \
+                    $stmt -> name] && $name ni $have && ![dict exists $todo $name]} {
+                dict set todo $name $stmt
+            }
+        }
+    }
+    if {![dict size $todo] || ![$db exists {SELECT 1 FROM chat_message}]} {
+        return 0
+    }
+    set total [dict size $todo]
+    set done 0
+    TellUpgrade $progress indexes $done $total
+    dict for {name stmt} $todo {
+        $db eval $stmt
+        TellUpgrade $progress indexes [incr done] $total
+    }
+    return $total
+}
+
+proc ::tacky::core::storage::TellUpgrade {progress step done total} {
+    if {$progress eq ""} return
+    if {[catch {{*}$progress $step $done $total} msg]} {
+        catch {jlog warning "storage: the upgrade's progress callback failed: $msg"}
+    }
+}
+
 # Create the schema in a fresh file, or refuse a file that is not at this
 # schema. The version is written inside the transaction so it lands with the
 # schema it describes. A file at any other version is a store from before
 # the schema reset (or from something newer); it is named in the error and
-# left untouched, for the user to delete by hand.
-proc ::tacky::core::storage::Migrate {db path} {
+# left untouched, for the user to delete by hand. PROGRESS is tacky_store's
+# -onupgrade (BuildMissingIndexes).
+proc ::tacky::core::storage::Migrate {db path {progress ""}} {
     variable SCHEMA_VERSION
     variable SCHEMA_SQL; variable HISTORY_SQL
     set version [$db onecolumn {PRAGMA user_version}]
@@ -1771,10 +1814,6 @@ proc ::tacky::core::storage::Migrate {db path} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
             }
-            $db eval $INVITE_INDEX
-            $db eval $PENDING_INDEX
-            $db eval $OWN_UNREAD_INDEX
-            $db eval $EPHEMERAL_INDEX
             # chat_message_unread before transferred_from (1.3.0): made again.
             set unreadSql [$db onecolumn {SELECT sql FROM sqlite_master
                                           WHERE type = 'index' AND name = 'chat_message_unread'}]
@@ -1787,6 +1826,13 @@ proc ::tacky::core::storage::Migrate {db path} {
             if {$attachSql ne "" && [string first chat_jid $attachSql] < 0} {
                 $db eval {DROP INDEX chat_message_attach}
             }
+            BuildMissingIndexes $db $progress [list $INVITE_INDEX $PENDING_INDEX \
+                $OWN_UNREAD_INDEX $EPHEMERAL_INDEX $SWEEP_INDEX $MESSAGE_ID_INDEX \
+                $WIRE_ID_INDEX $CONTENT_SQL]
+            $db eval $INVITE_INDEX
+            $db eval $PENDING_INDEX
+            $db eval $OWN_UNREAD_INDEX
+            $db eval $EPHEMERAL_INDEX
             $db eval $SWEEP_INDEX
             $db eval $MESSAGE_ID_INDEX
             $db eval $WIRE_ID_INDEX
@@ -1895,6 +1941,13 @@ snit::type tacky_store {
     # was keyed before the keyring, and still how such a legacy file is
     # opened the first time (storage.tcl adopts it onto a DEK from there).
     option -passphrase -default "" -readonly yes
+    # A command prefix told how the one-time work of opening an existing
+    # store at a newer schema stands (Migrate's BuildMissingIndexes, since
+    # 1.3.0-beta7), with STEP DONE TOTAL appended: DONE 0 before the first
+    # piece, then after each, the last time with DONE equal to TOTAL. Not
+    # called when there is nothing slow to do (a new or empty store, or one
+    # that has every index already). Errors it raises are logged and ignored.
+    option -onupgrade -default "" -readonly yes
 
     constructor args {
         $self configurelist $args
@@ -1958,7 +2011,7 @@ snit::type tacky_store {
             # keyed catch-up bench of 2026-11-02: SQL 552 -> 246 ms on the
             # rig's account walk, 530 -> 460 us a result in-process).
             $db cache size 100
-            ::tacky::core::storage::Migrate $db $path
+            ::tacky::core::storage::Migrate $db $path $options(-onupgrade)
             # And the write-ahead log starts empty: its frames can hold the
             # earlier contents of pages since rewritten. Another connection
             # still reading keeps it from truncating, which is no error.
