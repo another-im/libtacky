@@ -410,6 +410,10 @@ snit::type tacky_muc {
     # past twice MaxOccupants.
     variable OccVers -array {}
 
+    # An anonymous account's rooms at a <Disconnect>: room -> {nick
+    # password}, joined again at the next fresh stream (GuestRejoin).
+    variable GuestRooms {}
+
     option -client -readonly yes
 
     constructor args {
@@ -451,6 +455,16 @@ snit::type tacky_muc {
 
     method OnDisconnect {args} {
         incr StreamSerial
+        # An anonymous account has no bookmarks to come back by: the rooms
+        # it is in are kept to join again at the next fresh stream
+        # (GuestRejoin, since 1.3.0-beta7).
+        if {![catch {$client anonymous} a] && $a} {
+            foreach room [array names Rooms] {
+                if {![dict get $Rooms($room) joined] || [info exists Hidden($room)]} continue
+                dict set GuestRooms $room [list [dict get $Rooms($room) nick] \
+                    [lindex [dict getdef $Rooms($room) enter {}] 0]]
+            }
+        }
         array unset Abandoned *
         after cancel $RejoinTimer
         set RejoinTimer ""
@@ -531,6 +545,13 @@ snit::type tacky_muc {
     method OnFreshStream {args} {
         incr StreamSerial
         set OwnOwed 0
+        if {[dict size $GuestRooms]} {
+            set again $GuestRooms
+            set GuestRooms {}
+            after idle [list apply {{self again} {
+                dict for {room v} $again { $self GuestRejoin $room {*}$v }
+            }} $self $again]
+        }
         array unset Abandoned *
         array unset AbsentAsked *
         # What a pending join heard of the room was the old session's (the
@@ -702,13 +723,36 @@ snit::type tacky_muc {
 
     method LeaveStale {stale} {
         set StaleTimer ""
+        set guest [expr {![catch {$client anonymous} a] && $a}]
+        set again {}
         foreach {roomJid serial} $stale {
             if {[info exists Rooms($roomJid)]
                     && [dict get $Rooms($roomJid) serial] == $serial
                     && [dict get $Rooms($roomJid) joined]} {
+                if {$guest} {
+                    lappend again $roomJid [dict get $Rooms($roomJid) nick] \
+                        [lindex [dict getdef $Rooms($roomJid) enter {}] 0]
+                }
                 $self SelfLeft $roomJid 1 {}
             }
         }
+        # An anonymous account has no bookmarks to rejoin by: the rooms it
+        # was in join again here, a MUC2 room as it was first joined (the
+        # native join with the link's token, then the lobby), since a
+        # server that could not resume the guest gave it a new JID (since
+        # 1.3.0-beta7).
+        foreach {roomJid nick password} $again { $self GuestRejoin $roomJid $nick $password }
+    }
+
+    method GuestRejoin {roomJid nick password} {
+        if {[info exists Rooms($roomJid)]} return
+        if {![catch {$client muc2 GuestJoinOf $roomJid} g] && $g ne ""} {
+            jlog inform "$roomJid: joining again as a guest (the session was not resumed)"
+            $client muc2 JoinByLink $roomJid [dict get $g token] $nick "" ""
+            return
+        }
+        set pw [expr {$password ne "" ? [list -password $password] : {}}]
+        $self join -jid $roomJid -nick $nick {*}$pw
     }
 
     # =====================================================================

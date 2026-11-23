@@ -1198,6 +1198,10 @@ snit::type tacky_client {
             }
         }
         $bus publish ${module}:${event} {*}$args
+        # The account's key is every event's -acc, a module's own -acc (its
+        # bare JID, muc2's and mix's) set aside: for an anonymous account
+        # the two differ, and the host knows it by its key alone.
+        if {![catch {dict exists $args -acc} has] && $has} { set args [dict remove $args -acc] }
         tacky emit $module $event -acc [$self AccountKey] {*}$args
     }
 

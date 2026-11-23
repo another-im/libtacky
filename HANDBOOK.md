@@ -5547,7 +5547,8 @@ ANONYMOUS (RFC 4505) and nothing else, by RFC 6120 SASL only (never SASL2,
 Bind 2 or FAST), no username or password, no `from` in the header: Ready
 checks only the bound JID's domain, the server having picked the
 localpart, and an offer without ANONYMOUS ends in `auth_error` with the
-condition `no-anonymous` (sasl.tcl's header).
+condition `no-anonymous` (sasl.tcl's header); its `<enable/>` asks for no
+resumption (sm.tcl EnableNode).
 
 Commands: `tacky::xmpp::session::active`, `tacky::xmpp::session::close`, `tacky::xmpp::session::configure`, `tacky::xmpp::session::connect`, `tacky::xmpp::session::console`, `tacky::xmpp::session::console_backlog`, `tacky::xmpp::session::console_ring`, `tacky::xmpp::session::destroy`, `tacky::xmpp::session::durable`, `tacky::xmpp::session::durable_all`, `tacky::xmpp::session::fast_token_stored`, `tacky::xmpp::session::finishing`, `tacky::xmpp::session::handled`, `tacky::xmpp::session::network_changed`, `tacky::xmpp::session::online`, `tacky::xmpp::session::open`, `tacky::xmpp::session::send`, `tacky::xmpp::session::status`, `tacky::xmpp::session::suspend`, `tacky::xmpp::session::withdraw`
 

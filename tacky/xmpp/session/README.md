@@ -107,7 +107,8 @@ ANONYMOUS (RFC 4505) and nothing else, by RFC 6120 SASL only (never SASL2,
 Bind 2 or FAST), no username or password, no `from` in the header: Ready
 checks only the bound JID's domain, the server having picked the
 localpart, and an offer without ANONYMOUS ends in `auth_error` with the
-condition `no-anonymous` (sasl.tcl's header).
+condition `no-anonymous` (sasl.tcl's header); its `<enable/>` asks for no
+resumption (sm.tcl EnableNode).
 
 ## Files and owners
 

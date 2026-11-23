@@ -1777,3 +1777,28 @@ test anonymous-pow-it-will-not-solve-sends-nothing {a challenge this client will
     }
     set r
 } -result {0 pow-required 0 pow-required 0 pow-required 0 pow-required}
+
+test anonymous-asks-for-acks-not-resumption {an anonymous session enables stream management without resume (a resume signs in first, as a new anonymous user, so the server finds no previous session while it keeps the old one, and its rooms' nick, waiting for one); another session asks for resumption as before} -body {
+    set r {}
+    foreach anon {1 0} {
+        if {$anon} {
+            arig::new -anonymous 1 -username "" -password ""
+            arig::open
+            feats [mechs ANONYMOUS]
+        } else {
+            arig::new
+            arig::open
+            feats [mechs PLAIN]
+        }
+        out
+        el "<success xmlns='$NS_SASL'/>"
+        mockstream::header [arig::h] {id s2}
+        feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/><sm xmlns='$NS_SM'/>"
+        set iq [lindex [out] 0]
+        set jid [expr {$anon ? "1234567890123456@example.test/r" : "me@example.test/r"}]
+        el "<iq type='result' id='[attr $iq id]'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>$jid</jid></bind></iq>"
+        set en [lindex [out] 0]
+        lappend r [dict get $en tag] [attr $en resume]
+    }
+    set r
+} -result {enable {} enable true}

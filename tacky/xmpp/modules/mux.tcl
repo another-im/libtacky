@@ -114,6 +114,8 @@ if 0 {
         $client mux ChannelOf $jid          -> {room R kind K}, "" for none
         $client mux IsMuxRoom $room        -> 1 when $room is known as a MUX
             room handing out invite links
+        $client mux GuestJoinOf $room      -> {token T} of an anonymous
+            account's native join this process (kept for its rejoin), ""
         $client mux JoinedRoom $room        -> {nick N occupant_id ID} of our
             native join this session, {} for none
         $client mux RoomOf $jid             -> the room a channel belongs to
@@ -392,6 +394,12 @@ snit::type tacky_mux {
     variable Seq 0
     # Rooms joined natively this session: room -> {nick N occupant_id ID}.
     variable Joined {}
+    # An anonymous account's native joins this process (since
+    # 1.3.0-beta7): room -> the token it joined with ("" for none), kept in
+    # memory only, so that a guest the server gave a new JID after a lost
+    # session joins again as it first did (muc.tcl LeaveStale; a
+    # members-only room entered by link lets it back in).
+    variable GuestJoins {}
     # channel JID -> {room R kind K}, as learnt (ChannelOf); "" when known
     # to be none.
     variable Channels -array {}
@@ -675,6 +683,13 @@ snit::type tacky_mux {
 
     # Our native join of ROOM this session: {nick N occupant_id ID}, {}
     # for none (muxvoice: our occupant id in a voice channel's room).
+    # An anonymous account's native join of ROOM this process: {token T},
+    # or "" when it made none (GuestJoins).
+    method GuestJoinOf {room} {
+        if {[catch {jid norm $room} room] || ![dict exists $GuestJoins $room]} { return "" }
+        return [dict create token [dict get $GuestJoins $room]]
+    }
+
     method JoinedRoom {room} {
         if {[catch {jid norm $room} room]} { return {} }
         dict getdef $Joined $room {}
@@ -936,6 +951,7 @@ snit::type tacky_mux {
     method Forget {room} {
         catch {$client pubsub ForgetKind $room $NS_SPACES mux}
         dict unset Joined $room
+        dict unset GuestJoins $room
         dict unset RoomForms $room
     }
 
@@ -956,6 +972,9 @@ snit::type tacky_mux {
         foreach {ch level} [dict get $o -subscriptions] {
             if {$level ni $LEVELS} { error "mux join: a level is all, mentions, none or presence" }
             lappend subs [Bare join subscriptions $ch] $level
+        }
+        if {![catch {$client anonymous} anon] && $anon} {
+            dict set GuestJoins $room $token
         }
         set nick [string trim [dict get $o -nick]]
         # An anonymous account's nick (account add -nick, since 1.3.0-beta7)

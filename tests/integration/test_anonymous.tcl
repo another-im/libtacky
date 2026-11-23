@@ -193,6 +193,44 @@ namespace eval ::test::anonymous_int {
             list [tacky account list] [tacky account exists -acc $ANON] [api check_account $args]
         } -result [list $::test::anonymous_int::JULIET 0 1]
 
+    test anonymous-int-comes-back-after-a-drop \
+        {the guest's connection is cut under it: it comes back into juliet's room by itself, resumed under its JID or, where the server could not resume it, signed in afresh under a new one (account <Ready> again) and joined again under its nick; what it writes then reaches juliet} \
+        {*}$common -constraints {withServer anonymousRig} -body {
+            variable ANON
+            variable JULIET
+            variable ROOM
+            variable TIMEOUT
+            set proxy [TcpProxy [namespace current]::proxy [server_address] $::test::server::PORT]
+            try {
+                set v [namespace current]::_ready
+                set $v ""
+                set t [tacky listen account <Ready> -acc $ANON [list apply {{v ev} { lappend $v $ev }} $v]]
+                tacky account add -acc $ANON -anonymous 1 -nick Guest -host 127.0.0.1 -port [$proxy port]
+                tacky account enable -acc $ANON
+                waitUntil {[llength [set $v]] >= 1}
+                set g [tacky client $ANON]
+                set j [tacky client $JULIET]
+                tacky muc join -acc $ANON -jid $ROOM
+                waitUntil {[$j muc occupant -jid $ROOM -nick Guest] ne ""}
+                set before [$g cget -jid]
+                $proxy kill
+                waitUntil {![$g conn isReady]} 10000
+                waitUntil {[$g conn isReady] && [$g muc is_joined -jid $ROOM]} 60000
+                waitUntil {[$j muc occupant -jid $ROOM -nick Guest] ne ""} 30000
+                set body "back again [clock milliseconds]"
+                $g message send -chat $ROOM?join -body $body
+                waitUntil {[row $j $body] ne ""}
+                tacky unlisten $t
+                set after [$g cget -jid]
+                # Resumed: the same JID and one <Ready>; else a new JID and a
+                # second <Ready> telling it.
+                set ok [expr {$after eq $before || [llength [set $v]] >= 2}]
+                list $ok [$g muc my_nick -jid $ROOM] [dict get [row $j $body] is_outgoing]
+            } finally {
+                catch {$proxy destroy}
+            }
+        } -result {1 Guest 0}
+
     test anonymous-int-solves-the-servers-proof-of-work \
         {a server that asks an anonymous login for a proof of work has it solved: conn <PowProgress> says solving then solved, at the rig's difficulty, and the guest signs in and is told its JID} \
         {*}$common -constraints {withServer anonymousPowRig} -body {

@@ -61,7 +61,14 @@ Host-visible
   (`push set_target`, `set_public_target`, `vcard set_nick`, `avatar
   publish`, `nick publish`) is refused with errorcode `{TACKY
   ANONYMOUS}`; pins and mutes stay on the device, and any other PEP
-  publish is refused not-allowed.
+  publish is refused not-allowed. A guest's stream management asks
+  for acks without resumption (an anonymous resume signs in first as a
+  new user, which ejabberd cannot match to the old session, and the
+  session it kept held the guest's nick in its rooms); after a drop the
+  guest signs in afresh, `<Ready>` telling the new JID, and joins its
+  rooms again, a MUC2 room with the token it was first joined with. Every
+  event's `acc` is the account's key, a module's own (muc2's, mix's)
+  never replacing it.
 - A server that asks an anonymous login for a proof of work first
   (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
   prefix='PREFIX'>SUFFIX</pow>` beside the mechanisms, mod_register_pow's

@@ -268,4 +268,55 @@ test anonymous-remove-deletes-its-downloads {account remove of an anonymous acco
         set r
     } -result {2 0 1 1}
 
+test anonymous-fresh-session-rejoins {a guest the server could not resume comes back under a new JID at a fresh bind: account <Ready> tells it, the MUC room it was in is joined again under its nick, and a MUC2 room it entered by link is joined natively again with the same token, then its lobby; a module's own -acc never replaces the domain as the event's account} \
+    {*}$guest_env -body {
+        set c [guest_up 1111111111111111@example.com/r1]
+        # In a plain MUC room.
+        tacky muc join -acc example.com -jid plain@conference.example.com
+        $c.conn feed [j presence -from plain@conference.example.com/Guest -to 1111111111111111@example.com/r1 {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation none
+                j status -code 110
+            }
+        }]
+        # A MUC2 room by link: the native join with the token.
+        $c muc2 JoinByLink team@muc2.example.com Tok123 Guest "" ""
+        set iq [lindex [$c.conn get_written] end]
+        $c.conn feed [j iq -type result -from team@muc2.example.com -to 1111111111111111@example.com/r1 \
+            -id [dict get $iq attrs id] {
+            j joined -ns https://ns.another.im/muc2/0 { j nick -ns http://jabber.org/protocol/nick -body Guest }
+        }]
+        update
+        # Then its lobby, as a MUC room.
+        $c.conn feed [j presence -from team@muc2.example.com/Guest -to 1111111111111111@example.com/r1 {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation none
+                j status -code 110
+            }
+        }]
+        update
+        set joinedAcc [lmap e [captured muc2 <Joined>] { dict get $e -acc }]
+        $c.conn clear
+        set ::_emitted {}
+        # The resume failed: a fresh bind under another JID.
+        $c.conn configure -bound-jid 2222222222222222@example.com/r2
+        $c.conn fire_bound
+        $c.conn fire_ready 0
+        for {set i 0} {$i < 10} {incr i} { update }
+        set out {}
+        foreach st [$c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [dict exists $st attrs to]
+                    && [string match *conference* [dict get $st attrs to]]} {
+                lappend out "presence [dict get $st attrs to]"
+            }
+            if {[dict get $st tag] eq "iq"} {
+                set k [lindex [dict get $st children] 0]
+                if {[dict get $k tag] eq "join" && [dict get $k ns] eq "https://ns.another.im/muc2/0"} {
+                    lappend out "join [dict get $st attrs to] [xsearch $k token -get body]"
+                }
+            }
+        }
+        list $joinedAcc [lmap e [captured account <Ready>] { dict get $e -jid }] [lsort $out]
+    } -result {example.com 2222222222222222@example.com {{join team@muc2.example.com Tok123} {presence plain@conference.example.com/Guest}}}
+
 cleanupTests

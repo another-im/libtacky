@@ -402,6 +402,21 @@ proc ::tacky::xmpp::session::sm::IsStanza {node} {
         && [dict get $node ns] in {"" jabber:client}}]
 }
 
+# The <enable/> this session asks with: resumable, but for an anonymous
+# session (-anonymous 1, since 1.3.0-beta7), which asks for acks alone. A
+# resume signs in first, and an anonymous sign-in is a new user, so the
+# server finds no previous session of it (ejabberd 26.09: "Previous session
+# not found") while it keeps the old one waiting for a resume out to its
+# timeout -- in the rooms too, where the ghost holds the guest's nick and
+# its join again is refused with <conflict/>. Not resumable, the old
+# session ends with its connection and the guest comes back at once
+# (muc.tcl GuestRejoin).
+proc ::tacky::xmpp::session::sm::EnableNode {S} {
+    set cfg [Get $S config]
+    if {$cfg ne "" && [dict getdef $cfg -anonymous 0]} { return [Node enable {}] }
+    return [Node enable [dict create resume true]]
+}
+
 # What the sign-in inlines (XEP-0388, XEP-0386): <resume/> when an id is
 # held and not refused, which counts as sent once this returns it (call it
 # only for what goes out), else <enable/> for the Bind 2 request.
@@ -411,7 +426,7 @@ proc ::tacky::xmpp::session::sm::Request {S} {
         P $S resume_sent 1
         return [Node resume [dict create h [dict get $r h] previd [dict get $r id]]]
     }
-    return [Node enable [dict create resume true]]
+    return [EnableNode $S]
 }
 
 proc ::tacky::xmpp::session::sm::Node {tag attrs} {
@@ -541,7 +556,7 @@ proc ::tacky::xmpp::session::sm::Begin {S} {
         session::Send $S [Node resume [dict create h [dict get $r h] previd [dict get $r id]]]
         return
     }
-    session::Send $S [Node enable [dict create resume true]]
+    session::Send $S [EnableNode $S]
 }
 
 # Whether the stream's features offered XEP-0198.
