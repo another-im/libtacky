@@ -543,7 +543,7 @@ fn process_ds_refuses_forbidden_proposals_unapplied() {
     bob.discard(G).unwrap();
 
     // A GroupContextExtensions change (a new external sender): refused.
-    let rogue = Service::new(b"muc2:rogue.example.org").unwrap();
+    let rogue = Service::new(b"mux:rogue.example.org").unwrap();
     let gce = bob.commit_forbidden(G, Some(&[rogue.external_sender()]), None).unwrap();
     let e = alice.process_ds(&gce, b"bob@example.org").unwrap_err();
     assert!(e.0.contains("GroupContextExtensions"), "{e}");

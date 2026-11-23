@@ -1992,7 +1992,7 @@
       }
     },
     "MuxVoiceInfo": {
-      "doc": "Since 1.3.0-beta7 (Muc2VoiceInfo in 1.3.0-beta6). A MUX voice channel's disco#info form https://ns.another.im/mux/voice/0#info.",
+      "doc": "Since 1.3.0-beta7 (in 1.3.0-beta6 under the module's old name). A MUX voice channel's disco#info form https://ns.another.im/mux/voice/0#info.",
       "kind": "object",
       "open": true,
       "fields": {

@@ -1,7 +1,7 @@
 if 0 {
     tacky_muxvoice - the voice channels of a MUX service, the client side
     (https://ns.another.im/mux/voice/0; the wire is the MUX service's
-    docs/protocol/mux-voice-0.md, the MUX design section 7), since 1.3.0-beta7 (as muc2voice in 1.3.0-beta6).
+    docs/protocol/mux-voice-0.md, the MUX design section 7), since 1.3.0-beta7 (as muc2voice in 1.3.0-beta6). (rename-mux:keep)
 
     A voice channel is a JID of its own on a MUX service, its disco#info a
     conference/audio-video identity with the feature

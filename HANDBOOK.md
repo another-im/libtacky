@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 80 modules, 738 methods, 251 events, 244 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 80 modules, 748 methods, 252 events, 247 types.
 
 ## Contents
 
@@ -3965,7 +3965,7 @@ MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/pr
 - `unwatch`: Stop following a voice channel's occupancy (unsubscribe).
 - `watch`: Follow a voice channel's occupancy without joining it: subscribe to its node (https://ns.another.im/mux/voice/0#participants on the channel's JID; kept across sessions and read again after every reconnect) and read it. groupcall \<State\> (phase idle, count, participants with `voice`) and \<Changed\> follow it from then on.
 
-`MuxVoiceInfo`: Since 1.3.0-beta7 (Muc2VoiceInfo in 1.3.0-beta6). A MUX voice channel's disco#info form https://ns.another.im/mux/voice/0#info. `e2ee`: The media's end-to-end encryption: `none` (the SFU operator hears everything; show it), `mls` (not joined by this release). `max`: How many it takes, 0 when not said. `name`: Its name (the conference identity's). `participants`: How many are in it. `room`: The MUX room it belongs to. `screen`: Screen sharing is allowed. `stage`: A stage: only speakers speak, the others raise a hand. `transport`: `livekit`; `none` while the service has no media server (grey the channel out: a join answers sfu-down). `video`: Cameras are allowed.
+`MuxVoiceInfo`: Since 1.3.0-beta7 (in 1.3.0-beta6 under the module's old name). A MUX voice channel's disco#info form https://ns.another.im/mux/voice/0#info. `e2ee`: The media's end-to-end encryption: `none` (the SFU operator hears everything; show it), `mls` (not joined by this release). `max`: How many it takes, 0 when not said. `name`: Its name (the conference identity's). `participants`: How many are in it. `room`: The MUX room it belongs to. `screen`: Screen sharing is allowed. `stage`: A stage: only speakers speak, the others raise a hand. `transport`: `livekit`; `none` while the service has no media server (grey the channel out: a join answers sfu-down). `video`: Cameras are allowed.
 
 Events:
 

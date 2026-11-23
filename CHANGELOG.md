@@ -145,9 +145,10 @@ Tests
   gains `untrusted`, `authenticator` (RFC 9420 epoch authenticator, for a
   fork check) and `lock`; a conflict is retried after 2 s and a rate
   refusal backs off (the service's per-session rate). muxvoice is "since
-  1.3.0-beta7" (muc2voice in beta6).
-- MLS channels after the joint review (round-notes/muc2-mls/REVIEW-01.md
-  Job 2): a leaf is `unvouched` only on a fact (its credential does not
+  1.3.0-beta7" (muc2voice in beta6). <!-- rename-mux:keep -->
+- MLS channels after the joint review (REVIEW-01.md Job 2 in
+  round-notes/muc2-mls, the review's own directory) <!-- rename-mux:keep -->
+  and the user's rule: a leaf is `unvouched` only on a fact (its credential does not
   check under the key fetched, it names no device, its JID is missing from
   the whole participant list) and `gone` only off a fetched device list;
   a key fetch that fails or times out, a fetch still running or a list
