@@ -88,8 +88,10 @@ fn dispatch_service(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
         "service_secret" => vec![service.secret()?],
         "service_external_sender" => vec![service.external_sender_bytes()?],
         "service_create" => {
+            // service_create S GROUPINFO ?TREE? ?GROUP?: GROUP the id it must name
             let tree = args.get(2).copied().filter(|t| !t.is_empty());
-            let (group, epoch, leaves) = service.create(arg(args, 1)?, tree)?;
+            let expected = args.get(3).copied().filter(|t| !t.is_empty());
+            let (group, epoch, leaves) = service.create_for(arg(args, 1)?, tree, expected)?;
             vec![group, dec(epoch), dec(leaves as u64)]
         }
         "service_has" => vec![vec![if service.has(arg(args, 1)?) { b'1' } else { b'0' }]],

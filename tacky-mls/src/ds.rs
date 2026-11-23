@@ -854,6 +854,21 @@ impl Service {
     /// SelfRemove. The group id, its epoch and how many leaves it has (the
     /// caller wants epoch 0 and one leaf, the creator's).
     pub fn create(&mut self, group_info: &[u8], tree: Option<&[u8]>) -> Result<(Vec<u8>, u64, usize), Error> {
+        self.create_for(group_info, tree, None)
+    }
+
+    /// [`Service::create`] for the group id `expected` (the channel's): a
+    /// GroupInfo naming another id, or an id this service holds already, is
+    /// refused before anything is kept (a creator must not take over or
+    /// wipe another group).
+    pub fn create_for(&mut self, group_info: &[u8], tree: Option<&[u8]>, expected: Option<&[u8]>) -> Result<(Vec<u8>, u64, usize), Error> {
+        let named = group_info_in(group_info)?.group_id().as_slice().to_vec();
+        if expected.is_some_and(|e| e != named.as_slice()) {
+            return Err(Error("not-acceptable: the group info names another group".into()));
+        }
+        if self.groups.contains_key(&named) {
+            return Err(Error("conflict: the service holds that group already".into()));
+        }
         let group = self.adopt(group_info, tree)?;
         let context = group.public.group_context();
         let mine = self.sender_entry().tls_serialize_detached().map_err(err("the external sender"))?;

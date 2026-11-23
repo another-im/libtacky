@@ -293,3 +293,18 @@ fn a_group_info_must_be_joinable_and_signed_by_the_committer() {
     svc.stage(&c).unwrap();
     assert_eq!(svc.accept_signed(G, Some(&gi), None, Some(b"alice@example.org")).unwrap(), 2);
 }
+
+/// The DSR review's H1: a creator naming a group the service holds (another
+/// channel's) or a group other than the one expected changes nothing.
+#[test]
+fn create_never_takes_over_a_group_held() {
+    let (mut svc, alice, _bob) = alice_bob();
+    let mallory = Device::new(&ident("mallory", 6)).unwrap();
+    mallory.create_ds(G, &[svc.external_sender()]).unwrap();
+    let gi = mallory.group_info(G, true).unwrap();
+    assert!(svc.create(&gi, None).unwrap_err().0.starts_with("conflict:"));
+    assert!(svc.create_for(&gi, None, Some(b"another-channel")).unwrap_err().0.starts_with("not-acceptable:"));
+    assert_eq!(svc.epoch(G).unwrap(), 1);
+    assert_eq!(svc.leaves(G).unwrap().len(), 2);
+    drop(alice);
+}

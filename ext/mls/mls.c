@@ -48,8 +48,9 @@
  *   service_secret S                   -> {SECRET}  (the signature key: keep it)
  *   service_free S
  *   service_signature_key S | service_external_sender S -> {BYTES}
- *   service_create S GROUPINFO ?TREE?  -> {GROUP EPOCH LEAVES}  (external_senders
- *                                         exactly this service, SelfRemove required)
+ *   service_create S GROUPINFO ?TREE? ?GROUP? -> {GROUP EPOCH LEAVES}  (external_senders
+ *                                         exactly this service, SelfRemove required; a group
+ *                                         held already, or not GROUP, refused)
  *   service_has S GROUP                -> {1|0}
  *   service_peek MESSAGE               -> {GROUP EPOCH commit|proposal|application
  *                                         member|external|new_member_commit|... INDEX}

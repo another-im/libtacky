@@ -31,6 +31,8 @@ lassign [mls new juliet@example.org/2/sig] j
 lassign [mls new nurse@example.org/3/sig] n
 mls create_ds $r $g mux:mux.example.org [lindex [mls service_signature_key $svc] 0]
 check "the service creates the group from its first GroupInfo" {[mls service_create $svc [lindex [mls group_info $r $g] 0]] eq [list $g 0 1]}
+check "a second creation of that group is refused" {[string match "*conflict:*" [refused service_create $svc [lindex [mls group_info $r $g] 0]]]}
+check "a GroupInfo naming another group than the channel's is refused" {[string match "*not-acceptable:*" [refused service_create $svc2 [lindex [mls group_info $r $g] 0] {} other-group]]}
 check "and has it" {[mls service_has $svc $g] eq 1 && [mls service_has $svc nope] eq 0}
 lassign [mls service_new mux:mux.example.org] other
 check "a group naming another service is not taken" {[string match "*not-acceptable:*" [refused service_create $other [lindex [mls group_info $r $g] 0]]]}
