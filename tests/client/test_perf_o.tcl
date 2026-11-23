@@ -568,6 +568,54 @@ test perf-o03-a-session-a-key-exchange-made-ends-the-remembered-miss \
         list $none [dict get $d status] $bundleAsks
     } -result {{} ok 0}
 
+test perf-o03-devices-a-sender-names-do-not-grow-the-missing-session-memo \
+    {asking after many devices with no session (ids an incoming message names) keeps the memo at its bound, the newest kept, the oldest read again} \
+    {*}$::po::common -body {
+        set cl [::po::client]
+        set max $::xmpp::client::omemo::NO_SESSION_MAX
+        set ::xmpp::client::omemo::NO_SESSION_MAX 50
+        try {
+            for {set i 0} {$i < 400} {incr i} { $cl omemo Session $::po::ROMEO [expr {1000 + $i}] v2 }
+            set size [dict size [set [::po::var $cl NoSession]]]
+            set newest [::po::calls [$cl store] "* module_get * session/*" {
+                $cl omemo Session $::po::ROMEO 1399 v2
+            }]
+            set oldest [::po::calls [$cl store] "* module_get * session/*" {
+                $cl omemo Session $::po::ROMEO 1000 v2
+            }]
+        } finally {
+            set ::xmpp::client::omemo::NO_SESSION_MAX $max
+        }
+        list $size $newest $oldest
+    } -result {50 0 1}
+
+test perf-o03-a-failed-gateway-read-is-not-remembered \
+    {a room's gateway row whose read failed is read again next time, and a write of the value the row holds already updates what is remembered} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join $::t::PRIVATE [::t::bigRoom 2]
+        set known [c omemo GatewayMemory $::t::ROOM]
+        set v [c omemo info vars GatewayOf]
+        set $v {}
+        set fail [list apply {{line op} {
+            if {[string match "* module_get_text * omemo_muc gateway/*" $line]} {
+                error "the store is busy"
+            }
+        }}]
+        trace add execution [c store] enter $fail
+        try {
+            set failed [c omemo GatewayMemory $::t::ROOM]
+        } finally {
+            trace remove execution [c store] enter $fail
+        }
+        set again [c omemo GatewayMemory $::t::ROOM]
+        # The row already says 0; the cache said "unknown".
+        dict set $v $::t::ROOM ""
+        c omemo SetRoomMemory gateway/$::t::ROOM 0
+        set written [c omemo GatewayMemory $::t::ROOM]
+        list $known $failed $again $written
+    } -result {0 {} 0 0}
+
 test perf-o03-a-room-status-reads-each-setting-once \
     {a room's status and its chat state read blind trust once each, not once per member's device} \
     {*}$::t::common -body {
