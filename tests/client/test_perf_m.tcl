@@ -523,4 +523,22 @@ test perf-m08-bounded-memories-drop-their-oldest \
         dict keys [set [pm_var ChatStatesSeen]]
     } -result {c@example.com a@example.com d@example.com}
 
+# ---- M10: own_read without the count ------------------------------------
+
+test perf-m10-own-read-without-the-count-reads-no-unread-rows \
+    {own_read -count 0 answers the watermark alone and counts nothing; without it the count comes as ever} \
+    {*}$pm_common -body {
+        set rows {}
+        for {set i 1} {$i <= 40} {incr i} {
+            lappend rows [pm_msg timestamp [expr {$i * 1000000}] server_id s$i body "m $i"]
+        }
+        $::_client message messagestore store $rows
+        $::_client message messagestore markOwnRead alice@example.com 10000000
+        set n [pm_count {::tacky_messagestore::Snit_methodunreadCount ::tacky_messagestore::Snit_methodunreadTally} {
+            set bare [$::_client message own_read -chat alice@example.com -count 0]
+        }]
+        set full [$::_client message own_read -chat alice@example.com]
+        list $bare [lsort -unique [dict values $n]] $full
+    } -result {{timestamp 10000000} 0 {timestamp 10000000 unread 30}}
+
 cleanupTests

@@ -18,6 +18,9 @@ Host-visible
 - A seal or unseal walk cancelled from inside a file's seal or unseal no
   longer tells a last file `<Sweep>` with an empty `mode`, and one
   started again there runs one chain of steps.
+- `message own_read -count 0` answers the read watermark alone, without
+  counting what is unread past it, for a host that reads only
+  `timestamp`.
 
 Fixes
 - A bounce from our own JID and a stanza the server refused find their

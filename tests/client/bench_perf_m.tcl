@@ -215,4 +215,23 @@ perf::case M08 "StrangerDropped re-adds and NoteStatesSeen evictions, N of each 
     set ::tacky_message::MaxChatStatesSeen 1024
 }
 
+# M10
+
+perf::case M10 "message own_read -count 0 of a chat -- N = unread rows in the chat" \
+    {small 200 big 50000 insane 1000000} {
+    set c [pm_client]
+    incr ::pm_seq
+    set chat m10-$n-$::pm_seq@example.com
+    set rows {}
+    for {set i 0} {$i < $n} {incr i} {
+        lappend rows $chat [expr {3000000000000 + $i * 1000}] m10-$n-$::pm_seq-$i
+    }
+    pm_rows $rows
+    set ::perf::reps [expr {$n <= 200 ? 20 : 1}]
+} {
+    $c message own_read -chat $chat -count 0
+} {
+    pm_drop_rows m10
+}
+
 catch {file delete -force -- $::pm_work}

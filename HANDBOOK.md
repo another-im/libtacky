@@ -1228,7 +1228,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     message media {acc: jid, chat: jid, kind: string, before?: timestamp_us, limit?: int} -> [Message]
     message media_counts {acc: jid, chat: jid}                  -> {string: int}
     message moderate {acc: jid, chat: jid, id?: string, reason?: string} -> string
-    message own_read {acc: jid, chat: jid}                      -> MessageOwnReadReply
+    message own_read {acc: jid, chat: jid, count?: bool}        -> MessageOwnReadReply
     message p2p_target {acc: jid, chat: jid, size?: int}        -> string
     message pending_uploads {acc: jid}                          -> [PendingUpload]
     message pull {acc: jid, event: string, jid: jid}            -> string
