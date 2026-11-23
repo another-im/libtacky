@@ -11375,8 +11375,10 @@ snit::type tacky_message {
             }
         } finally {
             incr SignalFlushing -1
+            # In the finally: a send that throws mid-flush leaves the
+            # signals kept above held, and they need the timer as much.
+            $self ArmSignalTimer
         }
-        $self ArmSignalTimer
     }
 
     # The held signals of the chat of $jid (omemo's -jid, any form) tried

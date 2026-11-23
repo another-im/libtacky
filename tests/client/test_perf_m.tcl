@@ -372,6 +372,34 @@ test perf-m05-our-own-keys-and-the-timer-try-every-held-signal \
             [llength [set [pm_var HeldSignals]]]
     } -result {{bob@example.com 2 alice@example.com 1} {b0 b1} a0 0}
 
+test perf-m05-a-send-that-throws-mid-flush-leaves-the-rest-timed \
+    {a held signal whose send throws while one peer's signals are tried leaves the other peer's still held with the hold's timer armed for them} \
+    {*}$pm_common -body {
+        set ::pm::waiting {alice@example.com bob@example.com}
+        pm_stub_seal
+        try {
+            $::_client message SendMarker bob@example.com displayed urn:xmpp:chat-markers:0 b0 bob@example.com
+            $::_client message SendMarker alice@example.com displayed urn:xmpp:chat-markers:0 a0 alice@example.com
+            # No timer, as when the flush starts from it.
+            after cancel [set [pm_var SignalTimer]]
+            set [pm_var SignalTimer] ""
+            rename ::tacky_message::Snit_methodSendSignal ::tacky_message::Snit_methodSendSignal.real
+            proc ::tacky_message::Snit_methodSendSignal {args} { error "write failed" }
+            try {
+                set failed [catch {$::_client message FlushHeldSignals alice@example.com}]
+            } finally {
+                rename ::tacky_message::Snit_methodSendSignal {}
+                rename ::tacky_message::Snit_methodSendSignal.real ::tacky_message::Snit_methodSendSignal
+            }
+            set held [lmap h [set [pm_var HeldSignals]] { lindex $h 0 }]
+            set armed [expr {[set [pm_var SignalTimer]] ne ""}]
+        } finally {
+            pm_unstub_seal
+            after cancel [set [pm_var SignalTimer]]
+        }
+        list $failed $held $armed
+    } -result {1 bob@example.com 1}
+
 # M07
 # ---- M07: links in a body ---------------------------------------------------
 
