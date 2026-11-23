@@ -149,19 +149,6 @@ export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 # mix methods on one host and is not given a guest host: anonymous sign-in
 # there is unsupported, and its rig exports no XMPP_ANON_DOMAIN.
 export XMPP_ANON_DOMAIN="$DOMAIN"
-# XMPP_ANON_POW=N: the proof of work an anonymous login must solve first
-# (muc2/mux docs/guests.md G2a: `anonymous_pow: N`, captcha_pow's unit, the
-# challenge in the stream features' <pow xmlns='https://ns.another.im/pow/0'
-# prefix='PREFIX'>SUFFIX</pow>, answered pow:PREFIX:SUFFIX:COUNTER).
-# Only anotherim-server's patched ejabberd (ejabberd-sasl-anonymous.patch on
-# its feat/anonymous-host, run with XMPP_IMAGE) knows the option; stock
-# 26.09 refuses to start with it, so it is opt-in, and test_anonymous.tcl's
-# proof-of-work case runs only when it is set (`anonymousPowRig`).
-ANON_POW_LINE="# no anonymous_pow (XMPP_ANON_POW)"
-if [ -n "${XMPP_ANON_POW-}" ]; then
-  ANON_POW_LINE="anonymous_pow: ${XMPP_ANON_POW}"
-  export XMPP_ANON_POW
-fi
 
 # ─── Callbacks ───────────────────────────────────────────────────────────────
 
@@ -266,7 +253,9 @@ if [ -n "$SERVER_IMAGE" ] && { [ -z "${EJABBERD_MOD_SCHEDULE-}" ] || [ -z "${EJA
   mkdir -p "$beam_dir"
   ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
   if "$CTR" run --rm --user 0:0 --entrypoint sh -v "$beam_dir":/out "$SERVER_IMAGE" -c \
-      "cp $ebin/mod_schedule*.beam $ebin/mod_client_access.beam /out/ && chmod 644 /out/*.beam" >/dev/null 2>&1; then
+      "cp $ebin/mod_schedule*.beam $ebin/mod_client_access.beam /out/ \
+       && { cp $ebin/mod_guests.beam $ebin/ejabberd_auth_anonymous.beam /out/ 2>/dev/null || true; } \
+       && chmod 644 /out/*.beam" >/dev/null 2>&1; then
     [ -n "${EJABBERD_MOD_SCHEDULE-}" ] || [ ! -f "$beam_dir/mod_schedule.beam" ] \
       || EJABBERD_MOD_SCHEDULE="$beam_dir"
     [ -n "${EJABBERD_MOD_CLIENT_ACCESS-}" ] || [ ! -f "$beam_dir/mod_client_access.beam" ] \
@@ -274,6 +263,37 @@ if [ -n "$SERVER_IMAGE" ] && { [ -z "${EJABBERD_MOD_SCHEDULE-}" ] || [ -z "${EJA
     echo ">>> anotherim-server's modules from ${SERVER_IMAGE}"
   else
     echo "WARNING: could not copy the modules out of ${SERVER_IMAGE}; the release's modules alone" >&2
+  fi
+fi
+
+# XMPP_ANON_POW=N: the proof of work an anonymous login solves first
+# (muc2/mux docs/guests.md G2a; the challenge in the stream features'
+# <pow xmlns='https://ns.another.im/pow/0' prefix='PREFIX'>SUFFIX</pow>,
+# answered pow:PREFIX:SUFFIX:COUNTER). It is anotherim-server's mod_guests'
+# option (anonymous_pow, captcha_pow's unit), so it needs that module and the
+# patched ejabberd_auth_anonymous it keys guests on, copied out of
+# EJABBERD_SERVER_IMAGE above when the image carries them; the module goes
+# on with `anonymous_pow: N` and the rig's rooms and component as its
+# services (a guest writes nowhere else). Without them the variable is
+# dropped with a warning and test_anonymous.tcl's proof-of-work case skips
+# (`anonymousPowRig`); unset, mod_guests is not loaded at all.
+GUESTS_YAML=""
+GUESTS_MOUNT=()
+if [ -n "${XMPP_ANON_POW-}" ]; then
+  if [ -n "${beam_dir-}" ] && [ -f "$beam_dir/mod_guests.beam" ] && [ -f "$beam_dir/ejabberd_auth_anonymous.beam" ]; then
+    ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
+    GUESTS_MOUNT=(-v "$beam_dir/mod_guests.beam:$ebin/mod_guests.beam:ro"
+                  -v "$beam_dir/ejabberd_auth_anonymous.beam:$ebin/ejabberd_auth_anonymous.beam:ro")
+    GUESTS_YAML="  mod_guests:
+    anonymous_pow: ${XMPP_ANON_POW}
+    services:
+      - \"conference.${DOMAIN}\"
+      - \"${COMPONENT_DOMAIN}\""
+    export XMPP_ANON_POW
+    echo ">>> mod_guests with anonymous_pow ${XMPP_ANON_POW}"
+  else
+    echo "WARNING: XMPP_ANON_POW needs mod_guests from anotherim-server's image (EJABBERD_SERVER_IMAGE); the proof-of-work case skips" >&2
+    unset XMPP_ANON_POW
   fi
 fi
 
@@ -363,7 +383,6 @@ certfiles:
 # host (XMPP_ANON_DOMAIN above).
 auth_method: [mnesia, anonymous]
 anonymous_protocol: sasl_anon
-${ANON_POW_LINE}
 
 sql_type: sqlite
 sql_database: /opt/ejabberd/database/ejabberd.sqlite
@@ -495,6 +514,7 @@ modules:
 ${PRIVILEGE_YAML}
 ${SCHEDULE_YAML}
 ${CLIENT_ACCESS_YAML}
+${GUESTS_YAML}
   mod_adhoc: {}
   mod_admin_extra: {}
   # XEP-0484 FAST, offered inside SASL2 (see the header).
@@ -690,6 +710,7 @@ fi
   -v "${CAPTCHA_DIR}":/opt/ejabberd/captcha \
   ${SCHEDULE_MOUNT[@]+"${SCHEDULE_MOUNT[@]}"} \
   ${CLIENT_ACCESS_MOUNT[@]+"${CLIENT_ACCESS_MOUNT[@]}"} \
+  ${GUESTS_MOUNT[@]+"${GUESTS_MOUNT[@]}"} \
   ${MIX_MOUNT[@]+"${MIX_MOUNT[@]}"} \
   ${S2S_PEER_MOUNT[@]+"${S2S_PEER_MOUNT[@]}"} \
   "${IMAGE}" >/dev/null

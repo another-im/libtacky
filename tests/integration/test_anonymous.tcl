@@ -14,10 +14,10 @@
 # Prosody alone: what MongooseIM and Openfire offer is theirs to say).
 #
 # A rig whose server asks an anonymous login for a proof of work first
-# (XMPP_ANON_POW, with_ejabberd.sh's `anonymous_pow`, anotherim-server's
-# patched image only) runs `anonymousPowRig`: the challenge is solved, conn
-# <PowProgress> says so, and the guest signs in. Until that image exists the
-# case is skipped everywhere; the wire is proved in-process
+# (XMPP_ANON_POW: with_ejabberd.sh loads anotherim-server's mod_guests from
+# EJABBERD_SERVER_IMAGE with `anonymous_pow`) runs `anonymousPowRig`: the
+# challenge is solved, conn <PowProgress> says so, and the guest signs in.
+# Without that image the case skips; the wire is also proved in-process
 # (tests/client/test_session_sasl.tcl's anonymous-pow-* cases).
 package require tcltest
 namespace import ::tcltest::*
