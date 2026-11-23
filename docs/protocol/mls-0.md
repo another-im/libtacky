@@ -237,8 +237,11 @@ when all of these hold:
 5. the device asked for one: it holds no group for the room; or it is
    making the room's group and its first commit is not applied yet (§3.7);
    or it said `rejoin` less than 2 minutes ago and the welcome carries its
-   group on: its signer is a leaf of the group the device holds, for a
-   later epoch.
+   group on, for a later epoch: its signer is a leaf of the group the
+   device holds, or the group the welcome would join holds a leaf of that
+   group other than the device's own (same credential and signature key:
+   a device added after this one fell behind made it; a fresh group of
+   the signer's holds none).
 
 A welcome that passes replaces a group of that id the device held; a group
 shared with others is replaced in no other case. Looking at a welcome uses
@@ -277,6 +280,8 @@ them, `device` its OMEMO device id:
   of the group's leaves. A commit of the device's epoch that applies
   afterwards ends the wait for a welcome. The next speaker removes its old leaf and
   adds it with a fresh key package in one commit, and sends a welcome.
+  A rejoin, like a hello, ends a `leave` the device said before, and is
+  answered by the first commit that applies after it.
 - `leave`: a device that turned MLS off for the room says it, then sends
   in the clear. The next speaker removes its leaf and does not add it back
   until it says `hello`.
@@ -352,7 +357,10 @@ Then the device makes the group and adds the devices (§3.6), unless the
 room may have one already: `enable` on a device that is out of a room's
 existing group (it held one, turned MLS off, said `hello`, or saw the
 room's `<mls/>` messages) says hello and waits, holding what is sent; it
-makes the group only when no welcome came within 2 minutes. A group made
+makes the group only when no welcome came within 2 minutes. `enable`
+on a device that said `leave` and still holds the group drops it first:
+the others take its leaf out for the leave and add it back only after a
+hello, so sealing with it would be a group of its own. A group made
 beside the room's would be one nobody else takes: its commit is for an
 epoch the others are past, and its welcome is one they did not ask for.
 `disable` says `leave` and sends in the clear from then on (§3.5).

@@ -1092,6 +1092,17 @@ snit::type tacky_mls {
         $self Device
         if {!$Published} { catch {$self TopUp} }
         set r [$self Room $room]
+        if {[dict get $r disabled] && [$self Has $room]} {
+            # It said leave: the others take its leaf out at their next
+            # speak and add it back only after a hello. Sealing with the
+            # group it held would be a group of its own (interop mls-6's
+            # fork); it is dropped, and the device says hello and waits.
+            jlog inform "mls: $room: on again after leave; asking to be added back"
+            catch {tacky::mls::call delete $Dev $room}
+            $self Save
+            dict set r joined -1
+            dict set r disabled 1
+        }
         # Whether the room may have a group already: this device held one,
         # said hello, or saw the room's MLS traffic (Gate).
         set known [expr {[dict get $r joined] >= 0 || [dict get $r disabled]
@@ -2055,7 +2066,12 @@ snit::type tacky_mls {
                 dict unset r left $key
                 dict set r hellos $key 1
             }
-            rejoin { dict set r rejoins $key 1 }
+            rejoin {
+                # A device asking to be added again wants to be in, whatever
+                # leave it said before.
+                dict unset r left $key
+                dict set r rejoins $key 1
+            }
             leave { dict set r left $key 1 }
         }
         dict set r synced 0
@@ -2093,7 +2109,7 @@ snit::type tacky_mls {
             jlog warn "mls: a welcome to $room sent by $from, who did not make it, is not taken"
             return
         }
-        if {![$self Asked $room $who $epoch]} {
+        if {![$self Asked $room $who $epoch $bytes]} {
             jlog warn "mls: a welcome to $room from $from that this device did not ask for is not taken"
             return
         }
@@ -2106,7 +2122,7 @@ snit::type tacky_mls {
     # at once); or it said rejoin within REJOIN_GAP_MS and the welcome
     # carries its group on (made by one of its leaves, for a later epoch). A
     # group shared with others is replaced in no other case.
-    method Asked {room who epoch} {
+    method Asked {room who epoch {bytes ""}} {
         if {![$self Has $room]} { return 1 }
         set r [$self Room $room]
         if {[dict get $r creating] || [dict get $r created] || [dict get $r contested]} { return 1 }
@@ -2116,6 +2132,19 @@ snit::type tacky_mls {
         foreach {i jid dev} [$self Leaves $room] {
             if {[list $jid $dev] eq $who} { return 1 }
         }
+        # Made by a device added after this one fell behind (a member's new
+        # device, interop mls-6): taken when the group it would join holds
+        # a leaf of the group this device holds besides its own, i.e. it
+        # carries that group on; a fresh group of the signer's holds none.
+        if {$bytes eq "" || [catch {tacky::mls::call welcome_members $Dev $bytes $room} theirs]} { return 0 }
+        set me [lindex [tacky::mls::call identity $Dev] 0]
+        set ours {}
+        foreach {identity key} [tacky::mls::call members $Dev $room] {
+            if {$identity ne $me} { dict set ours [list $identity $key] 1 }
+        }
+        foreach {identity key} $theirs {
+            if {[dict exists $ours [list $identity $key]]} { return 1 }
+        }
         return 0
     }
 
@@ -2124,7 +2153,7 @@ snit::type tacky_mls {
             jlog warn "mls: a welcome to $room from $from, who has no affiliation in it, is not taken"
             return
         }
-        if {![$self Asked $room $who $epoch]} return
+        if {![$self Asked $room $who $epoch $bytes]} return
         if {[catch {tacky::mls::call join $Dev $bytes $room} err]} {
             jlog debug "mls: a welcome to $room from $from was not taken: $err"
             # A member's welcome for us that does not open (its key package

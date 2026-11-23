@@ -1659,3 +1659,70 @@ test mls-a-hello-another-member's-commit-answered-is-not-acted-on-again {a membe
         list [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] members] \
             [xsearch [mls_opened $pb $sent] content body -get body]
     } -result {1 3 answered}
+
+test mls-off-then-on-while-holding-the-group-says-hello-and-takes-the-welcome {a device that turned MLS off (said leave) and on again while it still held the group makes no group of its own and does not seal with the one it held (the others take its leaf out for the leave): it says hello and waits, and the member who adds it back hands it the room's group, which reads what it sends} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_started [list $peer]
+        $::_client mls disable -jid $room
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written hello]] == 1}
+        mls_settle
+        $::_client write [j message -to $room -type groupchat -id oo1 { j body -body "back on" }]
+        mls_settle
+        set waiting [list [llength [mls_written commit]] [llength [mls_written application]] \
+            [dict get [$::_client mls status -jid $room] ready] [dict get [$::_client mls Room $room] awaiting]]
+        set mine [$::_client omemo device_id]
+        set old ""
+        foreach {i identity key} [mls leaves $peer $room] {
+            if {[string match "$acc/$mine/*" $identity]} { set old $i }
+        }
+        lassign [mls commit $peer $room 1 [lindex [mls_own_kps] 0] $old] c w
+        mls merge $peer $room
+        mls_welcome $w $acc/laptop
+        mls_until {[llength [mls_written application]]}
+        set sent [lindex [mls_written application] end]
+        list $waiting [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] epoch] \
+            [xsearch [mls_opened $peer $sent] content body -get body]
+    } -result {{1 0 0 1} 1 2 {back on}}
+
+test mls-a-device-behind-after-a-restart-takes-a-new-member-device's-welcome {a device that missed commits while it was down (one added a member's new device) says rejoin after the restart; the new device, no leaf of the group it holds, takes its old leaf out and adds it anew: the welcome carries its group on (the group holds the leaves it had), so it is taken and the device reads the room again; a fresh group of that device's is still refused} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop tablet $acc/tablet]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        set pd [mls_peer [mls_other $acc 666]]
+        mls_started [list $pa]
+        set kps [mls_own_kps]
+        # While this device is down: the member adds its new device, which commits.
+        lassign [mls add $pa $room [lindex [mls key_package $pb] 0]] c1 w1
+        mls merge $pa $room
+        mls join $pb $w1 $room
+        mls process $pa [lindex [mls commit $pb $room 0] 0]
+        mls merge $pb $room
+        $::_client mls Reload
+        $::_client mls decryptForwarded [mls_node application [mls_text $pb "while you were away"] tablet]
+        set said [llength [mls_written rejoin]]
+        # A fresh group of another device of the member's: refused.
+        mls create $pd $room
+        foreach i {1 2 3 4} { lassign [mls commit $pd $room 0] u; mls merge $pd $room }
+        lassign [mls add $pd $room [lindex $kps 0]] cx wx
+        mls merge $pd $room
+        mls_welcome $wx $acc/laptop
+        mls_settle
+        set kept [dict get [$::_client mls status -jid $room] epoch]
+        # The new device takes the old leaf out and adds this one anew.
+        set mine [$::_client omemo device_id]
+        set old ""
+        foreach {i identity key} [mls leaves $pb $room] {
+            if {[string match "$acc/$mine/*" $identity]} { set old $i }
+        }
+        lassign [mls commit $pb $room 1 [lindex $kps 1] $old] c3 w3
+        mls merge $pb $room
+        mls process $pa $c3
+        mls_welcome $w3 $acc/tablet
+        mls_until {[dict get [$::_client mls status -jid $room] epoch] == 4}
+        set got [$::_client mls decryptForwarded [mls_node application [mls_text $pb "back with us"] tablet]]
+        list $said $kept [dict get [$::_client mls status -jid $room] members] [xsearch $got body -get body]
+    } -result {1 1 3 {back with us}}
