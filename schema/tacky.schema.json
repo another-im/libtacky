@@ -1524,6 +1524,18 @@
         "strangers": {"type": "int", "required": true, "doc": "Devices in the group whose JID has no affiliation in the room (a member added them); the next device to speak removes them. Show a warning while it is above 0."}
       }
     },
+    "MlsVoiceKeys": {
+      "doc": "Since 1.3.0-beta7. A voice call's frame keys (`mls voice_keys`).",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "error": {"type": "string", "doc": "Why there is no answer, \"\" otherwise."},
+        "index": {"type": "int", "required": true, "doc": "Our current key index (0..255), -1 before the first."},
+        "jid": {"type": "jid", "required": true, "doc": "The voice channel."},
+        "missing": {"type": "list<string>", "required": true, "doc": "The occupant ids of the participants whose key has not come."},
+        "state": {"type": "string", "required": true, "doc": "`none` (no frame encryption: a plain channel, or no call), `waiting` (an MLS call before our key is out: joining the group, the SFU), `partial` (our key is out, some participants' keys have not come: nothing of theirs plays), `ready` (every participant's key here)."}
+      }
+    },
     "Mood": {
       "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list, <Changed>); a mood past its expiry is none.",
       "kind": "object",
@@ -9625,6 +9637,16 @@
             "jid": {"type": "jid", "required": true, "doc": "The room."}
           },
           "reply": "MlsStatus"
+        },
+        "voice_keys": {
+          "kind": "request",
+          "doc": "A MUX voice call's frame keys over its channel's own MLS group (mls-1 §12; a voice channel whose voice#e2ee is mls): whether our key is out and whose keys we hold. For the call screen's \"Waiting for keys…\" and \"End-to-end encrypted\".",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel."}
+          },
+          "reply": "MlsVoiceKeys"
         }
       },
       "events": {
@@ -11321,7 +11343,7 @@
       }
     },
     "muxvoice": {
-      "doc": "MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md), since 1.3.0-beta6: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. Work in progress: frame E2EE (MLS) is not built, so a channel that encrypts its media is refused.",
+      "doc": "MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md), since 1.3.0-beta6: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. Work in progress: frame E2EE (MLS) is not built, so a channel that encrypts its media is refused. Since 1.3.0-beta7 a voice channel whose voice#e2ee is `mls` (its requires names https://ns.another.im/mls/1) is joined with frame encryption: the voice channel's own MLS group first (our external commit), then <join/>, our key at index 0 set and sent in the group before anything is published (mls-1 §12); a commit that adds a leaf sends our current key again, one that removes a leaf a new key (index + 1), and every hour a new one; members' keys come as the group's application messages, taken only from the JID the participant list gives their occupant id; a participant without a key plays nothing; leaving ends with a SelfRemove. A device that cannot (no MLS, no frame hook) is refused no-e2ee and never joins in clear. `mls voice_keys` says where the keys stand.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/muxvoice.tcl"],
       "methods": {

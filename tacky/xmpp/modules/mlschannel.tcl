@@ -59,6 +59,11 @@ snit::type tacky_mls_channel {
     typevariable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     typevariable NS_EVENT http://jabber.org/protocol/pubsub#event
     typevariable NODE_MESSAGES urn:xmpp:mucsub:nodes:messages
+    # A voice channel's frame keys (mls-1 §12): <frame-key/> in an
+    # application message of the voice channel's own group.
+    typevariable NS_VOICE https://ns.another.im/mux/voice/0
+    # How long a voice call waits for its channel's group to be ready.
+    typevariable READY_WAIT_MS 20000
     # How often a join refused for its epoch (conflict) is tried again.
     typevariable JOIN_TRIES 5
     # An archive page.
@@ -119,6 +124,15 @@ snit::type tacky_mls_channel {
     # {c node m sender key plain mam until}, shown or dropped once the
     # judgement settles, at most HOLD_MS later (A7 b).
     variable HeldMsgs {}
+    # channel -> {occupant-id JID ...}: who the participant list says each
+    # occupant is (a frame key names its sender by occupant id, §12.1).
+    variable Occupants {}
+    # channel -> {command ...}: who waits for the group to be ready (a
+    # voice call, §12.4), told 1 once it is, 0 when it fails.
+    variable Waiters {}
+    # channel -> {{JID FRAME-KEY} ...}: keys whose occupant id the list
+    # read so far does not name, looked at again once it is read anew.
+    variable KeysWaiting {}
 
     constructor args {
         $self configurelist $args
@@ -365,12 +379,18 @@ snit::type tacky_mls_channel {
     method OnMembers {c from result} {
         set jids {}
         set nicks {}
+        set occs {}
         foreach p [dict getdef $result participants {}] {
             if {[dict exists $p jid]} { dict set jids [dict get $p jid] 1 }
             set occ [dict getdef $p occupant_id ""]
+            if {$occ ne "" && [dict exists $p jid]} { dict set occs $occ [dict get $p jid] }
             if {$occ ne "" && [dict getdef $p nick ""] ne ""} { dict set nicks $occ [dict get $p nick] }
         }
         dict set Members $c [dict create jids $jids at [clock milliseconds] asking 0]
+        dict set Occupants $c $occs
+        set waiting [dict getdef $KeysWaiting $c {}]
+        dict unset KeysWaiting $c
+        foreach w $waiting { catch {$self OnFrameKey $c {*}$w 1} }
         set room [$self Get $c room]
         if {$room ne ""} {
             set known [expr {[info exists ::_mlsds_nicks($self,$room)] ? $::_mlsds_nicks($self,$room) : {}}]
@@ -413,6 +433,12 @@ snit::type tacky_mls_channel {
 
     method Tell {c} {
         set st [$self Status $c]
+        if {[dict exists $Waiters $c] && [dict get $st state] in {ready failed compromised removed left off}} {
+            set ok [expr {[dict get $st state] eq "ready"}]
+            set ws [dict get $Waiters $c]
+            dict unset Waiters $c
+            foreach w $ws { catch {{*}$w $ok} }
+        }
         set args {}
         dict for {k x} $st { lappend args -$k $x }
         $client emit mls <ChannelStatus> {*}$args
@@ -733,6 +759,7 @@ snit::type tacky_mls_channel {
                 -command [list apply {{args} {}}] -onerror [list apply {{e} { jlog inform "mls: subscription: $e" }}]}
         }
         dict unset Members $c
+        $self ReadMembers $c
         $mls Save
         $self Set $c joined_at [clock microseconds]
         $self Notice $c joined
@@ -1079,6 +1106,7 @@ snit::type tacky_mls_channel {
         }
         set stamped [xsearch $m -get @from]
         if {$stamped ne "" && [catch {jid norm $stamped} stamped]} { set stamped "-" }
+        set before [lmap {i id k} [tacky::mls::call leaves $d $g] { set id }]
         if {[catch {tacky::mls::call process_ds $d $bytes $stamped} got]} {
             # Our own commit, merged at its verdict, comes back here too.
             if {[string match "*own message*" $got]} return
@@ -1111,7 +1139,18 @@ snit::type tacky_mls_channel {
         }
         dict set Reported $c {}
         $self Recount $c
-        # A joiner may have taken our held proposals up; nothing else to do.
+        $self GroupChanged $c $before
+    }
+
+    # A commit changed the group's leaves: a voice channel's publishers
+    # send their key again (one added) or a new one (one removed), §12.2.
+    method GroupChanged {c before} {
+        if {![$self Has $c]} return
+        set after [lmap {i id k} [tacky::mls::call leaves [$mls Device] [$self GroupId $c]] { set id }]
+        set added [lmap id $after { if {$id in $before} continue; set id }]
+        set removed [lmap id $before { if {$id in $after} continue; set id }]
+        if {![llength $added] && ![llength $removed]} return
+        catch {$client muxvoice OnGroupChange $c [llength $added] [llength $removed]}
     }
 
     method OnProposal {c m} {
@@ -1174,6 +1213,7 @@ snit::type tacky_mls_channel {
         set d [$mls Device]
         set g [$self GroupId $c]
         if {[xsearch $stanza -get @type] eq "result"} {
+            set before [lmap {i id k} [tacky::mls::call leaves $d $g] { set id }]
             if {[catch {tacky::mls::call merge $d $g} err]} {
                 jlog warn "mls: $c: our commit taken but not merged: $err"
                 $self Rejoin $c
@@ -1183,6 +1223,7 @@ snit::type tacky_mls_channel {
             $self Set $c updated [$mls Now]
             dict set Reported $c {}
             $self Recount $c
+            $self GroupChanged $c $before
             return
         }
         set cond [dict get [stanza_error $stanza] condition]
@@ -1228,6 +1269,7 @@ snit::type tacky_mls_channel {
         set hash [::sha2::sha256 -hex $bytes]
         if {[dict exists $Sent $hash]} {
             lassign [dict get $Sent $hash] inside ownId
+            if {[$self FrameKeyOf $inside] ne ""} { return "" }
             set out [$self Shape $c $node $inside [$self Me] [$mls MyDev]]
             if {$out eq ""} { return "" }
             if {$ownId eq ""} { set ownId [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id] }
@@ -1303,6 +1345,12 @@ snit::type tacky_mls_channel {
             jlog warn "mls: $c: a message from $jid has an envelope that does not check: $env"
             return ""
         }
+        # A voice channel's frame key (§12.1): no row; muxvoice takes it.
+        set fk [$self FrameKeyOf [dict get $env content]]
+        if {$fk ne ""} {
+            $self OnFrameKey $c $jid $fk
+            return ""
+        }
         dict set OpenedMsgs $hash [list [dict get $env content] $jid $dev]
         if {[dict size $OpenedMsgs] > $APPLIED_KEEP} {
             set OpenedMsgs [dict remove $OpenedMsgs [lindex [dict keys $OpenedMsgs] 0]]
@@ -1343,6 +1391,89 @@ snit::type tacky_mls_channel {
                 jlog warn "mls: $c: a held message was not filed: $err"
             }
         }
+    }
+
+    # -- voice frame keys (mls-1 §12) -------------------------------------------------
+
+    # The <frame-key/> of an envelope's content, "" for none.
+    method FrameKeyOf {content} {
+        foreach c $content {
+            if {[dict get $c tag] eq "frame-key" && [dict getdef $c ns ""] eq $NS_VOICE} { return $c }
+        }
+        return ""
+    }
+
+    # A frame key from $jid's vouched device: taken only when the
+    # participant list gives the occupant id it names to that JID, for
+    # this channel, well formed; else dropped and said (§12.1).
+    method OnFrameKey {c jid fk {again 0}} {
+        set occ [xsearch $fk -get @identity]
+        set index [xsearch $fk -get @index]
+        set ch [xsearch $fk -get @channel]
+        if {$ch ne "" && ([catch {jid norm $ch} ch] || $ch ne $c)} {
+            jlog warn "mls: $c: a frame key from $jid names another channel ($ch): dropped"
+            return
+        }
+        if {![string is integer -strict $index] || $index < 0 || $index > 255
+                || [catch {binary decode base64 -strict [xsearch $fk -get body]} key]
+                || [string length $key] != 32 || $occ eq ""} {
+            jlog warn "mls: $c: a malformed frame key from $jid: dropped"
+            return
+        }
+        set owner [dict getdef [dict getdef $Occupants $c {}] $occ ""]
+        if {$owner eq "" && !$again} {
+            # The list may be older than the occupant: read again, and the
+            # key looked at once more then.
+            dict lappend KeysWaiting $c [list $jid $fk]
+            dict unset Members $c
+            $self ReadMembers $c
+            return
+        }
+        if {$owner ne $jid} {
+            jlog warn "mls: $c: a frame key for occupant $occ ([expr {$owner eq "" ? "unknown" : $owner}]) sent by $jid: dropped"
+            return
+        }
+        if {[catch {$client muxvoice OnFrameKey $c $occ $index $key} err]} {
+            jlog inform "mls: $c: a frame key not taken: $err"
+        }
+    }
+
+    # Our frame key for the voice channel $c, sent as an application
+    # message of its group (§12.1). An error when the group is not ready.
+    method SendFrameKey {c identity index key} {
+        if {[$self Get $c state] ne "ready" || ![$self Has $c]} { error "the voice channel's group is not ready" }
+        set st [j message -to $c -type groupchat -id fk[clock microseconds] {
+            j frame-key -ns $NS_VOICE -channel $c -identity $identity -index $index \
+                -body [binary encode base64 $key]
+            j store -ns urn:xmpp:hints
+        }]
+        $client write [$self Seal $c $st]
+    }
+
+    # $command hears 1 once $c's group is ready (joined first when it is
+    # not), 0 when it failed or READY_WAIT_MS passed (§12.4).
+    method WhenReady {c command} {
+        if {[$self Get $c state] eq "ready" && [$self Has $c]} {
+            after 0 [list {*}$command 1]
+            return
+        }
+        dict lappend Waiters $c $command
+        after $READY_WAIT_MS [mymethod ReadyTimedOut $c $command]
+        if {[$self Get $c state] ni {joining verifying}} {
+            $self Discover $c [list apply {{self c isMls} {
+                if {$isMls} { $self Join $c } else { $self Tell $c }
+            }} $self $c]
+        }
+    }
+
+    method ReadyTimedOut {c command} {
+        if {![dict exists $Waiters $c]} return
+        set ws [dict get $Waiters $c]
+        set i [lsearch -exact $ws $command]
+        if {$i < 0} return
+        dict set Waiters $c [lreplace $ws $i $i]
+        if {![llength [dict get $Waiters $c]]} { dict unset Waiters $c }
+        catch {{*}$command 0}
     }
 
     # $node in the room shape: from channel/NICK, the envelope's content

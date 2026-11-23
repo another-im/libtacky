@@ -38,9 +38,16 @@ if 0 {
       invite   XEP-0482 <invite/> with a <voice channel/> child (message.tcl
                ParseCallInvite makes it a call row naming the channel)
 
-    Frame E2EE: a channel whose voice#e2ee is not `none` (MLS frame keys
-    are not built yet) is refused with a <Warning> (code no-e2ee), as an
-    encrypted MatrixRTC call is on a backend without the frame hook: never
+    Frame E2EE: a channel whose voice#e2ee is `mls` (since 1.3.0-beta7,
+    mls-1 §12) runs LiveKit's frame cryptor (tacky::livekit's, as
+    MatrixRTC's calls) with keys sent as application messages of the voice
+    channel's own MLS group (mlschannel.tcl): the group joined first, our
+    key 0 out before we publish, our key again when a leaf is added, a new
+    one when a leaf is removed and every ROTATE_MS, a SelfRemove last on
+    leaving (NewKey, SendKey, OnFrameKey, OnGroupChange, VoiceKeys). Any
+    other mode, or a device without MLS or a frame hook, is refused with a
+    <Warning> (code no-e2ee), as an encrypted MatrixRTC call is on a
+    backend without the frame hook: never
     joined in the clear. The SFU's URL must be wss: and public, unless the
     installation's matrix_rtc_private_focus is 1 (a test rig), as for a
     Matrix call's focus, which also lets a private or loopback host be
@@ -131,6 +138,11 @@ namespace eval ::tacky::xmpp::client::muxvoice {
     # A participant's shared screen is watched by choice (livekit.tcl
     # WatchStream): yes, as Discord's "Watch" (since 1.3.0-beta6)
     variable SCREEN_OPT_IN 1
+    # MLS frame keys (mls-1 §12): a new key after this long of publishing,
+    # and the delay before our encryptor takes a new key (the others get it
+    # first: an MLS application message through the service).
+    variable ROTATE_MS 3600000
+    variable USE_DELAY_MS 1000
 }
 namespace eval ::tacky::muxvoice {
     variable NS https://ns.another.im/mux/voice/0
@@ -369,10 +381,125 @@ snit::type tacky_muxvoice {
         return $j
     }
 
-    # No frame E2EE: the channel said none (Joinable refuses any other).
+    # The frame E2EE at the JoinResponse: none for a plain channel; for an
+    # MLS one (mls-1 §12) our cryptor opened, our first key (index 0) set
+    # and sent in the voice channel's group before anything is published,
+    # the keys that came before set.
     method JoinE2ee {jid e me} {
-        dict set Sess $jid e2ee none
+        if {![dict exists $Calls $jid] || ![dict getdef [dict get $Calls $jid] mls 0]} {
+            dict set Sess $jid e2ee none
+            return 1
+        }
+        set c [$self Lk cryptor new -keyring-size 256 -key-size 128 -ratchet-window 8]
+        dict set Sess $jid cryptor $c
+        set mode ""
+        catch {
+            package require tacky::media::e2ee
+            set mode [::tacky::media::e2ee::open $jid -self $me \
+                -cryptor [list ::tacky::xmpp::client::muxvoice::Cryptor $c $me] \
+                -emit [list $client emit calls] \
+                -ratchet-window 8 -failure-tolerance 10 -key-ring-size 256]
+        }
+        if {$mode eq ""} {
+            $self Fail $jid no-e2ee "this device's media cannot encrypt this voice channel"
+            return 0
+        }
+        dict set Sess $jid e2ee $mode
+        if {$mode ne "transform"} {
+            catch {$self Lk cryptor free $c}
+            dict set Sess $jid cryptor ""
+        }
+        foreach {identity index key} [dict getdef [dict get $Sess $jid] pending_keys {}] {
+            $self E2ee set_key $jid $identity $index $key
+        }
+        dict set Sess $jid pending_keys {}
+        $self NewKey $jid 0 1
         return 1
+    }
+
+    # A new frame key of ours at INDEX: set, sent in the group, and taken
+    # by our encryptor at once (NOW 1: before we publish) or after
+    # USE_DELAY_MS (a rotation: the others get it first).
+    method NewKey {jid index {now 0}} {
+        set key [::tacky::crypto::random 32]
+        set index [expr {$index % 256}]
+        dict set Sess $jid keys $index $key
+        dict set Sess $jid key_made [clock milliseconds]
+        $self E2ee set_key $jid [$self SelfId $jid] $index $key
+        $self SendKey $jid $index
+        if {$now} {
+            $self UseKey $jid $index
+        } else {
+            after [V USE_DELAY_MS] [list catch [mymethod UseKey $jid $index]]
+        }
+    }
+
+    method UseKey {jid index} {
+        if {![dict exists $Sess $jid]} return
+        dict set Sess $jid key_index $index
+        $self E2ee use_key $jid [$self SelfId $jid] $index
+    }
+
+    # Our key INDEX in the voice channel's group, under our occupant id.
+    method SendKey {jid index} {
+        set key [dict getdef [dict get $Sess $jid keys] $index ""]
+        if {$key eq ""} return
+        if {[catch {$client mls SendFrameKey $jid [$self SelfId $jid] $index $key} err]} {
+            jlog warn "muxvoice: $jid: our frame key $index was not sent: $err"
+        }
+    }
+
+    # A member's frame key, from mlschannel.tcl (its sender's credential
+    # the JID the participant list gives that occupant id): set, or kept
+    # until our cryptor is open.
+    method OnFrameKey {jid identity index key} {
+        if {![dict exists $Sess $jid]} {
+            jlog inform "muxvoice: a frame key for $jid, a call we are not in: dropped"
+            return
+        }
+        if {[dict get $Sess $jid e2ee] eq ""} {
+            dict set Sess $jid pending_keys [list {*}[dict get $Sess $jid pending_keys] $identity $index $key]
+        } else {
+            $self E2ee set_key $jid $identity $index $key
+        }
+        dict set Sess $jid got_keys $identity $index
+        dict set Sess $jid peer_keys $identity $index $key
+        $self Touch $jid
+    }
+
+    # The voice channel's group changed (mls-1 §12.2): someone added, our
+    # current key again; someone removed, a new key at index + 1.
+    method OnGroupChange {jid added removed} {
+        if {![dict exists $Sess $jid] || [dict get $Sess $jid e2ee] in {"" none}} return
+        set index [dict get $Sess $jid key_index]
+        if {$index < 0} return
+        if {$removed > 0} {
+            $self NewKey $jid [expr {$index + 1}]
+        } elseif {$added > 0} {
+            $self SendKey $jid $index
+        }
+    }
+
+    # MlsVoiceKeys: whether our key is out and whose we hold (mls voice_keys).
+    method VoiceKeys {jid} {
+        set jid [jid norm $jid]
+        if {![dict exists $Sess $jid]} {
+            set mls [expr {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]}]
+            return [dict create jid $jid state [expr {$mls ? "waiting" : "none"}] index -1 missing {} error ""]
+        }
+        set s [dict get $Sess $jid]
+        if {[dict get $s e2ee] eq "none"} {
+            return [dict create jid $jid state none index -1 missing {} error ""]
+        }
+        set me [$self SelfKey $jid]
+        set missing {}
+        foreach {k m} [$self Live $jid] {
+            if {$k eq $me} continue
+            if {![dict exists [dict get $s got_keys] $k]} { lappend missing $k }
+        }
+        set state [expr {[dict get $s key_index] < 0 ? "waiting"
+            : [llength $missing] ? "partial" : "ready"}]
+        dict create jid $jid state $state index [dict get $s key_index] missing $missing error ""
     }
 
     method SessJoined {jid} {}
@@ -380,7 +507,14 @@ snit::type tacky_muxvoice {
     # In the call: our state said at once.
     method SessPeers {jid} { $self SendVoiceState $jid }
 
-    method TickHook {jid now} {}
+    # An MLS call's hourly key (mls-1 §12.2).
+    method TickHook {jid now} {
+        set s [dict get $Sess $jid]
+        if {[dict get $s e2ee] in {"" none} || [dict get $s key_index] < 0} return
+        if {$now - [dict getdef $s key_made $now] >= [V ROTATE_MS]} {
+            $self NewKey $jid [expr {[dict get $s key_index] + 1}]
+        }
+    }
 
     # Leaving: the courtesy <leave/> (LiveKit's leave is the engine's).
     method LeaveSignal {jid s} {
@@ -390,8 +524,12 @@ snit::type tacky_muxvoice {
     }
 
     method LeaveDone {jid s reason} {
+        set mls [expr {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]}]
         dict unset Calls $jid
         dict unset Seen $jid
+        # An MLS call: out of the voice channel's group last (mls-1 §12.4,
+        # a SelfRemove; the others rotate on it).
+        if {$mls && [$client has mls]} { catch {$client mls channel_leave -jid $jid} }
     }
 
     # Still asking for the token: no further.
@@ -759,10 +897,36 @@ snit::type tacky_muxvoice {
             $self Failed $jid sfu-down "the voice channel has no media server ([dict get $info transport])"
             return
         }
-        if {[dict get $info e2ee] ne "none"} {
-            $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ([dict get $info e2ee])"
+        set e2ee [dict get $info e2ee]
+        if {$e2ee ni {none mls}} {
+            $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ($e2ee)"
             return
         }
+        if {$e2ee eq "mls"} {
+            # Frame keys over the voice channel's own MLS group (mls-1 §12.4):
+            # the group joined by our external commit first, then <join/>.
+            # A device that cannot encrypt frames never joins in clear.
+            if {![$client has mls] || [catch {$client mls Usable} u] || !$u || ![$self FrameCapable]} {
+                $self Failed $jid no-e2ee "this device cannot encrypt this voice channel's media"
+                return
+            }
+            dict set Calls $jid mls 1
+            $client mls VoiceGroup $jid [mymethod VoiceGroupReady $jid $n]
+            return
+        }
+        $self JoinNow $jid $n
+    }
+
+    method VoiceGroupReady {jid n ok} {
+        if {![$self Asking $jid $n]} return
+        if {!$ok} {
+            $self Failed $jid no-e2ee "the voice channel's encryption could not be set up"
+            return
+        }
+        $self JoinNow $jid $n
+    }
+
+    method JoinNow {jid n} {
         $self Watch $jid
         $client iq request -type set -to $jid -payload [$self JoinPayload] \
             -command [mymethod OnJoinAnswer $jid $n]
@@ -826,7 +990,8 @@ snit::type tacky_muxvoice {
         if {$a eq "" || [dict get $a token] eq "" || [dict get $a identity] eq ""} {
             return [list error "the voice channel gave no token" ""]
         }
-        if {[dict get $a e2ee] ne "none"} {
+        set mlsCall [expr {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]}]
+        if {!([dict get $a e2ee] eq "none" || ([dict get $a e2ee] eq "mls" && $mlsCall))} {
             return [list error "the voice channel encrypts its media in a way this device cannot yet" no-e2ee]
         }
         set private [expr {![catch {tacky_setting_get $client matrix_rtc_private_focus 0} v] && $v eq "1"}]
@@ -1083,4 +1248,35 @@ proc ::tacky::muxvoice::Stamp {us} {
 
 proc ::tacky::muxvoice::Rand {} {
     binary encode hex [::tacky::crypto::random 16]
+}
+
+# The frame cryptor handed to tacky::media::e2ee for an MLS voice call:
+# tacky::livekit's (the same LiveKit cryptor MatrixRTC's calls use).
+proc ::tacky::xmpp::client::muxvoice::Cryptor {c self verb args} {
+    variable Ctx
+    if {![info exists Ctx]} { set Ctx {} }
+    set who [expr {[lindex $args 0] eq $self ? "" : [lindex $args 0]}]
+    switch -- $verb {
+        set_key   { ::tacky::livekit cryptor set_key $c $who [lindex $args 1] [lindex $args 2] }
+        use_key   { if {$who eq ""} { ::tacky::livekit cryptor use $c [lindex $args 1] } }
+        ratchet   { ::tacky::livekit cryptor ratchet $c $who [lindex $args 1] }
+        sif       { ::tacky::livekit cryptor sif_trailer $c [lindex $args 0] }
+        bind {
+            lassign $args pc track participant dir
+            if {$dir eq "recv"} { ::tacky::livekit cryptor bind_track $c $track $participant }
+        }
+        unbind    { catch {::tacky::livekit cryptor unbind_track $c [lindex $args 1]} }
+        transform {
+            set r [::tacky::livekit cryptor transform $c]
+            dict lappend Ctx $c [lindex $r 1]
+            return $r
+        }
+        close {
+            foreach ctx [dict getdef $Ctx $c {}] { catch {::tacky::livekit cryptor release $ctx} }
+            dict unset Ctx $c
+            catch {::tacky::livekit cryptor free $c}
+        }
+        default   { error "muxvoice cryptor: unknown verb $verb" }
+    }
+    return
 }

@@ -3630,6 +3630,7 @@ Since 1.3.0. Messaging Layer Security (RFC 9420) for a group chat's messages (ht
     mls enable {acc: jid, jid: jid}                             -> string
     mls members {acc: jid, jid: jid}                            -> [MlsMember]
     mls status {acc: jid, jid: jid}                             -> MlsStatus
+    mls voice_keys {acc: jid, jid: jid}                         -> MlsVoiceKeys
 
     MuxInvite = {counter?: int, creator?: jid, delay?: int, expire?: timestamp_us, grant?: string,
                  id?: string, label?: string, landing_url?: string, revoked?: bool, scope?: jid,
@@ -3642,6 +3643,7 @@ Since 1.3.0. Messaging Layer Security (RFC 9420) for a group chat's messages (ht
     MlsMember = {device: int, fingerprint: string, jid: jid, trust: string}
     MlsStatus = {epoch: int, full: bool, members: int, on: bool, people: int, ready: bool,
                  strangers: int}
+    MlsVoiceKeys = {index: int, jid: jid, missing: [string], state: string, error?: string}
 
 - `available`: Whether this build carries MLS. Not whether the account is ready for it this moment: `enable` refuses while the account has no OMEMO identity yet.
 - `channel_enable`: An owner turns MLS on (or off) for an existing channel: https://ns.another.im/mls/1 added to (taken out of) the channel's requirements by mux update_channel -requires. On, the service puts the channel's XEP-0045 occupants out and this device joins the group once the channel says MLS is on; off, the group is forgotten and the channel is a plaintext one from then on (earlier rows stay MLS rows). Warn the user in one line: clients without MLS leave the channel and cannot join it again. ""; refusals in mux update_channel's words.
@@ -3656,6 +3658,7 @@ Since 1.3.0. Messaging Layer Security (RFC 9420) for a group chat's messages (ht
 - `enable`: Turn MLS on for a room. The members and their devices' key packages are looked up first; refused, with the reason's word as the error's first line and the JIDs it names one per line after it, as `not_available` (no MLS in the build, or no OMEMO identity yet), `not_private` (the room is not members-only and non-anonymous), `members_without_mls` (members none of whose devices published a key package), `members_untrusted` (members none of whose devices OMEMO would encrypt to) or `too_many_devices` (more than 128), so a room is never split between MLS and the clear. Then this device makes the group and adds the devices by commits; \<Status\> says when the group is ready. What is sent meanwhile waits for it. Messages sealed this way are unreadable to a member whose client does not speak this, and a device added later reads from then on only: warn the user in one line. "".
 - `members`: The devices in the room's MLS group, for the room's details: each one's JID, OMEMO device id, fingerprint and trust. Empty while this device is in no group for the room.
 - `status`: Where a room stands.
+- `voice_keys`: A MUX voice call's frame keys over its channel's own MLS group (mls-1 §12; a voice channel whose voice#e2ee is mls): whether our key is out and whose keys we hold. For the call screen's "Waiting for keys…" and "End-to-end encrypted".
 
 `MuxInvite`: A MUX invite (a XEP-0488 token with MUX's extension). `counter`: Its uses as granted; 0 for unlimited. `creator`: Who made it. `delay`: Its lifetime in seconds as granted. `expire`: When it expires; 0 for never. `grant`: member or admin. `id`: Its id, what revoke_invite takes. `label`: The issuer's label. `landing_url`: The https landing page carrying the link in its fragment; empty when the room gives none. `revoked`: Revoked: listed by invites, no longer admitting anyone. `scope`: The channel it opens besides the room; empty for the room alone. `token`: The token; only when just made (the room keeps its hash alone). `uri`: The xmpp: link, xmpp:ROOM?join;password=TOKEN; only when just made. `uses`: How many times it was used.
 
@@ -3666,6 +3669,8 @@ Since 1.3.0. Messaging Layer Security (RFC 9420) for a group chat's messages (ht
 `MlsMember`: Since 1.3.0. A device in a room's MLS group (`mls members`). `device`: Its OMEMO device id, which its MLS credential states and its OMEMO identity signed. `fingerprint`: Its OMEMO fingerprint (hex), as omemo shows the device. `jid`: The bare JID the device belongs to. `trust`: OMEMO's trust in the device (`trusted`, `undecided`, ...), or `own` for this device.
 
 `MlsStatus`: Since 1.3.0. Where a room stands with MLS (`mls status`). `epoch`: The group's epoch, 0 until this device is in it. For a diagnostics view. `full`: The group reached its cap of 128 devices: further devices are not added. `members`: The devices in the group, this one included; 0 until it is ready. `on`: Whether this device seals what it sends to the room (being in the room's group, or having asked to be; `disable` turns it off). `people`: The distinct JIDs among the group's devices ("5 people, 9 devices"). `ready`: Whether this device is in the room's group. `strangers`: Devices in the group whose JID has no affiliation in the room (a member added them); the next device to speak removes them. Show a warning while it is above 0.
+
+`MlsVoiceKeys`: Since 1.3.0-beta7. A voice call's frame keys (`mls voice_keys`). `error`: Why there is no answer, "" otherwise. `index`: Our current key index (0..255), -1 before the first. `jid`: The voice channel. `missing`: The occupant ids of the participants whose key has not come. `state`: `none` (no frame encryption: a plain channel, or no call), `waiting` (an MLS call before our key is out: joining the group, the SFU), `partial` (our key is out, some participants' keys have not come: nothing of theirs plays), `ready` (every participant's key here).
 
 Events:
 
@@ -3937,7 +3942,7 @@ Events:
 
 ## muxvoice
 
-MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md), since 1.3.0-beta6: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. Work in progress: frame E2EE (MLS) is not built, so a channel that encrypts its media is refused.
+MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md), since 1.3.0-beta6: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. Work in progress: frame E2EE (MLS) is not built, so a channel that encrypts its media is refused. Since 1.3.0-beta7 a voice channel whose voice#e2ee is `mls` (its requires names https://ns.another.im/mls/1) is joined with frame encryption: the voice channel's own MLS group first (our external commit), then \<join/\>, our key at index 0 set and sent in the group before anything is published (mls-1 §12); a commit that adds a leaf sends our current key again, one that removes a leaf a new key (index + 1), and every hour a new one; members' keys come as the group's application messages, taken only from the JID the participant list gives their occupant id; a participant without a key plays nothing; leaving ends with a SelfRemove. A device that cannot (no MLS, no frame hook) is refused no-e2ee and never joins in clear. `mls voice_keys` says where the keys stand.
 
     muxvoice channel {acc: jid, jid: jid}                       -> MuxVoiceInfo
     muxvoice moderate {acc: jid, action: string, jid: jid, occupant_id: string, media?: string,

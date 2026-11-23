@@ -807,4 +807,31 @@ test mlsc-leave-sends-a-self-remove {leaving the channel's group sends a SelfRem
             [dict get [mlsc_status] devices]
     } -result {0 left 0}
 
+
+# A voice channel's frame key (mls-1 §12.1) as a member seals it.
+proc mlsc_frame_key {d identity index} {
+    set fk [j frame-key -ns https://ns.another.im/mux/voice/0 -channel $::CH -identity $identity -index $index \
+        -body [binary encode base64 [string repeat K 32]]]
+    set env [::tacky::xmpp::sce::wrap [list $fk] -to $::CH -from [lindex $::mlsc_dev($d) 0]]
+    lindex [mls encrypt $d $::ds(group) [::tacky::xmpp::sce::serialize $env]] 0
+}
+snit::method tacky_muxvoice OnFrameKey {jid identity index key} { lappend ::mlsc_keys [list $jid $identity $index] }
+
+test mlsc-a-frame-key-is-taken-only-for-its-senders-occupant-id {a voice channel's frame key goes to muxvoice (no row) only when the participant list gives the occupant id it names to the sender's credential JID: one naming another member's occupant id, or one the list does not know, is dropped} \
+    -constraints mls {*}$mlsc_env -body {
+        set ::mlsc_keys {}
+        set ::ds(members) [list $acc bob@example.com]
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] in {ready compromised}}
+        mlsc_follow [list $peer]
+        mlsc_settle
+        # occ1 is ours (acc), occ2 bob's, occ9 nobody's.
+        foreach occ {occ1 occ2 occ9} { ds_fanout app $::ds(epoch) $acc [mlsc_frame_key $peer $occ 3] }
+        mlsc_settle
+        list $::mlsc_keys [llength [lmap r [mlsc_rows] { if {[dict get $r encryption] ne "mls"} continue; set r }]]
+    } -result [list [list [list $CH occ1 3]] 0]
+
 cleanupTests

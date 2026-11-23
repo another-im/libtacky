@@ -1002,4 +1002,108 @@ test muxvoice-a-rejoin-watches-nobody \
         list $a [lrange [::vc::lk::calls session subscribe] $n end] [bob_row]
     } -result {{{bob 0 0 muxvoice}} {{lk2 {TS-b TSA-b} 0}} {0 0}}
 
+
+# -- MLS frame keys (mls-1 §12, since 1.3.0-beta7) ------------------------------------
+#
+# The seams: the voice channel's group (mls VoiceGroup, SendFrameKey,
+# channel_leave, Usable) recorded in ::vk(sent) and answered ready; the
+# frame E2EE (tacky::media::e2ee open/set_key/use_key) recorded in
+# ::vk(e2ee); FrameCapable yes.
+
+proc vk_setup {} {
+    set ::vk(sent) {}
+    set ::vk(e2ee) {}
+    set ::vk(left) {}
+    set ::vk(ready) 1
+    set ::E2EE mls
+    on join {apply {{iq p} {
+        ok [j join -ns $::NS -url $::URL -token JWT-V -identity $::ME \
+            -expires 2026-11-22T10:10:00Z -e2ee mls]
+    }}}
+}
+snit::method tacky_mls Usable {} { expr {[info exists ::vk(ready)] ? 1 : ![catch {$client omemo handle} h] && $h ne ""} }
+snit::method tacky_mls VoiceGroup {c command} {
+    if {![info exists ::vk(ready)]} { after 0 [list {*}$command 0]; return }
+    after 0 [list {*}$command $::vk(ready)]
+}
+snit::method tacky_mls SendFrameKey {c identity index key} { lappend ::vk(sent) [list $c $identity $index [string length $key]] }
+snit::method tacky_mls channel_leave {args} { lappend ::vk(left) [dict get $args -jid]; return "" }
+snit::method tacky_muxvoice FrameCapable {} { expr {[info exists ::vk(ready)]} }
+namespace eval ::tacky::media::e2ee {}
+foreach v {set_key use_key} {
+    proc ::tacky::media::e2ee::$v {s args} [string map [list VERB $v] {
+        if {[info exists ::vk(e2ee)]} { lappend ::vk(e2ee) [list VERB {*}[lrange $args 0 1]] }
+    }]
+}
+proc ::tacky::media::e2ee::open {s args} { if {[info exists ::vk(e2ee)]} { return transform }; return "" }
+proc ::tacky::media::e2ee::close {s} {}
+proc ::tacky::media::e2ee::status {s} { return {} }
+proc ::tacky::media::e2ee::mode {args} { return transform }
+catch {package provide tacky::media::e2ee 9.9}
+
+proc vk_cleanup {} { unset -nocomplain ::vk }
+
+test muxvoice-an-mls-channel-sends-key-0-before-publishing {a channel whose voice#e2ee is mls: the voice channel's group first, then <join/>, then at the JoinResponse our cryptor open and key 0 set, taken and sent in the group under our occupant id} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        set r [list [nasked join] $::vk(sent) [lsearch -all -inline -index 0 $::vk(e2ee) use_key] \
+            [dict get [c mls voice_keys -jid $VC] state] [dict get [c mls voice_keys -jid $VC] index]]
+        vk_cleanup
+        set r
+    } -result [list 1 [list [list $VC $ME 0 32]] [list [list use_key $ME 0]] partial 0]
+
+test muxvoice-a-removed-leaf-rotates-and-an-added-one-gets-the-key-again {mls-1 §12.2: a commit that removes a leaf makes a new key at index + 1 (set, sent, taken after the others got it); one that adds a leaf sends the current key again, no new one} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        c muxvoice OnGroupChange $VC 1 0
+        set afterAdd [lmap e $::vk(sent) { lindex $e 2 }]
+        c muxvoice OnGroupChange $VC 0 1
+        after 1100 {set ::vk(t) 1}
+        vwait ::vk(t)
+        set r [list $afterAdd [lmap e $::vk(sent) { lindex $e 2 }] [dict get [c mls voice_keys -jid $VC] index] \
+            [llength [lsearch -all -index 0 $::vk(e2ee) set_key]]]
+        vk_cleanup
+        set r
+    } -result {{0 0} {0 0 1} 1 2}
+
+test muxvoice-a-member-without-a-key-is-missing-and-one-with-it-is-set {a member's key (from mlschannel.tcl, its sender checked) is set on our cryptor for its occupant id; a member with none is named missing (nothing of theirs plays: the cryptor has no key); a key for a call we are not in is dropped} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        set before [dict get [c mls voice_keys -jid $VC] missing]
+        c muxvoice OnFrameKey $VC occ-bob 0 [string repeat k 32]
+        c muxvoice OnFrameKey $VC2 occ-bob 0 [string repeat k 32]
+        set r [list $before [dict get [c mls voice_keys -jid $VC] missing] [dict get [c mls voice_keys -jid $VC] state] \
+            [expr {[list set_key occ-bob 0] in $::vk(e2ee)}]]
+        vk_cleanup
+        set r
+    } -result {occ-bob {} ready 1}
+
+test muxvoice-a-device-that-cannot-encrypt-never-joins-an-mls-channel {without MLS ready (or a frame hook) an MLS voice channel is refused no-e2ee, nothing joined; a group that does not become ready refuses it too} \
+    {*}$vc_env -body {
+        vk_setup
+        set ::vk(ready) 0
+        c groupcall join -jid $VC
+        pump
+        after 50 {set ::vk(t) 1}
+        vwait ::vk(t)
+        pump
+        set r [list [dict get [lindex [emitted <Warning>] 0] -code] [nasked join] [llength $::vc::ws::Conns]]
+        vk_cleanup
+        set r
+    } -result {no-e2ee 0 0}
+
+test muxvoice-leaving-an-mls-channel-self-removes-last {leaving an MLS voice call: LiveKit and <leave/> first, then out of the voice channel's group} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        c groupcall leave -jid $VC
+        pump
+        set r [list [nasked leave] $::vk(left)]
+        vk_cleanup
+        set r
+    } -result [list 1 [list $VC]]
+
 cleanupTests

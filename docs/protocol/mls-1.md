@@ -100,6 +100,20 @@ outside.
 devices where the channel's `history-from-members` is on
 (history-relay-0.md, "Members of an MLS channel").
 
-## Not yet
+## Voice frame keys (wire §12)
 
-Voice frame keys over MLS (wire §12).
+A voice channel whose `requires` names mls/1 (`voice#e2ee` `mls`):
+muxvoice joins the voice channel's own group first (`mls VoiceGroup`,
+an external commit), then `<join/>`; at the SFU's JoinResponse it opens
+LiveKit's frame cryptor (tacky::livekit's, through tacky::media::e2ee as
+MatrixRTC's calls: the native frame hook or the browser's), sets a random
+32-byte key at index 0 and sends it as an application message of the
+group (`<frame-key channel identity index/>` in the envelope) before
+publishing. A commit adding a leaf: our current key again; removing one:
+a new key at index + 1, taken by our encryptor a second later; every hour
+a new one. A member's key is taken only when the participant list gives
+its occupant id to the sender's credential JID (else dropped, the list
+read once more first); a participant with no key plays nothing.
+Leaving: LiveKit, `<leave/>`, then a SelfRemove. `mls voice_keys` answers
+MlsVoiceKeys (none, waiting, partial, ready). A device without MLS or a
+frame hook is refused `no-e2ee`, never joined in clear.

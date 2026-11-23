@@ -972,6 +972,21 @@ snit::type tacky_mls {
     # For the suites: the channels' profile, or a call on it.
     method Ds {args} { if {![llength $args]} { return $Ds }; $Ds {*}$args }
 
+    # voice_keys -jid VOICE-CHANNEL -> MlsVoiceKeys: a voice call's frame
+    # keys over its channel's MLS group (mls-1 §12, muxvoice.tcl).
+    tackymethod voice_keys {args} {
+        set c [jid norm [dict get $args -jid]]
+        if {[catch {$client muxvoice VoiceKeys $c} st]} {
+            return [dict create jid $c state none index -1 missing {} error $st]
+        }
+        return $st
+    }
+
+    # muxvoice's: the voice channel's group ready (joined first), our frame
+    # key sent in it.
+    method VoiceGroup {c command} { $Ds WhenReady $c $command }
+    method SendFrameKey {c identity index key} { $Ds SendFrameKey $c $identity $index $key }
+
     # The MUX channels with MLS this account knows (chatlist).
     method Channels {} { $Ds Channels }
 

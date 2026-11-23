@@ -123,6 +123,12 @@ Tests
   whose committer is not the stamped sender, is not applied (`refused`
   notice); a leaf's JID must be in the channel's participant list; a
   message from a leaf not judged yet is held up to 30 s.
+- MUX voice channels with MLS frame keys (mls-1 §12): a voice channel
+  whose voice#e2ee is `mls` is joined through its own MLS group, LiveKit's
+  frame cryptor keyed by keys sent in that group (re-sent on an add,
+  rotated on a remove and hourly), a member's key taken only for the
+  occupant id the participant list gives its sender; `mls voice_keys`
+  (MlsVoiceKeys); a device that cannot encrypt is refused no-e2ee.
 - historyrelay between members of an MLS channel whose
   `history-from-members` is on (mls-1 §10): a member's verified device
   that is vouched in the channel's group is asked for, and answers, that
