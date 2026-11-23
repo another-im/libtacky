@@ -54,9 +54,13 @@
  *   service_peek MESSAGE               -> {GROUP EPOCH commit|proposal|application
  *                                         member|external|new_member_commit|... INDEX}
  *   service_stage S MESSAGE            -> {commit EPOCH EXTERNAL LEAF COMMITTER "REMOVED"
- *                                         MEMBERS (IDENTITY REF LAST)...}
- *                                       | {proposal KIND FROM INDEX LEAF}  (held until:)
- *   service_accept S GROUP ?GROUPINFO? ?TREE? -> {EPOCH}   service_discard S GROUP
+ *                                         MEMBERS PATHCREDENTIAL N
+ *                                         (KIND FROM INDEX BYREF LEAF CREDENTIAL)*N
+ *                                         (IDENTITY REF LAST)...}
+ *                                       | {proposal KIND FROM INDEX LEAF CREDENTIAL}  (held until:)
+ *   service_accept S GROUP ?GROUPINFO? ?TREE? ?SIGNERJID? -> {EPOCH}  (the GroupInfo of
+ *                                         this ciphersuite, with external_pub, signed by a
+ *                                         leaf naming SIGNERJID)   service_discard S GROUP
  *   service_hold_remove S GROUP LEAF   -> {PROPOSAL}  (an external Remove, held)
  *   service_group_info S GROUP         -> {GROUPINFO TREE INLINE}
  *   service_held S GROUP               -> {KIND FROM INDEX LEAF ...}

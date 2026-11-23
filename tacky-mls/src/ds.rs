@@ -15,7 +15,8 @@
 
 use std::collections::HashMap;
 
-use openmls::messages::group_info::VerifiableGroupInfo;
+use openmls::messages::group_info::{GroupInfo, VerifiableGroupInfo};
+use openmls::schedule::PreSharedKeyId;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -380,6 +381,55 @@ impl Device {
         Ok((commit, welcome))
     }
 
+    /// A commit a hostile member would make, for the service's tests (the
+    /// A7 review's H1: the service must refuse each): `gce` replaces the
+    /// group context extensions without external_senders, `psk` carries an
+    /// external PreSharedKey, `swap:IDENTITY` puts another identity in this
+    /// device's leaf by its update path. Pending; with the GroupInfo after.
+    #[doc(hidden)]
+    pub fn commit_hostile(&self, group_id: &[u8], what: &str) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        let bundle = self.with(group_id, |group| {
+            let mut builder = group.commit_builder().consume_proposal_store(false).force_self_update(true);
+            match what {
+                "gce" => {
+                    let ext = Extensions::from_vec(vec![Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+                        &[],
+                        &[ProposalType::SelfRemove],
+                        &[],
+                    ))])
+                    .map_err(err("the extensions"))?;
+                    builder = builder.propose_group_context_extensions(ext).map_err(err("the extensions"))?;
+                }
+                "psk" => {
+                    let id = PreSharedKeyId::external(b"hostile-psk".to_vec(), vec![7u8; 32]);
+                    id.store(&self.provider, &[9u8; 32]).map_err(err("the psk"))?;
+                    builder = builder.add_proposal(Proposal::PreSharedKey(Box::new(PreSharedKeyProposal::new(id))));
+                }
+                w if w.starts_with("swap:") => {
+                    let credential = CredentialWithKey {
+                        credential: BasicCredential::new(w[5..].as_bytes().to_vec()).into(),
+                        signature_key: self.signer.to_public_vec().into(),
+                    };
+                    builder = builder.leaf_node_parameters(LeafNodeParameters::builder().with_credential_with_key(credential).build());
+                }
+                other => return Err(Error(format!("no such hostile commit: {other}"))),
+            }
+            builder
+                .load_psks(self.provider.storage())
+                .map_err(err("committing"))?
+                .create_group_info(true)
+                .use_ratchet_tree_extension(true)
+                .build(self.provider.rand(), self.provider.crypto(), &self.signer, |_| true)
+                .map_err(err("committing"))?
+                .stage_commit(&self.provider)
+                .map_err(err("committing"))
+        })?;
+        let (commit, _, info) = bundle.into_messages();
+        let info = info.ok_or_else(|| Error("the commit made no group info".into()))?;
+        Ok((commit.tls_serialize_detached().map_err(err("writing the commit"))?, info.tls_serialize_detached().map_err(err("writing the group info"))?))
+    }
+
+
     /// One commit of the proposals this device holds (the service's
     /// external Removes, SelfRemoves, Updates: a service refuses a commit
     /// that leaves a Remove it holds out) plus the leaves `remove` and the
@@ -591,6 +641,10 @@ pub enum Staged {
         added: Vec<Added>,
         /// How many leaves the group has after it.
         members: usize,
+        /// Every proposal it carries, by reference or inline.
+        proposals: Vec<CommitProposal>,
+        /// The credential its update path puts in the committer's leaf.
+        path_credential: Option<Vec<u8>>,
     },
     /// A proposal for the current epoch.
     Proposal {
@@ -600,6 +654,8 @@ pub enum Staged {
         from: Origin,
         /// The leaf a Remove names.
         leaf: Option<u32>,
+        /// The credential an Update puts in its sender's leaf.
+        credential: Option<Vec<u8>>,
     },
 }
 
@@ -660,6 +716,26 @@ fn tree_of(info: &VerifiableGroupInfo, tree: Option<&[u8]>) -> Result<Option<Rat
     }
 }
 
+/// A GroupInfo the service may serve: of this crate's one ciphersuite, and
+/// carrying `external_pub` (without it nobody can join by external commit).
+fn info_usable(info: &VerifiableGroupInfo) -> Result<(), Error> {
+    if info.ciphersuite() != CIPHERSUITE {
+        return Err(Error(format!("another ciphersuite: {:?}", info.ciphersuite())));
+    }
+    if info.extensions().external_pub().is_none() {
+        return Err(Error("no external_pub".into()));
+    }
+    Ok(())
+}
+
+/// The signer's leaf index of a verified GroupInfo: the last four bytes of
+/// its to-be-signed part (OpenMLS keeps the field to itself).
+fn group_info_signer(verified: &GroupInfo) -> Result<u32, Error> {
+    let all = verified.tls_serialize_detached().map_err(err("the group info"))?;
+    let tail = all.len().checked_sub(verified.signature().tls_serialized_len() + 4).ok_or_else(|| Error("the group info is short".into()))?;
+    Ok(u32::from_be_bytes(all[tail..tail + 4].try_into().map_err(err("the group info's signer"))?))
+}
+
 /// An error whose words start with what went wrong, for the caller's
 /// error table: `conflict:` (another epoch), `invalid:` (it does not verify).
 fn verdict_error<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> Error + '_ {
@@ -671,13 +747,42 @@ fn verdict_error<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> Error + '_
 }
 
 fn proposal_words(proposal: &Proposal) -> (String, Option<u32>) {
+    let word = |w: &str| w.to_string();
     match proposal {
-        Proposal::Remove(r) => ("remove".to_string(), Some(r.removed().u32())),
-        Proposal::SelfRemove => ("self_remove".to_string(), None),
-        Proposal::Update(_) => ("update".to_string(), None),
-        Proposal::Add(_) => ("add".to_string(), None),
+        Proposal::Remove(r) => (word("remove"), Some(r.removed().u32())),
+        Proposal::SelfRemove => (word("self_remove"), None),
+        Proposal::Update(_) => (word("update"), None),
+        Proposal::Add(_) => (word("add"), None),
+        Proposal::PreSharedKey(_) => (word("psk"), None),
+        Proposal::ReInit(_) => (word("reinit"), None),
+        Proposal::ExternalInit(_) => (word("external_init"), None),
+        Proposal::GroupContextExtensions(_) => (word("group_context_extensions"), None),
         other => (format!("{:?}", other.proposal_type()).to_lowercase(), None),
     }
+}
+
+/// The credential an Update proposal puts in its sender's leaf.
+fn proposal_credential(proposal: &Proposal) -> Option<Vec<u8>> {
+    match proposal {
+        Proposal::Update(u) => Some(u.leaf_node().credential().serialized_content().to_vec()),
+        _ => None,
+    }
+}
+
+/// One proposal a commit carries, as the service's policy reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitProposal {
+    /// `remove`, `self_remove`, `update`, `add`, `psk`, `reinit`,
+    /// `external_init`, `group_context_extensions`, ... in words.
+    pub kind: String,
+    /// Who proposed it.
+    pub from: Origin,
+    /// Whether the commit names it by reference (a proposal the service held).
+    pub by_reference: bool,
+    /// The leaf a Remove names.
+    pub leaf: Option<u32>,
+    /// The credential an Update puts in its sender's leaf.
+    pub credential: Option<Vec<u8>>,
 }
 
 impl Service {
@@ -725,6 +830,7 @@ impl Service {
 
     fn adopt(&self, group_info: &[u8], tree: Option<&[u8]>) -> Result<Group, Error> {
         let info = group_info_in(group_info)?;
+        info_usable(&info).map_err(|e| Error(format!("invalid-group-info: {}", e.0)))?;
         let tree = tree_of(&info, tree)?.ok_or_else(|| Error("invalid-group-info: no tree".into()))?;
         let storage = MemoryStorage::default();
         let (public, _) = PublicGroup::from_external(self.provider.crypto(), &storage, tree, info, ProposalStore::new())
@@ -873,13 +979,38 @@ impl Service {
                 }
                 let members = before + added.len() - removed.len().min(before + added.len());
                 let epoch = g.public.group_context().epoch().as_u64() + 1;
+                let proposals = staged
+                    .queued_proposals()
+                    .map(|q| {
+                        let (kind, leaf) = proposal_words(q.proposal());
+                        CommitProposal {
+                            kind,
+                            from: Origin::of(q.sender()),
+                            by_reference: matches!(q.proposal_or_ref_type(), ProposalOrRefType::Reference),
+                            leaf,
+                            credential: proposal_credential(q.proposal()),
+                        }
+                    })
+                    .collect();
+                let path_credential = staged.update_path_leaf_node().map(|l| l.credential().serialized_content().to_vec());
                 g.pending = Some(Pending::Commit(staged));
-                Ok(Staged::Commit { epoch, external, committer: from.index().filter(|_| !external), committer_identity: identity, removed, added, members })
+                Ok(Staged::Commit {
+                    epoch,
+                    external,
+                    committer: from.index().filter(|_| !external),
+                    committer_identity: identity,
+                    removed,
+                    added,
+                    members,
+                    proposals,
+                    path_credential,
+                })
             }
             ProcessedMessageContent::ProposalMessage(p) => {
                 let (kind, leaf) = proposal_words(p.proposal());
+                let credential = proposal_credential(p.proposal());
                 g.pending = Some(Pending::Proposal(p));
-                Ok(Staged::Proposal { kind, from, leaf })
+                Ok(Staged::Proposal { kind, from, leaf, credential })
             }
             ProcessedMessageContent::ExternalJoinProposalMessage(_) => Err(Error("invalid: an external join proposal is refused".into())),
             _ => Err(Error("invalid: not a handshake".into())),
@@ -900,6 +1031,12 @@ impl Service {
     /// with words starting `invalid-group-info:` and the commit dropped,
     /// nothing changed. The epoch after.
     pub fn accept(&mut self, group_id: &[u8], group_info: Option<&[u8]>, tree: Option<&[u8]>) -> Result<u64, Error> {
+        self.accept_signed(group_id, group_info, tree, None)
+    }
+
+    /// [`Service::accept`], the GroupInfo's signer also required to be a leaf
+    /// whose credential names `signer_jid` (the committer's bare JID).
+    pub fn accept_signed(&mut self, group_id: &[u8], group_info: Option<&[u8]>, tree: Option<&[u8]>, signer_jid: Option<&[u8]>) -> Result<u64, Error> {
         let crypto = self.provider.crypto();
         let g = self.groups.get_mut(group_id).ok_or_else(|| Error("no such group".into()))?;
         let pending = g.pending.take().ok_or_else(|| Error("nothing staged".into()))?;
@@ -911,7 +1048,7 @@ impl Service {
                 let snapshot = g.storage.values.read().map_err(err("the store"))?.clone();
                 g.public.merge_commit(&g.storage, *staged).map_err(err("applying"))?;
                 if let Some(bytes) = group_info {
-                    if let Err(e) = Self::verify_info(crypto, &g.public, bytes, tree) {
+                    if let Err(e) = Self::verify_info(crypto, &g.public, bytes, tree, signer_jid) {
                         *g.storage.values.write().map_err(err("the store"))? = snapshot;
                         g.public = PublicGroup::load(&g.storage, &GroupId::from_slice(group_id))
                             .map_err(err("reloading"))?
@@ -925,9 +1062,10 @@ impl Service {
         Ok(g.public.group_context().epoch().as_u64())
     }
 
-    fn verify_info(crypto: &impl OpenMlsCrypto, state: &PublicGroup, bytes: &[u8], tree: Option<&[u8]>) -> Result<(), Error> {
+    fn verify_info(crypto: &impl OpenMlsCrypto, state: &PublicGroup, bytes: &[u8], tree: Option<&[u8]>, signer_jid: Option<&[u8]>) -> Result<(), Error> {
         let bad = |why: String| Error(format!("invalid-group-info: {why}"));
         let info = group_info_in(bytes).map_err(|e| bad(e.0))?;
+        info_usable(&info).map_err(|e| bad(e.0))?;
         if info.group_id() != state.group_id() {
             return Err(bad("another group".into()));
         }
@@ -939,7 +1077,14 @@ impl Service {
             }
         };
         let scratch = MemoryStorage::default();
-        let (public, _) = PublicGroup::from_external(crypto, &scratch, tree, info, ProposalStore::new()).map_err(|e| bad(format!("{e:?}")))?;
+        let (public, verified) = PublicGroup::from_external(crypto, &scratch, tree, info, ProposalStore::new()).map_err(|e| bad(format!("{e:?}")))?;
+        if let Some(jid) = signer_jid {
+            let signer = group_info_signer(&verified).map_err(|e| bad(e.0))?;
+            let named = public.leaf(LeafNodeIndex::new(signer)).is_some_and(|l| credential_names(l.credential().serialized_content(), jid));
+            if !named {
+                return Err(bad("its signer is no leaf of the committer's".into()));
+            }
+        }
         let theirs = public.group_context().tls_serialize_detached().map_err(|e| bad(format!("{e:?}")))?;
         let ours = state.group_context().tls_serialize_detached().map_err(|e| bad(format!("{e:?}")))?;
         if theirs != ours || public.confirmation_tag() != state.confirmation_tag() {

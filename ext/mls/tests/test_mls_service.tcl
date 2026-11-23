@@ -41,7 +41,10 @@ check "the GroupInfo is served with its tree inline" {$inline eq 1 && [string le
 lassign [mls join_external $j $info $g] ext
 check "the framing of an external commit" {[lrange [mls service_peek $ext] 1 3] eq {0 commit new_member_commit}}
 set v [mls service_stage $svc $ext]
-check "staged: commit to epoch 1, external, juliet added" {[lrange $v 0 2] eq {commit 1 1} && [lindex $v 6] eq 2 && [lindex $v 7] eq "juliet@example.org/2/sig"}
+set np [lindex $v 8]
+check "staged: commit to epoch 1, external, juliet added" {[lrange $v 0 2] eq {commit 1 1} && [lindex $v 6] eq 2 && [lindex $v [expr {9 + 6 * $np}]] eq "juliet@example.org/2/sig"}
+check "its proposals: the ExternalInit, inline" {[lsearch -exact [lrange $v 9 [expr {8 + 6 * $np}]] external_init] >= 0}
+check "its path credential is the joiner's" {[lindex $v 7] eq "juliet@example.org/2/sig"}
 check "a GroupInfo of another epoch is refused" {[string match "invalid-group-info:*" [refused service_accept $svc $g $info]]}
 check "and the state stays" {[mls service_epoch $svc $g] eq 0}
 mls service_stage $svc $ext
@@ -60,7 +63,7 @@ check "garbage is invalid" {[string match "*invalid:*" [refused service_stage $s
 
 set jleaf [lindex [mls own_leaf $j $g] 0]
 lassign [mls self_remove $j $g] leave
-check "a SelfRemove staged with its kind and sender" {[mls service_stage $svc $leave] eq [list proposal self_remove member $jleaf {}]}
+check "a SelfRemove staged with its kind and sender" {[mls service_stage $svc $leave] eq [list proposal self_remove member $jleaf {} {}]}
 mls service_accept $svc $g
 check "and held" {[mls service_held $svc $g] eq [list self_remove member $jleaf {}]}
 mls process $r $leave

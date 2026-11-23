@@ -94,8 +94,9 @@ fn dispatch_service(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
         }
         "service_has" => vec![vec![if service.has(arg(args, 1)?) { b'1' } else { b'0' }]],
         "service_stage" => match service.stage(arg(args, 1)?)? {
-            crate::ds::Staged::Commit { epoch, external, committer, committer_identity, removed, added, members } => {
-                // commit EPOCH EXTERNAL COMMITTER_LEAF COMMITTER "REMOVED" MEMBERS (IDENTITY REF LAST)...
+            crate::ds::Staged::Commit { epoch, external, committer, committer_identity, removed, added, members, proposals, path_credential } => {
+                // commit EPOCH EXTERNAL COMMITTER_LEAF COMMITTER "REMOVED" MEMBERS
+                //   PATH_CREDENTIAL N (KIND FROM INDEX BYREF LEAF CREDENTIAL)*N (IDENTITY REF LAST)...
                 let mut out = vec![
                     b"commit".to_vec(),
                     dec(epoch),
@@ -104,7 +105,17 @@ fn dispatch_service(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
                     committer_identity,
                     removed.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ").into_bytes(),
                     dec(members as u64),
+                    path_credential.unwrap_or_default(),
+                    dec(proposals.len() as u64),
                 ];
+                for p in proposals {
+                    out.push(p.kind.into_bytes());
+                    out.push(p.from.word().as_bytes().to_vec());
+                    out.push(p.from.index().map(|i| dec(u64::from(i))).unwrap_or_default());
+                    out.push(vec![if p.by_reference { b'1' } else { b'0' }]);
+                    out.push(p.leaf.map(|l| dec(u64::from(l))).unwrap_or_default());
+                    out.push(p.credential.unwrap_or_default());
+                }
                 for a in added {
                     out.push(a.identity);
                     out.push(a.key_package_ref.unwrap_or_default());
@@ -112,18 +123,20 @@ fn dispatch_service(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
                 }
                 out
             }
-            crate::ds::Staged::Proposal { kind, from, leaf } => vec![
+            crate::ds::Staged::Proposal { kind, from, leaf, credential } => vec![
                 b"proposal".to_vec(),
                 kind.into_bytes(),
                 from.word().as_bytes().to_vec(),
                 from.index().map(|i| dec(u64::from(i))).unwrap_or_default(),
                 leaf.map(|l| dec(u64::from(l))).unwrap_or_default(),
+                credential.unwrap_or_default(),
             ],
         },
         "service_accept" => {
             let info = args.get(2).copied().filter(|t| !t.is_empty());
             let tree = args.get(3).copied().filter(|t| !t.is_empty());
-            vec![dec(service.accept(arg(args, 1)?, info, tree)?)]
+            let signer = args.get(4).copied().filter(|t| !t.is_empty());
+            vec![dec(service.accept_signed(arg(args, 1)?, info, tree, signer)?)]
         }
         "service_discard" => {
             service.discard(arg(args, 1)?)?;
@@ -350,6 +363,12 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             let (packages, leaves) = packages_and_leaves(args)?;
             let (commit, welcome, info) = device.commit_ds(arg(args, 1)?, &packages, &leaves)?;
             vec![commit, welcome.unwrap_or_default(), info]
+        }
+        "commit_hostile" => {
+            // commit_hostile H GROUP gce|psk|swap:IDENTITY -> COMMIT GROUPINFO (tests only)
+            let what = std::str::from_utf8(arg(args, 2)?).map_err(|_| Error("not UTF-8".into()))?;
+            let (commit, info) = device.commit_hostile(arg(args, 1)?, what)?;
+            vec![commit, info]
         }
         "discard_keeping" => {
             device.discard_keeping(arg(args, 1)?, args.get(2).is_some_and(|a| *a == b"1"))?;

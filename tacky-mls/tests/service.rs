@@ -165,7 +165,7 @@ fn proposals_are_staged_with_their_kind_and_held() {
     let bob_leaf = leaf_of(&svc, &ident("bob", 2));
     let leave = bob.self_remove(G).unwrap();
     match svc.stage(&leave).unwrap() {
-        Staged::Proposal { kind, from, leaf } => assert_eq!((kind.as_str(), from, leaf), ("self_remove", Origin::Member(bob_leaf), None)),
+        Staged::Proposal { kind, from, leaf, .. } => assert_eq!((kind.as_str(), from, leaf), ("self_remove", Origin::Member(bob_leaf), None)),
         v => panic!("{v:?}"),
     }
     assert!(svc.held(G).unwrap().is_empty(), "staged, not held");
@@ -232,4 +232,64 @@ fn the_state_saved_is_loaded_by_another_instance() {
     standby.forget(G);
     assert!(!standby.has(G));
     assert!(standby.load(b"{}").is_err());
+}
+
+/// The A7 review's H1: what a commit carries is reported whole, so the
+/// service's policy can refuse an inline Remove of another's leaf, a
+/// GroupContextExtensions change, a PreSharedKey and a credential swap.
+#[test]
+fn a_commit_reports_every_proposal_it_carries_and_the_path_credential() {
+    let (mut svc, alice, bob) = alice_bob();
+    let bob_leaf = leaf_of(&svc, &ident("bob", 2));
+    let kinds = |s: &Staged| match s {
+        Staged::Commit { proposals, .. } => proposals.iter().map(|p| (p.kind.clone(), p.by_reference, p.leaf)).collect::<Vec<_>>(),
+        v => panic!("{v:?}"),
+    };
+    // An inline Remove of bob's leaf.
+    let (c, _, _) = alice.commit_ds(G, &[], &[bob_leaf]).unwrap();
+    let st = svc.stage(&c).unwrap();
+    assert_eq!(kinds(&st), vec![("remove".to_string(), false, Some(bob_leaf))]);
+    svc.discard(G).unwrap();
+    alice.discard(G).unwrap();
+    // external_senders dropped by a GroupContextExtensions proposal.
+    let (c, _) = alice.commit_hostile(G, "gce").unwrap();
+    assert_eq!(kinds(&svc.stage(&c).unwrap())[0].0, "group_context_extensions");
+    svc.discard(G).unwrap();
+    alice.discard(G).unwrap();
+    // An external PSK nobody else has.
+    let (c, _) = alice.commit_hostile(G, "psk").unwrap();
+    assert_eq!(kinds(&svc.stage(&c).unwrap())[0].0, "psk");
+    svc.discard(G).unwrap();
+    alice.discard(G).unwrap();
+    // A credential swap in the update path.
+    let (c, _) = alice.commit_hostile(G, "swap:mallory@example.org/9/sig").unwrap();
+    match svc.stage(&c).unwrap() {
+        Staged::Commit { path_credential, proposals, .. } => {
+            assert_eq!(path_credential.as_deref(), Some(b"mallory@example.org/9/sig".as_slice()));
+            assert!(proposals.is_empty());
+        }
+        v => panic!("{v:?}"),
+    }
+    svc.discard(G).unwrap();
+    alice.discard(G).unwrap();
+    // A held proposal comes by reference; an Update carries its credential.
+    let leave = bob.self_remove(G).unwrap();
+    svc.stage(&leave).unwrap();
+    svc.accept(G, None, None).unwrap();
+    alice.process(&leave).unwrap();
+    let (c, _, _) = alice.commit_ds(G, &[], &[]).unwrap();
+    assert_eq!(kinds(&svc.stage(&c).unwrap()), vec![("self_remove".to_string(), true, None)]);
+}
+
+/// The A7 review's L1: a GroupInfo without external_pub is refused, and the
+/// signer of an adopted one must be a leaf naming the committer.
+#[test]
+fn a_group_info_must_be_joinable_and_signed_by_the_committer() {
+    let (mut svc, alice, _bob) = alice_bob();
+    let (c, _, gi) = alice.commit_ds(G, &[], &[]).unwrap();
+    svc.stage(&c).unwrap();
+    let e = svc.accept_signed(G, Some(&gi), None, Some(b"bob@example.org")).unwrap_err();
+    assert!(e.0.starts_with("invalid-group-info:"), "{e}");
+    svc.stage(&c).unwrap();
+    assert_eq!(svc.accept_signed(G, Some(&gi), None, Some(b"alice@example.org")).unwrap(), 2);
 }
