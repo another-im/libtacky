@@ -4979,7 +4979,9 @@ snit::type tacky_message {
             if {![$self KnownRoom $chat]
                     && [$messagestore count ${chat}?join message] == 0} continue
             set relayed 1
-            foreach r [InviteRowsOf [$messagestore inviteRows] $chat] {
+            # The chat's own invites, by the chat (onlySelfInvites said it
+            # holds nothing else): never every invite of the account again.
+            foreach r [$messagestore selfInviteRowsOf $chat] {
                 set node [RawNode [dict get $r raw_xml]]
                 if {$node eq "" || [$self InviteChat $node] ne "${chat}?join"} {
                     set relayed 0
@@ -15377,11 +15379,6 @@ proc RawNode {xml} {
     if {$xml eq "" || [catch {::tacky::core::xml::parse \
             "<w xmlns='jabber:client'>$xml</w>"} wrap]} { return "" }
     lindex [dict getdef $wrap children {}] 0
-}
-
-# Of rows ({chat_jid ...} dicts), those of $chat.
-proc InviteRowsOf {rows chat} {
-    lmap r $rows { if {[dict get $r chat_jid] ne $chat} continue; set r }
 }
 
 # A room invite's stanza as it is kept (raw_xml, the XML view), since 1.2.6:
