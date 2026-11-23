@@ -3348,13 +3348,16 @@ snit::type tacky_messagestore {
 
     # The caption rows not folded yet whose attach-to names one of $ids:
     # a media row stored after its caption (an archive walked backwards).
+    # `+timestamp`: sorted after the lookup, so SQLite takes
+    # chat_message_attach_to and never walks the chat by its key to skip
+    # the sort (once per stored file message, it read the whole chat).
     method looseCaptions {chatJid ids} {
         set out {}
         foreach id [lsort -unique $ids] {
             if {$id eq ""} continue
             lappend out {*}[Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND kind='message' AND attach_to != '' AND attach_to=$id
-                AND attached_ts=0 ORDER BY timestamp}]
+                AND attached_ts=0 ORDER BY +timestamp}]
         }
         return $out
     }
