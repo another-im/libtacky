@@ -82,6 +82,40 @@ test store-upgrade-an-empty-older-store-is-told-nothing \
         su_reopen
     } -result {{} 3 1}
 
+# A store from before 1.3.0 also lacks chat_message's transferred_from and
+# reply_fallback. chat_message is STRICT, so each ADD COLUMN makes SQLite
+# read the whole table (its quick_check): as long as an index build on a
+# big store, and before 1.3.0-rc1's first <Upgrading>, so the host showed
+# nothing for it. Each is told as a piece of the step `columns`, before
+# the indexes.
+proc su_pre13_store {n} {
+    su_old_store $n
+    tacky_store create ::su_s -path [su_path]
+    [::su_s db] eval {
+        DROP INDEX chat_message_unread;
+        ALTER TABLE chat_message DROP COLUMN transferred_from;
+        ALTER TABLE chat_message DROP COLUMN reply_fallback;
+    }
+    ::su_s destroy
+}
+
+test store-upgrade-the-columns-added-are-told-before-the-indexes \
+    {a store with messages and without the columns 1.3.0 added is told columns 0 2, 1 2, 2 2 before the index it lacks, and has the columns after} \
+    -setup { su_pre13_store 50 } -cleanup { su_clean } -body {
+        set r [su_reopen]
+        tacky_store create ::su_s -path [su_path]
+        set cols [[::su_s db] eval {SELECT name FROM pragma_table_info('chat_message')
+            WHERE name IN ('transferred_from', 'reply_fallback') ORDER BY name}]
+        ::su_s destroy
+        list {*}$r $cols
+    } -result {{{columns 0 2} {columns 1 2} {columns 2 2} {indexes 0 1} {indexes 1 1}} 3 1 {reply_fallback transferred_from}}
+
+test store-upgrade-columns-added-to-an-empty-store-are-told-nothing \
+    {the same store without messages adds the columns and tells nothing} \
+    -setup { su_pre13_store 0 } -cleanup { su_clean } -body {
+        su_reopen
+    } -result {{} 3 1}
+
 test store-upgrade-a-failing-callback-does-not-fail-the-open \
     {an -onupgrade callback that raises is logged; the store opens with its indexes} \
     -setup { su_old_store 20 } -cleanup { su_clean; rename su_raise {} } -body {

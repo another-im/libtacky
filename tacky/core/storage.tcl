@@ -1804,16 +1804,29 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         variable WIRE_ID_COLUMNS; variable WIRE_ID_INDEX
         variable MODERATION_COLUMNS; variable TRANSFER_COLUMNS
         variable REPLY_FALLBACK_COLUMNS
+        # chat_message is STRICT, so each column added makes SQLite read the
+        # whole table (ADD COLUMN's quick_check): as long as an index build
+        # on a big store. Told to PROGRESS as the step `columns`, a piece
+        # each, before the indexes, as BuildMissingIndexes tells those; not
+        # for a store without messages.
+        set addCols {}
+        foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
+                               $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
+                               $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
+                               $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS \
+                               $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS] {
+            if {$col ni $have} { lappend addCols $col $def }
+        }
+        set colTotal [expr {[llength $addCols] / 2}]
+        set colProgress [expr {$colTotal && [$db exists {SELECT 1 FROM chat_message}] ? $progress : ""}]
         $db transaction immediate {
-            foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
-                                   $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
-                                   $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
-                                   $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS \
-                                   $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS] {
-                if {$col ni $have} {
-                    $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
-                }
+            set colDone 0
+            foreach {col def} $addCols {
+                TellUpgrade $colProgress columns $colDone $colTotal
+                $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
+                incr colDone
             }
+            if {$colTotal} { TellUpgrade $colProgress columns $colDone $colTotal }
             # chat_message_unread before transferred_from (1.3.0): made again.
             set unreadSql [$db onecolumn {SELECT sql FROM sqlite_master
                                           WHERE type = 'index' AND name = 'chat_message_unread'}]
