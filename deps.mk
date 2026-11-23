@@ -896,6 +896,7 @@ $(EXT_DIR)/mls/tackymls.so: $(EXT_SRC)/mls/mls.c $(TACKY_MLS_DIR)/include/tacky_
 test-mls: mls
 	$(CARGO) test --manifest-path $(TACKY_MLS_DIR)/Cargo.toml $(CARGO_LOCKED)
 	$(TCLSH9) $(EXT_SRC)/mls/tests/test_mls.tcl $(abspath $(EXT_DIR)/mls)
+	$(TCLSH9) $(EXT_SRC)/mls/tests/test_mls_ds.tcl $(abspath $(EXT_DIR)/mls)
 
 ## otr: the `tackyotr` Tcl 9 extension over tacky-otr -> _build/ext/otr/
 ##   OTR version 3's cryptography (ext/otr/README.md), the commands

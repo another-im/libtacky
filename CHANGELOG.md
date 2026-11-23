@@ -102,6 +102,29 @@ Tests
   timing it, and the bench harness (tests/client/bench_perf_*.tcl,
   perfbench.sh, Rust benches `#[ignore]`d), never in the gate.
 
+Build
+- `WITH_MLS` is on by default (MLS for MUX channels and rooms), and every
+  build carries it: iOS (platforms/ios.mk `mls_of`, the Makefile's
+  `IOS_MLS_A` and its binding rule), Windows (platforms/windows.mk
+  `mls-win`, `WIN_MLS_A`) and the browser (platforms/wasm.mk: tacky-mls
+  with OpenMLS's `js` feature on wasm32, `libtacky_mls.a` and
+  `tackymls.o` in dist/wasm) beside the native and Android builds.
+  `WITH_MLS=0` leaves it out as before.
+
+Internal
+- tacky-mls: the service as Delivery Service
+  (`https://ns.another.im/mls/1`, module `ds`): the device's side of a
+  service's group (`create_ds`, `create_ds_raw` from the service's
+  published external sender, `group_info`, `ratchet_tree`,
+  `join_external` with the SelfRemoves it takes up, `join_ds`,
+  `self_remove`, `commit_ds` keeping the proposals held, `commit_pending`,
+  `discard_keeping`, `pending_proposals`, `external_senders`,
+  `export_secret`; `inspect_group_info` and `external_sender` without a
+  device) and the service's (`service_*`). Every key package's leaf
+  supports SelfRemove now; an external proposal other than a Remove, and
+  an external join proposal, is refused and not kept; `process` says a
+  proposal's kind, sender and leaf, and whether a commit was external.
+
 Rigs
 - with_ejabberd.sh: an s2s listener on the loopback (`XMPP_S2S_PORT`,
   the client port plus 47) and `mod_s2s_dialback`; a peer rig on this host

@@ -33,6 +33,13 @@ tls_codec = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# OpenMLS refuses any wasm32 target without its `js` feature
+# (lib.rs compile_error!), which brings web-time (std::time re-exported off
+# wasm32-unknown-unknown, so Emscripten's clock) and getrandom 0.4's
+# wasm_js (inert on Emscripten, which takes getentropy).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+openmls = { version = "0.9", features = ["js"] }
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"

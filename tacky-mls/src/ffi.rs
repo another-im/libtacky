@@ -27,6 +27,63 @@ fn devices() -> &'static Mutex<(u64, HashMap<u64, Device>)> {
     DEVICES.get_or_init(|| Mutex::new((0, HashMap::new())))
 }
 
+fn services() -> &'static Mutex<(u64, HashMap<u64, crate::ds::Service>)> {
+    static SERVICES: OnceLock<Mutex<(u64, HashMap<u64, crate::ds::Service>)>> = OnceLock::new();
+    SERVICES.get_or_init(|| Mutex::new((0, HashMap::new())))
+}
+
+/// The service's operations, `service_*` (crate::ds::Service, the MUX
+/// component as Delivery Service), over services kept under their own
+/// numbers.
+fn dispatch_service(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
+    let mut held = services().lock().map_err(|_| Error("the services' lock is poisoned".into()))?;
+    let dec = |n: u64| n.to_string().into_bytes();
+    if op == "service_new" {
+        let service = crate::ds::Service::new(arg(args, 0)?)?;
+        held.0 += 1;
+        let id = held.0;
+        held.1.insert(id, service);
+        return Ok(vec![dec(id)]);
+    }
+    let service = held.1.get_mut(&number(arg(args, 0)?)?).ok_or_else(|| Error("no such service".into()))?;
+    Ok(match op {
+        "service_free" => {
+            let id = number(arg(args, 0)?)?;
+            held.1.remove(&id);
+            vec![]
+        }
+        "service_signature_key" => vec![service.signature_key()],
+        "service_track" => {
+            let tree = args.get(2).copied().filter(|t| !t.is_empty());
+            let (group, epoch) = service.track(arg(args, 1)?, tree)?;
+            vec![group, dec(epoch)]
+        }
+        "service_epoch" => vec![dec(service.epoch(arg(args, 1)?)?)],
+        "service_leaves" => service
+            .leaves(arg(args, 1)?)?
+            .into_iter()
+            .flat_map(|(index, identity, key)| [dec(u64::from(index)), identity, key])
+            .collect(),
+        "service_check" => match service.check(arg(args, 1)?)? {
+            crate::ds::Verdict::Commit { epoch, external, removed, added } => {
+                let mut out = vec![b"commit".to_vec(), dec(epoch), vec![if external { b'1' } else { b'0' }]];
+                out.push(removed.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ").into_bytes());
+                out.extend(added);
+                out
+            }
+            crate::ds::Verdict::Proposal => vec![b"proposal".to_vec()],
+        },
+        "service_remove" => {
+            let leaf = u32::try_from(number(arg(args, 2)?)?).map_err(|_| Error("not a leaf".into()))?;
+            let index = match args.get(3) { Some(a) => u32::try_from(number(a)?).map_err(|_| Error("not an index".into()))?, None => 0 };
+            let proposal = service.remove(arg(args, 1)?, leaf, index)?;
+            service.check(&proposal)?;
+            vec![proposal]
+        }
+        _ => return Err(Error(format!("no such operation: {op}"))),
+    })
+}
+
 fn number(bytes: &[u8]) -> Result<u64, Error> {
     std::str::from_utf8(bytes).ok().and_then(|s| s.parse().ok()).ok_or_else(|| Error("not a handle".into()))
 }
@@ -35,7 +92,24 @@ fn arg<'a>(args: &'a [&'a [u8]], i: usize) -> Result<&'a [u8], Error> {
     args.get(i).copied().ok_or_else(|| Error("too few arguments".into()))
 }
 
+/// `N KEYPACKAGE*N LEAF...` from the third argument on.
+fn packages_and_leaves(args: &[&[u8]]) -> Result<(Vec<Vec<u8>>, Vec<u32>), Error> {
+    let n = usize::try_from(number(arg(args, 2)?)?).map_err(|_| Error("not a count".into()))?;
+    let packages: Vec<Vec<u8>> = args.iter().skip(3).take(n).map(|a| a.to_vec()).collect();
+    if packages.len() != n {
+        return Err(Error("too few arguments".into()));
+    }
+    let mut leaves = Vec::new();
+    for a in args.iter().skip(3 + n) {
+        leaves.push(u32::try_from(number(a)?).map_err(|_| Error("not a leaf".into()))?);
+    }
+    Ok((packages, leaves))
+}
+
 fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
+    if op.starts_with("service_") {
+        return dispatch_service(op, args);
+    }
     let mut held = devices().lock().map_err(|_| Error("the devices' lock is poisoned".into()))?;
     let dec = |n: u64| n.to_string().into_bytes();
     let flag = |b: bool| vec![if b { b'1' } else { b'0' }];
@@ -63,6 +137,16 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
         }
         "key_package_ref" => return Ok(vec![Device::key_package_ref(arg(args, 0)?)?]),
         "welcome_refs" => return Device::welcome_refs(arg(args, 0)?),
+        "external_sender" => return Ok(vec![crate::ds::external_sender(arg(args, 0)?, arg(args, 1)?)?]),
+        "inspect_group_info" => {
+            // inspect_group_info GROUPINFO ?TREE? -> GROUP EPOCH SIGNER N SENDER*N (LEAF IDENTITY KEY)...
+            let tree = args.get(1).copied().filter(|t| !t.is_empty());
+            let view = crate::ds::inspect_group_info(arg(args, 0)?, tree)?;
+            let mut out = vec![view.group_id, dec(view.epoch), dec(u64::from(view.signer)), dec(view.external_senders.len() as u64)];
+            out.extend(view.external_senders);
+            out.extend(view.leaves.into_iter().flat_map(|(index, identity, key)| [dec(u64::from(index)), identity, key]));
+            return Ok(out);
+        }
         "peek" => {
             let (group, epoch, handshake) = Device::peek(arg(args, 0)?)?;
             return Ok(vec![group, dec(epoch), flag(handshake)]);
@@ -96,15 +180,7 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
         "own_leaf" => vec![dec(u64::from(device.own_leaf(arg(args, 1)?)?))],
         "commit" => {
             // commit H GROUP N KEYPACKAGE*N LEAF...
-            let n = number(arg(args, 2)?)? as usize;
-            let packages: Vec<Vec<u8>> = args.iter().skip(3).take(n).map(|a| a.to_vec()).collect();
-            if packages.len() != n {
-                return Err(Error("too few arguments".into()));
-            }
-            let mut leaves = Vec::new();
-            for a in args.iter().skip(3 + n) {
-                leaves.push(u32::try_from(number(a)?).map_err(|_| Error("not a leaf".into()))?);
-            }
+            let (packages, leaves) = packages_and_leaves(args)?;
             let (commit, welcome) = device.commit(arg(args, 1)?, &packages, &leaves)?;
             vec![commit, welcome.unwrap_or_default()]
         }
@@ -135,9 +211,66 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
         "encrypt" => vec![device.encrypt(arg(args, 1)?, arg(args, 2)?)?],
         "process" => match device.process(arg(args, 1)?)? {
             Processed::Application { sender, plaintext } => vec![b"application".to_vec(), sender, plaintext],
-            Processed::Commit { epoch, active, committer } => vec![b"commit".to_vec(), dec(epoch), flag(active), committer],
-            Processed::Proposal => vec![b"proposal".to_vec()],
+            Processed::Commit { epoch, active, committer, external } => {
+                vec![b"commit".to_vec(), dec(epoch), flag(active), committer, flag(external)]
+            }
+            Processed::Proposal { kind, from, leaf } => vec![
+                b"proposal".to_vec(),
+                kind.into_bytes(),
+                from.into_bytes(),
+                leaf.map(|l| dec(u64::from(l))).unwrap_or_default(),
+            ],
         },
+        // The service's groups (https://ns.another.im/mls/1, crate::ds).
+        "create_ds" => {
+            // create_ds H GROUP (SENDER_IDENTITY SENDER_KEY)...
+            let rest = &args[2.min(args.len())..];
+            if rest.len() % 2 != 0 {
+                return Err(Error("external senders come in pairs".into()));
+            }
+            let senders: Vec<(Vec<u8>, Vec<u8>)> = rest.chunks(2).map(|c| (c[0].to_vec(), c[1].to_vec())).collect();
+            device.create_ds(arg(args, 1)?, &senders)?;
+            vec![]
+        }
+        "create_ds_raw" => {
+            // create_ds_raw H GROUP EXTERNAL_SENDER...
+            let senders: Vec<Vec<u8>> = args.iter().skip(2).map(|a| a.to_vec()).collect();
+            device.create_ds_raw(arg(args, 1)?, &senders)?;
+            vec![]
+        }
+        "key_package_ds" => vec![device.key_package_ds()?],
+        "external_senders" => device.external_senders(arg(args, 1)?)?,
+        "group_info" => vec![device.group_info(arg(args, 1)?, args.get(2).is_none_or(|a| *a != b"0"))?],
+        "ratchet_tree" => vec![device.ratchet_tree(arg(args, 1)?)?],
+        "join_external" => {
+            // join_external H GROUPINFO GROUP ?TREE? ?SELFREMOVE...?
+            let tree = args.get(3).copied().filter(|t| !t.is_empty());
+            let removes: Vec<Vec<u8>> = args.iter().skip(4).map(|a| a.to_vec()).collect();
+            vec![device.join_external_with(arg(args, 1)?, tree, arg(args, 2)?, &removes)?]
+        }
+        "join_ds" => vec![device.join_ds(arg(args, 1)?, arg(args, 2)?)?],
+        "self_remove" => vec![device.self_remove(arg(args, 1)?)?],
+        "commit_pending" => {
+            let (commit, welcome) = device.commit_pending(arg(args, 1)?)?;
+            vec![commit, welcome.unwrap_or_default()]
+        }
+        "commit_ds" => {
+            // commit_ds H GROUP N KEYPACKAGE*N LEAF...
+            let (packages, leaves) = packages_and_leaves(args)?;
+            let (commit, welcome) = device.commit_ds(arg(args, 1)?, &packages, &leaves)?;
+            vec![commit, welcome.unwrap_or_default()]
+        }
+        "discard_keeping" => {
+            device.discard_keeping(arg(args, 1)?, args.get(2).is_some_and(|a| *a == b"1"))?;
+            vec![]
+        }
+        "pending_proposals" => vec![dec(device.pending_proposals(arg(args, 1)?)? as u64)],
+        "export_secret" => {
+            // export_secret H GROUP LABEL CONTEXT LENGTH
+            let label = std::str::from_utf8(arg(args, 2)?).map_err(|_| Error("the label is not UTF-8".into()))?;
+            let length = usize::try_from(number(arg(args, 4)?)?).map_err(|_| Error("not a length".into()))?;
+            vec![device.export_secret(arg(args, 1)?, label, arg(args, 3)?, length)?]
+        }
         _ => return Err(Error(format!("no such operation: {op}"))),
     })
 }

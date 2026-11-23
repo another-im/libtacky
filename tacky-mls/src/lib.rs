@@ -19,13 +19,14 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "capi")]
 pub mod ffi;
+pub mod ds;
 
 /// The one ciphersuite spoken: the RFC's mandatory one.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
 /// How many epochs back a message is still opened: a message sent just
 /// before a commit, which the room relays just after it.
-const PAST_EPOCHS: usize = 8;
+pub(crate) const PAST_EPOCHS: usize = 8;
 
 /// Why an operation failed, in words for a log.
 #[derive(Debug)]
@@ -39,7 +40,7 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> Error + '_ {
+pub(crate) fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> Error + '_ {
     move |e| Error(format!("{what}: {e:?}"))
 }
 
@@ -69,9 +70,21 @@ pub enum Processed {
         active: bool,
         /// Who committed it: their credential's identity.
         committer: Vec<u8>,
+        /// Whether the committer joined by it (an external commit, RFC 9420 §12.4.3.2).
+        external: bool,
     },
-    /// A proposal, kept for a later commit.
-    Proposal,
+    /// A proposal, kept for a later commit: its kind (`remove`,
+    /// `self_remove`, `update`, ...), who sent it (`member:LEAF`, or
+    /// `external:INDEX` into the group's external_senders) and the leaf a
+    /// Remove names. An external proposal is kept only when it is a Remove.
+    Proposal {
+        /// The proposal's type, in words.
+        kind: String,
+        /// `member:LEAF` or `external:INDEX` (into external_senders).
+        from: String,
+        /// The leaf a Remove removes.
+        leaf: Option<u32>,
+    },
 }
 
 /// One device's MLS state.
@@ -198,9 +211,10 @@ impl Device {
     pub fn key_package_with(&self, last_resort: bool) -> Result<(Vec<u8>, Vec<u8>), Error> {
         // The leaf states it understands the last-resort extension, which a
         // last-resort package carries (a package carrying an extension its
-        // own leaf does not list does not validate).
-        let mut builder = KeyPackage::builder()
-            .leaf_node_capabilities(Capabilities::new(None, None, Some(&[ExtensionType::LastResort]), None, None));
+        // own leaf does not list does not validate), and SelfRemove, which a
+        // group with the service as Delivery Service requires of every leaf
+        // (https://ns.another.im/mls/1); a room's group (mls/0) ignores it.
+        let mut builder = KeyPackage::builder().leaf_node_capabilities(ds::ds_capabilities());
         if last_resort {
             builder = builder.mark_as_last_resort();
         }
@@ -320,14 +334,7 @@ impl Device {
     /// is); with neither, an empty commit whose path alone refreshes this
     /// device's leaf (RFC 9420 §12.4). Pending, as [`Device::add`]'s.
     pub fn commit(&self, group_id: &[u8], key_packages: &[Vec<u8>], remove: &[u32]) -> Result<(Vec<u8>, Option<Vec<u8>>), Error> {
-        let mut packages = Vec::with_capacity(key_packages.len());
-        for bytes in key_packages {
-            let message = MlsMessageIn::tls_deserialize_exact(bytes).map_err(err("a key package"))?;
-            let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
-                return Err(Error("not a key package".into()));
-            };
-            packages.push(package.validate(self.provider.crypto(), ProtocolVersion::Mls10).map_err(err("a key package"))?);
-        }
+        let packages = Self::packages_in(&self.provider, key_packages)?;
         let bundle = self.with(group_id, |group| {
             if remove.contains(&group.own_leaf_index().u32()) {
                 return Err(Error("a device cannot remove itself".into()));
@@ -351,6 +358,19 @@ impl Device {
             None => None,
         };
         Ok((commit.tls_serialize_detached().map_err(err("writing the commit"))?, welcome))
+    }
+
+    /// Key packages read and validated.
+    fn packages_in(provider: &OpenMlsRustCrypto, key_packages: &[Vec<u8>]) -> Result<Vec<KeyPackage>, Error> {
+        let mut packages = Vec::with_capacity(key_packages.len());
+        for bytes in key_packages {
+            let message = MlsMessageIn::tls_deserialize_exact(bytes).map_err(err("a key package"))?;
+            let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
+                return Err(Error("not a key package".into()));
+            };
+            packages.push(package.validate(provider.crypto(), ProtocolVersion::Mls10).map_err(err("a key package"))?);
+        }
+        Ok(packages)
     }
 
     /// Forget the group: this device is out of it (it dropped a group the
@@ -377,8 +397,18 @@ impl Device {
 
     /// Drop this device's own pending commit: another one came first.
     pub fn discard(&self, group_id: &[u8]) -> Result<(), Error> {
+        self.discard_keeping(group_id, false)
+    }
+
+    /// [`Device::discard`], the proposals this device holds kept when
+    /// `keep_proposals`: a commit the service refused for something other
+    /// than its epoch (the proposals it took up are still due).
+    pub fn discard_keeping(&self, group_id: &[u8], keep_proposals: bool) -> Result<(), Error> {
         self.with(group_id, |group| {
             group.clear_pending_commit(self.provider.storage()).map_err(err("discarding"))?;
+            if keep_proposals {
+                return Ok(());
+            }
             group.clear_pending_proposals(self.provider.storage()).map_err(err("discarding"))
         })
     }
@@ -389,12 +419,16 @@ impl Device {
     /// package it was made for, so a caller restores the store after one
     /// it does not take.
     fn stage(&self, welcome: &[u8], group_id: &[u8]) -> Result<StagedWelcome, Error> {
+        self.stage_with(welcome, group_id, &Self::join_config())
+    }
+
+    pub(crate) fn stage_with(&self, welcome: &[u8], group_id: &[u8], config: &MlsGroupJoinConfig) -> Result<StagedWelcome, Error> {
         let message = MlsMessageIn::tls_deserialize_exact(welcome).map_err(err("the welcome"))?;
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(Error("not a welcome".into()));
         };
         let processed =
-            ProcessedWelcome::new_from_welcome(&self.provider, &Self::join_config(), welcome).map_err(err("the welcome"))?;
+            ProcessedWelcome::new_from_welcome(&self.provider, config, welcome).map_err(err("the welcome"))?;
         if processed.unverified_group_info().group_id().as_slice() != group_id {
             return Err(Error("the welcome is for another group".into()));
         }
@@ -477,17 +511,37 @@ impl Device {
         self.with(&id, |group| {
             let processed = group.process_message(&self.provider, protocol).map_err(err("opening"))?;
             let sender = processed.credential().serialized_content().to_vec();
+            let external = matches!(processed.sender(), Sender::NewMemberCommit);
             match processed.into_content() {
                 ProcessedMessageContent::ApplicationMessage(m) => Ok(Processed::Application { sender, plaintext: m.into_bytes() }),
                 ProcessedMessageContent::StagedCommitMessage(staged) => {
                     group.merge_staged_commit(&self.provider, *staged).map_err(err("applying the commit"))?;
-                    Ok(Processed::Commit { epoch: group.epoch().as_u64(), active: group.is_active(), committer: sender })
+                    Ok(Processed::Commit { epoch: group.epoch().as_u64(), active: group.is_active(), committer: sender, external })
                 }
                 ProcessedMessageContent::ProposalMessage(p) => {
+                    let from = match p.sender() {
+                        Sender::Member(l) => format!("member:{}", l.u32()),
+                        Sender::External(i) => format!("external:{}", ds::sender_index(i)),
+                        other => format!("{other:?}"),
+                    };
+                    let (kind, leaf) = match p.proposal() {
+                        Proposal::Remove(r) => ("remove".to_string(), Some(r.removed().u32())),
+                        Proposal::SelfRemove => ("self_remove".to_string(), None),
+                        other => (format!("{:?}", other.proposal_type()).to_lowercase(), None),
+                    };
+                    // The service is an external sender for Removes only
+                    // (https://ns.another.im/mls/1 §8): any other external
+                    // proposal (an Add: a ghost device) is refused and never
+                    // kept. OpenMLS itself would keep it.
+                    if matches!(p.sender(), Sender::External(_)) && kind != "remove" {
+                        return Err(Error(format!("an external {kind} proposal is refused")));
+                    }
                     group.store_pending_proposal(self.provider.storage(), *p).map_err(err("keeping the proposal"))?;
-                    Ok(Processed::Proposal)
+                    Ok(Processed::Proposal { kind, from, leaf })
                 }
-                ProcessedMessageContent::ExternalJoinProposalMessage(_) => Ok(Processed::Proposal),
+                // A new member asking to be added (an external Add of itself):
+                // refused as any external Add is.
+                ProcessedMessageContent::ExternalJoinProposalMessage(_) => Err(Error("an external join proposal is refused".into())),
                 // This device's own message or pending commit, handed back:
                 // the caller knows its own (it matches its pending commit
                 // and remembers what it sealed).
