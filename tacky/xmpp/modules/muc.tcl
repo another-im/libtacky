@@ -2999,6 +2999,27 @@ snit::type tacky_muc {
     # so the invite reads pending still (the refusal logged).
     method AcceptInviteAs {room jid password stanza} {
         if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
+        # A MUX channel hides itself from whoever is not in its room yet
+        # (its disco#info answers item-not-found), so an invitation to an
+        # MLS channel (mls channel_invite: the channel's JID and a token
+        # scoped to it) cannot be told from a XEP-0045 room by its info:
+        # joined as one, it was refused "No such room" and nothing ever
+        # reached the channel's group. A channel's JID is room.chan@service
+        # (mux-0 §2): the token is shown to the service first (preview,
+        # which answers strangers), and a service that knows it is a MUX
+        # one, the room's native join redeems it.
+        if {$stanza ne "" && [xsearch $stanza -get @type] eq "error" && [$client has mux]
+                && [regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $room -> rlocal domain]} {
+            set r [jid norm $rlocal@$domain]
+            jlog inform "muc: the invite to $room: its info was refused ([dict get [stanza_error $stanza] condition]); asking whether it is a channel of the MUX room $r"
+            $client mux preview -room $room -token $password \
+                -command [mymethod AcceptChannelInvite $room $jid $password $r] \
+                -onerror [list apply {{client jid password room text} {
+                    jlog inform "muc: the invite to $room is no MUX channel's ($text): joined as a room"
+                    $client bookmarks item -jid $jid -autojoin 1 -password $password
+                }} $client $jid $password $room]
+            return
+        }
         # An invitation to a MUX channel with requirements (an MLS channel,
         # since 1.3.0-rc1: no XEP-0045 face): the room's native join with
         # the token and the channel subscribed, then this device's own
@@ -3023,6 +3044,23 @@ snit::type tacky_muc {
             return
         }
         $client bookmarks item -jid $jid -autojoin 1 -password $password
+    }
+
+    # A MUX channel's invitation the service recognised (its preview
+    # answered): the room R joined natively with the token and the channel
+    # subscribed, then the channel's group joined by this device's own
+    # external commit when it is an MLS channel (channel_join asks its
+    # disco#info, which a member now gets).
+    method AcceptChannelInvite {c jid password r preview} {
+        jlog inform "muc: the invite to $c is to a channel of the MUX room $r: joining the room"
+        $client mux join -room $r -token $password -subscriptions [list $c all] \
+            -command [list apply {{client c r joined} {
+                catch {$client bookmarks item -jid $r -autojoin 1 -password ""}
+                if {[$client has mls] && [catch {$client mls channel_join -jid $c} err]} {
+                    jlog warn "muc: the invite to $c: its MLS group was not joined: $err"
+                }
+            }} $client $c $r] \
+            -onerror [mymethod AcceptInviteRefused $c]
     }
 
     method AcceptInviteRefused {room text} {
