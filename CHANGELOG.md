@@ -179,6 +179,10 @@ Host-visible
   `<Connected>`, `account disconnected`, AccountInfo `disconnected`.
 
 Fixes
+- A MUX voice channel's call on the page's media (`-media remote`, the
+  web client) never connected: the page's reports for the channel's two
+  pcs (its offer, answer and candidates) were dropped as no call's
+  (calls.tcl RemotePc asked matrixrtc only), so the SFU never got them.
 - A chat read here is read on Telegram too (#53): receipts and
   `displayed` markers also go to a user of a gateway the account is
   registered with (its domain a roster item at to or both, and saying it

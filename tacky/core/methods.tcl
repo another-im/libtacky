@@ -1010,7 +1010,7 @@ namespace eval ::tacky::core::wire {
         geoloc/set_allowed {jids list}
         groupcall/join {video bool}
         groupcall/set_mute {enabled bool}
-        groupcall/set_screen_share {enabled bool}
+        groupcall/set_screen_share {audio bool enabled bool}
         groupcall/set_video {on bool}
         groupcall/start {video bool}
         groupcall/watch_stream {enabled bool}
