@@ -77,6 +77,15 @@ Rigs
   (`server_unfriend`): an earlier suite on the same rig could leave them
   mutual contacts.
 
+Tests
+- tacky-crypto's generator tests say what they guard and test our code:
+  a failing generator (before or after a partial write) is
+  `Error::Random` and `TACKY_CRYPTO_E_RANDOM` through a test-only seam
+  (release builds call getrandom as before), a long fill is written
+  throughout, no block repeated. New `test-wasm-random` (in
+  `floor-test`) runs them built for wasm32-unknown-emscripten under node,
+  over the backend the browser worker uses.
+
 ## 1.3.0-beta6 — 2026-11-23
 
 The 1.3 line's sixth beta: MUC2 voice channels on the new LiveKit

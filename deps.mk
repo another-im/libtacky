@@ -211,9 +211,10 @@ prune-off-exts:
 ##   fails instead of printing `skip:` and passing -- test-media-webrtc
 ##   without WEBRTC_SO (MEDIA_BACKEND=webrtc), test-tk-example without wish9.0 or
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
+##   test-wasm-random without emcc, node or the wasm Rust std,
 ##   test-lib without dist/libtacky.a.
 floor-test: test-rust test-sqlite3 test-libressl test-core test-crypto \
-            $(addprefix test-,$(PROTO_EXTS)) test-tclemnotify test-tclemnotify-native \
+            $(addprefix test-,$(PROTO_EXTS)) test-tclemnotify test-tclemnotify-native test-wasm-random \
             $(if $(MEDIA_DATACHANNEL),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers check-native-neutral \
@@ -1538,7 +1539,7 @@ test-libressl: $(LIBRESSL_LIB)
 
 TCLEMNOTIFY_DIR := $(TACKY_DIR)/tests/emnotify
 
-.PHONY: test-tclemnotify test-tclemnotify-native test-tacky test-tacky-prosody \
+.PHONY: test-tclemnotify test-tclemnotify-native test-wasm-random test-tacky test-tacky-prosody \
         test-tacky-ejabberd test-tacky-mongooseim test-tacky-openfire test-integration test-tackyd-json test-lib
 
 ## test-build: the makefiles' own suite (tests/build/test_build.sh): a
@@ -1564,6 +1565,27 @@ test-tclemnotify:
 	 if [ -z "$(TCLEMNOTIFY_TAR)" ]; then \
 	    $(call skip,test-tclemnotify found no tcl9.0 source tarball in $(TCL_DEPS_DIR)); fi; \
 	 $(MAKE) -C $(TCLEMNOTIFY_DIR) test TCL_TAR=$(abspath $(TCLEMNOTIFY_TAR)) OUTDIR=$(abspath $(TCLEMNOTIFY_BUILD))
+
+## test-wasm-random: tacky-crypto's generator tests (src/random.rs, and the
+##   C ABI's in src/ffi.rs: every test whose path names `random`) built for
+##   wasm32-unknown-emscripten and run under node. The browser worker's
+##   randomness is getrandom over Emscripten's getentropy (the page's
+##   crypto.getRandomValues), so a stubbed or misconfigured backend there
+##   (zeros, one block repeated, a fill cut short) fails here, not in a key.
+##   Skipped where emcc, node or a Rust with that target's std is missing
+##   (platforms/wasm.mk's toolchain: WASM_CARGO, WASM_RUSTC).
+WASM_TEST_CARGO := $(or $(WASM_CARGO),$(ANOTHER_IM_WASM_CARGO),$(CARGO))
+WASM_TEST_RUSTC := $(or $(WASM_RUSTC),$(ANOTHER_IM_WASM_RUSTC),rustc)
+test-wasm-random:
+	@if ! command -v emcc >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then \
+	    $(call skip,test-wasm-random needs emcc and node); fi; \
+	 sysroot=$$("$(WASM_TEST_RUSTC)" --print sysroot 2>/dev/null); \
+	 if [ ! -d "$$sysroot/lib/rustlib/wasm32-unknown-emscripten" ]; then \
+	    $(call skip,test-wasm-random needs a Rust with the wasm32-unknown-emscripten std); fi; \
+	 CARGO_TARGET_DIR=$(or $(WASM_TARGET_DIR),$(TACKY_DIR)/_build/wasm/target) RUSTC="$(WASM_TEST_RUSTC)" \
+	    CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUNNER=node \
+	    $(WASM_TEST_CARGO) test $(TACKY_CRYPTO_CARGO) $(TACKY_CRYPTO_FEATURES) --lib \
+	    --target wasm32-unknown-emscripten -- random
 
 ## test-tclemnotify-native: the same notifier compiled natively against the
 ##   machine's Tcl 9, Emscripten's sleep stood in for (tests/emnotify/

@@ -622,6 +622,19 @@ mod tests {
         assert_eq!(ctx.0, Err(TACKY_CRYPTO_E_INTERNAL));
     }
 
+    /// Guards the C ABI's caller (SQLCipher's provider, the push envelope)
+    /// against a failing generator answering 0: it answers
+    /// TACKY_CRYPTO_E_RANDOM, after a partial write too.
+    #[test]
+    fn a_failing_generator_is_e_random() {
+        let mut buf = [0u8; 32];
+        for written in [0, 16] {
+            let rc = crate::random::fault::failing(written, || unsafe { tacky_crypto_random(buf.as_mut_ptr(), buf.len()) });
+            assert_eq!(rc, TACKY_CRYPTO_E_RANDOM);
+        }
+        assert_eq!(unsafe { tacky_crypto_random(buf.as_mut_ptr(), buf.len()) }, 0);
+    }
+
     #[test]
     fn errors_map_to_their_codes() {
         let codes = [Error::Random, Error::Length, Error::Invalid].map(code);
