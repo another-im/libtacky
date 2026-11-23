@@ -537,6 +537,37 @@ test perf-o03-a-missing-session-is-read-from-the-store-once \
         list $reads $s [expr {[$cl omemo Session $::po::ROMEO $::po::RDEV legacy] ne ""}]
     } -result {1 {} 1}
 
+test perf-o03-a-session-a-key-exchange-made-ends-the-remembered-miss \
+    {a device remembered as having no session gets one from its key exchange, and the next message to it goes on that session without asking for its bundle} \
+    {*}$::po::common -body {
+        set cl [::po::client]
+        set none [$cl omemo Session $::po::ROMEO $::po::RDEV legacy]
+        # Romeo's list, not his bundle: a fetch of it would find nothing.
+        srv put $::po::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::po::RDEV]]
+        set dev [$cl omemo device_id]
+        $::R set_device_list $::po::JBARE legacy [list $dev]
+        $::R set_device_list $::po::ROMEO legacy [list $::po::RDEV]
+        $::R set_bundle $::po::JBARE $dev [::xmpp::client::omemo::bundleFromNode \
+            [srv item $::po::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
+        set r [$::R encrypt legacy [list $::po::JBARE] [encoding convertto utf-8 hello]]
+        $cl feed [j message -from $::po::ROMEO/garden -to $::po::JULIET -type chat -id k1 {
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns legacy] -name OMEMO
+        }]
+        ::po::settle $cl
+        $cl clear
+        set node [$cl omemo encrypt $::po::ROMEO back]
+        set d [$::R decrypt $::po::JBARE [::xmpp::client::omemo::encFromNode $node]]
+        set bundleAsks 0
+        foreach st [$cl written] {
+            if {[xsearch $st pubsub items -get @node] eq [::xmpp::client::omemo::bundlesNode legacy $::po::RDEV]} {
+                incr bundleAsks
+            }
+        }
+        list $none [dict get $d status] $bundleAsks
+    } -result {{} ok 0}
+
 test perf-o03-a-room-status-reads-each-setting-once \
     {a room's status and its chat state read blind trust once each, not once per member's device} \
     {*}$::t::common -body {
