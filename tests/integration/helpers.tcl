@@ -297,6 +297,45 @@ proc server_befriend {a b {timeout 10000}} {
     }
 }
 
+# Make $a and $b (two connected accounts of the one `tacky`) strangers
+# again: each removes the other's roster item (RFC 6121 2.5: the server
+# cancels the subscriptions both ways and drops the item), and the call
+# returns once neither client's roster lists the other at all. A suite
+# that needs two strangers starts with it, since an earlier suite on the
+# same rig may have left them mutual contacts (server_befriend).
+proc server_unfriend {a b {timeout 10000}} {
+    set ns ::test::helpers::unfriend
+    set deadline [expr {[clock milliseconds] + $timeout}]
+    # Each roster as the server has it now: the session's own fetch is
+    # answered before this one (a c2s session answers in order).
+    foreach acc [list $a $b] {
+        set ${ns}($acc) 0
+        [tacky client $acc] roster request -command [list apply {{var args} { set $var 1 }} ${ns}($acc)]
+        while {![set ${ns}($acc)]} {
+            if {[clock milliseconds] > $deadline} { error "$acc never had its roster" }
+            after 50 [list set ${ns}(tick) 1]
+            vwait ${ns}(tick)
+        }
+    }
+    foreach {acc peer} [list $a $b $b $a] {
+        if {[tacky roster subscription -acc $acc -jid $peer] ne ""} {
+            [tacky client $acc] roster remove -jid $peer
+        }
+    }
+    foreach {acc peer} [list $a $b $b $a] {
+        while {[set sub [tacky roster subscription -acc $acc -jid $peer]] ne ""} {
+            if {[clock milliseconds] > $deadline} {
+                error "$acc still lists $peer ($sub)"
+            }
+            # A push that left the item at none (the other's removal came
+            # first) is removed here too.
+            if {$sub eq "none"} { [tacky client $acc] roster remove -jid $peer }
+            after 100 [list set ${ns}(tick) 1]
+            vwait ${ns}(tick)
+        }
+    }
+}
+
 # After server_befriend: until both clients' rosters say `both`.
 # server_befriend returns once each side has approved, before the roster
 # pushes of the approvals reach the clients (Prosody sends the last one

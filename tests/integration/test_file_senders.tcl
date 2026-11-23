@@ -36,6 +36,13 @@ namespace eval ::test::senders_int {
             [list conn <State> -acc $JULIET -state connected] \
             [list message <CatchupDone> -acc $ROMEO] \
             [list message <CatchupDone> -acc $JULIET]]
+        # Strangers to start with: an earlier suite on the same rig may
+        # have left them mutual contacts (the 1.3.0-beta6 gate's
+        # stranger=1 on both servers).
+        server_unfriend $ROMEO $JULIET
+        # ... and romeo none of juliet's trusted senders (a run cut short
+        # between the body's trust and untrust leaves him in her list).
+        catch {tacky file untrust_sender -acc $JULIET -jid $ROMEO}
     }
 
     proc cleanup {} {

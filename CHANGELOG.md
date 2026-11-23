@@ -24,6 +24,9 @@ Rigs
   a domain and a few accounts of its own; in_image.sh passes both. The
   first user: MUC2's federation suite (its tests/e2e/run.sh starts the
   peer).
+- test_file_senders makes romeo and juliet strangers first
+  (`server_unfriend`): an earlier suite on the same rig could leave them
+  mutual contacts.
 
 ## 1.3.0-beta6 — 2026-11-23
 
