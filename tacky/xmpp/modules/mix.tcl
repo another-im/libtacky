@@ -769,17 +769,22 @@ snit::type tacky_mix {
                     set list [dict getdef $Participants $channel {}]
                     # Changed in place: with Participants' reference
                     # still on it, each event copied the whole list.
+                    # An error in between puts back the list as far as it
+                    # got (each change whole), never the empty one.
                     if {[dict exists $Participants $channel]} { dict set Participants $channel {} }
-                    foreach p $parsed {
-                        set id [dict get $p id]
-                        if {$id eq ""} continue
-                        if {[dict getdef $p retracted 0]} {
-                            dict unset list $id
-                        } elseif {[dict size $list] < $MaxParticipants || [dict exists $list $id]} {
-                            dict set list $id [dict create jid [dict get $p jid] nick [dict get $p nick]]
+                    try {
+                        foreach p $parsed {
+                            set id [dict get $p id]
+                            if {$id eq ""} continue
+                            if {[dict getdef $p retracted 0]} {
+                                dict unset list $id
+                            } elseif {[dict size $list] < $MaxParticipants || [dict exists $list $id]} {
+                                dict set list $id [dict create jid [dict get $p jid] nick [dict get $p nick]]
+                            }
                         }
+                    } finally {
+                        dict set Participants $channel $list
                     }
-                    dict set Participants $channel $list
                     $client emit mix <ParticipantsChanged> -acc [$self Me] -channel $channel
                 }
                 urn:xmpp:mix:nodes:info {

@@ -248,6 +248,21 @@ test perf-r02-members-leaving-change-the-roster-of-the-absent-in-place \
             [llength [lsort -unique $ptrs]]
     } -result {120 m77 1}
 
+test perf-r02-a-failed-change-of-the-absent-leaves-the-roster-as-it-was \
+    {a change of the roster of the absent that fails half way (a subscribed flag that is no boolean) leaves the room's roster with every entry, the one it was changing included} \
+    {*}$pr_env -body {
+        pr_join $pr_room me
+        for {set i 0} {$i < 5} {incr i} {
+            c.conn feed [pr_presence $pr_room m$i affiliation member jid m$i@example.com/r]
+            c.conn feed [pr_presence $pr_room m$i affiliation member jid m$i@example.com/r \
+                type unavailable]
+        }
+        upvar #0 [pr_var muc Absent] A
+        set failed [catch {c.muc AbsentPut $pr_room [dict create jid m3@example.com \
+            affiliation none subscribed bogus]}]
+        list $failed [dict size $A($pr_room)] [dict get $A($pr_room) m3@example.com affiliation]
+    } -result {1 5 member}
+
 test perf-r02-a-private-rooms-members-come-in-in-place \
     {in a members-only non-anonymous room, 150 members coming in are each added to its members as one value: never copied whole for one of them} \
     {*}$pr_env -body {
@@ -304,6 +319,25 @@ test perf-r03-a-channels-participants-and-presences-change-in-place \
             [dict get [set $ov] $ch 120/r nick] \
             [llength [lsort -unique $pp]] [llength [lsort -unique $op]]
     } -result {200 150 n120 1 1}
+
+test perf-r03-a-failed-participants-event-keeps-the-channels-participants \
+    {a participants event that fails half way leaves the channel's participants as far as it got, never empty} \
+    {*}$pr_env -body {
+        set ch coven@mix.example.com
+        set pv [pr_var mix Participants]
+        c.mix OnNodeEvent $ch [pr_participants_event {1 2}]
+        rename ::tacky::mix::parse_participants ::pr_parse_participants
+        proc ::tacky::mix::parse_participants {items} {
+            list [dict create id 3 jid p3@example.com nick n3] [dict create id 4]
+        }
+        try {
+            set failed [catch {c.mix OnNodeEvent $ch [pr_participants_event {3 4}]}]
+        } finally {
+            rename ::tacky::mix::parse_participants {}
+            rename ::pr_parse_participants ::tacky::mix::parse_participants
+        }
+        list $failed [dict keys [dict get [set $pv] $ch]]
+    } -result {1 {1 2 3}}
 
 test perf-r03-a-presence-past-the-cap-is-dropped-and-the-rest-kept \
     {at MaxOnline a new presence is dropped and the channel's presences stay as they were; an unavailable one of a channel never seen leaves it empty} \

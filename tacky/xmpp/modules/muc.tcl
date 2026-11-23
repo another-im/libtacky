@@ -4066,23 +4066,32 @@ snit::type tacky_muc {
         }
         # The roster changes in place, Absent's own reference let go
         # until it is put back below: with two, each leave copied it whole.
+        # An error in between (a field that is not what it should be) puts
+        # the roster back as it was, its entry included, rather than
+        # leaving it empty for the next AbsentWrite to store.
         set Absent($roomJid) {}
-        if {$k ne ""} { dict unset roster $k }
         set was $e
-        # Seen now (AbsentExpire); a move of `seen` alone is no change, and
-        # is written at most once a day.
-        set seenWas [dict getdef $e seen 0]
-        set now [clock seconds]
-        dict set e seen $now
-        foreach f {jid nick occupant_id} {
-            if {[dict getdef $fields $f ""] ne ""} { dict set e $f [dict get $fields $f] }
-        }
-        foreach f {affiliation subscribed hats left} {
-            if {[dict exists $fields $f]} { dict set e $f [dict get $fields $f] }
-        }
-        if {[dict get $e affiliation] ni {owner admin member}} { dict set e affiliation none }
-        if {[dict get $e affiliation] ne "none" || [dict get $e subscribed]} {
-            dict set roster [AbsentEntryKey $e] $e
+        try {
+            if {$k ne ""} { dict unset roster $k }
+            # Seen now (AbsentExpire); a move of `seen` alone is no change, and
+            # is written at most once a day.
+            set seenWas [dict getdef $e seen 0]
+            set now [clock seconds]
+            dict set e seen $now
+            foreach f {jid nick occupant_id} {
+                if {[dict getdef $fields $f ""] ne ""} { dict set e $f [dict get $fields $f] }
+            }
+            foreach f {affiliation subscribed hats left} {
+                if {[dict exists $fields $f]} { dict set e $f [dict get $fields $f] }
+            }
+            if {[dict get $e affiliation] ni {owner admin member}} { dict set e affiliation none }
+            if {[dict get $e affiliation] ne "none" || [dict get $e subscribed]} {
+                dict set roster [AbsentEntryKey $e] $e
+            }
+        } on error {msg opts} {
+            if {$k ne ""} { dict set roster $k $was }
+            set Absent($roomJid) $roster
+            return -options $opts $msg
         }
         set Absent($roomJid) $roster
         set changed [expr {$k eq "" ? [dict exists $roster [AbsentEntryKey $e]]
