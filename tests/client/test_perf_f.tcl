@@ -37,7 +37,7 @@ proc pf_write {path bytes} {
     try { puts -nonewline $fh $bytes } finally { close $fh }
 }
 
-set ::pf_dir [file join /tmp tacky_perf_f_[pid]]
+set ::pf_dir [file join [::tcltest::temporaryDirectory] tacky_perf_f_[pid]]
 file mkdir $::pf_dir
 
 proc pf_readb {path} {
