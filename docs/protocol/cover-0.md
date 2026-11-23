@@ -4,7 +4,7 @@
 |---|---|
 | **Namespace** | `https://ns.another.im/cover/0` (nodes `#data` and `#metadata`) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
-| **Since** | v1.3.0 |
+| **Since** | v1.3.0-rc2 |
 | **Code** | `tacky/xmpp/modules/cover.tcl` (`publish`, `disable`, `refresh`, `visible`, `OnNotification`, `TakeMetadata`, `OnDataResult`) |
 | **Disco feature** | `https://ns.another.im/cover/0#metadata+notify` (`cover.tcl:constructor`) |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0084 (whose shape it copies), XEP-0222 |
@@ -22,7 +22,7 @@ an avatar, so a client that reads avatars needs little to read covers.
 
 ## 2. Version history
 
-New in v1.3.0.
+New in v1.3.0-rc2.
 
 ## 3. Wire format
 
