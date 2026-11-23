@@ -208,7 +208,7 @@ test whiteboard-psis-proposal-is-an-invitation-answered-ringing \
     } -result {juliet@capulet.lit/psi s1 juliet@capulet.lit s1 juliet@capulet.lit invited 0}
 
 test whiteboard-accepting-psi-proceeds-accepts-and-connects \
-    {accept answers <proceed/>; Psi's session-initiate is acked and answered session-accept echoing the content and its host; once that is acked the joiner sends <connect/> in a message of no type with no-store and no-copy} \
+    {accept answers <proceed/>; Psi's session-initiate is acked and answered session-accept echoing the content, its transport naming us as host (the responder's own, WB-PROTOCOL.md 1.3); once that is acked the joiner sends <connect/> in a message of no type with no-store and no-copy} \
     {*}$wb_on -body {
         wb_psi_propose s2
         tacky whiteboard accept -acc $acc -jid juliet@capulet.lit -sid s2
@@ -226,7 +226,7 @@ test whiteboard-accepting-psi-proceeds-accepts-and-connects \
             [xsearch $content description -get ns] [xsearch $content transport host -get body] \
             [xsearch $m -get {@to @type}] [xsearch $m sxe -get {@session @id}] \
             [lsort [lmap c [dict get $m children] { dict get $c tag }]] [xsearch $m sxe * -get tag]
-    } -result [list s2 {result j1} {session-accept s2} {initiator whiteboard both} $NS_APP $PSI \
+    } -result [list s2 {result j1} {session-accept s2} {initiator whiteboard both} $NS_APP $ME \
         [list $PSI {}] {s2 1} {no-copy no-store sxe} connect]
 
 test whiteboard-psis-snapshot-opens-the-board-in-one-reset-edit \
@@ -1163,3 +1163,69 @@ test whiteboard-in-a-room-only-the-starter-answers-a-joiner \
         wb_room_sxe carol rb7 2 groupchat [list [j connect -ns $NS_SXE]]
         list $while [wb_sent_to carol]
     } -result {{} state-offer}
+
+# -- what else comes with a whiteboard (review WBR L2, L6, L7) ----------------
+
+test whiteboard-a-room-message-with-a-body-and-sxe-still-shows-its-body \
+    {a groupchat message carrying a body and an <sxe/> (of a board we have, or not) is shown like any other: the whiteboard takes the payload and does not swallow the body} \
+    {*}$wb_on -body {
+        set ::wb_new {}
+        tacky listen -tag wbnew message <New> {apply {{ev} { lappend ::wb_new $ev }}}
+        wb_join_room
+        foreach {sid id} {unknown 1} {
+            set m [j message -from $ROOM/bob -to $ME -type groupchat -id g$id { j body -body "look here" }]
+            set sxe [j sxe -ns $NS_SXE -session $sid -id $id]
+            dict lappend m children $sxe
+            wb_feed $m
+        }
+        llength $::wb_new
+    } -result 1
+
+test whiteboard-an-offer-of-a-call-with-a-board-rings-as-a-call \
+    {a proposal of audio and a whiteboard rings as a call; a session-initiate carrying an audio content and a whiteboard content is the call module's to answer, not refused bad-request as a bad whiteboard} \
+    {*}$wb_on -body {
+        wb_feed [j message -from $PSI -to user@test.example.com -type chat -id pm1 {
+            j propose -ns $NS_JMI -id mixed0 {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+                j description -ns $NS_APP
+            }
+        }]
+        set rang [llength $::wb_calls]
+        $::_client conn clear
+        wb_feed [j iq -type set -from $PSI -to $ME -id mix1 {
+            j jingle -ns $NS_J -action session-initiate -initiator $PSI -sid mixed1 {
+                j content -creator initiator -name voice {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                        j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                    }
+                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag u -pwd pppppppppppppppppppppp
+                }
+                j content -creator initiator -name whiteboard {
+                    j description -ns $NS_APP
+                    j transport -ns $NS_TR { j host -body $PSI }
+                }
+            }
+        }]
+        set reply [lindex [wb_written iq] 0]
+        list $rang [xsearch $reply -get @type] [expr {[xsearch $reply error bad-request] ne ""}] [llength [wb_ev Invite]]
+    } -result {1 error 0 0}
+
+test whiteboard-an-archived-payload-is-never-applied \
+    {a MAM result carrying a Psi payload of an open board (and the same payload with a <delay/> in a room) changes nothing: the archive's replay is not the board's (WBR L7; client.tcl's mam step takes results before the whiteboard)} \
+    {*}$wb_on -body {
+        wb_join_psi s51
+        set n [llength [wb_ev Edit]]
+        set inner [j message -from $PSI -to $ME -id old1]
+        set sxe [j sxe -ns $NS_SXE -session s51 -id 9]
+        dict set sxe children [list [wb_state {remove {target aa01bc02cd03.7}}]]
+        dict set inner children [list $sxe]
+        wb_feed [j message -from user@test.example.com -to $ME -id mam1 {
+            j result -ns urn:xmpp:mam:2 -queryid q1 -id a1 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-11-23T10:00:00Z
+                    j #as-is $inner
+                }
+            }
+        }]
+        expr {[llength [wb_ev Edit]] - $n}
+    } -result 0

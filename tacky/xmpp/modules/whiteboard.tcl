@@ -1481,8 +1481,18 @@ snit::type tacky_whiteboard {
     # =====================================================================
 
     # client.tcl's message chain: a message carrying <sxe xmlns=sxe:0/>
-    # of a board we hold (1, claimed), else 0.
+    # of a board we hold (1, claimed), else 0. One with a body is never
+    # claimed: its payload is taken and the message goes on down the chain
+    # to be shown, as every client without whiteboards shows it.
     method OnMessage {stanza} {
+        set took [$self TakePayload $stanza]
+        if {$took && [xsearch $stanza body] ne ""} { return 0 }
+        return $took
+    }
+
+    # A message carried as it came (MAM results, client.tcl's mam step, and
+    # carbons arrive unwrapped by then, never as a wrapper).
+    method TakePayload {stanza} {
         set sxe [xsearch $stanza sxe -ns $::whiteboard::NS_SXE -get node]
         if {$sxe eq ""} { return 0 }
         set sid [xsearch $sxe -get @session]
@@ -1943,9 +1953,11 @@ snit::type tacky_whiteboard {
         }
     }
 
-    method Content {sid {withTransport 1}} {
+    # The session's content; its transport's hosts the session's (the
+    # initiator's) unless $hosts names others (our session-accept: our own).
+    method Content {sid {withTransport 1} {hosts ""}} {
         set s [dict get $Sessions $sid]
-        set hosts [dict get $s hosts]
+        if {$hosts eq ""} { set hosts [dict get $s hosts] }
         j content -creator [dict get $s creator] -name [dict get $s content] \
             -senders [dict get $s senders] {
             j description -ns $::whiteboard::NS_APP
@@ -1986,7 +1998,9 @@ snit::type tacky_whiteboard {
         set s [dict get $Sessions $sid]
         set held [dict get $s held]
         dict set Sessions $sid held ""
-        set content [$self Content $sid]
+        # The responder's transport names the responder as host
+        # (WB-PROTOCOL.md 1.3).
+        set content [$self Content $sid 1 [list [$client cget -jid]]]
         set jingle [j jingle -ns $::whiteboard::NS_JINGLE -action session-accept \
             -initiator [dict get $s initiator] -responder [$client cget -jid] -sid $sid {
                 j #as-is $content
@@ -2035,13 +2049,19 @@ snit::type tacky_whiteboard {
     }
 
     # calls.tcl OnJingleIq: whether a Jingle IQ is a whiteboard's: one of
-    # a session we hold, or an initiate whose one content is a whiteboard.
+    # a session we hold, or an initiate whose every content is a
+    # whiteboard (one that also carries a call is the call's, and rings).
     method ClaimsJingle {jingle sid from} {
         if {[dict exists $Sessions $sid] && [dict get $Sessions $sid kind] ne "muc"
                 && [dict get $Sessions $sid jingle]} { return 1 }
         # Claimed while whiteboards are off too: refused, never a call.
         if {[xsearch $jingle -get @action] ne "session-initiate"} { return 0 }
-        expr {[llength [xsearch $jingle content description -ns $::whiteboard::NS_APP]] > 0}
+        set contents [xsearch $jingle content]
+        set boards [lmap c $contents {
+            if {[xsearch $c description -ns $::whiteboard::NS_APP] eq ""} continue
+            set c
+        }]
+        expr {[llength $boards] > 0 && [llength $boards] == [llength $contents]}
     }
 
     method OnJingleIq {stanza jingle action sid from} {
