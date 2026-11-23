@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 81 modules, 765 methods, 255 events, 247 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 81 modules, 766 methods, 255 events, 247 types.
 
 ## Contents
 
@@ -1212,9 +1212,10 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     message clear_history {acc: jid, chat?: jid}                -> string
     message clear_reactions {acc: jid, chat: jid, id?: string}  -> string
     message delete {acc: jid, chat: jid, ids: [string]}         -> string
+    message delete_files {acc: jid, chat: jid, files: [int], id: string} -> int
     message edit {acc: jid, body: string, chat: jid, actions?: [QuickAction], id?: string,
                   responses?: [string]}   -> string
-    message forward {acc: jid, chat: jid, to: jid, id?: string} -> timestamp_us
+    message forward {acc: jid, chat: jid, to: jid, files?: [int], id?: string} -> timestamp_us
     message goto {acc: jid, chat: jid, date: timestamp_us, limit?: int, source?: string,
                   tag?: string, thread?: string}   -> GotoResult
     message goto_reply {acc: jid, chat: jid, reply_id: string, limit?: int, reply_to?: jid,
@@ -1295,6 +1296,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `clear_history`: Clear a chat's local history, or every chat's: its rows leave every read, search and preview and the read watermark goes. With the installation setting `preserve_history` on (the default since 1.1.3) nothing is deleted: the rows move to the store's archive with their revisions and reactions kept. Off, they are deleted with their revisions and reactions, and turning the setting off deletes what was archived. Local only, nothing is retracted, and the next catch-up may bring back what the server still holds. Answers the count of rows that left the chat; message \<Cleared\>.
 - `clear_reactions`: Drop all our reactions to a message.
 - `delete`: Delete messages from this device's history: one or any number of rows of a chat, each with the caption folded into it. They leave every read, search, media list and preview, and the chat's preview and unread count are the rows left's (chatlist \<Item\>). The read watermark stays where it is, even when a deleted row was the one it stood at: it is a point in time, so the rows below it stay read and none above it turns unread. A send of ours still on its way (uploading, pending, held, going direct) is stopped: its upload or transfer is cancelled and nothing of it is sent. With the installation setting `preserve_history` on (the default) nothing is lost: the rows move to the store's archive as `clear_history` moves them, their revisions, reactions and downloaded files kept. Off, they are deleted with their revisions, reactions and downloaded files. Unlike `clear_history`'s rows they do not come back: the ids they went by are kept, and the copy a catch-up, a page of history, a carbon or a room's reflection brings again is dropped (in a one-to-one chat the sender's copy from another resource too, when its text is the deleted one's: a fresh session replays a send from a new resource), as is a late correction, reaction or poll vote naming one (a message with neither a stanza-id nor an origin-id, a bridge's, can return). The kept ids travel in the portable backup. Local only: nothing is retracted and the server's archive keeps them; the never-delete rule is the wire's, and this is the user's own store. Answers the count of rows that went; message \<Deleted\>.
+- `delete_files`: Delete some files of one message from this device: the chosen attachments leave the message, which stays with the rest (its words, caption, reactions and ids) and comes again as message \<Edited\>; they leave media lists, search and previews, and their downloaded copies are dropped as `file uncache` drops them, unless another message still shows the same file. Local only and kept across restarts: nothing goes on the wire, nothing is retracted, the server's archive and everyone else keep every file. Choosing every file deletes the message as `delete` does (message \<Deleted\>). Our own message still being sent (uploading, pending) is refused. Answers the count of files that went.
 - `edit`: Correct our own message (XEP-0308). Since 1.2.9 a correction that cannot go is an error, never a quiet nothing: no message there (errorcode TACKY_MESSAGE EDIT NO_MESSAGE), another's (NOT_OURS), none of its ids to name it by (NO_ID), or no encryption for it (ENCRYPTION). One refused after it went (an error naming the correction's id, from the peer's server, a gateway or the room) puts the row back as it was before it, told as \<Edited\> and \<EditRefused\>, unless a newer correction of ours replaced it since; the refused form stays in its revisions with the one put back after it. Our other devices got the correction already (a carbon, our archive) and keep it: nothing undoes that.
 - `forward`: Forward a message to another chat. Answers the forwarded row's timestamp in the target chat (the key its \<New\> carries), as send does; since 1.2.1, before which the answer meant nothing. Since 1.3.0 a file's attached caption (XEP-0367, Message.caption_ts) goes with it as the original's words, and a row of several files (an album) goes as one forward per file in their order, the caption with the last; the answer is then the last one's stamp.
 - `goto`: A window of history around a date, local or from the archive.

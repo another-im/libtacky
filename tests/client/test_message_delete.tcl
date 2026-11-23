@@ -4,6 +4,7 @@
 # the store's archive with what they kept, off they go with their files; and
 # unlike a cleared chat's rows they never come back, from the archive, a
 # carbon or a room's reflection.
+# `message delete_files` takes some files of one message, the rest kept.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -692,3 +693,144 @@ test message-delete-expired-webxdc-app-state-goes-with-it \
         $::_client message messagestore expireRow alice@example.com 1000000
         del_webxdc_rows
     } -result {0 0}
+
+# `message delete_files` (since 1.3.0-beta7, anotherim-js #144 item 3): some
+# files of one message leave it on this device; the message stays with the
+# rest, nothing goes on the wire.
+proc del_album {{ts 1000000} {body https://x/a.jpg}} {
+    set atts [list [del_att https://x/a.jpg] [del_att https://x/b.jpg] \
+        [dict replace [del_att https://x/c.pdf] mime application/pdf]]
+    del_store [list [del_msg $ts body $body attachments $atts]]
+}
+proc del_urls {{chat alice@example.com}} {
+    lmap r [del_rows $chat] { lmap a [dict get $r content attachments] { dict get $a url } }
+}
+
+test message-delete-files-takes-only-the-chosen \
+    {delete_files {1} takes the second file off the message, which keeps its id and the other two, comes again as <Edited>, is not <Deleted>, and nothing goes on the wire} \
+    {*}$del_common -body {
+        del_album
+        set id [del_id s1000000]
+        $::_client conn clear
+        set ::_emitted {}
+        set n [tacky message delete_files -acc $acc -chat alice@example.com -id $id -files {1}]
+        set ed [del_emitted message <Edited>]
+        list $n [del_urls] [expr {[dict get [lindex $ed 0] -message id] eq $id}] \
+            [lmap a [dict get [lindex $ed 0] -message content attachments] { dict get $a url }] \
+            [del_emitted message <Deleted>] [llength [$::_client conn get_written]] \
+            [llength [$::_client message messagestore archived alice@example.com]]
+    } -result {1 {{https://x/a.jpg https://x/c.pdf}} 1 {https://x/a.jpg https://x/c.pdf} {} 0 0}
+
+test message-delete-files-drops-the-downloaded-copies \
+    {the chosen files' downloaded copies go, preserve_history on or not; the kept file's stays, and so does a gone one another message still shows} \
+    {*}$del_common -body {
+        del_album
+        del_store [list [del_msg 2000000 attachments [list [del_att https://x/b.jpg]]]]
+        foreach u {https://x/a.jpg https://x/b.jpg https://x/c.pdf} { del_fake_download $u }
+        tacky message delete_files -acc $acc -chat alice@example.com -id [del_id s1000000] -files {1 2}
+        list [del_has_file https://x/a.jpg] [del_has_file https://x/b.jpg] [del_has_file https://x/c.pdf]
+    } -result {{1 2} {1 2} {0 0}}
+
+test message-delete-files-body-falls-to-a-kept-file \
+    {a message whose body was the gone file's url reads with no caption after it: the body is the first kept file's url; media lists lose the gone kinds} \
+    {*}$del_common -body {
+        del_album
+        set before [llength [tacky message media -acc $acc -chat alice@example.com -kind image]]
+        tacky message delete_files -acc $acc -chat alice@example.com -id [del_id s1000000] -files {0 1}
+        set r [lindex [del_rows] 0]
+        list $before [dict get $r content caption] \
+            [dict get [$::_client message messagestore rowAt alice@example.com 1000000] body] \
+            [llength [tacky message media -acc $acc -chat alice@example.com -kind image]] \
+            [llength [tacky message media -acc $acc -chat alice@example.com -kind file]]
+    } -result {1 {} https://x/c.pdf 0 1}
+
+test message-delete-files-keeps-the-words \
+    {a caption in the body stays when files go; a folded caption stays folded} \
+    {*}$del_common -body {
+        del_album 1000000 "look at these"
+        del_album 3000000
+        del_store [list [del_msg 3000500 body "folded words"]]
+        $::_client message messagestore foldCaption alice@example.com 3000500 3000000
+        tacky message delete_files -acc $acc -chat alice@example.com -id [del_id s1000000] -files {2}
+        tacky message delete_files -acc $acc -chat alice@example.com -id [del_id s3000000] -files {0}
+        lmap r [del_rows] { list [dict get $r content caption] [llength [dict get $r content attachments]] }
+    } -result {{{look at these} 2} {{folded words} 2}}
+
+test message-delete-files-every-file-deletes-the-message \
+    {choosing every file deletes the message as delete does: <Deleted> with its id, its caption with it} \
+    {*}$del_common -body {
+        del_album
+        del_store [list [del_msg 1000500 body "words"] [del_msg 2000000]]
+        $::_client message messagestore foldCaption alice@example.com 1000500 1000000
+        set ids [list [del_id s1000000] [del_id s1000500]]
+        set n [tacky message delete_files -acc $acc -chat alice@example.com -id [lindex $ids 0] -files {2 0 1 1}]
+        list $n [del_bodies] [expr {[dict get [lindex [del_emitted message <Deleted>] 0] -ids] eq $ids}]
+    } -result {3 m2000000 1}
+
+test message-delete-files-moves-the-preview \
+    {the chat list's preview of the message loses the gone files} \
+    {*}$del_common -body {
+        del_album
+        set ::_emitted {}
+        tacky message delete_files -acc $acc -chat alice@example.com -id [del_id s1000000] -files {0 2}
+        set items [lmap e [del_emitted chatlist <Item>] {
+            if {[dict get $e -jid] ne "alice@example.com"} continue
+            lmap a [dict get $e -item last_message content attachments] { dict get $a url }
+        }]
+        list [lindex $items end] [lmap a [dict get [$::_client message messagestore lastMessage alice@example.com] content attachments] {
+            dict get $a url }]
+    } -result {https://x/b.jpg https://x/b.jpg}
+
+test message-delete-files-not-back-from-the-archive \
+    {the archive's copy of the message a catch-up brings again does not bring the gone file back} \
+    {*}$del_common -body {
+        del_album
+        tacky message delete_files -acc $acc -chat alice@example.com -id [del_id s1000000] -files {1}
+        del_catchup [list [del_mam s1000000 alice@example.com/phone https://x/a.jpg]]
+        del_urls
+    } -result {{https://x/a.jpg https://x/c.pdf}}
+
+test message-delete-files-bad-places-are-errors \
+    {no files, a place out of range or negative, an unknown id: the call fails and the message keeps every file} \
+    {*}$del_common -body {
+        del_album
+        set id [del_id s1000000]
+        set out {}
+        foreach {i files} [list $id {} $id {3} $id {-1} $id {0 nine} no-such-id {0}] {
+            lappend out [catch {tacky message delete_files -acc $acc -chat alice@example.com -id $i -files $files}]
+        }
+        list $out [del_urls] [del_emitted message <Edited>]
+    } -result {{1 1 1 1 1} {{https://x/a.jpg https://x/b.jpg https://x/c.pdf}} {}}
+
+test message-delete-files-own-send-on-its-way-is-refused \
+    {some files of our own message still uploading are refused; the send keeps them} \
+    {*}$del_common -body {
+        set row [del_own_file 1000000 uploading]
+        dict lappend row attachments [dict replace [lindex [dict get $row attachments] 0] path /outbox/two.png]
+        del_store [list $row]
+        set id [$::_client message messagestore idAt bob@example.com 1000000]
+        list [catch {tacky message delete_files -acc $acc -chat bob@example.com -id $id -files {1}} err] \
+            [string match "*still being sent*" $err] \
+            [llength [dict get [lindex [del_rows bob@example.com] 0] content attachments]]
+    } -result {1 1 2}
+
+test message-delete-files-survives-a-restart \
+    {the gone files stay gone for a fresh client on the same store} \
+    {*}[tacky_env -mock conn \
+        -extra-setup {tacky_store create dfstore} \
+        -extra-cleanup {catch {d2 destroy}; catch {d1 destroy}; dfstore destroy}] \
+    -body {
+        tacky_client create d1 -store dfstore -host test.example.com -port 5222 \
+            -username user -password pass -resource res
+        d1 configure -jid user@test.example.com/res
+        d1 message messagestore store [list [del_msg 1000000 \
+            attachments [list [del_att https://x/a.jpg] [del_att https://x/b.jpg]]]]
+        set id [d1 message messagestore idAt alice@example.com 1000000]
+        d1 message delete_files -chat alice@example.com -id $id -files {0}
+        d1 destroy
+        tacky_client create d2 -store dfstore -host test.example.com -port 5222 \
+            -username user -password pass -resource res
+        d2 configure -jid user@test.example.com/res
+        set r [lindex [dict get [d2 message messagestore get latest alice@example.com 50] messages] 0]
+        list [expr {[dict get $r id] eq $id}] [lmap a [dict get $r content attachments] { dict get $a url }]
+    } -result {1 https://x/b.jpg}

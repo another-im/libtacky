@@ -234,6 +234,57 @@ namespace eval ::test::album_int {
         } -result [list [list {} {fwd words 0} $::test::album_int::ROMEO] \
             [list omemo {fwd words 1} $::test::album_int::ROMEO] {{{} 1} {{fwd album} 1}}]
 
+    # Some files of an album (`forward -files`, since 1.3.0-beta7,
+    # anotherim-js #144 item 3): juliet forwards romeo's second file alone
+    # back to him in the clear, then his first alone under OMEMO; each
+    # arrives as one forward of that file, the other left behind; then she
+    # deletes his first file on her device only, his copy keeping both.
+    test album-int-forward-some-files \
+        {juliet forwards one file of romeo's album in the clear and another under OMEMO: each reaches him alone, the caption with it; her local delete of a file leaves his album whole} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            lassign [files 2] a b
+            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
+            [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
+            set ::test::album_int::mark [expr {[clock microseconds] - 200000}]
+            tacky message send_album -acc $ROMEO -chat $JULIET \
+                -files [list [dict create path $a] [dict create path $b]] -caption "some files"
+            until {[set r [albumAfter $::test::album_int::JULIET $::test::album_int::ROMEO \
+                        $::test::album_int::mark "some files"]] ne ""
+                && [llength [lsearch -all -inline -not [lmap x [dict get $r content attachments] {
+                    dict get $x url }] ""]] == 2} 60000
+            set src [albumAfter $JULIET $ROMEO $::test::album_int::mark "some files"]
+            set srcId [row_id_of [tacky client $JULIET] $ROMEO [dict get $src timestamp]]
+            set names [lmap x [dict get $src content attachments] { dict get $x name }]
+            set out {}
+            foreach {omemo place} {0 1 1 0} {
+                [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value $omemo
+                [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value $omemo
+                set ::test::album_int::mark [clock microseconds]
+                tacky message forward -acc $JULIET -chat $ROMEO -id $srcId -to $ROMEO -files [list $place]
+                until {[llength [forwardAfter $::test::album_int::ROMEO $::test::album_int::JULIET \
+                    $::test::album_int::mark]] > 0} 60000
+                # Give a stray second forward the time to show up.
+                after 1500
+                set rows [forwardAfter $ROMEO $JULIET $::test::album_int::mark]
+                set r [lindex $rows 0]
+                lappend out [list [llength $rows] [dict get $r encryption] [dict get $r content caption] \
+                    [expr {[dict get [lindex [dict get $r content attachments] 0] name] eq [lindex $names $place]}]]
+            }
+            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
+            [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
+            set n [tacky message delete_files -acc $JULIET -chat $ROMEO -id $srcId -files {0}]
+            set mine [lindex [[tacky client $JULIET] message messagestore get ids $ROMEO \
+                [list [dict get $src timestamp]]] 0]
+            set his [lmap m [dict get [[tacky client $ROMEO] message messagestore get latest $JULIET] messages] {
+                if {[dict getdef $m forward_from ""] ne "" || [dict getdef $m content type ""] ne "media"
+                    || [dict get $m content caption] ne "some files"} continue
+                llength [dict get $m content attachments]
+            }]
+            lappend out $n [lmap x [dict get $mine content attachments] { dict get $x name }] $his
+        } -result [list {1 {} {some files} 1} {1 omemo {some files} 1} 1 f2.jpg 2]
+
     # The picture's thumbnail inline as a data: URI as well (since 1.2.5,
     # what Dino and Kaidan draw): in the clear beside the cid: one, and
     # inside the OMEMO 2 envelope with nothing of it beside the ciphertext;

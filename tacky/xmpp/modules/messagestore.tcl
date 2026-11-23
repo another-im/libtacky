@@ -4147,6 +4147,45 @@ snit::type tacky_messagestore {
         return [dict create ids $gone urls $urls]
     }
 
+    # Some files of the message row at $ts leave it on this device
+    # (`message delete_files`, since 1.3.0-beta7): its attachments become
+    # $keep (the rest, in their order, the caller's choice) and the urls of
+    # those that went leave its body, which falls back to the first kept
+    # file's url when nothing else is left of it, as a file's row reads;
+    # its media kinds follow. Nothing else of the row changes: its ids,
+    # its raw stanza, its revisions and its caption stay. Answers the urls
+    # of the files that went that no live row shows any more, for
+    # message.tcl UncacheUrls.
+    method dropFiles {chatJid ts keep} {
+        set ts [Int $ts]
+        set row [$self rowAt $chatJid $ts]
+        if {$row eq ""} { return {} }
+        set keptUrls {}
+        foreach a $keep { lappend keptUrls [dict getdef $a url ""] }
+        set goneUrls {}
+        set map {}
+        foreach a [dict get $row attachments] {
+            set u [dict getdef $a url ""]
+            if {$u eq "" || $u in $keptUrls} continue
+            lappend goneUrls $u
+            lappend map $u ""
+        }
+        set body [dict get $row body]
+        if {[llength $map]} {
+            set stripped [string trim [string map $map $body]]
+            if {$stripped ne [string trim $body]} {
+                set body $stripped
+                if {$body eq "" && [llength $keep]} {
+                    set body [dict getdef [lindex $keep 0] url ""]
+                }
+            }
+        }
+        set media [MediaKinds $keep $body]
+        $db eval {UPDATE chat_message SET attachments=$keep, body=$body, media=$media
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        $self UnshownUrls $goneUrls
+    }
+
     # Whether a message of $chatJid with these ids is one the user deleted
     # here (deleteRows): its stanza-id or our own id, or its origin-id from
     # the same author (from_jid and from_resource as the row had them; ""

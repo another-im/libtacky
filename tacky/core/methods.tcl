@@ -148,13 +148,13 @@ namespace eval ::tacky::core::wire {
             accept create invite leave providers reject retract services
         }
         message {
-            cancel chat_state clear_history clear_reactions delete edit
-            forward goto goto_reply history mark_displayed mark_own_read media
-            media_counts moderate own_read p2p_target pending_uploads pull
-            raw_xml react readers resend retract retry retry_upload revisions
-            search select_action send send_album send_contact send_direct
-            send_file send_location set_caption thread_id threads
-            upload_encrypt upload_file upload_slot uploaded
+            cancel chat_state clear_history clear_reactions delete
+            delete_files edit forward goto goto_reply history mark_displayed
+            mark_own_read media media_counts moderate own_read p2p_target
+            pending_uploads pull raw_xml react readers resend retract retry
+            retry_upload revisions search select_action send send_album
+            send_contact send_direct send_file send_location set_caption
+            thread_id threads upload_encrypt upload_file upload_slot uploaded
         }
         microblog {
             attachments comment comments create_feed feed feeds posts
@@ -562,6 +562,7 @@ namespace eval ::tacky::core::wire {
         message/clear_history {acc}
         message/clear_reactions {acc chat}
         message/delete {acc chat ids}
+        message/delete_files {acc chat files id}
         message/edit {acc body chat}
         message/forward {acc chat to}
         message/goto {acc chat date}
@@ -1025,7 +1026,9 @@ namespace eval ::tacky::core::wire {
         mam/query {max int}
         mam/set_prefs {always list never list}
         message/delete {ids list}
+        message/delete_files {files list_int}
         message/edit {actions list_dict responses list}
+        message/forward {files list_int}
         message/goto {date int limit int}
         message/goto_reply {limit int}
         message/history {after int before int limit int}
@@ -1386,6 +1389,7 @@ namespace eval ::tacky::core::wire {
         message/clear_history {acc jid chat jid}
         message/clear_reactions {acc jid chat jid}
         message/delete {acc jid chat jid}
+        message/delete_files {acc jid chat jid}
         message/edit {acc jid chat jid}
         message/forward {acc jid chat jid to jid}
         message/goto {acc jid chat jid}

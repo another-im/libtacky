@@ -10861,6 +10861,147 @@ test message-forward-aesgcm-reupload-completes \
         set res
     } -result {-1 https://dl.example/GET/fresh.png https://dl.example/GET/fresh.png 1 pending https://dl.example/GET/fresh.png}
 
+# Forwarding some files of a row (`forward -files`, since 1.3.0-beta7,
+# anotherim-js #144 item 3): the 0-based places in Message.content.attachments
+# a host ticked, in the row's order, one forward each as an album goes.
+proc fwd_files_att {url {path ""}} {
+    dict create url $url path $path type image name [file tail $url] \
+        size 4 mime image/jpeg kind "" duration 0
+}
+proc fwd_files_album {args} {
+    msg_store [list [msg_msg timestamp 2000000 origin_id A1 \
+        body [dict getdef $args body https://dl.example/one.jpg] \
+        attachments [lmap u {one two three} { fwd_files_att https://dl.example/$u.jpg }]]]
+}
+proc fwd_files_rows {chat} {
+    lmap r [lsort -integer -index 0 [lmap r [msg_store_latest $chat] {
+        list [dict get $r timestamp] $r }]] { lindex $r 1 }
+}
+
+test message-forward-files-sends-only-the-chosen \
+    {forward -files {2 0} of a three-file row sends the first and third files only, in the row's order, the original's id on the first, no other file's url in the words} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        fwd_files_album
+        $::_client conn clear
+        set ts [tacky message forward -acc $acc -chat alice@example.com \
+            -id [row_id $acc alice@example.com 2000000] -to bob@example.com -files {2 0}]
+        set out [lmap s [$::_client conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            list [xsearch $s x -ns jabber:x:oob url -get body] \
+                [xsearch $s forwarded -ns urn:xmpp:forward:0 message -get @id] \
+                [xsearch $s forwarded -ns urn:xmpp:forward:0 message body -get body]
+        }]
+        set rows [fwd_files_rows bob@example.com]
+        list $out [lmap r $rows { list [dict get $r content caption] \
+                [lmap a [dict get $r content attachments] { dict get $a url }] }] \
+            [expr {$ts == [dict get [lindex $rows end] timestamp]}]
+    } -result {{{https://dl.example/one.jpg A1 https://dl.example/one.jpg} {https://dl.example/three.jpg {} https://dl.example/three.jpg}} {{{} https://dl.example/one.jpg} {{} https://dl.example/three.jpg}} 1}
+
+test message-forward-files-one-file-not-named-by-the-first \
+    {forward -files {1} of a row whose body is its first file's url sends the second file alone, its words neither the first url nor anything else} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        fwd_files_album
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com \
+            -id [row_id $acc alice@example.com 2000000] -to bob@example.com -files {1}
+        set s [lindex [$::_client conn get_written] end]
+        set r [fwd_row bob@example.com]
+        list [fwd_messages_written] [xsearch $s body -get body] \
+            [xsearch $s forwarded -ns urn:xmpp:forward:0 message body -get body] \
+            [string first one.jpg [::tacky::core::xml::write $s]] \
+            [dict get $r content caption] \
+            [lmap a [dict get $r content attachments] { dict get $a url }]
+    } -result {1 https://dl.example/two.jpg https://dl.example/two.jpg -1 {} https://dl.example/two.jpg}
+
+test message-forward-files-caption-with-the-last-chosen \
+    {a folded caption goes with the last chosen file, the first chosen without words} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        fwd_files_album
+        msg_store [list [msg_msg timestamp 2000500 body "three views"]]
+        $::_client message messagestore foldCaption alice@example.com 2000500 2000000
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com \
+            -id [row_id $acc alice@example.com 2000000] -to bob@example.com -files {0 1}
+        lmap r [fwd_files_rows bob@example.com] {
+            list [dict get $r content caption] [lmap a [dict get $r content attachments] { dict get $a url }]
+        }
+    } -result {{{} https://dl.example/one.jpg} {{three views} https://dl.example/two.jpg}}
+
+test message-forward-files-bad-places-send-nothing \
+    {an empty -files, a place out of range, a negative or a word, or a chosen file with no url yet is an error and nothing is sent or stored} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        fwd_files_album
+        msg_store [list [msg_msg timestamp 3000000 body "" \
+            attachments [list [fwd_files_att https://dl.example/a.jpg] [fwd_files_att ""]]]]
+        $::_client conn clear
+        set out {}
+        foreach {ts files} {2000000 {} 2000000 {3} 2000000 {-1} 2000000 {0 x} 3000000 {1}} {
+            lappend out [catch {tacky message forward -acc $acc -chat alice@example.com \
+                -id [row_id $acc alice@example.com $ts] -to bob@example.com -files $files}]
+        }
+        list $out [fwd_messages_written] [llength [msg_store_latest bob@example.com]]
+    } -result {{1 1 1 1 1} 0 0}
+
+test message-forward-files-aesgcm-into-plaintext-reuploads-the-chosen \
+    {an OMEMO-sealed row's second file alone forwarded into a plaintext chat goes up again from its own copy, no key on the wire, the first file left} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set dir [file join [::tcltest::temporaryDirectory] fwdfiles-[pid]]
+        file mkdir $dir
+        set paths {}
+        foreach n {1 2} {
+            set p [file join $dir p$n.png]
+            set f [open $p w]; puts -nonewline $f "data $n"; close $f
+            lappend paths $p
+        }
+        set k "#[string repeat 0a 12][string repeat 1b 32]"
+        msg_store [list [msg_msg timestamp 2000000 body "" encryption omemo \
+            attachments [list [fwd_files_att aesgcm://dl.example/p1.png$k [lindex $paths 0]] \
+                [fwd_files_att aesgcm://dl.example/p2.png$k [lindex $paths 1]]]]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com \
+            -id [row_id $acc alice@example.com 2000000] -to bob@example.com -files {1}
+        set rows [msg_store_latest bob@example.com]
+        set att [lindex [dict get [lindex $rows 0] content attachments] 0]
+        set res [list [llength $rows] [fwd_messages_written] [dict get [lindex $rows 0] server_status] \
+            [dict get $att url] [expr {[dict get $att path] eq [lindex $paths 1]}]]
+        file delete -force $dir
+        set res
+    } -result {1 0 uploading {} 1}
+
+test message-forward-files-into-omemo-seals-the-chosen \
+    {the second file alone into an OMEMO chat rides inside the envelope, its url reused; nothing of either file beside the ciphertext} -constraints omemoBuilt \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        fwd_files_album
+        set ::_enc_seen {}
+        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+            lappend ::_enc_seen [list $plaintext $extra]
+            return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
+        }
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com \
+                -id [row_id $acc alice@example.com 2000000] -to bob@example.com -files {1}
+            set stanza [lindex [$::_client conn get_written] end]
+            set xml [::tacky::core::xml::write $stanza]
+            lassign [lindex $::_enc_seen 0] plain extra
+            set sfs [lindex [lsearch -inline -index 1 [lmap n $extra {list $n [dict get $n tag]}] file-sharing] 0]
+            set r [fwd_row bob@example.com]
+            list [llength $::_enc_seen] $plain [string first dl.example $xml] \
+                [xsearch $sfs sources url-data -get @target] [dict get $r encryption] \
+                [lmap a [dict get $r content attachments] { dict get $a url }]
+        } finally {
+            rename ::tacky_omemo::Snit_methodencrypt_message {}
+            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+        }
+    } -result {1 https://dl.example/two.jpg -1 https://dl.example/two.jpg omemo https://dl.example/two.jpg}
+
 # Issue 13: several messages forwarded with a comment arrived out of order,
 # the last forward first, then the comment, then the rest. Into an OMEMO
 # chat the first sends park for keys (NOT_READY); the keys came in before

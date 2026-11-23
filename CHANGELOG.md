@@ -3,6 +3,22 @@
 ## Unreleased
 
 Host-visible
+- `message forward -files` (since 1.3.0-beta7): only the files at
+  those 0-based places of Message.content.attachments go, in the
+  message's order, one forward each as an album goes; the original's
+  ids with the first chosen, the caption with the last; with no
+  caption, no other file's url goes in the words. An empty list, a
+  place out of range or a chosen file with no url yet is an error,
+  nothing sent. An OMEMO-sealed file into a chat in the clear goes up
+  again as before (anotherim-js #144).
+- `message delete_files` (since 1.3.0-beta7): some files of one
+  message leave it on this device only, kept in the store across
+  restarts: the message stays with the rest and comes again as
+  message <Edited>, the files leave media lists and the preview, and
+  their downloaded copies are dropped unless another message shows
+  them. Nothing goes on the wire, nothing is retracted; every file
+  chosen deletes the message as `message delete`. Our own message
+  still being sent is refused.
 - Albums in OMEMO 2 chats (since 1.3.0-beta7): `message send_album` into
   an OMEMO chat whose every device, the recipients' and our own other
   ones, reads OMEMO 2 (mode modern, or auto with no device on 0.3) keeps

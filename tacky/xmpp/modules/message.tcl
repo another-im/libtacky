@@ -10522,6 +10522,52 @@ snit::type tacky_message {
         return [llength $gone]
     }
 
+    # delete_files -chat $chatJid -id $id -files $places
+    # Delete some files of one message from this device (since
+    # 1.3.0-beta7): the attachments at the 0-based places $places of
+    # Message.content.attachments leave the row, which keeps the rest and
+    # everything else it had (messagestore dropFiles), and their
+    # downloaded copies (plaintext or ciphertext at rest) are dropped as
+    # `file uncache` drops them, unless another row still shows one. The
+    # row comes again as message <Edited>; it leaves media lists, search
+    # and previews with the files. Local only: nothing goes on the wire,
+    # nothing is retracted, the server's archive and the other side keep
+    # every file. Every file chosen is the row deleted, as `delete` deletes
+    # it. Our own message still on its way (uploading, pending) is
+    # refused: its files are the send's. Answers the count of files that
+    # went.
+    tackymethod delete_files {args} {
+        array set opts {-chat "" -id "" -files {}}
+        array set opts $args
+        if {$opts(-chat) eq ""} { error "delete_files: -chat is required" }
+        set chatJid [jid norm $opts(-chat)]
+        set ts [$messagestore stampOf $chatJid $opts(-id)]
+        set row [expr {$ts eq "" ? "" : [$self MessageRowAt $chatJid $ts]}]
+        if {$row eq ""} { error "no message $opts(-id) in $chatJid" }
+        set chosen [ChosenAttachments $row $opts(-files) delete_files]
+        set atts [dict get $row attachments]
+        if {[llength $chosen] == [llength $atts]} {
+            $self delete -chat $chatJid -ids [list $opts(-id)]
+            return [llength $chosen]
+        }
+        if {[dict get $row own_id] ne ""
+                && [dict get $row server_status] in {uploading pending}} {
+            error "delete_files: the message is still being sent"
+        }
+        set picked {}
+        foreach i $opts(-files) { dict set picked [expr {$i + 0}] 1 }
+        set keep {}
+        set n 0
+        foreach att $atts {
+            if {![dict exists $picked $n]} { lappend keep $att }
+            incr n
+        }
+        set urls [$messagestore dropFiles $chatJid $ts $keep]
+        $self UncacheUrls $urls
+        $self EmitMessagePatch $chatJid $ts
+        return [llength $chosen]
+    }
+
     # mark_own_read -chat $chatJid -id $id
     # Record that we have read this chat up to $ts. Local state only (the
     # wire marker is mark_displayed's job), and applies to MUC as well.
@@ -10962,7 +11008,23 @@ snit::type tacky_message {
         # the caption with the last, as send_album sends one file by one.
         # The original's ids go with the first only, so a gateway forwarding
         # natively forwards the original once.
-        set shares [ForwardShares $row]
+        # -files (since 1.3.0-beta7): only the files at those 0-based
+        # places of the row's attachments (Message.content.attachments) go,
+        # in the row's order, each once; an empty list, a place out of
+        # range or a file with nothing to share yet (no url) is an error
+        # before anything is sent.
+        # The caption still goes with the last; with none, the row's body
+        # loses every file's url, so a file left behind is not named by
+        # the words of one that goes.
+        if {[info exists opts(-files)]} {
+            set shares [ForwardShares [dict replace $row attachments \
+                [ChosenAttachments $row $opts(-files) forward]]]
+            if {$caption eq ""} {
+                set origBody [WithoutAttachmentUrls $origBody [dict get $row attachments]]
+            }
+        } else {
+            set shares [ForwardShares $row]
+        }
         if {[llength $shares] < 2} {
             return [$self ForwardOne $target $header $origBody \
                 [lindex $shares 0] $intoMatrix]
@@ -17920,6 +17982,49 @@ proc ForwardShares {row} {
         }
     }
     return $out
+}
+
+# The attachments of $row at the 0-based places $files names (a host's
+# choice of the files of Message.content.attachments), in the row's order,
+# each once. An empty list, a place that is no integer or is out of range,
+# or (for a forward) a chosen file with no url yet is an error naming
+# $what, so a call fails before it does anything.
+proc ChosenAttachments {row files what} {
+    set atts [dict getdef $row attachments {}]
+    if {![llength $files]} { error "$what: -files names no file" }
+    set picked {}
+    foreach i $files {
+        if {![string is entier -strict $i] || $i < 0 || $i >= [llength $atts]} {
+            error "$what: no file $i in the message (it has [llength $atts])"
+        }
+        dict set picked [expr {$i + 0}] 1
+    }
+    set out {}
+    set n 0
+    foreach att $atts {
+        if {[dict exists $picked $n]} {
+            if {$what eq "forward" && [dict getdef $att url ""] eq ""} {
+                error "$what: file $n of the message has nothing to share yet"
+            }
+            lappend out $att
+        }
+        incr n
+    }
+    return $out
+}
+
+# $body without the url of any of $atts, trimmed; "" when nothing else
+# is left.
+proc WithoutAttachmentUrls {body atts} {
+    set map {}
+    foreach att $atts {
+        set u [dict getdef $att url ""]
+        if {$u ne ""} { lappend map $u "" }
+    }
+    if {![llength $map]} { return $body }
+    set out [string map $map $body]
+    if {$out eq $body} { return $body }
+    return [string trim $out]
 }
 
 # A forwarded body as it may go out in the clear: without the share's url
