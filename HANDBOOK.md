@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 80 modules, 738 methods, 249 events, 244 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 80 modules, 738 methods, 251 events, 244 types.
 
 ## Contents
 
