@@ -1,7 +1,9 @@
 if 0 {
     tacky_whiteboard - shared SVG whiteboards over XEP-0284 Shared XML
     Editing (0.1.4, Deferred), since 1.3.0-rc2, experimental: off unless
-    the installation setting `whiteboard_enabled` is "1".
+    the installation setting `whiteboard_enabled` is "1" (while off a
+    contact's proposal is answered <reject/>, unsupported-applications,
+    so its client stops ringing).
 
     One-to-one, the wire is Psi's (1.6, Iris's jingle-sxe.cpp, 2026): a
     Jingle session (XEP-0166) whose one content has the description
@@ -17,6 +19,9 @@ if 0 {
     <state-offer/> with the description, the joiner <accept-state/>, the
     host <document-begin/>, the records, <document-end/> (last-sender and
     last-id empty: the host sends a joiner no edit before its snapshot).
+    Once a device of the peer's proposed or proceeded, only it ends the
+    session (reject, retract, finish). In a room only occupants with
+    voice edit (RoomEditor).
     Jingle senders are who may edit (Psi's rule): outside them nothing is
     sent and the peer's edits are ignored; `none` freezes the board.
     Neither urn:xmpp:sxe:0#connections nor #omemo is advertised, so Psi
@@ -1563,9 +1568,14 @@ snit::type tacky_whiteboard {
             set key "$from\n$id"
             if {[dict exists $Sessions $sid seen $key]} return
             dict set Sessions $sid seen $key 1
-            if {[dict size [dict get $Sessions $sid seen]] > $MAX_SEEN} {
-                dict set Sessions $sid seen [lrange [dict get $Sessions $sid seen] \
-                    [expr {2 * ($MAX_SEEN / 2)}] end]
+            # Past MAX_SEEN the newest half is kept (a dict keeps the order
+            # keys came in).
+            set seen [dict get $Sessions $sid seen]
+            if {[dict size $seen] > $MAX_SEEN} {
+                set keep [lrange [dict keys $seen] end-[expr {$MAX_SEEN / 2 - 1}] end]
+                dict set Sessions $sid seen [dict filter $seen script {k v} {
+                    expr {$k in $keep}
+                }]
             }
         }
         foreach el [dict getdef $sxe children {}] {
@@ -1742,6 +1752,10 @@ snit::type tacky_whiteboard {
             }
             return
         }
+        # In a room an edit counts only from an occupant with voice (a
+        # participant or moderator): a visitor's, or one from a nick not in
+        # the room, is ignored by every participant alike.
+        if {$kind eq "muc" && !$private && ![$self RoomEditor $sid $from]} return
         if {$sync eq "synchronized"} {
             if {$kind eq "muc" && $private} return
             if {$kind eq "muc" || [$self MayEdit $sid 0]} {
@@ -1821,6 +1835,15 @@ snit::type tacky_whiteboard {
         $self EmitState $sid
     }
 
+    # Whether room occupant $from (room/nick) may edit a room's board: in
+    # the room with voice, its role participant or moderator.
+    method RoomEditor {sid from} {
+        set room [jid norm [RoomOf [dict get $Sessions $sid chat]]]
+        set nick [jid resource $from]
+        if {[catch {$client muc OccupantsOf $room} occs] || ![dict exists $occs $nick]} { return 0 }
+        expr {[dict getdef [dict get $occs $nick] role ""] in {participant moderator}}
+    }
+
     # Who a payload is from as the host sees it: the peer's bare JID, a
     # room occupant's nick.
     method Who {sid from} {
@@ -1875,7 +1898,11 @@ snit::type tacky_whiteboard {
         if {![jid valid $from]} return
         set mine [jid matches-bare $from [$client cget -jid]]
         if {$action eq "propose"} {
-            if {$mine || [dict exists $Sessions $sid] || ![$self Enabled]} return
+            if {$mine || [dict exists $Sessions $sid]} return
+            if {![$self Enabled]} {
+                $self RejectWhileOff $stanza $sid $from
+                return
+            }
             $self OnPropose $stanza $sid $from
             return
         }
@@ -1891,6 +1918,10 @@ snit::type tacky_whiteboard {
             return
         }
         if {![jid matches-bare $from [dict get $s chat]]} return
+        # Once a device of the peer's is the session's (it proposed, or
+        # proceeded), only that device ends it; before that any may answer.
+        if {[dict get $s peer] ne "" && [jid norm $from] ne [jid norm [dict get $s peer]]
+                && $action in {reject retract finish}} return
         switch -- $action {
             ringing {}
             proceed {
@@ -1913,6 +1944,21 @@ snit::type tacky_whiteboard {
                 if {[dict get $s state] ne "closed"} { $self Close $sid ended }
             }
         }
+    }
+
+    # While whiteboards are off a contact's proposal is answered <reject/>
+    # (unsupported-applications), so its client stops ringing; never to an
+    # archived or offline one, a room's occupant, a stranger the call rule
+    # keeps out, or a sid that is no id.
+    method RejectWhileOff {stanza sid from} {
+        if {[jid resource $from] eq "" || ![regexp $::whiteboard::ID_RE $sid]} return
+        if {[xsearch $stanza delay -ns urn:xmpp:delay] ne ""} return
+        set bare [jid norm [jid bare $from]]
+        if {[$client has message]} {
+            if {![catch {$client message IsKnownRoom $bare} room] && $room} return
+            if {![catch {$client message CallStrangerBlocked $bare $stanza} blocked] && $blocked} return
+        }
+        $client write [$self JmiMessage [jid norm $from] reject $sid unsupported-applications]
     }
 
     method OnPropose {stanza sid from} {
@@ -2267,14 +2313,11 @@ snit::type tacky_whiteboard {
     }
 
     # A fresh stream: our full JID may be another, no session survives.
+    # A room's board too: the room is joined again on a fresh stream, and
+    # the board's presence and sync with it are gone.
     method OnFreshStream {args} {
         dict for {sid s} $Sessions {
-            if {[dict get $s state] eq "closed"} continue
-            if {[dict get $s kind] eq "muc"} {
-                $self Close $sid failed
-            } else {
-                $self Close $sid failed
-            }
+            if {[dict get $s state] ne "closed"} { $self Close $sid failed }
         }
     }
 

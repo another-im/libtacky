@@ -172,14 +172,17 @@ proc wb_join_psi {sid} {
 # -- off by default ---------------------------------------------------------
 
 test whiteboard-off-by-default-advertises-nothing-and-refuses \
-    {with whiteboard_enabled unset no SXE feature is advertised, invite is refused WHITEBOARD DISABLED, and Psi's proposal is neither told nor rung as a call (nothing answered)} \
+    {with whiteboard_enabled unset no SXE feature is advertised, invite is refused WHITEBOARD DISABLED, and Psi's proposal is neither told nor rung as a call: it is answered <reject/> (unsupported-applications) to its device, so Psi stops ringing (WBR L8)} \
     {*}$wb_off -body {
         set f [$::_client caps info vars features]
         set code [catch {tacky whiteboard invite -acc $acc -jid juliet@capulet.lit} err opts]
         wb_psi_propose s0
+        set m [wb_written message]
         list [expr {"urn:xmpp:sxe:0" in [set $f]}] [expr {$NS_APP in [set $f]}] $code \
-            [dict get $opts -errorcode] [llength $::wb_events] [llength $::wb_calls] [llength [wb_written message]]
-    } -result {0 0 1 {WHITEBOARD DISABLED} 0 0 0}
+            [dict get $opts -errorcode] [llength $::wb_events] [llength $::wb_calls] [llength $m] \
+            [xsearch [lindex $m 0] -get @to] [xsearch [lindex $m 0] reject -ns $NS_JMI -get @id] \
+            [xsearch [lindex $m 0] reject reason * -get tag]
+    } -result {0 0 1 {WHITEBOARD DISABLED} 0 0 1 juliet@capulet.lit/psi s0 unsupported-applications}
 
 test whiteboard-the-setting-advertises-and-withdraws-psis-four-features \
     {whiteboard_enabled 1 advertises urn:xmpp:sxe:0, the SXE transport and the SVG whiteboard (Jingle's is calls'), never #connections or #omemo; back to 0 withdraws them} \
@@ -1264,3 +1267,79 @@ test whiteboard-a-board-in-an-encrypted-chat-says-it-is-not \
         set row [lindex [tacky whiteboard sessions -acc $acc -jid juliet@capulet.lit] 0]
         list $on [dict get $row clear_in_encrypted_chat]
     } -result {1 0}
+
+# -- the review's remaining Lows (WBR L4, L5, L8) and the seen bound ----------
+
+test whiteboard-while-off-a-stranger-or-archived-proposal-gets-no-reject \
+    {while off, a stranger's proposal (calls from strangers off) and an archived one are not answered: the reject says nothing to whom the call rule keeps out} \
+    {*}$wb_off -body {
+        tacky setting set -key calls_from_strangers -value 0
+        wb_feed [j message -from eve@else.example/psi -to user@test.example.com -type chat -id p9 {
+            j propose -ns $NS_JMI -id s71 { j description -ns $NS_APP }
+        }]
+        tacky setting set -key calls_from_strangers -value ""
+        wb_feed [j message -from $PSI -to user@test.example.com -type chat -id p8 {
+            j propose -ns $NS_JMI -id s72 { j description -ns $NS_APP }
+            j delay -ns urn:xmpp:delay -stamp 2026-11-23T10:00:00Z -from capulet.lit
+        }]
+        llength [wb_written message]
+    } -result 0
+
+test whiteboard-only-the-proposing-device-ends-it \
+    {Psi's proposal from juliet/psi: a <retract/> from her other device is ignored, one from juliet/psi closes it; on an open board a <finish/> from another device of hers is ignored} \
+    {*}$wb_on -body {
+        wb_psi_propose s73
+        wb_feed [j message -from juliet@capulet.lit/phone -to $ME -type chat { j retract -ns $NS_JMI -id s73 }]
+        set other [dict get [lindex [wb_ev State] end] -state]
+        wb_feed [j message -from $PSI -to $ME -type chat { j retract -ns $NS_JMI -id s73 }]
+        set st [lindex [wb_ev State] end]
+        wb_join_psi s74
+        wb_feed [j message -from juliet@capulet.lit/phone -to $ME -type chat { j finish -ns $NS_JMI -id s74 }]
+        list $other [dict get $st -state] [dict get $st -reason] [dict get [lindex [wb_ev State] end] -state]
+    } -result {invited closed cancelled open}
+
+test whiteboard-in-a-room-a-visitors-edit-is-ignored \
+    {on a room board a groupchat edit from a visitor (no voice) or from a nick not in the room changes nothing; a participant's applies} \
+    {*}$wb_on -body {
+        wb_join_room
+        wb_feed [j presence -from $ROOM/vera {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role visitor -affiliation none }
+        }]
+        set sid [tacky whiteboard invite -acc $acc -jid $ROOM]
+        set root [dict get [tacky whiteboard document -acc $acc -jid $ROOM -sid $sid] root id]
+        set n [llength [wb_ev Edit]]
+        foreach {nick id rid} {vera 1 v.1 ghost 1 g.1 bob 1 b.1} {
+            wb_room_sxe $nick $sid $id groupchat [list [wb_state [list new [list rid $rid type element name rect parent $root]]]]
+        }
+        lmap e [lrange [wb_ev Edit] $n end] { list [dict get $e -from] [lmap o [dict get $e -ops] { dict get $o id }] }
+    } -result {{bob b.1}}
+
+test whiteboard-duplicates-are-remembered-within-a-bound \
+    {past MAX_SEEN (sender, id) pairs the newest half is kept: the newest id again is still dropped, the bound holds} \
+    {*}$wb_on -body {
+        set saved $::tacky_whiteboard::MAX_SEEN
+        set ::tacky_whiteboard::MAX_SEEN 4
+        try {
+            wb_join_psi s75
+            for {set i 10} {$i <= 15} {incr i} {
+                wb_psi_sxe s75 $i [list [wb_state [list set [list target aa01bc02cd03.8 version [expr {$i - 7}] chdata $i]]]]
+            }
+            set n [llength [wb_ev Edit]]
+            wb_psi_sxe s75 15 [list [wb_state {set {target aa01bc02cd03.8 version 9 chdata 99}}]]
+            list [expr {[llength [wb_ev Edit]] - $n}] [expr {[dict size [dict get [wb_sessions] s75 seen]] <= 4}] \
+                [lrange [dict keys [dict get [wb_sessions] s75 seen]] end end]
+        } finally {
+            set ::tacky_whiteboard::MAX_SEEN $saved
+        }
+    } -result [list 0 1 [list "$PSI\n15"]]
+
+test whiteboard-a-fresh-stream-closes-a-rooms-board-too \
+    {a fresh stream closes a live room board as it closes a one-to-one one (reason failed)} \
+    {*}$wb_on -body {
+        wb_join_room
+        set sid [tacky whiteboard invite -acc $acc -jid $ROOM]
+        $::_client conn fire_ready 0
+        update
+        set st [lindex [wb_ev State] end]
+        list [expr {[dict get $st -sid] eq $sid}] [dict get $st -state] [dict get $st -reason]
+    } -result {1 closed failed}
