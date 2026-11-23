@@ -1615,3 +1615,47 @@ test mls-a-welcome-on-the-stream-is-joined {a welcome that arrives as a chat mes
         list [dict get [$::_client mls status -jid $room] ready] \
             [llength [dict get [$::_client message messagestore get latest $acc] messages]]
     } -result {1 0}
+
+# ---- lane M0: stale hellos, a welcome's signer not fetched, forks ----------
+
+test mls-a-hello-seen-before-the-welcome-is-not-acted-on-after-it {a hello a device saw while it held no group for the room (interop mls-5..8, the stale-hellos loop) is no reason to take that device's leaf out once a welcome put this device in the group: its next speak commits nothing, past two minutes too} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop tablet $acc/tablet]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        set kps [mls_own_kps]
+        mls_relay [mls_marker hello 888 tablet]
+        mls create $pa $room
+        lassign [mls add $pa $room [lindex $kps 0] [lindex [mls key_package $pb] 0]] c w
+        mls merge $pa $room
+        mls join $pb $w $room
+        mls_welcome $w $acc/laptop
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        $::_client mls SetClock [expr {[clock milliseconds] + 121000}]
+        set ::mls_kps [dict create $acc [list [mls_item $pa] [mls_item $pb]]]
+        $::_client write [j message -to $room -type groupchat -id sh1 { j body -body "no churn" }]
+        mls_until {[llength [mls_written application]]}
+        set sent [lindex [mls_written application] end]
+        list [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] members] \
+            [xsearch [mls_opened $pb $sent] content body -get body]
+    } -result {0 3 {no churn}}
+
+test mls-a-hello-another-member's-commit-answered-is-not-acted-on-again {a member's new device says hello and another member's commit adds it before this device speaks: that hello is answered, and this device's next speak (past two minutes) does not take the new leaf out and add it again} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop tablet $acc/tablet]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        mls_started [list $pa]
+        mls_relay [mls_marker hello 888 tablet]
+        lassign [mls add $pa $room [lindex [mls key_package $pb] 0]] c w
+        mls merge $pa $room
+        $::_client mls decryptForwarded [mls_node commit $c]
+        mls join $pb $w $room
+        $::_client mls SetClock [expr {[clock milliseconds] + 121000}]
+        set ::mls_kps [dict create $acc [list [mls_item $pa] [mls_item $pb]]]
+        $::_client write [j message -to $room -type groupchat -id sh2 { j body -body "answered" }]
+        mls_until {[llength [mls_written application]]}
+        set sent [lindex [mls_written application] end]
+        list [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] members] \
+            [xsearch [mls_opened $pb $sent] content body -get body]
+    } -result {1 3 answered}

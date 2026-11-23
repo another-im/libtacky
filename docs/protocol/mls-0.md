@@ -264,7 +264,12 @@ them, `device` its OMEMO device id:
   (a device that says hello holds no group, so that leaf is one whose
   welcome never opened). A hello from a device a commit added less than
   2 minutes ago is its seeing that commit before its welcome, and is not
-  acted on; it says hello again if the welcome does not open.
+  acted on; it says hello again if the welcome does not open. A hello is
+  answered by the first commit that applies after it, whoever made it
+  (its committer saw the same hellos, in the room's order), and a device
+  that joins by a welcome takes the hellos it saw before as answered by
+  the group it joined: neither acts on such a hello again, which would
+  take a working member out. A hello that went unanswered is said again.
 - `rejoin`: a device of the group that met a message of an epoch it never
   had (a lost commit) says it. The epoch a message states is read before
   anything is checked, so it alone is not enough: the message must not

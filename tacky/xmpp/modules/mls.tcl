@@ -2155,6 +2155,13 @@ snit::type tacky_mls {
         dict set r awaiting 0
         dict set r joined [lindex [tacky::mls::call epoch $Dev $room] 0]
         dict set r last_commit [$self Now]
+        # The hellos and rejoins seen while this device held no group (or
+        # an old one) are not its to answer: the group it joined is what
+        # their answer made, and taking a leaf out for one of them would
+        # remove a working member (interop mls-5..8's stale hellos). One
+        # still unanswered is said again.
+        dict set r hellos {}
+        dict set r rejoins {}
         if {![dict get $r disabled]} { dict set r on 1 }
         dict set Rooms $room $r
         $self SaveRooms
@@ -2225,6 +2232,13 @@ snit::type tacky_mls {
         dict set Rooms $room created 0
         # A commit for our epoch applied: this device is in step after all.
         dict set Rooms $room rejoin_at 0
+        # Its committer reconciled after the hellos and rejoins the room
+        # relayed before it, as this device saw them (one order): they are
+        # answered, and acting on them again would take the leaves it just
+        # added out again, commit after commit (interop mls-5..8). A device
+        # whose welcome did not open says hello again.
+        dict set Rooms $room hellos {}
+        dict set Rooms $room rejoins {}
         if {!$active} {
             jlog inform "mls: this device was taken out of $room's group"
             catch {tacky::mls::call delete $d $room}
