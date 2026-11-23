@@ -103,6 +103,14 @@ Tests
   throughout, no block repeated. New `test-wasm-random` (in
   `floor-test`) runs them built for wasm32-unknown-emscripten under node,
   over the backend the browser worker uses.
+- The ejabberd rig signs in anonymously on its own domain beside the
+  users (`auth_method: [mnesia, anonymous]`, `anonymous_protocol:
+  sasl_anon`) and exports `XMPP_ANON_DOMAIN`, which `in_image.sh`
+  passes on; `integration/test_anonymous.tcl` runs there (sign-in and
+  the server's JID, a room joined under the nick and written in, the
+  logout forgetting session and user) and skips where it is unset;
+  on Prosody, where anonymous sign-in is unsupported, it proves the
+  refusal (`NO_ANONYMOUS`) instead.
 
 ## 1.3.0-beta6 — 2026-11-23
 
