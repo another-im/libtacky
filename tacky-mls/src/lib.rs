@@ -466,6 +466,19 @@ impl Device {
         result
     }
 
+    /// The members of the group a welcome for `group_id` would join, as
+    /// [`Device::members`] has them (identity, signature key), without
+    /// taking it: whether it carries a group this device holds on. Changes
+    /// nothing; refused when the welcome names another group.
+    pub fn welcome_members(&self, welcome: &[u8], group_id: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Error> {
+        let before = self.snapshot()?;
+        let result = self.stage(welcome, group_id).map(|staged| {
+            staged.members().map(|m| (m.credential.serialized_content().to_vec(), m.signature_key)).collect()
+        });
+        self.restore(before)?;
+        result
+    }
+
     /// Join the group `group_id` by a welcome; its id. Refused, before
     /// anything changes, when the welcome names another group. A group of
     /// that id this device was in is dropped once the welcome opened: the
