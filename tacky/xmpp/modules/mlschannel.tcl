@@ -329,8 +329,43 @@ snit::type tacky_mls_channel {
                 set fp [$client omemo Fingerprint $jid $dev]
                 if {[catch {$client omemo trustOf $jid $dev} trust]} { set trust unknown }
             }
+            set verified [expr {![catch {$client omemo handle} h] && $h ne ""
+                && ![catch {::tacky_pte_seal::OwnDeviceVerified $h $jid $dev} v] && $v}]
             lappend out [dict create jid $jid device $dev fingerprint $fp trust $trust \
-                verified [expr {$trust eq "verified"}] vouched [expr {$verdict eq "ok"}] leaf $i]
+                verified $verified vouched [expr {$verdict eq "ok"}] leaf $i]
+        }
+        return $out
+    }
+
+    # -- history from members (mls-1 §10, historyrelay.tcl) -----------------
+
+    # The channels whose history members' verified devices may hand each
+    # other here: ready, history-from-members on.
+    method RelayChannels {} {
+        set out {}
+        dict for {c v} $Channels {
+            if {[dict get $v state] eq "ready" && [dict get $v hfm] && [$self Has $c]} { lappend out $c }
+        }
+        return $out
+    }
+
+    # Whether $jid's device $dev is a vouched leaf of $c's group now (the
+    # membership the asked device sees).
+    method HasMember {c jid dev} {
+        if {![$self Has $c]} { return 0 }
+        foreach {i verdict j d} [$self Judge $c] {
+            if {$verdict eq "ok" && $j eq $jid && $d == $dev} { return 1 }
+        }
+        return 0
+    }
+
+    # The vouched devices of $c's group other than our account's: {jid dev ...}.
+    method OtherMembers {c} {
+        if {![$self Has $c]} { return {} }
+        set me [$self Me]
+        set out {}
+        foreach {i verdict j d} [$self Judge $c] {
+            if {$verdict eq "ok" && $j ne $me} { lappend out $j $d }
         }
         return $out
     }

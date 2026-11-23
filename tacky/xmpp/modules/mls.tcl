@@ -931,6 +931,13 @@ snit::type tacky_mls {
     # The MUX channels with MLS this account knows (chatlist).
     method Channels {} { $Ds Channels }
 
+    # historyrelay.tcl's questions of a channel (mls-1 §10): the channels
+    # whose members may fill each other's history, whether a device is a
+    # vouched member of one, and its other accounts' vouched devices.
+    method RelayChannels {} { if {![$self Usable]} { return {} }; $Ds RelayChannels }
+    method ChannelHasMember {c jid dev} { expr {[$self Usable] && [$Ds HasMember $c $jid $dev]} }
+    method ChannelOtherMembers {c} { if {![$self Usable]} { return {} }; $Ds OtherMembers $c }
+
     # Whether $jid is a MUX channel this module runs MLS for.
     method IsChannel {jid} { $Ds IsChannel $jid }
 

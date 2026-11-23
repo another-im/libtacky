@@ -116,6 +116,11 @@ Tests
   device whose credential does not check makes the channel
   `compromised`: nothing is sent until the service removed it. The
   room's native join joins its MLS channels.
+- historyrelay between members of an MLS channel whose
+  `history-from-members` is on (mls-1 §10): a member's verified device
+  that is vouched in the channel's group is asked for, and answers, that
+  channel's messages alone; `<Relayed>` gains `jid`. history-relay-0.md
+  says how.
 - mux: a channel's requirements (mux-0 7.1): MuxChannel and
   MuxChannelInfo `requires`, `create_channel` and `update_channel
   -requires`, `update_channel -history_from_members`; the native join

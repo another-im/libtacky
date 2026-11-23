@@ -226,3 +226,31 @@ it.
   placeholder for it, within the hourly bound.
 - Reactions, read receipts, call logs and unencrypted messages are not
   handed over.
+
+## Members of an MLS channel (since libtacky 1.3.0-beta7)
+
+A MUX text channel with MLS (`https://ns.another.im/mls/1`, the channel's
+`requires`) gives a device only what came since it joined (`history
+since-join`). Where the channel's `history-from-members` is 1 its members'
+devices may fill each other in, by this protocol between two accounts:
+
+- The asker asks a device of another account that is a **vouched member**
+  of the channel's MLS group (its credential checks under its OMEMO
+  identity, mls-1 §8) and that the user **verified** (OMEMO's verification
+  of that contact's device), online (its presence) and listing this
+  namespace in its caps.
+- `<info xmlns='https://ns.another.im/history-relay/0' channel='CHANNEL'/>`
+  (get). The asked device answers only a JID with a vouched device in that
+  channel's group, for a channel whose `history-from-members` is 1 here:
+  `<info device='D' key='B64'/>`, `key` a one-time X25519 key it drew for
+  this asker (the asker has no seal key of another account's to seal to);
+  it is forgotten once a request used it, or after five minutes.
+- `<request id='R' channel='CHANNEL'><sealed/></request>` (set): the `<ask/>`
+  as above, sealed to that one-time key and signed by the asker's OMEMO
+  identity. The asked device answers only when the signing device is one it
+  verified and a vouched member of the channel's group now, and only with
+  messages of that channel's chat (`CHANNEL?join`); anything else asked is
+  `<missing/>`. The answer is sealed to the request's own one-time key, as
+  between one's own devices. Limits per asking device as above.
+- What the asker keeps is marked handed over (`transferred_from` the
+  holder's device id); historyrelay `<Relayed>` names the holder's `jid`.
