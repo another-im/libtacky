@@ -1,0 +1,89 @@
+# MLS in a MUX text channel (`https://ns.another.im/mls/1`), the client
+
+| | |
+|---|---|
+| **Namespace** | `https://ns.another.im/mls/1` |
+| **Status** | Implemented in libtacky (since 1.3.0-beta7); the service side is the MUX component's. features.md: 🟡 PARTIAL until the e2e against the component |
+| **Since** | libtacky v1.3.0-beta7 |
+| **Wire** | the MUX component's `docs/protocol/mux-mls-1.md` (the definition, the IQs, the fan-out, the errors, §8 the client's checks); `requires` from `mux-0.md` §7.1 |
+| **Code** | `tacky/xmpp/modules/mlschannel.tcl` (the `-ds service` profile, the mls module's component), `mls.tcl` (verbs, hooks), `tacky-mls/src/ds.rs` (the device's and the service's halves over OpenMLS 0.9), `historyrelay.tcl` (history from members) |
+
+This note says what libtacky does with that wire; the wire itself is the
+component's note.
+
+## The channel
+
+A MUX text channel whose `requires` names `https://ns.another.im/mls/1`
+(its disco#info also lists the feature, and its `#info` form the
+`mls#*` fields). It has no XEP-0045 face: `muc join` refuses it locally
+(`no_muc_face`), and the chat `CHANNEL?join` is filled by mls alone. The
+room's native join (`mux join`) joins the room's MLS channels; `mls
+channel_join` joins one.
+
+## Joining (§7, §8)
+
+1. disco#info of the channel: the group id, the external sender (the TLS
+   `ExternalSender` of RFC 9420 §12.1.8.1), the device cap, the history
+   rules.
+2. `<group-info/>`: the GroupInfo with its tree, checked by tacky-mls
+   (`inspect_group_info`: the signature against the signer's leaf, the
+   tree's own signatures and hashes). Refused when its group id is not
+   the channel's or its `external_senders` is not exactly the published
+   entry.
+3. Every leaf's credential (`<bare JID>/<OMEMO device>/<sig>`, as mls/0)
+   classified against the OMEMO identity pinned for that device; a key not
+   pinned is fetched and waited for (10 s).
+4. An external commit (`join_external`), `<commit epoch='E'>` with the
+   GroupInfo after it. `conflict`: the group built (OpenMLS merged it at
+   once) is deleted and the join made again, five times at most.
+   `item-not-found` for the GroupInfo: this device makes the group and
+   hands the service an epoch-0 `<commit/>` with its GroupInfo alone.
+5. A welcome to our bare JID naming our device, from a member whose
+   credential checks, joins too (`join_ds`).
+
+## Trust, after every commit
+
+Every leaf: vouched (its credential checks and OMEMO would encrypt to the
+device: trusted, or undecided under blind trust, and on its JID's device
+list) or not. One that is not makes the channel `compromised`: nothing is
+sealed to the group, every send waits, and the service is asked once an
+epoch to remove the leaf (`<remove reason='unvouched'/>`, `gone` for a
+device of our own JID its OMEMO list no longer names). The group's
+`external_senders` is compared again each time. An application message
+is shown only when the service's stamped `from`, the credential's JID and
+the envelope's `<from/>` agree and its sender's leaf is vouched.
+
+## Order
+
+Everything comes as bodyless groupchat from the channel's bare JID. The
+module walks the channel's archive forward (XEP-0313, `after` the last id
+it applied, kept), files each page into `CHANNEL?join` (as a MIX channel's
+is) and applies handshakes in the archive's order; a live message that
+comes while a walk runs waits for it; a commit past our epoch starts a
+walk; one at our epoch that does not apply makes the device join again.
+Our own commit is pending until its verdict (merged on the result,
+dropped on a refusal, its held proposals kept unless the epoch moved);
+`commit-needed` is answered after a random wait under 3 s; a daily empty
+commit refreshes our leaf.
+
+## Sending
+
+`message send` to `CHANNEL?join` as for a room. The content goes into a
+XEP-0420 envelope (padded to 256 bytes) inside an MLS application
+message: `<mls type='app' epoch='E'/>`, `<store/>`, EME; no body, no
+fallback. What the service needs (ids, `<store/>`, chat states) stays
+outside.
+
+## History
+
+`since-join` at the service. Older rows come from members' verified
+devices where the channel's `history-from-members` is on
+(history-relay-0.md, "Members of an MLS channel").
+
+## Not yet
+
+Voice frame keys over MLS (wire §12); adding an offline invitee from its
+key package (welcomes are received, not made); live delivery depends on
+the component's answer to how a device without a MUC face receives the
+fan-out (the module takes whatever groupchat with `<mls/>` the channel
+sends, and walks the archive).
