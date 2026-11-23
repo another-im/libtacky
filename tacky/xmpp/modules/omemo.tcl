@@ -275,6 +275,9 @@ namespace eval ::xmpp::client::omemo {
     # The cleartext <body/> a client that cannot read OMEMO shows (XEP-0384
     # §7, message.tcl BuildMessageStanza); SynthesisePlain replaces it.
     variable FALLBACK_BODY "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
+    # The same for an album's announcement sealed in an OMEMO 2 envelope
+    # (message.tcl AlbumAnnouncement, since 1.3.0-beta7), %d its files.
+    variable FALLBACK_ALBUM "I sent you an OMEMO encrypted album of %d files but your client doesn't support OMEMO."
 
     # The profiles spoken, best first.
     variable PROFILES {v2 legacy}
@@ -8086,6 +8089,52 @@ snit::type tacky_omemo {
             return 0
         }
         expr {"v2" in [dict get [$self ChatProfiles $chatJid] profiles]}
+    }
+
+    # Whether a message to $chatJid would now go out in an OMEMO 2 envelope
+    # alone, with no 0.3 element beside it for any device: what an album's
+    # announcement needs (message.tcl send_album, since 1.3.0-beta7), whose
+    # thumbnails, hashes and references ride in the envelope and which a
+    # reader of 0.3, having none, could not be given. Under mode modern
+    # always (a device on a 0.3 list alone is left out, never written in
+    # 0.3); under legacy never; under auto when every list of the
+    # recipients' (the peer, or a room's members) and of our own account is
+    # known, and no usable device of theirs or of our other devices would be
+    # written in 0.3 (DeviceProfile, Plan's rule), at least one of theirs in
+    # :2. From the lists as known; nothing is fetched, so a chat whose lists
+    # are still to come answers 0.
+    method EnvelopeAlone {chatJid} {
+        if {!$HaveExtension || $Keys eq ""} { return 0 }
+        set room [$self IsRoom $chatJid]
+        if {$room} {
+            set chat [roomOf $chatJid]
+        } elseif {[catch {jid bare $chatJid} chat]} {
+            return 0
+        }
+        set ps [$self ModeProfiles $chat]
+        if {"v2" ni $ps} { return 0 }
+        if {"legacy" ni $ps} { return 1 }
+        set peers [expr {$room ? [$self RoomMembers $chat] : [list $chat]}]
+        set peers [lsearch -all -inline -not -exact $peers $accountJid]
+        # The chat with oneself: our other devices are its recipients.
+        set selfChat [expr {![llength $peers]}]
+        set any 0
+        foreach jid [linsert $peers end $accountJid] {
+            set own [expr {$jid eq $accountJid}]
+            foreach p $ps {
+                if {![dict exists $Lists [list $jid $p]]} { return 0 }
+            }
+            set verified [$self AnyVerified $jid]
+            set devs [lsort -unique [concat {*}[lmap p $ps { dict get $Lists [list $jid $p] }]]]
+            foreach dev $devs {
+                if {$own && $dev == $Device} continue
+                if {![$self Usable $jid $dev $verified]} continue
+                set p [$self DeviceProfile $jid $dev $ps]
+                if {$p eq "legacy"} { return 0 }
+                if {$p eq "v2" && (!$own || $selfChat)} { set any 1 }
+            }
+        }
+        return $any
     }
 
     # The profile Plan would write $jid's device $dev in under $ps, "" when it

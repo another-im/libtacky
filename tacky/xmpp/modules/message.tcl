@@ -5831,7 +5831,9 @@ snit::type tacky_message {
     #            nobody 1:  no <body/> at all (an album's announcement, a
     #                       vote), in the clear only;
     #            outside L: nodes that go beside any encryption, never in it
-    #                       (the <store/> hint, https://ns.another.im/push-hint/0).
+    #                       (the <store/> hint, https://ns.another.im/push-hint/0);
+    #            fallback_body T: the OMEMO fallback body in place of
+    #                       FALLBACK_BODY (a sealed album's, since 1.3.0-beta7).
     #
     # OMEMO fail-closed: the wire form encrypts or throws, never cleartext.
     # See security invariant #2 in tacky/xmpp/modules/omemo.tcl.
@@ -6063,7 +6065,7 @@ snit::type tacky_message {
                 # does not open (omemo.tcl SynthesisePlain). A message with
                 # no payload -- a heal, a heartbeat, a key transport -- is
                 # omemo.tcl's and has none.
-                j body -body $::xmpp::client::omemo::FALLBACK_BODY
+                j body -body [dict getdef $more fallback_body $::xmpp::client::omemo::FALLBACK_BODY]
                 # XEP-0380: the marker naming the method, OMEMO 2's whenever
                 # the :2 element is there, else 0.3's. Our own reader goes
                 # by the <encrypted/> and never reads the marker beside it
@@ -7208,10 +7210,25 @@ snit::type tacky_message {
     # muc#stable_id, MongooseIM's word for the stanza-ids, does for the
     # first), or a url
     # file without a hash, sends the files one by one (send_file) instead,
-    # the caption attached to the last. Into an encrypted chat each file
-    # goes as a send_file of its own, the caption one encrypted message
-    # attached to the last (the user's answers of 2026-10-26: no encrypted
-    # album form). Sent file by file, the caption goes once every file's
+    # the caption attached to the last. Into an OMEMO chat whose every
+    # device, the recipients' and our own other ones, reads OMEMO 2 (omemo
+    # EnvelopeAlone: mode modern, or auto with no device written in 0.3)
+    # the album keeps its form sealed (since 1.3.0-beta7; the user's ask
+    # of 2026-11-23): each file uploaded encrypted, as an OMEMO chat's
+    # single file is, then the same N+2 messages, each an OMEMO 2 message:
+    # the announcement's shares, hashes and thumbnails, each source's
+    # <attach-to/> and XEP-0448 <encrypted/> source (SealedSourceStanza)
+    # and the caption inside the envelope; beside it only the server's
+    # elements (ids, <store/>, the push hint) and a fallback body naming an
+    # encrypted album of N files. The row is encrypted `omemo`, and a
+    # retry rebuilds and seals the announcement (RowParts). Into any other
+    # encrypted chat -- one with a device on OMEMO 0.3, which has no
+    # envelope to carry an announcement -- each file goes as a send_file
+    # of its own, the caption one encrypted message attached to the last
+    # (the user's answers of 2026-10-26). Should a device on 0.3 turn up
+    # between the send and the last upload, its element of each message
+    # seals the body alone: it gets the files' urls and the caption, and
+    # an empty announcement. Sent file by file, the caption goes once every file's
     # message is out or failed (after_oids, since 1.2.10). A scheduled album keeps the one-message form of before
     # 1.1.5 (AlbumWire), which is still read.
     #
@@ -7275,9 +7292,16 @@ snit::type tacky_message {
         # An encrypted Matrix chat likewise: each file its own event.
         # So too an album of encrypted files while file_never_plain is on
         # (since 1.2.9): one we upload (a path) or one the host uploaded
-        # encrypted (an aesgcm:// url). An album's announcement is the
-        # files' thumbnails and hashes in the clear, which an encrypted
+        # encrypted (an aesgcm:// url). An album's announcement in the
+        # clear is the files' thumbnails and hashes, which an encrypted
         # file keeps to itself.
+        # An OMEMO chat whose every device, the recipients' and our own
+        # other ones, would be written in OMEMO 2 alone (omemo
+        # EnvelopeAlone) keeps the album form, sealed (since 1.3.0-beta7):
+        # the announcement, the source messages and the caption each in an
+        # OMEMO 2 envelope, the files uploaded encrypted. One with a device
+        # on OMEMO 0.3, which has no envelope to carry an announcement,
+        # goes file by file as before.
         # Not a file we upload for a chat behind a registered gateway
         # (R1-24 of the gateway review): it goes to the gateway's
         # own service in the clear when it has one (AlbumNext passes the
@@ -7285,7 +7309,10 @@ snit::type tacky_message {
         # take goes to our service encrypted (AlbumNext's -encrypt) and
         # the announcement is the gateway's to read anyway.
         set sealed [expr {$encMode ne ""}]
-        if {!$sealed && [$self NeverPlainFiles]} {
+        set envelope [expr {$encMode eq "omemo" && $at eq "" && [$client has omemo]
+            && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone}]
+        if {$envelope} { set sealed 0 }
+        if {!$sealed && !$envelope && [$self NeverPlainFiles]} {
             set atGateway [$client file AtGateway [$self UploadPeer $chatJid $encMode]]
             foreach f $files {
                 set u [dict getdef $f url ""]
@@ -7385,7 +7412,7 @@ snit::type tacky_message {
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             reply_id $replyId reply_to $replyTo \
-            encryption "" attachments $atts attach $attach \
+            encryption [expr {$envelope ? "omemo" : ""}] attachments $atts attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
         set inserted [dict get [$messagestore store [list $msg]] inserted]
@@ -7412,10 +7439,13 @@ snit::type tacky_message {
                 # the gateway review: the album's files went to our
                 # server in the clear); else ours, encrypted only under
                 # file_never_plain, which keeps an album in the clear only
-                # for a chat at a gateway (send_album's `sealed`).
+                # for a chat at a gateway (send_album's `sealed`). An album
+                # sealed in OMEMO 2 envelopes (encryption `omemo`) goes
+                # encrypted to ours, as an OMEMO chat's single file does.
+                set enc [dict getdef $row encryption ""]
                 $client file upload -id $ts -path [dict getdef $att path ""] \
-                    -name [dict getdef $att name ""] -encrypt [$self NeverPlainFiles] \
-                    -peer [$self UploadPeer $chatJid ""] \
+                    -name [dict getdef $att name ""] -encrypt [$self UploadEncrypt $enc] \
+                    -peer [$self UploadPeer $chatJid $enc] \
                     -personal [$self IsSelfChat $chatJid] \
                     -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
                     -onerror [mymethod OnAlbumUploadError $chatJid $oid $ts $i]
@@ -7451,6 +7481,10 @@ snit::type tacky_message {
     # form, AlbumAnnouncement; a row from before 1.1.5 the one-message form,
     # AlbumWire), and the row turns pending as any upload's does. The
     # sources and the caption follow it (AfterWrite, SendAttachTail).
+    # An album sealed in OMEMO 2 envelopes (encryption `omemo`, since
+    # 1.3.0-beta7) goes as an OMEMO single file does once it is up:
+    # RetrySend builds the announcement (RowParts, AlbumAnnouncement) and
+    # encrypts it, the row pending until the keys are there.
     method AlbumSend {chatJid oid ts} {
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq ""} return
@@ -7458,6 +7492,21 @@ snit::type tacky_message {
         set caption [dict get $row body]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $row] thread threadParent
+        if {[dict get $row encryption] eq "omemo"} {
+            lassign [$self AlbumAnnouncement $atts omemo] body extra more
+            $messagestore markUploaded $chatJid $oid $caption \
+                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
+                    $msgType $toJid omemo [dict get $row reply_id] [dict get $row reply_to] 0 "" "" {} \
+                    $extra $thread $threadParent $more]] \
+                $atts omemo
+            $self EmitMessagePatch $chatJid $ts
+            $client emit message <Status> -jid $chatJid \
+                -timestamp $ts -server_status pending
+            $self RetrySend [dict create chat_jid $chatJid body $caption \
+                own_id $oid encryption omemo reply_id [dict get $row reply_id] \
+                reply_to [dict get $row reply_to]]
+            return
+        }
         set more {}
         if {[dict getdef [dict get $row attach] form ""] eq "album"} {
             lassign [$self AlbumAnnouncement $atts] body extra more
@@ -7481,8 +7530,12 @@ snit::type tacky_message {
     # more} for BuildMessageStanza: no body; per file a <file-sharing/> with
     # its id, its metadata, its sha-256 and its thumbnail (by cid, and inline
     # when small: ThumbParts, SfsNode's dataThumb), and no <sources/>; the
-    # thumbnails' bytes (XEP-0231) once each; the <store/> hint.
-    method AlbumAnnouncement {atts} {
+    # thumbnails' bytes (XEP-0231) once each; the <store/> hint. Sealed
+    # ($encMode omemo, since 1.3.0-beta7) all of it rides in the OMEMO 2
+    # envelope with an empty body, BuildMessageStanza adding the <store/>
+    # beside it, and the fallback body beside the ciphertext says an album
+    # of N files came.
+    method AlbumAnnouncement {atts {encMode ""}} {
         set nodes {}
         set cids {}
         foreach att $atts {
@@ -7492,6 +7545,10 @@ snit::type tacky_message {
                 lappend cids $cid
                 lappend nodes [j data -ns urn:xmpp:bob -cid $cid -type $tMime -body $tData]
             }
+        }
+        if {$encMode eq "omemo"} {
+            return [list "" $nodes [dict create fallback_body [format \
+                $::xmpp::client::omemo::FALLBACK_ALBUM [llength $atts]]]]
         }
         return [list "" $nodes [dict create nobody 1 \
             outside [list [j store -ns urn:xmpp:hints]]]]
@@ -7585,10 +7642,14 @@ snit::type tacky_message {
         # retry does.
         set srcs {}
         if {[dict getdef $attach form ""] eq "album"} {
+            # A sealed album's sources (encryption `omemo`) name an
+            # encrypted file's url too: their envelope carries its key.
+            set sealed [expr {[dict get $row encryption] eq "omemo"}]
             foreach att [dict get $row attachments] {
                 set url [dict getdef $att url ""]
                 set sfsId [dict getdef $att sfs_id ""]
-                if {$sfsId eq "" || ![is_remote_attachment_url $url] || [is_media_key_url $url]} continue
+                if {$sfsId eq "" || ![is_remote_attachment_url $url]
+                        || ([is_media_key_url $url] && !$sealed)} continue
                 set id [sfs_new_id]
                 lappend srcs [dict create id $id sfs_id $sfsId url $url ref $ref]
                 # A reaction or a reply to it (a client that shows it as a
@@ -7682,12 +7743,31 @@ snit::type tacky_message {
     # One source message of an album of ours (XEP-0447 §4.2, the desktop's
     # form): body url and OOB for a client without XEP-0447, <attach-to/>
     # the announcement, <sources id/>, the push hint and <store/>. Wired
-    # like a row's message, and its ack is waited for (AckSources).
+    # like a row's message, and its ack is waited for (AckSources). A
+    # sealed album's (SealedSourceStanza) goes in an OMEMO 2 envelope.
     method SourceWrite {chatJid ts src silent} {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set id [dict get $src id]
         set url [dict get $src url]
-        set stanza [j message -to $toJid -type $msgType -id $id {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row ne "" && [dict get $row encryption] eq "omemo"} {
+            if {[catch {$self SealedSourceStanza $chatJid $msgType $toJid $src} stanza]} {
+                # Kept in src_pending: the next connect sends it again
+                # (FlushAttachTails).
+                jlog warn "album $chatJid: a source message was not sealed: $stanza"
+                return
+            }
+        } else {
+            set stanza [$self PlainSourceStanza $msgType $toJid $src]
+        }
+        if {$silent} { set stanza [WithSilent $stanza] }
+        $self SourceOut $chatJid $ts $id $stanza
+    }
+
+    # The source message in the clear (the desktop's form).
+    method PlainSourceStanza {msgType toJid src} {
+        set url [dict get $src url]
+        return [j message -to $toJid -type $msgType -id [dict get $src id] {
             j body -body $url
             j x -ns jabber:x:oob { j url -body $url }
             if {![is_media_key_url $url]} {
@@ -7703,7 +7783,40 @@ snit::type tacky_message {
             j no-push -ns https://ns.another.im/push-hint/0 -kind sources
             j store -ns urn:xmpp:hints
         }]
-        if {$silent} { set stanza [WithSilent $stanza] }
+    }
+
+    # A sealed album's source message (since 1.3.0-beta7): in its OMEMO 2
+    # envelope the url as the body, <attach-to/> the announcement, the
+    # <sources id/> with the file's XEP-0448 <encrypted/> source (its key)
+    # or, for a url in the clear, its <url-data/>, and the XEP-0428 mark
+    # that the body stands in for the share; beside the ciphertext the
+    # fallback body, the marker, the push hint and <store/>. Raises as
+    # encrypt_message does.
+    method SealedSourceStanza {chatJid msgType toJid src} {
+        set id [dict get $src id]
+        set url [dict get $src url]
+        set inside [list \
+            [j attach-to -ns urn:xmpp:message-attaching:1 -id [dict get $src ref]] \
+            [expr {[is_media_key_url $url]
+                ? [j sources -ns urn:xmpp:sfs:0 -id [dict get $src sfs_id] {
+                      j #as-is [$self EsfsSource $url] }]
+                : [j sources -ns urn:xmpp:sfs:0 -id [dict get $src sfs_id] {
+                      j url-data -ns http://jabber.org/protocol/url-data -target $url }]}] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]
+        set encNodes [$client omemo encrypt_message $chatJid $url $inside]
+        set v2 [expr {"v2" in [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]}]
+        return [j message -to $toJid -type $msgType -id $id {
+            foreach n $encNodes { j #as-is $n }
+            j body -body $::xmpp::client::omemo::FALLBACK_BODY
+            j encryption -ns urn:xmpp:eme:0 -namespace \
+                [::xmpp::client::omemo::ns [expr {$v2 ? "v2" : "legacy"}]]
+            j no-push -ns https://ns.another.im/push-hint/0 -kind sources
+            j store -ns urn:xmpp:hints
+        }]
+    }
+
+    # A source message goes out, wired like a row's message.
+    method SourceOut {chatJid ts id stanza} {
         dict set SourceOwners $id [list $chatJid $ts]
         $self MarkWired $id
         if {[catch {$client write $stanza} err]} {
@@ -9159,7 +9272,9 @@ snit::type tacky_message {
         # envelope. A resend used to carry the bare url only.
         set share {}
         set oobUrl ""
-        set album [expr {$dbRow ne "" && $encMode eq ""
+        set albumForm [expr {$dbRow ne ""
+            && [dict getdef [dict getdef $dbRow attach ""] form ""] eq "album"}]
+        set album [expr {$dbRow ne "" && ($encMode eq "" || $albumForm)
             && [llength [dict getdef $dbRow attachments {}]] > 1}]
         # A sticker's share is its own <file-sharing/> beside the
         # <sticker/> (StickerNodes, below), never an OOB or SIMS one.
@@ -9183,8 +9298,8 @@ snit::type tacky_message {
         # announcement of the desktop's form (AlbumAnnouncement), its sources
         # and caption following it (SendAttachTail); a row from before, or a
         # scheduled one, every share and the stand-in body over the caption.
-        if {$album && [dict getdef [dict getdef $dbRow attach ""] form ""] eq "album"} {
-            lassign [$self AlbumAnnouncement [dict get $dbRow attachments]] body extra more
+        if {$album && $albumForm} {
+            lassign [$self AlbumAnnouncement [dict get $dbRow attachments] $encMode] body extra more
         } elseif {$album} {
             lassign [$self AlbumWire [dict get $dbRow attachments] $body] body extra
         }

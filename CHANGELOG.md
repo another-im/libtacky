@@ -3,6 +3,17 @@
 ## Unreleased
 
 Host-visible
+- Albums in OMEMO 2 chats (since 1.3.0-beta7): `message send_album` into
+  an OMEMO chat whose every device, the recipients' and our own other
+  ones, reads OMEMO 2 (mode modern, or auto with no device on 0.3) keeps
+  the album form instead of one file per message: the files go up
+  encrypted, and the announcement (shares, hashes, thumbnails), each
+  file's source message (its XEP-0448 source attached to the
+  announcement) and the caption go each in an OMEMO 2 envelope, nothing
+  of the album beside it but a fallback body naming an encrypted album
+  of N files; the receiver makes the one album row, encrypted. A chat
+  with a device on OMEMO 0.3, which has no envelope, and a room without
+  stable ids still go file by file.
 <!-- rename-mux:keep-begin -->
 - muc2 → mux: the MUX (Multi-User eXchange) rename. Namespaces
   `https://ns.another.im/muc2/…` are `https://ns.another.im/mux/…`, the

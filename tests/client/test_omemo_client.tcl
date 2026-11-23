@@ -3068,3 +3068,229 @@ test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still wait
         }
         list $keys [::test::omemoclient::signalsToRomeo]
     } -result {{} {{received received} {displayed store} {origin-id reactions store}}}
+
+# ---- albums sealed in OMEMO 2 envelopes (since 1.3.0-beta7) --------------------
+#
+# Into a chat whose every device reads OMEMO 2, an album keeps its form: the
+# announcement, a source message per file and the caption each in an OMEMO 2
+# envelope, nothing of the album beside the ciphertext. A device on 0.3,
+# which has no envelope, keeps the chat file by file.
+
+# Three files the host uploaded encrypted, each with its hash.
+proc ::test::omemoclient::albumFiles {} {
+    set out {}
+    foreach n {a b c} i {1 2 3} {
+        lappend out [dict create \
+            url "aesgcm://up.example/x/$n.jpg#[string repeat 0$i 12][string repeat cd 32]" \
+            name $n.jpg size [expr {$i * 10}] mime image/jpeg \
+            hash [binary encode base64 [string repeat $i 32]]]
+    }
+    return $out
+}
+
+# Juliet ready to write to romeo, whose devices are on the lists as
+# romeoLists puts them ($legacy, $v2) or, by default, his one device on the
+# :2 list alone; the keys warmed.
+proc ::test::omemoclient::albumUp {{legacy {}} {v2 default}} {
+    variable ROMEO; variable RDEV
+    up
+    if {$v2 eq "default"} {
+        romeoOffers v2
+    } else {
+        romeoLists $legacy $v2
+    }
+    c omemo set_enabled -jid $ROMEO -value 1
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    c conn clear
+}
+
+proc ::test::omemoclient::toRomeoAll {} {
+    variable ROMEO
+    lmap w [c conn get_written] {
+        if {[dict get $w tag] ne "message" || [xsearch $w -get @to] ne $ROMEO} continue
+        set w
+    }
+}
+
+# The :2 <content/> of each of $stanzas as romeo's device reads it, in order.
+proc ::test::omemoclient::contents {stanzas} {
+    variable JBARE
+    learnJuliet $::R v2
+    lmap s $stanzas {
+        set c ""
+        foreach e [xsearch $s encrypted] {
+            if {[::xmpp::client::omemo::profileOf $e] ne "v2"} continue
+            set d [$::R decrypt $JBARE [::xmpp::client::omemo::encFromNode $e]]
+            if {[dict get $d status] ne "ok"} { set c [dict get $d status]; break }
+            set c [lindex [xsearch [::tacky::core::xml::parse \
+                [encoding convertfrom utf-8 [dict get $d plaintext]]] content] 0]
+        }
+        set c
+    }
+}
+
+# A stanza with its ciphertext left out, as text: what the servers read.
+proc ::test::omemoclient::clearPart {s} {
+    dict set s children [lmap c [dict get $s children] {
+        if {[dict get $c tag] eq "encrypted"} continue
+        set c
+    }]
+    ::tacky::core::xml::write $s
+}
+
+test omemo-client-album-is-sealed-in-v2-envelopes {an album of three files to a peer on OMEMO 2 alone is an announcement, three source messages and the caption, each an OMEMO 2 message: the shares, hashes, references, keys and caption inside the envelopes, nothing album-shaped beside them; the row is one album, encrypted} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::albumUp
+        set files [::test::omemoclient::albumFiles]
+        c message send_album -chat $ROMEO -files $files -caption "our trip"
+        ::test::omemoclient::settleClient
+        set ss [::test::omemoclient::toRomeoAll]
+        set cs [::test::omemoclient::contents $ss]
+        lassign $ss a
+        lassign $cs ca c1 c2 c3 cc
+        set aid [xsearch $a -get @id]
+        set leaks {}
+        foreach s $ss {
+            set clear [::test::omemoclient::clearPart $s]
+            foreach w {file-sharing urn:xmpp:sfs attach-to aesgcm "our trip" urn:xmpp:bob cid: up.example esfs} {
+                if {[string first $w $clear] >= 0} { lappend leaks $w }
+            }
+            foreach f $files {
+                if {[string first [dict get $f hash] $clear] >= 0} { lappend leaks hash }
+            }
+        }
+        set row [lindex [::test::omemoclient::latest $ROMEO] 0]
+        list [llength $ss] \
+            [lmap s $ss { lmap e [xsearch $s encrypted] {::xmpp::client::omemo::profileOf $e} }] \
+            [lsort -unique $leaks] \
+            [expr {[xsearch $a body -get body] eq [format $::xmpp::client::omemo::FALLBACK_ALBUM 3]}] \
+            [llength [xsearch $a store -ns urn:xmpp:hints]] \
+            [xsearch $ca body -get body] \
+            [llength [xsearch $ca file-sharing -ns urn:xmpp:sfs:0]] \
+            [llength [xsearch $ca file-sharing -ns urn:xmpp:sfs:0 sources]] \
+            [expr {[xsearch $ca file-sharing -ns urn:xmpp:sfs:0 file hash -gather body]
+                eq [lmap f $files { dict get $f hash }]}] \
+            [lmap c [list $c1 $c2 $c3] {
+                expr {[xsearch $c attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq $aid} }] \
+            [expr {[lmap c [list $c1 $c2 $c3] { xsearch $c sources -ns urn:xmpp:sfs:0 -get @id }]
+                eq [lmap f [xsearch $ca file-sharing -ns urn:xmpp:sfs:0] { xsearch $f -get @id }]}] \
+            [lmap c [list $c1 $c2 $c3] {
+                llength [xsearch $c sources -ns urn:xmpp:sfs:0 encrypted -ns urn:xmpp:esfs:0] }] \
+            [expr {[lmap c [list $c1 $c2 $c3] { xsearch $c body -get body }]
+                eq [lmap f $files { dict get $f url }]}] \
+            [lmap s [lrange $ss 1 3] { xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind }] \
+            [xsearch $cc body -get body] \
+            [expr {[xsearch $cc attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq $aid}] \
+            [llength [::test::omemoclient::latest $ROMEO]] \
+            [dict get $row encryption] [llength [dict get $row content attachments]] \
+            [dict get $row content caption] [dict get $row server_status]
+    } -result {5 {v2 v2 v2 v2 v2} {} 1 1 {} 3 0 1 {1 1 1} 1 {1 1 1} 1 {sources sources sources} {our trip} 1 1 omemo 3 {our trip} pending}
+
+test omemo-client-album-from-a-v2-peer-is-one-album-row {an album romeo seals in OMEMO 2 envelopes -- the announcement, the three sources attached to it, the caption -- is one encrypted row with three files, each the encrypted file's url, and the caption} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::albumUp
+        ::test::omemoclient::learnJuliet $::R v2
+        set files [::test::omemoclient::albumFiles]
+        set shares {}
+        set i 0
+        foreach f $files {
+            incr i
+            lappend shares [j file-sharing -ns urn:xmpp:sfs:0 -id s$i {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j media-type -body [dict get $f mime]
+                    j name -body [dict get $f name]
+                    j size -body [dict get $f size]
+                    j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body [dict get $f hash]
+                }
+            }]
+        }
+        c conn feed [::test::omemoclient::romeoSends "" v2 {} $shares]
+        set aid m$::test::omemoclient::seq
+        set i 0
+        foreach f $files {
+            incr i
+            set enc [c message EsfsSource [dict get $f url]]
+            c conn feed [::test::omemoclient::romeoSends [dict get $f url] v2 \
+                [list [j no-push -ns https://ns.another.im/push-hint/0 -kind sources]] \
+                [list [j attach-to -ns urn:xmpp:message-attaching:1 -id $aid] \
+                      [j sources -ns urn:xmpp:sfs:0 -id s$i { j #as-is $enc }] \
+                      [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]]
+        }
+        c conn feed [::test::omemoclient::romeoSends "our trip" v2 {} \
+            [list [j attach-to -ns urn:xmpp:message-attaching:1 -id $aid] \
+                  [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]]
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::said $ROMEO]
+        set row [lindex $rows 0]
+        list [llength $rows] [dict get $row encryption] \
+            [expr {[lmap a [dict get $row content attachments] { dict get $a url }]
+                eq [lmap f $files { dict get $f url }]}] \
+            [dict get $row content caption]
+    } -result {1 omemo 1 {our trip}}
+
+test omemo-client-album-to-a-chat-with-a-legacy-device-goes-file-by-file {a peer with a device on the 0.3 list alone beside his :2 one has no envelope on it: the album goes file by file, three rows, the caption attached to the last} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::romeoDevice 5151
+        ::test::omemoclient::albumUp [list 5151] [list $::test::omemoclient::RDEV]
+        c message send_album -chat $ROMEO -files [::test::omemoclient::albumFiles] -caption "our trip"
+        ::test::omemoclient::settleClient
+        lmap r [lsort -index 0 -integer [lmap r [::test::omemoclient::said $ROMEO] {
+            list [dict get $r timestamp] [llength [dict get $r content attachments]] \
+                [dict get $r content caption] [dict get $r encryption]
+        }]] { lrange $r 1 end }
+    } -result {{1 {} omemo} {1 {} omemo} {1 {our trip} omemo}}
+
+test omemo-client-album-under-modern-keeps-its-form {a chat set to OMEMO 2 alone leaves a device on 0.3 alone out of every send, so the album keeps its sealed form} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::romeoDevice 5151
+        c omemo set_mode -jid $ROMEO -mode modern
+        ::test::omemoclient::albumUp [list 5151] [list $::test::omemoclient::RDEV]
+        c message send_album -chat $ROMEO -files [::test::omemoclient::albumFiles]
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::said $ROMEO]
+        list [llength $rows] [llength [dict get [lindex $rows 0] content attachments]] \
+            [llength [::test::omemoclient::toRomeoAll]]
+    } -result {1 3 4}
+
+# Each of the <content/>s $cs sent again by romeo in his own envelope, the
+# <attach-to/> pointed at his own announcement (the first).
+proc ::test::omemoclient::resealAsRomeo {cs} {
+    set aid ""
+    foreach c $cs {
+        set inner [lmap n [dict get $c children] {
+            if {[dict get $n tag] eq "body"} continue
+            if {[dict get $n tag] eq "attach-to"} { dict set n attrs id $aid }
+            set n
+        }]
+        c conn feed [romeoSends [xsearch $c body -get body] v2 {} $inner]
+        if {$aid eq ""} { set aid m$::test::omemoclient::seq }
+    }
+}
+
+test omemo-client-our-sealed-album-reads-back-as-one-album {our own sealed album, its envelopes' contents sent back by romeo as his (the way another device of ours reads ours), is one encrypted row with the three files' encrypted urls and the caption} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::albumUp
+        set files [::test::omemoclient::albumFiles]
+        c message send_album -chat $ROMEO -files $files -caption "our trip"
+        ::test::omemoclient::settleClient
+        set cs [::test::omemoclient::contents [::test::omemoclient::toRomeoAll]]
+        ::test::omemoclient::resealAsRomeo $cs
+        ::test::omemoclient::settleClient
+        set in [lmap r [::test::omemoclient::said $ROMEO] {
+            if {[dict get $r is_outgoing]} continue
+            set r
+        }]
+        set row [lindex $in 0]
+        list [llength $in] [dict get $row encryption] \
+            [expr {[lmap a [dict get $row content attachments] { dict get $a url }]
+                eq [lmap f $files { dict get $f url }]}] \
+            [dict get $row content caption]
+    } -result {1 omemo 1 {our trip}}

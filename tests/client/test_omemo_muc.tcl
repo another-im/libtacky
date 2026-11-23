@@ -1982,3 +1982,81 @@ test omemo-muc-webxdc-sealed-update-of-a-member-is-filed-under-its-occupant-id {
                 list [dict get $u sender] [dict get $u payload]
             }] [expr {[llength [::t::rows]] - $before}]
     } -result {{{occ-romeo {{"move":"e4"}}}} 0}
+
+# -- Albums (since 1.3.0-beta7) ------------------------------------------------
+#
+# A room whose members all read OMEMO 2 and that can reference a message
+# (stable ids and an archive) gets an album sealed: the announcement, then,
+# once its reflection named its stanza-id, a source message per file and the
+# caption, each in an OMEMO 2 envelope. One that cannot reference goes file
+# by file, as in the clear.
+
+proc ::t::albumFiles {} {
+    lmap n {a b c} i {1 2 3} {
+        dict create url "aesgcm://up.example/x/$n.jpg#[string repeat 0$i 12][string repeat cd 32]" \
+            name $n.jpg size [expr {$i * 10}] mime image/jpeg \
+            hash [binary encode base64 [string repeat $i 32]]
+    }
+}
+
+# The :2 <content/> device $h reads of a message Juliet sent.
+proc ::t::contentAs {h stanza} {
+    variable JBARE
+    set enc [lindex [xsearch $stanza encrypted] 0]
+    set d [$h decrypt $JBARE [::xmpp::client::omemo::encFromNode $enc]]
+    if {[dict get $d status] ne "ok"} { return [dict get $d status] }
+    lindex [xsearch [::tacky::core::xml::parse \
+        [encoding convertfrom utf-8 [dict get $d plaintext]]] content] 0
+}
+
+# A private room with romeo (one device) under v2, the room's features $features.
+proc ::t::albumRoom {features} {
+    variable ROMEO; variable JBARE
+    up
+    device $ROMEO 11
+    publish $ROMEO v2 {11}
+    set ::t::MEMBERS [list $JBARE owner $ROMEO member]
+    join $features [list [list romeo $ROMEO/garden member occ-romeo]]
+}
+
+test omemo-muc-album-sealed-in-a-room-with-stable-ids {a room that references messages gets the album sealed: the announcement alone until its reflection, then three source messages naming its stanza-id and the caption, all OMEMO 2, the shares and keys inside; the album row and the caption's row attached to it} \
+    {*}$::t::common -body {
+        ::t::albumRoom $::t::PRIVATE
+        c conn clear
+        c message send_album -chat $::t::ROOM?join -files [::t::albumFiles] -caption trip
+        ::t::settle
+        set before [::t::sent]
+        set a [lindex $before 0]
+        set echo [dict replace $a attrs [dict create from $::t::ROOM/juliet to $::t::JFULL \
+            type groupchat id [xsearch $a -get @id]]]
+        dict lappend echo children [j stanza-id -ns urn:xmpp:sid:0 -id rs-album -by $::t::ROOM] \
+            [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet]
+        c conn feed $echo
+        ::t::settle
+        set all [::t::sent]
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        set cs [lmap s $all { ::t::contentAs $h $s }]
+        lassign $cs ca c1 c2 c3 cc
+        set rows [::t::rows]
+        list [llength $before] [llength $all] \
+            [lsort -unique [lmap s $all { dict get [lindex [xsearch $s encrypted] 0] ns }]] \
+            [llength [xsearch $ca file-sharing -ns urn:xmpp:sfs:0]] \
+            [lmap c [list $c1 $c2 $c3] { xsearch $c attach-to -ns urn:xmpp:message-attaching:1 -get @id }] \
+            [lmap c [list $c1 $c2 $c3] { llength [xsearch $c sources encrypted -ns urn:xmpp:esfs:0] }] \
+            [xsearch $cc body -get body] \
+            [lsort -unique [lmap s $all { llength [xsearch $s file-sharing] }]] \
+            [lmap r $rows { list [llength [dict get $r attachments]] [dict get $r encryption] \
+                [expr {[dict get $r attach_to] eq ""}] }]
+    } -result {1 5 urn:xmpp:omemo:2 3 {rs-album rs-album rs-album} {1 1 1} trip 0 {{3 omemo 1} {0 omemo 0}}}
+
+test omemo-muc-album-in-a-room-without-stable-ids-goes-file-by-file {a room that does not say urn:xmpp:sid:0 cannot have its messages referenced: the album goes file by file, three encrypted rows} \
+    {*}$::t::common -body {
+        ::t::albumRoom [lsearch -all -inline -not -exact $::t::PRIVATE urn:xmpp:sid:0]
+        c conn clear
+        c message send_album -chat $::t::ROOM?join -files [::t::albumFiles]
+        ::t::settle
+        set rows [::t::rows]
+        list [llength $rows] [lsort -unique [lmap r $rows { llength [dict get $r attachments] }]] \
+            [lsort -unique [lmap r $rows { dict get $r encryption }]] [llength [::t::sent]]
+    } -result {3 1 omemo 3}
