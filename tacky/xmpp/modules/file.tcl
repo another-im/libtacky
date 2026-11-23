@@ -3634,7 +3634,11 @@ proc read_file_range {path off len} {
         set size [file size $path]
         if {$off >= $size} { return "" }
         seek $fh $off
-        if {$len < 0 || $len >= $size - $off} { return [read $fh] }
+        if {$len < 0} { return [read $fh] }
+        # Never more than $len bytes: a file still being written (a host's
+        # path, a recording) may have grown since its size was read, so the
+        # rest is cut to the length asked, which may be past any size.
+        if {$len >= $size - $off} { return [string range [read $fh] 0 $len-1] }
         return [read $fh $len]
     } finally { close $fh }
 }

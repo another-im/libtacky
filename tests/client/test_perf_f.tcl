@@ -115,6 +115,32 @@ test perf-f01-a-range-of-an-own-file-is-read-without-reading-the-file-whole \
             missing=$missing,$err all=[expr {$all eq $::pf_bytes}]
     } -result {same=1 whole_reads=1 {missing=1,file is not on disk} all=1}
 
+test perf-f01-a-range-of-a-growing-file-is-never-longer-than-asked \
+    {a file that grows between its size read and its read (a recording still being written) answers the length asked, not the rest of the file} \
+    -body {
+        set path [file join $::pf_dir growing.bin]
+        pf_write $path $::pf_bytes
+        set ::pf_grown 0
+        rename ::file ::pf_realfile
+        proc ::file {args} {
+            set r [::pf_realfile {*}$args]
+            if {[lindex $args 0] eq "size" && !$::pf_grown} {
+                set ::pf_grown 1
+                set fh [open [lindex $args 1] ab]
+                puts -nonewline $fh [string repeat x 500]
+                close $fh
+            }
+            return $r
+        }
+        try {
+            set got [read_file_range $path 900 200]
+        } finally {
+            rename ::file {}
+            rename ::pf_realfile ::file
+        }
+        list $::pf_grown [string length $got] [expr {$got eq "[string range $::pf_bytes 900 end][string repeat x 100]"}]
+    } -result {1 200 1}
+
 test perf-f01-a-range-of-a-plain-cached-download-is-read-without-reading-it-whole \
     {keeping decrypted, file read -url answers the same slices of the plaintext without a whole read per range; a sealed one still answers them} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
