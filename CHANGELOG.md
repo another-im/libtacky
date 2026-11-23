@@ -1,373 +1,96 @@
 # Changes
 
-## Unreleased
+## 1.3.0-rc1 — 2026-11-23
+
+The 1.3 line's first release candidate: MUC2 is MUX (Multi-User
+eXchange) under its new names; guests in MUX rooms over anonymous
+accounts; MLS in MUX channels and voice, on in every build; workspaces
+on the tags; forwarding and deleting some files of a message; albums in
+OMEMO 2 chats; calls through a gateway; read markers to a gateway's
+users (#53).
+
+Breaking
+<!-- rename-mux:keep-begin -->
+- muc2 → mux: namespaces `https://ns.another.im/muc2/…` are
+  `https://ns.another.im/mux/…`, the component is `mux.<domain>`, the
+  modules are `mux` and `muxvoice` (their methods, events and types,
+  `MuxRoom`, `mux <Joined>`), a chat entry's fields `mux_room` and
+  `mux_kind`. `mucservice`, `mls/1` and released history are unchanged.
+  No wire compatibility with the old names: a MUC2 service before the
+  rename is not found; a channel's stored room and kind are learnt again
+  from its disco#info.
+<!-- rename-mux:keep-end -->
+- `WITH_MLS` is on by default, in every build (native, Android, iOS,
+  Windows, the browser); `WITH_MLS=0` leaves it out.
 
 Host-visible
-- `mux services` reads the policy form's `web` (since 1.3.0-rc1,
-  MuxPolicy.web): the web app whose guest page takes the service's
-  guests (mux's `-web`), empty when it names none; the host builds a
-  room's browser guest link from it, WEB/m/ROOM/TOKEN. `mux service
-  -jid J` (since 1.3.0-rc1) reads one service of any server the same
-  way, for the policy of a room's service elsewhere.
-- `groupcall set_screen_share -audio 1` (since 1.3.0-rc1): where the
-  page captures the screen (the remote media backend: the web client),
-  the screen's sound goes with it, announced to the SFU as LiveKit's
-  SCREEN_SHARE_AUDIO, so a member who watches the screen hears it; a
-  native backend shares the picture alone and ignores it. The page gets
-  `calls <MediaAddScreen> -audio 1` and puts the capture's audio track
-  on its own send-only line, msid track id `screen_audio`;
-  `<MediaRemoveScreen>` takes both lines off.
-- MUX guests on the host's side (since 1.3.0-rc1): MuxRoom.guests
-  (the room's `guests`), MuxPolicy.anonymous_users (empty when the
-  service says its server has no anonymous logins) and MuxPreview.guests
-  are read; `mux create` and `update_room` take `-guests`; a meeting
-  (`-template meeting`) answers its invite link as MuxCreated.invite
-  (token, uri, expire; no id); `mux revoke_invite` takes `-token` (a
-  token or its whole link) as well as `-id`; MuxInvite.uses_left is the
-  uses a link has left (its `counter` in `invites`, 0 once used up),
-  absent when it has no count, where `counter` reads 0 for both. A host
-  builds a guest's web link from the same token.
-- `message forward -files` (since 1.3.0-rc1): only the files at
-  those 0-based places of Message.content.attachments go, in the
-  message's order, one forward each as an album goes; the original's
-  ids with the first chosen, the caption with the last; with no
-  caption, no other file's url goes in the words. An empty list, a
-  place out of range or a chosen file with no url yet is an error,
-  nothing sent. An OMEMO-sealed file into a chat in the clear goes up
-  again as before (anotherim-js #144).
-- `message delete_files` (since 1.3.0-rc1): some files of one
-  message leave it on this device only, kept in the store across
-  restarts: the message stays with the rest and comes again as
-  message <Edited>, the files leave media lists and the preview, and
-  their downloaded copies are dropped unless another message shows
-  them. Nothing goes on the wire, nothing is retracted; every file
-  chosen deletes the message as `message delete`. Our own message
-  still being sent is refused.
-- Albums in OMEMO 2 chats (since 1.3.0-rc1): `message send_album` into
-  an OMEMO chat whose every device, the recipients' and our own other
-  ones, reads OMEMO 2 (mode modern, or auto with no device on 0.3) keeps
-  the album form instead of one file per message: the files go up
-  encrypted, and the announcement (shares, hashes, thumbnails), each
-  file's source message (its XEP-0448 source attached to the
-  announcement) and the caption go each in an OMEMO 2 envelope; the
-  receiver makes the one album row, encrypted. Beside the envelopes go
-  the server's elements, the push hint on the sources and the caption,
-  and a fallback body on each of the N+2 messages, the announcement's
-  naming an encrypted album of N files: the file count is in the clear,
-  as the number of source messages already shows it, and a client
-  without OMEMO shows N+2 fallback texts. A chat with a device on OMEMO
-  0.3, which has no envelope, and a room without stable ids or whose
-  member list is not in yet still go file by file. `resend -plaintext`
-  refuses such an album, one whose files are encrypted whatever its
-  `encryption` says now (its <Status> says why, kept as the row's
-  `error`), and an encrypted file's source never goes in the clear. A
-  source that cannot be sealed (a member's only device turned untrusted
-  after the announcement went) fails the album row, fail_reason
-  `encrypt`, its <Status> carrying OMEMO's reason, rather than leaving a
-  row that looks sent while the other side has an album with no files;
-  `retry` sends the sources again, not the announcement.
-<!-- rename-mux:keep-begin -->
-- muc2 → mux: the MUX (Multi-User eXchange) rename. Namespaces
-  `https://ns.another.im/muc2/…` are `https://ns.another.im/mux/…`, the
-  component is `mux.<domain>`, the modules are `mux` and `muxvoice`
-  (since 1.3.0-rc1: their methods, events and types, `MuxRoom`,
-  `mux <Joined>`), a chat entry's fields `mux_room` and `mux_kind`;
-  `mucservice`, `mls/1` and released history unchanged. No wire
-  compatibility with the old names: a host renames its calls, a MUC2
-  service before the rename is not found, and a channel's room and kind
-  stored under the old name are learnt again from its disco#info.
-<!-- rename-mux:keep-end -->
-- Calls through a gateway (since 1.3.0-rc1): a call asks its peer's
-  domain whether it is a gateway (disco#info category gateway) and says
-  so as `gateway` (the identity's type, `telegram`) in calls `<Security>`
-  and `list`. Such a call shows no SAS of ours (sas, sas_emoji and
-  sas_names empty) until the gateway sends its network's emoji: our seven
-  cover only the leg to the gateway (anotherim-js #156). And it takes no
-  video it did not start with: set_video on its audio call is
-  `<Renegotiated> -rejected` at once, before a camera or the screen
-  picker is opened (tackygram refuses the content-add; #153).
-- The screen picker's parent window (since 1.3.0-rc1): calls set_video
-  `-parent_window` and groupcall set_screen_share `-parent_window`
-  (`wayland:<xdg-foreign handle>`, `x11:<XID in hex>`) reach the webrtc
-  backend's xdg-desktop-portal ScreenCast.Start, so the picker comes up
-  over the host's window instead of unparented (#155). tacky::media
-  `setScreenParent`, and the optional `tacky_media_set_screen_parent` of
-  libtackymedia_webrtc, resolved by name.
-- Calls and direct file transfers get the MUX service's TURN (since
-  1.3.0-rc1) when the account's server lists no XEP-0215 services (an
-  error or an empty answer, as Prosody without TURN gives): `extdisco
-  fetch` then asks the MUX service of the domain that offers XEP-0215
-  (on the account's domain or one under it, never another server's)
-  and uses its answer as the server's, credentials, expiry and
-  `ice_relay_only` alike; a server with services of its own keeps them.
-  Nothing to set.
-- storage `<Upgrading>` and `<Upgraded>` (since 1.3.0-rc1): an
-  account's store opened with message indexes to build tells the host
-  (`acc`, `step` `indexes`, `done`, `total`) before the first build and
-  after each, then `<Upgraded>` once the store is open; never for a new
-  or empty store. For an "Updating your messages" progress.
-- Performance fixes from PR 52 (Sergei Poljanski), host-visible where
-  they change what is told: a room's `<TrustList>`, `<RoomStatus>` and
-  `<ChatState>` during a burst of arrivals are told once at idle, and on
-  a member change the list comes before the status (O01); our own status
-  change re-tells a room's occupants (muc `<Presence>`) only when our
-  standing that their caps read changed (R01); file `<Sweep>` steps
-  every 256 entries of the walk too (F02); the call log orders two calls
-  of the same microsecond newest rowid first (Q04); a reaction with an
-  empty target now counts as an orphan (W05); `-occupant-id` callbacks
-  asked only for a mention that needs the map (X04); a sealed export is
-  streamed, gzip framing unchanged, and an export cut short leaves a
-  larger partial file (TRUNCATED on read) (W11).
-- Anonymous accounts (the guests of 2026-11-23): `account add -acc
-  DOMAIN -anonymous 1 -nick N` signs in to the server's own domain with
-  SASL ANONYMOUS (RFC 4505), no password and no FAST token; the JID
-  the server assigns comes with the new event `account <Ready>` (`jid`, `full`, `nick`) at each bind, while `DOMAIN`
-  stays the account's key. Nothing is kept: no account row, the store a
-  temporary file under a random key deleted with the client, no OMEMO
-  device or key published and nothing encrypted, no roster, bookmarks,
-  archive or PEP lists of the account read, no push; `account remove`
-  forgets it, its downloaded files no other account holds included. The nick is every `muc join` (whose `nick` is now
-  optional for such an account) and `mux join` that names none;
-  `account set -nick` changes it. `account get` answers `anonymous` and
-  `nick`, and both it and `<Ready>` say `guest`: the account's every
-  MUX join (native, voice, or a channel joined as a MUC room) carries
-  MUX's `<guest/>`. The stream header names no `from`; the sign-in is
-  XEP-0388 SASL2 with an inline XEP-0386 Bind 2 (one round trip, no
-  restart) where the SASL2 offer lists ANONYMOUS (ejabberd with
-  anotherim-server's patch, upstream after 26.09), else RFC 6120 SASL
-  and the bind (ejabberd 26.09 offers SASL2 only to a header naming a
-  user); never FAST, no XEP-0480 upgrade, no XEP-0509 pipelining, and
-  over SASL2 a user agent naming no device under an id new at each
-  sign-in. A server that offers no
-  ANONYMOUS ends the first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
-  field, "" for every other refusal): guests cannot join there. A
-  host's call that would publish or register the guest at the server
-  (`push set_target`, `set_public_target`, `vcard set_nick`, `avatar
-  publish`, `nick publish`) is refused with errorcode `{TACKY
-  ANONYMOUS}`; pins and mutes stay on the device, and any other PEP
-  publish is refused not-allowed. A guest's stream management asks
-  for acks without resumption (an anonymous resume signs in first as a
-  new user, which ejabberd cannot match to the old session, and the
-  session it kept held the guest's nick in its rooms); after a drop the
-  guest signs in afresh, `<Ready>` telling the new JID, and joins its
-  rooms again, a MUX room with the token it was first joined with. Every
-  event's `acc` is the account's key, a module's own (mux's, mix's)
-  never replacing it.
-- A server that asks an anonymous login for a proof of work first
-  (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
-  prefix='PREFIX'>SUFFIX</pow>` beside the mechanisms, mod_register_pow's
-  SHA-256 hashcash) has it solved, before the SASL2 `<authenticate/>` as
-  before the RFC 6120 `<auth/>`, with
-  `tacky::hashcash` in event-loop slices, at most 8 hex digits and 90 s, the connect
-  timeout waiting, and the ANONYMOUS trace is `pow:PREFIX:SUFFIX:COUNTER`; new
-  event `conn <PowProgress>` (`state` solving, progress, solved, failed;
-  `difficulty`, `tries`, `elapsed_ms`). `conn <AuthError>` `code`
-  `POW_REQUIRED` (asked for and not given, or not solvable here) and
-  `POW_REJECTED` (the solution refused). `tacky::hashcash::solve` takes
-  an optional progress command.
-- Workspaces on the tags (since 1.3.0-rc1): a host that draws tags as
-  workspaces keeps its symbol, colour and notification setting on the
-  tag (TagFilter `symbol`, `color`, `notify`) and its rules: accounts
-  left out (`skip_accounts`, checked first), kinds of chat taken or left
-  out (`types`, `skip_types`: people, bots, groups, channels, rooms,
-  secret) and domains (`domains`, `skip_domains`, `*.` for subdomains),
-  after the chats added and left out by hand. `tags ensure -auto` makes
-  the one workspace per account (`account <acc>`) or MUX room
-  (`room <acc> <room>`) once, its id from the key, and never again
-  after `tags remove` (unless `-gone 0`) or `tags dismiss`; TagFilter
-  `auto` says which it is. Synced in the same tags/0 item: the new lists
-  as one element each (the shape an older version keeps), the dismissed
-  keys as `<gone/>` beside the tags.
-- A workspace's own pins (since 1.3.0-rc1): `workspaces pin`, `unpin`
-  and `move` (`-id`, `-acc`, `-jid`, move's `-place`) change the pinned
-  chats of one workspace alone, kept in order as TagFilter `pins` (each
-  `acc`, `jid`) and synced with the list as one `<pins/>` element. A
-  workspace with no pins of its own shows the account lists' pins
-  (ChatEntry `pinned`) of the chats it shows and takes them, in order, at
-  its first change; the account lists (`chatlist pin`, what an older
-  device reads) are not written. No limit on how many.
-- Module `workspaces`: the same list and verbs under the successor's
-  name, `workspaces <Changed>` told with `tags <Changed>`. Module `tags`
-  is deprecated since 1.3.0-rc1 and keeps working for older hosts.
-- A workspace's own notification setting reaches push: a chat with no
-  setting of its own in a workspace set to Off (Mentions, for a
-  one-to-one chat) goes on the apush muted list, looked at again when
-  the workspaces, the roster or the chats change.
+- Anonymous accounts (MUX guests): `account add -acc DOMAIN -anonymous 1
+  -nick N` signs in with SASL ANONYMOUS, over XEP-0388 SASL2 with an
+  inline Bind 2 where the server lists ANONYMOUS there, else RFC 6120
+  SASL; never FAST, no resumption, nothing kept (no account row, a
+  temporary store, no OMEMO, roster, archive or push). Event
+  `account <Ready>` tells the JID at each bind; every MUX join carries
+  `<guest/>`; calls that would publish the guest are refused
+  `{TACKY ANONYMOUS}`. A server that asks a proof of work
+  (`https://ns.another.im/pow/0`) has it solved first, event
+  `conn <PowProgress>`; `conn <AuthError>` `code` `NO_ANONYMOUS`,
+  `POW_REQUIRED`, `POW_REJECTED`.
+- MUX guests on the host's side: MuxRoom.guests, MuxPolicy
+  `anonymous_users` and `web` (the guests' web app, for a room's browser
+  link WEB/m/ROOM/TOKEN), MuxPreview.guests; `mux create`/`update_room
+  -guests`; a meeting answers its invite link (MuxCreated.invite); `mux
+  revoke_invite -token`; MuxInvite.uses_left; `mux service -jid J` reads
+  one service of any server.
+- MLS in MUX text channels (`https://ns.another.im/mls/1`, the service
+  as Delivery Service): `mls channel_join`, `channel_leave`,
+  `channel_status`, `channel_members`, `channel_enable`,
+  `channel_remove`, `channel_set`, `channel_invite`, `channel_unlock`,
+  event `<ChannelStatus>`; members joined by their own external commit,
+  each leaf checked against its OMEMO identity. MUX voice channels with
+  MLS frame keys (`mls voice_keys`). History relay between a channel's
+  vouched members. A channel's `requires` (mux-0 7.1).
+- `groupcall set_screen_share -audio 1`: the screen's sound with its
+  picture where the page captures the screen (the web client).
+- `message forward -files` forwards only the chosen files of a message;
+  `message delete_files` takes some files off one message on this device
+  (anotherim-js #144).
+- Albums in OMEMO 2 chats stay one album: files, announcement, sources
+  and caption each sealed, where every device reads OMEMO 2.
+- Calls through a gateway say `gateway` in `<Security>` and `list`, show
+  no SAS of ours until the gateway sends its network's emoji (#156), and
+  refuse a video they did not start with (#153).
+- The screen picker opens over the host's window: `-parent_window`
+  (`wayland:…`, `x11:…`) on calls `set_video` and groupcall
+  `set_screen_share` (#155).
+- Calls and direct transfers use the MUX service's TURN when the
+  account's server lists none (XEP-0215).
+- Workspaces on the tags: TagFilter `symbol`, `color`, `notify`, account,
+  kind and domain rules, `tags ensure -auto` per account or MUX room, a
+  workspace's own pins (`workspaces pin`, `unpin`, `move`), its
+  notification setting reaching push. Module `workspaces`; `tags` is
+  deprecated and keeps working.
 - `account disconnect` / `account connect`: off the network for this
-  process alone (the stream closed, push targets disabled on the server
-  first, every dial held, nothing written: the next start connects it)
-  and on again at once; `connect` refuses a disabled account
-  ({TACKY ACCOUNT DISABLED}). Events account `<Disconnected>` and
-  `<Connected>`, `account disconnected`, AccountInfo `disconnected`.
+  process alone; events account `<Disconnected>`, `<Connected>`.
+- storage `<Upgrading>` / `<Upgraded>` while an old store builds its new
+  indexes (one slower first open).
 
 Fixes
-- `status set -emoji` takes a keycap (1️⃣, #️⃣, *️⃣; since 1.3.0-rc1),
-  and `status get` splits one off the line: IsEmoji read its digit as a
-  word and refused it.
-- A MUX voice channel's call on the page's media (`-media remote`, the
-  web client) never connected: the page's reports for the channel's two
-  pcs (its offer, answer and candidates) were dropped as no call's
-  (calls.tcl RemotePc asked matrixrtc only), so the SFU never got them.
-- A chat read here is read on Telegram too (#53): receipts and
-  `displayed` markers also go to a user of a gateway the account is
-  registered with (its domain a roster item at to or both, and saying it
-  is a gateway in its disco#info), which tackygram leaves at
-  subscription none, under send_chat_markers as before. Other parties
-  that do not see our presence still get none.
+- Read markers and receipts reach a gateway's users (#53): Telegram
+  contacts at subscription none now get `displayed`, so a chat read here
+  is read on Telegram.
+- A MUX voice channel's call on the page's media (the web client) now
+  connects.
+- `status set -emoji` takes a keycap (1️⃣, #️⃣, *️⃣).
+- PR 52 (Sergei Poljanski) performance fixes: bursts told once at idle,
+  fewer occupant re-tells, a streamed sealed export, index-backed reads.
 
-Store
-- Four index builds at the first open of an existing store (PR 52):
-  chat_message_call, chat_message_self_challenge (an expression index
-  reading each incoming row's stanza), chat_message_eph_live, and
-  chat_message_attach made again keyed by chat. A one-time slower open:
-  5.2-5.5 s on a 400,000-row encrypted store (376 MB) under load, about
-  2.9 s of it the builds, then 2 ms again; told with storage
-  `<Upgrading>`. No user_version step; an older build keeps working with
-  the new indexes (its attach reads sort instead).
-
-Build
-- tacky-crypto exports `tacky_crypto_digest_copy` (a digest state
-  cloned), for hashcash_solve hashing its prefix once (PR 52, N08); the
-  fault link wraps it.
-
-Tests
-- The perf suites of PR 52 (test_perf_f/m/n/o/q/r/w/x, http
-  test_perf_f_http) in the default gate, counting work rather than
-  timing it, and the bench harness (tests/client/bench_perf_*.tcl,
-  perfbench.sh, Rust benches `#[ignore]`d), never in the gate.
-- MLS in MUX text channels (`https://ns.another.im/mls/1`, the
-  channel's service as Delivery Service; mlschannel.tcl): module `mls`
-  gains `channel_join` (an external commit from the GroupInfo the
-  service serves, after every leaf is checked against its OMEMO
-  identity and the group's external sender against the channel's),
-  `channel_leave` (a SelfRemove), `channel_status` (MlsChannelStatus),
-  `channel_members` (MlsChannelDevice, with `vouched` and `leaf`),
-  `channel_enable`, `channel_remove`, `channel_set
-  -history_from_members` and event `<ChannelStatus>`. Such a channel has
-  no XEP-0045 join: its chat is filled by mls (ChatEntry `mux_mls`),
-  rows `encryption` mls with the sender's OMEMO fingerprint, notices
-  `mls_channel` (joined, left, removed, enabled, disabled, unvouched). A
-  device whose credential does not check makes the channel
-  `compromised`: nothing is sent until the service removed it. The
-  room's native join joins its MLS channels. Nobody is added: no Add, no
-  Welcome; `channel_invite` sends a room token scoped to the channel as a
-  XEP-0249 invitation, and accepting it (`muc accept_invite`) joins the
-  room and the group by the invitee's own external commit. Live rows come
-  as the MUC/Sub messages item to the bare JID; a commit that adds, or
-  whose committer is not the stamped sender, is not applied (`refused`
-  notice); a leaf's JID must be in the channel's participant list; a
-  message from a leaf not judged yet is held up to 30 s.
-- MUX voice channels with MLS frame keys (mls-1 §12): a voice channel
-  whose voice#e2ee is `mls` is joined through its own MLS group, LiveKit's
-  frame cryptor keyed by keys sent in that group (re-sent on an add,
-  rotated on a remove and hourly), a member's key taken only for the
-  occupant id the participant list gives its sender; `mls voice_keys`
-  (MlsVoiceKeys); a device that cannot encrypt is refused no-e2ee.
-- The A7 review's client fixes for MLS channels: tacky-mls `process_ds`
-  applies a commit only when its proposals are mls/1's (held by
-  reference, SelfRemove, an Update keeping its JID, ExternalInit, an
-  inline Remove of the committer's own devices) and its path keeps the
-  committer's JID; a handshake row without the service's stamp is refused;
-  `unvouched` reports only cryptographic facts, a device this device's own
-  trust declines makes the channel `untrusted` (sends held, rows marked);
-  a downgrade of a channel this device was in (encryption off, the group
-  replaced) is state `locked` until the new `mls channel_unlock`; a row's
-  nick comes from its vouched JID; dead-end catch-ups join again; voice
-  keys due while verifying go once ready; a removed device stays out; rows
-  of another group id are skipped; a replay under another id is one row;
-  channels requiring unknown features are not joined; MlsChannelStatus
-  gains `untrusted`, `authenticator` (RFC 9420 epoch authenticator, for a
-  fork check) and `lock`; a conflict is retried after 2 s and a rate
-  refusal backs off (the service's per-session rate). muxvoice is "since
-  1.3.0-rc1" (muc2voice in beta6). <!-- rename-mux:keep -->
-- MLS channels after the joint review (REVIEW-01.md Job 2 in
-  round-notes/muc2-mls, the review's own directory) <!-- rename-mux:keep -->
-  and the user's rule: a leaf is `unvouched` only on a fact (its credential does not
-  check under the key fetched, it names no device, its JID is missing from
-  the whole participant list) and `gone` only off a fetched device list;
-  a key fetch that fails or times out, a fetch still running or a list
-  not read whole leave the leaf being judged (channel `verifying`, sends
-  held), never reported, the fetch made again (30 s, doubled up to 10
-  min; mls/0 rooms keep such a device too, J2-N2); the participant list
-  is read page by page (RSM, the service's 250-row page) and a JID is
-  judged only against a whole list (J2-N1); the service's rates (mls-1
-  §10a) are kept by a per-service queue: handshakes one per 2 s and 30 a
-  minute, `group-info` 6 a minute, a `resource-constraint` or `wait`
-  refusal backed off with jitter and the IQ sent again (J2-N7); the
-  commit-needed wait grows with the group and yields to a running walk
-  (A7 M2).
-- historyrelay between members of an MLS channel whose
-  `history-from-members` is on (mls-1 §10): a member's verified device
-  that is vouched in the channel's group is asked for, and answers, that
-  channel's messages alone; `<Relayed>` gains `jid`. history-relay-0.md
-  says how.
-- mux: a channel's requirements (mux-0 7.1): MuxChannel and
-  MuxChannelInfo `requires`, `create_channel` and `update_channel
-  -requires`, `update_channel -history_from_members`; the native join
-  carries our XEP-0115 caps and leaves out channels whose requirements we
-  lack; a refusal for missing features is `missing_features` and the
-  features; muc never joins a channel with requirements (`no_muc_face`).
-
-Build
-- `WITH_MLS` is on by default (MLS for MUX channels and rooms), and every
-  build carries it: iOS (platforms/ios.mk `mls_of`, the Makefile's
-  `IOS_MLS_A` and its binding rule), Windows (platforms/windows.mk
-  `mls-win`, `WIN_MLS_A`) and the browser (platforms/wasm.mk: tacky-mls
-  with OpenMLS's `js` feature on wasm32, `libtacky_mls.a` and
-  `tackymls.o` in dist/wasm) beside the native and Android builds.
-  `WITH_MLS=0` leaves it out as before.
-
-Internal
-- tacky-mls: the service as Delivery Service
-  (`https://ns.another.im/mls/1`, module `ds`): the device's side of a
-  service's group (`create_ds`, `create_ds_raw` from the service's
-  published external sender, `group_info`, `ratchet_tree`,
-  `join_external` with the SelfRemoves it takes up, `join_ds`,
-  `self_remove`, `commit_ds` keeping the proposals held, `commit_pending`,
-  `process_ds` (refuses, unapplied, a commit or proposal that adds and a
-  handshake whose credential is not the stamped JID),
-  `discard_keeping`, `pending_proposals`, `external_senders`,
-  `export_secret`; `inspect_group_info` and `external_sender` without a
-  device) and the service's (`service_*`). Every key package's leaf
-  supports SelfRemove now; an external proposal other than a Remove, and
-  an external join proposal, is refused and not kept; `process` says a
-  proposal's kind, sender and leaf, and whether a commit was external.
-
-Rigs
-- with_ejabberd.sh: an s2s listener on the loopback (`XMPP_S2S_PORT`,
-  the client port plus 47) and `mod_s2s_dialback`; a peer rig on this host
-  named by `XMPP_S2S_PEERS` (its domains, put in the container's /etc/hosts)
-  and `XMPP_S2S_PEER_PORT` (ejabberd's one `outgoing_s2s_port`), the two
-  then talking plain s2s with dialback (each rig's CA is its own, and
-  ejabberd refuses a peer certificate it cannot verify rather than fall
-  back). _lib.sh: `XMPP_DOMAIN` names the rig's domain (example.local
-  stays the default) and `XMPP_USERS` its accounts, for a peer rig with
-  a domain and a few accounts of its own; in_image.sh passes both. The
-  first user: MUX's federation suite (its tests/e2e/run.sh starts the
-  peer).
-- test_file_senders makes romeo and juliet strangers first
-  (`server_unfriend`): an earlier suite on the same rig could leave them
-  mutual contacts.
-
-Tests
-- tacky-crypto's generator tests say what they guard and test our code:
-  a failing generator (before or after a partial write) is
-  `Error::Random` and `TACKY_CRYPTO_E_RANDOM` through a test-only seam
-  (release builds call getrandom as before), a long fill is written
-  throughout, no block repeated. New `test-wasm-random` (in
-  `floor-test`) runs them built for wasm32-unknown-emscripten under node,
-  over the backend the browser worker uses.
-- The ejabberd rig signs in anonymously on its own domain beside the
-  users (`auth_method: [mnesia, anonymous]`, `anonymous_protocol:
-  sasl_anon`) and exports `XMPP_ANON_DOMAIN`, which `in_image.sh`
-  passes on; `integration/test_anonymous.tcl` runs there (sign-in and
-  the server's JID, a room joined under the nick and written in, the
-  logout forgetting session and user) and skips where it is unset;
-  on Prosody, where anonymous sign-in is unsupported, it proves the
-  refusal (`NO_ANONYMOUS`) instead. `XMPP_ANON_POW=N` loads
-  anotherim-server's mod_guests (and its ejabberd_auth_anonymous) from
-  `EJABBERD_SERVER_IMAGE` with `anonymous_pow: N`, and the suite's
-  proof-of-work case runs only then (`anonymousPowRig`).
+Rigs and tests
+- The ejabberd rig signs in anonymously (`XMPP_ANON_DOMAIN`, optional
+  proof of work) and peers with a second rig over s2s
+  (`XMPP_S2S_PEERS`); integration test_anonymous.
+- PR 52's perf suites in the gate (work counted, not timed);
+  tacky-crypto's generator tests also on wasm32 (`test-wasm-random`);
+  test_file_senders starts from strangers.
 
 ## 1.3.0-beta6 — 2026-11-23
 
