@@ -644,6 +644,23 @@ test captcha-hashcash-refuses-a-prefix-longer-than-a-jid \
             [lindex $::hcFail 0]
     } -result {{} 1 malformed}
 
+test captcha-hashcash-progress-is-reported-between-slices \
+    {a solve given a progress command hears the counters tried, at most once per interval, before its answer (since 1.3.0-beta7, the anonymous login's proof of work); without one it is solved as before} \
+    -body {
+        set ::hcProg {}
+        set ::hcDone ""
+        # Ten hex zeros: never found within the time the test gives it.
+        set t [::tacky::hashcash::solve pfx 0000000000 60000 \
+            {apply {{s} { set ::hcDone $s }}} {apply {{w} { set ::hcDone $w }}} \
+            {apply {{n} { lappend ::hcProg $n }}} 50]
+        set deadline [expr {[clock milliseconds] + 600}]
+        while {[clock milliseconds] < $deadline} { captcha_wait 10 }
+        ::tacky::hashcash::cancel $t
+        set sorted [expr {$::hcProg eq [lsort -integer $::hcProg]}]
+        list [expr {[llength $::hcProg] >= 2 && [llength $::hcProg] <= 13}] $sorted \
+            [expr {[lindex $::hcProg 0] > 0}] $::hcDone
+    } -result {1 1 1 {}}
+
 test captcha-hashcash-a-slice-hashes-a-bounded-number-of-bytes \
     {a slice tries 200000 digests (512 in pure Tcl) for a short prefix and fewer as the prefix grows, never hashing more than SliceBytes, never fewer than one} \
     -body {

@@ -11,8 +11,10 @@
 #   ::tacky::hashcash::problem LABEL ?PREFIX?
 #       "" for a label (and prefix) we will solve, else why not (a sentence
 #       fragment: "malformed: ...", "too hard: ...").
-#   ::tacky::hashcash::solve PREFIX LABEL DEADLINE_MS DONE FAIL
+#   ::tacky::hashcash::solve PREFIX LABEL DEADLINE_MS DONE FAIL ?PROGRESS? ?EVERY_MS?
 #       Starts a solve in slices of the event loop and returns its token.
+#       PROGRESS (since 1.3.0-beta7, the anonymous login's proof of work)
+#       hears the counters tried so far, at most once per EVERY_MS (500).
 #       DONE hears the solution; FAIL hears {deadline SECONDS} when the
 #       solve outlasted DEADLINE_MS, or {malformed MESSAGE} when the native
 #       solver refused the arguments or `problem` refuses them (a prefix
@@ -73,7 +75,7 @@ proc ::tacky::hashcash::problem {label {prefix ""}} {
     return ""
 }
 
-proc ::tacky::hashcash::solve {prefix label deadlineMs done fail} {
+proc ::tacky::hashcash::solve {prefix label deadlineMs done fail {progress ""} {everyMs 500}} {
     variable Solves
     variable Seq
     set token hc[incr Seq]
@@ -90,6 +92,7 @@ proc ::tacky::hashcash::solve {prefix label deadlineMs done fail} {
         counter 0 deadline [expr {[clock milliseconds] + $deadlineMs}] \
         seconds [expr {$deadlineMs / 1000}] done $done fail $fail \
         native [SliceTries $pn 1] tcl [SliceTries $pn 0] \
+        progress $progress every $everyMs lastp [clock milliseconds] \
         timer [after 0 [list ::tacky::hashcash::Slice $token]]]
     return $token
 }
@@ -161,5 +164,10 @@ proc ::tacky::hashcash::Slice {token} {
         return
     }
     dict set Solves($token) counter $counter
+    if {$progress ne "" && [clock milliseconds] - $lastp >= $every} {
+        dict set Solves($token) lastp [clock milliseconds]
+        if {[catch {{*}$progress $counter} err]} { catch {jlog warn "hashcash progress: $err"} }
+        if {![info exists Solves($token)]} return
+    }
     dict set Solves($token) timer [after 0 [list ::tacky::hashcash::Slice $token]]
 }

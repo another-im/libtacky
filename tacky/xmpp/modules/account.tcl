@@ -218,6 +218,9 @@
 # none, and every join of a MUC2 room (native, voice, or a channel joined
 # as a MUC room) carries MUC2's <guest/> (muc2-0.md 8.1): the session says
 # it is a guest; `account get` and account <Ready> say `guest` 1 for it.
+# A server that asks for a proof of work first (<pow/> in the features,
+# guests.md G2a) has it solved by the session (sasl.tcl), conn
+# <PowProgress> telling the host, POW_REQUIRED / POW_REJECTED its refusals.
 # A server that offers no ANONYMOUS refuses it at the first connect:
 # conn <AuthError> with -code NO_ANONYMOUS, for the host to say that guests
 # cannot join on that server. Only the endpoint columns (websocket_url,

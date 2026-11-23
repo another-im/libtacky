@@ -56,6 +56,8 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
       {type resource_replaced reason R}   the first stream <conflict/> of a
                                       window: bind another resource next
       {type log level L text T}
+      {type pow state solving|progress|solved|failed difficulty N tries N elapsed_ms N}
+                                      an anonymous login's proof of work (sasl.tcl)
       {type fast_token token T mechanism M expiry E}
       {type fast_token_rejected condition C token T}
       {type fast_token_used count N token T}

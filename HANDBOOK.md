@@ -712,6 +712,7 @@ Events:
     conn <ConnError> {acc: jid, message?: string}
     conn <Disconnected> {acc: jid, message?: string}
     conn <Features> {acc: jid, features?: string}
+    conn <PowProgress> {acc: jid, difficulty: int, elapsed_ms: int, state: string, tries: int}
     conn <State> {acc: jid, state: ConnState, attempt?: int, retry_in?: int}
 
 - `<AuthError>`: Sign-in was refused.
@@ -719,6 +720,7 @@ Events:
 - `<ConnError>`: A connection failure the session retries by itself.
 - `<Disconnected>`: The session ended for good.
 - `<Features>`: The server's post-auth features, on every ready, and again when the server's own come after it (a SASL2 + Bind 2 sign-in, where the ready carries the bind's inline features and what the pre-auth features offered the session).
+- `<PowProgress>`: Since 1.3.0-beta7: an anonymous login's proof of work, which the server asked for in its stream features (`<pow xmlns='https://ns.another.im/pow/0'/>`, the registration CAPTCHA's SHA-256 hashcash): `solving` when it starts, `progress` about every half second, then `solved` (the ANONYMOUS sign-in follows) or `failed` (conn \<AuthError\> `code` POW_REQUIRED follows). Solved in slices of the event loop (the browser build's worker), at most 90 s; the connect timeout waits for it. A host shows a short wait ("Checking your browser…").
 - `<State>`: The session's state changed; `waiting` carries retry_in and attempt.
 
 ## setting
@@ -5494,6 +5496,8 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
       {type resource_replaced reason R}   the first stream <conflict/> of a
                                       window: bind another resource next
       {type log level L text T}
+      {type pow state solving|progress|solved|failed difficulty N tries N elapsed_ms N}
+                                      an anonymous login's proof of work (sasl.tcl)
       {type fast_token token T mechanism M expiry E}
       {type fast_token_rejected condition C token T}
       {type fast_token_used count N token T}
@@ -5539,7 +5543,8 @@ booleans, 0 by default: `-happy-eyeballs 1` has the core race each SRV
 priority's targets, and `-iap 1` sends a redial's SASL2 `<authenticate/>`
 with the stream open where an earlier stream advertised a config version
 (both since 1.2.0). `-anonymous 1` (since 1.3.0-beta7) signs in with SASL
-ANONYMOUS (RFC 4505) and nothing else, no username or password: Ready
+ANONYMOUS (RFC 4505) and nothing else, by RFC 6120 SASL only (never SASL2,
+Bind 2 or FAST), no username or password, no `from` in the header: Ready
 checks only the bound JID's domain, the server having picked the
 localpart, and an offer without ANONYMOUS ends in `auth_error` with the
 condition `no-anonymous` (sasl.tcl's header).

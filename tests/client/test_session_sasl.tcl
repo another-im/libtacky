@@ -1668,3 +1668,104 @@ test anonymous-pick-in-the-clear-and-under-an-exception {ANONYMOUS sends no secr
         [pick [mechs SCRAM-SHA-256 ANONYMOUS] {exception 1} {} -anonymous 1] \
         [pick [mechs ANONYMOUS]]
 } -result {ANONYMOUS ANONYMOUS {error {no supported SASL mechanism offered}}}
+
+# -- proof of work before an anonymous session (muc2/mux docs/guests.md G2a),
+# since 1.3.0-beta7 ------------------------------------------------------------
+
+proc pow_feat {label {attrs ""}} {
+    return "<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'$attrs>$label</pow>"
+}
+
+# The ANONYMOUS trace of the <auth/> among NODES, decoded; "" when none.
+proc anon_trace {nodes} {
+    foreach n $nodes {
+        if {[dict get $n tag] eq "auth"} { return [arig::initial $n] }
+    }
+    return ""
+}
+
+# Whether the trace pow:LABEL:COUNTER solves PREFIX and SUFFIX.
+proc pow_ok {trace prefix suffix} {
+    set counter [lindex [split $trace :] end]
+    string match "*[string tolower $suffix]" [binary encode hex [tacky::crypto::digest sha-256 [encoding convertto utf-8 "$prefix$counter"]]]
+}
+
+test anonymous-pow-solved-and-sent-as-the-trace {features offering <pow/> beside ANONYMOUS have the challenge solved (the prefix attribute, PREFIX:SUFFIX in the label, or the suffix alone with the domain as prefix) and the <auth/> carries pow:LABEL:COUNTER; pow events say solving and solved} -body {
+    set r {}
+    foreach {feat prefix suffix label} [list \
+            [pow_feat 0a " prefix='q7Zr'"] q7Zr 0a 0a \
+            [pow_feat Kp2x:b] Kp2x b Kp2x:b \
+            [pow_feat c] example.test c c] {
+        arig::new -anonymous 1 -username "" -password ""
+        arig::open
+        feats "[mechs ANONYMOUS]$feat"
+        arig::until {[llength [set w [out]]] > 0 || [llength [mockstream::take [arig::h]]]}
+        set trace [anon_trace $w]
+        set states [lmap e [of [notable] pow] { dict get $e state }]
+        lappend r [string match "pow:$label:*" $trace] [pow_ok $trace $prefix $suffix] \
+            [lindex $states 0] [lindex $states end]
+    }
+    set r
+} -result {1 1 solving solved 1 1 solving solved 1 1 solving solved}
+
+# A solver that records what it was asked and answers when the test says.
+proc pow_stub_install {} {
+    rename ::tacky::hashcash::solve ::tacky::hashcash::solve__real
+    proc ::tacky::hashcash::solve {prefix label deadline done fail {progress ""} {every 500}} {
+        set ::pow_stub [dict create prefix $prefix label $label deadline $deadline done $done fail $fail progress $progress]
+        return stubtoken
+    }
+}
+proc pow_stub_remove {} {
+    rename ::tacky::hashcash::solve {}
+    rename ::tacky::hashcash::solve__real ::tacky::hashcash::solve
+}
+
+test anonymous-pow-holds-the-connect-watchdog-and-reports-progress {while the proof of work is solved nothing is written and the connect watchdog waits (its deadline cleared, set again when the <auth/> goes); progress goes up as pow events, and the solution the solver finds is the trace} -setup pow_stub_install -body {
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    set before [::tacky::xmpp::session::Dget $::arig::S liveness dial_deadline]
+    feats "[mechs ANONYMOUS][pow_feat 00 " prefix='pp'"]"
+    set r [list [expr {$before ne ""}] [llength [out]] \
+        [::tacky::xmpp::session::Dget $::arig::S liveness dial_deadline] [dict get $::pow_stub deadline]]
+    {*}[dict get $::pow_stub progress] 4096
+    {*}[dict get $::pow_stub done] pp12345
+    set w [out]
+    lappend r [anon_trace $w] [expr {[::tacky::xmpp::session::Dget $::arig::S liveness dial_deadline] ne ""}] \
+        [lmap e [of [notable] pow] { list [dict get $e state] [dict get $e difficulty] [dict get $e tries] }]
+} -cleanup pow_stub_remove -result {1 0 {} 90000 pow:00:12345 1 {{solving 2 0} {progress 2 4096} {solved 2 12346}}}
+
+test anonymous-pow-refused-after-a-solution-is-pow-rejected {a <failure/> after a solution was sent ends the authentication with the condition pow-rejected} -body {
+    arig::new -anonymous 1 -username "" -password ""
+    arig::open
+    feats "[mechs ANONYMOUS][pow_feat 0 " prefix='z'"]"
+    arig::until {[llength [out]] > 0}
+    el "<failure xmlns='$NS_SASL'><not-authorized/><text>proof of work required</text></failure>"
+    set e [lindex [of [notable] auth_error] 0]
+    list [dict get $e condition] [string match "*refused the proof of work*" [dict get $e reason]]
+} -result {pow-rejected 1}
+
+test anonymous-pow-required-by-the-refusal-text {a server that asked for no proof of work and refuses with "proof of work required" ends the authentication with pow-required; another refusal stays its own condition} -body {
+    set r {}
+    foreach text {{proof of work required} {go away}} {
+        arig::new -anonymous 1 -username "" -password ""
+        arig::open
+        feats [mechs ANONYMOUS]
+        out
+        el "<failure xmlns='$NS_SASL'><not-authorized/><text>$text</text></failure>"
+        lappend r [dict get [lindex [of [notable] auth_error] 0] condition]
+    }
+    set r
+} -result {pow-required not-authorized}
+
+test anonymous-pow-it-will-not-solve-sends-nothing {a challenge this client will not solve -- not hex, too hard, another algorithm -- ends the authentication with pow-required and nothing is written} -body {
+    set r {}
+    foreach feat [list [pow_feat zz " prefix='p'"] [pow_feat [string repeat 0 21] " prefix='p'"] \
+            "<pow xmlns='https://ns.another.im/pow/0' algo='sha-1' prefix='p'>0</pow>"] {
+        arig::new -anonymous 1 -username "" -password ""
+        arig::open
+        feats "[mechs ANONYMOUS]$feat"
+        lappend r [llength [out]] [dict get [lindex [of [notable] auth_error] 0] condition]
+    }
+    set r
+} -result {0 pow-required 0 pow-required 0 pow-required}

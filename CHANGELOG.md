@@ -57,6 +57,16 @@ Host-visible
   SASL2 only to a header naming a user). A server that offers no
   ANONYMOUS ends the first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
   field, "" for every other refusal): guests cannot join there.
+- A server that asks an anonymous login for a proof of work first
+  (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'>` beside the
+  mechanisms, mod_register_pow's SHA-256 hashcash) has it solved with
+  `tacky::hashcash` in event-loop slices, at most 90 s, the connect
+  timeout waiting, and the ANONYMOUS trace is `pow:LABEL:COUNTER`; new
+  event `conn <PowProgress>` (`state` solving, progress, solved, failed;
+  `difficulty`, `tries`, `elapsed_ms`). `conn <AuthError>` `code`
+  `POW_REQUIRED` (asked for and not given, or not solvable here) and
+  `POW_REJECTED` (the solution refused). `tacky::hashcash::solve` takes
+  an optional progress command.
 
 Store
 - Four index builds at the first open of an existing store (PR 52):
@@ -110,7 +120,9 @@ Tests
   the server's JID, a room joined under the nick and written in, the
   logout forgetting session and user) and skips where it is unset;
   on Prosody, where anonymous sign-in is unsupported, it proves the
-  refusal (`NO_ANONYMOUS`) instead.
+  refusal (`NO_ANONYMOUS`) instead. `XMPP_ANON_POW=N` sets the
+  patched ejabberd's `anonymous_pow` (anotherim-server's image only),
+  and the suite's proof-of-work case runs only then (`anonymousPowRig`).
 
 ## 1.3.0-beta6 — 2026-11-23
 

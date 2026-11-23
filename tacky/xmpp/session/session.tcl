@@ -497,6 +497,7 @@ proc ::tacky::xmpp::session::fast_token_stored {S token} {
 proc ::tacky::xmpp::session::destroy {S} {
     variable State
     Check $S
+    sasl::PowCancel $S
     session::Abandon $S
     # A polite close under way finishes first, within the bound; the live
     # stream Abandon just gave up was not closing and is cut at once.
@@ -696,6 +697,8 @@ proc ::tacky::xmpp::session::session::Abandon {S} {
 # `disconnected`; or, with no network, `offline` alone.
 proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink ""}} {
     if {![Exists $S] || ![Get $S conn]} return
+    # A proof of work still being solved for this stream is of no use now.
+    sasl::PowCancel $S
     # A raw SCRAM retry this dial did not carry to Ready is no verdict on
     # the account (RV26 M1).
     if {![Get $S ready]} { sasl::RawUnborne $S }

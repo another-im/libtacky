@@ -1448,16 +1448,32 @@ snit::type conn {
                     set replaced 1
                 }
                 # code: what a host matches on rather than the message's
-                # text; NO_ANONYMOUS for an anonymous session on a server
-                # that offers no SASL ANONYMOUS (since 1.3.0-beta7).
+                # text, since 1.3.0-beta7: NO_ANONYMOUS for an anonymous
+                # session on a server that offers no SASL ANONYMOUS;
+                # POW_REQUIRED when its server asks for a proof of work
+                # none was sent for (or this client could not solve it),
+                # POW_REJECTED when the one sent was refused.
                 set code ""
-                if {[dict getdef $ev condition ""] eq "no-anonymous"} { set code NO_ANONYMOUS }
+                switch -- [dict getdef $ev condition ""] {
+                    no-anonymous { set code NO_ANONYMOUS }
+                    pow-required { set code POW_REQUIRED }
+                    pow-rejected { set code POW_REJECTED }
+                }
                 if {$options(-emit) ne ""} {
                     {*}$options(-emit) conn <AuthError> -message $msg -relink $relink -replaced $replaced \
                         -code $code
                 }
                 if {$options(-onautherror) ne ""} {
                     {*}$options(-onautherror) $msg
+                }
+            }
+            pow {
+                # An anonymous login's proof of work (sasl.tcl, since
+                # 1.3.0-beta7): solving, progress, solved or failed.
+                if {$options(-emit) ne ""} {
+                    {*}$options(-emit) conn <PowProgress> -state [dict get $ev state] \
+                        -difficulty [dict get $ev difficulty] -tries [dict get $ev tries] \
+                        -elapsed_ms [dict get $ev elapsed_ms]
                 }
             }
             log {

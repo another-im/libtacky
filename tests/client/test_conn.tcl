@@ -491,6 +491,23 @@ test conn-auth-error-code-no-anonymous {an anonymous session's server that offer
         emitted <AuthError> -code
     } -result {NO_ANONYMOUS {}}
 
+test conn-pow-events-and-codes {an anonymous login's proof of work: the session's pow events are conn <PowProgress> (state, difficulty, tries, elapsed_ms), and its conditions pow-required and pow-rejected are <AuthError> -code POW_REQUIRED and POW_REJECTED} \
+    {*}$common \
+    -body {
+        c configure -anonymous 1 -username "" -password ""
+        c connect
+        mocksession::event [h] {type pow state solving difficulty 5 tries 0 elapsed_ms 0}
+        mocksession::event [h] {type pow state solved difficulty 5 tries 812345 elapsed_ms 930}
+        mocksession::event [h] {type auth_error reason {authentication failed: the server refused the proof of work (not-authorized)} condition pow-rejected}
+        c connect
+        mocksession::event [h] {type auth_error reason {authentication failed: the server requires a proof of work} condition pow-required}
+        set prog {}
+        foreach ev $::_temitted {
+            if {[lindex $ev 1] eq "<PowProgress>"} { lappend prog [lrange $ev 2 end] }
+        }
+        list $prog [emitted <AuthError> -code]
+    } -result {{{-state solving -difficulty 5 -tries 0 -elapsed_ms 0} {-state solved -difficulty 5 -tries 812345 -elapsed_ms 930}} {POW_REJECTED POW_REQUIRED}}
+
 test conn-conflict-fires-onresourceconflict {a bind <conflict/> fires -onresourceconflict, not -onautherror} \
     {*}$common \
     -body {

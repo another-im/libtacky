@@ -24,7 +24,27 @@
 # (the header carries no `from`, stream.tcl) -- its message empty ("=",
 # RFC 6120 6.4.2), and the JID it is bound to after the restart is the
 # server's choice (session.tcl's Ready checks the domain alone; ejabberd
-# names it with 16 or more digits). It proves nothing
+# names it with 16 or more digits).
+#
+# Proof of work before an anonymous session (muc2/mux docs/guests.md G2a,
+# `https://ns.another.im/pow/0`, since 1.3.0-beta7). Features carrying
+# `<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'>LABEL</pow>`
+# beside the mechanisms ask for mod_register_pow's SHA-256 hashcash: the
+# digest of PREFIX followed by a decimal COUNTER must end with the hex
+# SUFFIX. LABEL names both: a `prefix` attribute, else LABEL is
+# PREFIX:SUFFIX (the last colon), else LABEL is the suffix alone and the
+# prefix the domain, as a registration form without `from` has it. The
+# session solves it with ::tacky::hashcash (event-loop slices, so the
+# thread answers throughout; the browser build runs the same in its
+# worker), at most POW_DEADLINE_MS, the connect watchdog held meanwhile,
+# and sends ANONYMOUS with the trace `pow:LABEL:COUNTER` (RFC 4505, UTF-8);
+# without <pow/> the trace stays empty ("="). Progress goes up as `pow`
+# events (state solving, progress, solved, failed). What ends it: a label
+# this client will not solve, an algorithm other than sha-256, the
+# deadline, or no solver loaded, the condition `pow-required`; a <failure/>
+# after a solution was sent, `pow-rejected`; a <failure/> whose text says
+# "proof of work required" to a session that sent none, `pow-required`
+# (connection.tcl's codes POW_REQUIRED and POW_REJECTED). It proves nothing
 # and sends no secret, so neither the clear-text rule nor the exception
 # rule below has anything to keep from it; a server that offers no
 # ANONYMOUS ends the authentication with the condition `no-anonymous`, a
@@ -126,6 +146,12 @@ namespace eval ::tacky::xmpp::session::sasl {
     variable NS_UPGRADE urn:xmpp:sasl:upgrade:0
     variable NS_SCRAM_UPGRADE urn:xmpp:scram-upgrade:0
     variable NS_STREAM http://etherx.jabber.org/streams
+    variable NS_POW https://ns.another.im/pow/0
+    # The proof of work's cap, registration's PowDeadlineMs (register.tcl);
+    # under the server's 120 s for its challenge.
+    variable POW_DEADLINE_MS 90000
+    # How often a solve in progress is reported.
+    variable POW_PROGRESS_MS 500
     variable UPGRADES {UPGR-SCRAM-SHA-256 UPGR-SCRAM-SHA-1}
     variable EXCEPTION_ONLY "the server's certificate is accepted only by an exception; only a channel-bound mechanism is used on it"
     # R3's floor on SCRAM's iteration count (RFC 7677's 4096, a server
@@ -594,7 +620,11 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
     Set $S sasl [dict create mech "" kind "" sasl2 0 offer "" offered {} cbtypes absent \
         ssdp 0 scram "" bearer "" upgrades {} task "" verified 0 done 0 \
         oauth_dead $dead]
+    variable NS_POW
     set offer [Child $features authentication $NS_SASL2]
+    # The proof of work an anonymous session is asked for (the header).
+    Put $S pow [Child $features pow $NS_POW]
+    Put $S pow_sent 0
     # An anonymous session never takes SASL2 (nor Bind 2 or FAST with it):
     # ejabberd 26.09 offers SASL2 only to a stream whose header names a
     # user and holds the sign-in to that user, which an anonymous one never
@@ -627,10 +657,116 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
     # Authenticating from the moment a mechanism is chosen: a refusal by the
     # policy says no such state, as in the Rust session.
     stream::Phase $S sasl
+    if {[dict get $pick kind] eq "anonymous" && [Take $S pow] ne ""} {
+        PowBegin $S $pick
+        return
+    }
     set initial [Initial $S $pick]
     Begun $S $pick
     Note $S [dict get $pick mech] [dict get $pick cbtype] 0
     session::Send $S [E auth $NS_SASL [dict create mechanism [dict get $pick mech]] {} [Response $initial]]
+}
+
+# -- proof of work before an anonymous session (the header) -----------------
+
+# {prefix P suffix S} of a <pow/> node, or an error saying why not.
+proc ::tacky::xmpp::session::sasl::PowLabel {S node} {
+    set algo [string tolower [dict getdef [dict get $node attrs] algo sha-256]]
+    if {$algo ne "sha-256"} {
+        error "the server's proof of work is $algo, which this client cannot solve"
+    }
+    set label [string trim [dict get $node body]]
+    if {[dict exists $node attrs prefix]} {
+        return [list [dict get $node attrs prefix] $label $label]
+    }
+    set at [string last : $label]
+    if {$at > 0} {
+        return [list [string range $label 0 [expr {$at - 1}]] [string range $label [expr {$at + 1}] end] $label]
+    }
+    return [list [Cfg $S -domain] $label $label]
+}
+
+proc ::tacky::xmpp::session::sasl::PowBegin {S pick} {
+    variable POW_DEADLINE_MS
+    variable POW_PROGRESS_MS
+    if {[catch {PowLabel $S [Take $S pow]} parts]} {
+        Fail $S "authentication failed: $parts" pow-required
+        return
+    }
+    lassign $parts prefix suffix label
+    if {[info commands ::tacky::hashcash::solve] eq ""} {
+        Fail $S "authentication failed: the server asks for a proof of work and no solver is loaded" pow-required
+        return
+    }
+    set why [::tacky::hashcash::problem $suffix $prefix]
+    if {$why ne ""} {
+        Fail $S "authentication failed: the server's proof of work is $why" pow-required
+        return
+    }
+    Begun $S $pick
+    Note $S ANONYMOUS "" 0
+    # The connect watchdog waits for the solve (its own deadline bounds it).
+    liveness::P $S dial_deadline ""
+    set gen [Get $S generation]
+    set n [string length $suffix]
+    set started [clock milliseconds]
+    Put $S pow_started $started
+    set token [::tacky::hashcash::solve $prefix $suffix $POW_DEADLINE_MS \
+        [list ::tacky::xmpp::session::sasl::PowSolved $S $gen $prefix $label $n] \
+        [list ::tacky::xmpp::session::sasl::PowFailed $S $gen $n] \
+        [list ::tacky::xmpp::session::sasl::PowProgress $S $gen $n $started] $POW_PROGRESS_MS]
+    Put $S pow_token $token
+    Log $S "the server asks for a proof of work ($n hex digits); solving it"
+    session::Emit $S [dict create type pow state solving difficulty $n tries 0 elapsed_ms 0]
+}
+
+# The token's callbacks: for this session's dial still, else nothing.
+proc ::tacky::xmpp::session::sasl::PowLive {S gen} {
+    if {![Exists $S] || [Get $S generation] != $gen || [Get $S stream] eq ""} { return 0 }
+    return [expr {[Take $S pow_token] ne ""}]
+}
+
+proc ::tacky::xmpp::session::sasl::PowProgress {S gen n started tries} {
+    if {![PowLive $S $gen]} return
+    session::Emit $S [dict create type pow state progress difficulty $n tries $tries \
+        elapsed_ms [expr {[clock milliseconds] - $started}]]
+}
+
+proc ::tacky::xmpp::session::sasl::PowSolved {S gen prefix label n solution} {
+    variable NS_SASL
+    if {![PowLive $S $gen]} return
+    Put $S pow_token ""
+    set counter [string range $solution [string length $prefix] end]
+    set elapsed [expr {[clock milliseconds] - [Take $S pow_started 0]}]
+    Log $S "proof of work solved in ${elapsed}ms"
+    set tries [expr {[string is entier -strict $counter] ? $counter + 1 : 0}]
+    session::Emit $S [dict create type pow state solved difficulty $n tries $tries elapsed_ms $elapsed]
+    set ct [dict get [Get $S config] -connect-timeout]
+    liveness::P $S dial_deadline [expr {$ct > 0 ? [tacky::core::stream now] + $ct : ""}]
+    Put $S pow_sent 1
+    set trace [encoding convertto utf-8 "pow:$label:$counter"]
+    session::Send $S [E auth $NS_SASL [dict create mechanism ANONYMOUS] {} [Response $trace]]
+}
+
+proc ::tacky::xmpp::session::sasl::PowFailed {S gen n why} {
+    if {![PowLive $S $gen]} return
+    Put $S pow_token ""
+    lassign $why kind detail
+    set text [expr {$kind eq "deadline"
+        ? "the server's proof of work was not solved within $detail seconds"
+        : "the server's proof of work is malformed: $detail"}]
+    session::Emit $S [dict create type pow state failed difficulty $n tries 0 \
+        elapsed_ms [expr {[clock milliseconds] - [Take $S pow_started 0]}]]
+    Fail $S "authentication failed: $text" pow-required
+}
+
+# A solve under way stops: the stream it was for has ended.
+proc ::tacky::xmpp::session::sasl::PowCancel {S} {
+    if {![Exists $S]} return
+    set token [Take $S pow_token]
+    if {$token eq ""} return
+    Put $S pow_token ""
+    catch {::tacky::hashcash::cancel $token}
 }
 
 # An initial response as RFC 6120 6.4.2 and XEP-0388 write it: base64, and
@@ -1157,6 +1293,22 @@ proc ::tacky::xmpp::session::sasl::Success {S node} {
 proc ::tacky::xmpp::session::sasl::Failure {S node} {
     set cond [Condition $node]
     set kind [Take $S kind]
+    # An anonymous session's proof of work (the header): refused after one
+    # was sent, or asked for by the refusal's text.
+    if {$kind eq "anonymous"} {
+        set t [Child $node text]
+        set text [expr {$t eq "" ? "" : [string trim [dict get $t body]]}]
+        if {[Take $S pow_sent 0]} {
+            Put $S mech ""
+            Fail $S "authentication failed: the server refused the proof of work ($cond[expr {$text ne "" ? ": $text" : ""}])" pow-rejected
+            return
+        }
+        if {[string match -nocase "*proof of work required*" $text]} {
+            Put $S mech ""
+            Fail $S "authentication failed: the server requires a proof of work ($text)" pow-required
+            return
+        }
+    }
     if {[Take $S mech] eq ""} {
         Refused $S $cond
         return
