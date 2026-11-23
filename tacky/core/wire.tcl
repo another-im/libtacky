@@ -253,6 +253,12 @@ snit::type ::tacky::core::wire::jsonify_type {
         poll        {options {list poll_option} allow_multiple bool hide_results bool closed bool deadline int votes {map {list int}} total int results bool my_choices {list int} verified bool}
         poll_option {count int voters list}
         webxdc_update {serial int timestamp int is_own bool}
+        whiteboard_session {mine bool editable bool started int updated int}
+        whiteboard_root {attrs {map string}}
+        whiteboard_element {attrs {map string}}
+        whiteboard_op {attrs {map string} unset list}
+        whiteboard_document {rev int root whiteboard_root elements {list whiteboard_element}}
+        whiteboard_edited {rev int ids list}
         styled_block {runs {list styled_run} blocks {list styled_block} depth int fence bool}
         occupant    {caps {dict {kick bool ban bool make_moderator bool revoke_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool make_member bool make_admin bool make_owner bool unsubscribe bool}} hats {list hat}}
         hat         {hue double}
@@ -516,6 +522,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         clients/supported       bool
         ephemeral/get_timer     int
         webxdc/updates          {list webxdc_update}
+        whiteboard/sessions     {list whiteboard_session}
+        whiteboard/document     whiteboard_document
+        whiteboard/edit         whiteboard_edited
         mucsub/subscriptions    {list {dict {events list}}}
         mucsub/subscribers      {list {dict {events list}}}
         mucsub/subscribed       bool
@@ -768,6 +777,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         polls/<Updated>         {dict {poll poll timestamp int}}
         polls/results           poll
         webxdc/<Update>         {dict {serial int}}
+        whiteboard/<State>      {dict {mine bool editable bool started int updated int}}
+        whiteboard/<Edit>       {dict {mine bool rev int reset bool root whiteboard_root ops {list whiteboard_op}}}
         mucsub/<Subscribed>     {dict {events list}}
         mucsub/<SubscriberChanged> {dict {subscribed bool}}
         disco/<Truncated>       {dict {received int}}

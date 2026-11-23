@@ -3092,6 +3092,74 @@
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "Since 1.2.0. When it was filed: the message's stamp."}
       }
     },
+    "WhiteboardDocument": {
+      "doc": "A whiteboard's drawing.",
+      "kind": "object",
+      "fields": {
+        "elements": {"type": "list<WhiteboardElement>", "required": true, "doc": "Every element in document order: parents before children, siblings bottom to top."},
+        "rev": {"type": "int", "required": true, "doc": "The revision: one more at each <Edit>."},
+        "root": {"type": "WhiteboardRoot", "required": true, "doc": "The root <svg>; its id \"\" for a board with nothing in it yet (one being joined)."}
+      }
+    },
+    "WhiteboardEdited": {
+      "doc": "What `whiteboard edit` answers.",
+      "kind": "object",
+      "fields": {
+        "ids": {"type": "list<string>", "required": true, "doc": "The ids of the elements the adds made, in order."},
+        "rev": {"type": "int", "required": true, "doc": "The revision after the edit (that of its <Edit>)."}
+      }
+    },
+    "WhiteboardElement": {
+      "doc": "One element of a whiteboard as a host sees it (sanitised: allow-listed SVG elements, no handler, style, external reference or url() but a fragment).",
+      "kind": "object",
+      "fields": {
+        "attrs": {"type": "map<string>", "required": true, "doc": "Its attributes, name to value (xlink:href keeps its prefix)."},
+        "author": {"type": "string", "required": true, "doc": "Who added it: a bare JID, an occupant's nick; \"\" when unknown (the drawing a joined board came with)."},
+        "id": {"type": "string", "required": true, "doc": "Its id: the XEP-0284 rid of its element record, stable for the board's life."},
+        "name": {"type": "string", "required": true, "doc": "The SVG element: path, line, rect, circle, ellipse, polyline, polygon, text, tspan, image, g, and the rest of the allow-list."},
+        "parent": {"type": "string", "required": true, "doc": "Its parent element's id, \"\" for the root <svg>."},
+        "text": {"type": "string", "required": true, "doc": "Its own character data (a <text>'s), \"\" for none."}
+      }
+    },
+    "WhiteboardOp": {
+      "doc": "One change of a whiteboard: given to `edit`, told in <Edit>.",
+      "kind": "object",
+      "fields": {
+        "attrs": {"type": "map<string>", "doc": "add: its attributes; set: the attributes changed (an attribute the sanitiser would drop is refused)."},
+        "author": {"type": "string", "doc": "add in <Edit>: who added it, as WhiteboardElement.author."},
+        "before": {"type": "string", "doc": "add, move: the sibling it goes under, \"\" (or absent) for on top. In <Edit> always one the host already has in place."},
+        "id": {"type": "string", "doc": "The element: an add's new id (optional in `edit`: [A-Za-z0-9._:-], 1 to 64, never one the board used before, removed ones included), the target of the rest."},
+        "name": {"type": "string", "doc": "add: the SVG element (the allow-list's)."},
+        "op": {"type": "string", "required": true, "doc": "add, set, move or remove."},
+        "parent": {"type": "string", "doc": "add, move: the parent element's id, \"\" (or absent) for the root."},
+        "text": {"type": "string", "doc": "add, set: its character data (a <text>'s)."},
+        "unset": {"type": "list<string>", "doc": "set: the attributes removed."}
+      }
+    },
+    "WhiteboardRoot": {
+      "doc": "A whiteboard's root <svg> element.",
+      "kind": "object",
+      "fields": {
+        "attrs": {"type": "map<string>", "required": true, "doc": "Its attributes (version, baseProfile, viewBox)."},
+        "id": {"type": "string", "required": true, "doc": "Its id; a `set` op naming it changes its attributes (the viewBox)."}
+      }
+    },
+    "WhiteboardSession": {
+      "doc": "A whiteboard (whiteboard module, since 1.3.0-rc2).",
+      "kind": "object",
+      "fields": {
+        "editable": {"type": "bool", "required": true, "doc": "Whether `edit` may change it now: open and not frozen (a one-to-one peer can freeze a board through Jingle senders, Psi's \"whiteboard off\")."},
+        "from": {"type": "string", "required": true, "doc": "Who invited: the contact's bare JID, an occupant's nick in a room; \"\" when we did."},
+        "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, room?join, or a room occupant's room/nick."},
+        "mine": {"type": "bool", "required": true, "doc": "Whether we started it."},
+        "reason": {"type": "string", "required": true, "doc": "Why it closed: declined, left, ended, failed, restart (live when the process ended: no session survives one), busy, timeout, cancelled, elsewhere (answered on another device of ours); \"\" while not closed."},
+        "sid": {"type": "string", "required": true, "doc": "The session id: the Jingle sid (the XEP-0353 proposal's id) one-to-one, the id our or an occupant's presence names in a room."},
+        "started": {"type": "timestamp_us", "required": true, "doc": "When it was started or offered."},
+        "state": {"type": "string", "required": true, "doc": "invited (a peer asks us), pending (we asked, no answer yet), connecting (accepted, the drawing is being fetched), open, or closed."},
+        "title": {"type": "string", "required": true, "doc": "Its name, \"\" for none (a room's presence names one)."},
+        "updated": {"type": "timestamp_us", "required": true, "doc": "Its last edit or change of state."}
+      }
+    },
     "XepSupport": {
       "doc": "One line of `server_info`'s checklist.",
       "kind": "object",
@@ -14910,6 +14978,159 @@
             "app_id": {"type": "string", "required": true, "doc": "The instance."},
             "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, or room?join."},
             "serial": {"type": "int", "required": true, "doc": "The new update's serial."}
+          }
+        }
+      }
+    },
+    "whiteboard": {
+      "doc": "Shared SVG whiteboards over XEP-0284 Shared XML Editing (Deferred, 0.1.4), since 1.3.0-rc2; EXPERIMENTAL and off unless the installation setting `whiteboard_enabled` is \"1\" (while off nothing is advertised, no invitation is told and `invite` and `accept` are refused, error code WHITEBOARD DISABLED; turning it off leaves every live board). One-to-one the wire is Psi's (1.6): a Jingle session with the application urn:xmpp:jingle:apps:svg-whiteboard:0 and the SXE transport urn:xmpp:jingle:transports:sxe, proposed with XEP-0353, the payload <sxe xmlns='urn:xmpp:sxe:0'/> in messages to the peer's full JID with <no-store/> and <no-copy/>, the content's creator hosting the drawing. In a room (provisional, no other client speaks it yet) a board is named in its participants' room presence, joined with a groupchat <connect/>, its state fetched privately from a participant, its edits groupchat with <no-store/>. The host never sees SXE: a board is a list of elements with stable ids, changed with `edit` and told as <Edit> ops; everything a host gets is sanitised (allow-listed SVG elements, no on* handler, style, external reference or url() but a fragment, no image but a data: raster), so nothing drawn makes the client contact a server. Boards are kept (closed ones too) until `forget`; a restart closes a live one (reason restart). Errors: WHITEBOARD DISABLED, UNKNOWN, CLOSED, NOT_READY, FROZEN, BUSY, BAD_OP.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/whiteboard.tcl", "tacky/xmpp/modules/sxe.tcl"],
+      "methods": {
+        "accept": {
+          "kind": "request",
+          "doc": "Accept an invitation (state invited): one-to-one the proposal is answered <proceed/> (or the held session-initiate session-accept), in a room the board is joined; the state goes connecting, then open once the drawing came (one <Edit> with reset).",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, a room (its bare JID or room?join), or a room occupant's room/nick."},
+            "sid": {"type": "string", "required": true, "doc": "The board's session id."}
+          },
+          "reply": "string",
+          "notes": "Answers \"\". A drawing that does not come within 30 s closes the board (reason failed)."
+        },
+        "decline": {
+          "kind": "request",
+          "doc": "Decline an invitation: one-to-one <reject/> (and a held session-initiate's session-terminate, decline); in a room only here. The board closes, reason declined.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, a room (its bare JID or room?join), or a room occupant's room/nick."},
+            "sid": {"type": "string", "required": true, "doc": "The board's session id."}
+          },
+          "reply": "string"
+        },
+        "document": {
+          "kind": "request",
+          "doc": "A board's drawing as the host sees it (sanitised), in document order.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, a room (its bare JID or room?join), or a room occupant's room/nick."},
+            "sid": {"type": "string", "required": true, "doc": "The board's session id."}
+          },
+          "reply": "WhiteboardDocument"
+        },
+        "edit": {
+          "kind": "request",
+          "doc": "Change an open board: the ops apply in order, all or none (an op refused refuses the call, WHITEBOARD BAD_OP: an unknown or reused id, an element or attribute the sanitiser would hide, nesting past 32), are sent as one SXE batch (split past 16 KiB of payload) and told as one <Edit> with mine set. Refused on a closed board (WHITEBOARD CLOSED), one not open yet (WHITEBOARD NOT_READY) and a frozen one (WHITEBOARD FROZEN).",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, a room (its bare JID or room?join), or a room occupant's room/nick."},
+            "ops": {"type": "list<WhiteboardOp>", "required": true, "doc": "The ops, at most 2000: add {name, attrs?, text?, parent?, before?, id?}, set {id, attrs?, unset?, text?} (the root's id changes the root's attributes), move {id, parent?, before?}, remove {id} (the subtree with it)."},
+            "sid": {"type": "string", "required": true, "doc": "The board's session id."}
+          },
+          "reply": "WhiteboardEdited"
+        },
+        "forget": {
+          "kind": "request",
+          "doc": "Delete a board and its drawing (a live one is left first).",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, a room (its bare JID or room?join), or a room occupant's room/nick."},
+            "sid": {"type": "string", "required": true, "doc": "The board's session id."}
+          },
+          "reply": "string"
+        },
+        "invite": {
+          "kind": "request",
+          "doc": "Start a board in a chat. One-to-one it is proposed (XEP-0353 to the contact's bare JID; to a room occupant's room/nick a Jingle session-initiate at once) and `pending` until a device of theirs accepts (then open, we host the drawing) or declines; unanswered it closes after `offer_timeout` (reason timeout). In a room it is open at once and named in our room presence. Answers the sid.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "copy_of": {"type": "string", "doc": "A board of this account (closed ones too) whose drawing the new one starts with."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, a room (its bare JID or room?join), or a room occupant's room/nick."},
+            "title": {"type": "string", "doc": "Its name (a room's presence carries it), at most 200 characters."}
+          },
+          "reply": "string"
+        },
+        "leave": {
+          "kind": "request",
+          "doc": "Leave a board: one-to-one session-terminate (success) and <finish/>, a proposal still unanswered retracted; in a room our presence stops naming it. It closes (reason left); its drawing is kept.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, a room (its bare JID or room?join), or a room occupant's room/nick."},
+            "sid": {"type": "string", "required": true, "doc": "The board's session id."}
+          },
+          "reply": "string"
+        },
+        "sessions": {
+          "kind": "request",
+          "doc": "The boards kept for the account, closed ones too, newest first.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "doc": "Only the boards of this chat."}
+          },
+          "reply": "list<WhiteboardSession>"
+        },
+        "svg": {
+          "kind": "request",
+          "doc": "A board's drawing as SVG text (sanitised as `document` is), for an export.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, a room (its bare JID or room?join), or a room occupant's room/nick."},
+            "sid": {"type": "string", "required": true, "doc": "The board's session id."}
+          },
+          "reply": "string"
+        }
+      },
+      "events": {
+        "Edit": {
+          "doc": "A board's drawing changed: a peer's edits, the drawing a joined board came with (reset), or ours (mine). The ops are the net effect, in order: adds and moves in document order (parents first; `before` is a sibling the host already has in place, \"\" for on top), then sets, then removes (a removed element takes its subtree, no remove for its children). Only what the sanitiser lets through is told.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "from": {"type": "string", "required": true, "doc": "Whose edits: a bare JID, an occupant's nick; \"\" for the drawing a joined board came with."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat."},
+            "mine": {"type": "bool", "required": true, "doc": "Whether they are ours (an `edit`, or the drawing a board we started has)."},
+            "ops": {"type": "list<WhiteboardOp>", "required": true, "doc": "The changes."},
+            "reset": {"type": "bool", "required": true, "doc": "Whether the host clears the board first: the ops then add every element."},
+            "rev": {"type": "int", "required": true, "doc": "The board's revision after them."},
+            "root": {"type": "WhiteboardRoot", "doc": "With reset: the root <svg>."},
+            "sid": {"type": "string", "required": true, "doc": "The board."}
+          }
+        },
+        "Invite": {
+          "doc": "A peer invites us to a board: a contact's XEP-0353 proposal of a whiteboard alone or its bare Jingle session-initiate (only from someone the call rule `calls_from_strangers` admits; an offline or archived proposal is not told), or an occupant's room presence naming a board we do not have. A <State> invited follows.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "from": {"type": "string", "required": true, "doc": "Who: the contact's bare JID, the occupant's nick."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: the contact's bare JID, room?join, or room/nick for an occupant's session."},
+            "sid": {"type": "string", "required": true, "doc": "The board."},
+            "title": {"type": "string", "required": true, "doc": "Its name, \"\" for none."}
+          }
+        },
+        "State": {
+          "doc": "A board's state or editability changed (WhiteboardSession's fields): invited, pending, connecting, open, closed with its reason.",
+          "since": "1.3.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "editable": {"type": "bool", "required": true, "doc": "Whether `edit` may change it now: open and not frozen (a one-to-one peer can freeze a board through Jingle senders, Psi's \"whiteboard off\")."},
+            "from": {"type": "string", "required": true, "doc": "Who invited: the contact's bare JID, an occupant's nick in a room; \"\" when we did."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, room?join, or a room occupant's room/nick."},
+            "mine": {"type": "bool", "required": true, "doc": "Whether we started it."},
+            "reason": {"type": "string", "required": true, "doc": "Why it closed: declined, left, ended, failed, restart (live when the process ended: no session survives one), busy, timeout, cancelled, elsewhere (answered on another device of ours); \"\" while not closed."},
+            "sid": {"type": "string", "required": true, "doc": "The session id: the Jingle sid (the XEP-0353 proposal's id) one-to-one, the id our or an occupant's presence names in a room."},
+            "started": {"type": "timestamp_us", "required": true, "doc": "When it was started or offered."},
+            "state": {"type": "string", "required": true, "doc": "invited (a peer asks us), pending (we asked, no answer yet), connecting (accepted, the drawing is being fetched), open, or closed."},
+            "title": {"type": "string", "required": true, "doc": "Its name, \"\" for none (a room's presence names one)."},
+            "updated": {"type": "timestamp_us", "required": true, "doc": "Its last edit or change of state."}
           }
         }
       }

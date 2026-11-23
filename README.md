@@ -48,6 +48,7 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
   messages
 - Publish-subscribe on any service, microblogging, stories
 - WebXDC apps, online meetings, payment requests (work in progress)
+- Shared whiteboards with Psi (XEP-0284 over Jingle; experimental, off by default)
 - HTTP upload and Jingle file transfer, encrypted
 - Audio and video calls, group calls (Muji)
 - XEP-0114 components for gateways and bots
@@ -59,7 +60,7 @@ status. Our own extensions (`https://ns.another.im/*`) are specified under
 | status | meaning | specifications |
 |---|---|---:|
 | 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 171 |
-| 🟡 WIP | partly implemented or partly tested | 27 |
+| 🟡 WIP | partly implemented or partly tested | 28 |
 | 🔴 TODO | not implemented, at most reserved in the API | 9 |
 | 🟢 DONE | checked by hand; set by a maintainer | 0 |
 | ⛔ NOT SUPPORTED | deliberately not implemented | 1 |

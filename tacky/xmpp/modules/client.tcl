@@ -9,7 +9,7 @@ snit::type tacky_client {
         pubsub caps pte_seal bob message mam roster bookmarks presence avatar muc vcard
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay mls blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
-        ephemeral polls webxdc
+        ephemeral polls webxdc whiteboard
         stickers stories spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail payment microblog schedule mix
         linkmeta meetings
     }
@@ -1914,6 +1914,9 @@ snit::type tacky_client {
         # which has no XEP-0045 face for muc to know it by, and its
         # Welcomes; a send of ours such a channel refused.
         if {[$self has mls] && [$mls OnChannelMessage $stanza]} return
+        # A whiteboard's <sxe/> payload (whiteboard.tcl): bodyless, to us or
+        # a room's groupchat, which muc would take.
+        if {[$whiteboard OnMessage $stanza]} return
         if {[$muc OnMessage $stanza]} return
         # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
         # handler for (mucsub.tcl).

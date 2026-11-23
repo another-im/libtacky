@@ -3,6 +3,21 @@
 ## Unreleased
 
 Host-visible
+- Shared SVG whiteboards (since 1.3.0-rc2, experimental, off unless the
+  installation setting `whiteboard_enabled` is "1"): the `whiteboard`
+  module (`invite`, `accept`, `decline`, `leave`, `forget`, `sessions`,
+  `document`, `edit`, `svg`; `<Invite>`, `<State>`, `<Edit>`) over a
+  XEP-0284 record model (modules/sxe.tcl). One-to-one it speaks Psi
+  1.6's wire: Jingle with `urn:xmpp:jingle:apps:svg-whiteboard:0` and
+  the SXE transport, proposed with XEP-0353, `<sxe/>` payload in
+  messages with `<no-store/>` and `<no-copy/>`, the creator hosting the
+  drawing. In a room a provisional wire of XEP-0284's elements (the
+  board named in room presence, the state fetched privately, groupchat
+  edits). The host sees sanitised elements with stable ids, never SXE
+  records: no script, handler, style, external reference or url() but a
+  fragment reaches it. Boards are kept until `forget`; a restart closes
+  a live one. A whiteboard proposal or initiate never rings as a call,
+  the setting on or off.
 - `mux services` reads the policy form's `web` (since 1.3.0-rc1,
   MuxPolicy.web): the web app whose guest page takes the service's
   guests (mux's `-web`), empty when it names none; the host builds a

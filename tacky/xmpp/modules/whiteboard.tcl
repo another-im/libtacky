@@ -1,0 +1,1964 @@
+if 0 {
+    tacky_whiteboard - shared SVG whiteboards over XEP-0284 Shared XML
+    Editing (0.1.4, Deferred), since 1.3.0-rc2, experimental: off unless
+    the installation setting `whiteboard_enabled` is "1".
+
+    One-to-one, the wire is Psi's (1.6, Iris's jingle-sxe.cpp, 2026): a
+    Jingle session (XEP-0166) whose one content has the description
+    urn:xmpp:jingle:apps:svg-whiteboard:0 and the SXE transport
+    urn:xmpp:jingle:transports:sxe (its <host/> the initiator's full JID),
+    proposed with XEP-0353 (<propose/> with that description alone, to the
+    bare JID; ringing, proceed, reject, retract, finish), the sid of the
+    session the proposal's id. A bare session-initiate (no proposal) is
+    taken too. The payload is <sxe xmlns='urn:xmpp:sxe:0' session=SID
+    id=N/> in a <message/> of no type to the peer's full JID with
+    XEP-0334 <no-store/> and <no-copy/>; N counts from 1 per sender. The
+    content's creator hosts: the joiner sends <connect/>, the host a
+    <state-offer/> with the description, the joiner <accept-state/>, the
+    host <document-begin/>, the records, <document-end/> (last-sender and
+    last-id empty: the host sends a joiner no edit before its snapshot).
+    Jingle senders are who may edit (Psi's rule): outside them nothing is
+    sent and the peer's edits are ignored; `none` freezes the board.
+    Neither urn:xmpp:sxe:0#connections nor #omemo is advertised, so Psi
+    never offers its data channel or protected payload.
+
+    In a room (our provisional design, round-notes WB-PROTOCOL.md 3.4;
+    Psi has none) there is no Jingle: a participant names the board in its
+    room presence (<sxe xmlns='urn:xmpp:sxe:0' session=SID name=TITLE>
+    with the description inside, XEP-0284 "Advertising a Session"), a
+    joiner sends <connect/> as groupchat, every synchronized participant
+    answers with a <state-offer/> as a private message (type chat to the
+    joiner's occupant JID, muc#user <x/>), the joiner accepts the first
+    and refuses the rest, and the snapshot goes privately too, its
+    document-end naming the last groupchat <sxe/> it holds; edits go as
+    groupchat with <no-store/>, our own reflections ignored. The board
+    lives while somebody names it in presence.
+
+    The host never sees SXE: a board is a flat list of elements with
+    stable ids (the element records' rids), told as `whiteboard <Edit>`
+    ops (add, set, move, remove; parents first, `before` the next sibling
+    the host already has) and changed through `whiteboard edit`.
+    Everything a host gets is sanitised here (Allowed*): allow-listed SVG
+    elements only (others hidden with their subtrees), no on* handler, no
+    style, no href but `#...` or a data: raster image, no url() but
+    url(#...), no namespaced attribute but xlink:href and xml:space, so
+    nothing on a board makes a client fetch anything. The bounds of
+    sxe.tcl (records, depth, data) hold for every peer's edits; here at
+    most MAX_LIVE boards not closed, MAX_KEPT kept, MAX_BUFFER payloads
+    waiting for a snapshot and MAX_SXE_CHARS of edits per <sxe/>.
+
+    A board is kept (module state `whiteboard`, its records under
+    `whiteboard_doc`) when it closes and across a restart, which closes a
+    live one (reason restart: neither Psi nor a room resumes a session).
+
+    Tacky API: invite, accept, decline, leave, forget, sessions, document,
+    edit, svg; events <Invite>, <State>, <Edit> (schema: module whiteboard).
+
+    For the other modules:
+        ClaimsJingle jingle sid from / OnJingleIq stanza jingle action sid from
+            (calls.tcl OnJingleIq hands a whiteboard's IQs here)
+        ClaimsJmi action child sid from / OnJmi stanza action child sid from
+            (calls.tcl OnMessage hands a whiteboard's JMI here)
+        OnMessage stanza   (client.tcl's message chain: <sxe/> payload)
+        OnSetting key value (client SettingChanged: whiteboard_enabled)
+}
+
+namespace eval whiteboard {
+    variable NS_SXE urn:xmpp:sxe:0
+    variable NS_APP urn:xmpp:jingle:apps:svg-whiteboard:0
+    variable NS_TRANSPORT urn:xmpp:jingle:transports:sxe
+    variable NS_JINGLE urn:xmpp:jingle:1
+    variable NS_JMI urn:xmpp:jingle-message:0
+    variable NS_HINTS urn:xmpp:hints
+    variable NS_MUC_USER http://jabber.org/protocol/muc#user
+    variable NS_SVG http://www.w3.org/2000/svg
+    variable NS_XLINK http://www.w3.org/1999/xlink
+    variable NS_XML http://www.w3.org/XML/1998/namespace
+    variable FEATURES {urn:xmpp:sxe:0 urn:xmpp:jingle:transports:sxe
+        urn:xmpp:jingle:apps:svg-whiteboard:0}
+    # What a host may see (WB-PROTOCOL.md 3.2 and the coordinator's
+    # sanitiser ruling of 2026-11-23): no script, foreignObject, style,
+    # animation, link, filter or font element.
+    variable ELEMENTS {svg g defs path line rect circle ellipse polyline polygon
+        text tspan image title desc linearGradient radialGradient stop clipPath
+        mask pattern marker symbol use}
+    variable ID_RE {^[A-Za-z0-9._:-]{1,64}$}
+    variable NAME_RE {^[A-Za-z][A-Za-z0-9_.-]{0,63}$}
+    variable ATTR_RE {^[A-Za-z][A-Za-z0-9_.:-]{0,63}$}
+}
+
+# --- the sanitiser (pure) ----------------------------------------------
+
+# The local name of an element a host may see, or "" for one it may not:
+# no namespace or SVG's (Psi's children carry none), its name allow-listed.
+proc whiteboard::AllowedElement {ns name} {
+    variable ELEMENTS
+    variable NS_SVG
+    if {$ns ne "" && $ns ne $NS_SVG} { return "" }
+    set parts [split $name :]
+    if {[llength $parts] == 2} {
+        if {$ns ne $NS_SVG} { return "" }
+        set name [lindex $parts 1]
+    } elseif {[llength $parts] != 1} {
+        return ""
+    }
+    if {$name ni $ELEMENTS} { return "" }
+    return $name
+}
+
+# The name a host sees an attribute under, or "" when it is dropped: no
+# handler (on*), no style, no namespace but xlink (href alone) and xml
+# (space alone).
+proc whiteboard::AllowedAttrName {ns name} {
+    variable NS_XLINK
+    variable NS_XML
+    variable ATTR_RE
+    if {![regexp $ATTR_RE $name]} { return "" }
+    set local [lindex [split $name :] end]
+    set lower [string tolower $local]
+    if {[string match on* $lower] || $lower eq "style"} { return "" }
+    if {$ns eq $NS_XLINK} {
+        return [expr {$lower eq "href" ? "xlink:href" : ""}]
+    }
+    if {$ns eq $NS_XML} {
+        return [expr {$lower eq "space" ? "xml:space" : ""}]
+    }
+    if {$ns ne "" || [string first : $name] >= 0} { return "" }
+    if {$lower in {src srcset action formaction}} { return "" }
+    return $local
+}
+
+# Whether a value may stand: an href is a fragment or a data: raster
+# image, any url() a fragment, nothing a CSS escape or import could hide
+# a URL in.
+proc whiteboard::AllowedValue {name value} {
+    set v [string trim $value]
+    if {$name in {href xlink:href}} {
+        if {[string match #* $v]} { return [regexp {^#[A-Za-z0-9._:-]+$} $v] }
+        return [regexp -nocase {^data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]*$} $v]
+    }
+    set lower [string tolower $value]
+    if {[string first "\\" $value] >= 0 && [string first url $lower] >= 0} { return 0 }
+    if {[string first @import $lower] >= 0} { return 0 }
+    set i 0
+    while {[set j [string first url( $lower $i]] >= 0} {
+        set rest [string trimleft [string range $value [expr {$j + 4}] end] " \t\r\n\"'"]
+        if {![string match #* $rest]} { return 0 }
+        set i [expr {$j + 4}]
+    }
+    return 1
+}
+
+# A host's element as it would be sent, refused with WHITEBOARD BAD_OP
+# when it is something the sanitiser would hide.
+proc whiteboard::CheckOpAttr {name value} {
+    if {[whiteboard::AllowedAttrName [whiteboard::AttrNs $name] $name] eq ""
+            || ![whiteboard::AllowedValue $name $value]} {
+        return -code error -errorcode {WHITEBOARD BAD_OP} \
+            "whiteboard edit: attribute $name is not allowed (or its value is)"
+    }
+}
+
+proc whiteboard::AttrNs {name} {
+    variable NS_XLINK
+    variable NS_XML
+    switch -glob -- $name {
+        xlink:* { return $NS_XLINK }
+        xml:* { return $NS_XML }
+    }
+    return ""
+}
+
+proc whiteboard::XmlEsc {s} {
+    string map {& &amp; < &lt; > &gt; \" &quot; ' &apos;} $s
+}
+
+# --- the projection (pure): a document's elements as a host sees them --
+
+# The host's view of $doc: dict elemId -> {parent P name N attrs A text T
+# weight W}, the root's id under `root` (its attrs under rootAttrs).
+proc whiteboard::Project {doc} {
+    set view [dict create elems {} root "" rootAttrs {} owner {}]
+    set root [sxe::root $doc]
+    if {$root eq "" || [whiteboard::AllowedElement [sxe::get $doc $root ns] \
+            [sxe::get $doc $root name]] ne "svg"} {
+        return $view
+    }
+    dict set view root $root
+    lassign [whiteboard::AttrsOf $doc $root] attrs owned
+    dict set view rootAttrs $attrs
+    foreach r $owned { dict set view owner $r $root }
+    whiteboard::ProjectKids $doc $root "" view
+    return $view
+}
+
+proc whiteboard::ProjectKids {doc rid hostParent viewVar} {
+    upvar 1 $viewVar view
+    foreach k [sxe::children $doc $rid] {
+        set e [whiteboard::ElementOf $doc $k $hostParent]
+        if {$e eq ""} continue
+        dict set view elems $k [dict get $e elem]
+        foreach r [dict get $e owned] { dict set view owner $r $k }
+        whiteboard::ProjectKids $doc $k $k view
+    }
+}
+
+# {elem {...} owned {rids}} for an element record a host may see under
+# $hostParent, "" otherwise.
+proc whiteboard::ElementOf {doc rid hostParent} {
+    set rec [sxe::get $doc $rid]
+    if {$rec eq "" || [dict get $rec type] ne "element"} { return "" }
+    set name [whiteboard::AllowedElement [dict get $rec ns] [dict get $rec name]]
+    if {$name eq "" || $name eq "svg"} { return "" }
+    lassign [whiteboard::AttrsOf $doc $rid] attrs owned
+    set text ""
+    foreach k [sxe::children $doc $rid] {
+        if {[sxe::get $doc $k type] eq "text"} {
+            append text [sxe::get $doc $k chdata]
+            lappend owned $k
+        }
+    }
+    dict create elem [dict create parent $hostParent name $name attrs $attrs text $text \
+        weight [dict get $rec weight]] owned $owned
+}
+
+proc whiteboard::AttrsOf {doc rid} {
+    set attrs {}
+    set owned {}
+    foreach a [sxe::attrs $doc $rid] {
+        lappend owned $a
+        set name [whiteboard::AllowedAttrName [sxe::get $doc $a ns] [sxe::get $doc $a name]]
+        if {$name eq ""} continue
+        set value [sxe::get $doc $a chdata]
+        if {![whiteboard::AllowedValue $name $value]} continue
+        dict set attrs $name $value
+    }
+    list $attrs $owned
+}
+
+# Whether element $rid is one a host sees: allowed, as are its ancestors
+# up to the SVG root.
+proc whiteboard::Visible {doc rid} {
+    set root [sxe::root $doc]
+    if {$rid eq "" || $rid eq $root} { return 0 }
+    set n 0
+    while {$rid ne $root} {
+        set rec [sxe::get $doc $rid]
+        if {$rec eq "" || [dict get $rec type] ne "element" || [incr n] > 64} { return 0 }
+        set name [whiteboard::AllowedElement [dict get $rec ns] [dict get $rec name]]
+        if {$name eq "" || $name eq "svg"} { return 0 }
+        set rid [dict get $rec parent]
+        if {$rid eq ""} { return 0 }
+    }
+    return 1
+}
+
+# The elements of a view in document order (parents first, siblings
+# bottom to top).
+proc whiteboard::Ordered {doc view} {
+    set out {}
+    set root [dict get $view root]
+    if {$root ne ""} { whiteboard::OrderedKids $doc $view $root out }
+    return $out
+}
+
+proc whiteboard::OrderedKids {doc view rid outVar} {
+    upvar 1 $outVar out
+    foreach k [sxe::children $doc $rid] {
+        if {![dict exists $view elems $k]} continue
+        lappend out $k
+        whiteboard::OrderedKids $doc $view $k out
+    }
+}
+
+# The ops turning view $old into $new for a host that has $old: adds and
+# moves in document order (each `before` the next sibling the host already
+# has in place), then sets, then removes (the topmost only: a remove takes
+# the subtree). {} when nothing a host sees changed.
+proc whiteboard::Diff {doc old new authors} {
+    set oe [dict get $old elems]
+    set ne [dict get $new elems]
+    set ops {}
+    set placed {}
+    set moved {}
+    dict for {id e} $ne {
+        if {![dict exists $oe $id]} {
+            dict set moved $id add
+        } elseif {[dict get $oe $id parent] ne [dict get $e parent]
+                || [dict get $oe $id weight] != [dict get $e weight]} {
+            dict set moved $id move
+        }
+    }
+    if {[dict size $moved]} {
+        foreach id [whiteboard::Ordered $doc $new] {
+            if {![dict exists $moved $id]} continue
+            set e [dict get $ne $id]
+            set before ""
+            set sibs [lmap k [sxe::children $doc [whiteboard::DocParent $doc $new $id]] {
+                if {![dict exists $ne $k]} continue
+                set k
+            }]
+            set i [lsearch -exact $sibs $id]
+            foreach s [lrange $sibs $i+1 end] {
+                if {[dict exists $oe $s] && ![dict exists $moved $s]} { set before $s; break }
+            }
+            if {[dict get $moved $id] eq "add"} {
+                lappend ops [dict create op add id $id parent [dict get $e parent] before $before \
+                    name [dict get $e name] attrs [dict get $e attrs] text [dict get $e text] \
+                    author [dict getdef $authors $id ""]]
+            } else {
+                lappend ops [dict create op move id $id parent [dict get $e parent] before $before]
+            }
+        }
+    }
+    dict for {id e} $ne {
+        if {![dict exists $oe $id]} continue
+        set o [dict get $oe $id]
+        set set [whiteboard::AttrDelta [dict get $o attrs] [dict get $e attrs]]
+        if {[dict get $o text] ne [dict get $e text]} { dict set set text [dict get $e text] }
+        if {[dict size $set]} { lappend ops [dict merge [dict create op set id $id] $set] }
+    }
+    if {[dict get $old root] eq [dict get $new root] && [dict get $new root] ne ""} {
+        set set [whiteboard::AttrDelta [dict get $old rootAttrs] [dict get $new rootAttrs]]
+        if {[dict size $set]} {
+            lappend ops [dict merge [dict create op set id [dict get $new root]] $set]
+        }
+    }
+    dict for {id o} $oe {
+        if {[dict exists $ne $id]} continue
+        set p [dict get $o parent]
+        if {$p ne "" && [dict exists $oe $p] && ![dict exists $ne $p]} continue
+        lappend ops [dict create op remove id $id]
+    }
+    return $ops
+}
+
+# The record parent of a viewed element (its host parent, or the root).
+proc whiteboard::DocParent {doc view id} {
+    set p [dict get $view elems $id parent]
+    if {$p eq ""} { return [dict get $view root] }
+    return $p
+}
+
+proc whiteboard::AttrDelta {old new} {
+    set out {}
+    set changed {}
+    dict for {k v} $new {
+        if {![dict exists $old $k] || [dict get $old $k] ne $v} { dict set changed $k $v }
+    }
+    set gone {}
+    dict for {k v} $old {
+        if {![dict exists $new $k]} { lappend gone $k }
+    }
+    if {[dict size $changed]} { dict set out attrs $changed }
+    if {[llength $gone]} { dict set out unset $gone }
+    return $out
+}
+
+# The (sanitised) SVG text of a view.
+proc whiteboard::Svg {doc view} {
+    variable NS_SVG
+    variable NS_XLINK
+    set out "<svg xmlns=\"$NS_SVG\" xmlns:xlink=\"$NS_XLINK\""
+    dict for {k v} [dict get $view rootAttrs] {
+        if {$k in {xmlns}} continue
+        append out " $k=\"[whiteboard::XmlEsc $v]\""
+    }
+    append out ">"
+    if {[dict get $view root] ne ""} {
+        whiteboard::SvgKids $doc $view [dict get $view root] out
+    }
+    append out "</svg>\n"
+}
+
+proc whiteboard::SvgKids {doc view rid outVar} {
+    upvar 1 $outVar out
+    foreach k [sxe::children $doc $rid] {
+        if {![dict exists $view elems $k]} continue
+        set e [dict get $view elems $k]
+        append out "<[dict get $e name]"
+        dict for {a v} [dict get $e attrs] {
+            append out " $a=\"[whiteboard::XmlEsc $v]\""
+        }
+        append out ">[whiteboard::XmlEsc [dict get $e text]]"
+        whiteboard::SvgKids $doc $view $k out
+        append out "</[dict get $e name]>"
+    }
+}
+
+# The document a new board starts with: Psi's (Iris emptyWhiteboardDocument).
+proc whiteboard::EmptyDoc {} {
+    variable NS_SVG
+    set doc [sxe::new]
+    set root [sxe::local_new doc element [dict create ns $NS_SVG name svg weight 0]]
+    set w 0
+    foreach {k v} {version 1.2 viewBox {0 0 600 400} baseProfile tiny} {
+        sxe::local_new doc attr [dict create parent $root name $k chdata $v weight $w]
+        incr w
+    }
+    sxe::take_queue doc
+    sxe::take_touched doc
+    return $doc
+}
+
+snit::type tacky_whiteboard {
+    option -client -readonly yes
+    variable client
+
+    # sid -> the board (see NewSession).
+    variable Sessions {}
+    # Every board not closed at most; more invites are ignored.
+    typevariable MAX_LIVE 16
+    # Closed boards kept at most (the oldest go).
+    typevariable MAX_KEPT 100
+    # Payloads a joiner holds while its snapshot comes, at most.
+    typevariable MAX_BUFFER 4000
+    # (from, id) pairs remembered per board for duplicates, at most.
+    typevariable MAX_SEEN 4096
+    # Characters of edits per <sxe/> (Iris's MaxSxePayload).
+    typevariable MAX_SXE_CHARS 16384
+    # A joiner's wait for the state, and an accepted proposal's for the
+    # session-initiate.
+    typevariable SYNC_WAIT_MS 30000
+    # A board's records are written this long after its last change.
+    typevariable SAVE_DELAY_MS 2000
+    # A host's ops per edit call, at most.
+    typevariable MAX_OPS 2000
+    variable Loaded 0
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        $client bus subscribe $self <Ready> [mymethod OnFreshStream]
+        $client bus subscribe $self muc:presence [mymethod OnRoomPresence]
+        $client bus subscribe $self muc:<Unavailable> [mymethod OnOccupantGone]
+        $client bus subscribe $self muc:<Left> [mymethod OnRoomLeft]
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnRoomLeft]
+        $self Advertise
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        foreach sid [dict keys $Sessions] {
+            catch {$self SaveNow $sid}
+        }
+        cancel_instance_timers $selfns
+    }
+
+    # =====================================================================
+    # Enabled, features
+    # =====================================================================
+
+    method Enabled {} {
+        expr {[tacky_setting_get $client whiteboard_enabled 0] eq "1"}
+    }
+
+    method Advertise {} {
+        foreach f $::whiteboard::FEATURES {
+            if {[$self Enabled]} {
+                $client caps addFeature $f
+            } else {
+                $client caps removeFeature $f
+            }
+        }
+    }
+
+    # client.tcl SettingChanged: on, the features advertised; off, them
+    # withdrawn and every live board left.
+    method OnSetting {key value} {
+        if {$key ne "whiteboard_enabled"} return
+        $self Advertise
+        if {[$self Enabled]} return
+        foreach sid [dict keys $Sessions] {
+            if {[dict get $Sessions $sid state] ne "closed"} {
+                catch {$self Leave $sid left}
+            }
+        }
+    }
+
+    method Refuse {what} {
+        if {![$self Enabled]} {
+            return -code error -errorcode {WHITEBOARD DISABLED} \
+                "whiteboard $what: whiteboards are off (setting whiteboard_enabled)"
+        }
+    }
+
+    # =====================================================================
+    # Boards
+    # =====================================================================
+
+    proc NewId {} {
+        if {[catch {binary encode hex [::tacky::omemo::random 8]} id]} {
+            set id [format %08x%08x [expr {int(rand() * 0xffffffff)}] [clock clicks]]
+        }
+        return $id
+    }
+
+    method NewSession {sid chat kind args} {
+        set now [clock microseconds]
+        set s [dict create sid $sid chat $chat kind $kind peer "" from "" mine 0 \
+            state invited reason "" title "" started $now updated $now senders both \
+            host 0 jmi 0 jingle 0 initiator "" content whiteboard creator initiator \
+            hosts {} sync offline peer_synced 0 counter 0 seen {} buffer {} \
+            rev 0 authors {} last_sender "" last_id "" announcers {} offers {} \
+            timer "" save "" held ""]
+        set s [dict merge $s $args]
+        dict set s doc [sxe::new]
+        dict set s view [whiteboard::Project [dict get $s doc]]
+        dict set Sessions $sid $s
+        return $s
+    }
+
+    method LiveCount {} {
+        set n 0
+        dict for {sid s} $Sessions { if {[dict get $s state] ne "closed"} { incr n } }
+        return $n
+    }
+
+    # The chat a host names (webxdc.tcl Chat): a room's ?join kept, a bare
+    # JID that is a room we know made one, a room PM's room/nick kept.
+    method Chat {jid} {
+        if {[string match {*\?join} $jid]} {
+            regsub {\?join$} $jid {} room
+            return "[jid norm [jid bare $room]]?join"
+        }
+        if {[jid resource $jid] ne ""} { return "[jid norm [jid bare $jid]]/[jid resource $jid]" }
+        set bare [jid norm [jid bare $jid]]
+        if {[$client has message] && ![catch {$client message IsKnownRoom $bare} known] && $known} {
+            return ${bare}?join
+        }
+        return $bare
+    }
+
+    proc RoomOf {chat} {
+        regsub {\?join$} $chat {} room
+        return $room
+    }
+
+    method Lookup {what args} {
+        set sid [dict get $args -sid]
+        if {![dict exists $Sessions $sid]} {
+            $self Load
+        }
+        if {![dict exists $Sessions $sid]} {
+            return -code error -errorcode {WHITEBOARD UNKNOWN} "whiteboard $what: no board $sid"
+        }
+        if {[dict exists $args -jid] && [dict get $args -jid] ne ""
+                && [$self Chat [dict get $args -jid]] ne [dict get $Sessions $sid chat]} {
+            return -code error -errorcode {WHITEBOARD UNKNOWN} "whiteboard $what: no board $sid in that chat"
+        }
+        return $sid
+    }
+
+    method Public {sid} {
+        set s [dict get $Sessions $sid]
+        set editable [expr {[dict get $s state] eq "open" && [$self MayEdit $sid 1]}]
+        dict create jid [dict get $s chat] sid $sid from [dict get $s from] \
+            mine [dict get $s mine] state [dict get $s state] editable $editable \
+            started [dict get $s started] updated [dict get $s updated] \
+            title [dict get $s title] reason [dict get $s reason]
+    }
+
+    method EmitState {sid} {
+        dict set Sessions $sid updated [clock microseconds]
+        $client emit whiteboard <State> {*}[Dashed [$self Public $sid]]
+        $self SaveSoon $sid
+    }
+
+    proc Dashed {d} {
+        set out {}
+        dict for {k v} $d { lappend out -$k $v }
+        return $out
+    }
+
+    method Close {sid reason} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s timer] ne ""} { catch {after cancel [dict get $s timer]} }
+        if {[dict get $s state] eq "closed"} return
+        dict set Sessions $sid timer ""
+        dict set Sessions $sid state closed
+        dict set Sessions $sid reason $reason
+        dict set Sessions $sid sync offline
+        dict set Sessions $sid buffer {}
+        if {[dict get $s kind] eq "muc"} {
+            catch {$client muc SetPresenceExtension [RoomOf [dict get $s chat]] whiteboard:$sid {}}
+        }
+        $self EmitState $sid
+        $self SaveNow $sid
+        $self Trim
+    }
+
+    # Who may edit: Jingle senders (Psi's rule); a room's participants all.
+    # $ours 1 for us, 0 for the peer.
+    method MayEdit {sid ours} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s kind] eq "muc"} { return 1 }
+        set senders [dict get $s senders]
+        if {$senders eq "both"} { return 1 }
+        if {$senders eq "none"} { return 0 }
+        set weInitiated [expr {[dict get $s initiator] ne ""
+            && [jid norm [dict get $s initiator]] eq [jid norm [$client cget -jid]]}]
+        set role [expr {$ours == $weInitiated ? "initiator" : "responder"}]
+        expr {$senders eq $role}
+    }
+
+    # =====================================================================
+    # Persistence
+    # =====================================================================
+
+    method SaveSoon {sid} {
+        if {![dict exists $Sessions $sid] || [dict get $Sessions $sid save] ne ""} return
+        dict set Sessions $sid save [after $SAVE_DELAY_MS [mymethod SaveNow $sid]]
+    }
+
+    method SaveNow {sid} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s save] ne ""} {
+            catch {after cancel [dict get $s save]}
+            dict set Sessions $sid save ""
+        }
+        # An invitation never joined has no drawing to keep.
+        if {![dict size [dict get $s doc records]]} return
+        set meta [dict create chat [dict get $s chat] kind [dict get $s kind] \
+            from [dict get $s from] mine [dict get $s mine] state [dict get $s state] \
+            reason [dict get $s reason] title [dict get $s title] \
+            started [dict get $s started] updated [dict get $s updated] \
+            rev [dict get $s rev] authors [dict get $s authors] ts [dict get $s updated]]
+        set acc [$client account_id]
+        catch {[$client store] commit [list \
+            [::tacky::core::storage::op_module_put_text $acc whiteboard $sid $meta] \
+            [::tacky::core::storage::op_module_put_text $acc whiteboard_doc $sid \
+                [sxe::serialize [dict get $s doc]]]]}
+    }
+
+    method Drop {sid} {
+        set acc [$client account_id]
+        catch {[$client store] commit [list \
+            [::tacky::core::storage::op_module_delete $acc whiteboard $sid] \
+            [::tacky::core::storage::op_module_delete $acc whiteboard_doc $sid]]}
+        if {[dict exists $Sessions $sid]} {
+            catch {after cancel [dict get $Sessions $sid save]}
+            catch {after cancel [dict get $Sessions $sid timer]}
+            dict unset Sessions $sid
+        }
+    }
+
+    # The kept boards, once: a board live when the process ended is closed
+    # (reason restart).
+    method Load {} {
+        if {$Loaded} return
+        set Loaded 1
+        if {[catch {[$client store] module_prefix [$client account_id] whiteboard} rows]} return
+        foreach {sid raw} $rows {
+            if {[dict exists $Sessions $sid]} continue
+            set meta [encoding convertfrom utf-8 $raw]
+            if {[catch {dict size $meta}]} continue
+            set text ""
+            catch {set text [[$client store] module_get_text [$client account_id] whiteboard_doc $sid]}
+            set doc [sxe::deserialize $text]
+            set state [dict getdef $meta state closed]
+            set reason [dict getdef $meta reason ""]
+            if {$state ne "closed"} { set state closed; set reason restart }
+            $self NewSession $sid [dict getdef $meta chat ""] [dict getdef $meta kind chat] \
+                from [dict getdef $meta from ""] mine [dict getdef $meta mine 0] \
+                state $state reason $reason title [dict getdef $meta title ""] \
+                started [dict getdef $meta started 0] updated [dict getdef $meta updated 0] \
+                rev [dict getdef $meta rev 0] authors [dict getdef $meta authors {}]
+            dict set Sessions $sid doc $doc
+            dict set Sessions $sid view [whiteboard::Project $doc]
+            if {[dict getdef $meta state closed] ne "closed"} { $self SaveSoon $sid }
+        }
+    }
+
+    method Trim {} {
+        set closed {}
+        dict for {sid s} $Sessions {
+            if {[dict get $s state] eq "closed"} { lappend closed [list [dict get $s updated] $sid] }
+        }
+        if {[llength $closed] <= $MAX_KEPT} return
+        foreach e [lrange [lsort -integer -index 0 $closed] 0 end-$MAX_KEPT] {
+            $self Drop [lindex $e 1]
+        }
+    }
+
+    # =====================================================================
+    # The host's view and edits
+    # =====================================================================
+
+    # After records changed (theirs, ours, a snapshot): the host's view
+    # moved on, told as one <Edit> when anything it sees changed.
+    method Publish {sid from mine {reset 0}} {
+        set s [dict get $Sessions $sid]
+        set doc [dict get $s doc]
+        sxe::take_touched doc
+        dict set Sessions $sid doc $doc
+        set new [whiteboard::Project $doc]
+        # Another root is another drawing: the host starts over.
+        if {[dict get $s view root] ne [dict get $new root]} { set reset 1 }
+        set authors [dict filter [dict get $s authors] script {k v} {
+            dict exists $new elems $k
+        }]
+        dict set Sessions $sid authors $authors
+        if {$reset} {
+            set ops [whiteboard::Diff $doc [dict create elems {} root "" rootAttrs {}] $new $authors]
+        } else {
+            set ops [whiteboard::Diff $doc [dict get $s view] $new $authors]
+        }
+        dict set Sessions $sid view $new
+        if {!$reset && ![llength $ops]} { return [dict get $s rev] }
+        set rev [expr {[dict get $s rev] + 1}]
+        dict set Sessions $sid rev $rev
+        dict set Sessions $sid updated [clock microseconds]
+        set extra {}
+        if {$reset} {
+            lappend extra -root [dict create id [dict get $new root] attrs [dict get $new rootAttrs]]
+        }
+        $client emit whiteboard <Edit> -jid [dict get $s chat] -sid $sid -from $from \
+            -mine $mine -rev $rev -reset $reset -ops $ops {*}$extra
+        $self SaveSoon $sid
+        return $rev
+    }
+
+    # The authors of elements a peer's batch made.
+    method NoteAuthors {sid state from} {
+        foreach e [dict getdef $state children {}] {
+            if {[dict get $e tag] ne "new" || [dict getdef $e attrs type ""] ne "element"} continue
+            set rid [dict getdef $e attrs rid ""]
+            if {$rid ne "" && [dict exists $Sessions $sid doc records $rid]} {
+                dict set Sessions $sid authors $rid $from
+            }
+        }
+    }
+
+    # One op of a host's `edit` applied to $docVar's records (queued as
+    # edits); answers the new element's id for an add.
+    method ApplyOp {docVar op} {
+        upvar 1 $docVar doc
+        set NS_SVG $::whiteboard::NS_SVG
+        if {[catch {dict size $op}]} {
+            return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: an op is no map"
+        }
+        set root [sxe::root $doc]
+        set view [dict create root $root]
+        if {$root eq "" || [whiteboard::AllowedElement [sxe::get $doc $root ns] [sxe::get $doc $root name]] ne "svg"} {
+            return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: the board has no SVG root"
+        }
+        set kind [dict getdef $op op ""]
+        switch -- $kind {
+            add {
+                set name [dict getdef $op name ""]
+                if {![regexp $::whiteboard::NAME_RE $name]
+                        || [whiteboard::AllowedElement "" $name] eq "" || $name eq "svg"} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: element $name is not allowed"
+                }
+                set parent [$self OpParent $view [dict getdef $op parent ""]]
+                if {[sxe::depth $doc $parent] >= $::sxe::MAX_DEPTH} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: nested too deep"
+                }
+                set before [$self OpBefore $doc $view $parent [dict getdef $op before ""]]
+                set id [dict getdef $op id ""]
+                if {$id ne ""} {
+                    if {![regexp $::whiteboard::ID_RE $id] || [dict exists $doc records $id]
+                            || [dict exists $doc removed $id]} {
+                        return -code error -errorcode {WHITEBOARD BAD_OP} \
+                            "whiteboard edit: id $id is taken, was used before or is not an id"
+                    }
+                }
+                set attrs [dict getdef $op attrs {}]
+                if {[catch {dict size $attrs}]} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: attrs is no map"
+                }
+                dict for {k v} $attrs { whiteboard::CheckOpAttr $k $v }
+                set w [sxe::weight_after $doc $parent $before]
+                set rid [sxe::local_new doc element [dict create parent $parent weight $w \
+                    ns $NS_SVG name $name] $id]
+                if {$rid eq ""} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: the board is full"
+                }
+                set i 0
+                dict for {k v} $attrs {
+                    sxe::local_new doc attr [dict create parent $rid weight $i \
+                        ns [whiteboard::AttrNs $k] name $k chdata $v]
+                    incr i
+                }
+                set text [dict getdef $op text ""]
+                if {$text ne ""} {
+                    sxe::local_new doc text [dict create parent $rid weight 0 chdata $text]
+                }
+                return $rid
+            }
+            set {
+                set id [$self OpTarget $view [dict getdef $op id ""] 1]
+                set attrs [dict getdef $op attrs {}]
+                if {[catch {dict size $attrs}]} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: attrs is no map"
+                }
+                dict for {k v} $attrs { whiteboard::CheckOpAttr $k $v }
+                set have {}
+                foreach a [sxe::attrs $doc $id] {
+                    dict set have [sxe::get $doc $a name] $a
+                }
+                dict for {k v} $attrs {
+                    if {[dict exists $have $k]} {
+                        if {[sxe::get $doc [dict get $have $k] chdata] ne $v} {
+                            sxe::local_set doc [dict get $have $k] [dict create chdata $v]
+                        }
+                    } else {
+                        set n [llength [sxe::attrs $doc $id]]
+                        sxe::local_new doc attr [dict create parent $id weight $n \
+                            ns [whiteboard::AttrNs $k] name $k chdata $v]
+                    }
+                }
+                foreach k [dict getdef $op unset {}] {
+                    if {[dict exists $have $k]} { sxe::local_remove doc [dict get $have $k] }
+                }
+                if {[dict exists $op text] && $id ne $root} {
+                    set texts [lmap k [sxe::children $doc $id] {
+                        if {[sxe::get $doc $k type] ne "text"} continue
+                        set k
+                    }]
+                    set text [dict get $op text]
+                    if {![llength $texts]} {
+                        if {$text ne ""} {
+                            sxe::local_new doc text [dict create parent $id weight 0 chdata $text]
+                        }
+                    } else {
+                        if {[sxe::get $doc [lindex $texts 0] chdata] ne $text} {
+                            sxe::local_set doc [lindex $texts 0] [dict create chdata $text]
+                        }
+                        foreach k [lrange $texts 1 end] { sxe::local_remove doc $k }
+                    }
+                }
+                return ""
+            }
+            remove {
+                set id [$self OpTarget $view [dict getdef $op id ""] 0]
+                sxe::local_remove doc $id
+                return ""
+            }
+            move {
+                set id [$self OpTarget $view [dict getdef $op id ""] 0]
+                set parent [sxe::get $doc $id parent]
+                if {[dict exists $op parent]} {
+                    set parent [$self OpParent $view [dict get $op parent]]
+                }
+                if {[sxe::IsAncestorOrSelf $doc $id $parent]} {
+                    return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: $id cannot go inside itself"
+                }
+                set before [$self OpBefore $doc $view $parent [dict getdef $op before ""]]
+                if {$before eq $id} { return "" }
+                # The weight among the siblings without the moved element.
+                set probe $doc
+                dict unset probe kids [sxe::get $doc $id parent] $id
+                set w [sxe::weight_after $probe $parent $before]
+                set changes [dict create weight $w]
+                if {$parent ne [sxe::get $doc $id parent]} { dict set changes parent $parent }
+                sxe::local_set doc $id $changes
+                return ""
+            }
+            default {
+                return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: unknown op $kind"
+            }
+        }
+    }
+
+    method OpParent {view parent} {
+        upvar 1 doc doc
+        if {$parent eq ""} { return [dict get $view root] }
+        if {![whiteboard::Visible $doc $parent]} {
+            return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: no element $parent"
+        }
+        return $parent
+    }
+
+    method OpBefore {doc view parent before} {
+        if {$before eq ""} { return "" }
+        if {![whiteboard::Visible $doc $before] || [sxe::get $doc $before parent] ne $parent} {
+            return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: $before is no child there"
+        }
+        return $before
+    }
+
+    method OpTarget {view id rootOk} {
+        upvar 1 doc doc
+        if {$rootOk && $id ne "" && $id eq [dict get $view root]} { return $id }
+        if {![whiteboard::Visible $doc $id]} {
+            return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: no element $id"
+        }
+        return $id
+    }
+
+    # =====================================================================
+    # The wire API
+    # =====================================================================
+
+    tackymethod invite {args} {
+        $self Refuse invite
+        $self Load
+        set chat [$self Chat [dict get $args -jid]]
+        if {[$self LiveCount] >= $MAX_LIVE} {
+            return -code error -errorcode {WHITEBOARD BUSY} "whiteboard invite: too many boards open"
+        }
+        set title [string range [dict getdef $args -title ""] 0 199]
+        set doc ""
+        set copy [dict getdef $args -copy_of ""]
+        if {$copy ne "" } {
+            set copy [$self Lookup invite -sid $copy]
+            # The drawing as it stands, a new session: nothing removed yet,
+            # our own rids under a fresh prefix.
+            set doc [sxe::deserialize [sxe::serialize [dict get $Sessions $copy doc]]]
+            dict set doc removed {}
+            dict set doc prefix [sxe::RandomPrefix]
+            dict set doc counter 0
+        } else {
+            set doc [whiteboard::EmptyDoc]
+        }
+        set sid [NewId]
+        set me [jid bare [$client cget -jid]]
+        if {[string match {*\?join} $chat]} {
+            set room [RoomOf $chat]
+            if {[catch {$client muc is_joined -jid $room} in] || !$in} {
+                return -code error -errorcode {WHITEBOARD NOT_READY} "whiteboard invite: not in $room"
+            }
+            $self NewSession $sid $chat muc mine 1 state open title $title sync synchronized host 1
+        } elseif {[jid resource $chat] ne ""} {
+            # A room occupant (Psi: direct to the occupant's full JID).
+            $self NewSession $sid $chat chat mine 1 state pending title $title peer $chat host 1
+        } else {
+            $self NewSession $sid $chat chat mine 1 state pending title $title host 1 jmi 1
+        }
+        dict set Sessions $sid doc $doc
+        dict set Sessions $sid view [whiteboard::Project $doc]
+        dict for {rid _} [dict get $Sessions $sid view elems] {
+            dict set Sessions $sid authors $rid $me
+        }
+        set kind [dict get $Sessions $sid kind]
+        if {$kind eq "muc"} {
+            $self Announce $sid
+        } elseif {[dict get $Sessions $sid jmi]} {
+            $client write [$self JmiMessage $chat propose $sid]
+            dict set Sessions $sid timer [after [tacky_offer_timeout_ms $client] [mymethod OnRingTimeout $sid]]
+        } else {
+            $self SendInitiate $sid
+        }
+        $self EmitState $sid
+        $self Publish $sid $me 1 1
+        return $sid
+    }
+
+    tackymethod accept {args} {
+        $self Refuse accept
+        set sid [$self Lookup accept {*}$args]
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] ne "invited"} {
+            return -code error -errorcode {WHITEBOARD NOT_READY} "whiteboard accept: $sid is [dict get $s state], not an invitation"
+        }
+        dict set Sessions $sid state connecting
+        if {[dict get $s kind] eq "muc"} {
+            $self Connect $sid
+        } elseif {[dict get $s held] ne ""} {
+            # A session-initiate is in hand (no proposal, or it came early).
+            $self SendAccept $sid
+        } else {
+            $client write [$self JmiMessage [dict get $s peer] proceed $sid]
+            dict set Sessions $sid timer [after $SYNC_WAIT_MS [mymethod OnSyncTimeout $sid]]
+        }
+        $self EmitState $sid
+        return ""
+    }
+
+    tackymethod decline {args} {
+        set sid [$self Lookup decline {*}$args]
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] ne "invited"} {
+            return -code error -errorcode {WHITEBOARD NOT_READY} "whiteboard decline: $sid is no invitation"
+        }
+        if {[dict get $s kind] ne "muc"} {
+            if {[dict get $s jmi]} {
+                $client write [$self JmiMessage [dict get $s peer] reject $sid decline]
+            }
+            if {[dict get $s held] ne ""} {
+                $self SendTerminate $sid decline
+            }
+        }
+        $self Close $sid declined
+        return ""
+    }
+
+    tackymethod leave {args} {
+        set sid [$self Lookup leave {*}$args]
+        $self Leave $sid left
+        return ""
+    }
+
+    method Leave {sid reason} {
+        set s [dict get $Sessions $sid]
+        switch -- [dict get $s state] {
+            closed { return }
+            invited {
+                if {[dict get $s kind] ne "muc"} {
+                    if {[dict get $s jmi]} {
+                        $client write [$self JmiMessage [dict get $s peer] reject $sid decline]
+                    }
+                    if {[dict get $s held] ne ""} { $self SendTerminate $sid decline }
+                }
+                $self Close $sid declined
+                return
+            }
+        }
+        if {[dict get $s kind] ne "muc"} {
+            if {[dict get $s jingle]} {
+                $self SendTerminate $sid success
+                if {[dict get $s jmi]} {
+                    $client write [$self JmiMessage [dict get $s peer] finish $sid success]
+                }
+            } elseif {[dict get $s jmi] && [dict get $s mine]} {
+                $client write [$self JmiMessage [dict get $s chat] retract $sid cancel]
+            } elseif {[dict get $s jmi]} {
+                $client write [$self JmiMessage [dict get $s peer] finish $sid cancel]
+            }
+        }
+        $self Close $sid $reason
+    }
+
+    tackymethod forget {args} {
+        set sid [$self Lookup forget {*}$args]
+        if {[dict get $Sessions $sid state] ne "closed"} { $self Leave $sid left }
+        $self Drop $sid
+        return ""
+    }
+
+    tackymethod sessions {args} {
+        $self Load
+        set want ""
+        if {[dict getdef $args -jid ""] ne ""} { set want [$self Chat [dict get $args -jid]] }
+        set rows {}
+        dict for {sid s} $Sessions {
+            if {$want ne "" && [dict get $s chat] ne $want} continue
+            lappend rows [list [dict get $s started] [$self Public $sid]]
+        }
+        lmap r [lsort -integer -decreasing -index 0 $rows] { lindex $r 1 }
+    }
+
+    tackymethod document {args} {
+        set sid [$self Lookup document {*}$args]
+        set s [dict get $Sessions $sid]
+        set doc [dict get $s doc]
+        set view [dict get $s view]
+        set authors [dict get $s authors]
+        set elements [lmap id [whiteboard::Ordered $doc $view] {
+            set e [dict get $view elems $id]
+            dict create id $id parent [dict get $e parent] name [dict get $e name] \
+                attrs [dict get $e attrs] text [dict get $e text] \
+                author [dict getdef $authors $id ""]
+        }]
+        dict create rev [dict get $s rev] \
+            root [dict create id [dict get $view root] attrs [dict get $view rootAttrs]] \
+            elements $elements
+    }
+
+    tackymethod svg {args} {
+        set sid [$self Lookup svg {*}$args]
+        whiteboard::Svg [dict get $Sessions $sid doc] [dict get $Sessions $sid view]
+    }
+
+    tackymethod edit {args} {
+        set sid [$self Lookup edit {*}$args]
+        set s [dict get $Sessions $sid]
+        switch -- [dict get $s state] {
+            closed {
+                return -code error -errorcode {WHITEBOARD CLOSED} "whiteboard edit: $sid is closed"
+            }
+            open {}
+            default {
+                return -code error -errorcode {WHITEBOARD NOT_READY} "whiteboard edit: $sid is [dict get $s state]"
+            }
+        }
+        if {![$self MayEdit $sid 1]} {
+            return -code error -errorcode {WHITEBOARD FROZEN} "whiteboard edit: $sid is frozen"
+        }
+        set ops [dict getdef $args -ops {}]
+        if {[llength $ops] > $MAX_OPS} {
+            return -code error -errorcode {WHITEBOARD BAD_OP} "whiteboard edit: more than $MAX_OPS ops"
+        }
+        # All or nothing: the ops go on a copy, which replaces the board
+        # only when every one of them took.
+        set doc [dict get $s doc]
+        set ids {}
+        foreach op $ops {
+            set rid [$self ApplyOp doc $op]
+            if {$rid ne ""} { lappend ids $rid }
+        }
+        set edits [sxe::take_queue doc]
+        dict set Sessions $sid doc $doc
+        set me [jid bare [$client cget -jid]]
+        if {[dict get $s kind] eq "muc"} { set me [$self MyNick $sid] }
+        foreach rid $ids { dict set Sessions $sid authors $rid $me }
+        $self SendEdits $sid $edits
+        set rev [$self Publish $sid $me 1]
+        dict create rev $rev ids $ids
+    }
+
+    # =====================================================================
+    # Payload out
+    # =====================================================================
+
+    method NextSxe {sid} {
+        set n [expr {[dict get $Sessions $sid counter] + 1}]
+        dict set Sessions $sid counter $n
+        j sxe -ns $::whiteboard::NS_SXE -session $sid -id $n
+    }
+
+    # One <sxe/> carrying $child (connect, state-offer...) to the peer, or
+    # in a room to $to (an occupant, privately) or the room.
+    method SendElement {sid child {to ""}} {
+        set sxe [$self NextSxe $sid]
+        dict set sxe children [list $child]
+        $self Ship $sid $sxe $to
+    }
+
+    # Edits as <state/>s within the payload bound, $begin first and $end
+    # last, nothing interleaved.
+    method SendState {sid edits {begin ""} {end ""} {to ""}} {
+        set batches {}
+        set cur {}
+        set size 0
+        if {$begin ne ""} { lappend cur $begin; incr size [EditSize $begin] }
+        foreach e $edits {
+            set es [EditSize $e]
+            if {$size > 0 && $size + $es > $MAX_SXE_CHARS} {
+                lappend batches $cur
+                set cur {}
+                set size 0
+            }
+            lappend cur $e
+            incr size $es
+        }
+        if {$end ne ""} { lappend cur $end }
+        if {[llength $cur]} { lappend batches $cur }
+        set s [dict get $Sessions $sid]
+        foreach b $batches {
+            set sxe [$self NextSxe $sid]
+            # In a room the snapshot we give names the last <sxe/> it holds:
+            # ours too, as the room orders it for a joiner.
+            if {[dict get $s kind] eq "muc" && $to eq ""} {
+                dict set Sessions $sid last_sender \
+                    [jid norm "[RoomOf [dict get $s chat]]/[$self MyNick $sid]"]
+                dict set Sessions $sid last_id [dict get $sxe attrs id]
+            }
+            dict set sxe children [list [j state -ns $::whiteboard::NS_SXE {
+                foreach e $b { j #as-is $e }
+            }]]
+            $self Ship $sid $sxe $to
+        }
+    }
+
+    proc EditSize {e} {
+        set n 32
+        dict for {k v} [dict getdef $e attrs {}] { incr n [expr {[string length $v] + 16}] }
+        return $n
+    }
+
+    method Ship {sid sxe to} {
+        set s [dict get $Sessions $sid]
+        set hints [list [j no-store -ns $::whiteboard::NS_HINTS]]
+        if {[dict get $s kind] eq "muc"} {
+            set room [RoomOf [dict get $s chat]]
+            if {$to eq ""} {
+                set m [j message -to $room -type groupchat -id [NewId]]
+            } else {
+                set m [j message -to $to -type chat -id [NewId]]
+                lappend hints [j x -ns $::whiteboard::NS_MUC_USER]
+            }
+        } else {
+            set m [j message -to [dict get $s peer] -id [NewId]]
+            lappend hints [j no-copy -ns $::whiteboard::NS_HINTS]
+        }
+        dict set m children [list $sxe {*}$hints]
+        $client write $m
+    }
+
+    # Our edits to the board's peers: in a room to the room; one-to-one
+    # once the peer has the state (a host) or we have it (a joiner).
+    method SendEdits {sid edits} {
+        if {![llength $edits]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s kind] ne "muc"} {
+            if {[dict get $s host] && ![dict get $s peer_synced]} return
+            if {![dict get $s host] && [dict get $s sync] ne "synchronized"} return
+            if {![$self MayEdit $sid 1]} return
+        }
+        $self SendState $sid $edits
+    }
+
+    method SendSnapshot {sid {to ""}} {
+        set s [dict get $Sessions $sid]
+        set doc [dict get $s doc]
+        set begin [j document-begin -ns $::whiteboard::NS_SXE \
+            -prolog [sxe::encode_prolog [dict get $doc prolog]]]
+        set end [j document-end -ns $::whiteboard::NS_SXE]
+        dict set end attrs [dict create last-sender [dict get $s last_sender] \
+            last-id [dict get $s last_id]]
+        $self SendState $sid [sxe::snapshot $doc] $begin $end $to
+    }
+
+    # =====================================================================
+    # Payload in
+    # =====================================================================
+
+    # client.tcl's message chain: a message carrying <sxe xmlns=sxe:0/>
+    # of a board we hold (1, claimed), else 0.
+    method OnMessage {stanza} {
+        set sxe [xsearch $stanza sxe -ns $::whiteboard::NS_SXE -get node]
+        if {$sxe eq ""} { return 0 }
+        set sid [xsearch $sxe -get @session]
+        set from [xsearch $stanza -get @from]
+        set type [xsearch $stanza -get @type]
+        if {![$self Enabled]} { return 0 }
+        if {![dict exists $Sessions $sid] || ![jid valid $from]} {
+            # A room's payload of a board we never joined: nobody's row.
+            if {$type eq "groupchat" || [xsearch $stanza x -ns $::whiteboard::NS_MUC_USER] ne ""} {
+                return 1
+            }
+            return 0
+        }
+        set s [dict get $Sessions $sid]
+        if {$type eq "error"} {
+            if {[dict get $s kind] ne "muc" && [dict get $s state] ne "closed"
+                    && [jid norm $from] eq [jid norm [dict get $s peer]]} {
+                jlog inform "whiteboard $sid: the peer is gone ([xsearch $stanza error * -get tag])"
+                $self Close $sid failed
+            }
+            return 1
+        }
+        if {[dict get $s state] eq "closed" || [dict get $s state] eq "invited"} { return 1 }
+        if {[dict get $s kind] eq "muc"} {
+            set room [RoomOf [dict get $s chat]]
+            if {![jid matches-bare $from $room] || [jid resource $from] eq ""} { return 1 }
+            # The room's history replayed at a join (a room that kept it
+            # despite <no-store/>): over, and never applied twice.
+            if {[xsearch $stanza delay -ns urn:xmpp:delay] ne ""} { return 1 }
+            # Our own reflection.
+            if {[jid resource $from] eq [$self MyNick $sid]} { return 1 }
+            set private [expr {$type ne "groupchat"}]
+            $self OnSxe $sid $sxe [jid norm $from] $private
+            return 1
+        }
+        if {[jid norm $from] ne [jid norm [dict get $s peer]]} { return 1 }
+        # A copy to a sibling device of ours is not for us.
+        set to [xsearch $stanza -get @to]
+        if {$to ne "" && [jid resource $to] ne "" && [jid norm $to] ne [jid norm [$client cget -jid]]} {
+            return 1
+        }
+        $self OnSxe $sid $sxe [jid norm $from] 1
+        return 1
+    }
+
+    method OnSxe {sid sxe from private} {
+        set id [xsearch $sxe -get @id]
+        if {$id ne ""} {
+            set key "$from\n$id"
+            if {[dict exists $Sessions $sid seen $key]} return
+            dict set Sessions $sid seen $key 1
+            if {[dict size [dict get $Sessions $sid seen]] > $MAX_SEEN} {
+                dict set Sessions $sid seen [lrange [dict get $Sessions $sid seen] \
+                    [expr {2 * ($MAX_SEEN / 2)}] end]
+            }
+        }
+        foreach el [dict getdef $sxe children {}] {
+            if {![dict exists $Sessions $sid]} return
+            if {[dict getdef $el ns ""] ne $::whiteboard::NS_SXE} continue
+            switch -- [dict get $el tag] {
+                connect      { $self OnConnect $sid $from $private }
+                state-offer  { $self OnStateOffer $sid $el $from $private }
+                accept-state { $self OnAcceptState $sid $from $private }
+                refuse-state { $self OnRefuseState $sid $from $private }
+                state        { $self OnState $sid $el $from $id $private }
+            }
+        }
+    }
+
+    # Whether we hold the state to give: a host, or (in a room) anyone
+    # synchronized.
+    method CanOffer {sid} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] ne "open"} { return 0 }
+        if {[dict get $s kind] eq "muc"} { return [expr {[dict get $s sync] eq "synchronized"}] }
+        dict get $s host
+    }
+
+    method OnConnect {sid from private} {
+        if {![$self CanOffer $sid]} return
+        set s [dict get $Sessions $sid]
+        set offer [j state-offer -ns $::whiteboard::NS_SXE {
+            j description -ns $::whiteboard::NS_APP
+        }]
+        if {[dict get $s kind] eq "muc"} {
+            # A visitor may only reach us privately; anyone else's is a
+            # groupchat. Either way we answer privately.
+            dict set Sessions $sid offers $from 1
+            $self SendElement $sid $offer $from
+        } else {
+            dict set Sessions $sid peer_synced 0
+            $self SendElement $sid $offer
+        }
+    }
+
+    method OnStateOffer {sid el from private} {
+        set s [dict get $Sessions $sid]
+        set desc [xsearch $el description -ns $::whiteboard::NS_APP -get node]
+        set to [expr {[dict get $s kind] eq "muc" ? $from : ""}]
+        if {[dict get $s kind] eq "muc" && !$private} return
+        if {[dict get $s sync] eq "connecting" && $desc ne ""
+                && ([dict get $s kind] eq "muc" || ![dict get $s host])} {
+            dict set Sessions $sid sync receiving
+            dict set Sessions $sid offered_by $from
+            $self SendElement $sid [j accept-state -ns $::whiteboard::NS_SXE] $to
+        } else {
+            $self SendElement $sid [j refuse-state -ns $::whiteboard::NS_SXE] $to
+        }
+    }
+
+    method OnAcceptState {sid from private} {
+        set s [dict get $Sessions $sid]
+        if {![$self CanOffer $sid]} return
+        if {[dict get $s kind] eq "muc"} {
+            if {!$private || ![dict exists $s offers $from]} return
+            dict unset Sessions $sid offers $from
+            $self SendSnapshot $sid $from
+            return
+        }
+        # Edits made before the peer had the state ride in the snapshot.
+        set doc [dict get $Sessions $sid doc]
+        sxe::take_queue doc
+        dict set Sessions $sid doc $doc
+        $self SendSnapshot $sid
+        dict set Sessions $sid peer_synced 1
+    }
+
+    method OnRefuseState {sid from private} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s kind] eq "muc"} {
+            dict unset Sessions $sid offers $from
+            return
+        }
+        if {[dict get $s host]} {
+            jlog inform "whiteboard $sid: the peer refused the state"
+            $self SendTerminate $sid failed-application
+            $self Close $sid failed
+        }
+    }
+
+    method OnState {sid state from id private} {
+        set s [dict get $Sessions $sid]
+        set kind [dict get $s kind]
+        set sync [dict get $s sync]
+        set who [$self Who $sid $from]
+        if {$kind ne "muc" && [dict get $s host]} {
+            # Edits of a peer outside the senders are ignored.
+            if {[dict get $s peer_synced] && [$self MayEdit $sid 0]} {
+                $self ApplyRemote $sid $state $who
+            }
+            return
+        }
+        if {$sync eq "synchronized"} {
+            if {$kind eq "muc" && $private} return
+            if {$kind eq "muc" || [$self MayEdit $sid 0]} {
+                $self ApplyRemote $sid $state $who
+                if {$kind eq "muc"} {
+                    dict set Sessions $sid last_sender $from
+                    dict set Sessions $sid last_id $id
+                }
+            }
+            return
+        }
+        if {$sync ni {connecting receiving}} return
+        set doc [dict get $s doc]
+        set begin [xsearch $state document-begin -ns $::whiteboard::NS_SXE -get node]
+        set fromOffer [expr {$kind ne "muc" || ($private && $from eq [dict getdef $s offered_by ""])}]
+        if {$sync ne "receiving" || !$fromOffer || (![dict get $doc importing] && $begin eq "")} {
+            # A live edit while the state comes: held, replayed after it.
+            if {$kind eq "muc" && $private} return
+            if {[llength [dict get $s buffer]] >= $MAX_BUFFER} {
+                jlog warn "whiteboard $sid: too many edits while the state came; failed"
+                $self Leave $sid failed
+                return
+            }
+            dict set Sessions $sid buffer [linsert [dict get $Sessions $sid buffer] end \
+                [list $from $id $state $who]]
+            return
+        }
+        if {![dict get $doc importing]} {
+            sxe::begin_import doc [sxe::decode_prolog [xsearch $begin -get @prolog]]
+        }
+        sxe::apply doc $state
+        dict set Sessions $sid doc $doc
+        set end [lindex [xsearch $state document-end -ns $::whiteboard::NS_SXE] end]
+        if {$end eq ""} return
+        sxe::end_import doc
+        sxe::take_queue doc
+        dict set Sessions $sid doc $doc
+        dict set Sessions $sid authors {}
+        set lastSender [xsearch $end -get @last-sender]
+        set lastId [xsearch $end -get @last-id]
+        set pending [dict get $Sessions $sid buffer]
+        dict set Sessions $sid buffer {}
+        if {$lastId ne ""} {
+            set i 0
+            foreach p $pending {
+                lassign $p pf pid
+                if {$pid eq $lastId && [jid valid $lastSender] && [jid valid $pf]
+                        && [jid norm $pf] eq [jid norm $lastSender]} {
+                    set pending [lrange $pending $i+1 end]
+                    break
+                }
+                incr i
+            }
+        }
+        dict set Sessions $sid sync synchronized
+        if {[dict get $Sessions $sid timer] ne ""} {
+            catch {after cancel [dict get $Sessions $sid timer]}
+            dict set Sessions $sid timer ""
+        }
+        dict set Sessions $sid state open
+        $self Publish $sid "" 0 1
+        foreach p $pending {
+            lassign $p pf pid pstate pwho
+            $self ApplyRemote $sid $pstate $pwho
+            if {$kind eq "muc"} {
+                dict set Sessions $sid last_sender $pf
+                dict set Sessions $sid last_id $pid
+            }
+        }
+        if {$kind eq "muc"} { $self Announce $sid }
+        $self EmitState $sid
+    }
+
+    # Who a payload is from as the host sees it: the peer's bare JID, a
+    # room occupant's nick.
+    method Who {sid from} {
+        if {[dict get $Sessions $sid kind] eq "muc"} { return [jid resource $from] }
+        jid bare $from
+    }
+
+    method ApplyRemote {sid state who} {
+        set doc [dict get $Sessions $sid doc]
+        sxe::apply doc $state
+        set queued [sxe::take_queue doc]
+        dict set Sessions $sid doc $doc
+        $self NoteAuthors $sid $state $who
+        # The XEP's removes for a removed node's children, ours to send.
+        if {[llength $queued]} { $self SendEdits $sid $queued }
+        $self Publish $sid $who 0
+    }
+
+    # =====================================================================
+    # One-to-one: XEP-0353 and Jingle
+    # =====================================================================
+
+    method JmiMessage {to action sid {reason ""}} {
+        set m [j message -to $to -type chat -id [NewId] {
+            j $action -ns $::whiteboard::NS_JMI -id $sid {
+                if {$action eq "propose"} {
+                    j description -ns $::whiteboard::NS_APP
+                }
+                if {$reason ne ""} {
+                    j reason -ns $::whiteboard::NS_JINGLE { j $reason }
+                }
+            }
+            j store -ns $::whiteboard::NS_HINTS
+        }]
+        return $m
+    }
+
+    # calls.tcl OnMessage: whether a JMI message is a whiteboard's: a
+    # proposal of the whiteboard description alone, or any action on a sid
+    # of ours.
+    method ClaimsJmi {action child sid from} {
+        if {[dict exists $Sessions $sid] && [dict get $Sessions $sid kind] ne "muc"} { return 1 }
+        # Claimed while whiteboards are off too (and dropped, OnJmi): a
+        # whiteboard's proposal must never ring as a call.
+        if {$action ne "propose"} { return 0 }
+        set descs [xsearch $child description]
+        expr {[llength $descs] == 1
+            && [dict getdef [lindex $descs 0] ns ""] eq $::whiteboard::NS_APP}
+    }
+
+    method OnJmi {stanza action child sid from} {
+        if {![jid valid $from]} return
+        set mine [jid matches-bare $from [$client cget -jid]]
+        if {$action eq "propose"} {
+            if {$mine || [dict exists $Sessions $sid] || ![$self Enabled]} return
+            $self OnPropose $stanza $sid $from
+            return
+        }
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] eq "closed"} return
+        # Another device of ours answered the proposal.
+        if {$mine} {
+            if {[jid norm $from] ne [jid norm [$client cget -jid]]
+                    && [dict get $s state] eq "invited" && $action in {proceed reject}} {
+                $self Close $sid elsewhere
+            }
+            return
+        }
+        if {![jid matches-bare $from [dict get $s chat]]} return
+        switch -- $action {
+            ringing {}
+            proceed {
+                if {![dict get $s mine] || [dict get $s state] ne "pending"
+                        || [jid resource $from] eq "" || [dict get $s jingle]} return
+                dict set Sessions $sid peer [jid norm $from]
+                $self SendInitiate $sid
+            }
+            reject {
+                if {[dict get $s mine] && [dict get $s state] eq "pending"} {
+                    $self Close $sid declined
+                }
+            }
+            retract {
+                if {![dict get $s mine] && [dict get $s state] in {invited connecting}} {
+                    $self Close $sid cancelled
+                }
+            }
+            finish {
+                if {[dict get $s state] ne "closed"} { $self Close $sid ended }
+            }
+        }
+    }
+
+    method OnPropose {stanza sid from} {
+        if {[jid resource $from] eq ""} return
+        # An offline or archived proposal is over (Psi ignores spooled ones).
+        if {[xsearch $stanza delay -ns urn:xmpp:delay] ne ""} return
+        if {![regexp $::whiteboard::ID_RE $sid]} return
+        set bare [jid norm [jid bare $from]]
+        # A room's occupant proposes nothing (Psi starts a session with one
+        # directly, OnInitiate): the room's JID is no contact.
+        if {[$client has message] && ![catch {$client message IsKnownRoom $bare} room] && $room} return
+        if {[$self Stranger $bare $stanza]} return
+        if {[$self LiveCount] >= $MAX_LIVE} return
+        $self Load
+        $self NewSession $sid $bare chat from $bare peer [jid norm $from] jmi 1 host 0
+        $client write [$self JmiMessage [jid norm $from] ringing $sid]
+        dict set Sessions $sid timer [after [tacky_offer_timeout_ms $client] [mymethod OnRingTimeout $sid]]
+        $self EmitInvite $sid
+    }
+
+    # The call rule (calls_from_strangers, message CallStrangerBlocked):
+    # nobody outside it learns from our <ringing/> that we are here.
+    method Stranger {bare stanza} {
+        if {![$client has message]} { return 0 }
+        if {![catch {$client message CallStrangerBlocked $bare $stanza} blocked] && $blocked} {
+            $client emit message <Blocked> -from $bare -reason stranger
+            return 1
+        }
+        return 0
+    }
+
+    method EmitInvite {sid} {
+        set s [dict get $Sessions $sid]
+        $client emit whiteboard <Invite> -jid [dict get $s chat] -sid $sid \
+            -from [dict get $s from] -title [dict get $s title]
+        $self EmitState $sid
+    }
+
+    method OnRingTimeout {sid} {
+        if {![dict exists $Sessions $sid]} return
+        dict set Sessions $sid timer ""
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] eq "pending"} {
+            $client write [$self JmiMessage [dict get $s chat] retract $sid timeout]
+            $self Close $sid timeout
+        } elseif {[dict get $s state] eq "invited"} {
+            $self Close $sid timeout
+        }
+    }
+
+    method OnSyncTimeout {sid} {
+        if {![dict exists $Sessions $sid]} return
+        dict set Sessions $sid timer ""
+        if {[dict get $Sessions $sid state] eq "connecting"} {
+            jlog inform "whiteboard $sid: no state came"
+            $self Leave $sid failed
+        }
+    }
+
+    method Content {sid {withTransport 1}} {
+        set s [dict get $Sessions $sid]
+        set hosts [dict get $s hosts]
+        j content -creator [dict get $s creator] -name [dict get $s content] \
+            -senders [dict get $s senders] {
+            j description -ns $::whiteboard::NS_APP
+            if {$withTransport} {
+                j transport -ns $::whiteboard::NS_TRANSPORT {
+                    foreach h $hosts { j host -body $h }
+                }
+            }
+        }
+    }
+
+    method SendInitiate {sid} {
+        set me [$client cget -jid]
+        dict set Sessions $sid initiator $me
+        dict set Sessions $sid hosts [list $me]
+        dict set Sessions $sid jingle 1
+        if {[dict get $Sessions $sid timer] ne ""} {
+            catch {after cancel [dict get $Sessions $sid timer]}
+            dict set Sessions $sid timer ""
+        }
+        set content [$self Content $sid]
+        set jingle [j jingle -ns $::whiteboard::NS_JINGLE -action session-initiate \
+            -initiator $me -sid $sid { j #as-is $content }]
+        $client iq request -type set -to [dict get $Sessions $sid peer] -payload $jingle \
+            -command [mymethod OnInitiateAck $sid]
+        dict set Sessions $sid timer [after [tacky_offer_timeout_ms $client] [mymethod OnRingTimeout $sid]]
+    }
+
+    method OnInitiateAck {sid stanza} {
+        if {![dict exists $Sessions $sid]} return
+        if {[xsearch $stanza -get @type] eq "error"} {
+            jlog inform "whiteboard $sid: session-initiate refused ([xsearch $stanza error * -get tag])"
+            $self Close $sid failed
+        }
+    }
+
+    method SendAccept {sid} {
+        set s [dict get $Sessions $sid]
+        set held [dict get $s held]
+        dict set Sessions $sid held ""
+        set content [$self Content $sid]
+        set jingle [j jingle -ns $::whiteboard::NS_JINGLE -action session-accept \
+            -initiator [dict get $s initiator] -responder [$client cget -jid] -sid $sid {
+                j #as-is $content
+            }]
+        $client iq request -type set -to [dict get $s peer] -payload $jingle \
+            -command [mymethod OnAcceptAck $sid]
+        if {[dict get $Sessions $sid timer] ne ""} { catch {after cancel [dict get $Sessions $sid timer]} }
+        dict set Sessions $sid timer [after $SYNC_WAIT_MS [mymethod OnSyncTimeout $sid]]
+    }
+
+    # Our session-accept taken: the joiner asks for the state.
+    method OnAcceptAck {sid stanza} {
+        if {![dict exists $Sessions $sid] || [dict get $Sessions $sid state] ne "connecting"} return
+        if {[xsearch $stanza -get @type] eq "error"} {
+            $self Close $sid failed
+            return
+        }
+        $self Connect $sid
+    }
+
+    # A joiner's <connect/>: one-to-one to the host, in a room to the room.
+    method Connect {sid} {
+        dict set Sessions $sid sync connecting
+        dict set Sessions $sid buffer {}
+        $self SendElement $sid [j connect -ns $::whiteboard::NS_SXE]
+        set t [dict get $Sessions $sid timer]
+        if {$t ne ""} { catch {after cancel $t} }
+        dict set Sessions $sid timer [after $SYNC_WAIT_MS [mymethod OnSyncTimeout $sid]]
+    }
+
+    method SendTerminate {sid reason} {
+        set s [dict get $Sessions $sid]
+        set to [dict get $s peer]
+        if {$to eq ""} return
+        set jingle [j jingle -ns $::whiteboard::NS_JINGLE -action session-terminate -sid $sid {
+            j reason { j $reason }
+        }]
+        $client iq request -type set -to $to -payload $jingle
+    }
+
+    # calls.tcl OnJingleIq: whether a Jingle IQ is a whiteboard's: one of
+    # a session we hold, or an initiate whose one content is a whiteboard.
+    method ClaimsJingle {jingle sid from} {
+        if {[dict exists $Sessions $sid] && [dict get $Sessions $sid kind] ne "muc"
+                && [dict get $Sessions $sid jingle]} { return 1 }
+        # Claimed while whiteboards are off too: refused, never a call.
+        if {[xsearch $jingle -get @action] ne "session-initiate"} { return 0 }
+        expr {[llength [xsearch $jingle content description -ns $::whiteboard::NS_APP]] > 0}
+    }
+
+    method OnJingleIq {stanza jingle action sid from} {
+        if {$action eq "session-initiate"} {
+            $self OnInitiate $stanza $jingle $sid $from
+            return
+        }
+        if {![dict exists $Sessions $sid] || ![jid valid $from]
+                || [dict get $Sessions $sid peer] eq ""
+                || [jid norm $from] ne [jid norm [dict get $Sessions $sid peer]]} {
+            $self IqError $stanza unknown-session
+            return
+        }
+        set s [dict get $Sessions $sid]
+        switch -- $action {
+            session-accept {
+                if {![dict get $s mine] || [dict get $s state] ne "pending"} {
+                    $self IqError $stanza out-of-order
+                    return
+                }
+                set content [lindex [xsearch $jingle content] 0]
+                if {$content eq "" || [xsearch $content description -ns $::whiteboard::NS_APP] eq ""
+                        || [xsearch $content transport -ns $::whiteboard::NS_TRANSPORT] eq ""
+                        || [xsearch $content transport -ns $::whiteboard::NS_TRANSPORT -get @encryption] ne ""} {
+                    $self IqError $stanza bad-request
+                    $self SendTerminate $sid failed-transport
+                    $self Close $sid failed
+                    return
+                }
+                $self AckIq $stanza
+                set t [dict get $s timer]
+                if {$t ne ""} { catch {after cancel $t}; dict set Sessions $sid timer "" }
+                set senders [xsearch $content -get @senders]
+                if {$senders in {initiator responder none}} { dict set Sessions $sid senders $senders }
+                dict set Sessions $sid state open
+                dict set Sessions $sid sync synchronized
+                dict set Sessions $sid peer_synced 0
+                $self EmitState $sid
+            }
+            session-terminate {
+                $self AckIq $stanza
+                set why [xsearch $jingle reason * -get tag]
+                set reason [switch -- $why {
+                    decline { string cat declined }
+                    success { string cat ended }
+                    busy { string cat busy }
+                    cancel - timeout - expired { string cat cancelled }
+                    default { string cat [expr {$why eq "" ? "ended" : "failed"}] }
+                }]
+                $self Close $sid $reason
+            }
+            content-modify {
+                $self AckIq $stanza
+                set senders [xsearch $jingle content -get @senders]
+                if {$senders in {both initiator responder none}} {
+                    dict set Sessions $sid senders $senders
+                    $self EmitState $sid
+                }
+            }
+            content-add {
+                # One whiteboard per session (Iris), nothing else here.
+                $self AckIq $stanza
+                set refs [lmap c [xsearch $jingle content] {
+                    list [expr {[xsearch $c -get @creator] eq "responder" ? "responder" : "initiator"}] \
+                        [xsearch $c -get @name]
+                }]
+                $client iq request -type set -to [dict get $s peer] -payload \
+                    [j jingle -ns $::whiteboard::NS_JINGLE -action content-reject -sid $sid {
+                        foreach r $refs { j content -creator [lindex $r 0] -name [lindex $r 1] }
+                        j reason { j incompatible-parameters }
+                    }]
+            }
+            content-remove {
+                $self AckIq $stanza
+                $self Close $sid ended
+            }
+            transport-info - session-info {
+                $self AckIq $stanza
+            }
+            transport-replace {
+                # We never advertise a transport to replace ours with.
+                $self AckIq $stanza
+                $client iq request -type set -to [dict get $s peer] -payload \
+                    [j jingle -ns $::whiteboard::NS_JINGLE -action transport-reject -sid $sid {
+                        j #as-is [$self Content $sid 0]
+                    }]
+            }
+            default {
+                $self IqError $stanza feature-not-implemented
+            }
+        }
+    }
+
+    method OnInitiate {stanza jingle sid from} {
+        if {![$self Enabled] || ![jid valid $from] || [jid resource $from] eq ""} {
+            $self IqError $stanza service-unavailable
+            return
+        }
+        set contents [xsearch $jingle content]
+        set content [lindex $contents 0]
+        set transport [xsearch $content transport -ns $::whiteboard::NS_TRANSPORT -get node]
+        set hosts [lmap h [xsearch $transport host -gather body] {
+            set h [string trim $h]
+            if {$h eq "" || ![jid valid $h]} continue
+            set h
+        }]
+        if {[llength $contents] != 1 || $transport eq "" || ![llength $hosts]
+                || [xsearch $transport -get @encryption] ne ""
+                || ![regexp $::whiteboard::ID_RE $sid]} {
+            $self IqError $stanza bad-request
+            return
+        }
+        set full [jid norm $from]
+        set creator [expr {[xsearch $content -get @creator] eq "responder" ? "responder" : "initiator"}]
+        set name [xsearch $content -get @name]
+        set senders [xsearch $content -get @senders]
+        if {$senders ni {both initiator responder none}} { set senders both }
+        if {[dict exists $Sessions $sid]} {
+            set s [dict get $Sessions $sid]
+            # The session our accepted proposal asked for.
+            if {[dict get $s kind] eq "muc" || [dict get $s jingle] || [dict get $s mine]
+                    || [dict get $s peer] ne $full} {
+                $self IqError $stanza conflict
+                return
+            }
+            $self AckIq $stanza
+            dict set Sessions $sid jingle 1
+            dict set Sessions $sid initiator $full
+            dict set Sessions $sid hosts $hosts
+            dict set Sessions $sid content $name
+            dict set Sessions $sid creator $creator
+            dict set Sessions $sid senders $senders
+            dict set Sessions $sid held $stanza
+            if {[dict get $s state] eq "connecting"} { $self SendAccept $sid }
+            return
+        }
+        # No proposal: a bare session-initiate (Psi's, for a room occupant
+        # or a resource it was told to use).
+        set bare [jid norm [jid bare $full]]
+        set chat $bare
+        if {[$client has muc] && ![catch {$client muc is_joined -jid $bare} in] && $in} {
+            set chat $full
+        } elseif {[$self Stranger $bare $stanza]} {
+            $self IqError $stanza service-unavailable
+            return
+        }
+        if {[$self LiveCount] >= $MAX_LIVE} {
+            $self IqError $stanza resource-constraint
+            return
+        }
+        $self Load
+        $self AckIq $stanza
+        $self NewSession $sid $chat chat from [expr {$chat eq $bare ? $bare : [jid resource $full]}] \
+            peer $full jingle 1 initiator $full hosts $hosts content $name creator $creator \
+            senders $senders held $stanza
+        dict set Sessions $sid timer [after [tacky_offer_timeout_ms $client] [mymethod OnRingTimeout $sid]]
+        $self EmitInvite $sid
+    }
+
+    method AckIq {stanza} {
+        lassign [xsearch $stanza -get {@from @id}] from id
+        set a [list -type result -id $id]
+        if {$from ne ""} { lappend a -to $from }
+        $client write [j iq {*}$a]
+    }
+
+    typevariable JINGLE_ERRORS {
+        out-of-order     {unexpected-request wait}
+        unknown-session  {item-not-found cancel}
+    }
+
+    method IqError {stanza condition} {
+        set jcond ""
+        set type [expr {$condition eq "resource-constraint" ? "wait" : "cancel"}]
+        if {[dict exists $JINGLE_ERRORS $condition]} {
+            set jcond $condition
+            lassign [dict get $JINGLE_ERRORS $condition] condition type
+        }
+        set payload [j error -type $type {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$jcond ne ""} { j $jcond -ns urn:xmpp:jingle:errors:1 }
+        }]
+        $client iq respond -type error -for $stanza -payload $payload
+    }
+
+    # A fresh stream: our full JID may be another, no session survives.
+    method OnFreshStream {args} {
+        dict for {sid s} $Sessions {
+            if {[dict get $s state] eq "closed"} continue
+            if {[dict get $s kind] eq "muc"} {
+                $self Close $sid failed
+            } else {
+                $self Close $sid failed
+            }
+        }
+    }
+
+    # =====================================================================
+    # Rooms
+    # =====================================================================
+
+    method MyNick {sid} {
+        set room [RoomOf [dict get $Sessions $sid chat]]
+        if {[catch {$client muc my_nick -jid $room} nick]} { return "" }
+        return $nick
+    }
+
+    # Our presence in the room names the board while we are on it.
+    method Announce {sid} {
+        set s [dict get $Sessions $sid]
+        set node [j sxe -ns $::whiteboard::NS_SXE -session $sid -name [dict get $s title] {
+            j description -ns $::whiteboard::NS_APP
+        }]
+        catch {$client muc SetPresenceExtension [RoomOf [dict get $s chat]] whiteboard:$sid [list $node]}
+    }
+
+    # Every available presence of a room (muc:presence): the boards an
+    # occupant names.
+    method OnRoomPresence {args} {
+        if {![$self Enabled]} return
+        set room [jid norm [dict get $args -jid]]
+        set nick [dict get $args -nick]
+        if {[dict get $args -self]} return
+        set stanza [dict get $args -stanza]
+        set chat ${room}?join
+        set named {}
+        foreach node [xsearch $stanza sxe -ns $::whiteboard::NS_SXE] {
+            set sid [xsearch $node -get @session]
+            if {![regexp $::whiteboard::ID_RE $sid]} continue
+            # A board of another kind is not ours to show.
+            set d [xsearch $node description -get ns]
+            if {$d ne "" && $d ne $::whiteboard::NS_APP} continue
+            dict set named $sid [string range [xsearch $node -get @name] 0 199]
+        }
+        if {[dict size $named] > 4} { set named [dict create {*}[lrange $named 0 7]] }
+        dict for {sid title} $named {
+            if {[dict exists $Sessions $sid]} {
+                set s [dict get $Sessions $sid]
+                if {[dict get $s chat] ne $chat} continue
+                dict set Sessions $sid announcers $nick 1
+                continue
+            }
+            if {[$self LiveCount] >= $MAX_LIVE} continue
+            $self Load
+            if {[dict exists $Sessions $sid]} continue
+            $self NewSession $sid $chat muc from $nick title $title announcers [dict create $nick 1]
+            $self EmitInvite $sid
+        }
+        # Boards this occupant named before and no longer does.
+        dict for {sid s} $Sessions {
+            if {[dict get $s chat] ne $chat || [dict exists $named $sid]} continue
+            if {[dict exists $s announcers $nick]} { $self Unannounced $sid $nick }
+        }
+    }
+
+    method Unannounced {sid nick} {
+        dict unset Sessions $sid announcers $nick
+        set s [dict get $Sessions $sid]
+        if {[dict size [dict get $s announcers]] == 0 && [dict get $s state] in {invited connecting}} {
+            $self Close $sid ended
+        }
+    }
+
+    method OnOccupantGone {args} {
+        set room [jid norm [dict get $args -jid]]
+        set nick [dict getdef $args -nick ""]
+        set chat ${room}?join
+        dict for {sid s} $Sessions {
+            if {[dict get $s chat] eq $chat && [dict exists $s announcers $nick]} {
+                $self Unannounced $sid $nick
+            }
+        }
+    }
+
+    method OnRoomLeft {args} {
+        set chat "[jid norm [dict get $args -jid]]?join"
+        dict for {sid s} $Sessions {
+            if {[dict get $s chat] eq $chat && [dict get $s state] ne "closed"} {
+                $self Close $sid ended
+            }
+        }
+    }
+}

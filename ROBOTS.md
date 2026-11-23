@@ -2285,6 +2285,23 @@ this device: the server ends the stream, the host decides. No
 `<ClientsChanged>` event: the XEP has no notification, and a host lists
 again (standard XMPP first).
 
+**Whiteboards (2026-11-23, since 1.3.0-rc2, lane WBL).** XEP-0284 boards
+(`whiteboard.tcl` over `sxe.tcl`) are experimental and off unless the
+installation setting `whiteboard_enabled` is "1" (the user's ruling: branch
+first, off by default, a strict sanitiser and bounds on everything from the
+wire). The one-to-one wire is Psi 1.6's, which moved to Jingle in October
+2026 (Iris's `jingle-sxe.cpp`, `docs/jingle-sxe.md`): its old
+`http://jabber.org/protocol/sxe` negotiation is dead and not implemented.
+A whiteboard proposal (a JMI `<propose/>` whose one description is the SVG
+whiteboard's) and a session-initiate with that description are claimed
+from calls.tcl even while off (dropped, refused), so they never ring as a
+call. `#connections` and `#omemo` stay unadvertised until implemented, so
+Psi offers only the message transport. Rooms speak a provisional wire of
+our own made of XEP-0284's elements alone (round-notes WB-PROTOCOL.md 3.4).
+The host sees elements (rids as ids), never records; every value is
+sanitised on the way out (Allowed* in the module), so a board makes no
+client fetch anything.
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries (the

@@ -299,6 +299,9 @@ namespace eval ::tacky::core::wire {
         webxdc {
             send_app send_realtime send_update updates
         }
+        whiteboard {
+            accept decline document edit forget invite leave sessions svg
+        }
         workspaces {
             active dismiss ensure list match move order pin remove select set
             unpin
@@ -948,6 +951,15 @@ namespace eval ::tacky::core::wire {
         webxdc/send_realtime {acc app_id data jid}
         webxdc/send_update {acc app_id jid}
         webxdc/updates {acc app_id jid}
+        whiteboard/accept {acc jid sid}
+        whiteboard/decline {acc jid sid}
+        whiteboard/document {acc jid sid}
+        whiteboard/edit {acc jid ops sid}
+        whiteboard/forget {acc jid sid}
+        whiteboard/invite {acc jid}
+        whiteboard/leave {acc jid sid}
+        whiteboard/sessions {acc}
+        whiteboard/svg {acc jid sid}
         workspaces/dismiss {auto}
         workspaces/ensure {auto}
         workspaces/match {id}
@@ -1138,6 +1150,7 @@ namespace eval ::tacky::core::wire {
         vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
+        whiteboard/edit {ops list_dict}
         workspaces/ensure {filter dict}
         workspaces/move {place int}
         workspaces/order {ids list}
@@ -1755,6 +1768,15 @@ namespace eval ::tacky::core::wire {
         webxdc/send_realtime {acc jid jid jid}
         webxdc/send_update {acc jid jid jid}
         webxdc/updates {acc jid jid jid}
+        whiteboard/accept {acc jid jid jid}
+        whiteboard/decline {acc jid jid jid}
+        whiteboard/document {acc jid jid jid}
+        whiteboard/edit {acc jid jid jid}
+        whiteboard/forget {acc jid jid jid}
+        whiteboard/invite {acc jid jid jid}
+        whiteboard/leave {acc jid jid jid}
+        whiteboard/sessions {acc jid jid jid}
+        whiteboard/svg {acc jid jid jid}
         workspaces/match {acc jid}
         workspaces/move {acc jid jid jid}
         workspaces/pin {acc jid jid jid}

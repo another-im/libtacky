@@ -2705,6 +2705,13 @@ snit::type tacky_calls {
                     && [jid norm $to] ne [jid norm $myJid]} {
                 return 1
             }
+            # A whiteboard's proposal (its one description the SVG
+            # whiteboard's) or a sid whiteboard.tcl holds: never a call.
+            if {![dict exists $Calls $sid] && [$client has whiteboard]
+                    && [$client whiteboard ClaimsJmi $action $child $sid $from]} {
+                $client whiteboard OnJmi $stanza $action $child $sid $from
+                return 1
+            }
             switch -- $action {
                 propose { $self HandleJmiPropose $stanza $sid $from }
                 proceed { $self HandleJmiProceed $stanza $sid $from }
@@ -3691,6 +3698,14 @@ snit::type tacky_calls {
         if {![dict exists $Calls $sid] && [$client has jinglefile]
                 && [$client jinglefile ClaimsJingle $jingle $sid $from]} {
             $client jinglefile OnJingleIq $stanza $jingle $action $sid $from
+            return
+        }
+        # A whiteboard (whiteboard.tcl, since 1.3.0-rc2: an initiate whose
+        # content is urn:xmpp:jingle:apps:svg-whiteboard:0, or a sid that
+        # module holds) is that module's, never a call.
+        if {![dict exists $Calls $sid] && [$client has whiteboard]
+                && [$client whiteboard ClaimsJingle $jingle $sid $from]} {
+            $client whiteboard OnJingleIq $stanza $jingle $action $sid $from
             return
         }
 

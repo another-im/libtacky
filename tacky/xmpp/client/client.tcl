@@ -1343,6 +1343,13 @@ snit::type tacky_type {
                 catch {$client otr OnSetting $key $value}
             }
         }
+        # `whiteboard_enabled`: the features advertised or withdrawn, live
+        # boards left (whiteboard.tcl).
+        if {$key eq "whiteboard_enabled"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client whiteboard OnSetting $key $value}
+            }
+        }
         # `mtproto_enabled`: the feature advertised or withdrawn (mtproto.tcl).
         if {$key eq "mtproto_enabled"} {
             foreach client [info commands "$self.client(*)"] {
