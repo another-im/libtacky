@@ -1181,8 +1181,13 @@ snit::type tacky_message {
         # An anonymous account's archive is not walked: nothing of the
         # account is kept (since 1.3.0-beta7); its rooms are their own.
         set anon [expr {![catch {$client anonymous} a] && $a}]
-        if {!$anon} { $self NeedOwnFeatures }
-        if {$AccountArchive eq "0" || $anon} {
+        if {$anon} {
+            # Taken as an account without one, and not said as a warning.
+            set AccountArchive 0
+        } else {
+            $self NeedOwnFeatures
+        }
+        if {$AccountArchive eq "0"} {
             $self SettleNoArchive [dict create counts {} mins {} floor "" mode forward \
                 run [dict get $CatchupInFlight ""]]
             return
