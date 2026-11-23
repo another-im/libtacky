@@ -146,6 +146,21 @@ Tests
   fork check) and `lock`; a conflict is retried after 2 s and a rate
   refusal backs off (the service's per-session rate). muxvoice is "since
   1.3.0-beta7" (muc2voice in beta6).
+- MLS channels after the joint review (round-notes/muc2-mls/REVIEW-01.md
+  Job 2): a leaf is `unvouched` only on a fact (its credential does not
+  check under the key fetched, it names no device, its JID is missing from
+  the whole participant list) and `gone` only off a fetched device list;
+  a key fetch that fails or times out, a fetch still running or a list
+  not read whole leave the leaf being judged (channel `verifying`, sends
+  held), never reported, the fetch made again (30 s, doubled up to 10
+  min; mls/0 rooms keep such a device too, J2-N2); the participant list
+  is read page by page (RSM, the service's 250-row page) and a JID is
+  judged only against a whole list (J2-N1); the service's rates (mls-1
+  §10a) are kept by a per-service queue: handshakes one per 2 s and 30 a
+  minute, `group-info` 6 a minute, a `resource-constraint` or `wait`
+  refusal backed off with jitter and the IQ sent again (J2-N7); the
+  commit-needed wait grows with the group and yields to a running walk
+  (A7 M2).
 - historyrelay between members of an MLS channel whose
   `history-from-members` is on (mls-1 §10): a member's verified device
   that is vouched in the channel's group is asked for, and answers, that

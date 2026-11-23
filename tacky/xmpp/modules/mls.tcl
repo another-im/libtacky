@@ -141,6 +141,12 @@ snit::type tacky_mls {
     typevariable TICK_MS 3600000
     # How long a lookup waits for the members' OMEMO keys to be pinned.
     typevariable PIN_WAIT_MS 10000
+    # A leaf's key fetch that ended with no key (its server slow or away,
+    # its bundle not published yet) is made again after this long, doubled
+    # each time up to PIN_RETRY_MAX_MS, a little jitter on top: a fetch
+    # that failed is no fact about the device (the REVIEW-01 J2-N2).
+    typevariable PIN_RETRY_MS 30000
+    typevariable PIN_RETRY_MAX_MS 600000
     typevariable FALLBACK "This message is encrypted with MLS, which this app cannot read."
     # Children of a message that stay beside the ciphertext: what the
     # server, the room or the archive needs to see, and the signals with no
@@ -198,8 +204,9 @@ snit::type tacky_mls {
     # rooms evicts only its own).
     variable Waiting {}
     # Bundle fetches for a group's leaves whose OMEMO key is not pinned
-    # here: JID/device -> pending (with its timer) or done (fetched, still
-    # no key: the credential cannot check).
+    # here: JID/device -> pending (with its timer) or done (the fetch ended
+    # with no key: the credential cannot check yet; `tries` so far, `timer`
+    # the retry's, `room` the group asking).
     variable LeafPins {}
     # Messages opened from a leaf whose key was not pinned yet, held until
     # the fetch ends: ciphertext hash -> {got room node jid dev mam}. A
@@ -390,8 +397,11 @@ snit::type tacky_mls {
 
     # Why a leaf's credential binds or not: {ok JID DEV}; {unpinned JID DEV}
     # while the OMEMO key of the device it names is not pinned here and no
-    # fetch of it has ended (it may well check once fetched); {bad JID DEV}
-    # when it does not check under the pinned key, the fetch found none,
+    # fetch of it has ended (it may well check once fetched); {unknown JID
+    # DEV} when a fetch ended and found no key (its server slow or away,
+    # the bundle not published): no fact either way, the fetch is made
+    # again later (PinLeaf) and the device is never reported on it; {bad
+    # JID DEV} only on a fact: it does not check under the key pinned here,
     # or it names no device at all (JID and DEV "").
     method Classify {identity key} {
         set who [$self Bound $identity $key]
@@ -401,7 +411,7 @@ snit::type tacky_mls {
                 || [catch {jid norm $jid} jid]} { return {bad "" ""} }
         if {![catch {$client omemo Fingerprint $jid $dev} fp] && $fp ne ""} { return [list bad $jid $dev] }
         if {[dict exists $LeafPins $jid/$dev] && [dict get $LeafPins $jid/$dev state] eq "done"} {
-            return [list bad $jid $dev]
+            return [list unknown $jid $dev]
         }
         list unpinned $jid $dev
     }
@@ -420,16 +430,34 @@ snit::type tacky_mls {
     method PinLeaves {room} {
         if {$Dev eq "" || ![$self Has $room]} return
         foreach {i state jid dev} [$self LeavesWhy $room] {
-            if {$state eq "unpinned"} { $self PinLeaf $room $jid $dev }
+            if {$state in {unpinned unknown}} { $self PinLeaf $room $jid $dev }
         }
     }
 
+    # Fetch the OMEMO key of $jid's device $dev for a leaf of $room: once
+    # while a fetch is pending; a fetch that ended with no key is made
+    # again when its retry is due (LeafPinned sets it), not before.
     method PinLeaf {room jid dev} {
         set k $jid/$dev
-        if {[dict exists $LeafPins $k]} return
-        dict set LeafPins $k [dict create state pending room $room \
+        set tries 0
+        if {[dict exists $LeafPins $k]} {
+            set p [dict get $LeafPins $k]
+            if {[dict get $p state] ne "done" || [clock milliseconds] < [dict getdef $p retry_at 0]} return
+            catch {after cancel [dict getdef $p timer ""]}
+            set tries [dict getdef $p tries 0]
+        }
+        dict set LeafPins $k [dict create state pending room $room tries $tries \
             timer [after $PIN_WAIT_MS [list catch [mymethod LeafPinned $jid $dev]]]]
         $self PinLeafBy $jid $dev $::xmpp::client::omemo::PROFILES
+    }
+
+    # A fetch that ended with no key is due again: made again for the group
+    # that asked (its end judges the group's leaves again, LeafPinned).
+    method RetryPin {jid dev} {
+        set k $jid/$dev
+        if {![dict exists $LeafPins $k] || [dict get $LeafPins $k state] ne "done"} return
+        if {$Dev eq ""} return
+        $self PinLeaf [dict get $LeafPins $k room] $jid $dev
     }
 
     method PinLeafBy {jid dev profiles} {
@@ -456,7 +484,14 @@ snit::type tacky_mls {
         if {![catch {$client omemo Fingerprint $jid $dev} fp] && $fp ne ""} {
             dict unset LeafPins $k
         } else {
-            dict set LeafPins $k [dict create state done]
+            # No key came: no fact about the device (the review's J2-N2);
+            # asked again later, doubling up to PIN_RETRY_MAX_MS.
+            set tries [dict getdef [dict get $LeafPins $k] tries 0]
+            set wait [expr {min($PIN_RETRY_MS * (1 << min($tries, 10)), $PIN_RETRY_MAX_MS)}]
+            set wait [expr {$wait + int(rand() * ($wait / 4 + 1))}]
+            dict set LeafPins $k [dict create state done room [dict get $LeafPins $k room] \
+                tries [expr {$tries + 1}] retry_at [expr {[clock milliseconds] + $wait}] \
+                timer [after $wait [list catch [mymethod RetryPin $jid $dev]]]]
         }
         set rooms {}
         dict for {hash u} $Unpinned {
@@ -1318,9 +1353,10 @@ snit::type tacky_mls {
             incr count
             if {$i == $own} continue
             set key $jid/$dev
-            if {$state eq "unpinned"} {
-                # Not checked yet, for want of its key here: kept (and not
-                # added twice) until the fetch says.
+            if {$state in {unpinned unknown}} {
+                # Not checked yet, for want of its key here (a fetch that
+                # found none is made again): kept (and not added twice)
+                # until the fetch says.
                 $self PinLeaf $room $jid $dev
                 dict set have $key 1
                 continue
@@ -1859,7 +1895,7 @@ snit::type tacky_mls {
             if {$identity eq $sender} { set key $k; break }
         }
         lassign [$self Classify $sender $key] state jid dev
-        if {$state eq "unpinned"} {
+        if {$state in {unpinned unknown}} {
             # A member whose key this device has not fetched yet (it joined
             # by a welcome and has not spoken, or a commit from the same
             # archive page added it a moment ago): the message is kept and
@@ -2277,7 +2313,7 @@ snit::type tacky_mls {
         foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
             set k $i/$identity
             lassign [$self Classify $identity $key] state jid dev
-            if {$state eq "unpinned"} {
+            if {$state in {unpinned unknown}} {
                 if {[dict exists $suspects $k]} { dict set left $k [dict get $suspects $k] }
                 continue
             }

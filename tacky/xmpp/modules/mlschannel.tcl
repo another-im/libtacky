@@ -70,13 +70,34 @@ snit::type tacky_mls_channel {
     # long at least, one refused for its rate BACKOFF_MS doubled each time.
     typevariable RETRY_MS 2000
     typevariable BACKOFF_MS 5000
+    # The service's rates (mls-1 §10a), kept here so that no burst of ours
+    # is refused (the REVIEW-01 J2-N7): per service (a channel's domain),
+    # handshakes (a commit, a proposal, a <remove/>) at most one per
+    # RATE_GAP_MS and RATE_PER_MIN in RATE_WINDOW_MS, group-info reads
+    # RATE_INFO_PER_MIN in it; a refusal for the rate (resource-constraint,
+    # or any error of type wait) backs the queue off from RATE_BACKOFF_MS,
+    # doubled each time up to RATE_BACKOFF_MAX_MS, jitter on top, and the
+    # IQ goes again, up to RATE_TRIES times before its asker hears the
+    # refusal.
+    typevariable RATE_GAP_MS 2000
+    typevariable RATE_PER_MIN 30
+    typevariable RATE_INFO_PER_MIN 6
+    typevariable RATE_WINDOW_MS 60000
+    typevariable RATE_BACKOFF_MS 5000
+    typevariable RATE_BACKOFF_MAX_MS 300000
+    typevariable RATE_TRIES 6
     # An archive page.
     typevariable PAGE 50
     # A commit of ours the service did not answer in time is dropped.
     typevariable COMMIT_WAIT_MS 30000
     # The commit-needed hint (§5.4): every member may answer; each waits a
-    # moment so that one, not all, commits.
+    # moment so that one, not all, commits: a random wait under
+    # HINT_JITTER_MS, longer in a bigger group (one more HINT_JITTER_MS per
+    # HINT_PER_LEAVES leaves), at most HINT_JITTER_MAX_MS (the A7 review's
+    # M2); a hint that comes while the archive is walked waits for the walk.
     typevariable HINT_JITTER_MS 3000
+    typevariable HINT_JITTER_MAX_MS 15000
+    typevariable HINT_PER_LEAVES 20
     # Stanza ids applied, against a copy of one applied twice (live, then
     # the archive's), per channel.
     typevariable APPLIED_KEEP 512
@@ -85,9 +106,15 @@ snit::type tacky_mls_channel {
     typevariable PIN_WAIT_MS 10000
     # How long a message from a leaf not judged yet waits (A7 b).
     typevariable HOLD_MS 30000
-    # How long a leaf's JID missing from the participant list waits for the
-    # list to be read again.
+    # A participant list that could not be read is asked again after this
+    # long, doubled each time it fails again, up to MEMBERS_GAP_MAX_MS.
     typevariable MEMBERS_GAP_MS 5000
+    typevariable MEMBERS_GAP_MAX_MS 600000
+    # The participant list is read page by page (RSM; the service caps a
+    # page at 250 rows, the REVIEW-01 J2-N1): the page asked for, and how
+    # many pages at most (a list longer than that is read as far as this).
+    typevariable MEMBERS_PAGE 250
+    typevariable MEMBERS_PAGES_MAX 400
     # How long a self-update of the group may wait (PCS, §5.3: daily).
     typevariable DAY_MS 86400000
 
@@ -116,13 +143,27 @@ snit::type tacky_mls_channel {
     # twice) is the same row, never one that does not open (its keys are
     # spent).
     variable OpenedMsgs {}
-    # channel -> {jids {JID 1 ...} at MS asking 0|1}: the channel's
-    # participant list (bare JIDs; an MLS channel is non-anonymous, mls-1
-    # §8), the membership a leaf's JID is checked against.
+    # channel -> {jids {JID 1 ...} since MS at MS asking 0|1 fails N timer
+    # ID}: the channel's participant list (bare JIDs; an MLS channel is
+    # non-anonymous, mls-1 §8), the membership a leaf's JID is checked
+    # against; jids is set only once every page of a read is here (since:
+    # when that read began, at: when it ended), and until then a JID not
+    # seen is unknown, never unvouched (J2-N1).
     variable Members {}
     # channel,JID -> MS: when a leaf's JID was first missing from the list
-    # (it is asked again once before the leaf counts as unvouched).
+    # (a whole list read after that without it makes the leaf unvouched).
     variable Absent {}
+    # {service kind} -> {queue {ITEM ...} sent {MS ...} timer ID backoff MS
+    # until MS}: the IQs waiting for the service's rate (Paced), kind
+    # handshake or info; ITEM {c what payload command onsend tries gen}.
+    variable Pace {}
+    # "channel what" -> N: bumped when the channel's queued IQs of that
+    # kind are dropped (Unqueue), so an answer to an older one is not sent
+    # again.
+    variable Gen {}
+    # channel -> after-id: the wait for our commit's verdict, counted from
+    # when the commit went on the wire.
+    variable CommitTimers {}
     # Application messages opened from a leaf not judged yet (its OMEMO key
     # being fetched, its JID not in the list read so far): hash ->
     # {c node m sender key plain mam until}, shown or dropped once the
@@ -161,6 +202,127 @@ snit::type tacky_mls_channel {
     destructor {
         catch {$client bus unsubscribe $self}
         dict for {c id} $Hints { catch {after cancel $id} }
+        dict for {c id} $CommitTimers { catch {after cancel $id} }
+        dict for {q p} $Pace { catch {after cancel [dict get $p timer]} }
+        dict for {c m} $Members { catch {after cancel [dict get $m timer]} }
+    }
+
+    # -- the service's rates (mls-1 §10a) ---------------------------------------
+
+    # Send an MLS IQ to the channel $c under its service's rate: KIND
+    # handshake (a set: WHAT commit, proposal or remove) or info (the
+    # group-info get). COMMAND hears the answer; ONSEND, when given, runs
+    # as the IQ goes on the wire (a wait counted from then). One refused
+    # for the rate goes again by itself (Answered).
+    method Paced {kind what c payload command {onsend ""}} {
+        set q [$self PaceKey $kind $c]
+        set item [dict create c $c what $what payload $payload command $command onsend $onsend \
+            tries 0 gen [dict getdef $Gen "$c $what" 0]]
+        dict set Pace $q queue [concat [dict getdef [dict getdef $Pace $q {}] queue {}] [list $item]]
+        $self Pump $q
+    }
+
+    method PaceKey {kind c} {
+        if {[catch {jid domain $c} svc] || $svc eq ""} { set svc $c }
+        list $svc $kind
+    }
+
+    # Send what the queue holds as the rate allows; a pump timer waits for
+    # the next slot.
+    method Pump {q} {
+        if {[dict exists $Pace $q timer]} return
+        while {[llength [dict getdef [dict getdef $Pace $q {}] queue {}]]} {
+            set now [clock milliseconds]
+            set wait [$self PaceWait $q $now]
+            if {$wait > 0} {
+                dict set Pace $q timer [after $wait [mymethod Pumped $q]]
+                return
+            }
+            set queue [lassign [dict get $Pace $q queue] item]
+            dict set Pace $q queue $queue
+            dict set Pace $q sent [concat [dict getdef [dict get $Pace $q] sent {}] [list $now]]
+            set type [expr {[lindex $q 1] eq "info" ? "get" : "set"}]
+            if {[catch {$client iq request -type $type -to [dict get $item c] \
+                    -payload [dict get $item payload] -command [mymethod Answered $q $item]} err]} {
+                # Not sent at all (no stream): the asker hears a refusal.
+                jlog warn "mls: [dict get $item c]: a [dict get $item what] was not sent: $err"
+                catch {{*}[dict get $item command] [j iq -type error -from [dict get $item c] {
+                    j error -type cancel {
+                        j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                        j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $err
+                    }
+                }]}
+                continue
+            }
+            if {[dict get $item onsend] ne ""} { catch {{*}[dict get $item onsend]} }
+        }
+    }
+
+    method Pumped {q} {
+        dict unset Pace $q timer
+        $self Pump $q
+    }
+
+    # How long the queue's next IQ waits: the back-off a refusal set, the
+    # minute's count, and for handshakes the gap since the last.
+    method PaceWait {q now} {
+        set p [dict getdef $Pace $q {}]
+        set kind [lindex $q 1]
+        set sent [lmap t [dict getdef $p sent {}] { if {$now - $t >= $RATE_WINDOW_MS} continue; set t }]
+        dict set Pace $q sent $sent
+        set wait [expr {[dict getdef $p until 0] - $now}]
+        set perMin [expr {$kind eq "info" ? $RATE_INFO_PER_MIN : $RATE_PER_MIN}]
+        if {[llength $sent] >= $perMin} {
+            set wait [expr {max($wait, [lindex $sent end-[expr {$perMin - 1}]] + $RATE_WINDOW_MS - $now)}]
+        }
+        if {$kind ne "info" && [llength $sent]} {
+            set wait [expr {max($wait, [lindex $sent end] + $RATE_GAP_MS - $now)}]
+        }
+        expr {max($wait, 0)}
+    }
+
+    # The service's answer: one refused for the rate (resource-constraint,
+    # or type wait) backs the queue off and goes again, unless its channel
+    # dropped it meanwhile (Unqueue) or it was tried RATE_TRIES times; any
+    # other answer goes to the asker.
+    method Answered {q item stanza} {
+        set err [expr {[xsearch $stanza -get @type] ne "result"}]
+        if {$err} {
+            set cond [dict get [stanza_error $stanza] condition]
+            if {[xsearch $stanza error -get @type] eq "wait" || $cond eq "resource-constraint"} {
+                set back [expr {min(max($RATE_BACKOFF_MS, 2 * [dict getdef [dict get $Pace $q] backoff 0]), $RATE_BACKOFF_MAX_MS)}]
+                dict set Pace $q backoff $back
+                set back [expr {$back + int(rand() * ($back / 4 + 1))}]
+                dict set Pace $q until [expr {[clock milliseconds] + $back}]
+                dict incr item tries
+                set c [dict get $item c]
+                if {[dict get $item tries] < $RATE_TRIES
+                        && [dict get $item gen] == [dict getdef $Gen "$c [dict get $item what]" 0]} {
+                    jlog inform "mls: $c: the service asked for a wait on our [dict get $item what] ($cond); again in $back ms"
+                    dict set Pace $q queue [linsert [dict getdef [dict get $Pace $q] queue {}] 0 $item]
+                    $self Pump $q
+                    return
+                }
+            }
+        } else {
+            dict set Pace $q backoff 0
+        }
+        if {[catch {{*}[dict get $item command] $stanza} err]} {
+            jlog warn "mls: [dict get $item c]: the answer to our [dict get $item what]: $err"
+        }
+    }
+
+    # Drop the channel's IQs still waiting for the rate (all, or of the
+    # kinds WHATS): the group they were made for is gone (a rejoin, a
+    # leave) or their wait is over.
+    method Unqueue {c {whats {commit proposal remove info}}} {
+        foreach w $whats { dict incr Gen "$c $w" }
+        dict for {q p} $Pace {
+            dict set Pace $q queue [lmap it [dict getdef $p queue {}] {
+                if {[dict get $it c] eq $c && [dict get $it what] in $whats} continue
+                set it
+            }]
+        }
     }
 
     # -- the store ---------------------------------------------------------------
@@ -309,6 +471,7 @@ snit::type tacky_mls_channel {
     # MLS turned off for the channel: the group goes; the channel is a
     # plaintext one again (its chat stays).
     method Off {c} {
+        $self Unqueue $c
         set g [$self Get $c group]
         if {$g ne ""} { catch {tacky::mls::call delete [$mls Device] [binary decode base64 $g]} }
         $self Set $c state off joined -1 group "" removed 0
@@ -325,6 +488,7 @@ snit::type tacky_mls_channel {
     # the user's confirmation (the A7 review's H3, mls-1 §9).
     method Lock {c why info} {
         if {[$self Get $c state] eq "locked"} return
+        $self Unqueue $c
         jlog warn "mls: $c: its encryption was [expr {$why eq "off" ? "turned off" : "replaced"}]; locked until the user confirms"
         $self Set $c state locked lock $why pending $info error [expr {$why eq "off"
             ? "Encryption was turned off by the owner" : "The channel's encryption group was replaced"}]
@@ -386,13 +550,17 @@ snit::type tacky_mls_channel {
     }
 
     # A leaf's verdict: {VERDICT JID DEV}, VERDICT ok, unpinned (being
-    # judged), untrusted (its credential checks but this device's own trust
-    # policy declines it: our sends hold, the rows are marked, nobody is
-    # asked to remove it; the A7 review's H2), gone (off its JID's device
-    # list) or bad (the credential does not verify, names no device, or its
-    # JID is not in the channel's participant list).
+    # judged: its key fetched, or a fetch that found none made again later,
+    # or its JID not read in the whole participant list yet; never
+    # reported, the REVIEW-01 J2-N1 and J2-N2), untrusted (its credential
+    # checks but this device's own trust policy declines it: our sends
+    # hold, the rows are marked, nobody is asked to remove it; the A7
+    # review's H2), gone (off its JID's fetched device list) or bad (the
+    # credential does not verify under the key fetched, names no device,
+    # or its JID is not in the whole participant list read).
     method Verdict {c identity key} {
         lassign [$mls Classify $identity $key] state jid dev
+        if {$state eq "unknown"} { set state unpinned }
         if {$state eq "ok" && ![$mls Allowed $jid $dev]} {
             set state [expr {[$mls Gone $jid $dev] ? "gone" : "untrusted"}]
         }
@@ -406,8 +574,11 @@ snit::type tacky_mls_channel {
     }
 
     # Whether $jid is in the channel's participant list (mls-1 §8): ok, no,
-    # or wait while the list is read (a JID missing from it is asked again
-    # once before it counts as no). Our own JID always is.
+    # or wait while the list is read. Only a whole list counts (every page
+    # of it here): a JID missing from one is asked again, and it is no
+    # member only when a whole read begun after it was first missed lacks
+    # it; a list that cannot be read leaves it unknown (wait), never
+    # unvouched (the REVIEW-01 J2-N1). Our own JID always is.
     method Member {c jid} {
         if {$jid eq [$self Me]} { return ok }
         set m [dict getdef $Members $c {}]
@@ -419,36 +590,59 @@ snit::type tacky_mls_channel {
             dict unset Absent $c,$jid
             return ok
         }
-        set now [clock milliseconds]
         if {![dict exists $Absent $c,$jid]} {
-            dict set Absent $c,$jid $now
+            dict set Absent $c,$jid [clock milliseconds]
             $self ReadMembers $c
             return wait
         }
-        if {[dict get $m at] > [dict get $Absent $c,$jid]} { return no }
-        if {$now - [dict get $Absent $c,$jid] > $MEMBERS_GAP_MS} {
-            # The list never came back: the JID is not shown to be a member.
-            return no
-        }
+        if {[dict get $m since] >= [dict get $Absent $c,$jid]} { return no }
         $self ReadMembers $c
         return wait
     }
 
     # The channel's participant list, asked at the channel's JID (else
-    # its room's); every leaf judged again once it is here.
+    # its room's), page after page; every leaf judged again once the whole
+    # of it is here. One read at a time; one that failed is asked again
+    # after a while (MEMBERS_GAP_MS, doubled while it keeps failing).
     method ReadMembers {c} {
-        if {[dict getdef [dict getdef $Members $c {}] asking 0]} return
+        set m [dict getdef $Members $c {}]
+        if {[dict getdef $m asking 0] || [dict exists $m timer]} return
         dict set Members $c asking 1
-        if {[catch {$client mux participants -room $c -max 1000 \
-                -command [mymethod OnMembers $c $c] -onerror [mymethod OnMembersFailed $c]} err]} {
-            $self OnMembersFailed $c $err
+        dict set Members $c began [clock milliseconds]
+        $self ReadPages $c {} "" [mymethod OnMembers $c $c] [mymethod OnMembersFailed $c]
+    }
+
+    # The participant list of $target, page by page (RSM: the service's
+    # page cap, J2-N1), ROWS the pages so far; COMMAND hears
+    # {participants ROWS} once the whole list is here, ONERROR a text.
+    method ReadPages {target rows after command onerror} {
+        if {[catch {$client mux participants -room $target -max $MEMBERS_PAGE -after $after \
+                -command [mymethod OnPage $target $rows $after $command $onerror] -onerror $onerror} err]} {
+            {*}$onerror $err
         }
+    }
+
+    method OnPage {target rows after command onerror result} {
+        set got [dict getdef $result participants {}]
+        set rows [concat $rows $got]
+        set last [dict getdef $result last ""]
+        set count [dict getdef $result count -1]
+        set page [dict create first [dict getdef $result first ""] last $last \
+            count [expr {$count < 0 ? "" : $count}]]
+        if {[llength $got] && $last ne "" && $last ne $after && [::tacky::rsm::more $page [llength $rows]]
+                && [llength $rows] < $MEMBERS_PAGE * $MEMBERS_PAGES_MAX} {
+            $self ReadPages $target $rows $last $command $onerror
+            return
+        }
+        {*}$command [dict create participants $rows]
     }
 
     # Every channel's participant list read again (a member's change
     # told by the room, and the suites).
     method ReadMembersAgain {} {
         foreach c [dict keys $Members] {
+            catch {after cancel [dict getdef [dict get $Members $c] timer ""]}
+            dict unset Members $c timer
             dict set Members $c asking 0
             $self ReadMembers $c
         }
@@ -456,14 +650,28 @@ snit::type tacky_mls_channel {
 
     method OnMembersFailed {c text} {
         set room [$self Get $c room]
-        if {$room ne "" && $room ne $c && ![catch {$client mux participants -room $room -max 1000 \
-                -command [mymethod OnMembers $c $room] -onerror [mymethod OnMembersGone $c]}]} return
+        if {$room ne "" && $room ne $c} {
+            $self ReadPages $room {} "" [mymethod OnMembers $c $room] [mymethod OnMembersGone $c]
+            return
+        }
         $self OnMembersGone $c $text
     }
 
+    # The list could not be read: what is known stays, the unknown stay
+    # unknown, and it is asked again later.
     method OnMembersGone {c text} {
         jlog inform "mls: $c: its participant list was not read: $text"
+        set fails [dict getdef [dict getdef $Members $c {}] fails 0]
+        set wait [expr {min($MEMBERS_GAP_MS * (1 << min($fails, 10)), $MEMBERS_GAP_MAX_MS)}]
         dict set Members $c asking 0
+        dict set Members $c fails [expr {$fails + 1}]
+        dict set Members $c timer [after $wait [mymethod MembersAgain $c]]
+    }
+
+    method MembersAgain {c} {
+        dict unset Members $c timer
+        if {![dict exists $Channels $c]} return
+        $self ReadMembers $c
     }
 
     method OnMembers {c from result} {
@@ -476,7 +684,8 @@ snit::type tacky_mls_channel {
             if {$occ ne "" && [dict exists $p jid]} { dict set occs $occ [dict get $p jid] }
             if {$occ ne "" && [dict getdef $p nick ""] ne ""} { dict set nicks $occ [dict get $p nick] }
         }
-        dict set Members $c [dict create jids $jids at [clock milliseconds] asking 0]
+        set began [dict getdef [dict getdef $Members $c {}] began 0]
+        dict set Members $c [dict create jids $jids since $began at [clock milliseconds] asking 0 fails 0]
         dict set Occupants $c $occs
         set byJid {}
         foreach p [dict getdef $result participants {}] {
@@ -643,9 +852,9 @@ snit::type tacky_mls_channel {
 
     # The owner asks the service to remove a leaf (§5.4 <remove/>).
     method Remove {c leaf reason command onerror} {
-        $client iq request -type set -to $c -payload [j remove -ns $NS -leaf $leaf {
+        $self Paced handshake remove $c [j remove -ns $NS -leaf $leaf {
             if {$reason ne ""} { j reason -body $reason }
-        }] -command [list apply {{self command onerror stanza} {
+        }] [list apply {{self command onerror stanza} {
             if {[xsearch $stanza -get @type] eq "result"} {
                 if {$command ne ""} { {*}$command "" }
             } elseif {$onerror ne ""} {
@@ -681,8 +890,7 @@ snit::type tacky_mls_channel {
             $self Fail $c "The channel needs features this app lacks: [join $missing {, }]"
             return
         }
-        $client iq request -type get -to $c -payload [j group-info -ns $NS] \
-            -command [mymethod OnGroupInfo $c $tries]
+        $self Paced info info $c [j group-info -ns $NS] [mymethod OnGroupInfo $c $tries]
     }
 
     method Fail {c text} {
@@ -734,10 +942,8 @@ snit::type tacky_mls_channel {
         set unpinned {}
         foreach {i identity key} $leaves {
             lassign [$mls Classify $identity $key] state jid dev
-            if {$state eq "unpinned"} {
-                lappend unpinned $jid $dev
-                $mls PinLeaf $c $jid $dev
-            }
+            if {$state in {unpinned unknown}} { $mls PinLeaf $c $jid $dev }
+            if {$state eq "unpinned"} { lappend unpinned $jid $dev }
         }
         if {[llength $unpinned] && $tries >= 0} {
             # Read again once the keys are fetched (or the wait is over).
@@ -793,10 +999,10 @@ snit::type tacky_mls_channel {
         set commit [lindex $got 0]
         set after [lindex [tacky::mls::call group_info $d $g 1] 0]
         $mls Save
-        $client iq request -type set -to $c -payload [j commit -ns $NS -epoch $epoch {
+        $self Paced handshake commit $c [j commit -ns $NS -epoch $epoch {
             j message -body [binary encode base64 $commit]
             j group-info -body [binary encode base64 $after]
-        }] -command [mymethod OnJoinVerdict $c $epoch $tries]
+        }] [mymethod OnJoinVerdict $c $epoch $tries]
     }
 
     method OnJoinVerdict {c epoch tries stanza} {
@@ -838,9 +1044,9 @@ snit::type tacky_mls_channel {
         }
         set info [lindex [tacky::mls::call group_info $d $g 1] 0]
         $mls Save
-        $client iq request -type set -to $c -payload [j commit -ns $NS -epoch 0 {
+        $self Paced handshake commit $c [j commit -ns $NS -epoch 0 {
             j group-info -body [binary encode base64 $info]
-        }] -command [mymethod OnCreated $c]
+        }] [mymethod OnCreated $c]
     }
 
     method OnCreated {c stanza} {
@@ -904,10 +1110,11 @@ snit::type tacky_mls_channel {
         set d [$mls Device]
         set g [$self GroupId $c]
         set epoch [lindex [tacky::mls::call epoch $d $g] 0]
+        $self Unqueue $c
         if {![catch {tacky::mls::call self_remove $d $g} got]} {
-            $client iq request -type set -to $c -payload [j proposal -ns $NS -epoch $epoch {
+            $self Paced handshake proposal $c [j proposal -ns $NS -epoch $epoch {
                 j message -body [binary encode base64 [lindex $got 0]]
-            }] -command [list apply {{args} {}}]
+            }] [list apply {{args} {}}]
         }
         catch {tacky::mls::call delete $d $g}
         $mls Save
@@ -970,9 +1177,9 @@ snit::type tacky_mls_channel {
         foreach {i jid dev reason} $bad {
             if {[dict exists $rep $epoch/$i]} continue
             dict set rep $epoch/$i 1
-            $client iq request -type set -to $c -payload [j remove -ns $NS -leaf $i {
+            $self Paced handshake remove $c [j remove -ns $NS -leaf $i {
                 j reason -body $reason
-            }] -command [list apply {{args} {}}]
+            }] [list apply {{args} {}}]
             jlog warn "mls: $c holds an unvouched device (leaf $i, $jid/$dev): asked out"
             $self Notice $c unvouched [dict create jid $jid device [expr {$dev eq "" ? 0 : $dev}] leaf $i]
         }
@@ -1348,13 +1555,20 @@ snit::type tacky_mls_channel {
     # may commit them; each waits a moment, and the first wins.
     method OnHint {c} {
         if {![$self Has $c] || [dict exists $Busy $c] || [dict exists $Hints $c]} return
-        set wait [expr {int(rand() * $HINT_JITTER_MS)}]
+        set leaves [expr {[llength [tacky::mls::call leaves [$mls Device] [$self GroupId $c]]] / 3}]
+        set span [expr {min($HINT_JITTER_MS * (1 + $leaves / $HINT_PER_LEAVES), $HINT_JITTER_MAX_MS)}]
+        set wait [expr {int(rand() * $span)}]
         dict set Hints $c [after $wait [mymethod CommitHeld $c]]
     }
 
     method CommitHeld {c} {
         dict unset Hints $c
         if {![$self Has $c] || [dict exists $Busy $c]} return
+        if {[dict exists $Walks $c]} {
+            # The walk brings what was missed first; the hint waits for it.
+            $self OnHint $c
+            return
+        }
         set d [$mls Device]
         set g [$self GroupId $c]
         if {[lindex [tacky::mls::call pending_proposals $d $g] 0] == 0} return
@@ -1375,16 +1589,23 @@ snit::type tacky_mls_channel {
         lassign $got commit welcome info
         dict set Busy $c commit
         $mls Save
-        $client iq request -type set -to $c -payload [j commit -ns $NS -epoch $epoch {
+        $self Paced handshake commit $c [j commit -ns $NS -epoch $epoch {
             j message -body [binary encode base64 $commit]
             j group-info -body [binary encode base64 $info]
-        }] -command [mymethod OnCommitVerdict $c $epoch]
-        after $COMMIT_WAIT_MS [list catch [mymethod CommitTimedOut $c $epoch]]
+        }] [mymethod OnCommitVerdict $c $epoch] [mymethod CommitSent $c $epoch]
+    }
+
+    # Our commit went on the wire: its verdict is waited for from now.
+    method CommitSent {c epoch} {
+        catch {after cancel [dict getdef $CommitTimers $c ""]}
+        dict set CommitTimers $c [after $COMMIT_WAIT_MS [list catch [mymethod CommitTimedOut $c $epoch]]]
     }
 
     method OnCommitVerdict {c epoch stanza} {
         if {[dict getdef $Busy $c ""] ne "commit"} return
         dict unset Busy $c
+        catch {after cancel [dict getdef $CommitTimers $c ""]}
+        dict unset CommitTimers $c
         set d [$mls Device]
         set g [$self GroupId $c]
         if {[xsearch $stanza -get @type] eq "result"} {
@@ -1414,8 +1635,10 @@ snit::type tacky_mls_channel {
     }
 
     method CommitTimedOut {c epoch} {
+        dict unset CommitTimers $c
         if {[dict getdef $Busy $c ""] ne "commit"} return
         dict unset Busy $c
+        $self Unqueue $c commit
         catch {tacky::mls::call discard_keeping [$mls Device] [$self GroupId $c] 0}
         $mls Save
         $self Walk $c
@@ -1434,6 +1657,7 @@ snit::type tacky_mls_channel {
 
     # The group moved on without us: dropped, and joined again.
     method Rejoin {c} {
+        $self Unqueue $c
         catch {tacky::mls::call delete [$mls Device] [$self GroupId $c]}
         $mls Save
         $self Set $c joined -1
@@ -1559,7 +1783,7 @@ snit::type tacky_mls_channel {
             if {$state eq "ok"} {
                 set member [$self Member $c $jid]
                 if {$member eq "wait" && !$over} continue
-            } elseif {$state eq "unpinned" && !$over} {
+            } elseif {$state in {unpinned unknown} && !$over} {
                 continue
             }
             dict unset HeldMsgs $hash
@@ -1852,8 +2076,7 @@ snit::type tacky_mls_channel {
     }
 
     method LearnNicks {room} {
-        catch {$client mux participants -room $room -max 500 -command [mymethod OnNicks $room] \
-            -onerror [list apply {{args} {}}]}
+        catch {$self ReadPages $room {} "" [mymethod OnNicks $room] [list apply {{args} {}}]}
     }
 
     method OnNicks {room result} {

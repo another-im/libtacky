@@ -54,6 +54,19 @@ proc mlsc_until {script} {
     }
 }
 
+# As mlsc_until, the fake PEP service (drafts_harness) answering too: for a
+# wait on a key fetch made by the channel itself.
+proc mlsc_until_pep {script} {
+    set end [expr {[clock milliseconds] + 10000}]
+    while {![uplevel 1 [list expr $script]]} {
+        if {[clock milliseconds] > $end} { error "never: $script" }
+        update
+        ds_run
+        catch {::drafts_srv answer ::drafts_probe_c $::acc}
+        after 2
+    }
+}
+
 proc mlsc_settle {} {
     for {set i 0} {$i < 30} {incr i} { update; ds_run; after 1 }
     ::drafts_h::settle $::acc
@@ -95,6 +108,14 @@ proc ds_reset {} {
     set ::ds(purged) 0
     set ::ds(commit_at) {}
     set ::ds(mls) 1
+    # The participant list's page cap (0: one page, no RSM, as before the
+    # paging), whether a page after the first is left unanswered (the
+    # service slow), when each <remove/> came, and the conditions the next
+    # group-info gets (type wait) instead of the group.
+    set ::ds(page) 0
+    set ::ds(hold_after) 0
+    set ::ds(remove_at) {}
+    set ::ds(refuse_info) {}
 }
 
 proc ds_info {} {
@@ -134,10 +155,10 @@ proc ds_result {iq {node ""}} {
         -id [xsearch $iq -get @id] { if {$node ne ""} { j #as-is $node } }]
 }
 
-proc ds_error {iq cond {extra ""}} {
+proc ds_error {iq cond {extra ""} {type cancel}} {
     $::_client conn feed [j iq -type error -from [xsearch $iq -get @to] -to $::acc/phone \
         -id [xsearch $iq -get @id] {
-            j error -type cancel {
+            j error -type $type {
                 j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
                 if {$extra ne ""} { j #as-is $extra }
             }
@@ -206,19 +227,42 @@ proc ds_run {} {
         if {$to ni [list $::CH $::ROOM]} continue
         set id [xsearch $st -get @id]
         if {$id in $::ds(answered)} continue
-        lappend ::ds(answered) $id
         set p [lindex [dict get $st children] 0]
         set tag [dict get $p tag]
+        if {$tag eq "participants" && $::ds(hold_after) && [xsearch $p set after -get body] ne ""} continue
+        lappend ::ds(answered) $id
         if {$to eq $::ROOM} {
             ds_room $st $p $tag
             continue
         }
         switch -- $tag {
             participants {
+                # The whole list, or (page > 0) the page after <after/>
+                # with RSM's <last/> and <count/>, as the component answers.
+                set after [lindex [xsearch $p set after -get body] 0]
+                set rows {}
+                set n 0
+                foreach jid $::ds(members) {
+                    lappend rows occ[incr n] $jid
+                }
+                set from 0
+                if {$after ne ""} {
+                    set from [expr {[lsearch -exact $rows $after] / 2 + 1}]
+                }
+                set page [expr {$::ds(page) > 0 ? $::ds(page) : [llength $rows] / 2}]
+                set out [lrange $rows [expr {2 * $from}] [expr {2 * ($from + $page) - 1}]]
                 ds_result $st [j participants -ns https://ns.another.im/mux/0 {
-                    set n 0
-                    foreach jid $::ds(members) {
-                        j participant -occupant-id occ[incr n] -nick [lindex [split $jid @] 0] -jid $jid
+                    foreach {occ jid} $out {
+                        j participant -occupant-id $occ -nick [lindex [split $jid @] 0] -jid $jid
+                    }
+                    if {$::ds(page) > 0} {
+                        j set -ns http://jabber.org/protocol/rsm {
+                            if {[llength $out]} {
+                                j first -body [lindex $out 0]
+                                j last -body [lindex $out end-1]
+                            }
+                            j count -body [llength $::ds(members)]
+                        }
                     }
                 }]
             }
@@ -227,6 +271,12 @@ proc ds_run {} {
                 ds_result $st [ds_info]
             }
             group-info {
+                if {[llength $::ds(refuse_info)]} {
+                    set cond [lindex $::ds(refuse_info) 0]
+                    set ::ds(refuse_info) [lrange $::ds(refuse_info) 1 end]
+                    ds_error $st $cond "" wait
+                    continue
+                }
                 if {!$::ds(state)} { ds_error $st item-not-found; continue }
                 ds_result $st [j group-info -ns $::NS1 -epoch $::ds(epoch) -tree inline \
                     -body [binary encode base64 $::ds(gi)]]
@@ -266,6 +316,7 @@ proc ds_run {} {
             }
             remove {
                 lappend ::ds(removes) [list [xsearch $p -get @leaf] [xsearch $p reason -get body]]
+                lappend ::ds(remove_at) [clock milliseconds]
                 ds_result $st
             }
             default { ds_error $st feature-not-implemented }
@@ -513,6 +564,8 @@ test mlsc-an-unvouched-leaf-holds-every-send-and-is-reported {a leaf whose crede
         $::_client mls channel_join -jid $CH
         mlsc_until {[dict get [mlsc_status] state] eq "compromised"}
         $::_client write [j message -to $CH -type groupchat -id g1 { j body -body "not to a ghost" }]
+        # The <remove/> keeps the service's rate after the join's commit (§10a).
+        mlsc_until {[llength $::ds(removes)] == 1}
         mlsc_settle
         list [llength [mlsc_apps]] [dict get [mlsc_status] unvouched] $::ds(removes) \
             [lsort [lmap m [$::_client mls channel_members -jid $CH] { dict get $m vouched }]]
@@ -706,6 +759,7 @@ test mlsc-a-leaf-not-in-the-participant-list-is-unvouched {a leaf whose credenti
         mlsc_follow [list $peer]
         $::_client mls channel_join -jid $CH
         mlsc_until {[dict get [mlsc_status] state] eq "compromised"}
+        mlsc_until {[llength $::ds(removes)] == 1}
         mlsc_settle
         set before [list [dict get [mlsc_status] unvouched] $::ds(removes)]
         lappend ::ds(members) bob@example.com
@@ -815,7 +869,8 @@ test mlsc-leave-sends-a-self-remove {leaving the channel's group sends a SelfRem
         $::_client mls channel_join -jid $CH
         mlsc_until {[dict get [mlsc_status] state] eq "ready"}
         $::_client mls channel_leave -jid $CH
-        mlsc_settle
+        # The SelfRemove keeps the service's rate after the join's commit (§10a).
+        mlsc_until {[llength [mlsc_written proposal $NS1]] == 1}
         set p [lindex [mlsc_written proposal $NS1] 0]
         list [xsearch [lindex [dict get $p children] 0] -get @epoch] [dict get [mlsc_status] state] \
             [dict get [mlsc_status] devices]
@@ -859,6 +914,27 @@ proc mlsc_ready_with {peers} {
 }
 
 proc mlsc_removes_asked {} { llength $::ds(removes) }
+
+# An MLS device of another account, $jid's OMEMO device $dev, its bundle
+# on its server; its key fetched here when $fetch is 1 (else left for the
+# channel's own fetch).
+proc mlsc_foreign {jid dev {fetch 1}} {
+    set o [::drafts_h::other $jid $dev]
+    if {$fetch} {
+        catch {$::_client omemo FetchDevicelist $jid legacy}
+        mlsc_settle
+        catch {$::_client omemo FetchBundle $jid $dev legacy}
+        mlsc_settle
+        mlsc_until {[$::_client omemo Fingerprint $jid $dev] ne ""}
+    }
+    lassign [mls new ""] d
+    lappend ::mlsc_peers $d
+    set key [lindex [mls signature_key $d] 0]
+    set sig [[dict get $o h] sign [binary format a*ca*ca*ca* $::NS0 0 $jid 0 $dev 0 $key]]
+    mls set_identity $d "$jid/$dev/[binary encode base64 $sig]"
+    set ::mlsc_dev($d) [list $jid $dev]
+    return $d
+}
 
 # An MLS device of bob@example.com (OMEMO device 555), its key pinned here.
 proc mlsc_bob {} {
@@ -1071,5 +1147,110 @@ test mlsc-a7-a-conflict-is-tried-again-after-the-services-rate {a join refused f
         mlsc_until {[dict get [mlsc_status] state] eq "ready"}
         expr {[lindex $::ds(commit_at) 1] - [lindex $::ds(commit_at) 0] >= 2000}
     } -result 1
+
+# ---- the REVIEW-01 fixes (J2-N1, J2-N2, J2-N7) ------------------------------------------
+
+test mlsc-r1-n2-a-key-fetch-that-fails-is-no-fact {a leaf whose device's OMEMO bundle cannot be fetched (its server away: remote-server-timeout) is not unvouched: the channel is verifying, our sends are held and nothing is asked of the service; the fetch is made again later, and once the server answers the leaf checks, the channel is ready and the held message goes} \
+    -constraints mls {*}$mlsc_env -body {
+        set retry $::tacky_mls::PIN_RETRY_MS
+        set ::tacky_mls::PIN_RETRY_MS 200
+        try {
+            mlsc_up
+            set peer [mlsc_peer [mlsc_other 777]]
+            set bob [mlsc_foreign bob@slow.example.org 555 0]
+            lappend ::ds(members) bob@slow.example.org
+            ::drafts_srv unreachable slow.example.org
+            mlsc_peer_creates $peer
+            mlsc_peer_joins $bob 0
+            mlsc_follow [list $peer]
+            $::_client mls channel_join -jid $CH
+            mlsc_until_pep {[dict get [mlsc_status] state] in {verifying ready compromised}}
+            mlsc_settle
+            $::_client write [j message -to $CH -type groupchat -id s1 { j body -body "for bob too" }]
+            mlsc_settle
+            set before [list [dict get [mlsc_status] state] [mlsc_removes_asked] [llength [mlsc_apps]]]
+            ::drafts_srv reachable slow.example.org
+            mlsc_until_pep {[dict get [mlsc_status] state] eq "ready"}
+            mlsc_settle
+            list {*}$before [dict get [mlsc_status] state] [mlsc_removes_asked] [llength [mlsc_apps]] \
+                [dict get [mlsc_status] people]
+        } finally {
+            set ::tacky_mls::PIN_RETRY_MS $retry
+            catch {::drafts_srv reachable slow.example.org}
+        }
+    } -result {verifying 0 0 ready 0 1 2}
+
+test mlsc-r1-n1-the-participant-list-is-read-whole {the participant list is read page by page (the service caps a page at 250): a member whose JID is on a later page is a member; while a page is still to come the leaf is unknown (verifying, nothing asked), never unvouched} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        set bob [mlsc_foreign bob@example.com 555]
+        set ::ds(members) [list $acc carol@example.com dave@example.com bob@example.com]
+        set ::ds(page) 2
+        set ::ds(hold_after) 1
+        mlsc_peer_creates $peer
+        mlsc_peer_joins $bob 0
+        mlsc_follow [list $peer]
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] in {verifying ready compromised}}
+        mlsc_settle
+        set held [list [dict get [mlsc_status] state] [mlsc_removes_asked]]
+        set ::ds(hold_after) 0
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        set pages [llength [mlsc_written participants https://ns.another.im/mux/0]]
+        list {*}$held [dict get [mlsc_status] state] [mlsc_removes_asked] [dict get [mlsc_status] people] \
+            [expr {$pages >= 2}]
+    } -result {verifying 0 ready 0 2 1}
+
+test mlsc-r1-n7-the-removes-asked-keep-the-services-rate {two unvouched leaves are asked out one <remove/> at a time, 2 s apart at least (mls-1 §10a: one handshake per 2 s), not in a burst} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set o777 [mlsc_other 777]
+        set peer [mlsc_peer $o777]
+        set ghost1 [mlsc_peer [mlsc_other 778] $o777]
+        set ghost2 [mlsc_peer [mlsc_other 779] $o777]
+        mlsc_peer_creates $peer
+        mlsc_peer_joins $ghost1 0
+        mlsc_follow [list $peer]
+        mlsc_peer_joins $ghost2 0
+        mlsc_follow [list $peer $ghost1]
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "compromised"}
+        mlsc_until {[llength $::ds(removes)] == 2}
+        list [lsort [lmap r $::ds(removes) { lindex $r 1 }]] \
+            [expr {[lindex $::ds(remove_at) 1] - [lindex $::ds(remove_at) 0] >= 1900}]
+    } -result {{unvouched unvouched} 1}
+
+test mlsc-r1-n7-a-group-info-refused-for-the-rate-is-asked-again {the service's resource-constraint (type wait) on our group-info is no dead end: the read is made again after a back-off and the join goes through} \
+    -constraints mls {*}$mlsc_env -body {
+        set back $::tacky_mls_channel::RATE_BACKOFF_MS
+        set ::tacky_mls_channel::RATE_BACKOFF_MS 300
+        try {
+            mlsc_up
+            set peer [mlsc_peer [mlsc_other 777]]
+            mlsc_peer_creates $peer
+            set ::ds(refuse_info) {resource-constraint resource-constraint}
+            $::_client mls channel_join -jid $CH
+            mlsc_until {[dict get [mlsc_status] state] in {ready failed}}
+            list [dict get [mlsc_status] state] [llength [mlsc_written group-info $NS1]]
+        } finally { set ::tacky_mls_channel::RATE_BACKOFF_MS $back }
+    } -result {ready 3}
+
+test mlsc-r1-n7-group-info-reads-stay-under-six-a-minute {at most six group-info reads go to one service in a minute (mls-1 §10a); the seventh waits for the minute} \
+    -constraints mls {*}$mlsc_env -body {
+        set win $::tacky_mls_channel::RATE_WINDOW_MS
+        set ::tacky_mls_channel::RATE_WINDOW_MS 600
+        try {
+            mlsc_up
+            set dsobj [$::_client mls Ds]
+            for {set i 0} {$i < 7} {incr i} {
+                $dsobj Paced info info $CH [j group-info -ns $NS1] [list apply {{args} {}}]
+            }
+            update
+            set at_once [llength [mlsc_written group-info $NS1]]
+            mlsc_until {[llength [mlsc_written group-info $NS1]] == 7}
+            list $at_once 7
+        } finally { set ::tacky_mls_channel::RATE_WINDOW_MS $win }
+    } -result {6 7}
 
 cleanupTests

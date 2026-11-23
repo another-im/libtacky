@@ -57,10 +57,20 @@ requirements is never bookmarked or joined as a XEP-0045 room.
 Every leaf: vouched (its credential checks, OMEMO would encrypt to the
 device: trusted, or undecided under blind trust, and on its JID's device
 list; and its JID is in the channel's participant list, asked at the
-channel, read again once before a missing JID counts) or not. One that is not makes the channel `compromised`: nothing is
+channel and read whole, page by page (RSM; the service caps a page at
+250), a missing JID read again once before it counts) or not. A leaf is
+`unvouched` only on a fact: its credential does not check under the key
+fetched, it names no device, or its JID is missing from a whole list read
+after it was first missed; `gone` when its JID's fetched device list no
+longer names the device. A key fetch that fails or times out (the device's
+server slow or away), a fetch still running, a list still being read or
+one that could not be read are no facts: the leaf is being judged, the
+channel `verifying`, our sends held, nothing asked of the service; the
+fetch is made again (30 s, doubled up to 10 min) and the list read again.
+A leaf that is not vouched makes the channel `compromised`: nothing is
 sealed to the group, every send waits, and the service is asked once an
-epoch to remove the leaf (`<remove reason='unvouched'/>`, `gone` for a
-device of our own JID its OMEMO list no longer names). The group's
+epoch to remove the leaf (`<remove><reason>unvouched</reason></remove>`,
+`gone` for a device its OMEMO list no longer names). The group's
 `external_senders` is compared again each time. An application message
 is shown only when the service's stamped `from`, the credential's JID and
 the envelope's `<from/>` agree and its sender's leaf is vouched; one from a
@@ -83,8 +93,15 @@ comes while a walk runs waits for it; a commit past our epoch starts a
 walk; one at our epoch that does not apply makes the device join again.
 Our own commit is pending until its verdict (merged on the result,
 dropped on a refusal, its held proposals kept unless the epoch moved);
-`commit-needed` is answered after a random wait under 3 s; a daily empty
-commit refreshes our leaf.
+`commit-needed` is answered after a random wait under 3 s (longer in a
+bigger group, at most 15 s; a hint during a walk waits for it); a daily
+empty commit refreshes our leaf. The service's rates (mls-1 §10a) are
+kept here: per service, handshakes (a commit, a proposal, a `<remove/>`)
+go one per 2 s and 30 a minute at most, `group-info` reads 6 a minute,
+queued and paced, never in a burst; a refusal for the rate
+(`resource-constraint`, or any error of type `wait`) backs the queue off
+(5 s, doubled up to 5 min, jitter on top) and the IQ goes again, up to six
+times, before its asker hears the refusal.
 
 ## Sending
 
