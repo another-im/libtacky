@@ -118,10 +118,15 @@ proc wb_png_bytes {w h} {
     set ihdr [binary format IIccccc $w $h 8 6 0 0 0]
     return "\x89PNG\r\n\x1a\n[binary format I 13]IHDR$ihdr[binary format I 0]"
 }
-proc wb_picture {type w h} {
+proc wb_picture {type w h {fw ""} {fh ""}} {
     switch -- $type {
         png { set b [wb_png_bytes $w $h] }
-        gif { set b "GIF89a[binary format ss $w $h]\x00\x00\x00" }
+        gif {
+            # The logical screen, then one frame (of the screen's size unless
+            # fw/fh say otherwise) of one empty data block, the trailer.
+            if {$fw eq ""} { set fw $w; set fh $h }
+            set b "GIF89a[binary format ss $w $h]\x00\x00\x00,[binary format ssss 0 0 $fw $fh]\x00\x02\x00;"
+        }
         jpeg {
             set app0 "\xff\xe0[binary format S 16]JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
             set b "\xff\xd8$app0\xff\xc0[binary format S 17]\x08[binary format SS $h $w]\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01"
@@ -172,17 +177,15 @@ proc wb_join_psi {sid} {
 # -- off by default ---------------------------------------------------------
 
 test whiteboard-off-by-default-advertises-nothing-and-refuses \
-    {with whiteboard_enabled unset no SXE feature is advertised, invite is refused WHITEBOARD DISABLED, and Psi's proposal is neither told nor rung as a call: it is answered <reject/> (unsupported-applications) to its device, so Psi stops ringing (WBR L8)} \
+    {with whiteboard_enabled unset no SXE feature is advertised, invite is refused WHITEBOARD DISABLED, and Psi's proposal is neither told nor rung as a call nor answered: a <reject/> would end it on the user's devices that have boards on (WBR2 H-A)} \
     {*}$wb_off -body {
         set f [$::_client caps info vars features]
         set code [catch {tacky whiteboard invite -acc $acc -jid juliet@capulet.lit} err opts]
         wb_psi_propose s0
         set m [wb_written message]
         list [expr {"urn:xmpp:sxe:0" in [set $f]}] [expr {$NS_APP in [set $f]}] $code \
-            [dict get $opts -errorcode] [llength $::wb_events] [llength $::wb_calls] [llength $m] \
-            [xsearch [lindex $m 0] -get @to] [xsearch [lindex $m 0] reject -ns $NS_JMI -get @id] \
-            [xsearch [lindex $m 0] reject reason * -get tag]
-    } -result {0 0 1 {WHITEBOARD DISABLED} 0 0 1 juliet@capulet.lit/psi s0 unsupported-applications}
+            [dict get $opts -errorcode] [llength $::wb_events] [llength $::wb_calls] [llength $m]
+    } -result {0 0 1 {WHITEBOARD DISABLED} 0 0 0}
 
 test whiteboard-the-setting-advertises-and-withdraws-psis-four-features \
     {whiteboard_enabled 1 advertises urn:xmpp:sxe:0, the SXE transport and the SVG whiteboard (Jingle's is calls'), never #connections or #omemo; back to 0 withdraws them} \
@@ -812,9 +815,9 @@ test whiteboard-each-attribute-has-its-grammar \
     {numbers, lengths, path data, points, transforms of numbers, keywords and ids pass; a function, a backslash, a quote or a stray letter in any of them does not} \
     {*}$wb_on -body {
         set good {x 10 width 50% stroke-width 2.5px opacity .5 transform {matrix(1 0 0 1 10 -5) rotate(45)}
-            fill-rule evenodd stroke-linecap round stroke-dasharray {4 2} id e1a2 vector-effect non-scaling-stroke}
+            fill-rule evenodd stroke-linecap round id e1a2 vector-effect non-scaling-stroke}
         set bad {x 10q width calc(1px) stroke-width {2\70 x} opacity 'a' transform {translate(url(#a))}
-            fill-rule {evenodd;} stroke-linecap Round stroke-dasharray {4 x} id {a b} vector-effect inherit
+            fill-rule {evenodd;} stroke-linecap Round id {a b} vector-effect inherit
             transform {matrix(1 0 0 1 0 0) foo(1)} d {M 0 0}}
         wb_join_psi c2
         set g [wb_rect_attrs c2 10 $good]
@@ -1343,3 +1346,45 @@ test whiteboard-a-fresh-stream-closes-a-rooms-board-too \
         set st [lindex [wb_ev State] end]
         list [expr {[dict get $st -sid] eq $sid}] [dict get $st -state] [dict get $st -reason]
     } -result {1 closed failed}
+
+# -- the second review (WBR2) ----------------------------------------------------
+
+test whiteboard-dashes-are-not-drawn \
+    {stroke-dasharray and stroke-dashoffset are dropped from a peer's element and refused in edit (a tiny dash on a long path costs every paint millions of strokes; Psi draws none)} \
+    {*}$wb_on -body {
+        wb_join_psi e1
+        set got [wb_rect_attrs e1 10 {stroke-dasharray 0.02 stroke-dasharray {4 2} stroke-dashoffset 1} path]
+        set code [catch {tacky whiteboard edit -acc $acc -jid juliet@capulet.lit -sid e1 -ops [list \
+            [dict create op add name path attrs [dict create d {M0 0 L5 5} stroke-dasharray 4]]]} err opts]
+        list [lsort -unique $got] [dict get $opts -errorcode]
+    } -result {{{}} {WHITEBOARD BAD_OP}}
+
+test whiteboard-a-gifs-frames-count-not-only-its-screen \
+    {a GIF whose screen says 1x1 but whose first frame is 16000x16000 is dropped (browsers grow the picture to the frame), as is one whose frame lies past 4096 by its offset, and one with no frame; an honest one is shown} \
+    {*}$wb_on -body {
+        wb_join_psi e2
+        set big [wb_picture gif 1 1 16000 16000]
+        set honest [wb_picture gif 300 200]
+        set none "data:image/gif;base64,[binary encode base64 GIF89a\x01\x00\x01\x00\x00\x00\x00;]"
+        set off "data:image/gif;base64,[binary encode base64 GIF89a\x01\x00\x01\x00\x00\x00\x00,[binary format ssss 4000 0 200 10]\x00\x02\x00;]"
+        set edits {}
+        set n 0
+        foreach v [list $big $honest $none $off] {
+            incr n
+            lappend edits new [list rid f.$n type element name image parent 3f9c1a2b7d04.1 primary-weight [expr {40 + $n}]] \
+                new [list rid f.$n.h type attr ns http://www.w3.org/1999/xlink name xlink:href chdata $v parent f.$n]
+        }
+        wb_psi_sxe e2 10 [list [wb_state $edits]]
+        set doc [tacky whiteboard document -acc $acc -jid juliet@capulet.lit -sid e2]
+        lmap e [dict get $doc elements] {
+            if {![string match f.* [dict get $e id]]} continue
+            dict exists $e attrs xlink:href
+        }
+    } -result {0 1 0 0}
+
+test whiteboard-a-value-is-checked-as-it-is-drawn \
+    {a value with trailing whitespace (fill "red\n", id "x\n") is dropped, not trimmed and passed on; currentcolor in any case is a colour; opacity may be a percentage} \
+    {*}$wb_on -body {
+        wb_join_psi e3
+        wb_rect_attrs e3 10 [list fill "red\n" id "x\n" fill " red" fill currentcolor stroke CurrentColor opacity 50%]
+    } -result {{} {} {} {fill currentcolor} {stroke CurrentColor} {opacity 50%}}

@@ -2,8 +2,9 @@ if 0 {
     tacky_whiteboard - shared SVG whiteboards over XEP-0284 Shared XML
     Editing (0.1.4, Deferred), since 1.3.0-rc2, experimental: off unless
     the installation setting `whiteboard_enabled` is "1" (while off a
-    contact's proposal is answered <reject/>, unsupported-applications,
-    so its client stops ringing).
+    contact's proposal is claimed, so it never rings as a call, and
+    dropped without an answer: another device of the user's may have
+    boards on).
 
     One-to-one, the wire is Psi's (1.6, Iris's jingle-sxe.cpp, 2026): a
     Jingle session (XEP-0166) whose one content has the description
@@ -103,9 +104,11 @@ namespace eval whiteboard {
     variable ELEMENTS {svg g path line rect circle ellipse polyline polygon text image}
     # The attributes each may carry (exact case), every one with a value
     # grammar of its own (ValueOk), COMMON on all of them.
+    # No dashes: a tiny dash on a long path costs every paint millions of
+    # strokes (review WBR2 H-B), and Psi draws none.
     variable COMMON {id transform fill fill-opacity fill-rule stroke stroke-width
         stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit
-        stroke-dasharray stroke-dashoffset opacity vector-effect}
+        opacity vector-effect}
     variable ATTRS {
         svg {version baseProfile viewBox width height preserveAspectRatio}
         g {}
@@ -199,31 +202,28 @@ proc whiteboard::ValueOk {name value} {
     variable NUM
     if {$name in {href xlink:href}} { return [whiteboard::PictureOk $value] }
     if {[string length $value] > $MAX_VALUE} { return 0 }
-    set v [string trim $value " \t\r\n"]
+    # The value as it goes on, untrimmed (what is checked is what is drawn).
+    set v $value
     set len "(?:$NUM)(?:px|em|ex|pt|pc|cm|mm|in|%)?"
     set sep {(?:[ \t\r\n]*,[ \t\r\n]*|[ \t\r\n]+)}
     switch -- $name {
         id { return [regexp $ID_RE $v] }
         fill - stroke { return [whiteboard::ColourOk $v] }
-        fill-opacity - stroke-opacity - opacity - stroke-miterlimit - version {
-            return [regexp "^$NUM\$" $v]
-        }
-        stroke-width - stroke-dashoffset - x - y - x1 - y1 - x2 - y2 - width - height -
+        fill-opacity - stroke-opacity - opacity { return [regexp "^${NUM}%?\$" $v] }
+        stroke-miterlimit - version { return [regexp "^$NUM\$" $v] }
+        stroke-width - x - y - x1 - y1 - x2 - y2 - width - height -
         rx - ry - cx - cy - r - font-size {
             return [regexp "^$len\$" $v]
         }
-        stroke-dasharray {
-            return [expr {$v eq "none" || [regexp "^${len}(?:${sep}${len}){0,63}\$" $v]}]
-        }
-        fill-rule { return [expr {$v in {nonzero evenodd}}] }
-        stroke-linecap { return [expr {$v in {butt round square}}] }
-        stroke-linejoin { return [expr {$v in {miter round bevel}}] }
+        fill-rule { return [expr {$v in {nonzero evenodd inherit}}] }
+        stroke-linecap { return [expr {$v in {butt round square inherit}}] }
+        stroke-linejoin { return [expr {$v in {miter miter-clip round bevel arcs inherit}}] }
         vector-effect { return [expr {$v in {none non-scaling-stroke}}] }
         baseProfile { return [expr {$v in {none full basic tiny}}] }
         font-weight { return [expr {$v in {normal bold bolder lighter 100 200 300 400 500 600 700 800 900}}] }
         font-style { return [expr {$v in {normal italic oblique}}] }
         text-anchor { return [expr {$v in {start middle end}}] }
-        font-family { return [regexp {^[A-Za-z0-9][A-Za-z0-9 ,-]{0,63}$} $v] }
+        font-family { return [regexp {^[A-Za-z0-9 ,-]{1,100}$} $v] }
         d { return [regexp {^[MmLlHhVvCcSsQqTtAaZz0-9eE.,+ \t\r\n-]*$} $v] }
         points { return [regexp {^[0-9eE.,+ \t\r\n-]*$} $v] }
         viewBox { return [regexp "^$NUM$sep$NUM$sep$NUM$sep$NUM\$" $v] }
@@ -241,7 +241,7 @@ proc whiteboard::ValueOk {name value} {
 
 proc whiteboard::ColourOk {v} {
     variable COLOURS
-    if {$v in {none currentColor}} { return 1 }
+    if {$v eq "none" || [string tolower $v] eq "currentcolor"} { return 1 }
     if {[regexp {^#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$} $v]} { return 1 }
     expr {[string tolower $v] in $COLOURS && [regexp {^[A-Za-z]+$} $v]}
 }
@@ -265,6 +265,8 @@ proc whiteboard::PictureOk {value} {
 # not one of $type or none is found. A JPEG's frame header may come after
 # its metadata: the rest is read when the first 64 KiB do not hold it.
 proc whiteboard::PictureSize {type b64} {
+    # A GIF is walked whole: every frame's bounds count (GifSize).
+    if {$type eq "gif"} { return [whiteboard::GifSize [whiteboard::Unbase64 $b64 -1]] }
     set head [whiteboard::Unbase64 $b64 65536]
     set dims [whiteboard::SizeOf $type $head]
     if {$dims eq "" && $type eq "jpeg" && [string length $b64] > 65536} {
@@ -282,6 +284,58 @@ proc whiteboard::Unbase64 {b64 chars} {
     return $bytes
 }
 
+# A GIF's size as a browser draws it: the logical screen grown to every
+# frame's bounds (offset plus size; review WBR2 H-C: a 1x1 screen can hold
+# a 16000x16000 first frame). Its blocks are walked (extensions and colour
+# tables skipped, image data by its sub-blocks) to the trailer or the end
+# of the bytes; "" when it is no GIF or no frame is found.
+proc whiteboard::GifSize {b} {
+    if {[string range $b 0 5] ni {GIF87a GIF89a}} { return "" }
+    if {[binary scan $b @6susucu w h packed] != 3} { return "" }
+    set n [string length $b]
+    set i 13
+    if {$packed & 0x80} { incr i [expr {3 << (($packed & 7) + 1)}] }
+    set frames 0
+    while {$i < $n} {
+        binary scan $b @${i}cu tag
+        switch -- $tag {
+            59 { break }
+            33 {
+                # An extension: its label, then sub-blocks.
+                set i [whiteboard::GifSkipBlocks $b [expr {$i + 2}]]
+                if {$i < 0} break
+            }
+            44 {
+                if {[binary scan $b @[expr {$i + 1}]susususucu left top fw fh fp] != 5} break
+                set w [expr {max($w, $left + $fw)}]
+                set h [expr {max($h, $top + $fh)}]
+                incr frames
+                incr i 10
+                if {$fp & 0x80} { incr i [expr {3 << (($fp & 7) + 1)}] }
+                # The LZW code size, then the data's sub-blocks.
+                set i [whiteboard::GifSkipBlocks $b [expr {$i + 1}]]
+                if {$i < 0} break
+            }
+            default { break }
+        }
+    }
+    if {!$frames} { return "" }
+    list $w $h
+}
+
+# The index after the sub-blocks starting at $i (a zero size ends them),
+# -1 past the end of the bytes.
+proc whiteboard::GifSkipBlocks {b i} {
+    set n [string length $b]
+    while {$i < $n} {
+        binary scan $b @${i}cu size
+        incr i
+        if {$size == 0} { return $i }
+        incr i $size
+    }
+    return -1
+}
+
 proc whiteboard::SizeOf {type b} {
     switch -- $type {
         png {
@@ -289,11 +343,7 @@ proc whiteboard::SizeOf {type b} {
             if {[binary scan $b @16IuIu w h] != 2} { return "" }
             return [list $w $h]
         }
-        gif {
-            if {[string range $b 0 5] ni {GIF87a GIF89a}} { return "" }
-            if {[binary scan $b @6susu w h] != 2} { return "" }
-            return [list $w $h]
-        }
+        gif { return [whiteboard::GifSize $b] }
         webp {
             if {[string range $b 0 3] ne "RIFF" || [string range $b 8 11] ne "WEBP"} { return "" }
             switch -- [string range $b 12 15] {
@@ -1899,10 +1949,10 @@ snit::type tacky_whiteboard {
         set mine [jid matches-bare $from [$client cget -jid]]
         if {$action eq "propose"} {
             if {$mine || [dict exists $Sessions $sid]} return
-            if {![$self Enabled]} {
-                $self RejectWhileOff $stanza $sid $from
-                return
-            }
+            # While off a proposal is claimed (never a call) and dropped
+            # without a word: a <reject/> would end it on the user's other
+            # devices that have boards on (review WBR2 H-A).
+            if {![$self Enabled]} return
             $self OnPropose $stanza $sid $from
             return
         }
@@ -1944,21 +1994,6 @@ snit::type tacky_whiteboard {
                 if {[dict get $s state] ne "closed"} { $self Close $sid ended }
             }
         }
-    }
-
-    # While whiteboards are off a contact's proposal is answered <reject/>
-    # (unsupported-applications), so its client stops ringing; never to an
-    # archived or offline one, a room's occupant, a stranger the call rule
-    # keeps out, or a sid that is no id.
-    method RejectWhileOff {stanza sid from} {
-        if {[jid resource $from] eq "" || ![regexp $::whiteboard::ID_RE $sid]} return
-        if {[xsearch $stanza delay -ns urn:xmpp:delay] ne ""} return
-        set bare [jid norm [jid bare $from]]
-        if {[$client has message]} {
-            if {![catch {$client message IsKnownRoom $bare} room] && $room} return
-            if {![catch {$client message CallStrangerBlocked $bare $stanza} blocked] && $blocked} return
-        }
-        $client write [$self JmiMessage [jid norm $from] reject $sid unsupported-applications]
     }
 
     method OnPropose {stanza sid from} {
