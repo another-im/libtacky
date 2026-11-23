@@ -16,7 +16,8 @@ Host-visible
   edits). The host sees sanitised elements with stable ids, never SXE
   records: Psi's elements alone (g, path, line, rect, circle, ellipse,
   polyline, polygon, image, text), each attribute by exact name with
-  its own value grammar (no url(), CSS function or escape), pictures a
+  its own value grammar (no url(), CSS function or escape; numbers of
+  coordinates and transforms within 1e5 of 0), pictures a
   data: PNG, JPEG, GIF or WebP of at most 4096 pixels a side. A board's
   state says its `kind` (chat, room, or private for a room occupant's
   own session) and `clear_in_encrypted_chat` (OMEMO on in its chat while

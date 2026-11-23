@@ -2312,7 +2312,15 @@ or attribute comes with its grammar and a test. The second review
 size, a reject while off ends boards on the user's other devices (so
 none is sent), rooms trust only occupants with voice and the starter's
 occupant id, snapshots are budgeted per board, and a move walks its
-subtree only when it goes deeper (MAX_WALK a payload). Known Low left:
+subtree only when it goes deeper (MAX_WALK a payload). The third check (WBR3-REVIEW.md): every number of a length,
+path data, points, a viewBox or a transform is within 1e5 of 0 (huge
+radii cost seconds a paint), a picture's or long value's verdict is
+remembered by name and value so projecting never walks a GIF again (and a
+GIF of over 65536 blocks is refused), and the snapshot budget is checked
+again at <accept-state/>. Accepted (L-g): a room keeps its first two
+invitations, so one occupant naming two fake boards keeps a real one from
+being offered to us while it stays; preferring the board most announcers
+name would be the better rule. Known Low left:
 every payload re-projects the whole document (O(n), about 0.65 s at
 49,000 elements).
 

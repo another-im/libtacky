@@ -1502,3 +1502,63 @@ test whiteboard-a-visitors-own-board-is-not-editable \
         }]
         list $e0 [dict get $opts -errorcode] [dict get [lindex [wb_ev State] end] -editable]
     } -result {0 {WHITEBOARD FROZEN} 1}
+
+# -- the third check (WBR3) ------------------------------------------------------
+
+test whiteboard-huge-numbers-are-not-drawn \
+    {a number further than 1e5 from 0 in a length (r, rx, width, x, stroke-width), path data (an arc of 1e9), points, a viewBox or a transform drops the value, an overflow too; numbers within it, and a path's 1.5.5, pass; edit refuses the same} \
+    {*}$wb_on -body {
+        wb_join_psi h1
+        set bad [concat [wb_rect_attrs h1 10 {r 1e9 r 100001 stroke-width 1e6 transform {translate(200000 0)} transform {scale(1e30)} transform {matrix(1 0 0 1 0 1e99999)}} circle] \
+            [wb_rect_attrs h1 11 {d {M300 -999999700 A1e9 1e9 0 0 1 300 1000000300} d {M 0 0 L 1e6 0}} path] \
+            [wb_rect_attrs h1 12 {points {0,0 2000000,1}} polyline] \
+            [wb_rect_attrs h1 13 {rx 5e8 width 2e9 x -100001} rect]]
+        set good [concat [wb_rect_attrs h1 14 {r 1e5 stroke-width 0.5 transform {rotate(45) scale(2)}} circle] \
+            [wb_rect_attrs h1 15 {d {M1.5.5 L-100000 99999.9}} path]]
+        set code [catch {tacky whiteboard edit -acc $acc -jid juliet@capulet.lit -sid h1 -ops [list \
+            [dict create op add name circle attrs [dict create r 1e9]]]} err opts]
+        list [lsort -unique $bad] [llength [lsearch -all -exact $good {}]] [dict get $opts -errorcode]
+    } -result {{{}} 0 {WHITEBOARD BAD_OP}}
+
+test whiteboard-a-picture-is-checked-once \
+    {projecting a board again does not check a long value again (its verdict is remembered by name and value); a GIF of more than MAX_GIF_BLOCKS blocks is refused} \
+    {*}$wb_on -body {
+        wb_join_psi h2
+        set ::wb_checks 0
+        trace add execution whiteboard::PictureOk enter {::apply {args { incr ::wb_checks }}}
+        try {
+            set gif [wb_picture gif 300 200]
+            append gif [string repeat A 400]
+            wb_psi_sxe h2 10 [list [wb_state [list \
+                new {rid q.1 type element name image parent 3f9c1a2b7d04.1 primary-weight 9} \
+                new [list rid q.1.h type attr ns http://www.w3.org/1999/xlink name xlink:href chdata $gif parent q.1]]]]
+            set first $::wb_checks
+            for {set i 11} {$i <= 15} {incr i} {
+                wb_psi_sxe h2 $i [list [wb_state [list set [list target aa01bc02cd03.8 version [expr {$i - 8}] chdata $i]]]]
+            }
+            set again [expr {$::wb_checks - $first}]
+        } finally {
+            trace remove execution whiteboard::PictureOk enter {::apply {args { incr ::wb_checks }}}
+        }
+        # A GIF of 70000 one-byte data blocks.
+        set many "GIF89a[binary format ss 10 10]\x00\x00\x00,[binary format ssss 0 0 10 10]\x00\x02[string repeat \x01\x00 70000]\x00;"
+        set v [whiteboard::GifSize $many]
+        list [expr {$first > 0}] [expr {$again == 0}] [whiteboard::GifSize [string range $many 0 40]\x00\;] $v
+    } -result {1 1 {10 10} {}}
+
+test whiteboard-the-snapshot-budget-holds-at-accept \
+    {offers to three nicks may wait at once, but their accepts get snapshots only within the board's budget: the third gets none} \
+    {*}$wb_on -body {
+        set saved $::tacky_whiteboard::SNAPSHOT_MIN_BUDGET
+        set ::tacky_whiteboard::SNAPSHOT_MIN_BUDGET 0
+        try {
+            wb_join_room
+            set sid [tacky whiteboard invite -acc $acc -jid $ROOM]
+            $::_client conn clear
+            foreach nick {b1 b2 b3} { wb_room_sxe $nick $sid 1 groupchat [list [j connect -ns $NS_SXE]] }
+            foreach nick {b1 b2 b3} { wb_room_sxe $nick $sid 2 chat [list [j accept-state -ns $NS_SXE]] }
+            lmap nick {b1 b2 b3} { wb_sent_to $nick }
+        } finally {
+            set ::tacky_whiteboard::SNAPSHOT_MIN_BUDGET $saved
+        }
+    } -result {{state-offer state} {state-offer state} state-offer}

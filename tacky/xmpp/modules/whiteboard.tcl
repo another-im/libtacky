@@ -64,7 +64,9 @@ if 0 {
     with their subtrees, only a g holding elements), each element's
     attributes by exact name, every value one of its attribute's grammar
     (colours, numbers, lengths, path data, points, a transform of
-    numbers, keywords; no url(), no function, backslash or quote), an
+    numbers, keywords; no url(), no function, backslash or quote; every
+    number of a length, path data, points, a viewBox or a transform within
+    MAX_NUMBER of 0, a verdict on a picture or a long value remembered), an
     image's href a data: PNG, JPEG, GIF or WebP whose header says at most
     MAX_IMAGE_SIDE pixels a side, so nothing on a board makes a client
     fetch anything or multiply what it draws. The bounds of sxe.tcl
@@ -135,6 +137,21 @@ namespace eval whiteboard {
     variable MAX_VALUE 262144
     # A picture's sides, at most (Psi scales to 1600).
     variable MAX_IMAGE_SIDE 4096
+    # Every number of a length, path data, points, a viewBox or a
+    # transform at most this far from 0 (review WBR3 H-D: a circle of
+    # r=1e9 costs a paint seconds; Psi's coordinates are canvas pixels).
+    variable MAX_NUMBER 1e5
+    # A GIF of more blocks than this is refused (an honest 3 MB one has
+    # about 12,000; 1-byte blocks make the walk slow).
+    variable MAX_GIF_BLOCKS 65536
+    # The verdicts on long values, by name and value (the value hashed in
+    # C), so projecting a document never checks a picture or a long path
+    # again; emptied past MAX_VERDICTS or MAX_VERDICT_CHARS of values kept.
+    variable Verdicts {}
+    variable VerdictChars 0
+    variable MAX_VERDICTS 1024
+    variable MAX_VERDICT_CHARS 67108864
+    variable VERDICT_MIN_CHARS 256
     variable NUM {[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?}
     # CSS's named colours (and transparent): letters alone.
     variable COLOURS {aliceblue antiquewhite aqua aquamarine azure beige bisque black
@@ -199,11 +216,51 @@ proc whiteboard::AllowedAttr {elem ns name value} {
     return $name
 }
 
+# Whether $value may stand for attribute $name: its grammar (Grammar) and,
+# for a numeric one, every number within MAX_NUMBER. A picture's verdict
+# and a long value's are remembered (Verdicts).
+proc whiteboard::ValueOk {name value} {
+    variable Verdicts
+    variable VerdictChars
+    variable MAX_VERDICTS
+    variable MAX_VERDICT_CHARS
+    variable VERDICT_MIN_CHARS
+    if {[string length $value] < $VERDICT_MIN_CHARS && $name ni {href xlink:href}} {
+        return [whiteboard::Check $name $value]
+    }
+    set key [list $name $value]
+    if {[dict exists $Verdicts $key]} { return [dict get $Verdicts $key] }
+    set ok [whiteboard::Check $name $value]
+    if {[dict size $Verdicts] >= $MAX_VERDICTS || $VerdictChars > $MAX_VERDICT_CHARS} {
+        set Verdicts {}
+        set VerdictChars 0
+    }
+    dict set Verdicts $key $ok
+    incr VerdictChars [string length $value]
+    return $ok
+}
+
+proc whiteboard::Check {name value} {
+    if {![whiteboard::Grammar $name $value]} { return 0 }
+    if {$name in {href xlink:href id fill stroke font-family}} { return 1 }
+    whiteboard::NumbersOk $value
+}
+
+# Whether every number in $value is within MAX_NUMBER of 0 (an overflow,
+# 1e99999, is not).
+proc whiteboard::NumbersOk {value} {
+    variable MAX_NUMBER
+    foreach n [regexp -all -inline {(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?} $value] {
+        if {[catch {expr {abs(double($n)) > $MAX_NUMBER}} far] || $far} { return 0 }
+    }
+    return 1
+}
+
 # Whether $value is one of attribute $name's grammar: a colour, a number,
 # a length, path data, points, a transform of numbers, a keyword, a data:
 # raster picture of bounded size. Nothing else: no backslash, quote,
 # url(), image-set() or other function a CSS parser could fetch with.
-proc whiteboard::ValueOk {name value} {
+proc whiteboard::Grammar {name value} {
     variable ID_RE
     variable MAX_VALUE
     variable NUM
@@ -297,6 +354,8 @@ proc whiteboard::Unbase64 {b64 chars} {
 # tables skipped, image data by its sub-blocks) to the trailer or the end
 # of the bytes; "" when it is no GIF or no frame is found.
 proc whiteboard::GifSize {b} {
+    variable GifBlocks
+    set GifBlocks 0
     if {[string range $b 0 5] ni {GIF87a GIF89a}} { return "" }
     if {[binary scan $b @6susucu w h packed] != 3} { return "" }
     set n [string length $b]
@@ -310,6 +369,7 @@ proc whiteboard::GifSize {b} {
             33 {
                 # An extension: its label, then sub-blocks.
                 set i [whiteboard::GifSkipBlocks $b [expr {$i + 2}]]
+                if {$i == -2} { return "" }
                 if {$i < 0} break
             }
             44 {
@@ -321,6 +381,7 @@ proc whiteboard::GifSize {b} {
                 if {$fp & 0x80} { incr i [expr {3 << (($fp & 7) + 1)}] }
                 # The LZW code size, then the data's sub-blocks.
                 set i [whiteboard::GifSkipBlocks $b [expr {$i + 1}]]
+                if {$i == -2} { return "" }
                 if {$i < 0} break
             }
             default { break }
@@ -333,8 +394,12 @@ proc whiteboard::GifSize {b} {
 # The index after the sub-blocks starting at $i (a zero size ends them),
 # -1 past the end of the bytes.
 proc whiteboard::GifSkipBlocks {b i} {
+    variable GifBlocks
+    variable MAX_GIF_BLOCKS
     set n [string length $b]
     while {$i < $n} {
+        # Too many blocks: refused as one that ends early.
+        if {[incr GifBlocks] > $MAX_GIF_BLOCKS} { return -2 }
         binary scan $b @${i}cu size
         incr i
         if {$size == 0} { return $i }
@@ -1848,6 +1913,9 @@ snit::type tacky_whiteboard {
         if {[dict get $s kind] eq "muc"} {
             if {!$private || ![dict exists [$self LiveOffers $sid] $from]} return
             dict unset Sessions $sid offers $from
+            # The budget again: many offers may wait, the snapshots go
+            # within it (review WBR3 L-f).
+            if {![$self SnapshotAllowed $sid]} return
             dict set Sessions $sid snapshots [linsert [dict get $Sessions $sid snapshots] end \
                 [list [clock milliseconds] [dict get $Sessions $sid doc chars]]]
             $self SendSnapshot $sid $from
