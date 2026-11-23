@@ -16,7 +16,8 @@
 #              at +280 and the component listener at +347 (and so, by the
 #              launchers' own offsets, ejabberd's Erlang distribution port at
 #              +210, its uploads at +443, its XEP-0065 proxy at +777, its
-#              STUN/TURN listener at +478 and its TURN relays at +190..+199)
+#              STUN/TURN listener at +478, its TURN relays at +190..+199 and
+#              its s2s listener at +269)
 #   -step      the ports between two rigs' blocks (default $PORT_STEP, else
 #              1000): 200 fits six rigs in two thousand ports, since no two
 #              of the offsets above differ by a multiple of 200
