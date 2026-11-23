@@ -714,6 +714,8 @@ snit::type tacky_chatsync {
     }
 
     method PublishPins {} {
+        # An anonymous account's pins stay on this device (since 1.3.0-beta7).
+        if {![catch {$client anonymous} anon] && $anon} return
         set node [j pins -ns $NS_PINS {
             dict for {jid list} $Pins {
                 if {[$self Secret $jid]} continue
@@ -976,6 +978,8 @@ snit::type tacky_chatsync {
     # off, which another device would read as a mute for good; the mirror
     # follows. A mute still running carries its back.
     method PublishMutes {} {
+        # An anonymous account's mutes stay on this device (since 1.3.0-beta7).
+        if {![catch {$client anonymous} anon] && $anon} return
         set now [clock seconds]
         set lapsed 0
         set node [j chats -ns $NS_MUTE {

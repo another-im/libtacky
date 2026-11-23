@@ -285,6 +285,7 @@ snit::type tacky_avatar {
     # picture as a PNG, published beside it (and it is the PNG's hash that
     # names the avatar: the metadata item id, the cache, <Update>).
     method publish {args} {
+        $client RefuseAnonymous "publish an avatar"
         array set opts {-type image/png -width "" -height "" -png "" \
                         -command "" -onerror "" -tag ""}
         array set opts $args

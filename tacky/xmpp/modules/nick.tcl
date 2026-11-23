@@ -110,6 +110,7 @@ snit::type tacky_nick {
     # -command hears "" once the server has it; a refusal reaches -onerror
     # with the server's text.
     method publish {args} {
+        $client RefuseAnonymous "publish a nick"
         array set opts {-command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client nick publish $opts(-command) $opts(-onerror)]

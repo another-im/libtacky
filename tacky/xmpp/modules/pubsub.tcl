@@ -582,6 +582,12 @@ snit::type tacky_pubsub {
     # publish-options at all takes the same way from step 2.
 
     method publishItem {node item fields command {live ""}} {
+        # An anonymous account publishes nothing to its PEP, whatever asks
+        # (since 1.3.0-beta7): the server would keep it for the session.
+        if {![catch {$client anonymous} anon] && $anon} {
+            $self Refuse $command not-allowed "An anonymous account publishes nothing"
+            return
+        }
         if {$Pep eq "unsupported"} {
             $self Refuse $command feature-not-implemented \
                 "The server offers no PEP service"
@@ -596,6 +602,12 @@ snit::type tacky_pubsub {
     }
 
     method publishPrivate {node item fields command {live ""}} {
+        # An anonymous account publishes nothing to its PEP, whatever asks
+        # (since 1.3.0-beta7): the server would keep it for the session.
+        if {![catch {$client anonymous} anon] && $anon} {
+            $self Refuse $command not-allowed "An anonymous account publishes nothing"
+            return
+        }
         if {$Pep eq "unsupported"} {
             $self Refuse $command feature-not-implemented \
                 "The server offers no PEP service"

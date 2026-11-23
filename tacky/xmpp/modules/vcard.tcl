@@ -831,6 +831,7 @@ snit::type tacky_vcard {
 
     # Update NICKNAME and republish the full vCard.
     method set_nick {args} {
+        $client RefuseAnonymous "publish a vCard"
         array set opts {-command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client vcard set_nick $opts(-command) $opts(-onerror)]

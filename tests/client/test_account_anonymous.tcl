@@ -194,4 +194,35 @@ test anonymous-joins-carry-guest {an anonymous account's MUC2 join, voice join a
         set out
     } -result {{iq:1 presence:1} voice:1 {iq:0 presence:0} {}}
 
+test anonymous-host-writes-are-refused {what a host may call that would publish or register a guest at the server is refused with errorcode {TACKY ANONYMOUS} and writes nothing: push set_target and set_public_target, vcard set_nick, avatar publish, nick publish; chat pins and mutes stay on the device, and any PEP publish is refused not-allowed; a stored account's push set_target goes out} \
+    {*}$guest_env -body {
+        set c [guest_up]
+        update
+        $c.conn clear
+        set out {}
+        foreach call {
+            {push set_target -serviceJid push.example.com -node n1}
+            {push set_public_target -serviceJid push.example.com -node n1}
+            {vcard set_nick -nick Guest}
+            {avatar publish -data abc}
+            {nick publish -nick Guest}
+        } {
+            catch {$c {*}$call} msg opts
+            lappend out [dict getdef $opts -errorcode ""]
+        }
+        $c chatsync PublishPins
+        $c chatsync PublishMutes
+        set ::anon_pub ""
+        $c pubsub publishItem urn:example:node [j item] {} {apply {{st} { set ::anon_pub [xsearch $st -get @type] }}}
+        update
+        lappend out [llength [$c.conn get_written]] $::anon_pub
+        tacky account add -acc user@example.com -password pw
+        tacky account enable -acc user@example.com
+        set u [tacky client user@example.com]
+        $u.conn configure -bound-jid user@example.com/r
+        $u.conn fire_bound
+        $u.conn fire_ready 0
+        lappend out [catch {$u push set_target -serviceJid push.example.com -node n1}]
+    } -result {{TACKY ANONYMOUS} {TACKY ANONYMOUS} {TACKY ANONYMOUS} {TACKY ANONYMOUS} {TACKY ANONYMOUS} 0 error 0}
+
 cleanupTests

@@ -56,7 +56,12 @@ Host-visible
   stream header, never SASL2, Bind 2 or FAST (ejabberd 26.09 offers
   SASL2 only to a header naming a user). A server that offers no
   ANONYMOUS ends the first connect with `conn <AuthError>` `code` `NO_ANONYMOUS` (new
-  field, "" for every other refusal): guests cannot join there.
+  field, "" for every other refusal): guests cannot join there. A
+  host's call that would publish or register the guest at the server
+  (`push set_target`, `set_public_target`, `vcard set_nick`, `avatar
+  publish`, `nick publish`) is refused with errorcode `{TACKY
+  ANONYMOUS}`; pins and mutes stay on the device, and any other PEP
+  publish is refused not-allowed.
 - A server that asks an anonymous login for a proof of work first
   (`<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
   prefix='PREFIX'>SUFFIX</pow>` beside the mechanisms, mod_register_pow's

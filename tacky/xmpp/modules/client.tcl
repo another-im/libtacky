@@ -1227,6 +1227,16 @@ snit::type tacky_client {
         return [j guest -ns https://ns.another.im/muc2/0]
     }
 
+    # Refuse WHAT for an anonymous account: nothing of a guest is
+    # published or registered at the server, by the sign-in or by a host's
+    # call (errorcode {TACKY ANONYMOUS}, since 1.3.0-beta7). Nothing for
+    # any other account.
+    method RefuseAnonymous {what} {
+        if {![$self anonymous]} return
+        return -code error -level 2 -errorcode {TACKY ANONYMOUS} \
+            "an anonymous account does not $what"
+    }
+
     # 1 for an anonymous account: a guest's session, nothing of it kept.
     method anonymous {} {
         if {$conn eq "" || [catch {$conn cget -anonymous} a]} { return 0 }

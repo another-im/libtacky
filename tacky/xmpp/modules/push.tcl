@@ -275,8 +275,12 @@ snit::type tacky_push {
         set Support unknown
         set Ready 1
         set Acked {}
-        # An anonymous account registers no push (since 1.3.0-beta7).
-        if {![catch {$client anonymous} anon] && $anon} return
+        # An anonymous account registers no push (since 1.3.0-beta7): not
+        # ready for it, so nothing declared reaches the wire either.
+        if {![catch {$client anonymous} anon] && $anon} {
+            set Ready 0
+            return
+        }
         $self Probe
         $self FlushAllTargets
     }
@@ -616,6 +620,7 @@ snit::type tacky_push {
     # host that sends it with a token (the browser client awaits it) is
     # answered once the target is persisted, with "".
     tackymethod set_target {args} {
+        $client RefuseAnonymous "register for push"
         array set opts [list -serviceJid "" -node $UNSET -options {} -muteLists 1]
         array set opts $args
         if {$opts(-node) eq $UNSET || $opts(-node) eq ""} {
@@ -658,6 +663,7 @@ snit::type tacky_push {
     # A target at a public App Server (the module doc): the registration
     # command first, its secret into the target's publish-options.
     method set_public_target {args} {
+        $client RefuseAnonymous "register for push"
         array set opts [list -serviceJid "" -node $UNSET -module "" -tag "" -command "" -onerror ""]
         array set opts $args
         set opts(-onerror) [tacky_onerror $client push set_public_target $opts(-command) $opts(-onerror)]

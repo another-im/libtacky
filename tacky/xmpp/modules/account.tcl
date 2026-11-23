@@ -204,7 +204,10 @@
 # never SASL2, Bind 2 or FAST, which ejabberd 26.09 offers only to a stream
 # naming a user and holds to that user (sasl.tcl). The server may well let
 # a guest publish to its PEP for the session (ejabberd purges it at logout);
-# the client simply publishes nothing.
+# the client publishes nothing: a host's call that would (push set_target,
+# vcard set_nick, avatar publish, nick publish) is refused with errorcode
+# {TACKY ANONYMOUS} (tacky_client RefuseAnonymous), and pubsub refuses any
+# other publish to its PEP.
 # The account's key stays DOMAIN -- every event's -acc, what every method
 # takes -- whatever JID the server picks, so one DOMAIN has one anonymous
 # account at a time; a second add updates its nick and endpoint. Nothing of
