@@ -198,4 +198,23 @@ test perf-u03-own-id-chats-cost-the-same-beside-a-big-account \
         list {*}$got [u_flat {*}$sizes]
     } -result {{a@example.com b@example.com} a@example.com flat}
 
+# U04: newestOwnTs
+
+test perf-u04-a-chat-with-nothing-of-ours-is-not-walked \
+    {the newest message of ours in a chat holding none costs the same beside 3,000 rows as beside 30; one that holds some is still found} \
+    {*}$u_common -body {
+        set sizes {}
+        foreach n {30 3000} {
+            set chat r$n@example.com
+            u_fill $chat $n
+            lappend sizes [u_ops [u_db] { set none [store newestOwnTs $chat] }]
+        }
+        set mine m@example.com
+        store store [list \
+            [u_msg chat_jid $mine timestamp 1000000 own_id w1 from_jid juliet@example.com] \
+            [u_msg chat_jid $mine timestamp 2000000 own_id w2 from_jid juliet@example.com]]
+        u_fill $mine 20 3000000
+        list $none [store newestOwnTs $mine] [u_flat {*}$sizes]
+    } -result {{} 2000000 flat}
+
 cleanupTests

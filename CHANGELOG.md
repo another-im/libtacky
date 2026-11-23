@@ -6,6 +6,8 @@ Fixes
 - A bounce from our own JID and a stanza the server refused find their
   chats through chat_message_pending, not by reading every row of the
   account.
+- An archive page no longer reads every row of a chat we never wrote in
+  to seed its read point (newestOwnTs asks chat_message_own_id first).
 
 ## 1.3.0-rc2 — 2026-11-24
 

@@ -1405,7 +1405,17 @@ snit::type tacky_messagestore {
     }
 
     # The stamp of the newest message of ours in $chatJid, "" for none.
+    # A chat with none is told so by chat_message_own_id first: the walk
+    # down the chat's key below stops at our newest message, but with none
+    # it read the whole chat, and a chat with no read point and nothing of
+    # ours (a room only read) is asked again for every archive page
+    # (message.tcl's read-point seeding).
     method newestOwnTs {chatJid} {
+        if {![llength [Hinted eval $db {SELECT 1 FROM chat_message INDEXED BY chat_message_own_id
+                WHERE account_id=$account AND chat_jid=$chatJid AND own_id != ''
+                  AND kind='message' LIMIT 1}]]} {
+            return ""
+        }
         One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND own_id != '' ORDER BY timestamp DESC LIMIT 1}
