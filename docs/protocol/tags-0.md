@@ -60,7 +60,7 @@ other devices through each account's node.
   all devices.
 - Since 1.3.0-beta7 the workspace keys (§3a): new children of `<tag/>`
   (`symbol`, `color`, `notify`, `auto`, `skip_accounts`, `types`,
-  `skip_types`, `domains`, `skip_domains`), each one element with text,
+  `skip_types`, `domains`, `skip_domains`, `pins`), each one element with text,
   the lists' values between spaces, and `<gone/>` children of `<tags/>`.
   An older version keeps each new `<tag/>` child as an unknown criterion
   (one text value, written back as it came) and ignores it when
@@ -214,6 +214,26 @@ and its rules:
 - `<gone>K</gone>` beside the tags: an auto key the user removed (`tags
   remove`, unless `-gone 0`) or dismissed (`tags dismiss`); `ensure`
   never makes it again.
+- `<pins>`: the workspace's own pinned chats, first pinned first, one
+  element, each pin `ACC/CHAT` between spaces: the account's bare JID,
+  then after the first `/` the chat JID as the chat list keys it (bare,
+  `room@service?join`, `room@service/nick`), its `%`, spaces and other
+  blanks percent-encoded (`%25`, `%20`, `%09`, `%0A`, `%0D`). A word with
+  no account before a `/` is left out. Example:
+  `<pins>me@example.com/bob@example.org me@example.com/team@muc.example.org?join</pins>`.
+  Changed by `workspaces pin`, `unpin` and `move` alone; `set` keeps it
+  and ignores one sent. Absent: the workspace never had pins of its own
+  and shows the pins of the account lists ([chatpins-0.md](chatpins-0.md),
+  ChatEntry `pinned`) of the chats it shows; its first change takes those
+  as its own, by place, an equal place in the order of the accounts
+  (`tags.tcl:InheritedPins`). So every pin made before becomes a pin of
+  every workspace that shows its chat, in the same order. Empty
+  (`<pins/>`): every pin taken off. The account lists are not written by
+  the workspace verbs: a pin made in one workspace is in no other, and an
+  older device keeps showing and editing the account lists it had. An
+  older version keeps `<pins>` as an unknown criterion's text and writes
+  it back, except an empty one, which it drops (that workspace then shows
+  the account lists' pins again). No limit on how many pins.
 
 On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, published with the private options; see

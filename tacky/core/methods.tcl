@@ -299,7 +299,8 @@ namespace eval ::tacky::core::wire {
             send_app send_realtime send_update updates
         }
         workspaces {
-            active dismiss ensure list match order remove select set
+            active dismiss ensure list match move order pin remove select set
+            unpin
         }
     }
     variable required {
@@ -947,10 +948,13 @@ namespace eval ::tacky::core::wire {
         workspaces/dismiss {auto}
         workspaces/ensure {auto}
         workspaces/match {id}
+        workspaces/move {acc id jid place}
         workspaces/order {ids}
+        workspaces/pin {acc id jid}
         workspaces/remove {id}
         workspaces/select {id}
         workspaces/set {filter name}
+        workspaces/unpin {acc id jid}
     }
     variable argtypes {
         account/add {anonymous bool i2p bool tor bool}
@@ -1130,6 +1134,7 @@ namespace eval ::tacky::core::wire {
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
         workspaces/ensure {filter dict}
+        workspaces/move {place int}
         workspaces/order {ids list}
         workspaces/remove {gone bool}
         workspaces/set {filter dict}
@@ -1744,5 +1749,8 @@ namespace eval ::tacky::core::wire {
         webxdc/send_update {acc jid jid jid}
         webxdc/updates {acc jid jid jid}
         workspaces/match {acc jid}
+        workspaces/move {acc jid jid jid}
+        workspaces/pin {acc jid jid jid}
+        workspaces/unpin {acc jid jid jid}
     }
 }

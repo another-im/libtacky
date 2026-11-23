@@ -2905,6 +2905,7 @@
         "kind": {"type": "string", "doc": "`chat` for private chats (a contact or a room PM), `muc` for group chats; absent for both."},
         "muted": {"type": "bool", "doc": "Only muted chats (true) or only chats that are not muted (false); absent for both."},
         "notify": {"type": "string", "doc": "A workspace's own notifications: `all`, `mentions` or `none`; absent to follow the chats' own. The host applies it. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
+        "pins": {"type": "list<TagMatch>", "doc": "A workspace's pins, first pinned first: each the account and the chat JID as the chat list keys it (`room@service?join` for a room). Changed by `workspaces pin`, `unpin` and `move` alone (`set` ignores it and keeps the tag's own). Absent for a workspace that never had pins of its own: it shows the pins of the account lists (ChatEntry.pinned) of the chats it shows, and its first change takes those, in place order, as its own; present and empty for one whose pins were all taken off. Synced as one `<pins/>` element, each pin `ACC/CHAT` between spaces (the chat's %, spaces and other blanks percent-encoded); a version before 1.3.0-beta7 keeps it as it came (and drops an empty one). No limit on how many. Since 1.3.0-beta7."},
         "skip_accounts": {"type": "list<jid>", "doc": "Never chats of these accounts (bare JIDs), checked first. Synced as one `<skip_accounts/>` element, the JIDs between spaces. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
         "skip_domains": {"type": "list<string>", "doc": "Never chats of these domains (as `domains`), whatever else holds but a chat in `chats`. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
         "skip_types": {"type": "list<string>", "doc": "Never these kinds of chat (as `types`), whatever else holds but a chat in `chats`. Since 1.3.0-beta7; an older version keeps the key and ignores it."},
@@ -2914,7 +2915,7 @@
       }
     },
     "TagMatch": {
-      "doc": "One chat `tags match` found: which account's, and its chat JID as the chat list keys it (a room with `?join`).",
+      "doc": "One chat on an account: what `tags match` found, or a workspace's pin (TagFilter.pins); the account, and the chat JID as the chat list keys it (a room with `?join`).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -14876,7 +14877,7 @@
       }
     },
     "workspaces": {
-      "doc": "The workspaces (since 1.3.0-beta7; the successor of the deprecated `tags`, the same synced list behind both): the views a host draws as a rail, each a named set of rules with a symbol, a colour and a notification setting (TagFilter), one per account and per MUX room made by `ensure`, the user's own made by `set`. The three built-ins (`all`, `unread`, `groupchats`) are listed for older hosts. The list belongs to the installation and is synced to the user's other devices through every account's private PEP node https://ns.another.im/tags/0, sealed and signed (pte_seal), newest list winning; the active one is this device's. Each verb answers as `tags`' of the same name; `<Changed>` is told with every `tags <Changed>`.",
+      "doc": "The workspaces (since 1.3.0-beta7; the successor of the deprecated `tags`, the same synced list behind both): the views a host draws as a rail, each a named set of rules with a symbol, a colour and a notification setting (TagFilter), one per account and per MUX room made by `ensure`, the user's own made by `set`. The three built-ins (`all`, `unread`, `groupchats`) are listed for older hosts. The list belongs to the installation and is synced to the user's other devices through every account's private PEP node https://ns.another.im/tags/0, sealed and signed (pte_seal), newest list winning; the active one is this device's. Each workspace has its own pinned chats in its own order (`pin`, `unpin`, `move`, TagFilter.pins; this module's alone). Every other verb answers as `tags`' of the same name; `<Changed>` is told with every `tags <Changed>`.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/tags.tcl"],
       "methods": {
@@ -14927,6 +14928,19 @@
           "reply": "list<TagMatch>",
           "notes": "Fails on an id that is no tag."
         },
+        "move": {
+          "kind": "request",
+          "doc": "Move a chat pinned in one workspace to another place among its pins, the others shifting (the list's drag). Refused for a chat not pinned there.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The chat's account."},
+            "id": {"type": "string", "required": true, "doc": "The workspace's id (a custom tag)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat JID as the chat list keys it (ChatEntry.jid)."},
+            "place": {"type": "int", "required": true, "doc": "The 1-based place among the workspace's pins; before the first is the first, past the foot the foot."}
+          },
+          "reply": "list<TagMatch>",
+          "notes": "Answers the workspace's pins after the change."
+        },
         "order": {
           "kind": "request",
           "doc": "Put the custom tags in a new order: the ids given first, in that order, every custom tag left out after them as it was; the built-ins stay first. Synced as any change and told as `<Changed>` when the order moved. Refused for a built-in or an id that is no custom tag.",
@@ -14935,6 +14949,18 @@
             "ids": {"type": "list<string>", "required": true, "doc": "Custom tag ids in their new order."}
           },
           "reply": "list<Tag>"
+        },
+        "pin": {
+          "kind": "request",
+          "doc": "Pin a chat in one workspace, at the foot of its pins; a chat pinned there already stays where it is. The workspace's pins are its own (TagFilter.pins): a workspace that has none yet takes the account lists' pins of the chats it shows first, so the pins of before stay. The account lists (`chatlist pin`) are not touched. Synced with the list and told as `<Changed>`; a pin that changes nothing writes nothing. Refused for a built-in or an id that is no tag, and for a JID that is no chat JID.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The chat's account."},
+            "id": {"type": "string", "required": true, "doc": "The workspace's id (a custom tag)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat JID as the chat list keys it (ChatEntry.jid)."}
+          },
+          "reply": "list<TagMatch>",
+          "notes": "Answers the workspace's pins after the change."
         },
         "remove": {
           "kind": "request",
@@ -14965,6 +14991,18 @@
             "name": {"type": "string", "required": true, "doc": "The tag's name, trimmed, not empty."}
           },
           "reply": "Tag"
+        },
+        "unpin": {
+          "kind": "request",
+          "doc": "Take a chat's pin off in one workspace, as `pin` puts it there; a chat not pinned there is no change.",
+          "since": "1.3.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The chat's account."},
+            "id": {"type": "string", "required": true, "doc": "The workspace's id (a custom tag)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat JID as the chat list keys it (ChatEntry.jid)."}
+          },
+          "reply": "list<TagMatch>",
+          "notes": "Answers the workspace's pins after the change."
         }
       },
       "events": {

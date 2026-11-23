@@ -268,7 +268,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         chat_style_image {size int width int height int encrypted bool}
         shared_pin  {own bool at int timestamp int}
         tag         {builtin bool filter tag_filter}
-        tag_filter  {accounts list chats list exclude list groups list muted bool unread bool bot bool channel bool chat_accounts {map list} exclude_accounts {map list} skip_accounts list types list skip_types list domains list skip_domains list}
+        tag_filter  {accounts list chats list exclude list groups list muted bool unread bool bot bool channel bool chat_accounts {map list} exclude_accounts {map list} skip_accounts list types list skip_types list domains list skip_domains list pins {list {dict {}}}}
         tag_match   {}
         space       {rooms list subnodes list}
         socks5_proxy {port int}
@@ -455,6 +455,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         workspaces/set          tag
         workspaces/order        {list tag}
         workspaces/match        {list tag_match}
+        workspaces/pin          {list tag_match}
+        workspaces/unpin        {list tag_match}
+        workspaces/move         {list tag_match}
         spaces/list             {list space}
         spaces/browse           {list space}
         mux/services           {list mux_service}

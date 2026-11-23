@@ -116,6 +116,14 @@ Host-visible
   `auto` says which it is. Synced in the same tags/0 item: the new lists
   as one element each (the shape an older version keeps), the dismissed
   keys as `<gone/>` beside the tags.
+- A workspace's own pins (since 1.3.0-beta7): `workspaces pin`, `unpin`
+  and `move` (`-id`, `-acc`, `-jid`, move's `-place`) change the pinned
+  chats of one workspace alone, kept in order as TagFilter `pins` (each
+  `acc`, `jid`) and synced with the list as one `<pins/>` element. A
+  workspace with no pins of its own shows the account lists' pins
+  (ChatEntry `pinned`) of the chats it shows and takes them, in order, at
+  its first change; the account lists (`chatlist pin`, what an older
+  device reads) are not written. No limit on how many.
 - Module `workspaces`: the same list and verbs under the successor's
   name, `workspaces <Changed>` told with `tags <Changed>`. Module `tags`
   is deprecated since 1.3.0-beta7 and keeps working for older hosts.

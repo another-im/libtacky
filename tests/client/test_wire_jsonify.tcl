@@ -120,3 +120,10 @@ test jsonify-tag-filter-workspace-lists {a workspace's lists cross as arrays, on
     -body {
         ::tacky::core::wire::jsonify convert tags/set {id t00000001 name W builtin 0 filter {auto {account me@x.example} color teal domains corp.example notify mentions skip_accounts {a@x.example b@x.example} skip_domains {gw.example *.spam.example} skip_types bots symbol ♥ types {people groups}}} string
     } -result {{"id":"t00000001","name":"W","builtin":false,"filter":{"auto":"account me@x.example","color":"teal","domains":["corp.example"],"notify":"mentions","skip_accounts":["a@x.example","b@x.example"],"skip_domains":["gw.example","*.spam.example"],"skip_types":["bots"],"symbol":"♥","types":["people","groups"]}}}
+
+test jsonify-tag-filter-workspace-pins {a workspace's pins cross as an array of {acc, jid} objects, and an emptied list as [] (an absent key is no list of its own; since 1.3.0-beta7)} \
+    -body {
+        list [::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t1 name W builtin 0 filter {pins {{acc me@x.example jid {r@m.example/Big Nick}} {acc me@x.example jid a@y.example}}}]] string] \
+            [::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t2 name E builtin 0 filter {pins {}}]] string] \
+            [::tacky::core::wire::jsonify convert workspaces/pin {{acc me@x.example jid a@y.example}} string]
+    } -result {{[{"id":"t1","name":"W","builtin":false,"filter":{"pins":[{"acc":"me@x.example","jid":"r@m.example/Big Nick"},{"acc":"me@x.example","jid":"a@y.example"}]}}]} {[{"id":"t2","name":"E","builtin":false,"filter":{"pins":[]}}]} {[{"acc":"me@x.example","jid":"a@y.example"}]}}

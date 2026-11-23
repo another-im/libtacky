@@ -137,6 +137,26 @@ package require sha1
 # <gone>K</gone> beside the tags) and never made again by `ensure`; an
 # auto workspace's id is `t` and the first 8 hex digits of the SHA-1 of its
 # key, so two devices making the same one make one tag.
+#
+# A workspace's pins (since 1.3.0-beta7): `pins`, the chats pinned in that
+# workspace, first pinned first, each {acc A jid J} (the account, and the
+# chat JID as the chat list keys it: bare, room@service?join, room/nick),
+# changed by the workspaces' `pin`, `unpin` and `move`, never by `set`
+# (which keeps the tag's own). A workspace without the key has never had
+# pins of its own: it shows the pins of the account lists (chatlist.tcl's
+# `pinned`, the chatpins node an older device still reads and writes) of the
+# chats it shows, and its first change takes those as its own list (in
+# place order, an equal place in the order of the accounts) before it
+# changes it: every pin of before becomes a pin of every workspace that
+# shows its chat, in the same order. The account lists are not written
+# from here, so a pin made in one workspace stays out of the others; an
+# older device keeps showing and editing the account lists it had. On the
+# wire `pins` is one element, the pins between spaces, each `ACC/CHAT` (the
+# first / ends the account; %, space and the other blanks of a nick
+# percent-encoded): <pins>me@x.example/bob@y.example me@x.example/r@m.example?join</pins>;
+# an empty <pins/> is a workspace whose pins were all taken off (a version
+# before 1.3.0-beta7 that saves the list drops it, and the workspace shows
+# the account lists' pins again). There is no limit on how many.
 
 snit::type tacky_tags {
     option -owner -readonly yes
@@ -151,7 +171,7 @@ snit::type tacky_tags {
         unread     {Unread}      {unread 1}
         groupchats {Group chats} {kind muc}
     }
-    typevariable FILTER_KEYS {accounts auto bot channel chat_accounts chats color domains exclude exclude_accounts groups jid kind muted notify skip_accounts skip_domains skip_types symbol types unread}
+    typevariable FILTER_KEYS {accounts auto bot channel chat_accounts chats color domains exclude exclude_accounts groups jid kind muted notify pins skip_accounts skip_domains skip_types symbol types unread}
     # The workspace keys whose lists travel as one element, values between
     # spaces (since 1.3.0-beta7).
     typevariable WORD_KEYS {domains skip_accounts skip_domains skip_types types}
@@ -265,12 +285,17 @@ snit::type tacky_tags {
                 }
             }
         }
-        # `auto` is ensure's: what a host sends is ignored, the tag's own kept.
+        # `auto` is ensure's and `pins` the pin verbs': what a host sends is
+        # ignored, the tag's own kept.
         dict unset given auto
+        dict unset given pins
         set filter [dict merge [$self Normalize $given 1] $foreign]
-        if {$id ne "" && [set at [$self CustomIndex $id]] >= 0
-                && [dict exists [lindex $Custom $at] filter auto]} {
-            dict set filter auto [dict get [lindex $Custom $at] filter auto]
+        if {$id ne "" && [set at [$self CustomIndex $id]] >= 0} {
+            foreach key {auto pins} {
+                if {[dict exists [lindex $Custom $at] filter $key]} {
+                    dict set filter $key [dict get [lindex $Custom $at] filter $key]
+                }
+            }
         }
         if {$id eq ""} {
             set id [$self NewId]
@@ -336,6 +361,7 @@ snit::type tacky_tags {
         set given $opts(-filter)
         if {[catch {dict size $given}]} { error "tags ensure: -filter is not a dict" }
         dict unset given auto
+        dict unset given pins
         set filter [$self Normalize $given 1]
         dict set filter auto $auto
         set id t[string range [::sha1::sha1 -hex $auto] 0 7]
@@ -568,6 +594,17 @@ snit::type tacky_tags {
                     set value [NormAuto $value]
                     if {$value ne ""} { dict set out auto $value }
                 }
+                pins {
+                    # Kept when empty too: the workspace's own list, every
+                    # pin taken off (an absent key is no list of its own).
+                    set kept {}
+                    foreach p $value {
+                        if {[catch {dict get $p acc} a] || [catch {dict get $p jid} c]} continue
+                        set one [NormPin $a $c]
+                        if {$one ne "" && $one ni $kept} { lappend kept $one }
+                    }
+                    dict set out pins $kept
+                }
                 default {
                     if {$strict} { error "tags set: unknown filter key \"$key\"" }
                     if {$value ne ""} { dict set out $key $value }
@@ -605,6 +642,51 @@ snit::type tacky_tags {
         return $n
     }
 
+    # {acc A jid J} as `pins` keeps a pin: the account bare and lowercased,
+    # the chat JID as the chat list keys it (bare, room@service?join, or a
+    # room's room/nick, its nick as it is); "" for what is no such pair.
+    proc NormPin {acc chat} {
+        set a [NormJid $acc]
+        set chat [string trim $chat]
+        set join [regsub {\?join$} $chat {} chat]
+        if {$a eq "" || $chat eq "" || [string match -nocase urn:* $chat]
+                || [string match -nocase https://* $chat]
+                || [catch {jid norm $chat} c] || ![jid valid $c]} {
+            return ""
+        }
+        if {$join} { set c [jid bare $c]?join }
+        return [list acc $a jid $c]
+    }
+
+    # `pins` as the wire carries it: ACC/CHAT between spaces.
+    proc PinWords {pins} {
+        join [lmap p $pins {
+            string cat [dict get $p acc] / [string map {% %25 " " %20 \t %09 \n %0A \r %0D} [dict get $p jid]]
+        }] " "
+    }
+
+    # The pins of <pins/>'s text; a word with no account before a / left out.
+    proc PinsFromWords {text} {
+        set out {}
+        foreach w [regexp -all -inline {\S+} $text] {
+            set at [string first / $w]
+            if {$at <= 0} continue
+            lappend out [list acc [string range $w 0 [expr {$at - 1}]] \
+                jid [PctDecode [string range $w [expr {$at + 1}] end]]]
+        }
+        return $out
+    }
+
+    proc PctDecode {s} {
+        set out ""
+        while {[regexp -indices {%([0-9A-Fa-f]{2})} $s m h]} {
+            append out [string range $s 0 [expr {[lindex $m 0] - 1}]]
+            append out [format %c [scan [string range $s {*}$h] %x]]
+            set s [string range $s [expr {[lindex $m 1] + 1}] end]
+        }
+        return $out$s
+    }
+
     # A list of accounts as the filters keep them: bare, lowercased, unique.
     # What is no JID stays (lowercased) and names no account, so the tag
     # shows nothing of it; dropped, it would leave a list that names no
@@ -623,6 +705,80 @@ snit::type tacky_tags {
     proc NormJid {j} {
         set j [string trim $j]
         if {$j eq "" || [catch {jid norm [jid bare $j]} out]} { return "" }
+        return $out
+    }
+
+    # -- a workspace's pins (since 1.3.0-beta7) ---------------------------
+
+    # pin, unpin or move (workspaces' verbs) in the custom tag -id: -acc and
+    # -jid name the chat, move's -place is its 1-based place in the
+    # workspace's pins (before the first is the first, after the foot the
+    # foot). The workspace's pins, after: its own list, taken from the
+    # account lists' on its first change (InheritedPins). A change that
+    # changes nothing writes nothing.
+    method pinChange {verb opts} {
+        set id [expr {[dict exists $opts -id] ? [dict get $opts -id] : ""}]
+        if {$id eq ""} { error "workspaces $verb needs -id" }
+        if {[IsBuiltin $id]} { error "a built-in tag has no pins: $id" }
+        set at [$self CustomIndex $id]
+        if {$at < 0} { error "no such tag: $id" }
+        foreach key {-acc -jid} {
+            if {![dict exists $opts $key] || [dict get $opts $key] eq ""} {
+                error "workspaces $verb needs $key"
+            }
+        }
+        set pin [NormPin [dict get $opts -acc] [dict get $opts -jid]]
+        if {$pin eq ""} { error "workspaces $verb: no chat JID: [dict get $opts -jid]" }
+        if {$verb eq "move" && (![dict exists $opts -place]
+                || ![string is entier -strict [dict get $opts -place]])} {
+            error "workspaces move needs -place, an integer"
+        }
+        set tag [lindex $Custom $at]
+        set filter [dict get $tag filter]
+        set pins [expr {[dict exists $filter pins] ? [dict get $filter pins] : [$self InheritedPins $filter]}]
+        set was [lsearch -exact $pins $pin]
+        set new $pins
+        switch -- $verb {
+            pin   { if {$was < 0} { lappend new $pin } }
+            unpin { if {$was >= 0} { set new [lreplace $pins $was $was] } }
+            move {
+                if {$was < 0} { error "not pinned in $id: [dict get $pin jid]" }
+                set to [expr {[dict get $opts -place] - 1}]
+                if {$to < 0} { set to 0 }
+                if {$to > [llength $pins] - 1} { set to [expr {[llength $pins] - 1}] }
+                if {$to != $was} { set new [linsert [lreplace $pins $was $was] $to $pin] }
+            }
+        }
+        if {$new ne $pins} {
+            dict set tag filter [dict create {*}[lsort -stride 2 [dict replace $filter pins $new]]]
+            set Custom [lreplace $Custom $at $at $tag]
+            $self Changed
+        }
+        return $new
+    }
+
+    # The pins a workspace with no list of its own shows: the chats it
+    # shows that their account's list pins (chatlist `pinned`), by place,
+    # an equal place in the order of the accounts.
+    method InheritedPins {filter} {
+        set rows {}
+        set n 0
+        foreach acc [$backend account list] {
+            incr n
+            if {[catch {$backend account live_client -acc $acc} client] || $client eq ""} continue
+            if {[catch {$client chatlist get} entries]} continue
+            foreach entry $entries {
+                if {![dict exists $entry pinned] || ![string is entier -strict [dict get $entry pinned]]
+                        || [dict get $entry pinned] < 1} continue
+                if {![Matches $filter $acc $entry]} continue
+                set one [NormPin $acc [dict get $entry jid]]
+                if {$one ne ""} { lappend rows [list [dict get $entry pinned] $n $one] }
+            }
+        }
+        set out {}
+        foreach r [lsort -integer -index 0 [lsort -integer -index 1 $rows]] {
+            if {[lindex $r 2] ni $out} { lappend out [lindex $r 2] }
+        }
         return $out
     }
 
@@ -922,6 +1078,8 @@ snit::type tacky_tags {
                         } elseif {[dict exists $LIST_KEYS $key]} {
                             set one [dict get $LIST_KEYS $key]
                             foreach v $value { j $one -body $v }
+                        } elseif {$key eq "pins"} {
+                            j pins -body [PinWords $value]
                         } elseif {$key in $WORD_KEYS} {
                             j $key -body [join $value " "]
                         } else {
@@ -984,6 +1142,7 @@ snit::type tacky_tags {
                                 [list $acc]]
                         }
                     }
+                    pins    { dict set filter pins [PinsFromWords $value] }
                     default { dict set filter $key $value }
                 }
             }
@@ -1008,6 +1167,11 @@ snit::type tacky_tags {
 # every `tags <Changed>`).
 #   tacky workspaces list | active | select | set | remove | order | match
 #                    | ensure | dismiss                as `tags` takes them
+#   tacky workspaces pin -id I -acc A -jid J            -> the workspace's pins
+#   tacky workspaces unpin -id I -acc A -jid J          -> the workspace's pins
+#   tacky workspaces move -id I -acc A -jid J -place N  -> the workspace's pins
+# The pins verbs are this module's alone (tacky_tags pinChange; the
+# header's "A workspace's pins").
 snit::type tacky_workspaces {
     option -owner -readonly yes
 
@@ -1020,4 +1184,7 @@ snit::type tacky_workspaces {
     tackymethod match {args} { return [$options(-owner) tags match {*}$args] }
     tackymethod ensure {args} { return [$options(-owner) tags ensure {*}$args] }
     tackymethod dismiss {args} { return [$options(-owner) tags dismiss {*}$args] }
+    tackymethod pin {args} { return [$options(-owner) tags pinChange pin $args] }
+    tackymethod unpin {args} { return [$options(-owner) tags pinChange unpin $args] }
+    tackymethod move {args} { return [$options(-owner) tags pinChange move $args] }
 }

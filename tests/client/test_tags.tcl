@@ -1107,3 +1107,92 @@ test tags-ws-workspaces-module-is-the-same-list {module workspaces (since 1.3.0-
             [expr {[lmap t [tacky workspaces list] {dict get $t id}] eq [tag_ids]}] \
             [expr {$::ws_events >= 2}]
     } -result {1 1 1 1}
+
+# -- a workspace's pins (since 1.3.0-beta7) -------------------------------------
+
+# The jids of a pins list.
+proc tags_pin_jids {pins} { lmap p $pins {dict get $p jid} }
+
+test tags-ws-pins-per-workspace {pin, unpin and move change one workspace's pins alone: another workspace and the account's own list (chatlist pinned) stay as they were} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com
+        tags_roster bob@example.com
+        tags_roster carol@example.com
+        set a [dict get [tacky workspaces set -name A -filter {}] id]
+        set b [dict get [tacky workspaces set -name B -filter {}] id]
+        tacky workspaces pin -id $a -acc $acc -jid alice@example.com
+        tacky workspaces pin -id $a -acc $acc -jid Bob@Example.com
+        tacky workspaces pin -id $a -acc $acc -jid carol@example.com
+        set again [tacky workspaces pin -id $a -acc $acc -jid alice@example.com]
+        set moved [tacky workspaces move -id $a -acc $acc -jid carol@example.com -place 1]
+        set ends [tacky workspaces move -id $a -acc $acc -jid carol@example.com -place 99]
+        set ::tag_events {}
+        set off [tacky workspaces unpin -id $a -acc $acc -jid alice@example.com]
+        set none [tacky workspaces unpin -id $a -acc $acc -jid nobody@example.com]
+        list [tags_pin_jids $again] [tags_pin_jids $moved] [tags_pin_jids $ends] [tags_pin_jids $off] \
+            [llength $::tag_events] [expr {$none eq $off}] \
+            [dict get [tag_get $a] filter pins] [dict exists [tag_get $b] filter pins] \
+            [$::_client chatlist Pins]
+    } -result {{alice@example.com bob@example.com carol@example.com} {carol@example.com alice@example.com bob@example.com} {alice@example.com bob@example.com carol@example.com} {bob@example.com carol@example.com} 1 1 {{acc user@example.com jid bob@example.com} {acc user@example.com jid carol@example.com}} 0 {}}
+
+test tags-ws-pins-from-the-account-list {a workspace with no pins of its own takes the account list's pins of the chats it shows, in their order, at its first change; another workspace keeps showing the account list's, which is not written} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com
+        tags_roster bob@example.com
+        tags_roster carol@example.org
+        $::_client chatlist pin -jid carol@example.org
+        $::_client chatlist pin -jid alice@example.com
+        $::_client chatlist pin -jid bob@example.com
+        set com [dict get [tacky workspaces set -name Com -filter {domains {example.com}}] id]
+        set all [dict get [tacky workspaces set -name All -filter {}] id]
+        set same [tacky workspaces pin -id $all -acc $acc -jid bob@example.com]
+        set after [tacky workspaces unpin -id $com -acc $acc -jid bob@example.com]
+        list [tags_pin_jids $same] [dict exists [tag_get $all] filter pins] [tags_pin_jids $after] \
+            [tags_pin_jids [dict get [tag_get $com] filter pins]] [$::_client chatlist Pins]
+    } -result {{carol@example.org alice@example.com bob@example.com} 0 alice@example.com alice@example.com {carol@example.org alice@example.com bob@example.com}}
+
+test tags-ws-pins-kept-through-set {set ignores pins from the host and keeps the workspace's own; ensure takes none from the host} \
+    {*}$tags_env -body {
+        set a [dict get [tacky workspaces set -name A -filter {}] id]
+        tacky workspaces pin -id $a -acc $acc -jid alice@example.com
+        set edited [tacky workspaces set -id $a -name A2 -filter [list symbol ★ pins [list [list acc $acc jid forged@example.com]]]]
+        set e [tacky workspaces ensure -auto "account $acc" -name me -filter [list pins [list [list acc $acc jid forged@example.com]]]]
+        list [tags_pin_jids [dict get $edited filter pins]] [dict exists [tag_get $e] filter pins]
+    } -result {alice@example.com 0}
+
+test tags-ws-pins-refused {pins of a built-in, of no tag, without an account or a chat JID, a move of a chat not pinned or without a place are refused} \
+    {*}$tags_env -body {
+        set a [dict get [tacky workspaces set -name A -filter {}] id]
+        lmap args [list [list -id all -acc $acc -jid a@x.example] [list -id tnothere -acc $acc -jid a@x.example] \
+            [list -id $a -jid a@x.example] [list -id $a -acc $acc -jid urn:xmpp:x] [list -id $a -acc $acc -jid a@x.example -move 1] \
+            [list -id $a -acc $acc -jid a@x.example -place x]] {
+            set verb [expr {[dict exists $args -move] || [dict exists $args -place] ? "move" : "pin"}]
+            if {[dict exists $args -move]} { dict set args -place [dict get $args -move]; dict unset args -move }
+            list [catch {tacky workspaces $verb {*}$args} e] $e
+        }
+    } -result {{1 {a built-in tag has no pins: all}} {1 {no such tag: tnothere}} {1 {workspaces pin needs -acc}} {1 {workspaces pin: no chat JID: urn:xmpp:x}} {1 {not pinned in t*: a@x.example}} {1 {workspaces move needs -place, an integer}}} -match glob
+
+test tags-ws-pins-on-the-wire {a workspace's pins go as one <pins/> element, ACC/CHAT between spaces, a nick's blanks and % percent-encoded; an emptied list stays an empty <pins/>; a fresh module reads both back} \
+    {*}$tags_env -body {
+        set a [dict get [tacky workspaces set -name A -filter {}] id]
+        set b [dict get [tacky workspaces set -name B -filter {}] id]
+        tacky workspaces pin -id $a -acc $acc -jid room@muc.example?join
+        tacky workspaces pin -id $a -acc $acc -jid {room@muc.example/Big 100% Nick}
+        tacky workspaces pin -id $b -acc $acc -jid bob@example.com
+        tacky workspaces unpin -id $b -acc $acc -jid bob@example.com
+        set xml [tacky setting get -key tags_custom]
+        tacky_tags fresh -owner tacky
+        set back [lmap t [lrange [fresh list] end-1 end] {dict get $t filter}]
+        fresh destroy
+        list [regexp {<pins>user@example.com/room@muc.example\?join user@example.com/room@muc.example/Big%20100%25%20Nick</pins>} $xml] \
+            [regexp {<pins */>|<pins></pins>} $xml] $back
+    } -result {1 1 {{pins {{acc user@example.com jid room@muc.example?join} {acc user@example.com jid {room@muc.example/Big 100% Nick}}}} {pins {}}}}
+
+test tags-ws-pins-older-device-keeps-them {a list from a version before 1.3.0-beta7 that kept <pins/> as an unknown key's text is read back as the workspace's pins; a word without an account is left out} \
+    {*}$tags_env -body {
+        tacky_tags fresh -owner tacky
+        fresh applyRemote [expr {[fresh ts] + 10}] {<tags xmlns='https://ns.another.im/tags/0'><tag id='t00000002' name='W'><pins>me@x.example/a@y.example nobody me@x.example/r@m.example?join</pins></tag></tags>} ""
+        set f [dict get [lindex [fresh list] end] filter]
+        fresh destroy
+        set f
+    } -result {pins {{acc me@x.example jid a@y.example} {acc me@x.example jid r@m.example?join}}}
