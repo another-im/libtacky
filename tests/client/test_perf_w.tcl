@@ -507,6 +507,71 @@ test perf-w-the-streamed-export-writes-the-document-it-wrote-whole \
         pw_fixed_export $pw_root
     } -result {874087 ce6a49cd0f2a6f76b0dd4a77e3404cad4ffcdee0690bf386dfd82dc4a8dfb491}
 
+# The sealed document of the same installation, opened again: its 1,500
+# rows are handed to the sealing writer 500 at a time (WriteUser's emit),
+# and with 1 KiB chunks each piece's gzip output spans chunks and leaves
+# a part carried to the next, so the pieces and what each chunk carries
+# over are all read back.
+test perf-w-a-sealed-export-of-many-pieces-opens-to-the-plain-document \
+    {a sealed export whose account hands its rows over in several pieces decrypts to the plain document byte for byte, and restores onto a fresh install with every row} \
+    -setup {
+        set pw_root [file tempdir tacky-perf-w]
+        set ::pw_argon2 $::tacky_backup::Argon2
+        set ::tacky_backup::Argon2 {m 8 t 1 p 1}
+        set ::pw_chunk $::tacky_backup::Chunk
+    } -cleanup {
+        set ::tacky_backup::Argon2 $::pw_argon2
+        set ::tacky_backup::Chunk $::pw_chunk
+        file delete -force $pw_root
+    } -body {
+        pw_fixed_export $pw_root
+        set ::tacky_backup::Chunk 1024
+        set files [dict create accounts.db [file join $pw_root accounts.db]]
+        foreach jid {foo@example.com bar@example.com baz@other.example} {
+            dict set files $jid.aps [file join $pw_root $jid.aps]
+        }
+        set sealed [file join $pw_root doc.aimbak]
+        set ::pw_pieces 0
+        set ::pw_chunks 0
+        trace add execution ::tacky_backup::ExportPut enter {apply {args { incr ::pw_pieces }}}
+        trace add execution ::tacky_backup::WriteChunk enter {apply {args { incr ::pw_chunks }}}
+        rename ::tacky_backup::NowSecs ::tacky_backup::NowSecs.real
+        proc ::tacky_backup::NowSecs {} { return 1700000000 }
+        try {
+            tacky_backup export $sealed pw $files -generator pw
+        } finally {
+            rename ::tacky_backup::NowSecs {}
+            rename ::tacky_backup::NowSecs.real ::tacky_backup::NowSecs
+            trace remove execution ::tacky_backup::ExportPut enter {apply {args { incr ::pw_pieces }}}
+            trace remove execution ::tacky_backup::WriteChunk enter {apply {args { incr ::pw_chunks }}}
+        }
+        # Opened as import opens it.
+        set fh [open $sealed rb]
+        set bytes [read $fh]
+        close $fh
+        lassign [::tacky_backup::ReadSealedHeader $bytes] h pos
+        set kek [::tacky::core::keyring::argon2id pw [dict get $h kdf salt] \
+            [dict get $h kdf m] [dict get $h kdf t] [dict get $h kdf p]]
+        set dek [::tacky::core::keyring::open $kek [dict get $h dek nonce] \
+            [encoding convertto utf-8 $::tacky_backup::AadDek] [dict get $h dek ct]]
+        set doc [::tacky_backup::OpenStream $bytes $pos $dek [dict get $h stream]]
+        if {[dict get $h compression] ne ""} { set doc [::tacky_backup::GunzipIfNeeded $doc] }
+        set fh [open [file join $pw_root doc.xml] rb]
+        set plain [read $fh]
+        close $fh
+        # And restored.
+        set new [file join $pw_root new]
+        file mkdir [file join $new cfg]
+        set accounts [file join $new cfg accounts.db]
+        tacky_backup import $sealed pw $accounts [file join $new data]
+        set rdek [dict get [::tacky::core::keyring::unwrap $accounts.keys \
+            [dict create kind passphrase secret pw]] dek]
+        set s [tacky_store %AUTO% -path [file join $new data foo@example.com.aps] -rawkey $rdek]
+        set rows [[$s db] onecolumn {SELECT count(*) FROM chat_message WHERE body LIKE 'row %'}]
+        $s destroy
+        list [expr {$::pw_pieces > 4}] [expr {$::pw_chunks > 10}] [expr {$doc eq $plain}] $rows
+    } -result {1 1 1 1500}
+
 # W12 purgeKept
 
 test perf-w-purge-kept-asks-for-the-urls-in-one-pass \
