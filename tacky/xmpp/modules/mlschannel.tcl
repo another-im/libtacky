@@ -95,6 +95,11 @@ snit::type tacky_mls_channel {
     variable Sent {}
     # channel -> after-id of a timer (commit-needed)
     variable Hints {}
+    # Messages opened: ciphertext sha256 hex -> {content JID DEV}, so the
+    # same message seen again (live, then the archive's copy; a page read
+    # twice) is the same row, never one that does not open (its keys are
+    # spent).
+    variable OpenedMsgs {}
 
     constructor args {
         $self configurelist $args
@@ -1062,6 +1067,13 @@ snit::type tacky_mls_channel {
             if {$ownId eq ""} { set ownId [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id] }
             return [list $out 1 $ownId]
         }
+        if {[dict exists $OpenedMsgs $hash]} {
+            lassign [dict get $OpenedMsgs $hash] content jid dev
+            set out [$self Shape $c $node $content $jid $dev]
+            if {$out eq ""} { return "" }
+            set own [expr {$jid eq [$self Me]}]
+            return [list $out $own [expr {$own ? [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id] : ""}]]
+        }
         if {![$self Has $c]} {
             return [list [$self Unreadable $node] 0 ""]
         }
@@ -1100,6 +1112,10 @@ snit::type tacky_mls_channel {
         if {[catch {::tacky::xmpp::sce::unwrap $plain -from $jid -to $c -groupchat 1} env]} {
             jlog warn "mls: $c: a message from $jid has an envelope that does not check: $env"
             return ""
+        }
+        dict set OpenedMsgs $hash [list [dict get $env content] $jid $dev]
+        if {[dict size $OpenedMsgs] > $APPLIED_KEEP} {
+            set OpenedMsgs [dict remove $OpenedMsgs [lindex [dict keys $OpenedMsgs] 0]]
         }
         set out [$self Shape $c $node [dict get $env content] $jid $dev]
         if {$out eq ""} { return "" }

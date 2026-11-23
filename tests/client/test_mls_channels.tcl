@@ -456,13 +456,19 @@ test mlsc-seals-what-goes-and-opens-what-comes {a message to the channel goes as
             [list [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-laptop]]
         mlsc_settle
         set row [lindex [mlsc_rows] end]
+        # The archive's copy of the same message (a walk, a page read again)
+        # opens to the same content, never to one that does not open.
+        set copy [lindex $::ds(archive) end]
+        dict unset copy attrs to
+        set again [$::_client mls decryptForwarded $copy 1]
+        set againOk [expr {![dict exists $again omemo_unreadable] && [xsearch $again body -get body] eq "hello from the laptop"}]
         list [xsearch $m -get @epoch] [llength [xsearch $sent body]] \
             [xsearch $sent encryption -ns urn:xmpp:eme:0 -get @namespace] \
             [llength [xsearch $sent store -ns urn:xmpp:hints]] \
             [xsearch [lindex [dict get $envl content] 0] -get body] \
             [dict get $row content body] [dict get $row encryption] \
-            [expr {[dict get $row sender_fp] eq [$::_client omemo Fingerprint $acc 777]}]
-    } -result {1 0 https://ns.another.im/mls/1 1 {sealed for the channel} {hello from the laptop} mls 1}
+            [expr {[dict get $row sender_fp] eq [$::_client omemo Fingerprint $acc 777]}] $againOk
+    } -result {1 0 https://ns.another.im/mls/1 1 {sealed for the channel} {hello from the laptop} mls 1 1}
 
 test mlsc-a-message-the-service-gives-to-another-jid-is-not-shown {the service's stamped from, the credential's JID and the envelope's from must agree: a member's message stamped as another JID's, or with an envelope from another JID, makes no row} \
     -constraints mls {*}$mlsc_env -body {
