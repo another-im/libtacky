@@ -1546,6 +1546,41 @@ test muc-tidy-keeps-what-is-in-doubt {the tidy keeps a room chat holding anythin
         list $::removed [muc_rows room@muc.example.com] [muc_rows other@muc.example.com]
     } -result {{} 2 1}
 
+# The tidy reads the account's invite rows once: a room chat it looks at
+# reads its own invites by the chat, not every invite of the account
+# again (asxpi's 10 GB runs on PR 52: four full scans, 125 s of a first
+# unlock). Its SQLite steps beside four such rooms are those beside one,
+# over 3,000 rows of other history.
+test muc-tidy-reads-the-account-once {the tidy's cost does not grow with the room chats it looks at} \
+    {*}$muc_common \
+    -body {
+        set batch {}
+        for {set i 0} {$i < 3000} {incr i} {
+            lappend batch [dict create timestamp [expr {5000000000 + $i}] chat_jid bob@example.com \
+                from_jid bob@example.com/phone body "filler $i" server_id f-$i own_id "" raw_xml ""]
+        }
+        c message messagestore store $batch
+        set db [[c store] db]
+        set ops {}
+        foreach k {1 4} {
+            for {set r 0} {$r < $k} {incr r} {
+                set room r$k-$r@muc.example.com
+                set row [string map [list room@muc.example.com $room] \
+                    [muc_rc9_invite_row room@muc.example.com [expr {1000000 + $k * 100 + $r}]]]
+                c message messagestore store [list $row]
+                c bookmarks Put [dict create jid $room name "" autojoin 0 nick me password "" extensions ""]
+            }
+            set ::tidy_ops 0
+            $db progress 100 {incr ::tidy_ops; expr 0}
+            muc_tidy_again
+            $db progress 0 {}
+            lappend ops $::tidy_ops
+        }
+        lassign $ops one four
+        list [expr {$four <= $one + $one / 2 ? "flat" : "grows $one -> $four"}] \
+            [muc_rows r4-0@muc.example.com] [muc_rows r4-3@muc.example.com]
+    } -result {flat 0 0}
+
 # Since 1.2.8 (an Android QA run of 2026-11-10, app 0.8.0 on 1.2.7): the
 # host opened the room's bare JID as a contact (a call-tier notice named
 # it so), the room's invite sat in a 1:1 chat with the room, and what the
