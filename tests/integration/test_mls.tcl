@@ -285,7 +285,7 @@ namespace eval ::test::mls_int {
         } -result {{ok {}} 1 1 mls}
 
     test mls-int-a-new-device's-hello-is-answered-once \
-        {a new device of htdev joins the room after the enable and says hello; mlsb (no contact of htdev's, so htdev's device list it holds is the one it read before the device) adds it at its next message and does not take it out again, and htdev's next one (which saw the same hello before mlsb's commit) takes nothing out: the new device reads it, and the group stays at mlsb's epoch (interop mls-5..8's stale hellos, mls-7's new device never added)} \
+        {a new device of htdev joins the room after the enable and says hello; mlsb (no contact of htdev's, so htdev's device list it holds is the one it read before the device) adds it at its next message and does not take it out again, and htdev's next one (which saw the same hello before mlsb's commit) takes nothing out: the new device reads mlsb's line that went with its welcome and htdev's, and the group stays at mlsb's epoch (interop mls-5..8's stale hellos, mls-7's new device never added)} \
         {*}$common -setup { ::test::mls_int::setup } -body {
             variable A
             variable B
@@ -314,12 +314,16 @@ namespace eval ::test::mls_int {
             addable $b [$C omemo device_id]
             set two "mlsb adds it [clock microseconds]"
             tacky message send -acc $B -chat ${ROOM}?join -body $two
-            # (mlsb's line itself may reach the new device before its
-            # welcome: one it cannot read, for the history relay.)
+            # mlsb's line goes with the welcome (mls-0 §3.7) and may reach
+            # the new device before it has taken it: kept, and read once it
+            # has (interop #39 section 8, mls-7's m2).
             if {[catch {waitUntil {[ready $C $ROOM]} 90000} err]} {
                 error "$err; htdev [$a mls status -jid $ROOM], mlsb [$b mls status -jid $ROOM] (its group [lmap m [$b mls members -jid $ROOM] { dict get $m device }]), the new device [$C omemo device_id]: [$C mls status -jid $ROOM]"
             }
             waitUntil {[row $a ${ROOM}?join $two] ne ""} 60000
+            if {[catch {waitUntil {[row $C ${ROOM}?join $two] ne ""} 30000} err]} {
+                error "$err; the new device's rows: [lmap m [dict get [$C message messagestore get latest ${ROOM}?join] messages] { list [dict getdef $m encryption {}] [dict getdef $m unreadable {}] }]"
+            }
             set epoch [dict get [$b mls status -jid $ROOM] epoch]
             waitUntil {[dict get [$a mls status -jid $ROOM] epoch] == $epoch} 30000
             set three "htdev after the add [clock microseconds]"
@@ -331,8 +335,8 @@ namespace eval ::test::mls_int {
             list $enabled [dict get [$a mls status -jid $ROOM] epoch] \
                 [expr {[dict get [$a mls status -jid $ROOM] epoch] == $epoch && [dict get [$b mls status -jid $ROOM] epoch] == $epoch}] \
                 [expr {[dict get [$C mls status -jid $ROOM] members] == [dict get [$a mls status -jid $ROOM] members]}] \
-                [dict get [row $C ${ROOM}?join $three] encryption]
-        } -result {{ok {}} 2 1 1 mls}
+                [dict get [row $C ${ROOM}?join $two] encryption] [dict get [row $C ${ROOM}?join $three] encryption]
+        } -result {{ok {}} 2 1 1 mls mls}
 }
 
 cleanupTests

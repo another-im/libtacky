@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+Fixed
+- MLS beside a room (mls/0): a device a member's commit adds no longer
+  loses what the room relays before it has taken its welcome (interop #39
+  section 8: the message the committer sends with the welcome, and a
+  device added while away finding the commit and the messages after it in
+  the room's archive before its welcome). While a welcome may be on its
+  way (a commit of the room seen in the last minute, or a welcome waiting
+  or being looked over) such a message is kept -- live: not shown; from
+  the archive: a sealed placeholder row -- at most a minute and 256 at
+  once, and read once the welcome is taken; one of an epoch before the
+  welcome's is counted for the history relay (it cannot be read, by
+  design), and when no welcome is taken in time it is the sender's line
+  marked unreadable, as before.
+
 ## 1.3.0-rc4 — 2026-11-24
 
 The 1.3 line's fourth release candidate: MUX default subscriptions and
