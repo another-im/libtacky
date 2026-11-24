@@ -1637,6 +1637,35 @@ test backup-format-certificate-exception-is-clamped-on-import \
             [dict get $rows pin.example sha256] [dict get $rows pin.example trusted_at]
     } -result [list {far.example old.example pin.example} 1 [join [lrepeat 32 CD] :] 7 [join [lrepeat 32 AB] :] 5]
 
+# anotherim-js #162: the store's line mark (app_state storage/store_line)
+# says which line wrote that file. A document neither carries it nor sets it:
+# one a later line wrote restores into a store this build opens and marks.
+test backup-format-the-stores-line-mark-stays-behind \
+    {an export leaves out the installation store's line mark, and a document carrying a later line's mark restores into a store that opens, marked 13} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_installation $cfg $data]
+        set out [file join $root me.xml]
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set results {}
+        tacky_backup export $out "" $files -format plain -generator libtacky/test
+        set text [encoding convertfrom utf-8 [bf_read $out]]
+        lappend results exported=[string match "*key='store_line'*" $text] \
+            theme=[string match "*<app-state*module='setting'*" $text]
+        set file [file join $root later.xml]
+        bf_write_text $file [bf_doc "<installation xmlns='https://ns.another.im/pie/0'><app-state module='storage' key='store_line'>[binary encode base64 14]</app-state><app-state module='setting' key='theme'>ZGFyaw==</app-state></installation><host jid='capulet.lit'><user name='juliet'/></host>"]
+        set t [bf_fresh $root restored]
+        set secret [dict create kind passphrase secret pw]
+        tacky_backup import $file "" {*}$t [list $secret]
+        bf_with_db [lindex $t 0] [bf_restored_key $t $secret] {
+            lappend results mark=[$db onecolumn {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}] \
+                theme=[$db onecolumn {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'setting' AND key = 'theme'}]
+        }
+        set results
+    } -result {exported=0 theme=1 mark=13 theme=dark}
+
 # S28: rows at one (chat, stamp) are placed a microsecond apart without
 # walking every earlier one again: the number of lookups grows with the rows,
 # not with their square.

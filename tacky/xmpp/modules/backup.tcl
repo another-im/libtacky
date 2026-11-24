@@ -989,7 +989,12 @@ proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords genera
         append head "  [OpenTag installation $NS_AIM [dict create \
             created [Stamp [expr {[NowSecs] * 1000000}]] generator $generator]]\n"
         set db [$accounts db]
+        # Not the store's line mark (storage LINE_MARK): it says which line
+        # wrote that file, not anything of the installation's, and a store a
+        # backup is restored into is marked by the build that restores it.
+        lassign $::tacky::core::storage::LINE_MARK lineModule lineKey
         $db eval {SELECT module, key, value FROM app_state ORDER BY module, key} r {
+            if {$r(module) eq $lineModule && $r(key) eq $lineKey} continue
             append head [El [Node app-state $NS_AIM [dict create module $r(module) key $r(key)] [B64 $r(value)]] "    "]
         }
         append head "  </installation>\n"
@@ -1934,6 +1939,10 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
                 set module [Attr $el module]
                 set key [Attr $el key]
                 if {$module eq "" || $key eq ""} continue
+                # A line mark a document carries (one exported by 1.3.0-rc2's
+                # development builds) is not taken: the restored store is
+                # this build's, whichever line wrote the document.
+                if {[list $module $key] eq $::tacky::core::storage::LINE_MARK} continue
                 set value [UnB64 [Text $el]]
                 if {$module eq "certificate"} {
                     set value [CertOnImport $value]

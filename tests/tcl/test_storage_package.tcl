@@ -589,6 +589,7 @@ F destroy
 
 foreach {label version setup} {
     "a v12 store" 12 {CREATE TABLE accounts (id INTEGER PRIMARY KEY, bare_jid TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL) STRICT}
+    "a v6 file without the marks" 6 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a first-alpha v1 store without the OTR tables" 1 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a v0 file with tables" 0 {CREATE TABLE something (id INTEGER PRIMARY KEY)}
 } {
