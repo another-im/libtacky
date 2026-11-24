@@ -17,7 +17,7 @@ set NS_HT https://ns.another.im/history-transfer/0
 set NS_S1 https://ns.another.im/sealed/1
 set ht_peer $acc/laptop
 
-snit::method tacky_historytransfer FileUpload {id path command onerror} {
+tacky::type::method tacky_historytransfer FileUpload {id path command onerror} {
     # As file upload fails: -onerror hears why, -command nothing.
     if {[info exists ::ht_upload_fails]} {
         after 0 [list {*}$onerror "slot refused"]
@@ -26,7 +26,7 @@ snit::method tacky_historytransfer FileUpload {id path command onerror} {
     file copy -force $path [file join $::ht_dir [file tail $path]]
     after 0 [list {*}$command https://up.example.com/[file tail $path]]
 }
-snit::method tacky_historytransfer FileDownload {id url path command onerror} {
+tacky::type::method tacky_historytransfer FileDownload {id url path command onerror} {
     set src [file join $::ht_dir [file tail $url]]
     if {![file exists $src]} {
         after 0 [list {*}$onerror "not found"]
@@ -678,7 +678,7 @@ test history-transfer-says-which-device-it-is {another device of ours is told th
 
 # The slot, without the disco and the iq: file.tcl's own suites have those.
 # With ::ht_slot_hold set the answer waits in ::ht_slot_held.
-snit::method tacky_file slot {args} {
+tacky::type::method tacky_file slot {args} {
     if {[info exists ::ht_slot_hold]} {
         set ::ht_slot_held $args
         return

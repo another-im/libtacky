@@ -72,8 +72,8 @@ namespace eval ::test::catchup_hist {
         switch -- $lane {
             F1 { return [info exists ::tacky_message::PeekPageMax] }
             F2 { return [expr {[info exists ::tacky_message::PeekPageMax]
-                        && [llength [info commands ::tacky_omemo::Snit_methodPeekRefuses]]}] }
-            O3 { return [llength [info commands ::tacky_message::Snit_methodHoldsForArchived]] }
+                        && "PeekRefuses" in [info class methods ::tacky_omemo -private]}] }
+            O3 { return [expr {"HoldsForArchived" in [info class methods ::tacky_message -private]}] }
         }
         return 0
     }

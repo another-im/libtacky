@@ -34,7 +34,7 @@ set ::test::callsomemo::ANSWER "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\
 
 # The fake server asks a client for what it wrote and feeds it replies; a real
 # client keeps both on its connection (test_omemo_client.tcl has the same).
-snit::type calls_omemo_probe {
+tacky::type calls_omemo_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }

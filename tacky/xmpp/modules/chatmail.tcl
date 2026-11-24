@@ -90,7 +90,7 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable AVATAR_MAX 65536
 }
 
-snit::type tacky_chatmail {
+tacky::type tacky_chatmail {
     option -client -readonly yes
 
     variable client

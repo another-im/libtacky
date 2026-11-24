@@ -285,16 +285,16 @@ proc fs_tamper_with {who action script} {
 # Run $body with jinglefile's PeerFeatures, for both clients, filtered:
 # $filter, given {full features}, returns the features to see.
 proc fs_with_features {filter body} {
-    rename ::tacky_jinglefile::Snit_methodPeerFeatures ::tacky_jinglefile::Snit_methodPeerFeatures.real
-    proc ::tacky_jinglefile::Snit_methodPeerFeatures {type selfns win self full} [format {
-        set f [::tacky_jinglefile::Snit_methodPeerFeatures.real $type $selfns $win $self $full]
+    mock_rename ::tacky_jinglefile PeerFeatures PeerFeatures.real
+    mock_proc ::tacky_jinglefile PeerFeatures {full} [format {
+        set f [$self PeerFeatures.real $full]
         return [{*}%s $full $f]
     } [list $filter]]
     try {
         uplevel 1 $body
     } finally {
-        rename ::tacky_jinglefile::Snit_methodPeerFeatures {}
-        rename ::tacky_jinglefile::Snit_methodPeerFeatures.real ::tacky_jinglefile::Snit_methodPeerFeatures
+        mock_rename ::tacky_jinglefile PeerFeatures {}
+        mock_rename ::tacky_jinglefile PeerFeatures.real PeerFeatures
     }
 }
 
@@ -682,9 +682,9 @@ test jinglefile-jet2-type-names-the-profile {an OMEMO 0.3 element under the JET-
 # wrong, or a sender of the server's making would write.
 proc fs_with_envelope {script body} {
     set ::fs_env_script $script
-    rename ::tacky_omemo::Snit_methodSceSeal ::tacky_omemo::Snit_methodSceSeal.real
-    proc ::tacky_omemo::Snit_methodSceSeal {type selfns win self content to} {
-        set bytes [::tacky_omemo::Snit_methodSceSeal.real $type $selfns $win $self $content $to]
+    mock_rename ::tacky_omemo SceSeal SceSeal.real
+    mock_proc ::tacky_omemo SceSeal {content to} {
+        set bytes [$self SceSeal.real $content $to]
         if {$::fs::NS_JET2 ni [lmap n $content { dict get $n ns }]} { return $bytes }
         set env [::tacky::xmpp::sce::parse $bytes]
         set env [apply [list {env} "$::fs_env_script\nreturn \$env"] $env]
@@ -693,8 +693,8 @@ proc fs_with_envelope {script body} {
     try {
         uplevel 1 $body
     } finally {
-        rename ::tacky_omemo::Snit_methodSceSeal {}
-        rename ::tacky_omemo::Snit_methodSceSeal.real ::tacky_omemo::Snit_methodSceSeal
+        mock_rename ::tacky_omemo SceSeal {}
+        mock_rename ::tacky_omemo SceSeal.real SceSeal
     }
 }
 
@@ -778,14 +778,14 @@ test jinglefile-jet2-envelope-within-the-window-is-taken {a JET-OMEMO 2 envelope
 
 test jinglefile-jet2-never-falls-back-to-xep0396 {in a chat that writes OMEMO 2, a device advertising JET-OMEMO 2 is never sent XEP-0396: when JET-OMEMO 2 cannot be had here the file is not sent direct} \
     {*}$fs_env -body {
-    rename ::tacky_jinglefile::Snit_methodHaveJet2 ::tacky_jinglefile::Snit_methodHaveJet2.real
-    proc ::tacky_jinglefile::Snit_methodHaveJet2 {type selfns win self} { return 0 }
+    mock_rename ::tacky_jinglefile HaveJet2 HaveJet2.real
+    mock_proc ::tacky_jinglefile HaveJet2 {} { return 0 }
     try {
         set target [c jinglefile CanJet $::fs::RFULL]
         set sid [fs_offer [fs_write_file secret.bin 2000] 1]
     } finally {
-        rename ::tacky_jinglefile::Snit_methodHaveJet2 {}
-        rename ::tacky_jinglefile::Snit_methodHaveJet2.real ::tacky_jinglefile::Snit_methodHaveJet2
+        mock_rename ::tacky_jinglefile HaveJet2 {}
+        mock_rename ::tacky_jinglefile HaveJet2.real HaveJet2
     }
     list $target $sid [llength [fs_jingles c session-initiate]]
 } -result {0 {} 0}

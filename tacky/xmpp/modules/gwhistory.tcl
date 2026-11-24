@@ -60,7 +60,7 @@ if 0 {
     a refusal. Forgotten with the chat's history (message clear_history).
 }
 
-snit::type tacky_gwhistory {
+tacky::type tacky_gwhistory {
     option -client -readonly yes
     option -message -readonly yes
 

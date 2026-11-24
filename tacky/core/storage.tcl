@@ -76,7 +76,7 @@
 # "written by a newer libtacky" (NewerStore), the file left as it was.
 
 package require sqlite3
-package require snit
+package require tacky::core::type
 
 package provide tacky::core::storage 0.1
 
@@ -2032,7 +2032,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
 
 # ---- the store ---------------------------------------------------------------
 
-snit::type tacky_store {
+tacky::type tacky_store {
     # The sqlite3 command. Empty once closed.
     variable db ""
     # The transient file's path, deleted on destroy; empty for a real store.

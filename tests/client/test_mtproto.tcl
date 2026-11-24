@@ -1553,8 +1553,8 @@ test mtproto-only-a-gateway-with-the-feature-speaks-for-secret-chats \
         [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] other.example \
             -subscription both -name Other]]
         set out [list [c privateChat romeo@tg.example/e2e-5]]
-        rename ::tacky_muc::Snit_methodIsKnown ::tacky_muc::Snit_methodIsKnown.real
-        proc ::tacky_muc::Snit_methodIsKnown {type selfns win self room} {
+        mock_rename ::tacky_muc IsKnown IsKnown.real
+        mock_proc ::tacky_muc IsKnown {room} {
             expr {$room eq "room@tg.example"}
         }
         try {
@@ -1563,8 +1563,8 @@ test mtproto-only-a-gateway-with-the-feature-speaks-for-secret-chats \
             ::mtg::pump
             lappend out [xsearch $::mtg::Answers($id) error forbidden -get tag]
         } finally {
-            rename ::tacky_muc::Snit_methodIsKnown {}
-            rename ::tacky_muc::Snit_methodIsKnown.real ::tacky_muc::Snit_methodIsKnown
+            mock_rename ::tacky_muc IsKnown {}
+            mock_rename ::tacky_muc IsKnown.real IsKnown
         }
         c conn clear
         set id [::mtg::deliver c bob@other.example/e2e-9 [j typing -ns https://ns.another.im/mtproto-e2e/0]]

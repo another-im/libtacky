@@ -241,7 +241,7 @@ proc meetings::parse_answer {msgNode} {
     return ""
 }
 
-snit::type tacky_meetings {
+tacky::type tacky_meetings {
     option -client -readonly yes
     variable client
 

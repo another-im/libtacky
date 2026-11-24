@@ -83,7 +83,7 @@
 # optional filter is left out. Every timestamp and count goes through Int so
 # it binds as an INTEGER rather than the text of a number.
 
-snit::type tacky_messagestore {
+tacky::type tacky_messagestore {
     # The account's tacky_store and its storage account id.
     option -store -default "" -readonly yes
     option -account -default "" -readonly yes

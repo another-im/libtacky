@@ -45,7 +45,7 @@ namespace eval ::t {
 # rooms rather than about a profile run under it.
 set ::t::P [lindex $::xmpp::client::omemo::PROFILES 0]
 
-snit::type omemo_client_probe {
+tacky::type omemo_client_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }

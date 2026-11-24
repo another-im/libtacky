@@ -299,7 +299,7 @@
 package require tacky::core
 package require sha256
 
-snit::type tacky_account {
+tacky::type tacky_account {
     option -store -default ""
     option -owner -default ""
     option -data-dir -default ""

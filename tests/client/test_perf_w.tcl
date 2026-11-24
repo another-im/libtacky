@@ -1,6 +1,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::client
+package require tacky::testhelpers::mock
 
 # The store's sweeps and writes that read more than their rows (the
 # performance audit of 2026-11-22, W01-W12). Each test sets the same work
@@ -622,10 +623,10 @@ test perf-w-purge-kept-asks-for-the-urls-in-one-pass \
         pw_fill bob@example.com 1 [list attachments [list [dict create url https://up.example.com/f0.png]]] 10
         pw_fill bob@example.com 1 [list attachments [list [dict create url https://up.example.com/f1.png.thumb]]] 20
         pw_fill bob@example.com 1 [list retracted 1 attachments [list [dict create url https://up.example.com/f2.png]]] 30
-        trace add execution [namespace which ::tacky_messagestore::Snit_methodshowsUrl] enter {apply {args { incr ::calls }}}
+        mock_trace add ::tacky_messagestore showsUrl enter {apply {args { incr ::calls }}}
         set ::calls 0
         set got [store purgeKept]
-        trace remove execution [namespace which ::tacky_messagestore::Snit_methodshowsUrl] enter {apply {args { incr ::calls }}}
+        mock_trace remove ::tacky_messagestore showsUrl enter {apply {args { incr ::calls }}}
         list $::calls [llength $got] [expr {"https://up.example.com/f0.png" in $got}] \
             [expr {"https://up.example.com/f1.png" in $got}] [expr {"https://up.example.com/f2.png" in $got}] \
             [$db onecolumn {SELECT COUNT(*) FROM message_revision}]
@@ -678,10 +679,10 @@ test perf-w-purge-kept-asks-for-a-few-urls-in-one-pass-too \
                 VALUES ($a, 'bob@example.com', $i, 1, 'edit', '', $atts)}
         }
         pw_fill bob@example.com 1 [list attachments [list [dict create url https://up.example.com/g2.png]]] 10
-        trace add execution [namespace which ::tacky_messagestore::Snit_methodshowsUrl] enter {apply {args { incr ::calls }}}
+        mock_trace add ::tacky_messagestore showsUrl enter {apply {args { incr ::calls }}}
         set ::calls 0
         set got [store purgeKept]
-        trace remove execution [namespace which ::tacky_messagestore::Snit_methodshowsUrl] enter {apply {args { incr ::calls }}}
+        mock_trace remove ::tacky_messagestore showsUrl enter {apply {args { incr ::calls }}}
         list $::calls [lsort $got]
     } -result {0 {https://up.example.com/g1.png https://up.example.com/g3.png}}
 

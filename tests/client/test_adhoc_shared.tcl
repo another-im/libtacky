@@ -11,7 +11,7 @@
 # the entity, destroy, and the client half staying a client's.
 package require tcltest
 namespace import ::tcltest::*
-package require snit
+package require tacky::core::type
 package require tacky::xmpp
 
 source [file normalize [file join [file dirname [info script]] .. .. tacky xmpp modules adhoc.tcl]]
@@ -42,7 +42,7 @@ if {[info commands ::tacky::xmpp::fail] eq ""} {
 
 # -- the fake entity -----------------------------------------------------------------
 
-snit::type fake_entity {
+tacky::type fake_entity {
     option -jid comp.example.test
     option -kind component
     variable handlers -array {}

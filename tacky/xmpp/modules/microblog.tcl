@@ -513,7 +513,7 @@ proc microblog::parse_item_uri {uri} {
     dict create jid [dict get $u jid] node $node item [dict getdef $p item ""]
 }
 
-snit::type tacky_microblog {
+tacky::type tacky_microblog {
     option -client -readonly yes
 
     typevariable NS urn:xmpp:microblog:0

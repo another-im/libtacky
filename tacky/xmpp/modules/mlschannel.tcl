@@ -48,7 +48,7 @@
 #   $ds Status J / Members J / Join J / Leave J / Info J
 #   $ds LeafPinned JID DEV   an OMEMO key fetch for a leaf ended
 
-snit::type tacky_mls_channel {
+tacky::type tacky_mls_channel {
     option -client -readonly yes
     option -mls -readonly yes
 

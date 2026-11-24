@@ -22,7 +22,7 @@ namespace eval ::test::wxo {
     variable APP    018fe972-ea89-7f4b-90f8-729b85b7f32d
 }
 
-snit::type wxo_probe {
+tacky::type wxo_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }

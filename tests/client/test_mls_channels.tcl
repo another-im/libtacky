@@ -962,7 +962,7 @@ proc mlsc_frame_key {d identity index} {
     set env [::tacky::xmpp::sce::wrap [list $fk] -to $::CH -from [lindex $::mlsc_dev($d) 0]]
     lindex [mls encrypt $d $::ds(group) [::tacky::xmpp::sce::serialize $env]] 0
 }
-snit::method tacky_muxvoice OnFrameKey {jid identity index key} { lappend ::mlsc_keys [list $jid $identity $index] }
+tacky::type::method tacky_muxvoice OnFrameKey {jid identity index key} { lappend ::mlsc_keys [list $jid $identity $index] }
 
 test mlsc-a-frame-key-is-taken-only-for-its-senders-occupant-id {a voice channel's frame key goes to muxvoice (no row) only when the participant list gives the occupant id it names to the sender's credential JID: one naming another member's occupant id, or one the list does not know, is dropped} \
     -constraints mls {*}$mlsc_env -body {

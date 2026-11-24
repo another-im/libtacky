@@ -360,7 +360,7 @@
 
 package require tacky::media
 
-snit::type tacky_calls {
+tacky::type tacky_calls {
     option -client -readonly yes
 
     # The handles we name our own tracks with. They double as the Jingle
@@ -6088,13 +6088,14 @@ proc jingle_seal_transport {client transport peer {encrypt ""}} {
 # the handshake checks, and fails closed. So does one whose transports were
 # sealed by two different devices: the badge names one device, and the
 # other's key would go unnamed.
-# Cancel every `after` whose script is a mymethod of the snit instance whose
-# namespace is $selfns: for a destructor, which leaves the instance command
-# gone and any timer still pointing at it a background error in waiting.
+# Cancel every `after` whose script is a mymethod of the instance whose
+# namespace is $selfns (`${selfns}::my METHOD ...`): for a destructor, which
+# leaves the instance command gone and any timer still pointing at it a
+# background error in waiting.
 proc cancel_instance_timers {selfns} {
     foreach id [after info] {
         if {[catch {lindex [after info $id] 0} script]} continue
-        if {[catch {lindex $script 1} ns] || $ns ne $selfns} continue
+        if {[catch {lindex $script 0} head] || $head ne "${selfns}::my"} continue
         after cancel $id
     }
 }

@@ -30,7 +30,7 @@ if 0 {
         and lock.
 }
 
-snit::type tacky_chats {
+tacky::type tacky_chats {
     option -client -readonly yes
 
     variable client

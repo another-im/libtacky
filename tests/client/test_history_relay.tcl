@@ -16,10 +16,10 @@ set NS_HR https://ns.another.im/history-relay/0
 set NS_S1 https://ns.another.im/sealed/1
 set hr_peer $acc/laptop
 
-snit::method tacky_historyrelay OnlineDevices {} {
+tacky::type::method tacky_historyrelay OnlineDevices {} {
     lmap jid $::hr_online { list $jid [dict getdef $::hr_show $jid ""] }
 }
-snit::method tacky_historytransfer active {} { expr {[info exists ::hr_busy] && $::hr_busy} }
+tacky::type::method tacky_historytransfer active {} { expr {[info exists ::hr_busy] && $::hr_busy} }
 
 set hr_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::hr_online [list $::hr_peer]
@@ -869,14 +869,14 @@ set hr_ch proj.secret@mux.example.com
 # The channel's membership as mlschannel.tcl would judge it: ::hr_members
 # {jid dev ...} its other accounts' vouched devices; ::hr_relay the
 # channels with history-from-members on.
-snit::method tacky_mls RelayChannels {} { expr {[info exists ::hr_relay] ? $::hr_relay : {}} }
-snit::method tacky_mls ChannelOtherMembers {c} { expr {[info exists ::hr_members] ? $::hr_members : {}} }
-snit::method tacky_mls ChannelHasMember {c jid dev} {
+tacky::type::method tacky_mls RelayChannels {} { expr {[info exists ::hr_relay] ? $::hr_relay : {}} }
+tacky::type::method tacky_mls ChannelOtherMembers {c} { expr {[info exists ::hr_members] ? $::hr_members : {}} }
+tacky::type::method tacky_mls ChannelHasMember {c jid dev} {
     if {![info exists ::hr_members]} { return 0 }
     foreach {j d} $::hr_members { if {$j eq $jid && $d == $dev} { return 1 } }
     return 0
 }
-snit::method tacky_historyrelay MemberResources {jid} {
+tacky::type::method tacky_historyrelay MemberResources {jid} {
     expr {[info exists ::hr_member_online] && [dict exists $::hr_member_online $jid]
         ? [dict get $::hr_member_online $jid] : {}}
 }

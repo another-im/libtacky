@@ -185,7 +185,7 @@ namespace eval ::tacky::xmpp::client::matrix {
     array set QueryState {}
 }
 
-snit::type tacky_matrix {
+tacky::type tacky_matrix {
     option -client -readonly yes
 
     variable client

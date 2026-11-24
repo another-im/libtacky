@@ -527,7 +527,7 @@ test strangers-archive-is-gated \
         $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
         set ::_opened {}
         set probe {apply {{cmd op} {lappend ::_opened [xsearch [lindex $cmd 5] -get @from]}}}
-        trace add execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        mock_trace add ::tacky_omemo decryptForwarded enter $probe
         try {
             $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
                 [dict create complete 1 messages [list \
@@ -535,7 +535,7 @@ test strangers-archive-is-gated \
                     [st_mam a2 sealed@example.org/pc "sealed spam" 1] \
                     [st_mam a3 friend@example.org/pc "hi"]]]
         } finally {
-            trace remove execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+            mock_trace remove ::tacky_omemo decryptForwarded enter $probe
         }
         set done [lmap e [lsearch -all -inline -index 1 $::_emitted <CatchupDone>] {
             dict get [lrange $e 2 end] -jid
@@ -569,7 +569,7 @@ test strangers-archive-admits-transport-users \
         $::_client roster StoreItem [j item -jid 1@gw.example.org -subscription none]
         set ::_opened {}
         set probe {apply {{cmd op} {lappend ::_opened [xsearch [lindex $cmd 5] -get @from]}}}
-        trace add execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        mock_trace add ::tacky_omemo decryptForwarded enter $probe
         try {
             $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
                 [dict create complete 1 messages [list \
@@ -580,7 +580,7 @@ test strangers-archive-admits-transport-users \
                     [st_mam b5 5@off.example.org "off" 1] \
                     [st_mam b6 stranger@example.org/pc "buy now"]]]
         } finally {
-            trace remove execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+            mock_trace remove ::tacky_omemo decryptForwarded enter $probe
         }
         list [st_rows 1@gw.example.org] [st_rows 2@gw.example.org] \
             [st_rows 3@gw.example.org] [st_rows 4@half.example.org] \

@@ -47,7 +47,7 @@ namespace eval ::test::omemoclient {
 # replies. The stand-in offered those two directly; a real client keeps them on
 # its connection, so this is the adapter between the two -- and the only thing
 # the real-client path needs that the stand-in path did not.
-snit::type omemo_client_probe {
+tacky::type omemo_client_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }
@@ -903,13 +903,13 @@ proc ::test::omemoclient::sendSticker {p {fail 0}} {
     set ::omemo_sticker_img $img
     set ::omemo_sticker_uploads {}
     set ::omemo_sticker_fail $fail
-    rename ::tacky_file::Snit_methodplain_copy ::tacky_file::Snit_methodplain_copy.real
-    proc ::tacky_file::Snit_methodplain_copy {type selfns win self args} {
+    mock_rename ::tacky_file plain_copy plain_copy.real
+    mock_proc ::tacky_file plain_copy {args} {
         if {[dict get $args -url] ne "https://ebala.net/sticker.webp"} { error "file is not on disk" }
         return $::omemo_sticker_img
     }
-    rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
-    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+    mock_rename ::tacky_file upload upload.real
+    mock_proc ::tacky_file upload {args} {
         set path [dict get $args -path]
         set f [open $path rb]; set bytes [read $f]; close $f
         lappend ::omemo_sticker_uploads [list [file tail $path] [dict get $args -encrypt] $bytes]
@@ -927,10 +927,10 @@ proc ::test::omemoclient::sendSticker {p {fail 0}} {
         settleClient
         settleClient
     } finally {
-        rename ::tacky_file::Snit_methodplain_copy {}
-        rename ::tacky_file::Snit_methodplain_copy.real ::tacky_file::Snit_methodplain_copy
-        rename ::tacky_file::Snit_methodupload {}
-        rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+        mock_rename ::tacky_file plain_copy {}
+        mock_rename ::tacky_file plain_copy.real plain_copy
+        mock_rename ::tacky_file upload {}
+        mock_rename ::tacky_file upload.real upload
     }
     set s ""
     foreach w [c conn get_written] {
@@ -1165,7 +1165,7 @@ test omemo-client-explicit-enable-fails-closed-for-a-peer-without-omemo {switche
 # stanza are searched for the three keys and the two texts.
 
 # The account's conn, as `omemo_fake_server answer` drives a client.
-snit::type omemo_session_probe {
+tacky::type omemo_session_probe {
     variable n 0
     method written {} { return [mocksession::sent [mocksession::last]] }
     method feed {stanza} {
@@ -2727,17 +2727,17 @@ test omemo-client-bodiless-not-for-us-archived-is-no-run {in the catch-up, romeo
 # encrypt_bodiless raising $code while ::test::omemoclient::sealFails is set.
 proc ::test::omemoclient::stubSeal {code} {
     set ::test::omemoclient::sealFails $code
-    rename ::tacky_omemo::Snit_methodencrypt_bodiless ::tacky_omemo::Snit_methodencrypt_bodiless.real
-    proc ::tacky_omemo::Snit_methodencrypt_bodiless {type selfns win self args} {
+    mock_rename ::tacky_omemo encrypt_bodiless encrypt_bodiless.real
+    mock_proc ::tacky_omemo encrypt_bodiless {args} {
         if {$::test::omemoclient::sealFails ne ""} {
             return -code error -errorcode $::test::omemoclient::sealFails "stubbed: $::test::omemoclient::sealFails"
         }
-        ::tacky_omemo::Snit_methodencrypt_bodiless.real $type $selfns $win $self {*}$args
+        $self encrypt_bodiless.real {*}$args
     }
 }
 proc ::test::omemoclient::unstubSeal {} {
-    rename ::tacky_omemo::Snit_methodencrypt_bodiless {}
-    rename ::tacky_omemo::Snit_methodencrypt_bodiless.real ::tacky_omemo::Snit_methodencrypt_bodiless
+    mock_rename ::tacky_omemo encrypt_bodiless {}
+    mock_rename ::tacky_omemo encrypt_bodiless.real encrypt_bodiless
 }
 # The retractions written to romeo since the last clear, by their shape:
 # sealed (a :2 element), bare (the <retract/> alone) or clear (with its body).
@@ -3355,14 +3355,14 @@ test omemo-client-album-encrypted-source-never-goes-in-the-clear {a source messa
 # finishes the oldest with an aesgcm:// url.
 proc ::test::omemoclient::stubUploads {} {
     set ::test::omemoclient::uploads {}
-    rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
-    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+    mock_rename ::tacky_file upload upload.real
+    mock_proc ::tacky_file upload {args} {
         lappend ::test::omemoclient::uploads $args
     }
 }
 proc ::test::omemoclient::unstubUploads {} {
-    rename ::tacky_file::Snit_methodupload {}
-    rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+    mock_rename ::tacky_file upload {}
+    mock_rename ::tacky_file upload.real upload
 }
 proc ::test::omemoclient::upDone {i} {
     set u [lindex $::test::omemoclient::uploads $i]

@@ -1,4 +1,4 @@
-snit::type tacky_debugtap {
+tacky::type tacky_debugtap {
     option -owner -default ""
 
     variable TapId 0

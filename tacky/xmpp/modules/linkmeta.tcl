@@ -392,7 +392,7 @@ proc linkmeta::nodes {lms} {
     }
 }
 
-snit::type tacky_linkmeta {
+tacky::type tacky_linkmeta {
     option -client -readonly yes
     # Tests: {*}$cmd $url $maxBytes $timeoutMs $path $command in place of
     # the transfer object's public-only GET (the command hears its result).

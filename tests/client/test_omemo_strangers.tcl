@@ -31,7 +31,7 @@ set ::os::P [lindex $::xmpp::client::omemo::PROFILES 0]
 
 # `omemo_fake_server answer` asks a client for what it wrote and feeds it
 # replies; the real client keeps both on its connection.
-snit::type omemo_strangers_probe {
+tacky::type omemo_strangers_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }

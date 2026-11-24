@@ -4,7 +4,7 @@
 # methods: the (module, method) pairs a frame may name, every method of
 # the schema that is not `internal`. ::tacky::core::wire::dispatch refuses any
 # other pair, so a host cannot reach a Tcl hook, a verb that takes a
-# command prefix, or snit's configure/cget/destroy/info on a module
+# command prefix, or a type's configure/cget/destroy/info on a module
 # (`storage destroy` and `storage info` are the schema's own verbs).
 # required: the arguments a frame must carry. argtypes: the arguments
 # whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).

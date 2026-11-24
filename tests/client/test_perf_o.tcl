@@ -96,11 +96,11 @@ proc ::po::calls {cmd pattern script} {
     set t [list apply {{pattern line op} {
         if {[string match $pattern $line]} { incr ::po::seen }
     }} $pattern]
-    trace add execution $cmd enter $t
+    if {[llength $cmd] == 2} { mock_trace add {*}$cmd enter $t } else { trace add execution $cmd enter $t }
     try {
         uplevel 1 $script
     } finally {
-        trace remove execution $cmd enter $t
+        if {[llength $cmd] == 2} { mock_trace remove {*}$cmd enter $t } else { trace remove execution $cmd enter $t }
     }
     return $::po::seen
 }
@@ -242,7 +242,7 @@ proc ::t::events {name {jid ""}} {
     return $out
 }
 
-snit::type po_probe {
+tacky::type po_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }
@@ -692,10 +692,10 @@ test perf-o03-a-room-status-reads-each-setting-once \
             }
         }
         c omemo set_blind_trust -value 0
-        set statusReads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
+        set statusReads [::po::calls {::tacky_setting Get} "* omemo.blind_trust*" {
             set st [c omemo room_status -jid $::t::ROOM]
         }]
-        set chatReads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
+        set chatReads [::po::calls {::tacky_setting Get} "* omemo.blind_trust*" {
             set chat [c omemo chat_state -jid $::t::ROOM]
         }]
         set members [lmap k [dict get $st members] {

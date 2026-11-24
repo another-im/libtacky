@@ -518,14 +518,14 @@ test s5b-direct-end-to-end {a file crosses a direct SOCKS5 stream: both sides re
     ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
     set path [::s5t::write_file pic.png 300000]
     set ::s5t::readies {}
-    trace add execution ::tacky_jinglefile::Snit_methodS5bReady enter {apply {{cmd op} {
+    mock_trace add ::tacky_jinglefile S5bReady enter {apply {{cmd op} {
         lappend ::s5t::readies [lindex $cmd 4]
     }}}
     try {
         c message send_file -chat $::s5t::RBARE -path $path
         ::s5t::until {[::s5t::both_idle]} 20000
     } finally {
-        trace remove execution ::tacky_jinglefile::Snit_methodS5bReady enter {apply {{cmd op} {
+        mock_trace remove ::tacky_jinglefile S5bReady enter {apply {{cmd op} {
             lappend ::s5t::readies [lindex $cmd 4]
         }}}
     }
@@ -555,14 +555,14 @@ test s5b-writes-at-most-4-kib-and-ends-the-stream {the sender's channel hands th
     set half {apply {{cmd op} {
         lappend ::s5t::shut [lindex $cmd 5]
     }}}
-    trace add execution ::tacky_jinglefile::Snit_methodS5bPump enter $pump
-    trace add execution ::tacky_jinglefile::Snit_methodS5bHalfClose enter $half
+    mock_trace add ::tacky_jinglefile S5bPump enter $pump
+    mock_trace add ::tacky_jinglefile S5bHalfClose enter $half
     try {
         c message send_file -chat $::s5t::RBARE -path $path
         ::s5t::until {[::s5t::both_idle]} 20000
     } finally {
-        trace remove execution ::tacky_jinglefile::Snit_methodS5bPump enter $pump
-        trace remove execution ::tacky_jinglefile::Snit_methodS5bHalfClose enter $half
+        mock_trace remove ::tacky_jinglefile S5bPump enter $pump
+        mock_trace remove ::tacky_jinglefile S5bHalfClose enter $half
     }
     list [lsort -unique $::s5t::sizes] [expr {[llength $::s5t::shut] >= 1}] \
         [::s5t::delivered $path] [::s5t::ends]
@@ -586,16 +586,16 @@ test s5b-cids-that-read-as-numbers {candidate ids that expr would read as number
     ::s5t::contacts
     ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
     set path [::s5t::write_file pic.png 5000]
-    rename ::tacky_jinglefile::Snit_methodS5bCid ::tacky_jinglefile::Snit_methodS5bCid.real
-    proc ::tacky_jinglefile::Snit_methodS5bCid {type selfns win self} {
+    mock_rename ::tacky_jinglefile S5bCid S5bCid.real
+    mock_proc ::tacky_jinglefile S5bCid {} {
         format 6055e%07d [incr ::s5t::cidSeq]
     }
     try {
         c message send_file -chat $::s5t::RBARE -path $path
         ::s5t::until {[::s5t::both_idle]}
     } finally {
-        rename ::tacky_jinglefile::Snit_methodS5bCid {}
-        rename ::tacky_jinglefile::Snit_methodS5bCid.real ::tacky_jinglefile::Snit_methodS5bCid
+        mock_rename ::tacky_jinglefile S5bCid {}
+        mock_rename ::tacky_jinglefile S5bCid.real S5bCid
     }
     list [::s5t::delivered $path] [::s5t::ends]
 } -result {1 {socks5/done socks5/done}}
@@ -845,8 +845,8 @@ test s5b-stream-broken-mid-file-moves-to-ibb {a SOCKS5 stream the receiver close
     # Romeo's first read, or her socket buffer, before the close: 19 of 240
     # runs finished over SOCKS5, and once the bytes after the cut were
     # dropped, a sender with nothing left to write never heard of it).
-    rename ::tacky_jinglefile::Snit_methodOnBytes ::tacky_jinglefile::Snit_methodOnBytes.real
-    proc ::tacky_jinglefile::Snit_methodOnBytes {type selfns win self sid bytes} {
+    mock_rename ::tacky_jinglefile OnBytes OnBytes.real
+    mock_proc ::tacky_jinglefile OnBytes {sid bytes} {
         set s [dict get [$self sessions] $sid]
         if {[dict get $s transport] eq "socks5"} {
             if {[info exists ::s5t::cut]} return
@@ -856,28 +856,28 @@ test s5b-stream-broken-mid-file-moves-to-ibb {a SOCKS5 stream the receiver close
             # Juliet writes on.
             foreach {chan script} $::s5t::held { fileevent $chan writable $script }
         }
-        ::tacky_jinglefile::Snit_methodOnBytes.real $type $selfns $win $self $sid $bytes
+        $self OnBytes.real $sid $bytes
     }
     set ::s5t::held {}
-    rename ::tacky_jinglefile::Snit_methodS5bPump ::tacky_jinglefile::Snit_methodS5bPump.real
-    proc ::tacky_jinglefile::Snit_methodS5bPump {type selfns win self sid chan} {
+    mock_rename ::tacky_jinglefile S5bPump S5bPump.real
+    mock_proc ::tacky_jinglefile S5bPump {sid chan} {
         if {![info exists ::s5t::cut] && [dict exists [$self sessions] $sid]
                 && [dict get [$self sessions] $sid sent] > 0} {
             lappend ::s5t::held $chan [fileevent $chan writable]
             fileevent $chan writable {}
             return
         }
-        ::tacky_jinglefile::Snit_methodS5bPump.real $type $selfns $win $self $sid $chan
+        $self S5bPump.real $sid $chan
     }
     unset -nocomplain ::s5t::cut
     try {
         c message send_file -chat $::s5t::RBARE -path $path
         ::s5t::until {[::s5t::both_idle]} 20000
     } finally {
-        rename ::tacky_jinglefile::Snit_methodOnBytes {}
-        rename ::tacky_jinglefile::Snit_methodOnBytes.real ::tacky_jinglefile::Snit_methodOnBytes
-        rename ::tacky_jinglefile::Snit_methodS5bPump {}
-        rename ::tacky_jinglefile::Snit_methodS5bPump.real ::tacky_jinglefile::Snit_methodS5bPump
+        mock_rename ::tacky_jinglefile OnBytes {}
+        mock_rename ::tacky_jinglefile OnBytes.real OnBytes
+        mock_rename ::tacky_jinglefile S5bPump {}
+        mock_rename ::tacky_jinglefile S5bPump.real S5bPump
     }
     list [info exists ::s5t::cut] [llength [::s5t::jingles c transport-replace]] \
         [::s5t::delivered $path] [::s5t::ends]
@@ -1179,7 +1179,7 @@ test s5b-relay-only-dials-our-own-proxy-alone {a responder under ice_relay_only 
     ::s5t::contacts
     set ::s5t::dialled {}
     set t {apply {{cmd op} { lappend ::s5t::dialled [lindex $cmd 5]:[lindex $cmd 6] }}}
-    trace add execution ::tacky_s5b::Snit_methoddial enter $t
+    mock_trace add ::tacky_s5b dial enter $t
     try {
         d conn feed [j iq -type set -from $::s5t::JFULL -to $::s5t::RFULL -id ro1 {
             j jingle -ns $::s5t::NS_JINGLE -action session-initiate -sid ft-ro -initiator $::s5t::JFULL {
@@ -1199,7 +1199,7 @@ test s5b-relay-only-dials-our-own-proxy-alone {a responder under ice_relay_only 
         d file accept -id [dict get [::s5t::last_update d] -id]
         ::s5t::settle 500
     } finally {
-        trace remove execution ::tacky_s5b::Snit_methoddial enter $t
+        mock_trace remove ::tacky_s5b dial enter $t
     }
     set acc [lindex [::s5t::jingles d session-accept] 0]
     list [lsort -unique $::s5t::dialled] [lmap c [::s5t::cands $acc] {lindex $c 1}]
@@ -1254,10 +1254,10 @@ test s5b-jet-file-crosses {a JET file crosses SOCKS5 as its ciphertext and lands
     ::s5t::give_caps c $::s5t::RFULL [concat $::s5t::FEATS $::s5t::NS_JET $::s5t::NS_JET_OMEMO]
     set path [::s5t::write_file secret.bin 40000]
     set kt [dict create status ok key $::s5t::JET_KEY iv $::s5t::JET_IV device 7 trust trusted]
-    rename ::tacky_omemo::Snit_methodopenKeyTransport ::tacky_omemo::Snit_methodopenKeyTransport.real
-    rename ::tacky_omemo::Snit_methodkeyTransport ::tacky_omemo::Snit_methodkeyTransport.real
-    proc ::tacky_omemo::Snit_methodopenKeyTransport {type selfns win self encNode peer} [list return $kt]
-    proc ::tacky_omemo::Snit_methodkeyTransport {type selfns win self peer {len 16}} {
+    mock_rename ::tacky_omemo openKeyTransport openKeyTransport.real
+    mock_rename ::tacky_omemo keyTransport keyTransport.real
+    mock_proc ::tacky_omemo openKeyTransport {encNode peer} [list return $kt]
+    mock_proc ::tacky_omemo keyTransport {peer {len 16}} {
         return [dict create key $::s5t::JET_KEY iv $::s5t::JET_IV \
             enc [j encrypted -ns eu.siacs.conversations.axolotl]]
     }
@@ -1266,10 +1266,10 @@ test s5b-jet-file-crosses {a JET file crosses SOCKS5 as its ciphertext and lands
             -path $path -encrypt 1]
         ::s5t::until {[::s5t::both_idle]} 20000
     } finally {
-        rename ::tacky_omemo::Snit_methodopenKeyTransport {}
-        rename ::tacky_omemo::Snit_methodkeyTransport {}
-        rename ::tacky_omemo::Snit_methodopenKeyTransport.real ::tacky_omemo::Snit_methodopenKeyTransport
-        rename ::tacky_omemo::Snit_methodkeyTransport.real ::tacky_omemo::Snit_methodkeyTransport
+        mock_rename ::tacky_omemo openKeyTransport {}
+        mock_rename ::tacky_omemo keyTransport {}
+        mock_rename ::tacky_omemo openKeyTransport.real openKeyTransport
+        mock_rename ::tacky_omemo keyTransport.real keyTransport
     }
     set init [lindex [::s5t::jingles c session-initiate] 0]
     set datt [lindex [dict get [lindex [::s5t::rows d $::s5t::JBARE] 0] attachments] 0]

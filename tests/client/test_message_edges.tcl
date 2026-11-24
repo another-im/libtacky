@@ -64,8 +64,8 @@ set fwd_url "aesgcm://dl.example/GET/pic.png#[string repeat 0a 12][string repeat
 # gives, or an error when it starts with "error:".
 proc with_plain_copy {answer script} {
     set ::_plain_answer $answer
-    rename ::tacky_file::Snit_methodplain_copy ::tacky_file::Snit_methodplain_copy.real
-    proc ::tacky_file::Snit_methodplain_copy {type selfns win self args} {
+    mock_rename ::tacky_file plain_copy plain_copy.real
+    mock_proc ::tacky_file plain_copy {args} {
         if {[string match error:* $::_plain_answer]} {
             error [string range $::_plain_answer 6 end]
         }
@@ -74,8 +74,8 @@ proc with_plain_copy {answer script} {
     try {
         uplevel 1 $script
     } finally {
-        rename ::tacky_file::Snit_methodplain_copy {}
-        rename ::tacky_file::Snit_methodplain_copy.real ::tacky_file::Snit_methodplain_copy
+        mock_rename ::tacky_file plain_copy {}
+        mock_rename ::tacky_file plain_copy.real plain_copy
     }
 }
 
@@ -116,8 +116,8 @@ test message-forward-copy-uploads-again {with the plaintext copy in hand the byt
         set ::uploads {}
         # Record what the file module is asked for instead of discovering an
         # upload service the mock server never answers.
-        rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
-        proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+        mock_rename ::tacky_file upload upload.real
+        mock_proc ::tacky_file upload {args} {
             lappend ::uploads [dict remove $args -command -onerror]
             lappend ::uploads [file exists [dict get $args -path]]
         }
@@ -127,8 +127,8 @@ test message-forward-copy-uploads-again {with the plaintext copy in hand the byt
                     [dict create name "" from alice@example.com date 2 peer "" id ""] "" $fwd_url ""
             }
         } finally {
-            rename ::tacky_file::Snit_methodupload {}
-            rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+            mock_rename ::tacky_file upload {}
+            mock_rename ::tacky_file upload.real upload
             file delete -force $dir
         }
         lassign $::uploads u there

@@ -64,7 +64,7 @@ if 0 {
     gets straight back in, a token sign-in refused) is the server's.
 }
 
-snit::type tacky_clients {
+tacky::type tacky_clients {
     typevariable NS urn:xmpp:cam:0
     typevariable ProsodyNS xmpp:prosody.im/protocol/manage-clients
     typevariable TackyNS https://ns.another.im/client-access/0

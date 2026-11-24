@@ -171,7 +171,7 @@ proc read_cache_bytes {os} {
     expr {$os eq "Emscripten" ? 33554432 : 268435456}
 }
 
-snit::type tacky_file {
+tacky::type tacky_file {
     option -client -readonly yes
 
     typevariable NS         urn:xmpp:http:upload:0

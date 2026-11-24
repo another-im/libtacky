@@ -150,7 +150,7 @@ namespace eval ::bench::page {
 
     # omemo_fake_server's view of the client's connection (as
     # test_omemo_client.tcl's probe).
-    snit::type probeType {
+    tacky::type probeType {
         option -client -default ""
         method written {} { return [$options(-client) conn get_written] }
         method feed {stanza} { $options(-client) conn feed $stanza }
@@ -452,33 +452,27 @@ namespace eval ::bench::page {
     variable rec 0
     proc wrapProf {} {
         variable stack {}
-        set cmds {}
         foreach ns [namespace children ::] {
-            if {[string match ::tacky_* $ns] || $ns in {::iq ::conn ::jlog_type}} {
-                lappend cmds {*}[info commands ${ns}::Snit_method*]
-            }
-        }
-        foreach c $cmds {
-            if {[string match *__prof $c]} continue
-            set label [string trimleft [namespace qualifiers $c] :]::[string range [namespace tail $c] 11 end]
-            rename $c ${c}__prof
-            proc $c args [string map [list @O@ [list ${c}__prof] @L@ [list $label]] {
+            if {!([string match ::tacky_* $ns] || $ns in {::iq ::conn ::jlog_type}) || ![info object isa class $ns]} continue
+            foreach m [mock_methods $ns] {
+                mock_wrap $ns $m {
                 if {!$::bench::page::rec} { tailcall @O@ {*}$args }
-                set t0 [clock microseconds]
+                set __t0 [clock microseconds]
                 lappend ::bench::page::stack 0
-                set c [catch {uplevel 1 [list @O@ {*}$args]} r o]
-                set el [expr {[clock microseconds] - $t0}]
-                set inner [lindex $::bench::page::stack end]
+                set __c [catch {@O@ {*}$args} __r __o]
+                set __el [expr {[clock microseconds] - $__t0}]
+                set __inner [lindex $::bench::page::stack end]
                 set ::bench::page::stack [lrange $::bench::page::stack 0 end-1]
                 if {[llength $::bench::page::stack]} {
-                    lset ::bench::page::stack end [expr {[lindex $::bench::page::stack end] + $el}]
+                    lset ::bench::page::stack end [expr {[lindex $::bench::page::stack end] + $__el}]
                 }
-                incr ::bench::page::self(@L@) [expr {$el - $inner}]
-                incr ::bench::page::incl(@L@) $el
+                incr ::bench::page::self(@L@) [expr {$__el - $__inner}]
+                incr ::bench::page::incl(@L@) $__el
                 incr ::bench::page::calls(@L@)
-                dict incr o -level
-                return -options $o $r
-            }]
+                dict incr __o -level
+                return -options $__o $__r
+                }
+            }
         }
         # The store's statements, timed by text.
         foreach v [$::_client message messagestore info vars db] {

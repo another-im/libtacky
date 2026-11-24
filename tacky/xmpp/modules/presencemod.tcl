@@ -135,7 +135,7 @@ if 0 {
     covers every JID.
 }
 
-snit::type tacky_presence {
+tacky::type tacky_presence {
     variable client
     # bareJid -> dict(resource -> {show status priority idle_since caps_node caps_ver})
     variable Presence -array {}

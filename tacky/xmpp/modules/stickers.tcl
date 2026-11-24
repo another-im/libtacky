@@ -130,7 +130,7 @@
 # <file-sharing/> marks the row `sticker` 1 with the pack it names
 # (message.tcl ParseSticker), the share its attachment as for any file.
 
-snit::type tacky_stickers {
+tacky::type tacky_stickers {
     typevariable NS urn:xmpp:stickers:0
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable NS_META urn:xmpp:file:metadata:0

@@ -26,8 +26,8 @@ set unr_common [tacky_env -mock conn -account $acc -extra-setup {
     # call is counted (the side effects a real one has: heals, heartbeats).
     set ::_decrypts 0
     set ::_skips {}
-    rename ::tacky_omemo::Snit_methoddecryptForwarded ::tacky_omemo::Snit_methoddecryptForwarded.real
-    proc ::tacky_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {skip 0}} {
+    mock_rename ::tacky_omemo decryptForwarded decryptForwarded.real
+    mock_proc ::tacky_omemo decryptForwarded {msgNode {ts ""} {skip 0}} {
         set enc [lindex [xsearch $msgNode encrypted] 0]
         if {$enc eq ""} { return $msgNode }
         incr ::_decrypts
@@ -40,8 +40,8 @@ set unr_common [tacky_env -mock conn -account $acc -extra-setup {
             [dict get $::xmpp::client::omemo::DECRYPT_FAILED $reason] "" legacy {} $reason]
     }
 } -extra-cleanup {
-    rename ::tacky_omemo::Snit_methoddecryptForwarded {}
-    rename ::tacky_omemo::Snit_methoddecryptForwarded.real ::tacky_omemo::Snit_methoddecryptForwarded
+    mock_rename ::tacky_omemo decryptForwarded {}
+    mock_rename ::tacky_omemo decryptForwarded.real decryptForwarded
 }]
 
 # An archived OMEMO message from $from: $reason is not_for_us, crypto, or

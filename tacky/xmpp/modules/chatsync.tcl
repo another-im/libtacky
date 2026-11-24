@@ -155,7 +155,7 @@
 #       another device applied, or a picture fetched)
 #   (mute changes arrive as notify <Settings>, notify.tcl)
 
-snit::type tacky_chatsync {
+tacky::type tacky_chatsync {
     option -client -readonly yes
 
 

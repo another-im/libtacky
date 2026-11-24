@@ -77,7 +77,7 @@ source [file join [file dirname [info script]] mix misc.tcl]
 source [file join [file dirname [info script]] mix muc.tcl]
 source [file join [file dirname [info script]] mix anon.tcl]
 
-snit::type tacky_mix {
+tacky::type tacky_mix {
     option -client -readonly yes
 
     variable client

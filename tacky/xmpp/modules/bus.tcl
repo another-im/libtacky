@@ -21,9 +21,9 @@
 # has run.
 #
 # Until 2026-10-07 it sat at the end of client.tcl.
-package require snit
+package require tacky::core::type
 
-snit::type tacky_client_bus {
+tacky::type tacky_client_bus {
     variable Subs       ;# dict: event -> list of {tag command}
     # dict: tag -> {event 1 ..}, the events TAG has subscriptions on: an
     # unsubscribe filters those lists alone, not every event's. A client's

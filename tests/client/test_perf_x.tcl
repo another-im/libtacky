@@ -289,9 +289,9 @@ test perf-x06-a-backup-pump-with-every-session-up-looks-at-none-of-them \
         [c store] commit $mops
         [c store] commit $bops
         set ::perfx::isUp 0
-        trace add execution ::tacky_matrixbackup::Snit_methodIsUp enter {apply {args { incr ::perfx::isUp }}}
+        mock_trace add ::tacky_matrixbackup IsUp enter {apply {args { incr ::perfx::isUp }}}
         $B Pump
-        trace remove execution ::tacky_matrixbackup::Snit_methodIsUp enter {apply {args { incr ::perfx::isUp }}}
+        mock_trace remove ::tacky_matrixbackup IsUp enter {apply {args { incr ::perfx::isUp }}}
         set looked $::perfx::isUp
         lassign [::perfx::scanned {c matrix backup_status}] st n
         set before [::mxg::bk_sessions]

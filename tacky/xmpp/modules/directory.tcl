@@ -23,7 +23,7 @@
 # (for everyone together, default 100).
 package require tacky::core
 
-snit::type tacky_directory {
+tacky::type tacky_directory {
     option -owner -default ""
     option -domain -default ""
     option -host -default 127.0.0.1

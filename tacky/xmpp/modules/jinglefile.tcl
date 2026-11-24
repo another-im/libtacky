@@ -139,7 +139,7 @@
 
 package require tacky::media
 
-snit::type tacky_jinglefile {
+tacky::type tacky_jinglefile {
     option -client -readonly yes
 
     typevariable NS_JINGLE  urn:xmpp:jingle:1

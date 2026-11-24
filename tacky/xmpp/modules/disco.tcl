@@ -157,7 +157,7 @@ proc ::tacky::disco::ask {client jid cmd args} {
         -command $cmd
 }
 
-snit::type tacky_disco {
+tacky::type tacky_disco {
     variable client
 
     option -client -readonly yes

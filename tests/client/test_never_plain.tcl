@@ -29,14 +29,14 @@ proc np_messages {} {
 # the test finishes each by calling its -command.
 proc np_stub_uploads {} {
     set ::uploads {}
-    rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
-    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+    mock_rename ::tacky_file upload upload.real
+    mock_proc ::tacky_file upload {args} {
         lappend ::uploads $args
     }
 }
 proc np_unstub_uploads {} {
-    rename ::tacky_file::Snit_methodupload {}
-    rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+    mock_rename ::tacky_file upload {}
+    mock_rename ::tacky_file upload.real upload
 }
 
 proc np_file {name} {

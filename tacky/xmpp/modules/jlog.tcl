@@ -1,4 +1,4 @@
-package require snit
+package require tacky::core::type
 # ::tacky::media::redact: the ICE password, TURN credential and STUN/TURN
 # URL userinfo redaction the media layer applies to the engines' own lines.
 package require tacky::media
@@ -126,7 +126,7 @@ proc log_blank_node {node {outer 0}} {
     return $node
 }
 
-snit::type jlog_type {
+tacky::type jlog_type {
     # Levels set through setLevel; everything else inherits, resolved per call.
     # Caching a resolved level here would freeze descendants that had already
     # logged when their ancestor moved.
@@ -170,11 +170,15 @@ snit::type jlog_type {
         array set opts {-obj "" -level debug}
         array set opts $args
         $self CheckLevel $opts(-level)
-        # Usually the logger is gonna be invoked from a snit object,
+        # Usually the logger is gonna be invoked from a type's instance,
         # which I hope all will have somewhat descriptive names, so
-        # it's handy to include that name if available.
+        # it's handy to include that name if available: the caller's $self
+        # when it has one, else the object whose method it is.
         if {$opts(-obj) eq ""} {
-            catch {set opts(-obj) [uplevel 2 set self]}
+            if {[catch {uplevel 2 set self} obj] && [catch {uplevel 2 self} obj]} {
+                set obj ""
+            }
+            set opts(-obj) $obj
         }
         # Will print if the level of the message is bigger than the
         # level of the object
@@ -669,7 +673,7 @@ if {[info commands jlog] eq ""} {
 
 # The `log` module: the singleton above reached through the tacky API, so a
 # frontend writes into the same file as the backend.
-snit::type tacky_log {
+tacky::type tacky_log {
     # backend's own cache dir, so an embedded host's sandbox and -transient's temp
     # root each get the log instead of the real user's.
     option -cache-dir -default "" -readonly yes

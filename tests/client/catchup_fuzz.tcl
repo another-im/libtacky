@@ -727,10 +727,9 @@ proc sim::traceProcs {} {
     if {[info exists ::env(FUZZ_EXTRA)]} { uplevel #0 [list source $::env(FUZZ_EXTRA)] }
     if {![info exists ::env(FUZZ_PROCS)]} return
     foreach m $::env(FUZZ_PROCS) {
-        set p ::tacky_message::Snit_method$m
-        if {[info procs $p] eq ""} { puts "NOPROC $p"; continue }
-        trace add execution $p enter [list apply {{m cmd op} { puts "ENTER $m [string range [lrange $cmd 4 end] 0 400]" }} $m]
-        trace add execution $p leave [list apply {{m cmd code res op} { puts "LEAVE $m code=$code [string range $res 0 200]" }} $m]
+        if {$m ni [info class methods ::tacky_message -private]} { puts "NOPROC $m"; continue }
+        mock_trace add ::tacky_message $m enter [list apply {{m cmd op} { puts "ENTER $m [string range [lrange $cmd 4 end] 0 400]" }} $m]
+        mock_trace add ::tacky_message $m leave [list apply {{m cmd code res op} { puts "LEAVE $m code=$code [string range $res 0 200]" }} $m]
     }
 }
 
@@ -801,7 +800,7 @@ proc sim::run {seed nEvents} {
     traceProcs
     # The walks from a stamp of ours (message.tcl CatchupFromStart), the
     # account's: counted, so a sweep shows it reached them.
-    trace add execution ::tacky_message::Snit_methodCatchupFromStart enter \
+    mock_trace add ::tacky_message CatchupFromStart enter \
         [list apply {{args} { incr ::sim::fromStart }}]
     foreach c $::CONTACTS {
         catch {tacky omemo setEnabled -acc $::ACC -jid $c -value 0}
@@ -853,7 +852,7 @@ proc sim::seed {seed nEvents {force {}}} {
         uplevel #0 [dict get $tenv -cleanup]
     } finally {
         sim::useClock 0
-        catch {trace remove execution ::tacky_message::Snit_methodCatchupFromStart enter \
+        catch {mock_trace remove ::tacky_message CatchupFromStart enter \
             [list apply {{args} { incr ::sim::fromStart }}]}
     }
     dict create lost [concat $lost $::sim::errors] inversions $inv fromStart $::sim::fromStart

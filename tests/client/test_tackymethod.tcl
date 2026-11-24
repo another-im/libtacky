@@ -6,10 +6,10 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::driver
-package require snit
+package require tacky::core::type
 package require tacky::xmpp::client
 
-snit::type ::tackymethod_probe {
+tacky::type ::tackymethod_probe {
     tackymethod answer {args} { return 42 }
     tackymethod fails {args} { error "it broke" }
     tackymethod refuses {args} {

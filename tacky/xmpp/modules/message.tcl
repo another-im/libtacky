@@ -62,7 +62,7 @@
 #   <ReadHere>  (bus only) -jid J: the user read J on this device
 #               (mark_own_read, chats view), whether the read point moved
 #
-snit::type tacky_message {
+tacky::type tacky_message {
     option -client -readonly yes
 
     component messagestore -public messagestore

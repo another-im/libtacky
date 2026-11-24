@@ -2173,21 +2173,21 @@ set ::ftt::JET_IV  [binary decode hex 0102030405060708090a0b0c]
 
 # Run $body with openKeyTransport (and keyTransport) answering $kt.
 proc ::ftt::with_kt {kt body} {
-    rename ::tacky_omemo::Snit_methodopenKeyTransport ::tacky_omemo::Snit_methodopenKeyTransport.real
-    rename ::tacky_omemo::Snit_methodkeyTransport ::tacky_omemo::Snit_methodkeyTransport.real
-    proc ::tacky_omemo::Snit_methodopenKeyTransport {type selfns win self encNode peer} \
+    mock_rename ::tacky_omemo openKeyTransport openKeyTransport.real
+    mock_rename ::tacky_omemo keyTransport keyTransport.real
+    mock_proc ::tacky_omemo openKeyTransport {encNode peer} \
         [list return $kt]
-    proc ::tacky_omemo::Snit_methodkeyTransport {type selfns win self peer {len 16}} {
+    mock_proc ::tacky_omemo keyTransport {peer {len 16}} {
         return [dict create key $::ftt::JET_KEY iv $::ftt::JET_IV \
             enc [j encrypted -ns eu.siacs.conversations.axolotl]]
     }
     try {
         uplevel 1 $body
     } finally {
-        rename ::tacky_omemo::Snit_methodopenKeyTransport {}
-        rename ::tacky_omemo::Snit_methodkeyTransport {}
-        rename ::tacky_omemo::Snit_methodopenKeyTransport.real ::tacky_omemo::Snit_methodopenKeyTransport
-        rename ::tacky_omemo::Snit_methodkeyTransport.real ::tacky_omemo::Snit_methodkeyTransport
+        mock_rename ::tacky_omemo openKeyTransport {}
+        mock_rename ::tacky_omemo keyTransport {}
+        mock_rename ::tacky_omemo openKeyTransport.real openKeyTransport
+        mock_rename ::tacky_omemo keyTransport.real keyTransport
     }
 }
 
@@ -2402,18 +2402,18 @@ test jinglefile-jet-size-cap {a JET file past JET_MAX is not sent direct, and a 
             set target [c jinglefile target $::ftt::RBARE 3000 1]
             set small [c jinglefile send -id 32 -chat $::ftt::RBARE -to $::ftt::RFULL \
                 -path [::ftt::write_file small.bin 1000] -encrypt 1]
-            rename ::tacky_omemo::Snit_methodopenKeyTransport ::ftt::kt_stub
-            proc ::tacky_omemo::Snit_methodopenKeyTransport {args} {
+            mock_rename ::tacky_omemo openKeyTransport openKeyTransport.counted
+            mock_proc ::tacky_omemo openKeyTransport {args} {
                 incr ::ftt::opened
-                ::ftt::kt_stub {*}$args
+                $self openKeyTransport.counted {*}$args
             }
             set ::ftt::opened 0
             d conn clear
             ::ftt::offer_from $::ftt::JFULL ft-jbig big.bin 3000 "" 1
             set refused [::ftt::answer_to i-ft-jbig]
             set opened $::ftt::opened
-            rename ::tacky_omemo::Snit_methodopenKeyTransport {}
-            rename ::ftt::kt_stub ::tacky_omemo::Snit_methodopenKeyTransport
+            mock_rename ::tacky_omemo openKeyTransport {}
+            mock_rename ::tacky_omemo openKeyTransport.counted openKeyTransport
         }
     } finally {
         set ::tacky_jinglefile::JET_MAX $max

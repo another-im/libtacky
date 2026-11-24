@@ -49,7 +49,7 @@ if 0 {
             Payload: -acc <bare-jid> -message <status string>
 }
 
-snit::type tacky_avatar {
+tacky::type tacky_avatar {
 
     # XEP-0398: when the server advertises this on our own bare JID, it
     # mirrors our PEP avatar into vcard-temp itself, so we don't have to.

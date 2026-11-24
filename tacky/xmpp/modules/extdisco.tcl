@@ -100,7 +100,7 @@ proc extdisco_relay_sdp {sdp} {
     return [join $out \n]
 }
 
-snit::type tacky_extdisco {
+tacky::type tacky_extdisco {
     option -client -readonly yes
 
     typevariable NS         urn:xmpp:extdisco:2

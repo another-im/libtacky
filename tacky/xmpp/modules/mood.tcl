@@ -53,7 +53,7 @@
 # this resource's <status/> unless the user set an explicit status
 # (`presence set -follow_mood`). `ownStatus` is the text it mirrors.
 
-snit::type tacky_mood {
+tacky::type tacky_mood {
     typevariable NS http://jabber.org/protocol/mood
 
     # XEP-0107 §11, version 1.2.

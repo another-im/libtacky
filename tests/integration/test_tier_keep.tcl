@@ -166,13 +166,13 @@ namespace eval ::test::tierkeep {
         settle 500
 
         trace add execution ::tacky::xmpp::session::send enter ::test::tierkeep::onSend
-        trace add execution ::conn::Snit_methodOnEvent enter ::test::tierkeep::onEvent
+        mock_trace add ::conn OnEvent enter ::test::tierkeep::onEvent
     }
 
     proc cleanup {} {
         variable cfg
         catch {trace remove execution ::tacky::xmpp::session::send enter ::test::tierkeep::onSend}
-        catch {trace remove execution ::conn::Snit_methodOnEvent enter ::test::tierkeep::onEvent}
+        catch {mock_trace remove ::conn OnEvent enter ::test::tierkeep::onEvent}
         catch {::tk_b close}
         catch {::tk_b destroy}
         catch {server_tacky_destroy}

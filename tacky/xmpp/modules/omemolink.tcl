@@ -57,7 +57,7 @@
 # Internal (account.tcl): `offer` -> {device D fingerprint F secret S}, or ""
 # with no identity yet; `expect D F S`.
 
-snit::type tacky_omemolink {
+tacky::type tacky_omemolink {
     option -client -readonly yes
 
     typevariable NS https://ns.another.im/omemo-link/0

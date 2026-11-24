@@ -427,7 +427,7 @@ proc tls_ca_pem {paths} {
 
 # A pre-authentication stream. Ready as soon as the server's features have
 # arrived (they are delivered through -onstanza right after -onready).
-snit::type bareconn {
+tacky::type bareconn {
     # Where to dial, when it is not the domain itself: a manual server
     # setting, or a test server that answers on 127.0.0.1 for a domain
     # nothing resolves. The stream, SASL and the TLS name check still use
@@ -581,7 +581,7 @@ snit::type bareconn {
 # Full XMPP client session. Everything between `connect` and `-onready` --
 # TLS, SASL, bind, SM enable or resume, timeouts and retries -- happens in
 # Rust; this type reports it.
-snit::type conn {
+tacky::type conn {
     option -host -default ""
     # "" is "not named": 5222, or 5223 under -tls direct, once a TCP endpoint
     # is being named; see `connect` for when it is not.

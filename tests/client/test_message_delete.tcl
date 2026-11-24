@@ -376,15 +376,15 @@ proc del_messages_written {} {
 # Run $script with `file cancel` recording its -id in ::del_cancelled.
 proc del_with_cancel_recorded {script} {
     set ::del_cancelled {}
-    rename ::tacky_file::Snit_methodcancel ::tacky_file::Snit_methodcancel.real
-    proc ::tacky_file::Snit_methodcancel {type selfns win self args} {
+    mock_rename ::tacky_file cancel cancel.real
+    mock_proc ::tacky_file cancel {args} {
         lappend ::del_cancelled [dict getdef $args -id ""]
     }
     try {
         uplevel 1 $script
     } finally {
-        rename ::tacky_file::Snit_methodcancel {}
-        rename ::tacky_file::Snit_methodcancel.real ::tacky_file::Snit_methodcancel
+        mock_rename ::tacky_file cancel {}
+        mock_rename ::tacky_file cancel.real cancel
     }
 }
 

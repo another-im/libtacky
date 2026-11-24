@@ -116,7 +116,7 @@
 #   <Done>      -id -role -count N -skipped N -chats L
 #   <Failed>    -id -role -reason R
 
-snit::type tacky_historytransfer {
+tacky::type tacky_historytransfer {
     option -client -readonly yes
 
     typevariable NS https://ns.another.im/history-transfer/0

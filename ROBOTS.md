@@ -370,7 +370,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
 
 ## Adding a XEP, in short
 
-1. Write a module in `tacky/xmpp/modules/<name>.tcl` (a snit type like its
+1. Write a module in `tacky/xmpp/modules/<name>.tcl` (a `tacky::type` like its
    neighbours), register it in `tacky/xmpp/client/client.tcl`, and add its disco
    feature to `caps.tcl`.
 2. Handle stanzas through the client bus (`OnMessage` / IQ handlers). Check
@@ -387,6 +387,29 @@ all in `tacky/xmpp/modules/message.tcl`, and their tests are in
 `tests/client/test_message*.tcl`.
 
 ## Decisions and direction
+
+**The types are TclOO, through tacky::core::type (2026-11-20).** Every
+`snit::type` became `tacky::type` (tacky/core/type.tcl): the same body,
+built into a plain TclOO class. Snit is still bundled but not loaded:
+type.tcl has Tcl's `unknown` load it on the first `snit::type` (or macro,
+method, ...), so a module written on a branch from before this, which says
+`snit::type` without requiring snit, still works; new code uses
+`tacky::type` or plain TclOO, and once those branches are in, the entries
+and snit's bundling (Makefile's TCLLIB_INCLUDE, platforms/wasm.mk's
+TCLLIB_MODULES) go. Snit's first-call method lookups, per-method prologs
+(prolog.tcl trimmed them; it is gone) and type compilation were a large
+share of the suites' time, and of the backend's own: on the move the Tcl
+suites ran in about two thirds of their time. A method call costs about
+half what it did under snit, creating an instance about a third and
+destroying one about a seventh, and snit is no longer loaded at start.
+Under snit a
+method ran in the type's namespace with $self, $type, $selfns and $win as
+its arguments; here it runs in the instance's namespace and those are
+locals set at its start, `mymethod` is TclOO's (`${selfns}::my M ...`), and
+an unknown method says "unknown method", not "unknown subcommand". A suite
+reaches a method through tacky::testhelpers::mock (tests/client/mock_method.tcl:
+mock_rename, mock_proc, mock_trace, mock_wrap), not through the
+::TYPE::Snit_methodNAME procs that no longer exist.
 
 **The shape (2026-10-05 to 10-07).** The Rust crates and C libraries sit at
 the repository's root, one directory per part (`tacky-core`, `tacky-crypto`,

@@ -162,7 +162,7 @@ proc reporting::parse {node} {
     return $out
 }
 
-snit::type tacky_blocking {
+tacky::type tacky_blocking {
     typevariable NS urn:xmpp:blocking
 
     variable client

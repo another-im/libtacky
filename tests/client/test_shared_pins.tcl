@@ -220,8 +220,8 @@ test sharedpin-kept-across-a-reload \
 proc sp_under_omemo {p} {
     set ::_enc_seen {}
     set ::_enc_profile $p
-    rename ::tacky_omemo::Snit_methodencrypt_bodiless ::tacky_omemo::Snit_methodencrypt_bodiless.real
-    proc ::tacky_omemo::Snit_methodencrypt_bodiless {type selfns win self chatJid content {ownLegacyOk 0}} {
+    mock_rename ::tacky_omemo encrypt_bodiless encrypt_bodiless.real
+    mock_proc ::tacky_omemo encrypt_bodiless {chatJid content {ownLegacyOk 0}} {
         set ::_enc_seen [list $content]
         if {$::_enc_profile ne "v2"} { return "" }
         return [j encrypted -ns [::xmpp::client::omemo::ns v2] { j payload -body ZmFrZQ== }]
@@ -233,8 +233,8 @@ proc sp_under_omemo {p} {
         tacky chats pin_shared -acc $::acc -jid alice@example.com -id [$::_client message messagestore idAt alice@example.com 1000000]
         return [list {*}$::_enc_seen [lindex [sp_written] end]]
     } finally {
-        rename ::tacky_omemo::Snit_methodencrypt_bodiless {}
-        rename ::tacky_omemo::Snit_methodencrypt_bodiless.real ::tacky_omemo::Snit_methodencrypt_bodiless
+        mock_rename ::tacky_omemo encrypt_bodiless {}
+        mock_rename ::tacky_omemo encrypt_bodiless.real encrypt_bodiless
     }
 }
 

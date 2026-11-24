@@ -752,7 +752,7 @@ proc ::tacky::vcardmap::slim {vcard} {
 
 package require sha1
 
-snit::type tacky_vcard {
+tacky::type tacky_vcard {
 
     variable client
     variable CachedVCard ""

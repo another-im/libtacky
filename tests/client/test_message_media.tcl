@@ -279,8 +279,8 @@ test media-history-purge-keeps-a-file-another-account-holds \
         mm_fake_downloads
         $::_client message messagestore applyRetract alice@example.com s3000000
         set h [$::_client file UrlHash https://x/b.mp4]
-        rename ::tacky_file::Snit_methodOtherAccountRows ::tacky_file::Snit_methodOtherAccountRows.real
-        proc ::tacky_file::Snit_methodOtherAccountRows {type selfns win self hash} {
+        mock_rename ::tacky_file OtherAccountRows OtherAccountRows.real
+        mock_proc ::tacky_file OtherAccountRows {hash} {
             if {$hash eq $::mm_shared} { return [list other@example.com [list iv key]] }
             return {}
         }
@@ -288,8 +288,8 @@ test media-history-purge-keeps-a-file-another-account-holds \
         try {
             tacky setting set -key preserve_history -value 0
         } finally {
-            rename ::tacky_file::Snit_methodOtherAccountRows {}
-            rename ::tacky_file::Snit_methodOtherAccountRows.real ::tacky_file::Snit_methodOtherAccountRows
+            mock_rename ::tacky_file OtherAccountRows {}
+            mock_rename ::tacky_file OtherAccountRows.real OtherAccountRows
         }
         file exists [$::_client file AttachPath https://x/b.mp4]
     } -result 1

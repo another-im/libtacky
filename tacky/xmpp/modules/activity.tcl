@@ -40,7 +40,7 @@
 # text, else the specific activity in words ("on a train"), else the
 # general one ("having appointment").
 
-snit::type tacky_activity {
+tacky::type tacky_activity {
     typevariable NS http://jabber.org/protocol/activity
 
     # XEP-0108 §10, version 1.3: general -> its specific activities.

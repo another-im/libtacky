@@ -12,7 +12,7 @@ rule, and the entity on which the XEP modules shared with the client
 (tacky/xmpp/modules/: XEP-0030, XEP-0050 and the rest the parts load) run.
 Nothing here is in the wire schema; this file is its contract. It needs
 `tacky::xmpp::session`, `tacky::xmpp`, `tackycrypto` (through the session)
-and snit (the entity and the modules are snit types), and nothing of the
+and tacky::core::type (the entity and the modules are its types), and nothing of the
 client package (`tacky::xmpp::client`), tacky/core/storage.tcl or
 tacky/core/keyring.tcl: the module files it loads are sourced one by one.
 
@@ -21,7 +21,7 @@ tacky/core/keyring.tcl: the module files it loads are sourced one by one.
 | file | holds |
 |---|---|
 | component.tcl | the public ensemble; a handle over one `tacky::xmpp::session`; lifecycle and events; `send` with the default `from`; the iq router (ids, pending answers with timeouts, handlers by type and namespace, service-unavailable for the rest); the addressing check; the timers of every file (After/Cancel); the parts' hooks |
-| entity.tcl | the entity: one snit object per handle, the `-client` of the shared modules (below) |
+| entity.tcl | the entity: one tacky::type object per handle, the `-client` of the shared modules (below) |
 | disco.tcl | the XEP-0030 responder: identities, features, XEP-0128 forms and items per node for the component's own JID; the entity callback for sub-JIDs |
 | adhoc.tcl | the XEP-0050 responder: commands by node, sessions, stages, actions, cancel, timeouts, the commands list under disco#items |
 | lease.tcl | `tacky::xmpp::component::lease`, its own package: which instance of a component holds the connection (The lease, below); its file header is its contract |
@@ -35,7 +35,7 @@ with `namespace path ::tacky::xmpp::component`, so `Get`, `Set`, `Route`
 and the rest resolve from any of them. No file keeps state outside
 `::tacky::xmpp::component::State(H)`, except component.tcl's
 `Retired` array: the sessions of destroyed handles still in their polite
-close's grace (`destroy` below), and the entity, a snit object named
+close's grace (`destroy` below), and the entity, a tacky::type object named
 `::tacky::xmpp::component::entity::H`, with its modules.
 
 ## The entity
@@ -67,7 +67,7 @@ the same file serves an account's client and a component. The interface
     $E MODULE ...                             a module loaded on the entity
 
 A module that needs more (the store, MUC, OMEMO, settings) is client-only
-and no part loads it. A shared module's file uses snit, `j`, `xsearch`,
+and no part loads it. A shared module's file uses tacky::type, `j`, `xsearch`,
 `jid`, `::tacky::forms`, `::tacky::bob`, `::tacky::xmpp::fail`,
 `::tacky::xmpp::stanza_error`, the bus type and `tackymethod` (entity.tcl
 defines a plain one when the client is not loaded), and logs and emits

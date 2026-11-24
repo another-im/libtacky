@@ -147,7 +147,7 @@
 # invalidate request_token upgrades; {scram BINDING} names the channel binding
 # the -PLUS c= carried ("" for none).
 package provide tacky::fakepeer 0.1
-package require snit
+package require tacky::core::type
 package require sha256
 package require tacky::xmpp
 # The XML a server has to speak. It was lib/xmpprw's (now tacky/xmpp's node.tcl, and
@@ -167,7 +167,7 @@ set ::tacky::xmpp::session::CLOSE_WAIT_MS 50
 # core without backend (tests/tcl/test_session.tcl) gets it from the
 # `package require tacky::xmpp` above, with no backend involved.
 
-snit::type fakepeer {
+tacky::type fakepeer {
     option -username -default me
     option -password -default secret
     option -domain -default example.test

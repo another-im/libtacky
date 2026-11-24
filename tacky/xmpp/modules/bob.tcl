@@ -52,7 +52,7 @@
 # successful `put`, straight onto disco (already wired by the time a part's
 # New runs, component.tcl's Parts order being disco, bob, adhoc).
 
-snit::type tacky_bob {
+tacky::type tacky_bob {
     option -client -readonly yes
 
     typevariable NS urn:xmpp:bob

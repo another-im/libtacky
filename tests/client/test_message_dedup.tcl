@@ -25,11 +25,11 @@ proc dd_result {id stamp from body {type chat}} {
 proc dd_classified {script} {
     set ::_dd_classify 0
     set probe {apply {{cmd op} {incr ::_dd_classify}}}
-    trace add execution ::tacky_message::Snit_methodClassify enter $probe
+    mock_trace add ::tacky_message Classify enter $probe
     try {
         uplevel 1 $script
     } finally {
-        trace remove execution ::tacky_message::Snit_methodClassify enter $probe
+        mock_trace remove ::tacky_message Classify enter $probe
     }
     return $::_dd_classify
 }
@@ -85,11 +85,11 @@ test message-dedup-sealed-is-read \
             server_id a1 unreadable sealed encryption omemo]]
         set ::_dd_verdicts {}
         set probe {apply {{cmd code result op} { lappend ::_dd_verdicts [dict get $result verdict] [dict getdef $result sealed ""] }}}
-        trace add execution ::tacky_message::Snit_methodParseResultNode leave $probe
+        mock_trace add ::tacky_message ParseResultNode leave $probe
         try {
             set n [dd_classified { dd_page [list [dd_result a1 2024-01-01T00:00:01Z alice@example.com/phone words]] }]
         } finally {
-            trace remove execution ::tacky_message::Snit_methodParseResultNode leave $probe
+            mock_trace remove ::tacky_message ParseResultNode leave $probe
         }
         list $n $::_dd_verdicts
     } -result {1 {duplicate 1}}
@@ -108,12 +108,12 @@ test message-dedup-room-archive \
         set first [dd_classified { dd_page $page $room }]
         set ::_dd_verdicts {}
         set probe {apply {{cmd code result op} { lappend ::_dd_verdicts [dict get $result verdict] }}}
-        trace add execution ::tacky_message::Snit_methodParseResultNode leave $probe
+        mock_trace add ::tacky_message ParseResultNode leave $probe
         try {
             set second [dd_classified { dd_page [concat $page \
                 [list [dd_result r1 2024-01-01T00:00:01Z alice@example.com/phone forged]]] $room }]
         } finally {
-            trace remove execution ::tacky_message::Snit_methodParseResultNode leave $probe
+            mock_trace remove ::tacky_message ParseResultNode leave $probe
         }
         list $first $second $::_dd_verdicts [dd_bodies $room]
     } -result {2 0 {duplicate duplicate drop} {one two}}

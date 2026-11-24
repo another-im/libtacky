@@ -434,7 +434,7 @@ proc ::tacky::mux::room_info {jid stanza} {
     return $out
 }
 
-snit::type tacky_mux {
+tacky::type tacky_mux {
     option -client -readonly yes
     variable client
 
@@ -1156,7 +1156,7 @@ snit::type tacky_mux {
         j destroy -ns $NS { if {$reason ne ""} { j reason -body $reason } }
     }
 
-    # The wire's `destroy` (snit has its own on every instance: client.tcl
+    # The wire's `destroy` (a type has its own on every instance: client.tcl
     # delegates {mux destroy} here, as mix's own).
     method DestroyRoom {args} {
         set o [$self Opts destroy {-reason ""} $args]

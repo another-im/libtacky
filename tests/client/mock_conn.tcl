@@ -1,7 +1,7 @@
 package provide tacky::mockconn 0.1
-package require snit
+package require tacky::core::type
 
-snit::type mock_conn {
+tacky::type mock_conn {
     variable written
     variable connected
     variable closed
@@ -544,7 +544,7 @@ proc mockmucsub::install {} {
     set State [dict create rooms {} gone {}]
     set Active 1
     if {$Defined} return
-    snit::method ::tacky_muc Mucsub {args} {
+    tacky::type::method ::tacky_muc Mucsub {args} {
         if {!$::mockmucsub::Active} { return [$client mucsub {*}$args] }
         mockmucsub::Answer {*}$args
     }

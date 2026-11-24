@@ -2048,14 +2048,13 @@ test message-omemo-ready-leaves-a-sent-row-to-the-archive \
             from_jid $acc own_id o-parked server_status pending \
             encryption omemo timestamp 2000000]]
         set ::_retried {}
-        set cmd ::tacky_message::Snit_methodRetrySend
         set tr [list apply {{argv op} { lappend ::_retried [dict get [lindex $argv end] own_id] }}]
-        trace add execution $cmd enter $tr
+        mock_trace add ::tacky_message RetrySend enter $tr
         try {
             $::_client message OnOmemoSessionReady -jid bob@example.com
             $::_client message OnOmemoSelfReady
         } finally {
-            trace remove execution $cmd enter $tr
+            mock_trace remove ::tacky_message RetrySend enter $tr
         }
         list [lsort -unique $::_retried] \
             [lmap m [$::_client message PendingSends parked-omemo] { dict get $m own_id }] \
@@ -2238,7 +2237,7 @@ test message-room-archive-holds-only-the-room \
     -body {
         set ::_opened {}
         set probe {apply {{cmd op} {lappend ::_opened [lindex $cmd 5]}}}
-        trace add execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        mock_trace add ::tacky_omemo decryptForwarded enter $probe
         try {
             set page [dict create complete 1 messages [list \
                 [mam_result id r1 from alice@example.com/phone type chat body "from alice"] \
@@ -2246,7 +2245,7 @@ test message-room-archive-holds-only-the-room \
                 [mam_result id r3 from room@muc.example.com/bob type groupchat body "the room's own"]]]
             $::_client message CatchupPage $page room@muc.example.com?join
         } finally {
-            trace remove execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+            mock_trace remove ::tacky_omemo decryptForwarded enter $probe
         }
         list [lmap m [msg_store_latest room@muc.example.com?join] {dict get $m content body}] \
             [llength [msg_store_latest alice@example.com]] \
@@ -3010,7 +3009,7 @@ test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
     -body {
         set ::_byOwn 0
         set probe {apply {{cmd op} { incr ::_byOwn }}}
-        trace add execution ::tacky_messagestore::Snit_methodrowByOwnId enter $probe
+        mock_trace add ::tacky_messagestore rowByOwnId enter $probe
         try {
             msg_ready
             msg_catchup_finish {}
@@ -3025,7 +3024,7 @@ test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
                 [mam_result id r-x from room@conf.example.com/me type groupchat \
                     origin_id o-x body "two" stamp 2024-06-01T12:01:30Z]]
         } finally {
-            trace remove execution ::tacky_messagestore::Snit_methodrowByOwnId enter $probe
+            mock_trace remove ::tacky_messagestore rowByOwnId enter $probe
         }
         list $quiet [expr {$::_byOwn > 0}] [llength [msg_store_latest quiet@conf.example.com?join]]
     } -result {0 1 1}
@@ -5830,8 +5829,8 @@ test message-first-walk-skips-unreadable-omemo \
     {Classify asks for skipUnreadable during the first walk only, and a marked placeholder is an unreadable verdict} \
     {*}$msg_common -body {
         set ::_asked {}
-        rename ::tacky_omemo::Snit_methoddecryptForwarded ::tacky_omemo::Snit_methoddecryptForwarded.real
-        proc ::tacky_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {skip 0}} {
+        mock_rename ::tacky_omemo decryptForwarded decryptForwarded.real
+        mock_proc ::tacky_omemo decryptForwarded {msgNode {ts ""} {skip 0}} {
             lappend ::_asked $skip
             set node [j message -from alice@example.com/phone -type chat { j body -body "placeholder" }]
             if {$skip} { dict set node omemo_unreadable not_for_us }
@@ -5849,8 +5848,8 @@ test message-first-walk-skips-unreadable-omemo \
             set $live 0
             set after [dict get [$::_client message Classify alice@example.com $enc 8000000 {s8 "" ""}] verdict]
         } finally {
-            rename ::tacky_omemo::Snit_methoddecryptForwarded {}
-            rename ::tacky_omemo::Snit_methoddecryptForwarded.real ::tacky_omemo::Snit_methoddecryptForwarded
+            mock_rename ::tacky_omemo decryptForwarded {}
+            mock_rename ::tacky_omemo decryptForwarded.real decryptForwarded
         }
         list $askedDuring $during [expr {1 in $::_asked}] $after
     } -result {1 unreadable 0 new}
@@ -8021,7 +8020,7 @@ test message-stored-row-skips-the-patch-lookup-when-none-waits \
     {*}$msg_common -body {
         set ::_taken {}
         set probe {apply {{cmd op} { lappend ::_taken [lindex $cmd 4] }}}
-        trace add execution ::tacky_messagestore::Snit_methodtakePendingPatches enter $probe
+        mock_trace add ::tacky_messagestore takePendingPatches enter $probe
         try {
             msg_catchup [dict create complete 1 first "" last "" messages [list \
                 [mam_result_with s1 2024-01-01T10:00:00Z [j message -from alice@example.com/phone -type chat -id m1 {
@@ -8034,7 +8033,7 @@ test message-stored-row-skips-the-patch-lookup-when-none-waits \
                     j body -body "hi"
                 }]]]]
         } finally {
-            trace remove execution ::tacky_messagestore::Snit_methodtakePendingPatches enter $probe
+            mock_trace remove ::tacky_messagestore takePendingPatches enter $probe
         }
         list $quiet [llength $::_taken] [$::_client message messagestore count alice@example.com message] \
             [$::_client message messagestore pendingPatchCount bob@example.com]
@@ -10844,8 +10843,8 @@ test message-forward-omemo-wire-keeps-the-original-inside \
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body "secret original"]]
         set ::_enc_seen {}
-        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+        mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
             set ::_enc_seen [list $plaintext $extra]
             return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
         }
@@ -10863,8 +10862,8 @@ test message-forward-omemo-wire-keeps-the-original-inside \
                  [xsearch [lindex $extra 0] message body -get body] \
                  [dict get [fwd_row bob@example.com] encryption]
         } finally {
-            rename ::tacky_omemo::Snit_methodencrypt_message {}
-            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+            mock_rename ::tacky_omemo encrypt_message {}
+            mock_rename ::tacky_omemo encrypt_message.real encrypt_message
         }
     } -result {-1 -1 0 1 1 {forwarded fallback active request markable} {secret original} omemo}
 
@@ -10882,8 +10881,8 @@ test message-forward-omemo-media-describes-the-share-inside \
             attachments [list [dict create url $url path "" type image name pic.png \
                 size 2048 mime image/png kind "" duration 0]]]]
         set ::_enc_seen {}
-        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+        mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
             set ::_enc_seen [list $plaintext $extra]
             return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
         }
@@ -10901,8 +10900,8 @@ test message-forward-omemo-media-describes-the-share-inside \
                  [xsearch $sfs sources url-data -get @target] \
                  [dict get [lindex [dict get [fwd_row bob@example.com] content attachments] 0] url]
         } finally {
-            rename ::tacky_omemo::Snit_methodencrypt_message {}
-            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+            mock_rename ::tacky_omemo encrypt_message {}
+            mock_rename ::tacky_omemo encrypt_message.real encrypt_message
         }
     } -result {https://dl.example/GET/pic.png 0 0 0 0 {file-sharing forwarded fallback active request markable} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
 
@@ -11078,8 +11077,8 @@ test message-forward-files-into-omemo-seals-the-chosen \
         $::_client omemo set_enabled -jid bob@example.com -value 1
         fwd_files_album
         set ::_enc_seen {}
-        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+        mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
             lappend ::_enc_seen [list $plaintext $extra]
             return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
         }
@@ -11096,8 +11095,8 @@ test message-forward-files-into-omemo-seals-the-chosen \
                 [xsearch $sfs sources url-data -get @target] [dict get $r encryption] \
                 [lmap a [dict get $r content attachments] { dict get $a url }]
         } finally {
-            rename ::tacky_omemo::Snit_methodencrypt_message {}
-            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+            mock_rename ::tacky_omemo encrypt_message {}
+            mock_rename ::tacky_omemo encrypt_message.real encrypt_message
         }
     } -result {1 https://dl.example/two.jpg -1 https://dl.example/two.jpg omemo https://dl.example/two.jpg}
 
@@ -11111,8 +11110,8 @@ proc fwd_order_stub {} {
     set ::_fwd_ready 0
     set ::_fwd_stuck ""
     set ::_fwd_sealed {}
-    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+    mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+    mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
         set words [lindex [split $plaintext \n] end]
         if {!$::_fwd_ready || $words eq $::_fwd_stuck} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY "keys being fetched"
@@ -11122,8 +11121,8 @@ proc fwd_order_stub {} {
     }
 }
 proc fwd_order_unstub {} {
-    rename ::tacky_omemo::Snit_methodencrypt_message {}
-    rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+    mock_rename ::tacky_omemo encrypt_message {}
+    mock_rename ::tacky_omemo encrypt_message.real encrypt_message
 }
 
 test message-forward-order-omemo-keys-arrive-midway \
@@ -11240,10 +11239,10 @@ test message-forward-order-room-comment-first \
             [msg_msg timestamp 5000000 body three]]
         # The room is an OMEMO one (members-only, non-anonymous, not
         # switched off): what omemo's own room tests cover, taken as given.
-        rename ::tacky_omemo::Snit_methodIsEnabled ::tacky_omemo::Snit_methodIsEnabled.real
-        proc ::tacky_omemo::Snit_methodIsEnabled {type selfns win self peerJid} {
+        mock_rename ::tacky_omemo IsEnabled IsEnabled.real
+        mock_proc ::tacky_omemo IsEnabled {peerJid} {
             expr {[string match room@conf.example.com* $peerJid]
-                || [::tacky_omemo::Snit_methodIsEnabled.real $type $selfns $win $self $peerJid]}
+                || [$self IsEnabled.real $peerJid]}
         }
         fwd_order_stub
         try {
@@ -11260,8 +11259,8 @@ test message-forward-order-room-comment-first \
             list $::_fwd_sealed [fwd_messages_written] $tos
         } finally {
             fwd_order_unstub
-            rename ::tacky_omemo::Snit_methodIsEnabled {}
-            rename ::tacky_omemo::Snit_methodIsEnabled.real ::tacky_omemo::Snit_methodIsEnabled
+            mock_rename ::tacky_omemo IsEnabled {}
+            mock_rename ::tacky_omemo IsEnabled.real IsEnabled
         }
     } -result {{comment one two three} 4 room@conf.example.com}
 
@@ -11275,15 +11274,15 @@ test message-forward-aesgcm-copy-refused-fails-the-row \
         msg_store [list [msg_msg timestamp 2000000 body "" \
             attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
                 size 4 mime image/png kind "" duration 0]]]]
-        rename ::tacky_file::Snit_methoddescribe ::tacky_file::Snit_methoddescribe.real
-        proc ::tacky_file::Snit_methoddescribe {type selfns win self args} {
+        mock_rename ::tacky_file describe describe.real
+        mock_proc ::tacky_file describe {args} {
             return [dict create downloaded 1]
         }
         try {
             tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         } finally {
-            rename ::tacky_file::Snit_methoddescribe {}
-            rename ::tacky_file::Snit_methoddescribe.real ::tacky_file::Snit_methoddescribe
+            mock_rename ::tacky_file describe {}
+            mock_rename ::tacky_file describe.real describe
         }
         dict get [fwd_row bob@example.com] server_status
     } -result failed
@@ -11299,22 +11298,22 @@ proc fwd_stub_files {args} {
     set ::_fwd_downloaded $o(-downloaded)
     set ::_fwd_plain $o(-plain)
     foreach m {upload download describe plain_copy} {
-        rename ::tacky_file::Snit_method$m ::tacky_file::Snit_method$m.real
+        mock_rename ::tacky_file $m $m.real
     }
-    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+    mock_proc ::tacky_file upload {args} {
         set path [dict get $args -path]
         lappend ::_fwd_up [list $path [file exists $path] [dict get $args -encrypt]]
         {*}[dict get $args -command] https://dl.example/GET/fresh/[file tail $path]
     }
-    proc ::tacky_file::Snit_methoddownload {type selfns win self args} {
+    mock_proc ::tacky_file download {args} {
         lappend ::_fwd_down [dict get $args -url]
         set ::_fwd_downloaded 1
         {*}[dict get $args -command] ""
     }
-    proc ::tacky_file::Snit_methoddescribe {type selfns win self args} {
+    mock_proc ::tacky_file describe {args} {
         return [dict create downloaded $::_fwd_downloaded]
     }
-    proc ::tacky_file::Snit_methodplain_copy {type selfns win self args} {
+    mock_proc ::tacky_file plain_copy {args} {
         if {!$::_fwd_downloaded || $::_fwd_plain eq ""} { error "file is not on disk" }
         return $::_fwd_plain
     }
@@ -11322,8 +11321,8 @@ proc fwd_stub_files {args} {
 
 proc fwd_unstub_files {} {
     foreach m {upload download describe plain_copy} {
-        rename ::tacky_file::Snit_method$m {}
-        rename ::tacky_file::Snit_method$m.real ::tacky_file::Snit_method$m
+        mock_rename ::tacky_file $m {}
+        mock_rename ::tacky_file $m.real $m
     }
 }
 
@@ -11486,7 +11485,7 @@ test message-forward-aesgcm-download-failed-fails-the-row \
             attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
                 size 4 mime image/png kind "" duration 0]]]]
         fwd_stub_files -downloaded 0
-        proc ::tacky_file::Snit_methoddownload {type selfns win self args} {
+        mock_proc ::tacky_file download {args} {
             {*}[dict get $args -onerror] "HTTP 404"
         }
         try {
@@ -11508,8 +11507,8 @@ test message-forward-aesgcm-into-omemo-reuses-the-url \
             attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
                 size 4 mime image/png kind "" duration 0]]]]
         set ::_enc_seen {}
-        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+        mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
             set ::_enc_seen [list $plaintext $extra]
             return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
         }
@@ -11519,8 +11518,8 @@ test message-forward-aesgcm-into-omemo-reuses-the-url \
             tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         } finally {
             fwd_unstub_files
-            rename ::tacky_omemo::Snit_methodencrypt_message {}
-            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+            mock_rename ::tacky_omemo encrypt_message {}
+            mock_rename ::tacky_omemo encrypt_message.real encrypt_message
         }
         set stanza [lindex [$::_client conn get_written] end]
         set row [fwd_row bob@example.com]
@@ -11544,8 +11543,8 @@ test message-forward-omemo-file-folded-caption-goes-inside \
             [msg_msg timestamp 2100000 body "sealed words" encryption omemo \
                 attach_to F1 attached_ts 2000000]]
         set ::_enc_seen {}
-        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+        mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
             set ::_enc_seen [list $plaintext $extra]
             return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
         }
@@ -11555,8 +11554,8 @@ test message-forward-omemo-file-folded-caption-goes-inside \
             tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
         } finally {
             fwd_unstub_files
-            rename ::tacky_omemo::Snit_methodencrypt_message {}
-            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+            mock_rename ::tacky_omemo encrypt_message {}
+            mock_rename ::tacky_omemo encrypt_message.real encrypt_message
         }
         set stanza [lindex [$::_client conn get_written] end]
         set row [fwd_row bob@example.com]
@@ -11862,8 +11861,8 @@ test message-thread-goto-scopes {goto -thread anchors on the nearest row in scop
 # XEP-0447 beside its <p2p/>. Under :2 nothing of it stands outside.
 
 proc msg_with_legacy_encrypt {profile script} {
-    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} \
+    mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+    mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} \
         [format {
             set ::_enc_seen [list $plaintext $extra]
             return [list [j encrypted -ns [::xmpp::client::omemo::ns %s] { j payload -body ZmFrZQ== }]]
@@ -11871,8 +11870,8 @@ proc msg_with_legacy_encrypt {profile script} {
     try {
         uplevel 1 $script
     } finally {
-        rename ::tacky_omemo::Snit_methodencrypt_message {}
-        rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+        mock_rename ::tacky_omemo encrypt_message {}
+        mock_rename ::tacky_omemo encrypt_message.real encrypt_message
     }
 }
 
@@ -13591,8 +13590,8 @@ test message-extra-keeps-what-a-forward-wraps \
 test message-omemo-double-envelope-on-the-wire \
     {a double envelope goes out as its 0.3 element then its :2 one, one :2 marker, and the <replace/> and <reply/> both inside the envelope and beside the ciphertext} \
     {*}$msg_common -body {
-        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
-        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+        mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
             set ::_enc_seen [list $plaintext $extra]
             return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }] \
                 [j encrypted -ns [::xmpp::client::omemo::ns v2] { j payload -body ZmFrZQ== }]]
@@ -13601,8 +13600,8 @@ test message-omemo-double-envelope-on-the-wire \
             set s [$::_client message BuildMessageStanza wire bob@example.com \
                 "fixed" o1 chat bob@example.com omemo r1 bob@example.com 0 m1]
         } finally {
-            rename ::tacky_omemo::Snit_methodencrypt_message {}
-            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+            mock_rename ::tacky_omemo encrypt_message {}
+            mock_rename ::tacky_omemo encrypt_message.real encrypt_message
         }
         set eme [xsearch $s encryption -ns urn:xmpp:eme:0]
         list [lmap e [xsearch $s encrypted] {dict get $e ns}] \
@@ -13669,8 +13668,8 @@ test message-history-tag-goes-when-answered {tagged history calls answered from 
 # to have no OMEMO (omemo DefaultPlaintext, stood in for) goes in the clear
 # only when it names no aesgcm:// url; a forwarded OMEMO file fails instead.
 proc fwd_retry_downgraded {} {
-    rename ::tacky_omemo::Snit_methodDefaultPlaintext ::tacky_omemo::Snit_methodDefaultPlaintext.real
-    proc ::tacky_omemo::Snit_methodDefaultPlaintext {type selfns win self chatJid} { return 1 }
+    mock_rename ::tacky_omemo DefaultPlaintext DefaultPlaintext.real
+    mock_proc ::tacky_omemo DefaultPlaintext {chatJid} { return 1 }
     try {
         set oid [dict get [fwd_row bob@example.com] own_id]
         set db [$::_client message messagestore rowByOwnId bob@example.com $oid]
@@ -13678,8 +13677,8 @@ proc fwd_retry_downgraded {} {
         $::_client message RetrySend [dict create chat_jid bob@example.com \
             body [dict get $db body] own_id $oid encryption omemo]
     } finally {
-        rename ::tacky_omemo::Snit_methodDefaultPlaintext {}
-        rename ::tacky_omemo::Snit_methodDefaultPlaintext.real ::tacky_omemo::Snit_methodDefaultPlaintext
+        mock_rename ::tacky_omemo DefaultPlaintext {}
+        mock_rename ::tacky_omemo DefaultPlaintext.real DefaultPlaintext
     }
     set row [fwd_row bob@example.com]
     list [lmap s [$::_client conn get_written] { ::tacky::core::xml::write $s }] \
@@ -13735,21 +13734,21 @@ proc msg_room_omemo_result {room id qid stamp} {
 # body (args: type selfns win self msgNode ts mode), run $body, put the
 # real one back.
 proc msg_with_ratchet_standin {script body} {
-    rename ::tacky_omemo::Snit_methoddecryptForwarded ::tacky_omemo::Snit_methoddecryptForwarded.real
-    proc ::tacky_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {mode 0}} $script
+    mock_rename ::tacky_omemo decryptForwarded decryptForwarded.real
+    mock_proc ::tacky_omemo decryptForwarded {msgNode {ts ""} {mode 0}} $script
     try {
         uplevel 1 $body
     } finally {
-        rename ::tacky_omemo::Snit_methoddecryptForwarded {}
-        rename ::tacky_omemo::Snit_methoddecryptForwarded.real ::tacky_omemo::Snit_methoddecryptForwarded
+        mock_rename ::tacky_omemo decryptForwarded {}
+        mock_rename ::tacky_omemo decryptForwarded.real decryptForwarded
     }
 }
 
 test message-catchup-peek-page-holes-and-frontier-are-one-commit \
     {the peek's page, the holes under it and the walk's frontier go to disk together: a client that dies between them (here: PlacePeekHoles raises after the page is filed) keeps neither the page nor a frontier past the anchor (the one written when the run began), and its next walk starts at the anchor, not at the page's newest row} \
     {*}$msg_common -body {
-        rename ::tacky_message::Snit_methodPlacePeekHoles ::tacky_message::Snit_methodPlacePeekHoles.real
-        proc ::tacky_message::Snit_methodPlacePeekHoles {type selfns win self args} { error "killed here" }
+        mock_rename ::tacky_message PlacePeekHoles PlacePeekHoles.real
+        mock_proc ::tacky_message PlacePeekHoles {args} { error "killed here" }
         try {
             msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
                 chat_jid alice@example.com server_id s0 body anchor]]
@@ -13759,8 +13758,8 @@ test message-catchup-peek-page-holes-and-frontier-are-one-commit \
             catch {msg_mam_finish $peek [msg_peek_rows $qid {
                 {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] false}
         } finally {
-            rename ::tacky_message::Snit_methodPlacePeekHoles {}
-            rename ::tacky_message::Snit_methodPlacePeekHoles.real ::tacky_message::Snit_methodPlacePeekHoles
+            mock_rename ::tacky_message PlacePeekHoles {}
+            mock_rename ::tacky_message PlacePeekHoles.real PlacePeekHoles
         }
         set stored [llength [msg_store_latest alice@example.com 10]]
         set frontier [lindex [$::_client message WalkFrontier get] 1]
@@ -13808,9 +13807,9 @@ test message-catchup-busy-store-takes-the-page-back-and-walks-it-again \
         set walk [msg_last_mam_iq]
         set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
         # The lock goes once the page's first result has met it.
-        rename ::tacky_messagestore::Snit_methodstore ::tacky_messagestore::Snit_methodstore.real
-        proc ::tacky_messagestore::Snit_methodstore {type selfns win self messages} {
-            set err [catch {::tacky_messagestore::Snit_methodstore.real $type $selfns $win $self $messages} r o]
+        mock_rename ::tacky_messagestore store store.real
+        mock_proc ::tacky_messagestore store {messages} {
+            set err [catch {$self store.real $messages} r o]
             if {$err} { msg_unlock }
             return -options $o $r
         }
@@ -13822,8 +13821,8 @@ test message-catchup-busy-store-takes-the-page-back-and-walks-it-again \
                     {s3 alice@example.com 2024-01-01T11:03:00Z three}}] true} err]
             }
         } finally {
-            rename ::tacky_messagestore::Snit_methodstore {}
-            rename ::tacky_messagestore::Snit_methodstore.real ::tacky_messagestore::Snit_methodstore
+            mock_rename ::tacky_messagestore store {}
+            mock_rename ::tacky_messagestore store.real store
         }
         set kept [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
         set frontier [lindex [$::_client message WalkFrontier get] 1]

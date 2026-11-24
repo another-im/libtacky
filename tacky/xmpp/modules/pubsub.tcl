@@ -153,7 +153,7 @@
 # kept beside the others and handed every notification; ForgetKind drops
 # one of them, Remember's "-" all.
 
-snit::type tacky_pubsub {
+tacky::type tacky_pubsub {
     option -client -readonly yes
 
     typevariable NS http://jabber.org/protocol/pubsub

@@ -16,7 +16,7 @@
 
 package provide tacky::xmlpeer 0.1
 package require tdom
-package require snit
+package require tacky::core::type
 package require control
 package require tacky::xmpp
 namespace eval ::jab {}
@@ -43,7 +43,7 @@ proc xname {name} {
 }
 
 
-snit::type xmppreader {
+tacky::type xmppreader {
     # command prefix for each read
     # for the header and stanza it's a j object
     # for footer and eof it's ""

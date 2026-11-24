@@ -31,7 +31,7 @@ namespace eval ::test::gcomemo {
     variable ANSWER "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:def\r\na=ice-pwd:defdefdefdef\r\na=fingerprint:sha-256 DD:EE:FF\r\na=setup:active\r\na=mid:audio\r\na=sendrecv\r\n"
 }
 
-snit::type gc_omemo_probe {
+tacky::type gc_omemo_probe {
     option -client -default ""
     method written {} { return [$options(-client) conn get_written] }
     method feed {stanza} { $options(-client) conn feed $stanza }

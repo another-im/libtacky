@@ -85,7 +85,7 @@
 #   tacky listen search <Services> -acc $acc
 #       -services {...}   the discovered list, after every discovery.
 
-snit::type tacky_search {
+tacky::type tacky_search {
     variable client
     # The services found on the domain: list of dicts.
     variable Services {}

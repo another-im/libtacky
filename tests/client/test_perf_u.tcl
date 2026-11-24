@@ -141,13 +141,12 @@ test perf-u02-the-invite-tidy-reads-the-invites-once \
         [c store] commit [list [::tacky::core::storage::op_module_delete \
             [c account_id] message invites_tidied]]
         set ::u02_reads 0
-        set cmd ::tacky_messagestore::Snit_methodinviteRows
         set cb {apply {{args} { incr ::u02_reads }}}
-        trace add execution $cmd enter $cb
+        mock_trace add ::tacky_messagestore inviteRows enter $cb
         try {
             c message TidyInvites
         } finally {
-            trace remove execution $cmd enter $cb
+            mock_trace remove ::tacky_messagestore inviteRows enter $cb
         }
         set db [[c store] db]
         list $::u02_reads \

@@ -228,7 +228,7 @@ proc payreq::receipt {node} {
         settled [Seconds [dict getdef $a settled ""]]
 }
 
-snit::type tacky_payment {
+tacky::type tacky_payment {
     option -client -readonly yes
     variable client
 

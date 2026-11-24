@@ -48,7 +48,7 @@
 
 package require sha1
 
-snit::type tacky_s5b {
+tacky::type tacky_s5b {
     option -client -readonly yes
 
     typevariable NS http://jabber.org/protocol/bytestreams

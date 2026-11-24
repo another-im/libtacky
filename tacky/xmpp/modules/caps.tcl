@@ -98,7 +98,7 @@ if 0 {
             -> {tzo utc offset_ms} (XEP-0202); without -to our server is asked
 }
 
-snit::type tacky_caps {
+tacky::type tacky_caps {
     variable client
 
     # What caps registers on the disco module for a client: the identity

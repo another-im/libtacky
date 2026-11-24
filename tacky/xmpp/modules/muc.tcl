@@ -156,7 +156,7 @@
 #     ;# what `people` answers for $room changed (a hook's field, the
 #     ;# members): one <PeopleChanged> once the burst is over
 
-snit::type tacky_muc {
+tacky::type tacky_muc {
     variable client
 
     # roomJid -> dict: nick, myOccupantId, subject, joined, leaving,

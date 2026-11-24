@@ -108,7 +108,7 @@ proc stories::node_config {{expire ""}} {
         pubsub#item_expire $expire
 }
 
-snit::type tacky_stories {
+tacky::type tacky_stories {
     option -client -readonly yes
 
     typevariable NS urn:xmpp:pubsub-social-feed:stories:0

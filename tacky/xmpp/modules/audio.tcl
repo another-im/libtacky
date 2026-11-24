@@ -36,7 +36,7 @@
 
 package require tacky::media
 
-snit::type tacky_audio {
+tacky::type tacky_audio {
     option -owner -default ""
 
     # Where a synchronous backend's device list lands, see enumerate_devices.

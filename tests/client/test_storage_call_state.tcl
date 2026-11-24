@@ -15,6 +15,7 @@ namespace import ::tcltest::*
 package require tacky::driver
 package require tacky::xmpp::client
 package require tacky::mockconn
+package require tacky::testhelpers::mock
 package require tacky::core::wire
 
 # tacky_type's own `tacky emit` calls need a ::tacky.
@@ -33,18 +34,18 @@ proc callstate_dirs {} {
 # `state` answers it; "" is the store's own.
 set ::callstate_fake ""
 proc callstate_fake_install {} {
-    if {[info commands ::callstate_real_state] ne ""} return
-    rename ::tacky_storage::Snit_methodstate ::callstate_real_state
-    proc ::tacky_storage::Snit_methodstate {type selfns win self} {
+    if {"state.real" in [info class methods ::tacky_storage -private]} return
+    mock_rename ::tacky_storage state state.real
+    mock_proc ::tacky_storage state {} {
         if {$::callstate_fake ne ""} { return $::callstate_fake }
-        ::callstate_real_state $type $selfns $win $self
+        $self state.real
     }
 }
 proc callstate_fake_uninstall {} {
     set ::callstate_fake ""
-    if {[info commands ::callstate_real_state] eq ""} return
-    rename ::tacky_storage::Snit_methodstate ""
-    rename ::callstate_real_state ::tacky_storage::Snit_methodstate
+    if {"state.real" ni [info class methods ::tacky_storage -private]} return
+    mock_rename ::tacky_storage state {}
+    mock_rename ::tacky_storage state.real state
 }
 
 set callstate_env {

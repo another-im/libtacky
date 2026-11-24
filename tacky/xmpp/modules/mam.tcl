@@ -91,7 +91,7 @@ proc mamprefs::parse {node} {
     return $out
 }
 
-snit::type tacky_mam {
+tacky::type tacky_mam {
     option -client -readonly yes
 
     variable client

@@ -45,7 +45,7 @@
 
 package provide tacky::core::wire 0.1
 package require tacky::core
-package require snit
+package require tacky::core::type
 package require tacky::xmpp::client
 
 namespace eval ::tacky::core::wire {}
@@ -177,7 +177,7 @@ proc ::tacky::core::wire::ToJson {types value hint} {
     }
 }
 
-snit::type ::tacky::core::wire::jsonify_type {
+tacky::type ::tacky::core::wire::jsonify_type {
     variable types {}
     variable schemas {}
     variable argschemas {}
