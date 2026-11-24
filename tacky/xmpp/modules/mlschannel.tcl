@@ -565,14 +565,24 @@ snit::type tacky_mls_channel {
     # reported, the REVIEW-01 J2-N1 and J2-N2), untrusted (its credential
     # checks but this device's own trust policy declines it: our sends
     # hold, the rows are marked, nobody is asked to remove it; the A7
-    # review's H2), gone (off its JID's fetched device list) or bad (the
+    # review's H2), gone (off its JID's device list, read again for it:
+    # mls Reread) or bad (the
     # credential does not verify under the key fetched, names no device,
     # or its JID is not in the whole participant list read).
     method Verdict {c identity key} {
         lassign [$mls Classify $identity $key] state jid dev
         if {$state eq "unknown"} { set state unpinned }
         if {$state eq "ok" && ![$mls Allowed $jid $dev]} {
-            set state [expr {[$mls Gone $jid $dev] ? "gone" : "untrusted"}]
+            # Off the list as held here: judged on that list read again (it
+            # may be older than the device: a member that is no contact
+            # sends no +notify), unpinned meanwhile.
+            if {![$mls Gone $jid $dev]} {
+                set state untrusted
+            } elseif {[$mls Reread $jid $dev [mymethod LeafPinned $jid $dev]]} {
+                set state unpinned
+            } else {
+                set state gone
+            }
         }
         if {$state in {ok untrusted}} {
             switch -- [$self Member $c $jid] {

@@ -115,6 +115,29 @@ namespace eval ::test::mls_int {
         dict get [$client mls status -jid $room] ready
     }
 
+    # Until `client` can add htdev's device `dev`: its bundle pinned there and
+    # a key package of it on the server (a device holds its key packages
+    # before the server does), so that its next message adds the device.
+    proc addable {client dev {ms 60000}} {
+        variable A
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {[clock milliseconds] < $deadline} {
+            if {[$client omemo Fingerprint $A $dev] eq ""} {
+                foreach p $::xmpp::client::omemo::PROFILES { $client omemo FetchBundle $A $dev $p }
+            } else {
+                set v [namespace current]::_kp[incr [namespace current]::Seq]
+                set $v ""
+                $client mls Packages $A [list apply {{v items} { set $v [list ok $items] }} $v]
+                wait_var $v 20000
+                foreach it [lindex [set $v] 1] {
+                    if {[dict get $it dev] == $dev} return
+                }
+            }
+            settle 1000
+        }
+        error "htdev's device $dev never became addable for $client"
+    }
+
     proc setup {{withC 0}} {
         variable A
         variable B
@@ -262,7 +285,7 @@ namespace eval ::test::mls_int {
         } -result {{ok {}} 1 1 mls}
 
     test mls-int-a-new-device's-hello-is-answered-once \
-        {a new device of htdev joins the room after the enable and says hello on htdev's sealed line; mlsb's next message adds it, and htdev's next one (which saw the same hello before mlsb's commit) takes nothing out: the new device reads it, and the group stays at mlsb's epoch (interop mls-5..8's stale hellos, mls-7's new device never added)} \
+        {a new device of htdev joins the room after the enable and says hello; mlsb (no contact of htdev's, so htdev's device list it holds is the one it read before the device) adds it at its next message and does not take it out again, and htdev's next one (which saw the same hello before mlsb's commit) takes nothing out: the new device reads it, and the group stays at mlsb's epoch (interop mls-5..8's stale hellos, mls-7's new device never added)} \
         {*}$common -setup { ::test::mls_int::setup } -body {
             variable A
             variable B
@@ -278,19 +301,24 @@ namespace eval ::test::mls_int {
             waitUntil {[$C omemo device_id] != 0}
             waitUntil {[llength [dict keys [$C mls Kps]]] >= 11}
             joinAs $C $ROOM cee
-            # htdev speaks on the members it looked up at the enable (its
-            # clock held there): sealed to the group the new device is not
-            # in, which says hello on it.
-            $a mls SetClock [dict get [$a mls Room $ROOM] synced]
-            set one "before the new device [clock microseconds]"
-            tacky message send -acc $A -chat ${ROOM}?join -body $one
+            # It says hello once it is in the room: on the enable's commit
+            # in the room's history when the room sends one (Prosody does),
+            # else here; once either way (HelloMaybe).
+            $C mls HelloMaybe $ROOM
             waitUntil {[dict size [dict get [$a mls Room $ROOM] hellos]] && [dict size [dict get [$b mls Room $ROOM] hellos]]} 60000
-            $a mls SetClock ""
+            # mlsb can add it (its key packages on the server), and has
+            # fetched its bundle: a key row for a device the list mlsb read
+            # at the enable does not name, which mlsb took for a device gone
+            # from htdev's list and took out again at its next message
+            # (htdev, no contact of mlsb's, sends it no +notify).
+            addable $b [$C omemo device_id]
             set two "mlsb adds it [clock microseconds]"
             tacky message send -acc $B -chat ${ROOM}?join -body $two
             # (mlsb's line itself may reach the new device before its
             # welcome: one it cannot read, for the history relay.)
-            waitUntil {[ready $C $ROOM]} 90000
+            if {[catch {waitUntil {[ready $C $ROOM]} 90000} err]} {
+                error "$err; htdev [$a mls status -jid $ROOM], mlsb [$b mls status -jid $ROOM] (its group [lmap m [$b mls members -jid $ROOM] { dict get $m device }]), the new device [$C omemo device_id]: [$C mls status -jid $ROOM]"
+            }
             waitUntil {[row $a ${ROOM}?join $two] ne ""} 60000
             set epoch [dict get [$b mls status -jid $ROOM] epoch]
             waitUntil {[dict get [$a mls status -jid $ROOM] epoch] == $epoch} 30000
@@ -300,7 +328,8 @@ namespace eval ::test::mls_int {
             if {[catch {waitUntil {[row $C ${ROOM}?join $three] ne ""} 30000} err]} {
                 error "$err; htdev [$a mls status -jid $ROOM], mlsb [$b mls status -jid $ROOM], the new device [$C mls status -jid $ROOM]"
             }
-            list $enabled [dict get [$a mls status -jid $ROOM] epoch] [expr {[dict get [$a mls status -jid $ROOM] epoch] == $epoch}] \
+            list $enabled [dict get [$a mls status -jid $ROOM] epoch] \
+                [expr {[dict get [$a mls status -jid $ROOM] epoch] == $epoch && [dict get [$b mls status -jid $ROOM] epoch] == $epoch}] \
                 [expr {[dict get [$C mls status -jid $ROOM] members] == [dict get [$a mls status -jid $ROOM] members]}] \
                 [dict get [row $C ${ROOM}?join $three] encryption]
         } -result {{ok {}} 2 1 1 mls}

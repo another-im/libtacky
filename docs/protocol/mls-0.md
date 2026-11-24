@@ -72,7 +72,10 @@ undecided under blind trust while no device of that JID is verified
 (`omemo Usable`). It is **removed** (by whoever speaks next, §3.6) once
 OMEMO would not (untrusted, compromised after a key change), once it is
 off its JID's OMEMO device list, once its JID has no affiliation in the
-room (none, outcast), or once it said `leave`. A member who merely leaves
+room (none, outcast), or once it said `leave`. A device off the list as
+the speaker holds it is judged on that list read again first (at most
+once in 10 minutes a device): a member that is no contact sends no
++notify, so the list held may be older than the device. A member who merely leaves
 the room keeps the affiliation and stays in the group.
 
 ### 3.2 Key packages

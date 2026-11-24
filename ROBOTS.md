@@ -1817,7 +1817,11 @@ same leaf index (a fresh group of another device's puts its maker at 0). A
 welcome whose signer's OMEMO key is not here waits for the fetch
 (SignerWait, LeafPinned) and holds Unawaited/Uncontested meanwhile.
 Hellos and rejoins are cleared by any applied commit and by a welcome
-taken (interop mls-5..8 stale hellos, lane M0). A `rejoin` follows
+taken (interop mls-5..8 stale hellos, lane M0). A device off its JID's
+OMEMO device list as held here (`Gone`) is judged on that list read again
+(`mls Reread`, once in LIST_REREAD_MS a device; PinThen for rooms, Verdict
+`unpinned` meanwhile for channels): a non-contact's list gets no +notify
+and may predate a device another member added (lane MH). A `rejoin` follows
 only a message that does not open from an occupant the room names whose
 JID is one of the group's leaves (a stated epoch alone is unauthenticated).
 

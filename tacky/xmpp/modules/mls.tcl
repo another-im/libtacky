@@ -156,6 +156,9 @@ snit::type tacky_mls {
     # that failed is no fact about the device (the REVIEW-01 J2-N2).
     typevariable PIN_RETRY_MS 30000
     typevariable PIN_RETRY_MAX_MS 600000
+    # A device off its JID's device list as held here has that list read
+    # again before it is judged (Reread), at most once this long a device.
+    typevariable LIST_REREAD_MS 600000
     typevariable FALLBACK "This message is encrypted with MLS, which this app cannot read."
     # Children of a message that stay beside the ciphertext: what the
     # server, the room or the archive needs to see, and the signals with no
@@ -217,6 +220,11 @@ snit::type tacky_mls {
     # with no key: the credential cannot check yet; `tries` so far, `timer`
     # the retry's, `room` the group asking).
     variable LeafPins {}
+    # JID/device -> {at MS left N commands {...} serial S}: its JID's
+    # device list read again for it at MS, it being off the list as held
+    # (Reread); N profiles' reads still out, the commands called once none
+    # is.
+    variable ListReread {}
     # Messages opened from a leaf whose key was not pinned yet, held until
     # the fetch ends: ciphertext hash -> {got room node jid dev mam}. A
     # live one is not shown meanwhile and read again by the room's path
@@ -1298,7 +1306,29 @@ snit::type tacky_mls {
         set token [incr PinSerial]
         dict set Pins $token [dict create room $room roster $roster items $items \
             left [dict size $missing] timer [after $PIN_WAIT_MS [mymethod Pinned $token "" "" "" 1]]]
-        if {![dict size $missing]} {
+        # A device off its JID's list as last read here (Gone) is judged on
+        # that list read again (Reread), which may be older than the device:
+        # a member that is no contact of ours sends no +notify. Else a
+        # device another member's commit added since (its bundle fetched
+        # for its leaf) is taken out again, and one with key packages never
+        # added.
+        set judged {}
+        dict for {jid list} $items {
+            foreach it $list { dict set judged [list $jid [dict get $it dev]] 1 }
+        }
+        if {[$self Has $room]} {
+            foreach {i state jid dev} [$self LeavesWhy $room] {
+                if {$jid ne ""} { dict set judged [list $jid $dev] 1 }
+            }
+        }
+        foreach key [dict keys $judged] {
+            lassign $key jid dev
+            if {$jid eq $me && $dev == $mine} continue
+            if {[$self Reread $jid $dev [mymethod Pinned $token "" "" "" 0]]} {
+                dict set Pins $token left [expr {[dict get $Pins $token left] + 1}]
+            }
+        }
+        if {![dict get $Pins $token left]} {
             $self Pinned $token "" "" "" 1
             return
         }
@@ -1306,6 +1336,61 @@ snit::type tacky_mls {
             lassign $key jid dev
             $self PinOne $token $jid $dev $::xmpp::client::omemo::PROFILES
         }
+    }
+
+    # $jid's device $dev is off the list as held here (Gone): that list is
+    # read again (each profile's), at most once a LIST_REREAD_MS for the
+    # device, and $command called (at idle) once it was. 1 when a read
+    # runs for it now (started here, or before and not ended: $command is
+    # called at its end too), else 0: the device is listed, or its list
+    # was read again lately and still leaves it out.
+    method Reread {jid dev command} {
+        if {![$self Gone $jid $dev]} { return 0 }
+        set k $jid/$dev
+        set now [clock milliseconds]
+        set commands [list $command]
+        if {[dict exists $ListReread $k]} {
+            set e [dict get $ListReread $k]
+            if {[dict get $e left] > 0} {
+                if {$now - [dict get $e at] < $PIN_WAIT_MS} {
+                    if {$command ni [dict get $e commands]} { dict lappend e commands $command }
+                    dict set ListReread $k $e
+                    return 1
+                }
+                # No answer came (the stream went meanwhile): read again,
+                # for those that waited on it too.
+                set commands [lsort -unique [concat [dict get $e commands] $commands]]
+            } elseif {$now - [dict get $e at] < $LIST_REREAD_MS} {
+                return 0
+            }
+        }
+        dict for {key e} $ListReread {
+            if {$now - [dict get $e at] >= $LIST_REREAD_MS} { dict unset ListReread $key }
+        }
+        set profiles $::xmpp::client::omemo::PROFILES
+        set serial [incr PinSerial]
+        dict set ListReread $k [dict create at $now left [llength $profiles] commands $commands serial $serial]
+        foreach p $profiles {
+            if {[catch {$client omemo FetchDevicelist $jid $p [mymethod Reread_ $k $serial]}]} { $self Reread_ $k $serial }
+        }
+        return 1
+    }
+
+    # One profile's read for Reread ended (a read made before this one
+    # that ends late counts for nothing).
+    method Reread_ {k serial args} {
+        if {![dict exists $ListReread $k] || [dict get $ListReread $k left] <= 0
+                || [dict get $ListReread $k serial] != $serial} return
+        set e [dict get $ListReread $k]
+        dict incr e left -1
+        if {[dict get $e left] > 0} {
+            dict set ListReread $k $e
+            return
+        }
+        set commands [dict get $e commands]
+        dict set e commands {}
+        dict set ListReread $k $e
+        foreach command $commands { after idle [list catch $command] }
     }
 
     method PinOne {token jid dev profiles} {

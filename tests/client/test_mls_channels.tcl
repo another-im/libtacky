@@ -1258,6 +1258,46 @@ test mlsc-r1-n2-a-key-fetch-that-fails-is-no-fact {a leaf whose device's OMEMO b
         }
     } -result {verifying 0 0 ready 0 1 2}
 
+test mlsc-a-leaf-off-the-list-as-held-is-judged-on-the-list-read-again {a member's device in the group whose bundle this device fetched but whose JID's device list it last read before the device was on it (a member that is no contact sends no +notify) is not gone: the list is read again first and the channel is ready, nothing asked out; one the list read again does not name is gone, asked out} \
+    -constraints mls {*}$mlsc_env -body {
+        set reread $::tacky_mls::LIST_REREAD_MS
+        try {
+            mlsc_up
+            set peer [mlsc_peer [mlsc_other 777]]
+            set old [mlsc_foreign bob@example.com 555]
+            # bob's new device: on bob's list at the server, its bundle
+            # fetched here, the list this device holds the one without it.
+            set new [mlsc_foreign bob@example.com 556 0]
+            catch {$::_client omemo FetchBundle bob@example.com 556 legacy}
+            mlsc_settle
+            mlsc_until {[$::_client omemo Fingerprint bob@example.com 556] ne ""}
+            set held [lsort [lmap d [$::_client omemo Devices bob@example.com] { if {![dict get $d active]} continue; dict get $d device }]]
+            lappend ::ds(members) bob@example.com
+            mlsc_peer_creates $peer
+            mlsc_peer_joins $old 0
+            mlsc_follow [list $peer]
+            mlsc_peer_joins $new 0
+            mlsc_follow [list $peer $old]
+            $::_client mls channel_join -jid $CH
+            mlsc_until_pep {[dict get [mlsc_status] state] in {ready compromised}}
+            mlsc_settle
+            set before [list $held [dict get [mlsc_status] state] [mlsc_removes_asked]]
+            # bob's list loses the device and this device reads it so; read
+            # again (past LIST_REREAD_MS), it still does not name it: gone.
+            ::drafts_srv put bob@example.com [::xmpp::client::omemo::devicesNode legacy] current \
+                [::xmpp::client::omemo::deviceListToNode legacy [list 555]]
+            catch {$::_client omemo FetchDevicelist bob@example.com legacy}
+            mlsc_settle
+            set ::tacky_mls::LIST_REREAD_MS 2000
+            after 2100
+            $::_client mls Ds Recount $CH
+            mlsc_until_pep {[mlsc_removes_asked] == 1}
+            list {*}$before [dict get [mlsc_status] state] [lindex $::ds(removes) 0 1]
+        } finally {
+            set ::tacky_mls::LIST_REREAD_MS $reread
+        }
+    } -result {555 ready 0 compromised gone}
+
 test mlsc-r1-n1-the-participant-list-is-read-whole {the participant list is read page by page (the service caps a page at 250): a member whose JID is on a later page is a member; while a page is still to come the leaf is unknown (verifying, nothing asked), never unvouched} \
     -constraints mls {*}$mlsc_env -body {
         mlsc_up
