@@ -567,7 +567,7 @@ set ::tacky::core::storage::MESSAGE_PATCH_SQL {
         PRIMARY KEY (account_id, chat_jid, alias_id)
     ) STRICT;
     -- The ids standing for a message (messagestore TargetIds, for each
-    -- shown row's reactions; aliasesOf): by its target (since 1.3.0-rc3),
+    -- shown row's reactions; aliasesOf): by its target (since 1.3.0-rc4),
     -- where the key walked every alias of the chat. Made on any open of a
     -- file without it (Migrate).
     CREATE INDEX IF NOT EXISTS message_alias_target

@@ -10625,7 +10625,7 @@ snit::type tacky_message {
         array set opts {-count 1}
         array set opts $args
         set out [dict create timestamp [dict get [$messagestore ownRead $opts(-chat)] read_ts]]
-        # -count 0 (since 1.3.0-rc3): the watermark alone, for a host
+        # -count 0 (since 1.3.0-rc4): the watermark alone, for a host
         # that reads only it; the count reads the chat's unread rows
         # (messagestore unreadTally).
         if {![string is false -strict $opts(-count)]} {
