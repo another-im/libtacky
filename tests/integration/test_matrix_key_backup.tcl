@@ -358,8 +358,13 @@ namespace eval ::test::mxb_int {
         if {[until { expr {[dict get [$acc matrix own_keys] device_id] ne ""} } 1] ne 1} {
             error "the device never registered"
         }
-        # Its keys on the gateway, for bob's Olm to reach it.
-        if {[until { expr {[dict exists $::test::mxb_int::G devices [dict get $::test::mxb_int::G device]]
+        # Its keys on the gateway, for bob's Olm to reach it: this
+        # installation's device, not the one before it (the gateway's tables
+        # outlive an uninstall, and under load the new device's registration
+        # came after a look that found the old one's keys).
+        set dev [dict get [$acc matrix own_keys] device_id]
+        if {[until { expr {[dict get $::test::mxb_int::G device] eq $dev
+                && [dict exists $::test::mxb_int::G devices [dict get $::test::mxb_int::G device]]
                 && [lsearch -index 0 [dict get $::test::mxb_int::G otks] [dict get $::test::mxb_int::G device]] >= 0} } 1] ne 1} {
             error "the device's keys never came"
         }
