@@ -64,6 +64,7 @@ set mls_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::tacky_mls::ADD_MAX 32
     set ::tacky_mls::DEVICES_MAX 128
     set ::tacky_mls::RESEND_MS {30000 60000 120000 240000 480000}
+    set ::tacky_mls::LIST_REREAD_MS 600000
     tacky listen mls <Status> [list apply {{ev} { lappend ::mls_events [dict remove $ev -acc] }}]
 } -extra-cleanup {
     foreach d $::mls_peers { catch {tacky::mls::call free $d} }
@@ -71,6 +72,7 @@ set mls_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::tacky_mls::ADD_MAX 32
     set ::tacky_mls::DEVICES_MAX 128
     set ::tacky_mls::RESEND_MS {30000 60000 120000 240000 480000}
+    set ::tacky_mls::LIST_REREAD_MS 600000
     unset -nocomplain ::mls_events ::mls_roster ::mls_kps ::mls_peers ::mls_private ::mls_node_from
 }]
 
@@ -1659,6 +1661,51 @@ test mls-a-hello-another-member's-commit-answered-is-not-acted-on-again {a membe
         list [llength [mls_written commit]] [dict get [$::_client mls status -jid $room] members] \
             [xsearch [mls_opened $pb $sent] content body -get body]
     } -result {1 3 answered}
+
+test mls-a-device-off-the-list-as-held-is-judged-on-the-list-read-again {a member's device another member's commit added, whose bundle this device fetched but whose JID's device list it last read before the device was on it (a member that is no contact sends no +notify), is not taken out at the next speak: the list is read again first, and the device stays; one the list read again does not name is taken out} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop bee $bob/desk]
+        set ::mls_roster [list $acc $bob]
+        set o1 [mls_other $bob 501]
+        set pa [mls_peer $o1 $bob]
+        mls_started [list $pa]
+        # bob's new device: on bob's list at the server, its bundle fetched
+        # here, the list this device holds still the one without it.
+        set o [::drafts_h::other $bob 502]
+        catch {$::_client omemo FetchBundle $bob 502 legacy}
+        mls_settle
+        set pb [mls_peer $o $bob]
+        set held [lsort [lmap d [$::_client omemo Devices $bob] { if {![dict get $d active]} continue; dict get $d device }]]
+        lassign [mls add $pa $room [lindex [mls key_package $pb] 0]] c w
+        mls merge $pa $room
+        mls_relay [mls_node commit $c] bee
+        mls join $pb $w $room
+        $::_client mls SetClock [expr {[clock milliseconds] + 61000}]
+        set ::mls_kps [dict create $bob [list [mls_item $pa] [mls_item $pb]]]
+        set commits [llength [mls_written commit]]
+        $::_client write [j message -to $room -type groupchat -id dl1 { j body -body "still here" }]
+        set end [expr {[clock milliseconds] + 10000}]
+        while {![llength [mls_written application]] && [clock milliseconds] < $end} { mls_settle }
+        set sent [lindex [mls_written application] end]
+        set kept [list [expr {[llength [mls_written commit]] - $commits}] [dict get [$::_client mls status -jid $room] members] \
+            [xsearch [mls_opened $pb $sent] content body -get body]]
+        mls process $pa [mls_bytes $sent]
+        # bob's list loses the device and this device reads it so; read
+        # again before the next speak (past LIST_REREAD_MS), it still does
+        # not name the device: taken out.
+        ::drafts_srv put $bob [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list 501]]
+        catch {$::_client omemo FetchDevicelist $bob legacy}
+        mls_settle
+        set ::tacky_mls::LIST_REREAD_MS 0
+        $::_client mls SetClock [expr {[clock milliseconds] + 122000}]
+        $::_client write [j message -to $room -type groupchat -id dl2 { j body -body "gone now" }]
+        set end [expr {[clock milliseconds] + 10000}]
+        while {[llength [mls_written commit]] == $commits && [clock milliseconds] < $end} { mls_settle }
+        set removal [lindex [mls_written commit] end]
+        mls_relay $removal
+        list $held {*}$kept [expr {[llength [mls_written commit]] - $commits}] [dict get [$::_client mls status -jid $room] members]
+    } -result {501 0 3 {still here} 1 2}
 
 test mls-a-welcome-whose-signer's-key-is-not-here-waits-for-it {a welcome made by a member device whose OMEMO key this device has not fetched is not refused for good: the key is fetched and the welcome taken then; meanwhile the wait after enable makes no group of its own} \
     -constraints mls {*}$mls_env -body {

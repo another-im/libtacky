@@ -61,8 +61,9 @@ channel and read whole, page by page (RSM; the service caps a page at
 250), a missing JID read again once before it counts) or not. A leaf is
 `unvouched` only on a fact: its credential does not check under the key
 fetched, it names no device, or its JID is missing from a whole list read
-after it was first missed; `gone` when its JID's fetched device list no
-longer names the device. A key fetch that fails or times out (the device's
+after it was first missed; `gone` when its JID's device list, read again
+for the device (the list held may predate it: a member that is no contact
+sends no +notify), no longer names it. A key fetch that fails or times out (the device's
 server slow or away), a fetch still running, a list still being read or
 one that could not be read are no facts: the leaf is being judged, the
 channel `verifying`, our sends held, nothing asked of the service; the
