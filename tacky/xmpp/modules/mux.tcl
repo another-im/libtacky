@@ -52,7 +52,19 @@ if 0 {
             room's space node notifications are taken from then on
         mux leave -room R                   -> "" (<leave/>)
         mux set_subscription -room R -channel C -level L
-                                            -> list of MuxSubscription
+                                            -> list of MuxSubscription; L
+            `default` (since 1.3.0-rc4) drops our own choice in C and hands
+            it back to the room's default rules (mux-0 8.2)
+        mux subscriptions -room R           -> list of MuxSubscription, ours
+            in the room (since 1.3.0-rc4); each says its origin (explicit:
+            ours; default: the service's, `hat` the rule's hat when a rule
+            set it)
+        mux default_subscriptions -room R   -> MuxDefaultSubscriptions: the
+            room's rules of default subscriptions (since 1.3.0-rc4)
+        mux set_default_subscriptions -room R -rules {RULE ..} ?-version V?
+                                            -> MuxDefaultSubscriptions: the
+            list replaced (manage-channels or manage-room), RULE a dict
+            {hat URI ?category C? level L}; a stale -version is refused
         mux participants -room R ?-after? ?-max? ?-online? ?-hat? ?-query?
             ?-since?                         -> MuxParticipants
         mux summary -room R ?-since {CHANNEL ID ..}?
@@ -89,6 +101,13 @@ if 0 {
                                           knock filed, expired-token, ...; ""
                                           for none) and the words -onerror
                                           got
+        <SubscriptionsChanged> -room R -subscriptions {MuxSubscription ..}
+                                          since 1.3.0-rc4: the room's default
+                                          rules moved some of our
+                                          subscriptions (a headline from the
+                                          room's JID, taken only from a room
+                                          we know as a MUX room); a row that
+                                          went has level none
         <PermissionsChanged> -room R -channel C -version V -allow {..} -until US
                                           from a join's answer, a permissions
                                           answer, or our own presence (110) in
@@ -155,6 +174,12 @@ if 0 {
                                            <token/> with MUX's <invite/>
     ::tacky::mux::room_info JID STANZA -> the MuxRoom dict of a disco#info
                                            answer, "" for an error
+    ::tacky::mux::subscriptions NODE   -> the MuxSubscription dicts of a
+                                           <subscriptions/> (or a node holding
+                                           one): channel level origin hat
+    ::tacky::mux::default_rules NODE   -> the MuxDefaultSubscriptions dict of
+                                           a <default-subscriptions/> (or a
+                                           node holding one), "" for none
 }
 
 namespace eval ::tacky {}
@@ -293,6 +318,47 @@ proc ::tacky::mux::Item {item domain} {
         mls [expr {[Bool [dict getdef $ea mls 0]] || $NS_MLS in $requires}] requires $requires \
         autojoin [Bool [dict getdef $ba autojoin 0]] \
         node [expr {$feed ne "" ? [dict getdef $ba node ""] : ""}]
+}
+
+# The <subscription/> rows of a <subscriptions/> (mux-0 8, 8.2): a
+# channel's level, its origin (explicit: the member's own, default: the
+# service's; "" from a service before default subscriptions) and the hat
+# of the rule that set a default ("" for none).
+proc ::tacky::mux::subscriptions {node} {
+    variable NS
+    if {[dict get $node tag] ne "subscriptions"} {
+        set node [lindex [xsearch $node subscriptions] 0]
+        if {$node eq ""} { return {} }
+    }
+    set out {}
+    foreach s [xsearch $node subscription] {
+        set a [dict get $s attrs]
+        if {[catch {jid norm [dict getdef $a channel ""]} c] || ![jid valid $c]} continue
+        set origin [dict getdef $a origin ""]
+        if {$origin ni {explicit default}} { set origin "" }
+        lappend out [dict create channel $c level [dict getdef $a level none] origin $origin \
+            hat [expr {$origin eq "default" ? [dict getdef $a hat ""] : ""}]]
+    }
+    return $out
+}
+
+# A room's rules of default subscriptions (mux-0 8.2): {version V rules
+# {{hat H category C level L} ..}}, "" when NODE holds none.
+proc ::tacky::mux::default_rules {node} {
+    variable NS
+    if {[dict get $node tag] ne "default-subscriptions"} {
+        set node [lindex [xsearch $node default-subscriptions -ns $NS] 0]
+        if {$node eq ""} { return "" }
+    }
+    set rules {}
+    foreach r [xsearch $node rule] {
+        set a [dict get $r attrs]
+        set hat [dict getdef $a hat ""]
+        set level [dict getdef $a level ""]
+        if {$hat eq "" || $level ni {all mentions none}} continue
+        lappend rules [dict create hat $hat category [dict getdef $a category ""] level $level]
+    }
+    return [dict create version [xsearch $node -get @version] rules $rules]
 }
 
 # The features a channel's <requires/> (in an error, an item) names.
@@ -448,6 +514,7 @@ snit::type tacky_mux {
         set client $options(-client)
         catch {$client pubsub kind mux [mymethod OnSpaceEvent]}
         $client bus subscribe $self <Presence> [mymethod OnPresence]
+        $client bus subscribe $self <Message> [mymethod OnMessage]
     }
 
     destructor {
@@ -1171,12 +1238,7 @@ snit::type tacky_mux {
         set oid [xsearch $j occupant-id -ns $NS_OCCUPANT -get @id]
         set perms [::tacky::mux::permissions $j]
         if {$perms eq ""} { set perms [dict create version "" allow {} until 0 affiliation "" hats {}] }
-        set subs {}
-        foreach s [xsearch $j subscriptions subscription] {
-            set a [dict get $s attrs]
-            if {[catch {jid norm [dict getdef $a channel ""]} c] || ![jid valid $c]} continue
-            lappend subs [dict create channel $c level [dict getdef $a level none]]
-        }
+        set subs [::tacky::mux::subscriptions $j]
         set archives {}
         foreach m [xsearch $j metadata -ns $NS_MAM] {
             if {[catch {jid norm [xsearch $m -get @channel]} c] || ![jid valid $c]} continue
@@ -1213,20 +1275,92 @@ snit::type tacky_mux {
         set room [Bare set_subscription room [dict get $o -room]]
         set ch [Bare set_subscription channel [dict get $o -channel]]
         set level [dict get $o -level]
-        if {$level ni $LEVELS} { error "mux set_subscription: -level is all, mentions, none or presence" }
+        if {$level ni $LEVELS && $level ne "default"} {
+            error "mux set_subscription: -level is all, mentions, none, presence or default"
+        }
         $self Ask set $room [j update-subscription -ns $NS { j subscribe -channel $ch -level $level }] \
             [mymethod OnSubscriptions [dict get $o -command]] [dict get $o -onerror] \
             "The room kept the subscription" {item-not-found "No such channel in this room"}
     }
 
     method OnSubscriptions {command stanza} {
-        set out {}
-        foreach s [xsearch $stanza subscriptions subscription] {
-            set a [dict get $s attrs]
-            if {[catch {jid norm [dict getdef $a channel ""]} c] || ![jid valid $c]} continue
-            lappend out [dict create channel $c level [dict getdef $a level none]]
+        $self Reply $command [::tacky::mux::subscriptions $stanza]
+    }
+
+    # -- default subscriptions (mux-0 8.2, since 1.3.0-rc4) ------------------------
+
+    method subscriptions {args} {
+        set o [$self Opts subscriptions {} $args]
+        set room [Bare subscriptions room [dict get $o -room]]
+        $self Ask get $room [j subscriptions -ns $NS] [mymethod OnSubscriptions [dict get $o -command]] \
+            [dict get $o -onerror] "The room listed no subscriptions" \
+            {forbidden "We are not a member of this room"}
+    }
+
+    method default_subscriptions {args} {
+        set o [$self Opts default_subscriptions {} $args]
+        set room [Bare default_subscriptions room [dict get $o -room]]
+        $self Ask get $room [j default-subscriptions -ns $NS] [mymethod OnDefaultRules [dict get $o -command]] \
+            [dict get $o -onerror] "The room listed no default notifications" \
+            {forbidden "We are not a member of this room"}
+    }
+
+    method set_default_subscriptions {args} {
+        set o [$self Opts set_default_subscriptions {-version ""} $args]
+        set room [Bare set_default_subscriptions room [dict get $o -room]]
+        set rules {}
+        foreach r [dict get $o -rules] {
+            if {[catch {dict size $r}] || ![dict exists $r hat] || ![dict exists $r level]} {
+                error "mux set_default_subscriptions: a rule is a dict with hat, level and an optional category"
+            }
+            if {[dict get $r level] ni {all mentions none}} {
+                error "mux set_default_subscriptions: a rule's level is all, mentions or none"
+            }
+            if {[string trim [dict get $r hat]] eq ""} {
+                error "mux set_default_subscriptions: a rule names a hat"
+            }
+            lappend rules [dict create hat [string trim [dict get $r hat]] \
+                category [string trim [dict getdef $r category ""]] level [dict get $r level]]
         }
-        $self Reply $command $out
+        set attrs {}
+        if {[dict get $o -version] ne ""} { lappend attrs -version [dict get $o -version] }
+        $self Ask set $room [j default-subscriptions -ns $NS {*}$attrs {
+            foreach r $rules {
+                set a [list -hat [dict get $r hat] -level [dict get $r level]]
+                if {[dict get $r category] ne ""} { lappend a -category [dict get $r category] }
+                j rule {*}$a
+            }
+        }] [mymethod OnDefaultRules [dict get $o -command]] [dict get $o -onerror] \
+            "The room kept its default notifications" \
+            {forbidden "We may not change this room's default notifications"
+             conflict "The default notifications changed meanwhile; read them again"
+             item-not-found "No such hat in this room"
+             not-acceptable "Guests get no notifications"}
+    }
+
+    method OnDefaultRules {command stanza} {
+        set d [::tacky::mux::default_rules $stanza]
+        if {$d eq ""} { set d [dict create version "" rules {}] }
+        $self Reply $command $d
+    }
+
+    # A headline from a MUX room we know, carrying <subscriptions/>: the
+    # room's default rules moved some of ours (mux-0 8.2).
+    method OnMessage {stanza} {
+        if {[xsearch $stanza -get @type] ne "headline"} return
+        set node [lindex [xsearch $stanza subscriptions -ns $NS] 0]
+        if {$node eq ""} return
+        set from [xsearch $stanza -get @from]
+        if {[catch {jid norm $from} room] || ![jid valid $room] || [jid resource $room] ne ""} return
+        if {![dict exists $Joined $room] && ![$self IsMuxRoom $room]} return
+        if {[catch {$client IsCarbon} c] == 0 && $c ne ""} return
+        set subs {}
+        foreach s [::tacky::mux::subscriptions $node] {
+            # A channel of the room's own domain only.
+            if {[jid domain [dict get $s channel]] eq [jid domain $room]} { lappend subs $s }
+        }
+        if {![llength $subs]} return
+        $client emit mux <SubscriptionsChanged> -acc [$self Me] -room $room -subscriptions $subs
     }
 
     method participants {args} {

@@ -3,6 +3,16 @@
 ## Unreleased
 
 Host-visible
+- MUX default subscriptions (the service's mux-0 §8.2): `mux
+  default_subscriptions -room R` and `mux set_default_subscriptions -room R
+  -rules {{hat URI ?category C? level L} ..} ?-version V?` read and replace a
+  room's ordered rules (type MuxDefaultSubscriptions, MuxDefaultRule);
+  `mux subscriptions -room R` lists ours; every MuxSubscription (join,
+  set_subscription, subscriptions) carries `origin` (explicit: ours;
+  default: the service's) and, for a rule's default, the rule's `hat`;
+  `set_subscription -level default` hands a channel back to the rules; a
+  headline `<subscriptions/>` from a room we know as MUX is
+  `mux <SubscriptionsChanged> -room R -subscriptions {..}`.
 - An unanswered SM ack request no longer ends the session at the first
   `-ack-timeout` when the core read bytes after the `<r/>` and holds
   nothing unsent (`queued_out` 0): the ack gets one more timeout, once

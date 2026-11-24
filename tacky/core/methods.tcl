@@ -197,11 +197,12 @@ namespace eval ::tacky::core::wire {
             supported unsubscribe unsubscribe_user
         }
         mux {
-            catalogue channels create create_channel create_hat delete_channel
-            destroy hats invite invites join leave overwrites participants
-            permissions preview revoke_invite room rooms service services
-            set_nick set_overwrites set_subscription summary update_channel
-            update_room
+            catalogue channels create create_channel create_hat
+            default_subscriptions delete_channel destroy hats invite invites
+            join leave overwrites participants permissions preview
+            revoke_invite room rooms service services
+            set_default_subscriptions set_nick set_overwrites set_subscription
+            subscriptions summary update_channel update_room
         }
         muxvoice {
             channel moderate set_deafen set_hand unwatch watch
@@ -740,6 +741,7 @@ namespace eval ::tacky::core::wire {
         mux/create {acc name service}
         mux/create_channel {acc room slug}
         mux/create_hat {acc room title}
+        mux/default_subscriptions {acc room}
         mux/delete_channel {acc jid}
         mux/destroy {acc room}
         mux/hats {acc room}
@@ -756,9 +758,11 @@ namespace eval ::tacky::core::wire {
         mux/rooms {acc service}
         mux/service {acc jid}
         mux/services {acc}
+        mux/set_default_subscriptions {acc room rules}
         mux/set_nick {acc nick room}
         mux/set_overwrites {acc channel overwrites version}
         mux/set_subscription {acc channel level room}
+        mux/subscriptions {acc room}
         mux/summary {acc room}
         mux/update_channel {acc jid}
         mux/update_room {acc room}
@@ -1090,6 +1094,7 @@ namespace eval ::tacky::core::wire {
         mux/invite {expire int hats list uses int}
         mux/join {subscriptions dict}
         mux/participants {max int online bool}
+        mux/set_default_subscriptions {rules list_dict}
         mux/set_overwrites {overwrites list_dict}
         mux/summary {since dict}
         mux/update_channel {hats list history_from_members bool position int requires list}
@@ -1579,6 +1584,7 @@ namespace eval ::tacky::core::wire {
         mux/create {acc jid service jid}
         mux/create_channel {acc jid room jid}
         mux/create_hat {acc jid room jid}
+        mux/default_subscriptions {acc jid room jid}
         mux/delete_channel {acc jid jid jid}
         mux/destroy {acc jid room jid}
         mux/hats {acc jid room jid}
@@ -1595,9 +1601,11 @@ namespace eval ::tacky::core::wire {
         mux/rooms {acc jid service jid}
         mux/service {acc jid jid jid}
         mux/services {acc jid}
+        mux/set_default_subscriptions {acc jid room jid}
         mux/set_nick {acc jid room jid}
         mux/set_overwrites {acc jid channel jid}
         mux/set_subscription {acc jid channel jid room jid}
+        mux/subscriptions {acc jid room jid}
         mux/summary {acc jid room jid}
         mux/update_channel {acc jid jid jid}
         mux/update_room {acc jid room jid}

@@ -339,6 +339,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         mux_created {channels {list mux_channel} invite mux_invite}
         mux_permissions {allow list until int hats {list hat}}
         mux_subscription {}
+        mux_default_rule {}
+        mux_default_subscriptions {rules {list mux_default_rule}}
         mux_archive {start int end int}
         mux_joined {permissions mux_permissions subscriptions {list mux_subscription} archives {list mux_archive}}
         mux_participant {online bool hats {list hat}}
@@ -470,6 +472,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         mux/create_channel     mux_created
         mux/join               mux_joined
         mux/set_subscription   {list mux_subscription}
+        mux/subscriptions      {list mux_subscription}
+        mux/default_subscriptions mux_default_subscriptions
+        mux/set_default_subscriptions mux_default_subscriptions
         mux/participants       mux_participants
         mux/summary            {list mux_channel_summary}
         mux/permissions        mux_permissions
@@ -485,6 +490,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mux/<RoomChanged>      {dict {gone bool}}
         mux/<PermissionsChanged> {dict {allow list until int}}
         mux/<ChannelsChanged>  {dict {changed list removed list}}
+        mux/<SubscriptionsChanged> {dict {subscriptions {list mux_subscription}}}
         jinglefile/proxies      {list socks5_proxy}
         jinglefile/transports   list
         mix/list                {list mix_channel}
