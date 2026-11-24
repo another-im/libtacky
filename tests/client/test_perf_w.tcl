@@ -604,7 +604,7 @@ test perf-w-a-sealed-export-of-many-pieces-opens-to-the-plain-document \
 # W12 purgeKept
 
 test perf-w-purge-kept-asks-for-the-urls-in-one-pass \
-    {turning preserve_history off reads the live rows once for every file the kept forms named rather than once a file, and still leaves out a url a live row shows, even within another} \
+    {turning preserve_history off reads the live rows once for every file the kept forms named rather than once a file, and still leaves out a url a live row shows as a file} \
     {*}$pw_common -body {
         set db [pw_db]
         set a [pw_acc]
@@ -617,8 +617,8 @@ test perf-w-purge-kept-asks-for-the-urls-in-one-pass \
             $db eval {INSERT INTO message_revision(account_id, chat_jid, target_ts, ts, kind, body, attachments)
                 VALUES ($a, 'bob@example.com', $i, 1, 'edit', '', $atts)}
         }
-        # Live rows showing f0 as a file and f1 inside a longer url (showsUrl's
-        # instr finds it); f2 only on a retracted row.
+        # Live rows showing f0 as a file and f1 only inside a longer url
+        # (f1.png.thumb, which shows no f1.png); f2 only on a retracted row.
         pw_fill bob@example.com 1 [list attachments [list [dict create url https://up.example.com/f0.png]]] 10
         pw_fill bob@example.com 1 [list attachments [list [dict create url https://up.example.com/f1.png.thumb]]] 20
         pw_fill bob@example.com 1 [list retracted 1 attachments [list [dict create url https://up.example.com/f2.png]]] 30
@@ -629,7 +629,43 @@ test perf-w-purge-kept-asks-for-the-urls-in-one-pass \
         list $::calls [llength $got] [expr {"https://up.example.com/f0.png" in $got}] \
             [expr {"https://up.example.com/f1.png" in $got}] [expr {"https://up.example.com/f2.png" in $got}] \
             [$db onecolumn {SELECT COUNT(*) FROM message_revision}]
-    } -result {0 18 0 0 1 0}
+    } -result {0 19 0 1 1 0}
+
+# The kept urls are looked up among each live row's attachment values (as
+# deleteRows does), not searched for in the column: a url a live row
+# carries only inside a longer one is unshown and goes, and the live rows'
+# read costs the same SQL with 200 kept urls as with 20 (instr per row and
+# url grew with both).
+test perf-w-purge-kept-matches-whole-urls-at-a-cost-flat-in-the-urls \
+    {purgeKept leaves out a url a live row has as an attachment's value, not one only inside a longer url (live3 in live30.png), and its SQL beside 1,000 live files costs about the same for 200 kept urls as for 20} \
+    {*}$pw_common -body {
+        set db [pw_db]
+        set a [pw_acc]
+        pw_fill bob@example.com 1000 [list attachments [list [dict create url https://up.example.com/live%i.png]]] 10
+        set cost {}
+        set got {}
+        foreach u {20 200} {
+            $db transaction {
+                for {set i 0} {$i < $u} {incr i} {
+                    set atts [list [dict create url https://up.example.com/k$u-$i.png]]
+                    $db eval {INSERT INTO message_revision(account_id, chat_jid, target_ts, ts, kind, body, attachments)
+                        VALUES ($a, 'bob@example.com', $i, 1, 'edit', '', $atts)}
+                }
+                foreach k {live1.png} {
+                    set atts [list [dict create url https://up.example.com/$k]]
+                    $db eval {INSERT INTO message_revision(account_id, chat_jid, target_ts, ts, kind, body, attachments)
+                        VALUES ($a, 'bob@example.com', -1, 1, 'edit', '', $atts)}
+                }
+                $db eval {INSERT INTO message_revision(account_id, chat_jid, target_ts, ts, kind, body, attachments)
+                    VALUES ($a, 'bob@example.com', -2, 1, 'edit', '', '{url https://up.example.com/live3}')}
+            }
+            lappend cost [pw_ops $db { set got [store purgeKept] }]
+        }
+        lassign $cost small big
+        list [llength $got] [expr {"https://up.example.com/live1.png" in $got}] \
+            [expr {"https://up.example.com/live3" in $got}] \
+            [expr {$big <= 2 * $small ? "flat" : "grows $small -> $big"}]
+    } -result {201 0 1 flat}
 
 test perf-w-purge-kept-asks-for-a-few-urls-in-one-pass-too \
     {with three files named, purgeKept still reads the live rows once, not once a file} \

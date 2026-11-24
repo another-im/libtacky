@@ -24,6 +24,11 @@ Host-visible
 - `storage unlock` with no OMEMO file cached no longer reads the
   account's history for a seal walk that never completed (106 s -> 0.6 s
   on a 10 GB store); that walk's one file `<Sweep>` says `total 0`.
+- Turning `preserve_history` off (purgeKept) drops a kept form's file
+  unless a live row has that url as an attachment's value, as deleting
+  messages does; a url found only inside a longer one (`f1.png` in
+  `f1.png.thumb`) no longer keeps it. The live rows' read no longer
+  grows with the number of kept files.
 
 Fixes
 - A bounce from our own JID and a stanza the server refused find their
