@@ -755,3 +755,42 @@ test strangers-dropped-flood-keeps-who-wrote-before-it \
         set l [$::_client message StrangerDropped list]
         list $n [llength $l] [lindex $l 0] [expr {$l eq [st_dropped_stored]}]
     } -result {{31 0} 32 carol@example.org 1}
+
+# The account's call history read from the archive (calls.tcl
+# ObserveSibling): a stranger's old call is no row with the call door shut.
+proc st_archived {inner ageS} {
+    set stamp [clock format [expr {[clock seconds] - $ageS}] \
+        -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    j result -ns urn:xmpp:mam:2 -id st[incr ::st_arc] {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j #as-is $inner
+        }
+    }
+}
+
+test strangers-call-door-closed-files-no-archived-call \
+    {with calls_from_strangers "0" an hour-old propose from a stranger and its retract, read from the archive, leave no row; open, a missed one} \
+    {*}$st_common -body {
+        st_calls 0
+        set ns urn:xmpp:jingle-message:0
+        foreach {sid} {st-h1} {
+            $::_client calls ObserveArchive [list \
+                [st_archived [j message -type chat -from stranger@example.org/pc -to $::acc {
+                    j propose -ns $ns -id $sid { j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio }
+                }] 3620] \
+                [st_archived [j message -type chat -from stranger@example.org/pc -to $::acc {
+                    j retract -ns $ns -id $sid
+                }] 3600]]
+        }
+        set shut [st_rows stranger@example.org]
+        st_calls 1
+        $::_client calls ObserveArchive [list \
+            [st_archived [j message -type chat -from stranger@example.org/pc -to $::acc {
+                j propose -ns $ns -id st-h2 { j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio }
+            }] 3620] \
+            [st_archived [j message -type chat -from stranger@example.org/pc -to $::acc {
+                j retract -ns $ns -id st-h2
+            }] 3600]]
+        list $shut [st_rows stranger@example.org]
+    } -result {0 1}

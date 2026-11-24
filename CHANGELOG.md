@@ -14,6 +14,20 @@ Host-visible
   kept in the room's bookmark (`https://ns.another.im/chatlist-channels/0`,
   docs/protocol/chatlist-channels-0.md), so every device lists the same.
 
+Fixes
+- Calls on the account's other devices: a call another device of ours
+  made, took or declined, and one that came while this device was off
+  the stream (older than a ring), is a row in the chat's history here too
+  (`content.type` call): an outgoing call from the other device cancelled,
+  declined, unanswered or ended with its length; an incoming one answered
+  elsewhere `other_device`; one nobody took missed.
+- A call another device of ours declined reads as declined: the ring
+  here ends `declined` (it was `other_device`, "answered elsewhere"), and
+  its row is `declined` with the reason `other_device`, live, from the
+  archive and for a Matrix call's `m.call.reject` alike. Filed
+  from the XEP-0353 messages, live from their carbons and later from the
+  archive; nothing rings, and a call already logged gets no second row.
+
 ## 1.3.0-rc1 — 2026-11-23
 
 The 1.3 line's first release candidate: MUC2 is MUX (Multi-User

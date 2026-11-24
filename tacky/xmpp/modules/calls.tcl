@@ -45,7 +45,8 @@
 # -outcome names how it ended: ended (connected, then hung up; -duration_ms
 # is the connected time), missed (incoming, nobody here answered), unanswered
 # (outgoing, the peer never answered), declined (incoming: by us; outgoing: by
-# the peer), failed, other_device (a sibling device of ours took or ended
+# the peer; the record's reason other_device when another device of ours
+# declined it), failed, other_device (a sibling device of ours took or ended
 # it). The same record goes into the peer's chat as a history row through
 # `message log_call`, whose content is {type call state direction duration_ms
 # video sid reason}: what a front end draws as "Outgoing call, 3 min" or
@@ -680,11 +681,13 @@ snit::type tacky_calls {
     #   missed       incoming, and nobody here answered (caller gave up, or
     #                it rang out)
     #   unanswered   outgoing, and the peer never answered
-    #   declined     incoming: we declined; outgoing: the peer declined
+    #   declined     incoming: we declined (reason other_device: another
+    #                device of ours did); outgoing: the peer declined
     #   failed       media or negotiation failed, here or at the peer (a
     #                terminate or finish naming one of FAULTS), or the
     #                stream went away
-    #   other_device another device of ours took, or ended, the call
+    #   other_device another device of ours took, or ended, the call (one
+    #                it turned away is declined, reason other_device)
     # <Ended> (or <Failed>) carries it, and the chat keeps a row of it
     # through message log_call, so history reads "Outgoing call, 3 min" or
     # "Missed call" the way Dino's does. A call that never rang here
@@ -722,7 +725,7 @@ snit::type tacky_calls {
         # it is over with <finish/>, so every device of both -- and the
         # archive -- knows the call ended, whoever tore it down. A call
         # another device of ours took is that device's to finish.
-        if {[dict get $call jingle] && $outcome ne "other_device"
+        if {[dict get $call jingle] && $outcome ne "other_device" && $reason ne "other_device"
                 && [dict get $call group] eq ""
                 && [jid resource [dict get $call peer]] ne ""} {
             set why [expr {$outcome eq "failed" ? "connectivity-error" : "success"}]
@@ -2703,7 +2706,17 @@ snit::type tacky_calls {
             if {$from ne "" && $to ne "" && [jid valid $from] && [jid valid $to]
                     && ![jid matches-bare $from $myJid] && [jid resource $to] ne ""
                     && [jid norm $to] ne [jid norm $myJid]} {
+                # Not ours to act on, but the call is the account's: its
+                # row here (ObserveSibling).
+                $self ObserveSibling $action $child $from $to [clock microseconds]
                 return 1
+            }
+            # A sibling's own word on a call this device does not hold: its
+            # outgoing propose, retract or finish, its proceed or reject of
+            # a call that never rang here (ObserveSibling).
+            if {[jid valid $from] && [jid matches-bare $from $myJid]
+                    && [jid norm $from] ne [jid norm $myJid] && ![dict exists $Calls $sid]} {
+                $self ObserveSibling $action $child $from $to [clock microseconds]
             }
             switch -- $action {
                 propose { $self HandleJmiPropose $stanza $sid $from }
@@ -3003,11 +3016,12 @@ snit::type tacky_calls {
         set myJid [$client cget -jid]
         set myBare [jid bare $myJid]
 
-        # Another of our devices took the call from underneath us while
-        # we were ringing — drop locally.
+        # Another of our devices turned the call away while we were
+        # ringing: drop locally, a decline of ours made elsewhere
+        # (declined, reason other_device; its proceed is other_device).
         if {$state eq "ringing" && [jid bare $from] eq $myBare \
                 && $from ne $myJid} {
-            $self Finish $sid other_device
+            $self Finish $sid declined other_device
             return
         }
         # Caller side: callee declined our propose, or lost it to the
@@ -3109,11 +3123,20 @@ snit::type tacky_calls {
         }
         set ns urn:xmpp:jingle-message:0
         set proposes {}
+        set history {}
         foreach node $results {
             set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
             if {$fwd eq ""} continue
             set msg [lindex [xsearch $fwd message] 0]
             if {$msg eq "" || [xsearch $msg -get @type] eq "groupchat"} continue
+            # A catch-up's page is mostly not calls: the JMI child first,
+            # before the stamp and the addresses are read.
+            set jmi ""
+            foreach action {propose proceed accept reject retract finish} {
+                set child [xsearch $msg $action -ns $ns -get node]
+                if {$child ne ""} { set jmi [list $action $child]; break }
+            }
+            if {$jmi eq ""} continue
             # The archive's stamp, on the server's clock, against now on
             # ours: moved by the offset as known (FromServerClock). Read as
             # written, with none: a propose then skipped for its age has
@@ -3122,17 +3145,21 @@ snit::type tacky_calls {
                 [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]]
             if {$stamp eq ""} continue
             set age [expr {max(0, $now - $stamp)}]
+            set msg [$client ingressAddresses $msg]
+            if {$msg eq ""} continue
+            set from [xsearch $msg -get @from]
+            set to [xsearch $msg -get @to]
+            if {![jid valid $from]} continue
+            # Whatever its age, the account's call history (ObserveSibling),
+            # read once this page's rings and ends are settled below.
+            lassign $jmi action child
+            lappend history [list $action $child $from $to [expr {min($stamp, $now)}] $msg]
             # As a propose in the flush is judged (StaleLimitUs): the ring,
             # plus the skew until this session's offset is in. A server that
             # keeps no propose offline (the ejabberd rig, no mod_offline)
             # hands it to this path alone, and with the device's clock fast
             # and no offset yet the call was skipped without a word.
             if {$age > $reach} continue
-            set msg [$client ingressAddresses $msg]
-            if {$msg eq ""} continue
-            set from [xsearch $msg -get @from]
-            set to [xsearch $msg -get @to]
-            if {![jid valid $from]} continue
             set own [jid matches-bare $from $myJid]
             foreach action {propose proceed accept reject retract finish} {
                 set child [xsearch $msg $action -ns $ns -get node]
@@ -3156,7 +3183,11 @@ snit::type tacky_calls {
                     # the call is ours, not another device's, and its row,
                     # if any, is written (the r14 review's M2).
                     set end [list self ""]
-                } elseif {$own && $action in {proceed accept reject}} {
+                } elseif {$own && $action eq "reject"} {
+                    # Another device of ours turned it away: declined
+                    # there, reason other_device.
+                    set end [list declined other_device]
+                } elseif {$own && $action in {proceed accept}} {
                     set end [list other_device ""]
                 } elseif {!$own && $action eq "finish"} {
                     set end [list other_device ""]
@@ -3242,6 +3273,218 @@ snit::type tacky_calls {
         }
         if {[dict size $HeldProposes]} {
             set HeldTimer [after $HELD_PROPOSE_MS [mymethod ObserveArchive {} 0]]
+        }
+        foreach h $history {
+            lassign $h action child from to at msg
+            $self ObserveSibling $action $child $from $to $at $msg
+        }
+    }
+
+    # The account's calls on this device's history (the user, 2026-11-24:
+    # "I don't see cancelled calls (and maybe completed ones too) on my
+    # other devices"). A call another device of ours made, took or turned
+    # away, or one that came while this device was off the stream, never
+    # reached Finish here: its row is filed from its JMI messages, which
+    # carry the <store/> hint (§5) and so are in the account's archive and
+    # carbon-copied (XEP-0280) to every device online. Fed by OnMessage
+    # with a sibling's own messages and the peer's to a sibling's full JID,
+    # stamped now, and by ObserveArchive with every archived one, whatever
+    # its age, stamped by the archive; in any order (a newest-first page
+    # brings a call's end before its propose). A sid this device holds or
+    # finished (Calls, Settled), a ringing propose ObserveArchive holds for
+    # its next page (HeldProposes), or one the chat's history has a row of
+    # (CallLogged: this device's own, before a restart) gets no second row.
+    #
+    # The row, once the propose and the call's end are both known:
+    #   outgoing (our propose): the peer's <reject/> declined (unanswered
+    #     for <timeout/> or <tie-break/>), our <retract/> unanswered, a
+    #     <finish/> after the peer's <proceed/> ended with the span between
+    #     them (failed for a fault, FAULTS), without one unanswered;
+    #   incoming (the peer's propose): our other device's <proceed/>,
+    #     <accept/> other_device, its <reject/> declined with reason
+    #     other_device, as the ring here ends live;
+    #     this device's own <reject/> declined, its <proceed/> and a
+    #     <finish/> ended; the caller's <retract/> missed (one to a sibling's
+    #     full JID after another of ours proceeded is that sibling's).
+    # The stranger and room rules hold for an incoming row as for a ring.
+    # Nothing rings, alerts or is told on the bus: the row is history.
+    # Only in the full tier: the call tier has no history to file it in,
+    # and the promoted client's archive walk reads the same messages.
+    variable Observed [dict create]
+    typevariable OBSERVED_MAX 256
+
+    method ObserveSibling {action child from to at {msg ""}} {
+        if {![$client has message]} return
+        set sid [xsearch $child -get @id]
+        if {$sid eq "" || ![jid valid $from]} return
+        if {$to ne "" && ![jid valid $to]} return
+        if {[dict exists $Calls $sid]} return
+        set myJid [$client cget -jid]
+        if {$myJid eq ""} return
+        set own [jid matches-bare $from $myJid]
+        if {$own && ($to eq "" || [jid matches-bare $to $myJid]) && $action ne "accept"} return
+        if {[dict exists $Observed $sid]} {
+            set e [dict get $Observed $sid]
+        } else {
+            set e [dict create peer "" dir "" video 0 proposed "" answered "" \
+                proceeds {} end "" filed 0 msg "" answered_by ""]
+        }
+        if {[dict get $e filed]} return
+        set peer [expr {$own ? $to : $from}]
+        if {$peer ne "" && ![jid matches-bare $peer $myJid]} {
+            # One call, one peer: a message naming another is not this
+            # call's (a sid reused, or forged).
+            if {[dict get $e peer] ne "" && ![jid matches-bare $peer [dict get $e peer]]} return
+            dict set e peer [jid norm [jid bare $peer]]
+        }
+        set ns urn:xmpp:jingle-message:0
+        switch -- $action {
+            propose {
+                dict set e dir [expr {$own ? "out" : "in"}]
+                dict set e video [$self ProposeHasVideo $child]
+                dict set e proposed $at
+                if {$msg ne ""} { dict set e msg $msg }
+                if {$msg eq "" && !$own} {
+                    dict set e msg [j message -from $from -to $to -type chat]
+                }
+            }
+            proceed - accept {
+                if {$own} {
+                    dict set e dir in
+                    dict set e proceeds [jid norm $from] $at
+                } elseif {[dict get $e answered] eq ""} {
+                    dict set e dir out
+                    dict set e answered $at
+                    dict set e answered_by [jid norm $from]
+                }
+            }
+            reject {
+                if {$own} {
+                    dict set e dir in
+                    # This device's own (before a restart) plain, another
+                    # device's declined there (reason other_device).
+                    set why [expr {[jid norm $from] eq [jid norm $myJid] ? "" : "other_device"}]
+                    dict set e end [list declined $why $at]
+                } else {
+                    dict set e dir out
+                    set why [lindex [xsearch $child reason * -get tag] 0]
+                    if {[xsearch $child tie-break -get node] ne ""} {
+                        dict set e end [list unanswered tie-break $at]
+                    } elseif {$why eq "timeout"} {
+                        dict set e end [list unanswered timeout $at]
+                    } elseif {$why eq "busy"} {
+                        dict set e end [list declined busy $at]
+                    } else {
+                        dict set e end [list declined "" $at]
+                    }
+                }
+            }
+            retract {
+                if {$own} {
+                    # Our caller's word to a second resource of the peer that
+                    # proceeded late (HandleJmiProceed): the call went on.
+                    set by [dict getdef $e answered_by ""]
+                    if {[jid resource $to] ne "" && $by ne "" && [jid norm $to] ne $by} return
+                    dict set e dir out
+                    if {[dict get $e end] eq ""} {
+                        dict set e end [list unanswered "" $at]
+                    }
+                } else {
+                    dict set e dir in
+                    # To a sibling's full JID while another of ours took the
+                    # call: that sibling lost the race, the call went on.
+                    set proceeds [dict get $e proceeds]
+                    if {[jid resource $to] ne "" && [dict size $proceeds] > 1} return
+                    if {[dict get $e end] eq ""} {
+                        dict set e end [list missed retracted $at]
+                    }
+                }
+            }
+            finish {
+                set why [lindex [xsearch $child reason * -get tag] 0]
+                if {[dict get $e end] eq "" || [lindex [dict get $e end] 0] eq "missed"} {
+                    dict set e end [list [expr {$why in $FAULTS ? "failed" : "finished"}] $why $at]
+                }
+            }
+        }
+        if {![dict exists $Observed $sid] && [dict size $Observed] >= $OBSERVED_MAX} {
+            dict unset Observed [lindex [dict keys $Observed] 0]
+        }
+        dict set Observed $sid $e
+        $self FileObserved $sid
+    }
+
+    # The row of an observed call, once there is one to file
+    # (ObserveSibling).
+    method FileObserved {sid} {
+        set e [dict get $Observed $sid]
+        if {[dict get $e proposed] eq "" || [dict get $e peer] eq ""} return
+        if {[dict exists $Settled $sid] || [dict exists $HeldProposes $sid]
+                || [dict exists $Calls $sid]} return
+        set myJid [jid norm [$client cget -jid]]
+        set dir [dict get $e dir]
+        set end [dict get $e end]
+        set proceeds [dict get $e proceeds]
+        set outcome ""
+        set reason ""
+        set at ""
+        set duration 0
+        if {$dir eq "out"} {
+            if {$end eq ""} return
+            lassign $end outcome reason at
+            if {$outcome in {finished failed}} {
+                set answered [dict get $e answered]
+                if {$outcome eq "finished"} {
+                    set outcome [expr {$answered eq "" ? "unanswered" : "ended"}]
+                }
+                if {$answered ne ""} {
+                    set duration [expr {max(0, ($at - $answered) / 1000)}]
+                }
+            }
+        } else {
+            # Another device of ours took it: as the ring here ends live.
+            set taker ""
+            dict for {res when} $proceeds {
+                if {$res ne $myJid} { set taker $when; break }
+            }
+            if {$taker ne "" && ![dict exists $proceeds $myJid]} {
+                set outcome other_device
+                set at $taker
+            } elseif {$end ne ""} {
+                lassign $end outcome reason at
+                if {$outcome in {finished failed}} {
+                    if {[dict exists $proceeds $myJid]} {
+                        if {$outcome eq "finished"} { set outcome ended }
+                        set duration [expr {max(0, ($at - [dict get $proceeds $myJid]) / 1000)}]
+                    } elseif {$outcome eq "finished"} {
+                        set outcome missed
+                    }
+                }
+            } else {
+                return
+            }
+            set msg [dict get $e msg]
+            set from [xsearch $msg -get @from]
+            if {[jid valid $from]} {
+                if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $msg]} {
+                    dict set Observed $sid filed 1
+                    return
+                }
+                if {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked]
+                        && $blocked} {
+                    dict set Observed $sid filed 1
+                    return
+                }
+            }
+        }
+        dict set Observed $sid filed 1
+        set chat [dict get $e peer]
+        if {![catch {$client message CallLogged $chat $sid} logged] && $logged} return
+        set record [dict create state $outcome direction $dir duration_ms $duration \
+            video [dict get $e video] sid $sid reason $reason]
+        jlog inform "call $sid with $chat ($dir) on another device or before this one came: $outcome"
+        if {[catch {$client message LogCall $chat $record $at} err]} {
+            jlog warn "call $sid not logged: $err"
         }
     }
 

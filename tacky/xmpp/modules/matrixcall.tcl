@@ -501,7 +501,11 @@ snit::type tacky_matrixcall {
             # call we ring on ends the ring here.
             if {$rec ne "" && [dict get $rec dir] eq "in" && ![dict get $rec answered]
                     && $etype in {m.call.answer m.call.reject m.call.hangup}} {
-                $self ForeignEnd $sid other_device
+                if {$etype eq "m.call.reject"} {
+                    $self ForeignEnd $sid declined other_device
+                } else {
+                    $self ForeignEnd $sid other_device
+                }
             }
             return
         }
