@@ -82,8 +82,23 @@ package require sha1
 # per chat, or per chat and account when `chat_accounts` or
 # `exclude_accounts` names the chat: <chat acc='me@example.com'>bob@x</chat>
 # (since 1.3.0; an older version ignores the attribute and so shows the
-# chat on every account, and drops it when it saves the tag again). The stamp decides between devices: the newer list
-# wins whole, an equal one is ours (last writer wins, as the mute list).
+# chat on every account, and drops it when it saves the tag again).
+#
+# Two devices' lists are merged, never one taken whole over the other
+# (since 1.3.0-rc3): a device that changed its list while away (or before
+# its read of the node came back) used to publish it over the workspaces
+# another device made meanwhile, and they were lost on every device. Each
+# tag carries the stamp of its last change (<tag ts='...'/>), and a tag
+# removed leaves its id and the stamp of the removal (<removed id='...'
+# ts='...'/>, kept 180 days) beside the tags. A list from another device,
+# newer or older, is merged with ours (Merge): a tag either side has is
+# kept, at the version with the newer stamp, unless a removal stamped no
+# older than it names it; the order is the newer list's, a tag only the
+# older one has after the tag it follows there. A merge the node's list
+# lacks goes up again, stamped past it. A tag of a version before
+# 1.3.0-rc3, written without a stamp, counts as changed at its list's
+# stamp; such a version still takes a newer list whole, so a tag it
+# removed comes back from a device that merges, and nothing is lost.
 #
 # Sync is a synced list of pte_seal.tcl's on every account, declared by
 # chatlist.tcl: each account's private PEP node https://ns.another.im/tags/0 holds the
@@ -91,8 +106,8 @@ package require sha1
 # the publishing one, so the server reads nothing and can plant nothing (read
 # only when signed by this device or one of ours the user verified: pte_seal
 # -signer verified); the lists register here (attach) and are told to publish when the list
-# changes. A newer list read from any account's node is
-# applied here (applyRemote) and passed on to the other accounts' nodes.
+# changes. A list read from any account's node is merged
+# here (applyRemote) and passed on to the other accounts' nodes.
 #
 # Verbs (process-wide, no -acc):
 #   tacky tags list                          -> list of Tag
@@ -193,6 +208,13 @@ snit::type tacky_tags {
     variable Ts 0
     # The auto keys of the workspaces the user deleted (since 1.3.0-rc1).
     variable Gone {}
+    # id -> the stamp of the tag's last change, for every custom tag; and
+    # id -> the stamp of its removal, for the tags removed (since 1.3.0-rc3).
+    variable Stamps {}
+    variable Removed {}
+    # id -> tag: the list as it was stamped last, against which Changed
+    # tells the tags it changed.
+    variable Last {}
     # The synced tags list of every live account (attach/detach; chatlist.tcl).
     variable Agents {}
 
@@ -956,10 +978,14 @@ snit::type tacky_tags {
         if {[string is entier -strict $ts] && $ts > 0} { set Ts $ts }
         set Gone {}
         set xml [$self Setting $CUSTOM_KEY]
+        set Stamps {}
+        set Removed {}
         if {$xml ne "" && ![catch {$self Parse $xml} list]} {
             set Custom $list
             set Gone [$self ParseGone $xml]
+            lassign [$self ParseStamps $xml $list $Ts] Stamps Removed
         }
+        set Last [ById $Custom]
     }
 
     # The settings were replaced underneath (storage import): read the list
@@ -979,6 +1005,7 @@ snit::type tacky_tags {
     method Changed {} {
         set now [clock microseconds]
         set Ts [expr {$now > $Ts ? $now : $Ts + 1}]
+        $self StampChanges $Ts
         $self Save
         $self Emit
         $self Publish ""
@@ -1034,33 +1061,194 @@ snit::type tacky_tags {
         }
     }
 
-    # A list read from account $from's node, stamped $ts: applied when it is
-    # newer than ours, whole, and passed on to the other accounts. 1 when
-    # applied, 0 for one not newer; an error for XML that is no tags list.
+    # The tags that changed since the last stamp take $ts, and the ids
+    # gone from the list a removal stamped $ts.
+    method StampChanges {ts} {
+        set now [ById $Custom]
+        dict for {id t} $now {
+            if {![dict exists $Last $id] || [dict get $Last $id] ne $t} {
+                dict set Stamps $id $ts
+                dict unset Removed $id
+            }
+        }
+        dict for {id t} $Last {
+            if {![dict exists $now $id]} {
+                dict set Removed $id $ts
+                dict unset Stamps $id
+            }
+        }
+        set Last $now
+        set Removed [PruneRemoved $Removed]
+    }
+
+    # A list read from account $from's node, stamped $ts, merged with ours
+    # (the module header): what it adds or changes is applied here and
+    # passed on to the other accounts. 1 when the merge has something the
+    # node's list lacks (the list then goes up on $from's node, stamped past
+    # it: pte_seal -merge), 0 otherwise; an error for XML that is no tags
+    # list. A list stamped as ours is ours.
     method applyRemote {ts xml from} {
-        if {![string is entier -strict $ts] || $ts <= $Ts} { return 0 }
+        if {![string is entier -strict $ts] || $ts <= 0 || $ts == $Ts} { return 0 }
         set list [$self Parse $xml]
-        set Custom $list
+        lassign [$self ParseStamps $xml $list $ts] rStamps rRemoved
+        set rGone [$self ParseGone $xml]
+        set newer [expr {$ts > $Ts}]
+        lassign [Merge $Custom $Stamps $Removed $list $rStamps $rRemoved $newer] mList mStamps mRemoved
         # Deleted auto workspaces are kept from both sides: a version before
         # 1.3.0-rc1 that saved the list dropped them.
-        foreach k [$self ParseGone $xml] {
-            if {$k ni $Gone} { lappend Gone $k }
+        set mGone $Gone
+        foreach k $rGone {
+            if {$k ni $mGone} { lappend mGone $k }
         }
-        set Ts $ts
+        set merged [$self SerializeState $mList $mStamps $mRemoved $mGone]
+        set moved [expr {$merged ne [$self SerializeState $Custom $Stamps $Removed $Gone]}]
+        set lacks [expr {$merged ne [$self SerializeState $list $rStamps $rRemoved $rGone]}]
+        if {!$moved && !$newer} { return $lacks }
+        set Custom $mList
+        set Stamps $mStamps
+        set Removed $mRemoved
+        set Gone $mGone
+        set Last [ById $Custom]
+        if {$lacks || !$newer} {
+            # Past both lists, for every device to take the merge as newer.
+            set now [clock microseconds]
+            set top [expr {$ts > $Ts ? $ts : $Ts}]
+            set Ts [expr {$now > $top ? $now : $top + 1}]
+        } else {
+            set Ts $ts
+        }
         $self Save
-        $self Emit
+        if {$moved} { $self Emit }
         $self Publish $from
-        return 1
+        return $lacks
+    }
+
+    # {list stamps removed}: our list ($list, $stamps, $removed) merged with
+    # another device's ($rList, $rStamps, $rRemoved), $newer when theirs is
+    # the newer list (the module header).
+    proc Merge {list stamps removed rList rStamps rRemoved newer} {
+        set mine [ById $list]
+        set theirs [ById $rList]
+        set gone $removed
+        dict for {id at} $rRemoved {
+            if {![dict exists $gone $id] || [dict get $gone $id] < $at} { dict set gone $id $at }
+        }
+        set keep {}
+        set kStamps {}
+        foreach id [concat [dict keys $mine] [dict keys $theirs]] {
+            if {[dict exists $keep $id]} continue
+            set a [expr {![dict exists $mine $id] ? -1 : [dict exists $stamps $id] ? [dict get $stamps $id] : 0}]
+            set b [expr {![dict exists $theirs $id] ? -1 : [dict exists $rStamps $id] ? [dict get $rStamps $id] : 0}]
+            if {$b > $a || ($b == $a && $newer)} {
+                set t [dict get $theirs $id]
+                set at $b
+            } else {
+                set t [dict get $mine $id]
+                set at $a
+            }
+            if {[dict exists $gone $id] && [dict get $gone $id] >= $at} continue
+            dict set keep $id $t
+            dict set kStamps $id $at
+            dict unset gone $id
+        }
+        # The newer list's order; a tag only the older one has after the
+        # tag it follows there (first when it follows none kept).
+        if {$newer} {
+            set first $rList
+            set second $list
+        } else {
+            set first $list
+            set second $rList
+        }
+        set order {}
+        foreach t $first {
+            set id [dict get $t id]
+            if {[dict exists $keep $id] && $id ni $order} { lappend order $id }
+        }
+        set prev ""
+        foreach t $second {
+            set id [dict get $t id]
+            if {[dict exists $keep $id] && $id ni $order} {
+                set at [expr {$prev eq "" ? 0 : [lsearch -exact $order $prev] + 1}]
+                set order [linsert $order $at $id]
+            }
+            if {$id in $order} { set prev $id }
+        }
+        set out {}
+        set outStamps {}
+        foreach id $order {
+            lappend out [dict get $keep $id]
+            dict set outStamps $id [dict get $kStamps $id]
+        }
+        return [list $out $outStamps [PruneRemoved $gone]]
+    }
+
+    # id -> tag for the tags of $list.
+    proc ById {list} {
+        set out {}
+        foreach t $list { dict set out [dict get $t id] $t }
+        return $out
+    }
+
+    # The removals younger than 180 days, sorted by id: a device away
+    # longer than that may bring a tag removed meanwhile back.
+    proc PruneRemoved {removed} {
+        set floor [expr {[clock microseconds] - 180 * 86400 * 1000000}]
+        set out {}
+        foreach id [lsort [dict keys $removed]] {
+            if {[dict get $removed $id] >= $floor} { dict set out $id [dict get $removed $id] }
+        }
+        return $out
+    }
+
+    # {stamps removed} of the list $xml, whose tags are $list: each tag's
+    # own stamp, $ts (the list's) for one written without (a version before
+    # 1.3.0-rc3); the removals it carries.
+    method ParseStamps {xml list ts} {
+        set node [::tacky::core::xml::parse $xml]
+        set given {}
+        set removed {}
+        foreach child [dict get $node children] {
+            switch -- [dict get $child tag] {
+                tag {
+                    set at [xsearch $child -get @ts]
+                    set id [xsearch $child -get @id]
+                    if {[string is entier -strict $at] && $at > 0 && ![dict exists $given $id]} {
+                        dict set given $id $at
+                    }
+                }
+                removed {
+                    set id [xsearch $child -get @id]
+                    set at [xsearch $child -get @ts]
+                    if {$id ne "" && [string is entier -strict $at] && $at > 0
+                            && (![dict exists $removed $id] || [dict get $removed $id] < $at)} {
+                        dict set removed $id $at
+                    }
+                }
+            }
+        }
+        set stamps {}
+        foreach t $list {
+            set id [dict get $t id]
+            dict set stamps $id [expr {[dict exists $given $id] ? [dict get $given $id] : $ts}]
+            dict unset removed $id
+        }
+        return [list $stamps [PruneRemoved $removed]]
     }
 
     # The custom list as the item carries it (the module header).
     method Serialize {} {
-        set custom $Custom
-        set gone $Gone
+        return [$self SerializeState $Custom $Stamps $Removed $Gone]
+    }
+
+    method SerializeState {custom stamps removed gone} {
         return [::tacky::core::xml::write [j tags -ns $NS {
             foreach k $gone { j gone -body $k }
+            dict for {id at} $removed { j removed -id $id -ts $at }
             foreach t $custom {
-                j tag -id [dict get $t id] -name [dict get $t name] {
+                set id [dict get $t id]
+                set at [expr {[dict exists $stamps $id] ? [dict get $stamps $id] : ""}]
+                j tag -id $id -name [dict get $t name] -ts $at {
                     set filter [dict get $t filter]
                     dict for {key value} $filter {
                         if {$key in {chat_accounts exclude_accounts}} continue

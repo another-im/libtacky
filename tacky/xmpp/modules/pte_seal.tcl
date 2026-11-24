@@ -863,6 +863,9 @@ snit::type tacky_pte_seal {
 #                     nodes); an error for one that is no list of its
 #   -merge 0|1        1: -apply answers whether the list here has something
 #                     the node's lacks, and it goes up again if so
+#   -older 0|1        1: an item older than the list here is opened and
+#                     given to -apply too (which merges it), not ignored;
+#                     one stamped as the list here still is
 #   -ahead CMD nodeTs -> 1 when the list here should go up after a read
 #   -published CMD ts after a list sealed at $ts went to the node
 #   -lazy CMD         -> 1 when the node is read at <Ready>; "" (the
@@ -884,6 +887,7 @@ snit::type tacky_pte_list {
     option -snapshot -readonly yes
     option -apply -readonly yes
     option -merge -readonly yes -default 0
+    option -older -readonly yes -default 0
     option -ahead -readonly yes -default ""
     option -published -readonly yes -default ""
     option -lazy -readonly yes -default ""
@@ -1071,7 +1075,7 @@ snit::type tacky_pte_list {
             return 0
         }
         set here [{*}$options(-stamp)]
-        if {$ts <= $here} {
+        if {$ts == $here || ($ts < $here && !$options(-older))} {
             # Logged, as every other drop is (interop issue 1, M18).
             if {$ts < $here} {
                 jlog debug "pte_seal: $options(-list) on the server is older than the one here (stamp $ts), not applied"
@@ -1107,12 +1111,15 @@ snit::type tacky_pte_list {
             }
             return 0
         }
+        # An -older item older than one the node was seen to hold since (our
+        # own publish's late echo, say) is merged, but nothing goes up for it.
+        set stale [expr {$options(-older) && $ts < $NodeTs}]
         if {[catch {{*}$options(-apply) $ts $xml $self} behind]} {
             jlog inform "pte_seal: $options(-list) on the server was not read: $behind"
             return 0
         }
         $self SawStamp $ts
-        return [expr {$options(-merge) && $behind}]
+        return [expr {$options(-merge) && $behind && !$stale}]
     }
 
     method Refused {reason} {

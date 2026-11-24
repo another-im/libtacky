@@ -228,7 +228,8 @@ snit::type tacky_chatlist {
         if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
             set TagsList [$client pte_seal sync tags -node https://ns.another.im/tags/0 \
                 -what tags -list "a tags list" -signer verified -stamp [list $backend tags ts] \
-                -snapshot [list $backend tags snapshot] -apply [list $backend tags applyRemote]]
+                -snapshot [list $backend tags snapshot] -apply [list $backend tags applyRemote] \
+                -merge 1 -older 1]
             $backend tags attach $TagsList
             set Backend $backend
         }
