@@ -962,6 +962,52 @@ test mls-off-says-leave-and-sends-as-before {turned off, the device says leave t
     } -result [list [list $room groupchat] 1 0 1 {back in the clear} 0 {still sealed} \
         {on 0 ready 1 members 2 people 1 epoch 1 strangers 0 full 0}]
 
+# Our own row of the last send to the room: {encryption body}.
+proc mls_own_row {} {
+    set rows [dict get [$::_client message messagestore get latest $::room?join] messages]
+    set own [lsearch -all -inline -index 0 -exact [lmap m $rows { list [dict get $m is_outgoing] $m }] 1]
+    set m [lindex $own end 1]
+    list [dict get $m encryption] [dict get $m content body]
+}
+
+test mls-own-rows-say-mls {our own message to a room MLS seals is stored as encryption mls, as the others' are (interop #39 section 9: the app drew our own sealed lines as sent in the clear); turned off, the next one is stored in the clear, as it goes} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_started [list $peer]
+        $::_client message send -chat $room?join -body "sealed mine"
+        update
+        set sealed [mls_own_row]
+        set app [lindex [mls_written application] end]
+        $::_client mls disable -jid $room
+        $::_client message send -chat $room?join -body "clear mine"
+        update
+        list $sealed [xsearch [mls_opened $peer $app] content body -get body] [mls_own_row]
+    } -result {{mls {sealed mine}} {sealed mine} {{} {clear mine}}}
+
+test mls-a-held-own-row-loses-its-stamp-when-it-goes-in-the-clear {a message of ours that waited for the room's group is stored as mls; MLS turned off before the group was there sends it in the clear, and its row says so, with a <Status> that says encryption ""} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_offer [list $peer]
+        set ::mls_statuses {}
+        tacky listen message <Status> [list apply {{ev} { if {[dict exists $ev -encryption]} { lappend ::mls_statuses [dict get $ev -encryption] } }}]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        $::_client message send -chat $room?join -body "waited"
+        update
+        set held [list [mls_own_row] [llength [mls_written application]]]
+        $::_client mls disable -jid $room
+        update
+        set plain [lmap w [$::_client conn get_written] {
+            if {[xsearch $w -get @type] ne "groupchat" || [xsearch $w body -get body] ne "waited"} continue
+            llength [xsearch $w mls -ns $NS_MLS]
+        }]
+        set out [list $held $plain [mls_own_row] $::mls_statuses]
+        unset ::mls_statuses
+        set out
+    } -result {{{mls waited} 0} 0 {{} waited} {{}}}
+
 test mls-enable-after-off-and-removal-says-hello-and-waits {a device that turned MLS off and was then taken out of the room's group makes no second group when it turns MLS on again: it says hello and waits, and the member who adds it back hands it the room's group} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]

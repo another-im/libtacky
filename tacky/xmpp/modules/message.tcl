@@ -6539,6 +6539,38 @@ tacky::type tacky_message {
         return ""
     }
 
+    # The `encryption` our own row of a send is stored with: OutgoingEncMode's,
+    # or `mls` for a groupchat message to a room whose MLS group seals it at
+    # the write (mls.tcl RoomSeals, outgoing), so the row says what protects
+    # it as the others' rows of that room do (since 1.3.0). Only the stamp:
+    # what builds the stanza still takes OutgoingEncMode's "". Not for a
+    # scheduled send, which goes as the room is when its time comes.
+    method StoredEncMode {chatJid msgType encMode} {
+        if {$encMode eq "" && $msgType eq "groupchat" && [$client has mls]
+                && ![catch {$client mls RoomSeals $chatJid} sealed] && $sealed} {
+            return mls
+        }
+        return $encMode
+    }
+
+    # A row of ours stamped `mls` that goes out in the clear after all: MLS
+    # was turned off for the room before it left (mls disable sends what
+    # waited for the group as it is; a retry rebuilds it without MLS). The
+    # stamp follows, so the row is not drawn as sealed. $oid is the
+    # stanza's id, the row's own_id; $chatJid the room's chat (room?join)
+    # or its bare JID.
+    method Unsealed {chatJid oid} {
+        if {$oid eq ""} return
+        if {![IsRoomChatJid $chatJid]} { set chatJid $chatJid?join }
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq "" || [dict get $row encryption] ne "mls"} return
+        $messagestore setEncryption $chatJid [dict get $row timestamp] ""
+        $client emit message <Status> -jid $chatJid \
+            -timestamp [dict get $row timestamp] \
+            -server_status [dict get $row server_status] \
+            -fail_reason [dict getdef $row fail_reason ""] -encryption ""
+    }
+
     # Whether a chat JID is the account's own bare JID: the chat with oneself.
     method IsSelfChat {chatJid} {
         return [expr {[jid norm [jid bare $chatJid]] eq
@@ -6849,7 +6881,7 @@ tacky::type tacky_message {
                     $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent $more]]}] \
             mentions $mentions \
             server_status $status \
-            encryption $encMode \
+            encryption [expr {$at eq "" ? [$self StoredEncMode $opts(-chat) $msgType $encMode] : $encMode}] \
             omemo_profiles [StanzaProfiles $stanza] \
             omemo_left_out $leftOut \
             fail_reason $failReason \
@@ -9578,6 +9610,12 @@ tacky::type tacky_message {
             ? [dict get $msg encryption] : ""}]
         set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
             ? "omemo" : ""}]
+        # A row MLS was to seal whose room no longer does (mls disable while
+        # it waited): it goes as the room is now, in the clear, the user's
+        # choice, and its stamp with it.
+        if {$dbEnc eq "mls" && [$self StoredEncMode $chatJid groupchat ""] ne "mls"} {
+            $self Unsealed $chatJid $oid
+        }
         # The one exception to "never downgrade": a row stamped `omemo` by
         # the default alone, held while the peer's device lists were still
         # to come, whose peer has since shown it has no OMEMO at all

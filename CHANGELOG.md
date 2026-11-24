@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Host-visible
+- MLS beside a room (mls/0): our own message to a room MLS seals is
+  stored with `encryption` `mls`, as the others' are, where it was
+  empty; one that waited for the group and went in the clear after
+  `mls disable` loses the mark, with a message `<Status>` saying
+  `encryption` "".
+
 Fixed
 - MLS beside a room (mls/0): a device a member's commit adds no longer
   loses what the room relays before it has taken its welcome (interop #39
