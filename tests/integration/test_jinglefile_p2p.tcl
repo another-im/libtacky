@@ -6,6 +6,12 @@
 # XEP-0447 with a <jinglepub/> source, in the clear in a plain chat and
 # inside OMEMO in an encrypted one -- reaches the receiver through the
 # server and lands on that same row rather than beside it.
+#
+# The cases whose bytes cross a data channel need a real media backend
+# (helpers.tcl `realMedia`: webrtc or datachannel). A build without one
+# runs on the remote backend, which says it has data channels -- a host's
+# -- but in the rig no host answers: the offer is never made and the case
+# waits out its 60 s. Without one they are skipped, as the call suites are.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -187,12 +193,12 @@ namespace eval ::test::p2p_int {
     }
 
     set common {
-        -constraints withServer
+        -constraints {withServer realMedia}
         -setup { ::test::p2p_int::setup 0; ::test::p2p_int::capture }
         -cleanup { ::test::p2p_int::cleanup }
     }
     set omemoCommon {
-        -constraints withServer
+        -constraints {withServer realMedia}
         -setup { ::test::p2p_int::setup 1; ::test::p2p_int::capture }
         -cleanup { ::test::p2p_int::cleanup }
     }
@@ -425,7 +431,7 @@ namespace eval ::test::p2p_int {
     # candidate but the relay's; the bytes arrive whole.
     test p2p-int-relay-only-crosses-the-turn-relay \
         {under ice_relay_only a plain chat's file crosses a data channel through the rig's TURN relay: only relay candidates on the wire, the file whole on the receiver's row} \
-        -constraints {withServer turnRig} \
+        -constraints {withServer realMedia turnRig} \
         -setup {
             ::test::p2p_int::setup 0
             ::test::p2p_int::capture
