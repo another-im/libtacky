@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.3.0-rc4 — 2026-11-24
+
+The 1.3 line's fourth release candidate: MUX default subscriptions and
+a workspace's category rules, room membership notices named (MUX joins
+and leaves too), offline room members named again, and the performance
+fixes of PR #54.
+
 Host-visible
 - MUX default subscriptions (the service's mux-0 §8.2): `mux
   default_subscriptions -room R` and `mux set_default_subscriptions -room R
@@ -63,6 +70,12 @@ Host-visible
   grows with the number of kept files.
 
 Fixes
+- An MLS room or channel no longer takes a member's new device out
+  (or leaves it out) because the JID's OMEMO device list held here was
+  read before the device existed: a device off the list as held is
+  judged on the list read again (`mls Reread`, at most once per 10
+  minutes per device); a channel says verifying meanwhile, and `gone`
+  only when the fresh list still leaves it out.
 - A bounce from our own JID and a stanza the server refused find their
   chats through chat_message_pending, not by reading every row of the
   account.

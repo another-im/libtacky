@@ -82,7 +82,7 @@ resolve).
 | test_muc_edit.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 2 / 2 / 0 | 4 / 0 / 0 |
 | test_muc_ghost.tcl | 5 | 0 / 5 / 0 | 0 / 0 / 5 | 0 / 5 / 0 | 0 / 5 / 0 |
 | test_muc_hats.tcl | 3 | 0 / 3 / 0 | 3 / 0 / 0 | 1 / 2 / 0 | 0 / 3 / 0 |
-| test_muc_invite.tcl | 10 | 9 / 1 / 0 | 9 / 1 / 0 | 9 / 1 / 0 | 8 / 2 / 0 |
+| test_muc_invite.tcl | 11 | 9 / 2 / 0 | 10 / 1 / 0 | 9 / 2 / 0 | 8 / 3 / 0 |
 | test_muc_membership.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_muc_mention.tcl | 3 | 3 / 0 / 0 | 2 / 1 / 0 | 0 / 3 / 0 | 0 / 3 / 0 |
 | test_muc_moderation.tcl | 10 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
@@ -93,7 +93,7 @@ resolve).
 | test_muc_removal.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_server_joins.tcl | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 |
 | test_mucservice.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_mucsub.tcl | 10 | 0 / 10 / 0 | 10 / 0 / 0 | 0 / 10 / 0 | 0 / 10 / 0 |
+| test_mucsub.tcl | 11 | 0 / 11 / 0 | 11 / 0 / 0 | 0 / 11 / 0 | 0 / 11 / 0 |
 | test_oauth.tcl | 12 | 8 / 4 / 0 | 4 / 8 / 0 | 0 / 12 / 0 | 0 / 12 / 0 |
 | test_omemo.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_omemo2_interop.tcl | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 |
@@ -134,7 +134,7 @@ resolve).
 | test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_webxdc.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| **total** | **630** | **416 / 44 / 170** | **438 / 14 / 178** | **358 / 111 / 161** | **360 / 111 / 159** |
+| **total** | **632** | **416 / 46 / 170** | **440 / 14 / 178** | **358 / 113 / 161** | **360 / 113 / 159** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
