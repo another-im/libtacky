@@ -570,12 +570,16 @@ snit::type tacky_roster {
                 [$self S] commit [list [::tacky::core::storage::op_roster_remove [$self A] $jid]]
                 $client emit roster <Changed> -action remove -jid $jid
             } else {
-                set existed [expr {[[$self S] roster_item [$self A] $jid] ne ""}]
+                set old [[$self S] roster_item [$self A] $jid]
                 $self StoreItem $itemNode
-                if {$existed} {
+                if {$old ne ""} {
                     $client emit roster <Changed> -action update -jid $jid
                 } else {
                     $client emit roster <Changed> -action add -jid $jid
+                }
+                if {$subscription eq "both" && $old ne ""
+                        && [dict get $old subscription] in {to from}} {
+                    $self PresenceOnMutual $jid
                 }
             }
         }
@@ -1097,6 +1101,32 @@ snit::type tacky_roster {
         set expected [$self Expected]
         dict set expected $jid [expr {[clock seconds] + $EXPECT_TTL}]
         $self SaveExpected $expected
+    }
+
+    # A contact's item just went to both (from to or from from): our
+    # presence, directed to them once. ejabberd 26.09 (mod_caps) keeps a
+    # contact's caps only from a presence that comes while the item is
+    # from or both, and sends PEP notifications (avatar, nick, cover,
+    # mood...) only to contacts whose caps it keeps. When two accounts
+    # approve each other at about the same time, our presence reaches
+    # their session while their item is still to, is not kept, and is
+    # never asked for again (no probe when their item then goes both), so
+    # they hear none of our PEP until our next presence. Prosody probes on that approval; this
+    # does the same from our side, one stanza per new mutual subscription,
+    # which on a server without the race is a presence they already have.
+    # The same presence the broadcast carried (show, status, caps); none
+    # before this stream said one (the broadcast still reaches them), none
+    # to a contact we block, none to a MIX channel's roster item.
+    method PresenceOnMutual {jid} {
+        if {[catch {$client conn state} st] || $st ne "connected"} return
+        if {[catch {$client presenceSaid} said] || !$said} return
+        if {[$client has blocking] && [$client blocking covers $jid]} return
+        if {[$client has mix] && ![catch {$client mix IsChannel $jid} c] && $c} return
+        if {[catch {$client presence ownStanza} p]} return
+        dict set p attrs to $jid
+        if {[catch {$client write $p} err]} {
+            jlog warn "roster: our presence was not directed to $jid: $err"
+        }
     }
 
     # Store one roster <item/> node, committed on its own.

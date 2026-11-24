@@ -599,6 +599,11 @@ snit::type tacky_client {
     # nothing when they are its own already.
     method wireCaps {} { return $WireCaps }
 
+    # Whether this stream carried our available broadcast presence: the
+    # contacts we share it with have it (the server broadcast it), and a
+    # presence of ours directed to one of them says nothing it did not.
+    method presenceSaid {} { expr {$WirePresence ne ""} }
+
     # Our own available broadcast presence, written now; its caps are the
     # wire's from here.
     method WritePresence {stanza} {

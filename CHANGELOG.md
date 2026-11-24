@@ -10,6 +10,16 @@ Fixes
   subscribers or their last stay give, else the nick they publish or
   carried (XEP-0172), else their cached vCard's full name or nickname, ""
   for none; the absent are sorted by it. Nothing is asked of the network.
+- A contact who approved us last now hears our avatar, nick, cover and
+  mood on an ejabberd server too. ejabberd 26.09 keeps a contact's caps
+  only from a presence that came while the subscription was from or both,
+  so when two people added each other at once our presence could land on
+  `to`, and their server never sent them our PEP until our next presence.
+  When a contact's roster item goes to both (from `to` or `from`), our
+  presence goes to them once, directed: the same show, status and caps
+  as the broadcast; not before this stream said our presence, not to a
+  contact we block. On stock ejabberd 20 of 20 fresh mutual subscriptions
+  delivered (10 of 20 lost before); Prosody unchanged.
 
 ## 1.3.0-rc3 — 2026-11-24
 
