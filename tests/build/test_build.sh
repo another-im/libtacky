@@ -20,7 +20,7 @@ MAKE=${MAKE:-make}
 # each case names what it depends on.
 unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
     MEDIA_BACKEND MEDIA_BACKENDS TACKY_MEDIA_DIR TACKY_MEDIA_BUILD TACKY_MEDIA_DL \
-    WITH_OMEMO WITH_OLM WITH_OTR WITH_MTPROTO WITH_LIVEKIT WITH_MATRIXRTC
+    WITH_OMEMO WITH_OLM WITH_OTR WITH_MTPROTO WITH_LIVEKIT WITH_MATRIXRTC WITH_OPENPGP WITH_MLS
 
 # The pinned SQLCipher release, read from deps.mk, so a bump cannot leave a
 # case naming a tarball no rule makes (which fails for another reason and
