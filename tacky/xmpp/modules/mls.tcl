@@ -242,6 +242,24 @@ tacky::type tacky_mls {
     # (LeafPinned), at most WELCOME_PIN_TRIES fetches, WAIT_MAX in all.
     variable SignerWait {}
     typevariable WELCOME_PIN_TRIES 4
+    # Application messages of a room this device holds no group for, come
+    # while its welcome may be on the way (WelcomeDue: a commit of the room
+    # seen, or a welcome to it waiting or being looked at), kept to be read
+    # once the welcome is taken (PreWelcomed): ciphertext hash -> {room
+    # node mam at}. The committer sends the welcome and the message it held
+    # in one go (§3.7), so the message that caused the add reaches the new
+    # device while it looks the welcome over (interop #39 section 8); and a
+    # device added while away finds the commit and the messages after it in
+    # the room's archive before it takes the welcome from its own. A live
+    # one is not shown meanwhile, the archive's is a sealed placeholder row
+    # (PreHeld); none is kept past PREWELCOME_MS (then it is the sender's
+    # line marked unreadable, ExpirePre), nor more than PREWELCOME_MAX at
+    # once (the oldest goes so).
+    variable PreWelcome {}
+    # room -> the `after` of its next ExpirePre.
+    variable PreTimers {}
+    typevariable PREWELCOME_MS 60000
+    typevariable PREWELCOME_MAX 256
 
     constructor args {
         $self configurelist $args
@@ -286,6 +304,7 @@ tacky::type tacky_mls {
         if {$TickId ne ""} { catch {after cancel $TickId} }
         dict for {t p} $Pins { catch {after cancel [dict get $p timer]} }
         dict for {k p} $LeafPins { catch {after cancel [dict get $p timer]} }
+        dict for {room t} $PreTimers { catch {after cancel $t} }
         foreach room [dict keys $Rooms] {
             catch {after cancel [dict get $Rooms $room hello_timer]}
             catch {after cancel [dict get $Rooms $room contest_timer]}
@@ -301,7 +320,7 @@ tacky::type tacky_mls {
             left {} hellos {} rejoins {} strangers 0 noticed {} full 0 \
             hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {} \
             contested 0 contest_timer "" suspects {} seen 0 awaiting 0 await_timer "" \
-            commit_timer ""
+            commit_timer "" welcome_due 0
     }
 
     method Now {} { expr {$Clock eq "" ? [clock milliseconds] : $Clock} }
@@ -1973,13 +1992,15 @@ tacky::type tacky_mls {
         set room $from
         if {![$self Has $room]} {
             if {!$isMam} { $self HelloMaybe $room }
-            return [$self Unreadable $msgNode]
+            return [$self PreWelcome $room $bytes $msgNode $isMam]
         }
         if {[catch {tacky::mls::call peek $bytes} at] || [lindex $at 0] ne $room} {
             return [$self Unreadable $msgNode]
         }
         set epoch [lindex $at 1]
         set hash [::tacky::MlsCtHash $bytes]
+        # Kept before the welcome and read now, in this group.
+        dict unset PreWelcome $hash
         # Our own, reflected: what it held.
         if {[dict exists $Sent $hash]} {
             return [$self Opened $msgNode [dict get $Sent $hash] [$self Me] [$self MyDev]]
@@ -2008,7 +2029,14 @@ tacky::type tacky_mls {
             $self OutOfStep $room $bytes $msgNode $isMam
             return [$self NotForUs $msgNode]
         }
-        if {$epoch < [dict get $r joined] || $epoch + $PAST_EPOCHS < $ours} {
+        if {$epoch < [dict get $r joined]} {
+            # Sealed for an epoch before the welcome that put this device in
+            # the group: MLS gives a joiner no key of an earlier epoch, by
+            # design (RFC 9420 §8). Counted as such, for the history relay.
+            jlog inform "mls: a message of $room of epoch $epoch, before this device joined at [dict get $r joined], cannot be read here"
+            return [$self NotForUs $msgNode]
+        }
+        if {$epoch + $PAST_EPOCHS < $ours} {
             return [$self NotForUs $msgNode]
         }
         if {[catch {tacky::mls::call process $d $bytes} got]} {
@@ -2144,6 +2172,136 @@ tacky::type tacky_mls {
         return $msgNode
     }
 
+    # The archive's message kept for a welcome on its way (PreWelcome): a
+    # sealed placeholder row as Held's, read again once the welcome is
+    # taken (PreWelcomed) or the wait is over (ExpirePre).
+    method PreHeld {msgNode} {
+        dict set msgNode children [lmap c [dict get $msgNode children] {
+            if {[dict get $c tag] in {mls body}} continue
+            set c
+        }]
+        dict set msgNode mls_decrypted 1
+        dict set msgNode omemo_sealed mls_prewelcome
+        return $msgNode
+    }
+
+    # Whether a welcome to $room may be on its way to this device, which
+    # holds no group for it: a commit of the room seen in the last
+    # PREWELCOME_MS (it may be the one adding this device), or a welcome to
+    # the room waiting for the join, for its signer's key or being looked
+    # at (OnWelcome).
+    method WelcomeDue {room} {
+        if {[$self Now] - [dict getdef [$self Room $room] welcome_due 0] < $PREWELCOME_MS} { return 1 }
+        foreach k [dict keys $Waiting] {
+            if {[lindex $k 0] eq $room} { return 1 }
+        }
+        $self SignerAwaited $room
+    }
+
+    method WelcomeMaybe {room} {
+        if {![dict exists $Rooms $room]} { dict set Rooms $room [$self Fresh] }
+        dict set Rooms $room welcome_due [$self Now]
+    }
+
+    # A welcome to $room was refused or did not join: none is due from
+    # what was seen so far (what is kept already waits out its time).
+    method WelcomeNone {room} {
+        if {[dict exists $Rooms $room]} { dict set Rooms $room welcome_due 0 }
+    }
+
+    # An application message ($bytes, $msgNode) of $room, which this device
+    # holds no group for: kept while a welcome may come (WelcomeDue), up to
+    # PREWELCOME_MS, then the sender's line marked unreadable; at once that
+    # when no welcome is due. A copy while it is kept is not shown (the
+    # archive's: a placeholder too).
+    method PreWelcome {room bytes msgNode isMam} {
+        set hash [::tacky::MlsCtHash $bytes]
+        set now [$self Now]
+        if {[dict exists $PreWelcome $hash]} {
+            if {$now - [dict get $PreWelcome $hash at] < $PREWELCOME_MS} {
+                return [expr {$isMam ? [$self PreHeld $msgNode] : ""}]
+            }
+            dict unset PreWelcome $hash
+            jlog inform "mls: a message of $room that came before this device's welcome is counted as unread: no welcome was taken in time"
+            return [$self Unreadable $msgNode]
+        }
+        if {![$self WelcomeDue $room]} { return [$self Unreadable $msgNode] }
+        dict set PreWelcome $hash [dict create room $room node $msgNode mam $isMam at $now]
+        set live [dict filter $PreWelcome script {h p} { expr {[dict get $p at] > 0} }]
+        if {[dict size $live] > $PREWELCOME_MAX} {
+            # The oldest goes as if its time were up.
+            set old [lindex [dict keys $live] 0]
+            dict set PreWelcome $old at 0
+            set oroom [dict get $PreWelcome $old room]
+            catch {after cancel [dict get $PreTimers $oroom]}
+            dict set PreTimers $oroom [after idle [list catch [mymethod ExpirePre $oroom]]]
+        }
+        # Entries whose time is up and the archive never brought back are
+        # dropped past twice the bound.
+        while {[dict size $PreWelcome] > 2 * $PREWELCOME_MAX} {
+            dict unset PreWelcome [lindex [dict keys $PreWelcome] 0]
+        }
+        if {![dict exists $PreTimers $room]} {
+            dict set PreTimers $room [after [expr {$PREWELCOME_MS + 10}] [list catch [mymethod ExpirePre $room]]]
+        }
+        return [expr {$isMam ? [$self PreHeld $msgNode] : ""}]
+    }
+
+    # The messages of $room kept for its welcome (PreWelcome), read again:
+    # $all 1 once the welcome is taken, else those whose time is up, which
+    # then read as unreadable. A live one goes through the room's path
+    # again, the archive's placeholder rows are read again (message.tcl
+    # SettleSealed; a room whose walk is running is left to the walk).
+    method ReadPre {room all} {
+        set now [$self Now]
+        set mam 0
+        set next ""
+        dict for {hash p} $PreWelcome {
+            if {[dict get $p room] ne $room} continue
+            set age [expr {$now - [dict get $p at]}]
+            if {!$all && $age < $PREWELCOME_MS} {
+                set left [expr {$PREWELCOME_MS - $age}]
+                if {$next eq "" || $left < $next} { set next $left }
+                continue
+            }
+            if {$all} { dict unset PreWelcome $hash }
+            if {[dict get $p mam]} {
+                set mam 1
+                continue
+            }
+            set node [dict get $p node]
+            if {[catch {jid resource [xsearch $node -get @from]} nick]} { set nick "" }
+            if {[catch {$client muc OnGroupchatMessage $room $nick $node} err]} {
+                jlog warn "mls: a message of $room kept for a welcome: $err"
+            }
+            # Read (or counted unread) by now: not kept further.
+            dict unset PreWelcome $hash
+        }
+        if {$mam && [catch {$client message SettleSealed 1 $room?join} err]} {
+            jlog warn "mls: the archive's messages of $room kept for a welcome: $err"
+        }
+        return $next
+    }
+
+    # The welcome to $room is taken: what came before it is read, in the
+    # group it brought (one of an epoch before it is counted unread).
+    method PreWelcomed {room} {
+        if {[dict exists $PreTimers $room]} {
+            catch {after cancel [dict get $PreTimers $room]}
+            dict unset PreTimers $room
+        }
+        $self ReadPre $room 1
+    }
+
+    # The wait for $room's welcome is over for the messages kept longest.
+    method ExpirePre {room} {
+        dict unset PreTimers $room
+        set next [$self ReadPre $room 0]
+        if {$next ne ""} {
+            dict set PreTimers $room [after [expr {$next + 10}] [list catch [mymethod ExpirePre $room]]]
+        }
+    }
+
     # One of an epoch this device was not there for: counted in the chat's
     # run of messages it could not read (message.tcl, absorbUnreadable), for
     # the history relay to ask another device of ours for.
@@ -2212,6 +2370,9 @@ tacky::type tacky_mls {
             jlog debug "mls: a welcome to $room from $from does not open: $sender"
             return
         }
+        # Being looked at (the signer's key, the room's members): what the
+        # room relays meanwhile is kept for it (PreWelcome).
+        $self WelcomeMaybe $room
         lassign $sender identity key epoch
         set who [$self Bound $identity $key]
         if {$who eq ""} {
@@ -2226,10 +2387,12 @@ tacky::type tacky_mls {
         }
         if {$who eq "" || [lindex $who 0] ne $from} {
             jlog warn "mls: a welcome to $room sent by $from, who did not make it, is not taken"
+            $self WelcomeNone $room
             return
         }
         if {![$self Asked $room $who $epoch $bytes]} {
             jlog warn "mls: a welcome to $room from $from that this device did not ask for is not taken"
+            $self WelcomeNone $room
             return
         }
         $self Roster $room [mymethod Welcomed $room $from $who $epoch $bytes]
@@ -2292,11 +2455,16 @@ tacky::type tacky_mls {
     method Welcomed {room from who epoch bytes members} {
         if {$from ni $members} {
             jlog warn "mls: a welcome to $room from $from, who has no affiliation in it, is not taken"
+            $self WelcomeNone $room
             return
         }
-        if {![$self Asked $room $who $epoch $bytes]} return
+        if {![$self Asked $room $who $epoch $bytes]} {
+            $self WelcomeNone $room
+            return
+        }
         if {[catch {tacky::mls::call join $Dev $bytes $room} err]} {
             jlog debug "mls: a welcome to $room from $from was not taken: $err"
+            $self WelcomeNone $room
             # A member's welcome for us that does not open (its key package
             # used by another's welcome): the next speaker is asked at once.
             if {![$self Has $room]} {
@@ -2345,6 +2513,8 @@ tacky::type tacky_mls {
         $self PinLeaves $room
         $self Flush $room
         $self Tell $room
+        # What the room relayed while the welcome was on its way.
+        $self PreWelcomed $room
     }
 
     method OnCommit {room bytes msgNode isMam} {
@@ -2356,6 +2526,9 @@ tacky::type tacky_mls {
             return
         }
         if {![$self Has $room]} {
+            # It may be the commit that adds this device: what the room
+            # relays after it is kept for the welcome (PreWelcome).
+            $self WelcomeMaybe $room
             $self HelloMaybe $room
             return
         }

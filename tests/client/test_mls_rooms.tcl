@@ -1399,6 +1399,200 @@ test mls-a-message-from-before-this-device-joined-is-not-for-us {a sealed messag
             [llength [xsearch $before mls -ns $NS_MLS]]
     } -result [list unreadable:$NS_MLS not_for_us 1 0]
 
+# ---- before the welcome (interop #39 section 8) -------------------------------
+
+set mls_fallback "This message is encrypted with MLS, which this app cannot read."
+
+# The room's rows of the chat as the host sees them: {body why ...} for
+# each, why the row's `unreadable` (not_for_us), or its `encryption` when
+# that says unreadable:NS (the sender's line), else ""; sealed
+# placeholders left out.
+proc mls_rows {} {
+    set out {}
+    foreach m [dict get [$::_client message messagestore get latest $::room?join] messages] {
+        set why [dict getdef $m unreadable ""]
+        if {$why eq "sealed"} continue
+        if {$why eq "" && [string match unreadable:* [dict getdef $m encryption ""]]} {
+            set why [dict get $m encryption]
+        }
+        lappend out [dict getdef [dict getdef $m content {}] body ""] $why
+    }
+    return $out
+}
+
+# The room vouches for occupant ids (ours, and $nick's as $full), and its
+# disco#info says members-only, non-anonymous, with occupant ids: how the
+# archive's message is given to its sender.
+proc mls_vouching {occupants} {
+    $::_client conn feed [j presence -from $::room/me -to $::acc/phone {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member -jid $::acc/phone
+            j status -code 110
+        }
+    }]
+    foreach {nick full} $occupants {
+        $::_client conn feed [j presence -from $::room/$nick -to $::acc/phone {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-$nick
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -jid $full
+            }
+        }]
+    }
+    set q ""
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::room
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $st query -get @node] eq ""} { set q $st }
+    }
+    if {$q eq ""} { error "no disco#info asked of $::room" }
+    $::_client conn feed [j iq -type result -from $::room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text
+            foreach f {http://jabber.org/protocol/muc muc_membersonly muc_nonanonymous
+                    urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2} { j feature -var $f }
+        }
+    }]
+    update
+}
+
+# A page of the room's archive: each {nick type bytes} as a result, stamped
+# a minute apart from 10:00.
+proc mls_archive_page {entries} {
+    set page {}
+    set n 0
+    foreach {nick type bytes} $entries {
+        set node [j message -from $::room/$nick -type groupchat -id a$n {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-$nick
+            j mls -ns $::NS_MLS -type $type -body [binary encode base64 $bytes]
+            j body -body "This message is encrypted with MLS, which this app cannot read."
+        }]
+        lappend page [j result -ns urn:xmpp:mam:2 -id arch-$n {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [format 2026-11-24T10:%02d:00Z $n]
+                j #as-is $node
+            }
+        }]
+        incr n
+    }
+    return $page
+}
+
+test mls-what-the-room-relays-before-the-welcome-is-taken-is-read-once-it-is {a device a member's commit adds sees that commit, then the message the committer sent with the welcome (mls-0 §3.7), before it has taken the welcome -- the message before the welcome, or while the welcome is looked at (interop #39 section 8, mls-7's m2): it is kept, not shown meanwhile, and read with its text once the welcome is taken, once; a message of an epoch before the one the welcome brings is counted as one this device cannot read (not_for_us), not lost} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        mls create $pa $room
+        lassign [mls add $pa $room [lindex [mls key_package $pb] 0]] c1
+        mls merge $pa $room
+        set old [mls_node application [mls_text $pa "before you came"]]
+        lassign [mls add $pa $room [lindex [mls_own_kps] 0]] c2 w
+        mls merge $pa $room
+        set m1 [mls_node application [mls_text $pa "ahead of the welcome"]]
+        set m2 [mls_node application [mls_text $pa "with the welcome"]]
+        foreach v {old m1 m2} { dict set $v attrs to $acc/phone }
+        # The commit that adds this device, as the room relays it.
+        set commit [mls_node commit $c2]
+        dict set commit attrs to $acc/phone
+        $::_client conn feed $commit
+        update
+        # m1 (and one of the epoch before) ahead of the welcome, m2 while
+        # it is looked at (the room's members asked, not answered yet):
+        # none shown meanwhile.
+        $::_client conn feed $old
+        $::_client conn feed $m1
+        update
+        set before [mls_rows]
+        $::_client conn feed [j message -from $acc/laptop -to $acc/phone -type chat -id w-[clock microseconds] {
+            j mls -ns $NS_MLS -type welcome -room $room -body [binary encode base64 $w]
+            j store -ns urn:xmpp:hints
+        }]
+        $::_client conn feed $m2
+        set during [mls_rows]
+        mls_settle
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        mls_settle
+        # The room relays m2 again (a copy): not a second row.
+        $::_client conn feed $m2
+        mls_settle
+        list $before $during [mls_rows] [dict get [$::_client mls status -jid $room] epoch]
+    } -result [list {} {} [list $mls_fallback not_for_us {ahead of the welcome} {} {with the welcome} {}] 2]
+
+test mls-what-the-archive-holds-before-a-late-welcome-is-read-once-it-is {a device added while it was away finds the commit that added it and the messages after it in the room's archive before it takes the welcome from its own (interop #39 section 8, mls-6 step 4): those messages are sealed placeholders meanwhile, no row the host sees, and read in place with their text and the archive's stamps once the welcome is taken; one of an epoch before the welcome's is counted in the chat's run of messages this device cannot read} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        mls_vouching [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        mls create $pa $room
+        lassign [mls add $pa $room [lindex [mls key_package $pb] 0]] c1
+        mls merge $pa $room
+        set old [mls_text $pa "s3, before you"]
+        lassign [mls add $pa $room [lindex [mls_own_kps] 0]] c2 w
+        mls merge $pa $room
+        # The epoch-1 message after the commit in the room's order (sent
+        # while the commit was on its way).
+        set page [mls_archive_page [list peer commit $c2 peer application $old \
+            peer application [mls_text $pa "s4"] peer application [mls_text $pa "m4a"]]]
+        $::_client message CatchupPage [dict create complete 1 messages $page] $room?join
+        update
+        $::_client message CatchupSettled $room?join 0
+        update
+        set sealed0 [llength [$::_client message messagestore sealedRows $room?join]]
+        set shown0 [mls_rows]
+        # The welcome, from the account's archive.
+        mls_welcome $w $acc/laptop
+        mls_settle
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        mls_settle
+        set rows [dict get [$::_client message messagestore get latest $room?join] messages]
+        set stamps [lmap m $rows { if {[dict get $m encryption] ne "mls"} continue; dict get $m server_id }]
+        list $sealed0 $shown0 [llength [$::_client message messagestore sealedRows $room?join]] [mls_rows] $stamps
+    } -result [list 3 {} 0 [list {1 encrypted message cannot be read on this device} run s4 {} m4a {}] {arch-2 arch-3}]
+
+test mls-what-comes-before-a-welcome-that-never-comes-is-unreadable-in-time {a message kept for a welcome that is not taken within PREWELCOME_MS is then the sender's line marked unreadable, not lost; past PREWELCOME_MAX kept at once the oldest goes so at once; a message with no commit or welcome of the room seen is unreadable at once, as before} \
+    -constraints mls {*}$mls_env -body {
+        set ::tacky_mls::PREWELCOME_MS 300
+        set ::tacky_mls::PREWELCOME_MAX 2
+        try {
+            mls_up [list peer $acc/laptop]
+            set pa [mls_peer [mls_other $acc 777]]
+            set pb [mls_peer [mls_other $acc 888]]
+            mls create $pa $room
+            lassign [mls add $pa $room [lindex [mls key_package $pb] 0]] c1
+            mls merge $pa $room
+            set first [mls_node application [mls_text $pa "no commit seen"]]
+            dict set first attrs to $acc/phone
+            $::_client conn feed $first
+            update
+            set at_once [mls_rows]
+            set commit [mls_node commit [lindex [mls commit $pa $room 0] 0]]
+            mls merge $pa $room
+            dict set commit attrs to $acc/phone
+            $::_client conn feed $commit
+            update
+            foreach t {one two three} {
+                set n [mls_node application [mls_text $pa $t]]
+                dict set n attrs to $acc/phone
+                $::_client conn feed $n
+            }
+            update
+            set kept [mls_rows]
+            mls_until {[llength [mls_rows]] == 8}
+            set rows [mls_rows]
+            # Nothing kept is left over.
+            after 400
+            mls_settle
+            list $at_once $kept $rows [llength [mls_rows]]
+        } finally {
+            set ::tacky_mls::PREWELCOME_MS 60000
+            set ::tacky_mls::PREWELCOME_MAX 256
+        }
+    } -result [list [list $mls_fallback unreadable:$NS_MLS] \
+        [list $mls_fallback unreadable:$NS_MLS $mls_fallback unreadable:$NS_MLS] \
+        [lrepeat 4 $mls_fallback unreadable:$NS_MLS] 8]
+
 # ---- key packages ------------------------------------------------------------
 
 test mls-an-adder-takes-a-random-one-time-package-else-the-last-resort-one {of a device's items the adder picks a one-time one at random, and the last-resort one only when none is left} \

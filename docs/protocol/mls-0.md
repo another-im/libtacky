@@ -186,6 +186,22 @@ not found is counted as below. A reader fetches the identities of its
 group's leaves at a welcome and after each commit, and does not remove a
 leaf for a credential it could not check yet (§3.6).
 
+A device the room's group does not hold yet may be about to join it: it
+has seen a commit of the room (perhaps the one that adds it) in the last
+60 seconds, or a welcome to the room is on its way (waiting for the join,
+for its signer's identity, or being looked over). The committer sends the
+welcome and the messages it held in one go (§3.7), and a device added
+while away finds the commit and what followed it in the room's archive
+before it takes the welcome from its own, so such a device keeps the
+room's application messages meanwhile -- a live one not shown, the
+archive's as a sealed placeholder row -- at most 60 seconds each and 256
+at once, and reads them once the welcome is taken: those of the epoch the
+welcome brings, or later, open as any other; those of an earlier epoch
+cannot, by design (MLS gives a joiner no key of an epoch before it), and
+are counted as below. A welcome refused or not joined ends the wait for
+what comes after it; what is kept when the wait ends unanswered is the
+sender's line marked unreadable, as below.
+
 A message this device cannot read is stored as the sender's line marked
 `unreadable:https://ns.another.im/mls/0` when the device is in no group for the room;
 when it is in the group but the message is of an epoch before it joined
