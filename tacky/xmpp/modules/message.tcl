@@ -5395,9 +5395,11 @@ snit::type tacky_message {
 
     # A call that ended goes into the chat's history as a row of its own
     # kind, the way Dino shows "Outgoing call, 3 minutes" or "Missed call"
-    # in the conversation. Local only: XEP-0353 leaves no body in the
-    # archive, so nothing of a call ever comes back through MAM, and every
-    # device keeps the log of the calls it saw. The row carries no ids and
+    # in the conversation. Written here, never sent: each device files its
+    # own row, of the calls it saw and, since 1.3.0, of the account's calls
+    # it did not (another device's, or one that came while it was away),
+    # read from their JMI messages, live from the carbons or later from the
+    # archive (calls.tcl ObserveSibling). The row carries no ids and
     # no body -- it is not a message, dedups nothing, anchors nothing, and is
     # not counted as unread -- and reaches the front ends as a message dict
     # whose content is {type call state direction duration_ms video sid

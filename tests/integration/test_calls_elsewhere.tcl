@@ -198,4 +198,120 @@ namespace eval ::test::calls_elsewhere_int {
             waitUntil {![holds $p $sid]} 5000
             rows $p $ROMEO $sid
         } -result {{other_device in}}
+
+    # The account's calls on every device (calls ObserveSibling; the user,
+    # 2026-11-24: "I call from the iPhone and the call is cancelled: never
+    # seen on the desktop"). Juliet's PC calls; her phone files the row
+    # from the carbons live, or from the archive when it comes later.
+
+    # Juliet's PC calls Romeo, once Romeo rings: its sid.
+    proc callOut {} {
+        variable ROMEO
+        variable JULIET
+        set sid [tacky calls start -acc $JULIET -to $ROMEO]
+        waitUntil {[holds [tacky client $ROMEO] $sid]}
+        return $sid
+    }
+
+    test calls-elsewhere-int-live-the-pcs-cancelled-call-on-the-phone \
+        {both devices online: the PC calls Romeo and gives up; the phone logs the cancelled outgoing call from the carbons} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set p [phone]
+            settle 1500
+            set sid [callOut]
+            tacky calls hangup -acc $JULIET -sid $sid
+            waitUntil {[llength [rows $p $ROMEO $sid]]} 5000
+            list [rows $p $ROMEO $sid] [holds $p $sid] [rows [tacky client $JULIET] $ROMEO $sid]
+        } -result {{{unanswered out}} 0 {{unanswered out}}}
+
+    test calls-elsewhere-int-live-the-pcs-call-declined-on-the-phone \
+        {both devices online: the PC calls Romeo, Romeo declines; the phone logs it declined, outgoing} \
+        {*}$common -body {
+            variable ROMEO
+            set p [phone]
+            settle 1500
+            set sid [callOut]
+            tacky calls reject -acc $ROMEO -sid $sid
+            waitUntil {[llength [rows $p $ROMEO $sid]]} 5000
+            rows $p $ROMEO $sid
+        } -result {{declined out}}
+
+    test calls-elsewhere-int-live-the-pcs-answered-call-on-the-phone \
+        {both devices online: the PC calls Romeo, he answers, the PC hangs up; the phone logs an outgoing call that ended} \
+        {*}$common -constraints {withServer realMedia} -body {
+            variable ROMEO
+            variable JULIET
+            set p [phone]
+            settle 1500
+            set sid [callOut]
+            tacky calls accept -acc $ROMEO -sid $sid
+            settle 4000
+            tacky calls hangup -acc $JULIET -sid $sid
+            waitUntil {[llength [rows $p $ROMEO $sid]]} 5000
+            rows $p $ROMEO $sid
+        } -result {{ended out}}
+
+    test calls-elsewhere-int-a-phone-off-the-stream-reads-the-pcs-cancelled-call \
+        {the phone off the stream: the PC calls Romeo and gives up; the phone's next session logs the cancelled outgoing call from the archive} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set sid [callOut]
+            tacky calls hangup -acc $JULIET -sid $sid
+            settle 1000
+            set p [phone]
+            waitUntil {[llength [rows $p $ROMEO $sid]]} 15000
+            list [rows $p $ROMEO $sid] [holds $p $sid]
+        } -result {{{unanswered out}} 0}
+
+    test calls-elsewhere-int-a-phone-off-the-stream-reads-the-pcs-declined-call \
+        {the phone off the stream: the PC calls Romeo, Romeo declines; the phone's next session logs it declined, outgoing} \
+        {*}$common -body {
+            variable ROMEO
+            set sid [callOut]
+            tacky calls reject -acc $ROMEO -sid $sid
+            settle 1000
+            set p [phone]
+            waitUntil {[llength [rows $p $ROMEO $sid]]} 15000
+            rows $p $ROMEO $sid
+        } -result {{declined out}}
+
+    test calls-elsewhere-int-a-phone-off-the-stream-reads-an-old-missed-call \
+        {the phone off the stream longer than a ring: Romeo calls and gives up, the PC never answers; the phone's next session logs the missed call from the archive, ringing nothing} \
+        {*}$common -body {
+            variable ROMEO
+            set ring $::tacky_calls::RING_TIMEOUT_MS
+            set ::tacky_calls::RING_TIMEOUT_MS 2000
+            try {
+                set sid [call]
+                tacky calls hangup -acc $ROMEO -sid $sid
+                settle 3500
+                set p [phone]
+                waitUntil {[llength [rows $p $ROMEO $sid]]} 15000
+                list [rows $p $ROMEO $sid] [holds $p $sid]
+            } finally {
+                set ::tacky_calls::RING_TIMEOUT_MS $ring
+            }
+        } -result {{{missed in}} 0}
+
+    test calls-elsewhere-int-a-phone-off-the-stream-reads-an-old-call-the-pc-declined \
+        {the phone off the stream longer than a ring: the PC declined Romeo's call; the phone's next session logs it as taken elsewhere} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set ring $::tacky_calls::RING_TIMEOUT_MS
+            set ::tacky_calls::RING_TIMEOUT_MS 2000
+            try {
+                set sid [call]
+                tacky calls reject -acc $JULIET -sid $sid
+                settle 3500
+                set p [phone]
+                waitUntil {[llength [rows $p $ROMEO $sid]]} 15000
+                list [rows $p $ROMEO $sid] [holds $p $sid]
+            } finally {
+                set ::tacky_calls::RING_TIMEOUT_MS $ring
+            }
+        } -result {{{other_device in}} 0}
 }

@@ -1349,3 +1349,111 @@ test calls-account-walk-page-reaches-the-calls {the message module's account wal
             [calls_archived [calls_jmi_out accept tk-ar10 user@test.example.com/desktop user@test.example.com] 4]]]
         lindex [calls_events] end
     } -result {<Ended> -sid tk-ar10 -outcome other_device -direction in -duration_ms 0 -video 0}
+
+# -- The account's calls on every device (ObserveSibling) --
+# The user, 2026-11-24: "I don't see cancelled calls (and maybe completed
+# ones too) on my other devices ... I call from the iPhone and the call is
+# cancelled: never seen on the desktop." A call another device of ours
+# made, took or turned away, live by its carbons or later from the
+# archive, is a row here too.
+
+set SIB user@test.example.com/desktop
+
+test calls-sibling-outgoing-cancelled-is-logged {our other device's propose and its retract, carbon-copied: a cancelled outgoing row here, nothing rung or sent} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.conn feed [calls_carbon sent [calls_jmi_out propose tk-sb1 $::SIB peer@example.com]]
+        c.conn feed [calls_carbon sent [calls_jmi_out retract tk-sb1 $::SIB peer@example.com]]
+        list [calls_logged peer@example.com] [calls_events] [llength [c.conn get_written]]
+    } -result {{{unanswered out 0 0 tk-sb1}} {} 0}
+
+test calls-sibling-outgoing-answered-is-logged-with-its-length {our other device's call the peer took and both finished: an outgoing row with the span from the proceed to the finish, once} \
+    {*}$calls_env -body {
+        c.conn feed [calls_carbon sent [calls_jmi_out propose tk-sb2 $::SIB peer@example.com]]
+        c.conn feed [calls_carbon received [calls_jmi_out proceed tk-sb2 $::PEER $::SIB]]
+        after 30
+        c.conn feed [calls_carbon sent [calls_jmi_out finish tk-sb2 $::SIB $::PEER]]
+        c.conn feed [calls_carbon received [calls_jmi_out finish tk-sb2 $::PEER $::SIB]]
+        set rows [calls_logged peer@example.com]
+        list [llength $rows] [lindex $rows 0 0] [lindex $rows 0 1] [expr {[lindex $rows 0 2] >= 30}]
+    } -result {1 ended out 1}
+
+test calls-sibling-outgoing-declined-is-logged {the peer's reject of our other device's propose: a declined outgoing row} \
+    {*}$calls_env -body {
+        c.conn feed [calls_carbon sent [calls_jmi_out propose tk-sb3 $::SIB peer@example.com]]
+        set m [calls_jmi_in reject tk-sb3 $::PEER busy]
+        dict set m attrs to $::SIB
+        c.conn feed [calls_carbon received $m]
+        set m [lindex [dict get [c message messagestore get latest peer@example.com] messages] end]
+        list [calls_logged peer@example.com] [dict get $m content reason]
+    } -result {{{declined out 0 0 tk-sb3}} busy}
+
+test calls-sibling-retract-to-a-late-resource-does-not-end-the-call {our other device's retract to a second resource of the peer that proceeded late is not the call's end} \
+    {*}$calls_env -body {
+        c.conn feed [calls_carbon sent [calls_jmi_out propose tk-sb4 $::SIB peer@example.com]]
+        c.conn feed [calls_carbon received [calls_jmi_out proceed tk-sb4 $::PEER $::SIB]]
+        c.conn feed [calls_carbon received [calls_jmi_out proceed tk-sb4 peer@example.com/laptop $::SIB]]
+        c.conn feed [calls_carbon sent [calls_jmi_out retract tk-sb4 $::SIB peer@example.com/laptop]]
+        set before [calls_logged peer@example.com]
+        c.conn feed [calls_carbon sent [calls_jmi_out finish tk-sb4 $::SIB $::PEER]]
+        list $before [lindex [calls_logged peer@example.com] 0 0]
+    } -result {{} ended}
+
+test calls-archive-an-old-outgoing-cancelled-call-is-logged {the archive's propose and retract of ours an hour old: a cancelled row stamped at the retract, nothing rung} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out propose tk-ah1 $::SIB peer@example.com] 3620] \
+            [calls_archived [calls_jmi_out retract tk-ah1 $::SIB peer@example.com] 3600]]
+        set m [lindex [dict get [c message messagestore get latest peer@example.com] messages] end]
+        list [calls_logged peer@example.com] [calls_events] [llength [c.conn get_written]] \
+            [expr {abs([clock seconds] - 3600 - [dict get $m timestamp] / 1000000) <= 2}]
+    } -result {{{unanswered out 0 0 tk-ah1}} {} 0 1}
+
+test calls-archive-an-old-missed-call-is-logged {an hour-old propose to us and its retract: a missed row, no ring, no calls:<Missed>} \
+    {*}$calls_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed $args }}}
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ah2 $::PEER] 3620] \
+            [calls_archived [calls_jmi_out retract tk-ah2 $::PEER user@test.example.com] 3600]]
+        list [calls_logged peer@example.com] [calls_events] $::missed
+    } -result {{{missed in 0 0 tk-ah2}} {} {}}
+
+test calls-archive-an-old-call-taken-by-another-device-is-logged {an hour-old propose our other device took: other_device} \
+    {*}$calls_env -body {
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ah3 $::PEER] 3620] \
+            [calls_archived [calls_jmi_out proceed tk-ah3 $::SIB $::PEER] 3610] \
+            [calls_archived [calls_jmi_out finish tk-ah3 $::PEER $::SIB] 3500]]
+        list [calls_logged peer@example.com] [calls_events]
+    } -result {{{other_device in 0 0 tk-ah3}} {}}
+
+test calls-archive-an-old-call-declined-here-is-logged {an hour-old propose this device declined (a run before a restart that left no row): declined} \
+    {*}$calls_env -body {
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ah4 $::PEER] 3620] \
+            [calls_archived [calls_jmi_out reject tk-ah4 user@test.example.com/res $::PEER] 3615]]
+        calls_logged peer@example.com
+    } -result {{declined in 0 0 tk-ah4}}
+
+test calls-archive-an-old-answered-outgoing-call-newest-first {a newest-first walk: the finish's page before the propose's, an outgoing call answered for 100 s} \
+    {*}$calls_env -body {
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out proceed tk-ah5 $::PEER $::SIB] 3600] \
+            [calls_archived [calls_jmi_out finish tk-ah5 $::SIB $::PEER] 3500]]
+        set before [calls_logged peer@example.com]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out propose tk-ah5 $::SIB peer@example.com] 3610]]
+        list $before [calls_logged peer@example.com]
+    } -result {{} {{ended out 100000 0 tk-ah5}}}
+
+test calls-archive-a-call-logged-here-is-not-logged-again {a call this device logged live, its JMI read again from the archive: one row} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.calls hangup -sid $sid
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_jmi_out propose $sid user@test.example.com/res peer@example.com] 3] \
+            [calls_archived [calls_jmi_out retract $sid user@test.example.com/res peer@example.com] 2]]
+        llength [calls_logged peer@example.com]
+    } -result 1
