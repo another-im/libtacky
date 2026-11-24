@@ -1,6 +1,23 @@
 # Changes
 
-## Unreleased
+## 1.3.0-rc3 — 2026-11-24
+
+The 1.3 line's third release candidate: workspaces kept across devices
+(the tags lists merged per workspace), and a store a later line wrote
+refused instead of read half.
+
+Host-visible
+- A store a later release line has written is refused at open, with the
+  new storage error NEWER ("the store was written by a newer libtacky
+  (1.4)"); the file is left as it was. Each open marks the store with its
+  line (13 here; 1.2.27 writes 12). A 1.2 store and a 1.3 store that
+  1.2.26 opened open as before and become 13 (anotherim-js #162).
+- A statement that names an index the store has in another shape runs
+  without the hint ("no query solution", as "no such index" before), so
+  no such index can take the chat list down.
+- A storage backup leaves the store's line mark out, and an import skips
+  one an older development build's document carries: the restored store
+  is marked by the build that opens it.
 
 Fixes
 - A room's offline members are named again, not shown by address alone
@@ -22,6 +39,11 @@ Fixes
   for an item older than the list here to be merged rather than ignored.
   An older version ignores the stamps and still takes a newer list whole;
   a tag it removes comes back from a device that merges.
+
+Tests
+- Rig suite test_tags: the workspaces list between two devices of one
+  account through a real server (made, renamed, made on both sides while
+  one was away, removed); ejabberd 26.09 and Prosody 13.
 
 ## 1.3.0-rc2 — 2026-11-24
 

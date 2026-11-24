@@ -6534,8 +6534,10 @@ Errors carry -errorcode {TACKY tacky::core::storage \<code\> \<NAME\>} ({TACKY t
   ::tacky::core::storage::fail NAME MESSAGE   raise with that errorcode, NAME
                                               one of ARG OPEN WRONG_KEY CORRUPT
                                               SCHEMA BACKEND NOT_FOUND
-                                              DUPLICATE_ACCOUNT CLOSED
+                                              DUPLICATE_ACCOUNT CLOSED NEWER
 ```
+
+A store a later release line wrote is refused with NEWER and the words "written by a newer libtacky" (NewerStore), the file left as it was.
 
 Commands: `tacky::core::storage::fail`, `tacky::core::storage::new_message_id`, `tacky::core::storage::op_account_remove`, `tacky::core::storage::op_account_settings`, `tacky::core::storage::op_app_delete`, `tacky::core::storage::op_app_put`, `tacky::core::storage::op_module_delete`, `tacky::core::storage::op_module_put`, `tacky::core::storage::op_module_put_text`, `tacky::core::storage::op_mtproto_chat_delete`, `tacky::core::storage::op_mtproto_chat_put`, `tacky::core::storage::op_mtproto_file_put`, `tacky::core::storage::op_mtproto_files_delete`, `tacky::core::storage::op_otr_fingerprint_put`, `tacky::core::storage::op_otr_key_put`, `tacky::core::storage::op_pep_clear`, `tacky::core::storage::op_pep_put`, `tacky::core::storage::op_pep_remove`, `tacky::core::storage::op_roster_clear`, `tacky::core::storage::op_roster_put`, `tacky::core::storage::op_roster_remove`, `tacky::core::storage::op_roster_version`, `tacky::core::storage::prepare_jids`
 
