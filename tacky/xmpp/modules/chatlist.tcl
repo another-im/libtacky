@@ -847,6 +847,9 @@ snit::type tacky_chatlist {
             dict set entry mux_mls [expr {[dict getdef $m2 mls 0] == 1}]
             # What a client needs to use it (mux-0 7.1), as learnt.
             dict set entry requires [dict getdef $m2 requires {}]
+            # The heading its room lists it under (since 1.3.0-rc4), for
+            # a workspace's category rules; "" for none or not known.
+            dict set entry mux_category [dict getdef $m2 category ""]
         }
         # A broadcast channel: the kind its https://ns.another.im/room/1 form names
         # (muc KindOf), kept across restarts.

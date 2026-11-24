@@ -770,6 +770,9 @@ snit::type tacky_mux {
                     && [jid username $room] ne "" && [jid domain $room] eq [jid domain $jid]} {
                 set ch [dict create room $room kind [dict get $c kind]]
                 if {[dict get $ch kind] ni {text voice feed}} { dict set ch kind text }
+                # The heading it is listed under (since 1.3.0-rc4):
+                # ChatEntry mux_category, for a workspace's category rules.
+                if {[dict get $c category] ne ""} { dict set ch category [dict get $c category] }
                 # What it requires (since 1.3.0-rc1): ChatEntry mux_mls
                 # for an MLS text channel, and the gate of Supports.
                 set req [dict getdef $c requires {}]
@@ -888,20 +891,37 @@ snit::type tacky_mux {
         # (its items are of the room's domain, channel_items), for
         # groupcall to route its verbs (muxvoice Handles).
         foreach c $items {
-            set keep ""
-            if {[dict get $c kind] eq "voice"} {
-                set keep [dict create room $room kind voice]
-            }
-            # A channel's requirements (since 1.3.0-rc1) are learnt from
-            # the room's list too: no MUC join passes LearnInfo for one.
-            if {[llength [dict get $c requires]]} {
-                if {$keep eq ""} { set keep [dict create room $room kind [dict get $c kind]] }
-                dict set keep requires [dict get $c requires]
-                if {[dict get $c mls]} { dict set keep mls 1 }
-            }
-            if {$keep ne ""} { $self KeepChannel [dict get $c jid] $keep }
+            $self LearnItem $room $c
         }
         $self Reply $command $items
+    }
+
+    # What one item of the room's space node says of a channel, kept
+    # (ChannelOf): a voice channel's kind, a channel's requirements (since
+    # 1.3.0-rc1) and its heading (since 1.3.0-rc4), for a channel known
+    # already (its row, ChatEntry mux_category: a workspace's category
+    # rules follow a channel moved to another heading) or one these make
+    # worth keeping.
+    method LearnItem {room c} {
+        set jid [dict get $c jid]
+        set keep [$self ChannelOf $jid]
+        if {$keep ne "" && [dict get $keep room] ne $room} { set keep "" }
+        if {$keep eq "" && [dict get $c kind] ne "voice" && ![llength [dict get $c requires]]
+                && [dict get $c category] eq ""} {
+            return
+        }
+        if {$keep eq ""} { set keep [dict create room $room kind [dict get $c kind]] }
+        if {[dict get $c kind] eq "voice"} { dict set keep kind voice }
+        if {[llength [dict get $c requires]]} {
+            dict set keep requires [dict get $c requires]
+            if {[dict get $c mls]} { dict set keep mls 1 }
+        }
+        if {[dict get $c category] ne ""} {
+            dict set keep category [dict get $c category]
+        } else {
+            dict unset keep category
+        }
+        $self KeepChannel $jid $keep
     }
 
     # A notification of a room's space node (the pubsub module's generic
@@ -918,7 +938,13 @@ snit::type tacky_mux {
                     if {[catch {jid norm $id} id] || ![jid valid $id]
                             || [jid domain $id] ne [jid domain $room]} continue
                     switch -- [dict get $i tag] {
-                        item { lappend changed $id }
+                        item {
+                            lappend changed $id
+                            # Its heading and kind as published (a channel
+                            # moved to another heading: since 1.3.0-rc4).
+                            set c [::tacky::mux::Item $i [jid domain $room]]
+                            if {$c ne "" && [dict get $c jid] eq $id} { $self LearnItem $room $c }
+                        }
                         retract { lappend removed $id }
                     }
                 }

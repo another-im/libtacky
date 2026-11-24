@@ -18,6 +18,14 @@ Host-visible
   else the room nick, else their XEP-0172 or vCard name), and its English
   `body` uses it: an invitee given membership read "bob@example.com
   joined" where the roster names them Bob.
+- A workspace's category rules (TagFilter `room_categories`, type
+  TagCategoryRule): a MUX room on an account and headings of its
+  channel list. Its channels under those headings are shown in the
+  workspace as hand-picked chats are, and leave it when moved to
+  another heading. ChatEntry gains `mux_category`, the heading as last
+  learnt (the room's list, its notifications, the channel's
+  disco#info). Synced in the tags/0 item as one `<room_categories/>`
+  element; a version before it keeps the element and ignores it.
 - An unanswered SM ack request no longer ends the session at the first
   `-ack-timeout` when the core read bytes after the `<r/>` and holds
   nothing unsent (`queued_out` 0): the ack gets one more timeout, once
