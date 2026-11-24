@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 778 methods, 257 events, 251 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 81 modules, 778 methods, 255 events, 251 types.
 
 ## Contents
 
@@ -86,7 +86,6 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [schedule](#schedule)
   - [search](#search)
   - [signal](#signal)
-  - [sm](#sm)
   - [spaces](#spaces)
   - [status](#status)
   - [stickers](#stickers)
@@ -4365,18 +4364,6 @@ Events:
 
 - `<IdentityChanged>`: A peer's identity key changed (a reinstall, or someone else): sends to them wait until the user has seen the new safety number (signal verify). Reserved in the API at 1.2.0 and not implemented: nothing emits it yet; a host may subscribe to it now.
 - `<State>`: The account's Signal link changed: `unlinked`, `linking` (the URI shown, the phone not yet answered), `linked`, or `lost` (the gateway or Signal's service removed the device). Reserved in the API at 1.2.0 and not implemented: nothing emits it yet; a host may subscribe to it now.
-
-## sm
-
-XEP-0198 stream management acknowledgements, for the modules.
-
-Events:
-
-    sm <Ack> {stanzas?: string}
-    sm <Refused> {condition?: string, error?: string, stanzas?: string, too_large?: string}
-
-- `<Ack>`: The server acknowledged stanzas (for the modules).
-- `<Refused>`: A stanza queued while no stream was ready that the next stream refused when it flushed, dropped unsent and never to be acknowledged (for the modules): message fails its row with fail_reason `too-large` when it is over that server's XEP-0478 limit. Since 1.2.0 also a stanza the server ended a stream over (a stream error naming what a stanza said: `invalid-from`, `policy-violation`, `not-well-formed`, ...; RFC 6120 4.9.3): the one written last before the error, or one still unacknowledged across two such errors, is taken off stream management's queue and not written again on the next stream; message fails its row with the condition as fail_reason. Not a `policy-violation` whose text names unacknowledged stanzas (ejabberd's "Too many unacked stanzas", its max_ack_queue): that is about the server's queue to us, not about anything we wrote, so nothing is refused and the whole queue is replayed.
 
 ## spaces
 

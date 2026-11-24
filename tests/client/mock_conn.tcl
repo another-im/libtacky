@@ -74,6 +74,8 @@ tacky::type mock_conn {
 
     # Event callback
     option -emit -default ""
+    option -onacked -default ""
+    option -onrefused -default ""
 
     # Callbacks
     option -onready -default ""
@@ -448,10 +450,11 @@ tacky::type mock_conn {
         }
     }
 
-    # The server acknowledged these stanzas (the real conn's sm <Ack>).
+    # The server acknowledged these stanzas (the real conn's -onacked: the
+    # modules', never the host's).
     method fire_acked {stanzas} {
-        if {$options(-emit) ne ""} {
-            {*}$options(-emit) sm <Ack> -stanzas $stanzas
+        if {$options(-onacked) ne ""} {
+            {*}$options(-onacked) $stanzas
         }
     }
 

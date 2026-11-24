@@ -747,7 +747,8 @@ proc ::chaos::check_chatlist {client} {
 }
 
 # The event stream is coherent: a patch names a row the host has seen, and
-# nothing claims a live session while the connection is down.
+# nothing claims a live session while the connection is down (sm <Ack>, the
+# modules' own, is in ::_emitted from the client's bus: test_chaos.tcl).
 proc ::chaos::check_events {} {
     set v {}
     set state disconnected

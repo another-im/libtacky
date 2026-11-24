@@ -334,7 +334,8 @@ test ds-retry-1to1-pending {RetryPending sends 1:1 pending as chat type} \
 
 # The SM component's own -ack-command tests went with sm.tcl (Phase 2, README.md
 # §7.3): XEP-0198 lives in tacky/xmpp/session now, and the acked stanzas reach
-# this module as the `sm <Ack>` emit that ds-sm-ack-confirms drives directly.
+# this module as the `sm <Ack>` on the client's bus (conn -onacked) that
+# ds-sm-ack-confirms drives directly.
 
 # -- incoming messages ---------------------------------------------------------
 
@@ -506,8 +507,8 @@ test ds-a-held-message-the-next-stream-refuses-fails {a message the session refu
         set before [dict get [c message messagestore rowAt bob@example.com $ts] server_status]
         ds_status_events
         c.conn clear
-        c emit sm <Refused> -stanzas [list $stanza] -too_large 1 \
-            -error "send: the element is 1100 bytes written, over the 500 this stream's server accepts in one element"
+        c OnRefused $stanza 1 \
+            "send: the element is 1100 bytes written, over the 500 this stream's server accepts in one element" ""
         set dsRow [c message messagestore rowAt bob@example.com $ts]
         c message RetryPending
         list $before [dict get $dsRow server_status] [dict get $dsRow fail_reason] \
@@ -521,7 +522,7 @@ test ds-a-refusal-not-over-the-limit-leaves-the-row-pending {a refusal at the fl
         c omemo set_enabled -jid bob@example.com -value 0
         set ts [c message send -chat bob@example.com -body hello]
         set stanza [lindex [c.conn get_written] end]
-        c emit sm <Refused> -stanzas [list $stanza] -too_large 0 -error "not writable"
+        c OnRefused $stanza 0 "not writable" ""
         dict get [c message messagestore rowAt bob@example.com $ts] server_status
     } -result pending
 
@@ -538,8 +539,8 @@ test ds-a-message-a-stream-error-was-over-fails-with-its-condition {a message th
         set stanza [lindex [c.conn get_written] end]
         ds_status_events
         c.conn clear
-        c emit sm <Refused> -stanzas [list $stanza] -too_large 0 \
-            -error "stream error: invalid-from: Improper 'from' attribute" -condition invalid-from
+        c OnRefused $stanza 0 \
+            "stream error: invalid-from: Improper 'from' attribute" invalid-from
         set dsRow [c message messagestore rowAt bob@example.com $ts]
         c message RetryPending
         list [dict get $dsRow server_status] [dict get $dsRow fail_reason] [dict get $dsRow fail_text] \

@@ -8,6 +8,13 @@ Host-visible
   empty; one that waited for the group and went in the clear after
   `mls disable` loses the mark, with a message `<Status>` saying
   `encryption` "".
+- The `sm` module's events, `<Ack>` and `<Refused>`, no longer reach
+  the host: they were the modules' own (the schema said so), carried our
+  outgoing stanzas, redacted, one event per acknowledged stanza batch,
+  and no known host read them. A message's delivery is its `<Status>`
+  and `<Confirmed>`, as before. The modules hear them on the client's
+  bus (conn `-onacked`, `-onrefused`), with the stanzas as sent and no
+  redaction.
 
 Fixed
 - MLS beside a room (mls/0): a device a member's commit adds no longer

@@ -510,8 +510,7 @@ test bookmarks-legacy-write-refused-at-the-flush-is-dropped-and-put-back \
         update idletasks
         set set [lindex [bl_iqs $NS_PRIVATE set] end]
         set before [list [llength $::bl_err] [lmap r [bl_rows] { lindex $r 0 }]]
-        c emit sm <Refused> -stanzas [list $set] -too_large 1 \
-            -error "a stanza of 631973 bytes, over the server's 262144" -condition ""
+        c OnRefused $set 1 "a stanza of 631973 bytes, over the server's 262144" ""
         update idletasks
         list $before [llength $::bl_err] [string match "*policy-violation*" [lindex $::bl_err 0]] \
             [lmap r [bl_rows] { lindex $r 0 }] $::bl_changed \
@@ -529,8 +528,7 @@ test bookmarks-legacy-write-dropped-when-the-server-ended-the-stream-is-left-to-
             -onerror {apply {{m} {lappend ::bl_err $m}}}
         update idletasks
         set set [lindex [bl_iqs $NS_PRIVATE set] end]
-        c emit sm <Refused> -stanzas [list $set] -too_large 0 \
-            -error "the server is shutting down" -condition system-shutdown
+        c OnRefused $set 0 "the server is shutting down" system-shutdown
         update idletasks
         list [llength $::bl_err] [lmap r [bl_rows] { lindex $r 0 }] \
             [expr {[[c bookmarks S] module_get_text [c account_id] bookmarks pending] ne ""}]

@@ -20,6 +20,7 @@ set common {
         set _tdisconnect {}
         set _tstanzas {}
         set _temitted {}
+        set _tsm {}
         set _tdebug {}
         set _tfast {}
         set _tfast_rejected {}
@@ -32,6 +33,10 @@ set common {
             -onfasttokenrejected {apply {{condition token} {lappend ::_tfast_rejected $condition}}} \
             -onfasttokenused {apply {{token count} {lappend ::_tfast_used [list $token $count]}}} \
             -emit         {apply {{args} {lappend ::_temitted $args}}} \
+            -onacked      {apply {{stanzas} {lappend ::_tsm [list sm <Ack> -stanzas $stanzas]}}} \
+            -onrefused    {apply {{st tl err cond} {
+                lappend ::_tsm [list sm <Refused> -stanzas [list $st] -too_large $tl -error $err -condition $cond]
+            }}} \
             -onbound      {apply {{} {incr ::_tbound}}} \
             -onready      {apply {{resumed} {lappend ::_tready $resumed}}} \
             -onautherror  {apply {{message} {lappend ::_tauth_err $message}}} \
@@ -48,9 +53,13 @@ set common {
 # The handle conn opened, after its first connect.
 proc h {} { return [mocksession::last] }
 
-proc emitted {event key} {
+proc emitted {event key} { return [found $::_temitted $event $key] }
+# What conn -onacked and -onrefused handed the modules (recorded as the
+# client's bus has them: sm <Ack>, <Refused>), never the host.
+proc sm_told {event key} { return [found $::_tsm $event $key] }
+proc found {events event key} {
     set found {}
-    foreach ev $::_temitted {
+    foreach ev $events {
         if {[lindex $ev 1] eq $event} {
             set idx [lsearch -exact $ev $key]
             lappend found [lindex $ev [expr {$idx + 1}]]
@@ -382,18 +391,18 @@ test conn-debug-tap {-ondebugstanza sees both directions} \
         set _tdebug
     } -result {{out presence} {in iq}}
 
-test conn-acked-emits-sm-ack {an acked event becomes the sm <Ack> emit message.tcl listens for} \
+test conn-acked-calls-onacked {an acked event goes to -onacked (the client's sm <Ack>, which message.tcl listens for), never to -emit's host} \
     {*}$common \
     -body {
         c connect
         drive_to_ready
         set s1 [j message -id a]; set s2 [j message -id b]
         mocksession::event [h] [list type acked stanzas [list $s1 $s2]]
-        set acks [emitted <Ack> -stanzas]
-        lmap s [lindex $acks 0] {xsearch $s -get @id}
-    } -result {a b}
+        set acks [sm_told <Ack> -stanzas]
+        list [lmap s [lindex $acks 0] {xsearch $s -get @id}] [emitted <Ack> -stanzas]
+    } -result {{a b} {}}
 
-test conn-acked-and-refused-hide-the-secrets-they-carry {the sm <Ack> and <Refused> a host hears carry our stanzas as the XML console shows them: a password change's new password, a room's join password and an invitation token taken out, the names and ids the modules read kept (interop S13)} \
+test conn-acked-and-refused-stay-inside {sm <Ack> and <Refused> carry our stanzas as sent to the modules (the ids they read, and a password change's own password unredacted), and the host's -emit hears neither (since 1.3.0; until then it heard them redacted, interop S13)} \
     {*}$common \
     -body {
         c connect
@@ -404,30 +413,26 @@ test conn-acked-and-refused-hide-the-secrets-they-carry {the sm <Ack> and <Refus
         set join [j presence -id j1 -to room@muc.example.com/me {
             j x -ns http://jabber.org/protocol/muc { j password -body RoomSecret2 }
         }]
-        set inv [j message -id m1 -to friend@example.com {
-            j body -body "join me: xmpp:me@example.com?roster;preauth=TokSecret3;ibr=y"
-        }]
-        mocksession::event [h] [list type acked stanzas [list $pw $join $inv]]
+        mocksession::event [h] [list type acked stanzas [list $pw $join]]
         mocksession::event [h] [list type refused node $pw op 1 too_large 1 text "over the 4096"]
-        set acks [lindex [emitted <Ack> -stanzas] 0]
-        set refused [lindex [emitted <Refused> -stanzas] 0]
+        set acks [lindex [sm_told <Ack> -stanzas] 0]
+        set refused [lindex [sm_told <Refused> -stanzas] 0]
         list [lmap s $acks {xsearch $s -get @id}] [lmap s $refused {xsearch $s -get @id}] \
-            [xsearch [lindex $acks 0] query username -get body] \
-            [string match *Secret* [concat $acks $refused]] \
-            [string match *ibr=y* [xsearch [lindex $acks 2] body -get body]]
-    } -result {{pw1 j1 m1} pw1 me 0 1}
+            [xsearch [lindex $acks 0] query password -get body] \
+            [lsearch -all -inline -index 0 $::_temitted sm]
+    } -result {{pw1 j1} pw1 NewSecret1 {}}
 
-test conn-refused-emits-sm-refused {a stanza the session refused at its flush is emitted as sm <Refused> with its stanza, too_large and text} \
+test conn-refused-calls-onrefused {a stanza the session refused at its flush goes to -onrefused with its stanza, too_large and text} \
     {*}$common \
     -body {
         c connect
         drive_to_ready
         mocksession::event [h] [list type refused node [j message -id big] op 7 too_large 1 text "over the 4096"]
-        list [lmap s [lindex [emitted <Refused> -stanzas] 0] {xsearch $s -get @id}] \
-            [emitted <Refused> -too_large] [emitted <Refused> -error]
+        list [lmap s [lindex [sm_told <Refused> -stanzas] 0] {xsearch $s -get @id}] \
+            [sm_told <Refused> -too_large] [sm_told <Refused> -error]
     } -result {big 1 {{over the 4096}}}
 
-test conn-refused-carries-the-stream-error-condition {a stanza the server ended the stream over is emitted as sm <Refused> with the stream error's condition; a flush refusal carries none} \
+test conn-refused-carries-the-stream-error-condition {a stanza the server ended the stream over goes to -onrefused with the stream error's condition; a flush refusal carries none} \
     {*}$common \
     -body {
         c connect
@@ -435,7 +440,7 @@ test conn-refused-carries-the-stream-error-condition {a stanza the server ended 
         mocksession::event [h] [list type refused node [j message -id forged] op 3 too_large 0 \
             text "stream error: invalid-from" condition invalid-from]
         mocksession::event [h] [list type refused node [j message -id big] op 7 too_large 1 text "over the 4096"]
-        emitted <Refused> -condition
+        sm_told <Refused> -condition
     } -result {invalid-from {}}
 
 # -- failures --------------------------------------------------------------------

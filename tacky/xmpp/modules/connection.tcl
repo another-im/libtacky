@@ -107,6 +107,17 @@
 #                          the JID, -bound-jid tells it (since 1.3.0-rc1)
 #   -resource              Requested resource for binding
 #   -onbound cmd           Called after a fresh bind, before -onready
+#   -onacked cmd           Called with the list of our stanzas the server
+#                          acknowledged (an <a/>, or without SM the answer
+#                          to a ping behind them), as sent: message.tcl
+#                          confirms delivery from it (since 1.3.0; before,
+#                          the host heard sm <Ack> through -emit, redacted)
+#   -onrefused cmd         Called with stanza too_large error condition for
+#                          one of ours dropped unsent: queued while no
+#                          stream was ready and over the next stream's size
+#                          limit (too_large 1), or one the server ended the
+#                          stream over (its stream error's condition); never
+#                          to be acked (since 1.3.0; before, sm <Refused>)
 #   -onautherror cmd       Called with message on SASL/bind failure
 #   -onresourceconflict cmd  Called instead when the bind fails with <conflict/>
 #   -onreplaced cmd        Called when the server ended the stream with
@@ -305,13 +316,12 @@
 # other refusal), conn <Features> -features (the server's post-auth feature
 # namespaces, on every ready and again when the server's own come after
 # it), conn <Bound> -jid (the bound full JID, on
-# every ready, and "" when the stream goes; see bound_jid above), sm <Ack> -stanzas (the stanzas the server
-# just acknowledged, which message.tcl turns into delivery status), and sm
-# <Refused> -stanzas -too_large -error -condition (a stanza queued while no
-# stream was ready that the next stream refused, dropped unsent, or one the
-# server ended the stream over with the stream error -condition, not
-# written again: message.tcl fails its row, too-large when it is over the
-# server's limit, else with the condition).
+# every ready, and "" when the stream goes; see bound_jid above). What the
+# server acknowledged and what was dropped unsent are -onacked's and
+# -onrefused's, the modules' alone (the client's bus: sm <Ack>, <Refused>):
+# message.tcl turns the one into delivery status and fails a row on the
+# other, too-large when it is over the server's limit, else with the
+# condition.
 #
 # A probe that goes unanswered, and a resume the server never answers, are
 # redialled at once: the state goes to `connecting` straight from `connected`
@@ -633,6 +643,12 @@ tacky::type conn {
     # Called after a fresh bind, before -onready. Not on a resume: the
     # session, and the presence sent at bind, are still there.
     option -onbound -default ""
+    # Our stanzas the server acknowledged, as sent: {*}$cmd $stanzas. And
+    # one dropped unsent: {*}$cmd $stanza $tooLarge $error $condition. The
+    # modules' alone; until 1.3.0 the host heard them (sm <Ack>, <Refused>
+    # through -emit, redacted).
+    option -onacked -default ""
+    option -onrefused -default ""
     # Called on SASL/bind failure; receives message string
     option -onautherror -default ""
     # Called when the server rejects the bind with <conflict/>; the handler
@@ -1230,14 +1246,8 @@ tacky::type conn {
                 }
             }
             acked {
-                if {$options(-emit) ne ""} {
-                    # The host hears them too, so they go as the debug
-                    # tap has them (jlog.tcl log_redact_node): a password
-                    # change's new password, a room's password, a form's
-                    # private field and an invitation token taken out (the
-                    # modules read only each stanza's name and id).
-                    {*}$options(-emit) sm <Ack> -stanzas \
-                        [lmap s [dict get $ev stanzas] { log_redact_node $s }]
+                if {$options(-onacked) ne ""} {
+                    {*}$options(-onacked) [dict get $ev stanzas]
                 }
             }
             refused {
@@ -1245,11 +1255,9 @@ tacky::type conn {
                 # (its server's limit smaller than the one it was checked
                 # against), or one the server ended the stream over (the
                 # condition of its stream error): dropped, never to be acked.
-                if {$options(-emit) ne ""} {
-                    {*}$options(-emit) sm <Refused> \
-                        -stanzas [list [log_redact_node [dict get $ev node]]] \
-                        -too_large [dict get $ev too_large] -error [dict get $ev text] \
-                        -condition [dict getdef $ev condition ""]
+                if {$options(-onrefused) ne ""} {
+                    {*}$options(-onrefused) [dict get $ev node] [dict get $ev too_large] \
+                        [dict get $ev text] [dict getdef $ev condition ""]
                 }
             }
             console {

@@ -767,6 +767,18 @@ tacky::type tacky_client {
         }
     }
 
+    # What the server acknowledged (conn -onacked) and what was dropped
+    # unsent (-onrefused), for the modules on the bus (sm <Ack>, <Refused>:
+    # message, iq, this client); the host never hears them (since 1.3.0).
+    method OnAcked {stanzas} {
+        $bus publish sm:<Ack> -stanzas $stanzas
+    }
+
+    method OnRefused {stanza tooLarge error condition} {
+        $bus publish sm:<Refused> -stanzas [list $stanza] -too_large $tooLarge \
+            -error $error -condition $condition
+    }
+
     constructor args {
         # A conn handed over by the account's previous client (HandOver,
         # tacky_type's tier switch): its stream is kept, not dialled again.
@@ -777,6 +789,8 @@ tacky::type tacky_client {
         }
         set callbacks [list \
             -emit [mymethod emit] \
+            -onacked [mymethod OnAcked] \
+            -onrefused [mymethod OnRefused] \
             -onbound [mymethod OnBound] \
             -onready [mymethod OnReady] \
             -onautherror [mymethod OnAuthError] \

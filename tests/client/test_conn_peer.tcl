@@ -28,6 +28,7 @@ set common {
         set _tdisconnect {}
         set _tstanzas {}
         set _temitted {}
+        set _tsm {}
         set _peer_seen 0
         jlog configure -logproc {apply {{msg} {}}}
         conn c \
@@ -36,6 +37,10 @@ set common {
             -connect-timeout 5000 \
             -allow-plain 1 \
             -emit         {apply {{args} {lappend ::_temitted $args}}} \
+            -onacked      {apply {{stanzas} {lappend ::_tsm [list sm <Ack> -stanzas $stanzas]}}} \
+            -onrefused    {apply {{st tl err cond} {
+                lappend ::_tsm [list sm <Refused> -stanzas [list $st] -too_large $tl -error $err -condition $cond]
+            }}} \
             -onbound      {apply {{} {incr ::_tbound}}} \
             -onready      {apply {{resumed} {lappend ::_tready $resumed}}} \
             -onautherror  {apply {{message} {lappend ::_tauth_err $message}}} \
@@ -125,7 +130,7 @@ test connpeer-stanzas-both-ways {a written stanza reaches the peer, the peer's r
         peer send message -from you@127.0.0.1/p -id in1 {j body -body hi}
         until {[llength $::_tstanzas] > 0}
         set acks {}
-        until {[llength [set acks [lsearch -all -inline -index 1 $::_temitted <Ack>]]] > 0}
+        until {[llength [set acks [lsearch -all -inline -index 1 $::_tsm <Ack>]]] > 0}
         list [xsearch [lindex $got 1] -get @id] [xsearch [lindex $::_tstanzas 0] -get @id] \
             [xsearch [lindex [lindex [lindex $acks 0] 3] 0] -get @id]
     } -result {out1 in1 out1}
@@ -262,7 +267,7 @@ test connpeer-drop-then-resume {a dropped connection with autoreconnect comes ba
 # The Tcl SM of legacy-tacky had these as conn-sm-* in test_conn.tcl; the
 # queue is the session's now (sm.tcl, test_session_sm.tcl has the same
 # cases against its own rig), and this is the check that what conn sees --
-# the sm <Ack> emits message.tcl confirms durable sends from, and what the
+# the acks (conn -onacked) message.tcl confirms durable sends from, and what the
 # peer receives -- follows one rule: a queued stanza is either confirmed by
 # an h the server reported or sent again, never quietly dropped and never
 # sent twice.
@@ -270,7 +275,7 @@ test connpeer-drop-then-resume {a dropped connection with autoreconnect comes ba
 # The ids conn has reported as delivered so far.
 proc sm_acked_ids {} {
     set ids {}
-    foreach e $::_temitted {
+    foreach e $::_tsm {
         if {[lrange $e 0 1] ne {sm <Ack>}} continue
         foreach stanza [dict get [lrange $e 2 end] -stanzas] {
             lappend ids [xsearch $stanza -get @id]
@@ -304,6 +309,7 @@ proc two_in_flight_then_drop {} {
     c write [j message -to you@127.0.0.1 -id m2]
     until {[llength [peer_message_ids]] == 2}
     set ::_temitted {}
+    set ::_tsm {}
     set ::_peer_seen [llength [peer events]]
     peer forget
     peer drop 1

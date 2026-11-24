@@ -83,6 +83,12 @@ proc chaos_setup {seed args} {
     tacky_client c -host 127.0.0.1 -port [chaos port] \
         -username me -password secret -resource desk -allow-plain 1 {*}$extra
     c.conn configure -backoff $::chaos_backoff -connect-timeout 15000
+    # sm <Ack> is the modules' alone (conn -onacked), never the host's:
+    # heard on the client's bus, in order among the host's events, for the
+    # events invariant (nothing acked while the link is down).
+    c bus subscribe chaos sm:<Ack> {apply {{args} {
+        lappend ::_emitted [list sm <Ack> {*}$args]
+    }}}
     # In the clear: with OMEMO on (the default for a chat) a send parks until
     # the contact's device list resolves, and this peer has no devices to
     # offer. What is under test is the stream, not the ratchet.

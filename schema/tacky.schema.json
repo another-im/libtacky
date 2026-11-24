@@ -13886,31 +13886,6 @@
         }
       }
     },
-    "sm": {
-      "doc": "XEP-0198 stream management acknowledgements, for the modules.",
-      "scope": "account",
-      "tcl": [],
-      "methods": {},
-      "events": {
-        "Ack": {
-          "doc": "The server acknowledged stanzas (for the modules).",
-          "since": "0.18.0-alpha1",
-          "args": {
-            "stanzas": {"type": "string", "doc": "The stanzas acknowledged, as the debug tap shows them (since 1.2.1): a <password/> (a password change's new one, a room's), a form's private field, a password attribute and an xmpp: URI's invitation token taken out."}
-          }
-        },
-        "Refused": {
-          "doc": "A stanza queued while no stream was ready that the next stream refused when it flushed, dropped unsent and never to be acknowledged (for the modules): message fails its row with fail_reason `too-large` when it is over that server's XEP-0478 limit. Since 1.2.0 also a stanza the server ended a stream over (a stream error naming what a stanza said: `invalid-from`, `policy-violation`, `not-well-formed`, ...; RFC 6120 4.9.3): the one written last before the error, or one still unacknowledged across two such errors, is taken off stream management's queue and not written again on the next stream; message fails its row with the condition as fail_reason. Not a `policy-violation` whose text names unacknowledged stanzas (ejabberd's \"Too many unacked stanzas\", its max_ack_queue): that is about the server's queue to us, not about anything we wrote, so nothing is refused and the whole queue is replayed.",
-          "since": "1.2.0",
-          "args": {
-            "condition": {"type": "string", "doc": "Since 1.2.0: the server's stream error condition when the stream was ended over the stanza, else ''."},
-            "error": {"type": "string", "doc": "The refusal, as `send` would have answered it."},
-            "stanzas": {"type": "string", "doc": "The stanza, its secrets taken out as in `<Ack>`."},
-            "too_large": {"type": "string", "doc": "1 when the stanza is over the server's limit, else 0."}
-          }
-        }
-      }
-    },
     "spaces": {
       "doc": "XEP-0503 Server-side Spaces, since 1.2.0 (reserved at 0.9.9-alpha6): named groups of rooms kept as pubsub nodes (pubsub#type urn:xmpp:spaces:0) on the account's server's pubsub service (pubsub.<domain>), as communities. A space's JID is SERVICE/NODE, the service's JID with the node as its resource; the methods take the node's xmpp: URI (xmpp:service?;node=NODE) too. Since 1.3.0 the account's spaces are kept up to date by their nodes' notifications, other services' spaces are browsed, and a room's claimed space is checked against the space's items (ChatEntry.space_verified). A refusal is the service's, in words; nothing is advertised.",
       "scope": "account",
