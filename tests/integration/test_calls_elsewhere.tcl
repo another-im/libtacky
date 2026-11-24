@@ -101,7 +101,11 @@ namespace eval ::test::calls_elsewhere_int {
         foreach m [dict get [$c message messagestore get latest $peer] messages] {
             set k [dict getdef $m content {}]
             if {[dict getdef $k type ""] ne "call" || [dict getdef $k sid ""] ne $sid} continue
-            lappend out [list [dict get $k state] [dict get $k direction]]
+            # A decline made on another device of ours (since 1.3.0-rc2)
+            # names it: {declined in other_device}.
+            set row [list [dict get $k state] [dict get $k direction]]
+            if {[dict getdef $k reason ""] eq "other_device"} { lappend row other_device }
+            lappend out $row
         }
         return $out
     }
@@ -131,7 +135,7 @@ namespace eval ::test::calls_elsewhere_int {
     }
 
     test calls-elsewhere-int-live-decline-on-the-pc-stops-the-phone \
-        {both devices online: the PC declines, the phone (ringing) stops at once on the reject's carbon, its row other_device; Romeo hears declined} \
+        {both devices online: the PC declines, the phone (ringing) stops at once on the reject's carbon, its row declined on another device; Romeo hears declined} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -143,7 +147,7 @@ namespace eval ::test::calls_elsewhere_int {
             waitUntil {![holds $p $sid]} 5000
             waitUntil {[llength [rows $p $ROMEO $sid]]} 5000
             list [rows $p $ROMEO $sid] [rows [tacky client $JULIET] $ROMEO $sid]
-        } -result {{{other_device in}} {{declined in}}}
+        } -result {{{declined in other_device}} {{declined in}}}
 
     test calls-elsewhere-int-live-answer-on-the-pc-stops-the-phone \
         {both devices online: the PC answers, the phone (ringing) stops on the proceed's carbon, its row other_device} \
@@ -162,7 +166,7 @@ namespace eval ::test::calls_elsewhere_int {
         } -result {{other_device in}}
 
     test calls-elsewhere-int-a-phone-off-the-stream-reads-the-pcs-answer-from-the-archive \
-        {the phone off the stream when the call came (the propose went to the PC alone), the PC declines; the phone's next session reads both from the archive and ends the call as other_device without ringing} \
+        {the phone off the stream when the call came (the propose went to the PC alone), the PC declines; the phone's next session reads both from the archive and ends the call as declined on another device without ringing} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -172,7 +176,7 @@ namespace eval ::test::calls_elsewhere_int {
             set p [phone]
             waitUntil {[llength [rows $p $ROMEO $sid]]} 15000
             list [rows $p $ROMEO $sid] [holds $p $sid]
-        } -result {{{other_device in}} 0}
+        } -result {{{declined in other_device}} 0}
 
     test calls-elsewhere-int-a-phone-off-the-stream-reads-the-callers-retract \
         {the phone off the stream, Romeo gives up before anyone answers; the phone's next session reads the propose and the retract and logs a missed call, ringing nothing} \
@@ -197,7 +201,7 @@ namespace eval ::test::calls_elsewhere_int {
             tacky calls reject -acc $JULIET -sid $sid
             waitUntil {![holds $p $sid]} 5000
             rows $p $ROMEO $sid
-        } -result {{other_device in}}
+        } -result {{declined in other_device}}
 
     # The account's calls on every device (calls ObserveSibling; the user,
     # 2026-11-24: "I call from the iPhone and the call is cancelled: never
@@ -297,7 +301,7 @@ namespace eval ::test::calls_elsewhere_int {
         } -result {{{missed in}} 0}
 
     test calls-elsewhere-int-a-phone-off-the-stream-reads-an-old-call-the-pc-declined \
-        {the phone off the stream longer than a ring: the PC declined Romeo's call; the phone's next session logs it as taken elsewhere} \
+        {the phone off the stream longer than a ring: the PC declined Romeo's call; the phone's next session logs it as declined on another device} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -313,5 +317,5 @@ namespace eval ::test::calls_elsewhere_int {
             } finally {
                 set ::tacky_calls::RING_TIMEOUT_MS $ring
             }
-        } -result {{{other_device in}} 0}
+        } -result {{{declined in other_device}} 0}
 }

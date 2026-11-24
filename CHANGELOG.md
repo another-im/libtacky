@@ -20,7 +20,11 @@ Fixes
   the stream (older than a ring), is a row in the chat's history here too
   (`content.type` call): an outgoing call from the other device cancelled,
   declined, unanswered or ended with its length; an incoming one answered
-  or declined elsewhere `other_device`; one nobody took missed. Filed
+  elsewhere `other_device`; one nobody took missed.
+- A call another device of ours declined reads as declined: the ring
+  here ends `declined` (it was `other_device`, "answered elsewhere"), and
+  its row is `declined` with the reason `other_device`, live, from the
+  archive and for a Matrix call's `m.call.reject` alike. Filed
   from the XEP-0353 messages, live from their carbons and later from the
   archive; nothing rings, and a call already logged gets no second row.
 

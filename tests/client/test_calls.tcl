@@ -193,6 +193,16 @@ test calls-reject-declines {reject answers <reject>, ends the call and forgets i
             [lindex [calls_events] end]
     } -result {{reject tk-in5} 0 {<Ended> -sid tk-in5 -outcome declined -direction in -duration_ms 0 -video 0}}
 
+proc calls_logged_reason {peerBare sid} {
+    foreach m [dict get [c message messagestore get latest $peerBare] messages] {
+        set c [dict get $m content]
+        if {[dict get $c type] eq "call" && [dict get $c sid] eq $sid} {
+            return [dict get $c reason]
+        }
+    }
+    return ""
+}
+
 # -- Multi-device carbons --
 
 test calls-proceed-by-sibling-ends-ring {another of our resources answering stops our ring} \
@@ -205,15 +215,18 @@ test calls-proceed-by-sibling-ends-ring {another of our resources answering stop
             [lindex [calls_events] end]
     } -result {0 {<Ended> -sid tk-in6 -outcome other_device -direction in -duration_ms 0 -video 0}}
 
-test calls-reject-by-sibling-ends-ring {another of our resources declining stops our ring} \
+test calls-reject-by-sibling-ends-ring {another of our resources declining stops our ring: declined, the row's reason other_device} \
     {*}$calls_env -body {
         c.conn feed [calls_jmi_in propose tk-in7 $::PEER]
         c.conn clear
         c.conn feed [calls_jmi_in reject tk-in7 user@test.example.com/desktop]
         list \
             [dict exists [calls_state] tk-in7] \
-            [lindex [calls_events] end]
-    } -result {0 {<Ended> -sid tk-in7 -outcome other_device -direction in -duration_ms 0 -video 0}}
+            [lindex [calls_events] end] \
+            [calls_logged peer@example.com] \
+            [calls_logged_reason peer@example.com tk-in7] \
+            [llength [c.conn get_written]]
+    } -result {0 {<Ended> -sid tk-in7 -outcome declined -direction in -duration_ms 0 -video 0} {{declined in 0 0 tk-in7}} other_device 0}
 
 # -- XEP-0353 details --
 
@@ -426,12 +439,12 @@ test calls-carbon-of-a-sibling-proceed-ends-the-ring {a sent carbon of another d
             [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]
     } -result {0 <Ended> other_device}
 
-test calls-carbon-of-a-sibling-reject-ends-the-ring {a sent carbon of another device's reject stops our ring as other_device} \
+test calls-carbon-of-a-sibling-reject-ends-the-ring {a sent carbon of another device's reject stops our ring as declined (elsewhere)} \
     {*}$calls_env -body {
         c.conn feed [calls_jmi_in propose tk-cb2 $::PEER]
         c.conn feed [calls_carbon sent [calls_jmi_out reject tk-cb2 user@test.example.com/desktop $::PEER]]
         dict get [lrange [lindex [calls_events] end] 1 end] -outcome
-    } -result other_device
+    } -result declined
 
 test calls-carbon-of-a-retract-to-a-sibling-is-not-ours {the peer's retract to the sibling that proceeded late, carboned to us, does not end the call we took} \
     {*}$calls_env -body {
@@ -833,15 +846,6 @@ test calls-ring-times-out-as-missed {an incoming call nobody answers rings out a
     } -result {{{missed in 0 0 tk-log5}} 1 {reject tk-log5} peer@example.com/phone timeout 0}
 
 # The reason a call's row keeps beside its state (calls_logged leaves it out).
-proc calls_logged_reason {peerBare sid} {
-    foreach m [dict get [c message messagestore get latest $peerBare] messages] {
-        set c [dict get $m content]
-        if {[dict get $c type] eq "call" && [dict get $c sid] eq $sid} {
-            return [dict get $c reason]
-        }
-    }
-    return ""
-}
 
 # -- One call at a time: a propose while any call is up is turned away busy --
 
@@ -1184,15 +1188,15 @@ test calls-archive-a-call-taken-by-another-device-ends-without-ringing {the arch
             [calls_logged peer@example.com]
     } -result {{{<Ended> -sid tk-ar1 -outcome other_device -direction in -duration_ms 0 -video 0}} 0 0 {{other_device in 0 0 tk-ar1}}}
 
-test calls-archive-the-end-in-an-earlier-page-than-the-propose {a newest-first walk reads our other device's reject before the propose: the call still ends as other_device, never rings} \
+test calls-archive-the-end-in-an-earlier-page-than-the-propose {a newest-first walk reads our other device's reject before the propose: the call still ends, declined elsewhere, never rings} \
     {*}$calls_env -body {
         c.conn clear
         c.calls ObserveArchive [list \
             [calls_archived [calls_jmi_out reject tk-ar2 user@test.example.com/desktop $::PEER] 3]]
         c.calls ObserveArchive [list \
             [calls_archived [calls_propose_to_bare tk-ar2 $::PEER] 9]]
-        list [calls_events] [llength [c.conn get_written]]
-    } -result {{{<Ended> -sid tk-ar2 -outcome other_device -direction in -duration_ms 0 -video 0}} 0}
+        list [calls_events] [llength [c.conn get_written]] [calls_logged_reason peer@example.com tk-ar2]
+    } -result {{{<Ended> -sid tk-ar2 -outcome declined -direction in -duration_ms 0 -video 0}} 0 other_device}
 
 test calls-archive-a-call-the-caller-took-back-is-missed {the archive's propose and the caller's retract to our bare JID: missed at once, on the bus as calls:<Missed>, never rung} \
     {*}$calls_env -body {
@@ -1428,6 +1432,24 @@ test calls-archive-an-old-call-taken-by-another-device-is-logged {an hour-old pr
             [calls_archived [calls_jmi_out finish tk-ah3 $::PEER $::SIB] 3500]]
         list [calls_logged peer@example.com] [calls_events]
     } -result {{{other_device in 0 0 tk-ah3}} {}}
+
+test calls-archive-an-old-call-declined-by-another-device-is-logged {an hour-old propose our other device declined: declined, reason other_device, nothing rung} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ah6 $::PEER] 3620] \
+            [calls_archived [calls_jmi_out reject tk-ah6 $::SIB $::PEER] 3615]]
+        list [calls_logged peer@example.com] [calls_logged_reason peer@example.com tk-ah6] \
+            [calls_events] [llength [c.conn get_written]]
+    } -result {{{declined in 0 0 tk-ah6}} other_device {} 0}
+
+test calls-sibling-live-decline-of-a-call-not-rung-here-is-logged {a call that never rang here (the propose before this session), our other device's reject carbon after the archive's propose: declined elsewhere} \
+    {*}$calls_env -body {
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ah7 $::PEER] 3620]]
+        c.conn feed [calls_carbon sent [calls_jmi_out reject tk-ah7 $::SIB $::PEER]]
+        list [calls_logged peer@example.com] [calls_logged_reason peer@example.com tk-ah7] [calls_events]
+    } -result {{{declined in 0 0 tk-ah7}} other_device {}}
 
 test calls-archive-an-old-call-declined-here-is-logged {an hour-old propose this device declined (a run before a restart that left no row): declined} \
     {*}$calls_env -body {

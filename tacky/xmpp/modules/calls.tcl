@@ -45,7 +45,8 @@
 # -outcome names how it ended: ended (connected, then hung up; -duration_ms
 # is the connected time), missed (incoming, nobody here answered), unanswered
 # (outgoing, the peer never answered), declined (incoming: by us; outgoing: by
-# the peer), failed, other_device (a sibling device of ours took or ended
+# the peer; the record's reason other_device when another device of ours
+# declined it), failed, other_device (a sibling device of ours took or ended
 # it). The same record goes into the peer's chat as a history row through
 # `message log_call`, whose content is {type call state direction duration_ms
 # video sid reason}: what a front end draws as "Outgoing call, 3 min" or
@@ -680,11 +681,13 @@ snit::type tacky_calls {
     #   missed       incoming, and nobody here answered (caller gave up, or
     #                it rang out)
     #   unanswered   outgoing, and the peer never answered
-    #   declined     incoming: we declined; outgoing: the peer declined
+    #   declined     incoming: we declined (reason other_device: another
+    #                device of ours did); outgoing: the peer declined
     #   failed       media or negotiation failed, here or at the peer (a
     #                terminate or finish naming one of FAULTS), or the
     #                stream went away
-    #   other_device another device of ours took, or ended, the call
+    #   other_device another device of ours took, or ended, the call (one
+    #                it turned away is declined, reason other_device)
     # <Ended> (or <Failed>) carries it, and the chat keeps a row of it
     # through message log_call, so history reads "Outgoing call, 3 min" or
     # "Missed call" the way Dino's does. A call that never rang here
@@ -722,7 +725,7 @@ snit::type tacky_calls {
         # it is over with <finish/>, so every device of both -- and the
         # archive -- knows the call ended, whoever tore it down. A call
         # another device of ours took is that device's to finish.
-        if {[dict get $call jingle] && $outcome ne "other_device"
+        if {[dict get $call jingle] && $outcome ne "other_device" && $reason ne "other_device"
                 && [dict get $call group] eq ""
                 && [jid resource [dict get $call peer]] ne ""} {
             set why [expr {$outcome eq "failed" ? "connectivity-error" : "success"}]
@@ -3013,11 +3016,12 @@ snit::type tacky_calls {
         set myJid [$client cget -jid]
         set myBare [jid bare $myJid]
 
-        # Another of our devices took the call from underneath us while
-        # we were ringing — drop locally.
+        # Another of our devices turned the call away while we were
+        # ringing: drop locally, a decline of ours made elsewhere
+        # (declined, reason other_device; its proceed is other_device).
         if {$state eq "ringing" && [jid bare $from] eq $myBare \
                 && $from ne $myJid} {
-            $self Finish $sid other_device
+            $self Finish $sid declined other_device
             return
         }
         # Caller side: callee declined our propose, or lost it to the
@@ -3125,6 +3129,14 @@ snit::type tacky_calls {
             if {$fwd eq ""} continue
             set msg [lindex [xsearch $fwd message] 0]
             if {$msg eq "" || [xsearch $msg -get @type] eq "groupchat"} continue
+            # A catch-up's page is mostly not calls: the JMI child first,
+            # before the stamp and the addresses are read.
+            set jmi ""
+            foreach action {propose proceed accept reject retract finish} {
+                set child [xsearch $msg $action -ns $ns -get node]
+                if {$child ne ""} { set jmi [list $action $child]; break }
+            }
+            if {$jmi eq ""} continue
             # The archive's stamp, on the server's clock, against now on
             # ours: moved by the offset as known (FromServerClock). Read as
             # written, with none: a propose then skipped for its age has
@@ -3140,12 +3152,8 @@ snit::type tacky_calls {
             if {![jid valid $from]} continue
             # Whatever its age, the account's call history (ObserveSibling),
             # read once this page's rings and ends are settled below.
-            foreach action {propose proceed accept reject retract finish} {
-                set child [xsearch $msg $action -ns $ns -get node]
-                if {$child eq ""} continue
-                lappend history [list $action $child $from $to [expr {min($stamp, $now)}] $msg]
-                break
-            }
+            lassign $jmi action child
+            lappend history [list $action $child $from $to [expr {min($stamp, $now)}] $msg]
             # As a propose in the flush is judged (StaleLimitUs): the ring,
             # plus the skew until this session's offset is in. A server that
             # keeps no propose offline (the ejabberd rig, no mod_offline)
@@ -3175,7 +3183,11 @@ snit::type tacky_calls {
                     # the call is ours, not another device's, and its row,
                     # if any, is written (the r14 review's M2).
                     set end [list self ""]
-                } elseif {$own && $action in {proceed accept reject}} {
+                } elseif {$own && $action eq "reject"} {
+                    # Another device of ours turned it away: declined
+                    # there, reason other_device.
+                    set end [list declined other_device]
+                } elseif {$own && $action in {proceed accept}} {
                     set end [list other_device ""]
                 } elseif {!$own && $action eq "finish"} {
                     set end [list other_device ""]
@@ -3289,7 +3301,8 @@ snit::type tacky_calls {
     #     <finish/> after the peer's <proceed/> ended with the span between
     #     them (failed for a fault, FAULTS), without one unanswered;
     #   incoming (the peer's propose): our other device's <proceed/>,
-    #     <accept/> or <reject/> other_device, as the ring here ends live;
+    #     <accept/> other_device, its <reject/> declined with reason
+    #     other_device, as the ring here ends live;
     #     this device's own <reject/> declined, its <proceed/> and a
     #     <finish/> ended; the caller's <retract/> missed (one to a sibling's
     #     full JID after another of ours proceeded is that sibling's).
@@ -3348,8 +3361,10 @@ snit::type tacky_calls {
             reject {
                 if {$own} {
                     dict set e dir in
-                    set outcome [expr {[jid norm $from] eq [jid norm $myJid] ? "declined" : "other_device"}]
-                    dict set e end [list $outcome "" $at]
+                    # This device's own (before a restart) plain, another
+                    # device's declined there (reason other_device).
+                    set why [expr {[jid norm $from] eq [jid norm $myJid] ? "" : "other_device"}]
+                    dict set e end [list declined $why $at]
                 } else {
                     dict set e dir out
                     set why [lindex [xsearch $child reason * -get tag] 0]
