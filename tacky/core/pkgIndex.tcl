@@ -18,3 +18,6 @@ package ifneeded tacky::core::keyring 0.2 [list source [file join $dir keyring.t
 # What this build carries (build.tcl): the end-to-end encryption protocols
 # built in, since 1.3.0.
 package ifneeded tacky::core::build 0.1 [list source [file join $dir build.tcl]]
+# snit's type language over TclOO (type.tcl): what the backend's types are
+# defined with since 2026-11-20.
+package ifneeded tacky::core::type 0.1 [list source [file join $dir type.tcl]]
