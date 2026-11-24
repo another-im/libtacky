@@ -302,6 +302,121 @@ test perf-q07-many-rows-since-the-mark-read-the-chat-by-its-key \
             [dict get $many full] [lsort [dict get $many authors]]
     } -result {0 room@muc.example.com/b 1 {room@muc.example.com/a room@muc.example.com/b}}
 
+# The statements authorsSince runs, planned: no index (an id index would
+# sort every row for the mark, the chat's key would read the chat) and no
+# sort for an order, whatever statistics the store gathered (the
+# DISTINCT over the new rows alone may sort them).
+test perf-q07-the-incremental-read-walks-rowids-alone \
+    {the mark and the rows since it are read by rowid, never through an index or a sort} \
+    {*}$q_common -body {
+        q_fill alice@example.com 50
+        q_fill bob@example.com 50
+        [q_db] eval ANALYZE
+        set mark [dict get [store authorsSince alice@example.com ""] mark]
+        foreach i {1 2 3} {
+            store store [list [q_msg timestamp [expr {5000000000 + $i}] server_id new$i]]
+        }
+        [q_db] trace {apply {{sql} { lappend ::q_sqls $sql }}}
+        set ::q_sqls {}
+        try {
+            set got [store authorsSince alice@example.com $mark]
+        } finally {
+            [q_db] trace {}
+        }
+        set plans {}
+        foreach sql $::q_sqls {
+            if {![string match -nocase "*SELECT*rowid*" $sql]} continue
+            lappend plans [join [[q_db] eval "EXPLAIN QUERY PLAN $sql"] " "]
+        }
+        list [dict get $got full] [dict get $got authors] [llength $plans] \
+            [lsearch -all -inline -regexp $plans {INDEX|TEMP B-TREE FOR ORDER}]
+    } -result {0 alice@example.com/phone 3 {}}
+
+# Leaving a room leaves no occupant to go: its kept senders go with our
+# own leave and with the room's end, not with the involuntary <Left> muc
+# tells every room on a fresh, non-resumed stream (each is joined again).
+proc q07_written_after {how} {
+    set acc user@test.example.com
+    set room room@muc.example.com
+    $::_client message messagestore store [list [dict create timestamp 1000000 chat_jid $room?join \
+        from_jid $room/talker from_resource "" body hi server_id s0 own_id "" raw_xml "" server_status ""]]
+    tacky author get -acc $acc -chat $room?join
+    set v [$::_client author info vars Written]
+    $::_client emit muc <Presence> -jid $room -nick lurker -occupant {}
+    $::_client emit muc <Unavailable> -jid $room -nick lurker -reason "" -codes {} -occupant {}
+    set kept [dict exists [set $v] $room?join]
+    $::_client emit muc <Presence> -jid $room -nick lurker -occupant {}
+    switch -- $how {
+        involuntary { $::_client emit muc <Left> -jid $room -nick me -involuntary 1 -codes {} }
+        own         { $::_client emit muc <Left> -jid $room -nick me -involuntary 0 -codes {} }
+        destroyed   { $::_client emit muc <Destroyed> -jid $room -altRoom "" -reason "" }
+    }
+    set after [dict exists [set $v] $room?join]
+    $::_client emit muc <Presence> -jid $room -nick lurker2 -occupant {}
+    $::_client emit muc <Unavailable> -jid $room -nick lurker2 -reason "" -codes {} -occupant {}
+    list $kept $after [dict exists [set $v] $room?join] \
+        [lsort [dict keys [tacky author get -acc $acc -chat $room?join]]]
+}
+
+test perf-q07-an-involuntary-leave-keeps-the-kept-senders \
+    {the senders kept for a room's leaves stay across an involuntary <Left> (a fresh stream's), so the rejoin's leaves read only the rows since} \
+    {*}$q_author_common -body {
+        q07_written_after involuntary
+    } -result {1 1 1 room@muc.example.com/talker}
+
+test perf-q07-our-own-leave-drops-the-kept-senders \
+    {the senders kept for a room's leaves are dropped when we leave it ourselves, and read again after a new join} \
+    {*}$q_author_common -body {
+        q07_written_after own
+    } -result {1 0 1 room@muc.example.com/talker}
+
+test perf-q07-a-destroyed-room-drops-the-kept-senders \
+    {the senders kept for a room's leaves are dropped when the room is destroyed} \
+    {*}$q_author_common -body {
+        q07_written_after destroyed
+    } -result {1 0 1 room@muc.example.com/talker}
+
+# authorsSince reads a chat's rows above its mark: a row that entered the
+# chat by an UPDATE (a chat_jid, from_jid or kind set on an older row)
+# would never be read. None may once the store is open: every literal
+# `UPDATE chat_message` in the sources, its SET list checked. The scan sees
+# literal statements only; the one exception, the one-time JID migration
+# (storage MigrateJids: MergeAccounts and RekeyColumn), re-keys account_id,
+# chat_jid and from_jid through SQL it builds, and runs as the store opens,
+# before any author has a mark.
+test perf-q07-no-update-moves-a-row-into-a-chat \
+    {no literal UPDATE of chat_message in the sources sets a row's chat, sender, kind or account (the JID migration at open, built SQL, is not scanned)} \
+    -body {
+        set root [file normalize [file join [file dirname [info script]] .. .. tacky]]
+        set files [list]
+        set dirs [list $root]
+        while {[llength $dirs]} {
+            set dirs [lassign $dirs d]
+            lappend dirs {*}[glob -nocomplain -type d -directory $d *]
+            lappend files {*}[glob -nocomplain -type f -directory $d *.tcl]
+        }
+        set bad {}
+        set seen 0
+        foreach f $files {
+            set fd [open $f]
+            set text [read $fd]
+            close $fd
+            set upper [string toupper $text]
+            foreach at [regexp -all -indices -inline \
+                    {UPDATE\s+(?:OR\s+[A-Z]+\s+)?CHAT_MESSAGE\M} $upper] {
+                set from [expr {[lindex $at 1] + 1}]
+                set to [string first WHERE $upper $from]
+                if {$to < 0} { set to [string length $upper] }
+                set set [string range $text $from [expr {$to - 1}]]
+                incr seen
+                if {[regexp -nocase {\m(chat_jid|from_jid|kind|account_id)\s*=} $set]} {
+                    lappend bad [file tail $f] [string trim $set]
+                }
+            }
+        }
+        list [expr {$seen > 10}] $bad
+    } -result {1 {}}
+
 # Q08: the media browser
 
 test perf-q08-one-chats-media-reads-that-chat-alone \
@@ -354,5 +469,82 @@ test perf-q09-loose-captions-read-the-attach-to-index-not-the-chat \
         }
         list [q_flat {*}$sizes] $got
     } -result {flat {{the caption}}}
+
+# Q10: the ids a shown row goes by (its reactions)
+
+test perf-q10-a-page-does-not-walk-the-chats-aliases \
+    {a page costs the same beside 3,000 correction aliases in the chat as beside 30, and a reaction filed under a correction's id still shows} \
+    {*}$q_common -body {
+        set out {}
+        set sizes {}
+        foreach n {30 3000} {
+            set chat a$n@example.com
+            q_fill $chat 20
+            set account [set [store info vars account]]
+            # Aliases of other messages (corrections of rows no page shows),
+            # and one of the newest row, under which a reaction is filed.
+            [q_db] eval {
+                WITH RECURSIVE k(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM k WHERE i + 1 < $n)
+                INSERT INTO message_alias (account_id, chat_jid, alias_id, target_id)
+                SELECT $account, $chat, 'fix' || i, 'gone' || i FROM k
+            }
+            store addAlias $chat corr $chat-s19
+            store applyReaction $chat corr bob@example.com Bob 0 {+1} 2000000000
+            set page {}
+            lappend sizes [q_ops [q_db] { set page [store get latest $chat 20] }]
+            set newest [lindex [dict get $page messages] end]
+            lappend out [llength [dict get $page messages]] [dict get $newest reactions]
+        }
+        list {*}$out [q_flat {*}$sizes]
+    } -result {20 {+1 {reactors Bob mine 0}} 20 {+1 {reactors Bob mine 0}} flat}
+
+# The query plans (EXPLAIN QUERY PLAN's detail column, joined by " | ") of
+# the statements $script runs on $db that read $table, in order: the SQL
+# the methods run, as test_perf_u.tcl's u_plans takes it.
+proc q_plans {db table script} {
+    set ::q_sql {}
+    $db trace {apply {{sql} { lappend ::q_sql $sql }}}
+    try {
+        uplevel 1 $script
+    } finally {
+        $db trace {}
+    }
+    set out {}
+    foreach sql $::q_sql {
+        if {![regexp "FROM $table\\M" $sql]} continue
+        set plan {}
+        $db eval "EXPLAIN QUERY PLAN $sql" r { lappend plan $r(detail) }
+        lappend out [join $plan " | "]
+    }
+    return $out
+}
+
+test perf-q10-the-aliases-are-read-by-their-target \
+    {a page's and aliasesOf's reads of a row's aliases are probes of message_alias_target, made again on a file without it} -body {
+        set dir [file join [temporaryDirectory] perf-q10-[pid]]
+        file delete -force $dir
+        file mkdir $dir
+        set path [file join $dir m.db]
+        tacky_store create q_file -path $path
+        [q_file db] eval {DROP INDEX IF EXISTS message_alias_target}
+        q_file destroy
+        tacky_store create q_file -path $path
+        tacky_messagestore create store -store q_file -account [q_file account_id juliet@example.com]
+        try {
+            q_fill c@example.com 3
+            store addAlias c@example.com corr c@example.com-s2
+            store applyReaction c@example.com corr bob@example.com Bob 0 {+1} 2000000000
+            set plans [q_plans [q_db] message_alias {
+                store get latest c@example.com 3
+                store aliasesOf c@example.com c@example.com-s2
+            }]
+        } finally {
+            store destroy
+            q_file destroy
+            file delete -force $dir
+        }
+        list [expr {[llength $plans] >= 2}] [lsearch -all -inline -not -glob $plans \
+            "*USING INDEX message_alias_target (account_id=? AND chat_jid=? AND target_id=?)*"]
+    } -result {1 {}}
 
 cleanupTests

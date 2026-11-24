@@ -1048,6 +1048,7 @@ namespace eval ::tacky::core::wire {
         message/goto_reply {limit int}
         message/history {after int before int limit int}
         message/media {before int limit int}
+        message/own_read {count bool}
         message/p2p_target {size int}
         message/resend {plaintext bool}
         message/search {before int limit int}

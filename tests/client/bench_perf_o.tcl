@@ -26,11 +26,21 @@ namespace eval ::bencho {
     variable MEMBERS {}
     variable answered
     array set answered {}
+    # 1: the fake server's replies wait in `queue` for `trickle`, which
+    # feeds them one per turn of the event loop.
+    variable trickle 0
+    variable queue {}
 
     snit::type probe {
         option -client -default ""
         method written {} { return [$options(-client) conn get_written] }
-        method feed {stanza} { $options(-client) conn feed $stanza }
+        method feed {stanza} {
+            if {$::bencho::trickle} {
+                lappend ::bencho::queue $stanza
+            } else {
+                $options(-client) conn feed $stanza
+            }
+        }
         method clear {} { $options(-client) conn clear }
     }
 
@@ -129,6 +139,31 @@ namespace eval ::bencho {
         }
     }
 
+    # As settle, the server's replies fed one at a time with the event loop
+    # run after each: every reply read on its own.
+    proc trickle {} {
+        variable trickle 1
+        variable queue {}
+        try {
+            for {set i 0} {$i < 1000} {incr i} {
+                set n [answerAll]
+                update
+                if {![llength $queue]} {
+                    if {$n == 0} return
+                    continue
+                }
+                set q $queue
+                set queue {}
+                foreach r $q {
+                    c conn feed $r
+                    update
+                }
+            }
+        } finally {
+            set trickle 0
+        }
+    }
+
     proc presence {nick real affil {self 0}} {
         variable ROOM
         j presence -from $ROOM/$nick {
@@ -201,6 +236,38 @@ perf::case O01 {join a private room, its trust list and status told on the way -
     foreach p $::bencho::occ { c conn feed $p }
     c conn feed [::bencho::presence me user@test.example.com/res owner 1]
     ::bencho::settle
+} {
+    ::bencho::down
+}
+
+# O01w: the same join at its worst for the idle flush: the event loop runs
+# after every presence and every reply of the server (its device lists),
+# as when each arrives in a read of its own, so no two arrivals share a
+# flush. O01 feeds them all and runs the loop once: its best case, one
+# flush.
+perf::case O01w {join a private room, the loop run after every arrival -- N = room members (3 devices each)} \
+    {small 20 big 300 insane 3000} {
+    ::bencho::up
+    set ::bencho::MEMBERS [list $::bencho::JBARE owner]
+    for {set i 0} {$i < $n} {incr i} {
+        set jid m$i@verona.lit
+        lappend ::bencho::MEMBERS $jid member
+        srv put $jid [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list 1$i 2$i 3$i]]
+    }
+    set ::bencho::occ {}
+    for {set i 0} {$i < $n} {incr i} {
+        lappend ::bencho::occ [::bencho::presence m$i m$i@verona.lit/r member]
+    }
+} {
+    ::bencho::enter $::bencho::PRIVATE
+    foreach p $::bencho::occ {
+        c conn feed $p
+        update
+    }
+    c conn feed [::bencho::presence me user@test.example.com/res owner 1]
+    update
+    ::bencho::trickle
 } {
     ::bencho::down
 }

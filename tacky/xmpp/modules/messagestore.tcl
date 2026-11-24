@@ -1333,9 +1333,11 @@ snit::type tacky_messagestore {
 
     # The chats holding a pending row of ours with this own id (a stanza
     # the session refused after it was queued names no chat of its own).
+    # By chat_message_pending: for the DISTINCT the planner walked the
+    # account's key in chat order instead, every row of the account.
     method pendingChatsOf {ownId} {
         if {$ownId eq ""} { return {} }
-        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+        Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_pending
             WHERE account_id=$account AND own_id != '' AND own_id=$ownId
               AND kind='message' AND server_status='pending'}
     }
@@ -1407,7 +1409,17 @@ snit::type tacky_messagestore {
     }
 
     # The stamp of the newest message of ours in $chatJid, "" for none.
+    # A chat with none is told so by chat_message_own_id first: the walk
+    # down the chat's key below stops at our newest message, but with none
+    # it read the whole chat, and a chat with no read point and nothing of
+    # ours (a room only read) is asked again for every archive page
+    # (message.tcl's read-point seeding).
     method newestOwnTs {chatJid} {
+        if {![llength [Hinted eval $db {SELECT 1 FROM chat_message INDEXED BY chat_message_own_id
+                WHERE account_id=$account AND chat_jid=$chatJid AND own_id != ''
+                  AND kind='message' LIMIT 1}]]} {
+            return ""
+        }
         One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND own_id != '' ORDER BY timestamp DESC LIMIT 1}
@@ -1734,15 +1746,17 @@ snit::type tacky_messagestore {
         return $urls
     }
 
-    # Of $urls, those no live row of the account shows, once each. A few
-    # are asked one by one (showsUrl); many -- a large delete's -- in one
-    # pass over the account's rows with files, each attachment's values
-    # looked up among them, where a query per url read the whole account
-    # each time (the review of 2026-11-07, M2: seconds for 1,500 files).
-    method UnshownUrls {urls} {
+    # Of $urls, those no live row of the account shows, once each, sorted.
+    # Up to $few are asked one by one (showsUrl, which finds a url inside a
+    # longer one too); more -- a large delete's, or any purgeKept's, which
+    # passes 0 -- in one pass over the account's rows with files, each
+    # attachment's values looked up among them (a value equal to the url),
+    # where a query per url read the whole account each time (the review
+    # of 2026-11-07, M2: seconds for 1,500 files).
+    method UnshownUrls {urls {few 8}} {
         set cand {}
         foreach u $urls { if {$u ne ""} { dict set cand $u 1 } }
-        if {[dict size $cand] <= 8} {
+        if {[dict size $cand] <= $few} {
             set out {}
             foreach u [lsort [dict keys $cand]] {
                 if {![$self showsUrl $u]} { lappend out $u }
@@ -2808,7 +2822,9 @@ snit::type tacky_messagestore {
                     if {$u ne ""} { dict set cand $u 1 }
                 }
             }
-            set urls [$self UnshownUrlsExact [dict keys $cand]]
+            # One pass, each url looked up among the attachments' values
+            # (deleteRows' test), not searched for in every row's column.
+            set urls [$self UnshownUrls [dict keys $cand] 0]
             $db eval {DELETE FROM message_revision WHERE account_id=$account}
             $db eval {DELETE FROM message_archive WHERE account_id=$account}
             set purged [$db changes]
@@ -2821,32 +2837,6 @@ snit::type tacky_messagestore {
     method showsUrl {url} {
         $db exists {SELECT 1 FROM chat_message WHERE account_id=$account
             AND retracted=0 AND instr(attachments, $url) > 0}
-    }
-
-    # Of $urls (distinct, none ""), those showsUrl says no live row shows,
-    # in their order. One pass over the account's rows with files, each
-    # row's attachments searched for every url (temp.tacky_unshown holds
-    # them): showsUrl's own test, so the answer is the same, where a query
-    # per url read the whole account each time (purgeKept: once per file
-    # any revision or cleared row named). UnshownUrls, deleteRows', looks a
-    # url up among the attachments' values instead.
-    method UnshownUrlsExact {urls} {
-        if {![llength $urls]} { return {} }
-        $db eval {CREATE TEMP TABLE IF NOT EXISTS tacky_unshown (u TEXT PRIMARY KEY)}
-        try {
-            $db eval {DELETE FROM temp.tacky_unshown}
-            foreach u $urls { $db eval {INSERT OR IGNORE INTO temp.tacky_unshown(u) VALUES ($u)} }
-            # chat_message first (CROSS JOIN): the account's rows read once.
-            set shown [dict create]
-            foreach u [$db eval {SELECT DISTINCT c.u FROM chat_message m CROSS JOIN temp.tacky_unshown c
-                    WHERE m.account_id=$account AND m.retracted=0 AND m.attachments != ''
-                      AND instr(m.attachments, c.u) > 0}] {
-                dict set shown $u 1
-            }
-        } finally {
-            $db eval {DELETE FROM temp.tacky_unshown}
-        }
-        lmap u $urls { expr {[dict exists $shown $u] ? [continue] : $u} }
     }
 
     # Record the form $kind at $ts of the row at $targetTs, after the form
@@ -4834,7 +4824,15 @@ snit::type tacky_messagestore {
     # plus one), whatever path stored it -- a transfer's or an import's
     # rows too, which tell nobody; the id, random and never reused, tells
     # the row apart from one given its rowid after it went. NOT INDEXED
-    # keeps the walk on the rowids: by the chat's key it read the chat.
+    # keeps both walks on the rowids: by the chat's key the read went
+    # through the chat, and the mark by an id index would sort every row.
+    # Invariant, once the store is open: a row enters a chat (chat_jid,
+    # from_jid, kind) only by an INSERT; no UPDATE of chat_message sets
+    # those columns, or a row moved into the chat below the mark would never
+    # be seen (test_perf_q.tcl checks the literal statements in the
+    # sources). The one exception is the one-time JID migration as the
+    # store opens (storage MigrateJids), which re-keys them through SQL it
+    # builds, before any mark exists.
     # The walk covers every chat's rows since the mark, so past
     # AuthorsSinceMax of them (a catch-up's thousands, in other chats) the
     # chat is read whole by its key instead (full 1), which costs its own
@@ -4842,7 +4840,7 @@ snit::type tacky_messagestore {
     typevariable AuthorsSinceMax 4096
     method authorsSince {chatJid mark} {
         set full 1
-        set newMark [$db eval {SELECT rowid, id FROM chat_message
+        set newMark [$db eval {SELECT rowid, id FROM chat_message NOT INDEXED
             WHERE id != '' ORDER BY rowid DESC LIMIT 1}]
         if {[llength $mark] == 2} {
             lassign $mark since sinceId
@@ -5026,10 +5024,11 @@ snit::type tacky_messagestore {
     # peer's side comes after our server's ack.
     # The chats holding a send of ours under $ownId that a bounce may still
     # fail: pending, or acked ('') and stamped at $since or later
-    # (message.tcl OwnBounceChat). Since 1.3.0.
+    # (message.tcl OwnBounceChat). Since 1.3.0. By chat_message_pending,
+    # as pendingChatsOf.
     method ownIdChats {ownId since} {
         set since [Int $since]
-        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+        Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_pending
             WHERE account_id=$account AND own_id != '' AND own_id=$ownId
               AND kind='message'
               AND (server_status='pending' OR (server_status='' AND timestamp >= $since))}

@@ -175,4 +175,25 @@ perf::case Q08 {the room's media page and its counts -- N = rows in the room (ac
     benchq::qs mediaCounts $benchq::chat
 }
 
+# Q10: a page's reactions, each shown row's ids looked up among the
+# room's correction aliases (message_alias): one alias per 20 rows of
+# the room, as many corrections as a busy room holds, added once. A page
+# from the room's middle with no thread row in it (rows 997k+10 to
+# 997k+59), so Q01's cost is not in it.
+perf::case Q10 {a page of 50 rows from the room's middle with their reactions (an alias per 20 rows) -- N = rows in the room (account: 20k/400k/1M rows)} $sizes {
+    benchq::up $n; reps $n
+    set db [benchq::st db]
+    set account [benchq::st account_id me@example.com]
+    set chat $benchq::chat
+    set n [expr {int($n)}]
+    $db eval {
+        WITH RECURSIVE k(i) AS (SELECT 0 UNION ALL SELECT i + 20 FROM k WHERE i + 20 < $n)
+        INSERT OR IGNORE INTO message_alias (account_id, chat_jid, alias_id, target_id)
+        SELECT $account, $chat, 'e' || i, 's' || i FROM k
+    }
+    set before [benchq::ts [expr {997 * ($n / 2000) + 60}]]
+} {
+    benchq::qs get before $benchq::chat $before 50
+}
+
 benchq::down

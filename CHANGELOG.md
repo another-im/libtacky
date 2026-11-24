@@ -2,7 +2,40 @@
 
 ## Unreleased
 
+Host-visible
+- An unanswered SM ack request no longer ends the session at the first
+  `-ack-timeout` when the core read bytes after the `<r/>` and holds
+  nothing unsent (`queued_out` 0): the ack gets one more timeout, once
+  in a row (an `<a/>` resets it), logged at info. A process busy past
+  the timeout keeps a healthy session; a server that keeps sending but
+  never acks, or a one-way link, is dropped after up to two timeouts
+  instead of one. It bounds such reconnects, not removes them: an `<a/>`
+  queued behind more than one further timeout of work, with nothing read
+  after, still ends the link. An ack after a hold is no RTT sample.
+- A room send that finds the room's devices changed tells omemo
+  `<TrustList>` (and may tell one more `<RoomStatus>`) for the room
+  before the message is told as sent; the list followed at idle.
+- A seal or unseal walk cancelled from inside a file's seal or unseal no
+  longer tells a last file `<Sweep>` with an empty `mode`, and one
+  started again there runs one chain of steps.
+- `message own_read -count 0` answers the read watermark alone, without
+  counting what is unread past it, for a host that reads only
+  `timestamp`.
+- `storage unlock` with no OMEMO file cached no longer reads the
+  account's history for a seal walk that never completed (106 s -> 0.6 s
+  on a 10 GB store); that walk's one file `<Sweep>` says `total 0`.
+- Turning `preserve_history` off (purgeKept) drops a kept form's file
+  unless a live row has that url as an attachment's value, as deleting
+  messages does; a url found only inside a longer one (`f1.png` in
+  `f1.png.thumb`) no longer keeps it. The live rows' read no longer
+  grows with the number of kept files.
+
 Fixes
+- A bounce from our own JID and a stanza the server refused find their
+  chats through chat_message_pending, not by reading every row of the
+  account.
+- An archive page no longer reads every row of a chat we never wrote in
+  to seed its read point (newestOwnTs asks chat_message_own_id first).
 - A room's offline members are named again, not shown by address alone
   (the user, 2026-11-24, of a MUC/Sub room: "I surely know who
   bmt@another.im is"): `muc people` gives each absent person a `name`, the
@@ -10,6 +43,14 @@ Fixes
   subscribers or their last stay give, else the nick they publish or
   carried (XEP-0172), else their cached vCard's full name or nickname, ""
   for none; the absent are sorted by it. Nothing is asked of the network.
+
+Store
+- message_alias_target (account_id, chat_jid, target_id) is built at the
+  first open of an existing store and told with storage `<Upgrading>`: a
+  page's reactions no longer walk every alias of the chat per row (a
+  page of 50 in a room of 22.5k aliases 7.5 s -> about 30 ms cold).
+  One-time cost: 0.25 s on a 10 GB store (3.88M rows, 74.8k aliases),
+  about 0.03 s at 400k rows.
 
 ## 1.3.0-rc3 — 2026-11-24
 
