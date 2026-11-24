@@ -19,6 +19,13 @@ use std::ptr;
 
 use crate::ffi::net::tls::*;
 
+#[cfg(test)]
+thread_local! {
+    /// Bytes `pump` moved down by dropping taken ones on this thread, for
+    /// the tests' bound (kept out of `Tls`, whose layout tests share).
+    pub(crate) static SHIFTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What `read` found.
 pub(crate) enum Got {
     Data(usize),
@@ -34,9 +41,6 @@ pub(crate) struct Tls {
     /// taken and not yet dropped (`pump`).
     inbuf: Vec<u8>,
     inpos: usize,
-    /// Bytes moved down by dropping taken ones, for the tests' bound.
-    #[cfg(test)]
-    pub(crate) shifted: usize,
     /// Plaintext bytes rustls holds, as its last `IoState` said and the
     /// reads since then left.
     plain: usize,
@@ -102,8 +106,6 @@ pub(crate) fn new(
         server_name: server_name.to_owned(),
         inbuf: Vec::new(),
         inpos: 0,
-        #[cfg(test)]
-        shifted: 0,
         plain: 0,
         peer_closed: false,
         eof: false,
@@ -156,9 +158,7 @@ impl Tls {
             self.inpos = 0;
         } else if self.inpos > 0 && self.inpos >= self.inbuf.len() / 2 {
             #[cfg(test)]
-            {
-                self.shifted += self.inbuf.len() - self.inpos;
-            }
+            SHIFTED.with(|c| c.set(c.get() + self.inbuf.len() - self.inpos));
             self.inbuf.drain(..self.inpos);
             self.inpos = 0;
         }

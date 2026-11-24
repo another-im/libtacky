@@ -375,6 +375,65 @@ test perf-o01-a-key-change-tells-the-rooms-trust-list-at-once \
         list [lrange $told 0 1] $trust
     } -result {{<TrustList> <RoomStatus>} compromised}
 
+# The groupchat messages written to the room so far.
+proc ::t::roomSends {} {
+    variable ROOM
+    llength [lmap s [c conn get_written] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $ROOM} continue
+        set s
+    }]
+}
+
+test perf-o01-a-send-woken-by-a-new-device-tells-the-rooms-list-first \
+    {a room send parked on a member's new device goes once its bundle is in, and the room's <TrustList> with that device's key is told before the message is written, not at idle after it} \
+    {*}$::t::common -body {
+        ::t::up
+        set romeo romeo@montague.lit
+        set peers [list [omemo_peer $romeo 11] [omemo_peer $romeo 12]]
+        try {
+            srv put $romeo [::xmpp::client::omemo::devicesNode legacy] current \
+                [::xmpp::client::omemo::deviceListToNode legacy {11}]
+            foreach h $peers dev {11 12} {
+                srv put $romeo [::xmpp::client::omemo::bundlesNode legacy $dev] current \
+                    [::xmpp::client::omemo::bundleToNode [$h bundle legacy]]
+            }
+            set ::t::MEMBERS [list $::t::JBARE owner $romeo member]
+            ::t::join $::t::PRIVATE [list [list romeo $romeo/garden member occ-romeo]]
+            # Romeo lists a second device; the send waits for its bundle.
+            c omemo ApplyDevicelist $romeo legacy {11 12}
+            set ::_emitted {}
+            set ::t::told {}
+            set watch [list apply {{args} {
+                set e [lindex $::_emitted end]
+                if {[lrange $e 0 1] ne {omemo <TrustList>}
+                        || [dict get [lrange $e 2 end] -jid] ne $::t::ROOM} return
+                foreach r [dict get [lrange $e 2 end] -trustList] {
+                    if {[dict get $r device] == 12 && [dict get $r fingerprint] ne ""} {
+                        lappend ::t::told [::t::roomSends]
+                    }
+                }
+            }}]
+            trace add variable ::_emitted write $watch
+            try {
+                c message send -chat $::t::ROOM?join -body "hello lab"
+                set parked [::t::roomSends]
+                ::t::settle
+            } finally {
+                trace remove variable ::_emitted write $watch
+            }
+            set sent [lindex [lmap s [c conn get_written] {
+                if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $::t::ROOM} continue
+                set s
+            }] end]
+            set keyed [lsort -integer [lmap k [dict get [::xmpp::client::omemo::encFromNode \
+                [lindex [xsearch $sent encrypted] 0]] keys] { dict get $k device }]]
+        } finally {
+            foreach h $peers { catch {$h destroy} }
+        }
+        # Messages written when the room's list first named the key: none.
+        list $parked [::t::roomSends] $keyed [lindex $::t::told 0]
+    } -result {0 1 {11 12} 0}
+
 # O02 ---- a JID's entries found without walking every JID's ----------------------
 
 # $n decisions about other JIDs' devices, and three about romeo's: 4242
@@ -568,19 +627,86 @@ test perf-o03-a-session-a-key-exchange-made-ends-the-remembered-miss \
         list $none [dict get $d status] $bundleAsks
     } -result {{} ok 0}
 
+test perf-o03-devices-a-sender-names-do-not-grow-the-missing-session-memo \
+    {asking after many devices with no session (ids an incoming message names) keeps the memo at its bound, the newest kept, the oldest read again} \
+    {*}$::po::common -body {
+        set cl [::po::client]
+        set max $::xmpp::client::omemo::NO_SESSION_MAX
+        set ::xmpp::client::omemo::NO_SESSION_MAX 50
+        try {
+            for {set i 0} {$i < 400} {incr i} { $cl omemo Session $::po::ROMEO [expr {1000 + $i}] v2 }
+            set size [dict size [set [::po::var $cl NoSession]]]
+            set newest [::po::calls [$cl store] "* module_get * session/*" {
+                $cl omemo Session $::po::ROMEO 1399 v2
+            }]
+            set oldest [::po::calls [$cl store] "* module_get * session/*" {
+                $cl omemo Session $::po::ROMEO 1000 v2
+            }]
+        } finally {
+            set ::xmpp::client::omemo::NO_SESSION_MAX $max
+        }
+        list $size $newest $oldest
+    } -result {50 0 1}
+
+test perf-o03-a-failed-gateway-read-is-not-remembered \
+    {a room's gateway row whose read failed is read again next time, and a write of the value the row holds already updates what is remembered} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join $::t::PRIVATE [::t::bigRoom 2]
+        set known [c omemo GatewayMemory $::t::ROOM]
+        set v [c omemo info vars GatewayOf]
+        set $v {}
+        set fail [list apply {{line op} {
+            if {[string match "* module_get_text * omemo_muc gateway/*" $line]} {
+                error "the store is busy"
+            }
+        }}]
+        trace add execution [c store] enter $fail
+        try {
+            set failed [c omemo GatewayMemory $::t::ROOM]
+        } finally {
+            trace remove execution [c store] enter $fail
+        }
+        set again [c omemo GatewayMemory $::t::ROOM]
+        # The row already says 0; the cache said "unknown".
+        dict set $v $::t::ROOM ""
+        c omemo SetRoomMemory gateway/$::t::ROOM 0
+        set written [c omemo GatewayMemory $::t::ROOM]
+        list $known $failed $again $written
+    } -result {0 {} 0 0}
+
 test perf-o03-a-room-status-reads-each-setting-once \
-    {a room's status and its chat state read blind trust once each, not once per member's device} \
+    {a room's status and its chat state read blind trust once each, not once per member's device with a key, and the status still lists those needing attention first} \
     {*}$::t::common -body {
         ::t::up
         ::t::join $::t::PRIVATE [::t::bigRoom 10]
-        set st {}
-        set reads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
+        # Every listed device has a key (MemberKeys counts only those), and
+        # m5's are all verified: with blind trust off the other members'
+        # undecided ones hold a send up, so m5 alone needs no attention and
+        # goes last, after the rest by JID.
+        for {set i 0} {$i < 10} {incr i} {
+            foreach d [list 1$i 2$i 3$i] {
+                c omemo PutRow m$i@verona.lit $d [dict create \
+                    trust [expr {$i == 5 ? "trusted" : "undecided"}] \
+                    key [format %064x $d] proven {} first_seen 0 last_active 0]
+            }
+        }
+        c omemo set_blind_trust -value 0
+        set statusReads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
             set st [c omemo room_status -jid $::t::ROOM]
+        }]
+        set chatReads [::po::calls ::tacky_setting::Snit_methodGet "* omemo.blind_trust*" {
             set chat [c omemo chat_state -jid $::t::ROOM]
         }]
-        list [expr {$reads <= 2}] [llength [dict get $st members]] [dict get $st eligible] \
+        set members [lmap k [dict get $st members] {
+            list [dict get $k jid] [dict get $k keys] [dict get $k attention]
+        }]
+        list $statusReads $chatReads [dict get $st attention] $members \
             [dict get $chat profiles] [dict get $chat legacy_jids]
-    } -result {1 10 1 {} {m0@verona.lit m1@verona.lit m2@verona.lit m3@verona.lit m4@verona.lit m5@verona.lit m6@verona.lit m7@verona.lit m8@verona.lit m9@verona.lit}}
+    } -result [list 1 1 9 [list \
+        {m0@verona.lit 3 1} {m1@verona.lit 3 1} {m2@verona.lit 3 1} {m3@verona.lit 3 1} \
+        {m4@verona.lit 3 1} {m6@verona.lit 3 1} {m7@verona.lit 3 1} {m8@verona.lit 3 1} \
+        {m9@verona.lit 3 1} {m5@verona.lit 3 0}] {} m5@verona.lit]
 
 test perf-o03-presences-in-a-public-room-read-nothing \
     {a room's occupants' presences cost OMEMO one read of the gateway row at most, public or private, not one each} \

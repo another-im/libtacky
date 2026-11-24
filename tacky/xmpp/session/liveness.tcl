@@ -30,7 +30,8 @@
 # periods gone on the wall clock.
 #
 # The dict, Get $S liveness: started, dial_deadline, resuming, next_attempt,
-# redial_now, srtt, probe, probe_failed, ack_due, resume_asked, last_read,
+# redial_now, srtt, probe, probe_failed, ack_due, ack_holds (the ack
+# timeouts held in a row by bytes read, Settle), resume_asked, last_read,
 # last_wall, last_mono, heard_wall, slept, ping_id, pings, online, timer,
 # timer_at, hold_until (when the server's resumption window of an offline
 # hold ends), hold_n (the hedges of the hold so far), streak {attempt
@@ -55,6 +56,10 @@ namespace eval ::tacky::xmpp::session::liveness {
     variable WallCmd {clock milliseconds}
     # The default -probe-grace: how long a probe waits for any byte back.
     variable PROBE_GRACE 1000
+    # The most ack timeouts in a row that bytes read since the request hold
+    # (Settle): a server that keeps sending but never acks ends the link
+    # at the next one. An <a/> starts the count again.
+    variable ACK_HOLDS 1
     # The most the probe grace grows to with the link's round trip.
     variable PROBE_GRACE_MAX 10000
     # The least a probe waits while this process moves a file over HTTP
@@ -148,7 +153,7 @@ proc ::tacky::xmpp::session::liveness::P {S k v} { dict set ::tacky::xmpp::sessi
 
 proc ::tacky::xmpp::session::liveness::Init {S} {
     Set $S liveness [dict create started "" dial_deadline "" resuming 0 next_attempt "" \
-        redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" resume_asked "" \
+        redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" ack_holds 0 resume_asked "" \
         last_read 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
         timer "" timer_at "" hold_until "" hold_n 0 streak "" conflicts {} \
         rerolled "" reroll 0]
@@ -158,6 +163,7 @@ proc ::tacky::xmpp::session::liveness::Init {S} {
 proc ::tacky::xmpp::session::liveness::ClearConn {S} {
     foreach k {dial_deadline probe ack_due resume_asked ping_id} { P $S $k "" }
     P $S probe_failed 0
+    P $S ack_holds 0
 }
 
 # A dial begins: the watchdog runs from now until Ready, whether the
@@ -277,13 +283,16 @@ proc ::tacky::xmpp::session::liveness::AckAsked {S now} {
     if {[G $S ack_due] eq ""} { P $S ack_due $now }
 }
 
-# An <a/>: whatever it answers, a round trip measured.
+# An <a/>: whatever it answers, a round trip measured, unless the ack's
+# timeout was held (Settle): its ack_due is then the hold's moment, not the
+# request's, and the sample would understate the round trip.
 proc ::tacky::xmpp::session::liveness::Acked {S} {
     set t0 [G $S probe]
-    if {$t0 eq ""} { set t0 [G $S ack_due] }
+    if {$t0 eq "" && [G $S ack_holds] == 0} { set t0 [G $S ack_due] }
     if {$t0 ne ""} { NoteRtt $S [expr {[Now] - $t0}] }
     P $S probe ""
     P $S ack_due ""
+    P $S ack_holds 0
     Alive $S
 }
 
@@ -716,8 +725,43 @@ proc ::tacky::xmpp::session::liveness::Settle {S} {
             session::End $S transport "no answer from the server within [Grace $S]ms of a probe\
                 (a network change or the keepalive)"
         } elseif {$ackDue ne "" && $now - $ackDue >= [dict get $cfg -ack-timeout]} {
-            session::End $S transport \
-                "no ack from the server within [dict get $cfg -ack-timeout]ms of an ack request"
+            # Bytes the core read since the request prove the server there,
+            # as they answer a probe: the <a/> may be among them, not yet
+            # delivered because this process was busy (a minute's store
+            # work under a page of archive ended healthy sessions, and
+            # every room was joined and walked again). The ack gets one
+            # more timeout from now, only when the stream holds nothing
+            # unsent (queued_out 0: our <r/> has really left, so the
+            # server could have answered it) and at most ACK_HOLDS (1)
+            # times in a row, so a server gone silent or one that keeps
+            # sending and never acks still ends the link at the next
+            # timeout: up to two timeouts after the request on a one-way
+            # link instead of one. This bounds the reconnects, it does
+            # not remove them: last_read_ms says when the core last read,
+            # not whether what it read is delivered yet, so an <a/> still
+            # queued behind more than a timeout of this process's work,
+            # with nothing read after the hold, ends the link at the next
+            # timeout. The native core reads on its own thread (until its
+            # input queue is full: INPUT_CAP, 1 MiB on a TCP stream, 16 MiB
+            # over WebSocket); the browser core stamps a read
+            # when this thread takes the bytes (stream/browser), so there
+            # a held loop holds the ack only if an element is taken before
+            # this check runs.
+            set read [CoreRead $S]
+            set holds [G $S ack_holds]
+            if {$read ne "" && $read >= $ackDue
+                    && $holds < $::tacky::xmpp::session::liveness::ACK_HOLDS
+                    && [session::Queued $S] == 0} {
+                P $S ack_holds [incr holds]
+                session::Log $S info "ack request unanswered for\
+                    [expr {$now - $ackDue}]ms, but bytes were read since: waiting\
+                    [dict get $cfg -ack-timeout]ms more (hold $holds of\
+                    $::tacky::xmpp::session::liveness::ACK_HOLDS)"
+                P $S ack_due $now
+            } else {
+                session::End $S transport \
+                    "no ack from the server within [dict get $cfg -ack-timeout]ms of an ack request"
+            }
         }
         # The connect watchdog, opened or not: until Ready. The resume id
         # is kept: the socket, TLS or SASL did not finish, and the server

@@ -324,6 +324,9 @@ namespace eval ::xmpp::client::omemo {
     # most SIGNAL_MAX, the oldest going first (NoteSignal, SignalSeen).
     variable SIGNAL_MODULE omemo_signal
     variable SIGNAL_MAX 4096
+    # The devices remembered as having no session (NoSession), the oldest
+    # forgotten first: a sender picks the id an Unwrap asks about.
+    variable NO_SESSION_MAX 4096
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
     # other devices (https://ns.another.im/omemo-trust/0).
     variable DECISION_MODULE omemo_decision
@@ -1161,7 +1164,9 @@ snit::type tacky_omemo {
     # {jid device profile} -> 1: no row in the store either, as last read
     # (Session): a list's warm-up asks for every listed device. A session
     # row is only made from Sessions (SetSession takes the key out), or
-    # moved by LoadDevices, or put back by a rollback, which empty it.
+    # moved by LoadDevices, or put back by a rollback, which empty it. At
+    # most NO_SESSION_MAX, the oldest going first: an incoming message
+    # names its sender's device, so any sender could grow it.
     variable NoSession {}
     # jid -> device -> its row (the device/ rows), read with the identity and
     # written through.
@@ -3728,6 +3733,10 @@ snit::type tacky_omemo {
         set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE session/$p/$jid/$dev]
         if {$bytes eq ""} {
             dict set NoSession $key 1
+            if {[dict size $NoSession] > $::xmpp::client::omemo::NO_SESSION_MAX} {
+                dict for {old _} $NoSession break
+                dict unset NoSession $old
+            }
             return ""
         }
         if {[catch {tacky::omemo::ratchet session from_bytes $bytes} sess]} {
@@ -4779,20 +4788,27 @@ snit::type tacky_omemo {
 
     method FlushRooms {} {
         set RoomsFlushToken ""
-        set dirty $RoomsDirty
-        set RoomsDirty {}
-        dict for {room warm} $dirty {
-            # Left meanwhile: nothing to tell (OnMucLeft drops it too).
-            if {![dict exists $Rooms $room]} continue
-            if {[catch {
-                if {$warm && $Keys ne "" && ![llength [$self RoomReasons $room]]} {
-                    foreach jid [$self RoomMembers $room] { $self WarmMember $jid }
-                }
-                $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
-                $self EmitRoomStatus $room
-            } err]} {
-                jlog warn "OMEMO $room: its trust list and status not told: $err"
+        foreach room [dict keys $RoomsDirty] { $self FlushRoom $room }
+    }
+
+    # $room's <TrustList> and status, if they wait for the idle flush: told
+    # now, and no longer at idle. A send calls it before it is told as sent
+    # (PlanRoom), so the room's list never trails the devices a message went
+    # to; what changes meanwhile marks the room again.
+    method FlushRoom {room} {
+        if {![dict exists $RoomsDirty $room]} return
+        set warm [dict get $RoomsDirty $room]
+        dict unset RoomsDirty $room
+        # Left meanwhile: nothing to tell (OnMucLeft drops it too).
+        if {![dict exists $Rooms $room]} return
+        if {[catch {
+            if {$warm && $Keys ne "" && ![llength [$self RoomReasons $room]]} {
+                foreach jid [$self RoomMembers $room] { $self WarmMember $jid }
             }
+            $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
+            $self EmitRoomStatus $room
+        } err]} {
+            jlog warn "OMEMO $room: its trust list and status not told: $err"
         }
     }
 
@@ -6408,8 +6424,11 @@ snit::type tacky_omemo {
     }
 
     method SetRoomMemory {key value} {
-        if {[$self RoomMemory $key] eq $value} return
-        $self PutText $::xmpp::client::omemo::MUC_MODULE $key $value
+        if {[$self RoomMemory $key] ne $value} {
+            $self PutText $::xmpp::client::omemo::MUC_MODULE $key $value
+        }
+        # Also when the row held it already: the cache may not (a read that
+        # failed before).
         if {[string match gateway/* $key]} {
             dict set GatewayOf [string range $key [string length gateway/] end] $value
         }
@@ -6417,12 +6436,16 @@ snit::type tacky_omemo {
 
     # The gateway/ row of $room ("" for none, else 0 or 1), read once: every
     # presence of every room asks it (OnMucPresence, RoomReasons). Its one
-    # writer is SetRoomMemory, which keeps it; a rollback drops it.
+    # writer is SetRoomMemory, which keeps it; a rollback drops it. A read
+    # that fails answers "" and is not remembered, or the room would stay
+    # "not known yet" (PlanRoom) until a restart.
     method GatewayMemory {room} {
-        if {![dict exists $GatewayOf $room]} {
-            dict set GatewayOf $room [$self RoomMemory gateway/$room]
+        if {[dict exists $GatewayOf $room]} { return [dict get $GatewayOf $room] }
+        if {[catch {$self Text $::xmpp::client::omemo::MUC_MODULE gateway/$room} v]} {
+            return ""
         }
-        dict get $GatewayOf $room
+        dict set GatewayOf $room $v
+        return $v
     }
 
     # Why a room cannot use OMEMO, as words ({} when it can):
@@ -6916,6 +6939,10 @@ snit::type tacky_omemo {
                         jlog debug "OMEMO encrypt -> $room: [llength $reach] of\
                             [llength $members] member(s), [llength [dict get $r targets]]\
                             device(s) ([join $used { }])"
+                        # The room's list as this send saw it, before the
+                        # send is told: a device that came in this burst
+                        # waits for idle otherwise (RoomChanged).
+                        $self FlushRoom $room
                         $self RoomSent $room [expr {"v2" in $used ? "v2" : "legacy"}] $left
                         dict set r left_out [lsort [dict keys $left]]
                         return $r

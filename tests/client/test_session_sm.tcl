@@ -300,6 +300,135 @@ test sm-r12-ack-timeout-from-the-r {an <r/> behind a send unanswered for the ack
     list $before [dict get $e type] [dict get $e reason]
 } -result {{} disconnected {no ack from the server within 500ms of an ack request}}
 
+# A 10 GB store's steady round (2026-11-23): store work held the event
+# loop past the ack timeout while the server's <a/> waited, read by the
+# core and not delivered, and a healthy session ended; every room was
+# joined and walked again.
+test sm-r12-bytes-read-since-the-r-hold-the-ack-timeout {bytes the core read after the <r/> and has not delivered give the ack one more timeout: the <a/> among them keeps the link} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    rig::advance 300
+    mockstream::bytes [rig::h]
+    rig::advance 300
+    set held [list [rig::st state] [rig::types]]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    set acked [acked_ids [rig::events]]
+    rig::advance 2000
+    list {*}$held $acked [rig::st state] [rig::types]
+} -result {connected {} m1 connected {}}
+
+test sm-r12-bytes-read-before-the-r-hold-nothing {bytes the core read before the <r/> went out do not hold its ack timeout} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    mockstream::bytes [rig::h]
+    rig::advance 10
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    rig::advance 499
+    set before [rig::types]
+    rig::advance 1
+    set e [lindex [rig::notable] 0]
+    list $before [dict get $e type] [dict get $e reason]
+} -result {{} disconnected {no ack from the server within 500ms of an ack request}}
+
+test sm-r12-a-server-silent-after-the-bytes-still-ends {bytes read after the <r/> hold the ack one timeout from when it ran out; silence through that one ends the connection} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    rig::advance 200
+    mockstream::bytes [rig::h]
+    # The timeout runs out 500 after the <r/>, held; then 500 after that.
+    rig::advance 300
+    rig::advance 499
+    set held [rig::types]
+    rig::advance 1
+    set e [lindex [rig::notable] 0]
+    list $held [dict get $e type] [dict get $e reason]
+} -result {{} disconnected {no ack from the server within 500ms of an ack request}}
+
+# Bytes read before each ack timeout runs out, $n times: the <r/> went out
+# at 100, so each timeout runs out 500 after the last. Stops once the
+# connection ended (the clock run on would redial into the next test).
+proc bytes_each_timeout {n} {
+    for {set i 0} {$i < $n} {incr i} {
+        if {[rig::st state] ne "connected"} return
+        rig::advance 250
+        mockstream::bytes [rig::h]
+        rig::advance 250
+    }
+}
+
+test sm-r12-bytes-hold-the-ack-once-at-most {a server that keeps sending but never acks holds the ack timeout once, and the second timeout ends the connection though bytes were read before it} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    bytes_each_timeout $::tacky::xmpp::session::liveness::ACK_HOLDS
+    set held [list [rig::st state] [rig::types]]
+    bytes_each_timeout 1
+    set e [lindex [rig::notable] 0]
+    list $::tacky::xmpp::session::liveness::ACK_HOLDS {*}$held [dict get $e type] [dict get $e reason]
+} -result {1 connected {} disconnected {no ack from the server within 500ms of an ack request}}
+
+test sm-r12-an-ack-starts-the-holds-again {an <a/> after a held timeout starts the count again: the next request is held once as well} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    bytes_each_timeout 1
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    set acked [acked_ids [rig::events]]
+    tacky::xmpp::session::send $S [rig::msg m2]
+    rig::advance 100
+    rig::events
+    bytes_each_timeout 1
+    set held [list [rig::st state] [rig::types]]
+    # Fed only to a stream still up (a mock stream ended takes none).
+    set last {}
+    if {[rig::st state] eq "connected"} {
+        rig::el "<a xmlns='urn:xmpp:sm:3' h='2'/>"
+        set last [acked_ids [rig::events]]
+    }
+    list $acked {*}$held $last [rig::st state]
+} -result {m1 connected {} m2 connected}
+
+test sm-r12-no-hold-while-the-stream-holds-unsent-bytes {bytes read after the <r/> do not hold its ack timeout while the stream still holds bytes not on the wire (queued_out above 0): the <r/> may not have left} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    set h [rig::h]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    mockstream::outbox $h 10
+    rig::advance 250
+    mockstream::bytes $h
+    rig::advance 249
+    set before [rig::types]
+    rig::advance 1
+    set e [lindex [rig::notable] 0]
+    list $before [dict get $e type] [dict get $e reason]
+} -result {{} disconnected {no ack from the server within 500ms of an ack request}}
+
+test sm-r12-an-ack-after-a-hold-is-no-rtt-sample {the <a/> that answers a held request is no round-trip sample (its clock ran from the hold), while one answered in time is} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    ::tacky::xmpp::session::Dset $S liveness srtt ""
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    bytes_each_timeout 1
+    rig::advance 50
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    set afterHold [::tacky::xmpp::session::Dget $S liveness srtt]
+    tacky::xmpp::session::send $S [rig::msg m2]
+    rig::advance 100
+    rig::events
+    rig::advance 40
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='2'/>"
+    list $afterHold [::tacky::xmpp::session::Dget $S liveness srtt] [rig::st state]
+} -result {{} 40 connected}
+
 # A stanza of some 100 KB, its id first in its body.
 proc bigmsg {id} {
     set m [rig::msg $id]

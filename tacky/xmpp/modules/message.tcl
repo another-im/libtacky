@@ -10619,13 +10619,19 @@ snit::type tacky_message {
         $client bus publish message:<ReadHere> -jid $opts(-chat)
     }
 
-    # own_read -chat $chatJid
+    # own_read -chat $chatJid ?-count 0|1?
     # Our read watermark for one chat and what is still unread past it.
     tackymethod own_read {args} {
+        array set opts {-count 1}
         array set opts $args
-        return [dict create \
-            timestamp [dict get [$messagestore ownRead $opts(-chat)] read_ts] \
-            unread [$messagestore unreadCount $opts(-chat)]]
+        set out [dict create timestamp [dict get [$messagestore ownRead $opts(-chat)] read_ts]]
+        # -count 0 (since 1.3.0-rc4): the watermark alone, for a host
+        # that reads only it; the count reads the chat's unread rows
+        # (messagestore unreadTally).
+        if {![string is false -strict $opts(-count)]} {
+            dict set out unread [$messagestore unreadCount $opts(-chat)]
+        }
+        return $out
     }
 
     # readers -chat $chatJid ?-id $id?

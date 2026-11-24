@@ -566,6 +566,12 @@ set ::tacky::core::storage::MESSAGE_PATCH_SQL {
         target_id  TEXT    NOT NULL,
         PRIMARY KEY (account_id, chat_jid, alias_id)
     ) STRICT;
+    -- The ids standing for a message (messagestore TargetIds, for each
+    -- shown row's reactions; aliasesOf): by its target (since 1.3.0-rc4),
+    -- where the key walked every alias of the chat. Made on any open of a
+    -- file without it (Migrate).
+    CREATE INDEX IF NOT EXISTS message_alias_target
+        ON message_alias (account_id, chat_jid, target_id);
 }
 # Schema v3's table, in HISTORY_SQL for a fresh file and in the v2 -> v3
 # step for an old one, where the step also adds the columns beside it.
@@ -1694,9 +1700,10 @@ proc ::tacky::core::storage::MessageIdOf {bytes} {
     string map {+ - / _ = ""} [binary encode base64 $bytes]
 }
 
-# Build, one by one, the indexes on chat_message that BATCHES (the SQL texts
-# Migrate runs as they are) create and the file lacks: an index a newer
-# schema adds, or one Migrate dropped to make again with another key.
+# Build, one by one, the indexes on chat_message (and on message_alias,
+# whose table an existing file has) that BATCHES (the SQL texts Migrate
+# runs as they are) create and the file lacks: an index a newer schema
+# adds, or one Migrate dropped to make again with another key.
 # Each is one full read of the table, on an encrypted store of 400k rows
 # seconds (the CHANGELOG's figure), so PROGRESS (tacky_store -onupgrade) is
 # told `indexes DONE TOTAL` before the first and after each; the host's
@@ -1707,11 +1714,15 @@ proc ::tacky::core::storage::MessageIdOf {bytes} {
 # own, so the batches' evals that follow find them made.
 proc ::tacky::core::storage::BuildMissingIndexes {db progress batches} {
     set have [$db eval {SELECT name FROM sqlite_master WHERE type = 'index'}]
+    set tables [$db eval {SELECT name FROM sqlite_master WHERE type = 'table'}]
     set todo {}
     foreach sql $batches {
-        foreach stmt [split $sql ";"] {
-            if {[regexp {^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+ON\s+chat_message\s*\(} \
-                    $stmt -> name] && $name ni $have && ![dict exists $todo $name]} {
+        # A batch's comments may hold a ";": each statement is taken from
+        # its own CREATE on.
+        foreach stmt [split [regsub -all -line -- {--.*$} $sql ""] ";"] {
+            if {[regexp {^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+ON\s+(chat_message|message_alias)\s*\(} \
+                    $stmt -> name table] && $table in $tables
+                    && $name ni $have && ![dict exists $todo $name]} {
                 dict set todo $name $stmt
             }
         }
@@ -1924,7 +1935,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             }
             BuildMissingIndexes $db $progress [list $INVITE_INDEX $PENDING_INDEX \
                 $OWN_UNREAD_INDEX $EPHEMERAL_INDEX $SWEEP_INDEX $MESSAGE_ID_INDEX \
-                $WIRE_ID_INDEX $CONTENT_SQL]
+                $WIRE_ID_INDEX $CONTENT_SQL $MESSAGE_PATCH_SQL]
             $db eval $INVITE_INDEX
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
@@ -1947,6 +1958,8 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                 $db eval {INSERT INTO message_patch SELECT * FROM message_patch_old;
                           DROP TABLE message_patch_old}
             }
+            # message_alias_target, on a file made before it.
+            $db eval $MESSAGE_PATCH_SQL
             # mtproto_file keyed by the file id alone (before 2026-10-26):
             # rebuilt under (account, chat, id), its rows kept (#13).
             if {[$db exists {SELECT 1 FROM sqlite_master

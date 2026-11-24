@@ -244,6 +244,106 @@ test perf-f02-an-unseal-walk-still-drops-the-key-row-of-a-file-that-is-gone \
             kept_plain=[expr {[pf_readb [$::_client file AttachPath $kept]] eq $::png8}]
     } -result {gone_row=1 kept_row=1 kept_plain=1}
 
+# A Seal that cancels the walk (a mode change relayed while it runs:
+# SweepCancel) ends the step there: the queue's length is read again, not
+# the one the step began with.
+test perf-f02-a-walk-cancelled-by-a-seal-stops-in-that-step \
+    {a walk cancelled from inside a Seal seals nothing more, tells no further progress and leaves no step queued} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        keep_decrypted 1
+        pf_drain_sweeps
+        set urls {}
+        foreach name {a.png b.png c.png} ts {1 2 3} {
+            set enc [::tacky::omemo::media_encrypt $::png8]
+            set url [aesgcm_url https://up.test.example.com/share/$name [dict get $enc iv] [dict get $enc key]]
+            pf_land $url [dict get $enc ct]
+            $::_client message messagestore store [list [dict create timestamp $ts \
+                chat_jid peer@test.example.com from_jid peer@test.example.com body "" \
+                server_id "" own_id "" raw_xml "" \
+                attachments [list [dict create url $url type image name $name size "" mime image/png]]]]
+            lappend urls $url
+        }
+        pf_store_shares 20
+        set ::_emitted {}
+        set cancel {apply {{args} { $::_client file SweepCancel }}}
+        trace add execution ::tacky_file::Snit_methodSeal leave $cancel
+        try {
+            set seals [pf_calls ::tacky_file::Snit_methodSeal {
+                keep_decrypted 0
+                for {set i 0} {$i < 50} {incr i} { update }
+            }]
+        } finally {
+            trace remove execution ::tacky_file::Snit_methodSeal leave $cancel
+        }
+        set keyed 0
+        foreach url $urls {
+            if {[$::_client file AttachKeyRow [$::_client file UrlHash $url]] ne {}} { incr keyed }
+        }
+        list seals=$seals keyed=$keyed events=[llength [pf_sweep_events]] \
+            sweeping=[$::_client file Sweeping] \
+            flag=[[$::_client store] module_get_text [$::_client account_id] file sealed]
+    } -result {seals=1 keyed=1 events=0 sweeping=0 flag=}
+
+# A Seal that starts the walk again (SweepStart: a new queue, its own step
+# queued) leaves that step the walk's only one: the step it ran in queues
+# none beside it and tells no progress of the walk it no longer has.
+test perf-f02-a-walk-restarted-by-a-seal-keeps-one-step-chain \
+    {a walk started again from inside a Seal runs one chain of steps, seals each file once and tells one final <Sweep>} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        keep_decrypted 1
+        pf_drain_sweeps
+        set urls {}
+        foreach name {a.png b.png c.png d.png e.png f.png} ts {1 2 3 4 5 6} {
+            set enc [::tacky::omemo::media_encrypt $::png8]
+            set url [aesgcm_url https://up.test.example.com/share/$name [dict get $enc iv] [dict get $enc key]]
+            pf_land $url [dict get $enc ct]
+            $::_client message messagestore store [list [dict create timestamp $ts \
+                chat_jid peer@test.example.com from_jid peer@test.example.com body "" \
+                server_id "" own_id "" raw_xml "" \
+                attachments [list [dict create url $url type image name $name size "" mime image/png]]]]
+            lappend urls $url
+        }
+        set ::_emitted {}
+        set ::pf_restarted 0
+        set ::pf_chains 0
+        set restart {apply {{args} {
+            if {!$::pf_restarted} {
+                set ::pf_restarted 1
+                $::_client file SweepStart seal
+            }
+        }}}
+        # Steps queued once a step is through: two after the restart's
+        # step when it queued one beside the new walk's.
+        set count {apply {{args} {
+            set n 0
+            foreach id [after info] {
+                if {[string match *SweepStep* [lindex [after info $id] 0]]} { incr n }
+            }
+            if {$n > $::pf_chains} { set ::pf_chains $n }
+        }}}
+        trace add execution ::tacky_file::Snit_methodSeal leave $restart
+        trace add execution ::tacky_file::Snit_methodSweepStep leave $count
+        try {
+            set seals [pf_calls ::tacky_file::Snit_methodSeal {
+                keep_decrypted 0
+                pf_drain_sweeps
+            }]
+        } finally {
+            trace remove execution ::tacky_file::Snit_methodSeal leave $restart
+            trace remove execution ::tacky_file::Snit_methodSweepStep leave $count
+        }
+        set keyed 0
+        foreach url $urls {
+            if {[$::_client file AttachKeyRow [$::_client file UrlHash $url]] ne {}} { incr keyed }
+        }
+        set finals 0
+        foreach e [pf_sweep_events] {
+            if {[dict get $e -done] == [dict get $e -total]} { incr finals }
+        }
+        list restarted=$::pf_restarted chains=$::pf_chains seals=$seals keyed=$keyed finals=$finals \
+            flag=[[$::_client store] module_get_text [$::_client account_id] file sealed]
+    } -result {restarted=1 chains=1 seals=6 keyed=6 finals=1 flag=1}
+
 # F04: the thumbnail cache sorts only to evict
 
 test perf-f04-a-thumbnail-that-fits-sorts-nothing \
@@ -340,4 +440,39 @@ test perf-f10-a-plain-frame-is-dispatched-without-the-null-and-surrogate-passes 
         [list account exists -acc a�@b] [list account exists -acc a�z@b]]]
 
 file delete -force -- $::pf_dir
+# F11: a sealing walk with nothing cached
+
+test perf-f11-a-seal-walk-with-no-cached-file-does-not-read-the-history \
+    {a sealing walk over 600 shares none of whose files is cached reads no row of the history, ends at once and sets the flag; one with a cached file still seals it} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        keep_decrypted 1
+        pf_drain_sweeps
+        pf_store_shares 600
+        set ::_emitted {}
+        set reads [pf_calls ::tacky_messagestore::Snit_methodomemoAttachmentLists {
+            keep_decrypted 0
+            pf_drain_sweeps
+        }]
+        set ev [pf_sweep_events]
+        set out [list history_reads=$reads events=[llength $ev] \
+            done=[dict get [lindex $ev end] -done]/[dict get [lindex $ev end] -total] \
+            flag=[[$::_client store] module_get_text [$::_client account_id] file sealed]]
+        # A cached file: the history is read, the file sealed.
+        keep_decrypted 1
+        pf_drain_sweeps
+        set enc [::tacky::omemo::media_encrypt $::png8]
+        set url [aesgcm_url https://up.test.example.com/share/kept.png [dict get $enc iv] [dict get $enc key]]
+        pf_land $url [dict get $enc ct]
+        $::_client message messagestore store [list [dict create timestamp 1 \
+            chat_jid peer@test.example.com from_jid peer@test.example.com body "" \
+            server_id "" own_id "" raw_xml "" \
+            attachments [list [dict create url $url type image name kept.png size "" mime image/png]]]]
+        set full [$::_client file AttachPath $url]
+        set reads [pf_calls ::tacky_messagestore::Snit_methodomemoAttachmentLists {
+            keep_decrypted 0
+            pf_drain_sweeps
+        }]
+        lappend out history_reads=$reads sealed=[expr {[pf_readb $full] eq [dict get $enc ct]}]
+    } -result {history_reads=0 events=1 done=0/0 flag=1 history_reads=1 sealed=1}
+
 cleanupTests

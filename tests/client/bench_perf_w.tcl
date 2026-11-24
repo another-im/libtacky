@@ -145,6 +145,22 @@ perf::case W05 {50 reactions to messages not stored, in one chat -- N = rows in 
     }
 } { ::pwb::done }
 
+# W05k: the same over the chat's cap (MaxOrphanReactions, 500): the chat
+# holds 600 reactions on its stored rows first, so every orphan filed looks
+# for the chat's orphans among all of them.
+perf::case W05k {50 reactions to messages not stored, in one chat holding 600 reactions on its stored rows (over the cap of 500) -- N = rows in the account, the chat holding N/50 (N = 20k) or N/500} $pwb_sizes {
+    set a [::pwb::store $n]
+    set nc [expr {$n <= 20000 ? 50 : 500}]
+    for {set j 0} {$j < 600} {incr j} {
+        set target s[expr {1 + $nc * ($j / 2)}]
+        ::pwb::ms applyReaction contact1@example.com $target r[expr {$j % 2}]@example.com r 0 ❤️ [expr {10 + $j}]
+    }
+} {
+    for {set i 0} {$i < 50} {incr i} {
+        ::pwb::ms applyReaction contact1@example.com nosuch$i carol@example.com carol 0 👍 [expr {1000 + $i}]
+    }
+} { ::pwb::done }
+
 # W06
 perf::case W06 {ephemeralNext and ephemeralDue, one live countdown -- N = rows in the account, N/10 of them expired and kept (retracted)} $pwb_sizes {
     set a [::pwb::store $n]
