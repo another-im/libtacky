@@ -1714,7 +1714,7 @@ test mls-off-then-on-while-holding-the-group-says-hello-and-takes-the-welcome {a
             [xsearch [mls_opened $peer $sent] content body -get body]
     } -result {{1 0 0 1} 1 2 {back on}}
 
-test mls-a-device-behind-after-a-restart-takes-a-new-member-device's-welcome {a device that missed commits while it was down (one added a member's new device) says rejoin after the restart; the new device, no leaf of the group it holds, takes its old leaf out and adds it anew: the welcome carries its group on (the group holds the leaves it had), so it is taken and the device reads the room again; a fresh group of that device's is still refused} \
+test mls-a-device-behind-after-a-restart-takes-a-new-member-device's-welcome {a device that missed commits while it was down (one added a member's new device) says rejoin after the restart; the new device, no leaf of the group it holds, takes its old leaf out and adds it anew: the welcome carries its group on (the group holds the leaves it had), so it is taken and the device reads the room again; a fresh group of that device's, which added the member's other device too, is still refused} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop tablet $acc/tablet]
         set pa [mls_peer [mls_other $acc 777]]
@@ -1731,10 +1731,12 @@ test mls-a-device-behind-after-a-restart-takes-a-new-member-device's-welcome {a 
         $::_client mls Reload
         $::_client mls decryptForwarded [mls_node application [mls_text $pb "while you were away"] tablet]
         set said [llength [mls_written rejoin]]
-        # A fresh group of another device of the member's: refused.
+        # A fresh group of another device of the member's, at a later epoch,
+        # that added the member's device of our group too (a leaf of ours,
+        # but not where ours has it): refused.
         mls create $pd $room
         foreach i {1 2 3 4} { lassign [mls commit $pd $room 0] u; mls merge $pd $room }
-        lassign [mls add $pd $room [lindex $kps 0]] cx wx
+        lassign [mls add $pd $room [lindex $kps 0] [lindex [mls key_package $pa] 0]] cx wx
         mls merge $pd $room
         mls_welcome $wx $acc/laptop
         mls_settle

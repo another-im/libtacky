@@ -2187,16 +2187,19 @@ snit::type tacky_mls {
         }
         # Made by a device added after this one fell behind (a member's new
         # device, interop mls-6): taken when the group it would join holds
-        # a leaf of the group this device holds besides its own, i.e. it
-        # carries that group on; a fresh group of the signer's holds none.
+        # a leaf of the group this device holds besides its own, at the
+        # same index (a group carried on keeps its members' leaves where
+        # they were), i.e. it carries that group on. A fresh group of the
+        # signer's has the signer at leaf 0 and the members it added after
+        # it, so it holds none of ours where ours has it.
         if {$bytes eq "" || [catch {tacky::mls::call welcome_members $Dev $bytes $room} theirs]} { return 0 }
-        set me [lindex [tacky::mls::call identity $Dev] 0]
+        set own [lindex [tacky::mls::call own_leaf $Dev $room] 0]
         set ours {}
-        foreach {identity key} [tacky::mls::call members $Dev $room] {
-            if {$identity ne $me} { dict set ours [list $identity $key] 1 }
+        foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
+            if {$i != $own} { dict set ours [list $i $identity $key] 1 }
         }
-        foreach {identity key} $theirs {
-            if {[dict exists $ours [list $identity $key]]} { return 1 }
+        foreach {i identity key} $theirs {
+            if {[dict exists $ours [list $i $identity $key]]} { return 1 }
         }
         return 0
     }

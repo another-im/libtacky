@@ -232,7 +232,7 @@ fn a_welcome_for_another_group_changes_nothing() {
         assert_eq!((identity.as_slice(), epoch), (&b"mallory@example.org/6"[..], 1));
     }
     // The group it would join is told the same way: Mallory and Bob.
-    let mut who: Vec<_> = bob.welcome_members(&stray, ROOM).unwrap().into_iter().map(|m| m.0).collect();
+    let mut who: Vec<_> = bob.welcome_members(&stray, ROOM).unwrap().into_iter().map(|m| m.1).collect();
     who.sort();
     assert_eq!(who, vec![b"bob@example.org/2".to_vec(), b"mallory@example.org/6".to_vec()]);
     assert!(bob.welcome_members(&stray, OTHER).is_err());

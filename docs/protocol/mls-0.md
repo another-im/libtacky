@@ -243,9 +243,11 @@ when all of these hold:
    or it said `rejoin` less than 2 minutes ago and the welcome carries its
    group on, for a later epoch: its signer is a leaf of the group the
    device holds, or the group the welcome would join holds a leaf of that
-   group other than the device's own (same credential and signature key:
-   a device added after this one fell behind made it; a fresh group of
-   the signer's holds none).
+   group other than the device's own at the same leaf index (same
+   credential and signature key: a device added after this one fell
+   behind made it, and a group carried on keeps its members' leaves where
+   they were; a fresh group of the signer's has the signer at leaf 0 and
+   the devices it added after it).
 
 A welcome that passes replaces a group of that id the device held; a group
 shared with others is replaced in no other case. Looking at a welcome uses

@@ -1812,7 +1812,8 @@ key package, by putting the store back), from the account whose device
 signed its GroupInfo, a member of the room, and only when asked: no group
 yet, our own first commit unapplied, or a `rejoin` we said within 2 min,
 the welcome for a later epoch from a leaf of our group, or one whose group
-(tacky-mls `welcome_members`) holds a leaf of ours besides our own. A
+(tacky-mls `welcome_members`) holds a leaf of ours besides our own at the
+same leaf index (a fresh group of another device's puts its maker at 0). A
 welcome whose signer's OMEMO key is not here waits for the fetch
 (SignerWait, LeafPinned) and holds Unawaited/Uncontested meanwhile.
 Hellos and rejoins are cleared by any applied commit and by a welcome
