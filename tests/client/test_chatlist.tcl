@@ -108,6 +108,31 @@ test chatlist-unread-counts {entries carry unread; a read chat and a quiet conta
             [dict get $unread quiet@example.com]
     } -result {2 0 0}
 
+# anotherim-js #162: 0.8.18 (1.2.26) opened a store a 0.9 beta (1.3) had
+# rebuilt chat_message_unread in, with one more term in its partial WHERE
+# (transferred_from = 0). unreadTallies names the index (INDEXED BY), which
+# SQLite cannot use for its statement then: "no query solution", and every
+# `chatlist get` failed -- the app's list empty but for the chats an event
+# brought back. The statement now runs without the hint (Hinted).
+test chatlist-get-survives-an-index-it-cannot-use \
+    {chatlist get answers with its unread counts when chat_message_unread is another build's partial index (#162)} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert loud@example.com timestamp 100 body a
+        chatlist_chat_insert loud@example.com timestamp 200 body b
+        roster_insert quiet@example.com name Quiet
+        [c store] db
+        [[c store] db] eval {
+            ALTER TABLE chat_message ADD COLUMN transferred_from INTEGER NOT NULL DEFAULT 0;
+            DROP INDEX chat_message_unread;
+            CREATE INDEX chat_message_unread ON chat_message (account_id, chat_jid, timestamp,
+                mentions_me, kind, attached_ts, call, own_id, retracted, unreadable, notice,
+                transferred_from)
+                WHERE kind = 'message' AND attached_ts = 0 AND call = '' AND own_id = ''
+                  AND retracted = 0 AND unreadable = '' AND notice = '' AND transferred_from = 0}
+        by_jid [c chatlist get] unread
+    } -result {quiet@example.com 0 loud@example.com 2}
+
 test chatlist-unread-mentions {entries count the unread messages that named us} \
     {*}$chatlist_common \
     -body {

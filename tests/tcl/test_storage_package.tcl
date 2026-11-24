@@ -585,7 +585,6 @@ F destroy
 
 foreach {label version setup} {
     "a v12 store" 12 {CREATE TABLE accounts (id INTEGER PRIMARY KEY, bare_jid TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL) STRICT}
-    "a newer store" 6 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a first-alpha v1 store without the OTR tables" 1 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a v0 file with tables" 0 {CREATE TABLE something (id INTEGER PRIMARY KEY)}
 } {
@@ -601,6 +600,64 @@ foreach {label version setup} {
     check "  and the file is left as it was" {[info commands O] eq "" && [file exists $old]}
     sqlite3 mk $old
     check "  at its own version" {[mk onecolumn {PRAGMA user_version}] == $version}
+    mk close
+}
+
+# ---- a store a later release line wrote: refused, left as it was (anotherim-js #162) ---
+
+set fresh [file join $dir line-fresh.db]
+file delete -force $fresh
+tacky_store create L -path $fresh
+check "a new store is marked as the 1.2 line's" \
+    {[[L db] onecolumn {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}] eq "12"}
+L destroy
+# A 1.2 store from before the mark (1.2.26) opens and gains it.
+sqlite3 mk $fresh
+mk eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'store_line'}
+mk close
+tacky_store create L -path $fresh
+check "a 1.2 store without the mark opens, and is marked" \
+    {[[L db] onecolumn {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}] eq "12"}
+L destroy
+
+foreach {label line sql} {
+    "a store 1.3.0-rc1 opened (its columns, its unread index, no mark)" 1.3 {
+        DELETE FROM app_state WHERE module = 'storage' AND key = 'store_line';
+        ALTER TABLE chat_message ADD COLUMN transferred_from INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE chat_message ADD COLUMN reply_fallback INTEGER NOT NULL DEFAULT 0;
+        DROP INDEX chat_message_unread;
+        CREATE INDEX chat_message_unread ON chat_message (account_id, chat_jid, timestamp, mentions_me,
+            kind, attached_ts, call, own_id, retracted, unreadable, notice, transferred_from)
+            WHERE kind = 'message' AND attached_ts = 0 AND call = '' AND own_id = ''
+              AND retracted = 0 AND unreadable = '' AND notice = '' AND transferred_from = 0}
+    "a store marked by the 1.3 line" 1.3 {
+        UPDATE app_state SET value = CAST('13' AS BLOB) WHERE module = 'storage' AND key = 'store_line'}
+    "a store marked by a 1.4 line" 1.4 {
+        UPDATE app_state SET value = CAST('14' AS BLOB) WHERE module = 'storage' AND key = 'store_line'}
+    "a store at a later user_version" "schema v6" {PRAGMA user_version = 6}
+} {
+    set newer [file join $dir line-newer.db]
+    file delete -force $newer $newer-wal $newer-shm
+    tacky_store create N -path $newer
+    set na [N account_id alice@example.com]
+    [N db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($na, 'b@x', 11, 'kept')}
+    N destroy
+    sqlite3 mk $newer
+    mk eval $sql
+    set before [mk eval {SELECT name, sql FROM sqlite_master ORDER BY name}]
+    set beforeVer [mk onecolumn {PRAGMA user_version}]
+    set beforeMark [mk eval {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}]
+    mk close
+    set rc [catch {tacky_store create N -path $newer} msg opts]
+    check "$label is refused as NEWER" {$rc == 1 && [lindex [dict get $opts -errorcode] 3] eq "NEWER"}
+    check "  saying a newer libtacky ($line) wrote it" \
+        {[string match "*written by a newer libtacky ($line)*" $msg] && [string match "*$newer*" $msg]}
+    sqlite3 mk $newer
+    check "  and the file is left as it was" \
+        {[info commands N] eq "" && [mk eval {SELECT name, sql FROM sqlite_master ORDER BY name}] eq $before
+         && [mk onecolumn {PRAGMA user_version}] == $beforeVer
+         && [mk eval {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}] eq $beforeMark
+         && [mk eval {SELECT body FROM chat_message}] eq {kept}}
     mk close
 }
 
