@@ -188,6 +188,10 @@ USERS=(
   # test_pins_sync.tcl: an account pinning messages on two devices, its contact.
   "pinsync:pinsyncpass"
   "pinpeer:pinpeerpass"
+  # test_tags.tcl: an account per case, its workspaces on two devices.
+  "tagsdev1:tagsdev1pass"
+  "tagsdev2:tagsdev2pass"
+  "tagsdev3:tagsdev3pass"
   # test_pep_access.tcl: a PEP node's owner, its contact, a stranger.
   "pepa:pepapass"
   "pepb:pepbpass"
