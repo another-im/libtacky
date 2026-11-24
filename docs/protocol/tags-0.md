@@ -24,7 +24,9 @@ other devices through each account's node.
 - The three built-in tags (`all`, `unread`, `groupchats`) are fixed, never
   stored and never synced.
 - The active tag is the device's own (setting `tags_active`), never synced.
-- A newer list replaces the older one whole (last writer wins).
+- Two devices' lists are merged per tag, never one taken whole (since
+  1.3.0-rc3): a workspace made on one device is not lost to a change
+  another made while away.
 - The server must not read the list nor plant one.
 - A filter criterion a newer client wrote and this version does not know
   survives a round trip.
@@ -68,6 +70,13 @@ other devices through each account's node.
   out shows more chats; it drops `<gone/>` when it saves the list again,
   which a newer reader makes up for by keeping the dismissed keys of
   both sides (§5).
+- Since 1.3.0-rc3 the lists are merged (§5): `<tag/>` takes a `ts`
+  attribute, the stamp of the tag's last change, and `<removed id='I'
+  ts='T'/>` children of `<tags/>` name the tags removed (180 days). An
+  older version ignores both, drops them when it saves, and still takes a
+  newer list whole; a tag it removes comes back from a device that merges
+  (nothing is lost), and a tag it never saw is kept by the merge. A tag
+  without `ts` counts as changed at its list's stamp.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -214,6 +223,10 @@ and its rules:
 - `<gone>K</gone>` beside the tags: an auto key the user removed (`tags
   remove`, unless `-gone 0`) or dismissed (`tags dismiss`); `ensure`
   never makes it again.
+- `<tag ts='T'>`: the stamp (microseconds) of the tag's last change here,
+  set by `tags.tcl:StampChanges` for every tag that differs from the list
+  as last stamped. `<removed id='I' ts='T'/>` beside the tags: tag `I`
+  removed at `T`, kept 180 days (`tags.tcl:PruneRemoved`).
 - `<pins>`: the workspace's own pinned chats, first pinned first, one
   element, each pin `ACC/CHAT` between spaces: the account's bare JID,
   then after the first `/` the chat JID as the chat list keys it (bare,
@@ -257,7 +270,8 @@ only in the node name.
 Declared by `tacky/xmpp/modules/chatlist.tcl` (constructor), on every
 account whose client has a backend holding the tags, as `pte_seal sync
 tags` with: `-signer verified`, `-stamp {tags ts}`, `-snapshot {tags
-snapshot}`, `-apply {tags applyRemote}`; no `-merge`, no `-ahead` (the
+snapshot}`, `-apply {tags applyRemote}`, `-merge 1` and `-older 1` (an
+item older than the list here is opened and merged too); no `-ahead` (the
 default: publish when the stamp here is newer than the node's).
 
 Writer:
@@ -279,16 +293,25 @@ and `tags.tcl:Parse`):
    verified),
    opened (see [sealed-1.md](sealed-1.md)); otherwise refused with a fixed
    reason.
-2. A stamp no newer than `tags_ts` is ignored (an equal one is ours).
+2. A stamp equal to `tags_ts` is ignored (ours).
 3. The plaintext must be `<tags xmlns='https://ns.another.im/tags/0'/>`. A `<tag/>`
    with no `id`, no `name`, a built-in's id or an id seen before is left
-   out. Criteria are normalised leniently: a known key with a value that is
-   none of its own is dropped; an unknown key is kept as its text.
-4. The list replaces the custom tags whole (the `<gone/>` keys are added
-   to ours, never dropped: an older version drops them when it saves),
-   takes the item's stamp, is
-   announced (`tags <Changed>`) and is passed on to every other account's
-   node (`tags.tcl:Publish $from`), so all accounts converge.
+   out, as is a `<removed/>` naming a built-in. Criteria are normalised
+   leniently: a known key with a value that is none of its own is dropped;
+   an unknown key is kept as its text.
+4. The list is merged with ours (`tags.tcl:Merge`): each tag either side
+   has is kept at the version with the newer `ts` (equal: the newer
+   list's) unless a `<removed/>` of either side stamped no older names it;
+   the order is the newer list's, a tag only the older one has placed
+   after the tag it follows there; the `<gone/>` keys of both are kept (an
+   older version drops them when it saves), and an auto workspace whose key
+   either side holds as gone is left out (made again on one device before
+   it heard the other deleted it). What the merge changes here is
+   announced (`tags <Changed>`) and passed on to every other account's
+   node (`tags.tcl:Publish $from`). A newer list the merge adds nothing to
+   gives its stamp; a merge the node's list lacks is stamped past both and
+   goes up on that node too (`-merge`), so all devices and accounts
+   converge on the union.
 
 ## 6. Business rules
 
@@ -313,8 +336,10 @@ and `tags.tcl:Parse`):
   to our OMEMO device list sign one: the signer must be this device or one
   the user verified (since 1.1.0-beta1; 1.0.x took any own device OMEMO
   would encrypt to).
-- It can withhold the item or replay an older one of ours; an older stamp
-  than the one kept is never applied. With several accounts, any one
+- It can withhold the item or replay an older one of ours; a replayed
+  list undoes no change made since (each tag's newer version and every
+  removal of the last 180 days win), and can at most bring back a tag
+  removed longer ago. With several accounts, any one
   account's server can hold back only its own copy: the newest list from
   any account wins.
 

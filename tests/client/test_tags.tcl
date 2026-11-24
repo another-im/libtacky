@@ -83,13 +83,15 @@ proc tags_on_wire {text} {
 }
 
 # The <tags/> another device publishes for the custom tags $tags (each
-# {id name filter}), sealed to this client and to that device $o and
-# signed by it, stamped $ts.
-proc tags_from_other {o ts tags} {
+# {id name filter ?ts?}, ts the tag's own stamp, none as a version before
+# 1.3.0-rc3 writes it) and the removals $removed (id -> stamp), sealed to
+# this client and to that device $o and signed by it, stamped $ts.
+proc tags_from_other {o ts tags {removed {}}} {
     set xml [::tacky::core::xml::write [j tags -ns $::NS_TAGS {
+        dict for {id at} $removed { j removed -id $id -ts $at }
         foreach t $tags {
-            lassign $t id name filter
-            j tag -id $id -name $name {
+            lassign $t id name filter at
+            j tag -id $id -name $name -ts $at {
                 dict for {k v} $filter {
                     if {$k in {groups accounts}} {
                         foreach one $v { j [string range $k 0 end-1] -body $one }
@@ -360,12 +362,12 @@ test tags-newer-list-from-another-device-is-applied {a newer list another own de
         set ::tag_events {}
         set ts [expr {[tacky setting get -key tags_ts] + 5000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current \
-            [tags_from_other $other $ts {{tphone001 Phone {kind muc groups {A B}}} {tphone002 Work {jid *@work.example unread 1}}}]
+            [tags_from_other $other $ts [list {tphone001 Phone {kind muc groups {A B}}} [list $mine Ours {}] {tphone002 Work {jid *@work.example unread 1}}]]
         set phone [tag_get tphone001]
-        list [tag_ids] [dict get $phone name] [dict get $phone filter] \
-            [dict get [tag_get tphone002] filter] [llength $::tag_events] \
+        list [expr {[tag_ids] eq [list all unread groupchats tphone001 $mine tphone002]}] [dict get $phone name] [dict get $phone filter] \
+            [dict get [tag_get tphone002] filter] [dict get [tag_get $mine] name] [llength $::tag_events] \
             [expr {[tacky setting get -key tags_ts] == $ts}]
-    } -result {{all unread groupchats tphone001 tphone002} Phone {groups {A B} kind muc} {jid *@work.example unread 1} 1 1}
+    } -result {1 Phone {groups {A B} kind muc} {jid *@work.example unread 1} Ours 1 1}
 
 test tags-list-from-an-own-device-not-verified-is-ignored {a newer list signed by an own device that blind trust alone takes (one the server may have added to our device list) is ignored, said at debug, and changes nothing; once the user verified that device, the same list applies} \
     {*}$tags_env -body {
@@ -381,8 +383,9 @@ test tags-list-from-an-own-device-not-verified-is-ignored {a newer list signed b
             [llength [lsearch -all -glob $::tags_log "pte_seal: a tags list on the server was ignored: signed by a device of ours the user has not verified"]]]
         ::drafts_h::verify $::_client $acc $other
         ::drafts_h::event $::_client $acc $NS_TAGS current $item
-        list $ignored [tag_ids]
-    } -result {{1 0 1 1} {all unread groupchats tphone001}}
+        # Applied, merged: ours stays beside it.
+        list $ignored [expr {[tag_ids] eq [list all unread groupchats $mine tphone001]}]
+    } -result {{1 0 1 1} 1}
 
 test tags-older-list-from-another-device-is-ignored {a list stamped no newer than ours changes nothing} \
     {*}$tags_env -body {
@@ -627,7 +630,7 @@ test tags-active-tag-removed-elsewhere-then-all-chosen {choosing all while the k
         set base [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current [tags_from_other $other $base {{tphone001 Phone {}}}]
         tacky tags select -id tphone001
-        ::drafts_h::event $::_client $acc $NS_TAGS current [tags_from_other $other [expr {$base + 1}] {}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current [tags_from_other $other [expr {$base + 1}] {} [dict create tphone001 [expr {$base + 1}]]]
         set fallback [tacky tags active]
         tacky tags select -id all
         ::drafts_h::event $::_client $acc $NS_TAGS current [tags_from_other $other [expr {$base + 2}] {{tphone001 Phone {}}}]
@@ -755,9 +758,10 @@ test tags-account-removed-mid-sync {an account removed while its node read is st
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current [tags_from_other $other $ts {{tphone001 Phone {}}}]
         ::drafts_h::settle $acc
-        list $before $after [tags_publishes $::_client] [tag_ids] \
+        # A's change, then the merge the node's list lacks (A beside Phone).
+        list $before $after [tags_publishes $::_client] [llength [tag_ids]] [lindex [tag_ids] end] \
             [llength [lsearch -all -glob $::tags_log "*invalid command*"]]
-    } -result {2 1 1 {all unread groupchats tphone001} 0}
+    } -result {2 1 2 5 tphone001 0}
 
 # -- chosen chats: included and excluded (Telegram's folder editor) -------------
 
@@ -1196,3 +1200,158 @@ test tags-ws-pins-older-device-keeps-them {a list from a version before 1.3.0-rc
         fresh destroy
         set f
     } -result {pins {{acc me@x.example jid a@y.example} {acc me@x.example jid r@m.example?join}}}
+
+# -- merging two devices' lists (since 1.3.0-rc3; tester, 2026-11-24) ---------
+
+test tags-change-made-away-keeps-another-devices-tags {a change made here while away (or before the node's read came back) does not drop the workspaces another device made meanwhile: the node's list, older than ours, is merged, and the merge goes up} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        set mine [dict get [tacky tags set -name Mine -filter {}] id]
+        ::drafts_h::settle $acc
+        set ts [expr {[tacky setting get -key tags_ts] + 1000}]
+        ::drafts_srv put $acc $NS_TAGS current [tags_from_other $other $ts [list [list $mine Mine {}] {tphone001 Work {unread 1}}]]
+        $::_client conn fire_disconnect gone
+        after 5
+        set here [dict get [tacky tags set -name Here -filter {}] id]
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $acc
+        set opened [::drafts_h::open $NS_TAGS [tags_stored] $other]
+        list [lmap t [tacky tags list] {dict get $t name}] \
+            [string match "*Mine*Work*Here*" $opened] \
+            [expr {[::drafts_h::stamp [tags_stored]] == [tacky setting get -key tags_ts]}]
+    } -result {{{All chats} Unread {Group chats} Mine Work Here} 1 1}
+
+test tags-older-list-adds-what-it-has-and-never-undoes-a-newer-change {an older list from another device brings the tags only it has; a tag both have keeps the version changed last, whichever list it came in} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        set mine [dict get [tacky tags set -name Mine -filter {}] id]
+        set at [tacky setting get -key tags_ts]
+        tacky tags set -id $mine -name Renamed -filter {}
+        # Older than our list, its Mine older than our rename, its Old
+        # never seen here.
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other [expr {$at + 1}] [list [list $mine Mine {} $at] {tphone001 Old {}}]]
+        set first [list [lmap t [tacky tags list] {dict get $t name}]]
+        # What the older list brought is a change here: stamped past ours.
+        lappend first [expr {[tacky setting get -key tags_ts] > $at + 1}]
+        # Newer, but its Mine is the version of before our rename: ours stays.
+        set ts [expr {[tacky setting get -key tags_ts] + 1000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other $ts [list [list $mine Mine {} $at] {tphone001 Old {} 1}]]
+        lappend first [dict get [tag_get $mine] name]
+        # A rename there after ours wins.
+        set ts2 [expr {[tacky setting get -key tags_ts] + 1000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other $ts2 [list [list $mine There {} $ts2] {tphone001 Old {} 1}]]
+        lappend first [dict get [tag_get $mine] name]
+    } -result {{{All chats} Unread {Group chats} Renamed Old} 1 Renamed There}
+
+test tags-removal-travels-and-a-later-change-outlives-it {a tag removed here leaves its id and stamp in the list that goes up; one removed on another device goes here; a removal older than our last change to the tag does not take it} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        set a [dict get [tacky tags set -name A -filter {}] id]
+        set b [dict get [tacky tags set -name B -filter {}] id]
+        set c [dict get [tacky tags set -name C -filter {}] id]
+        tacky tags remove -id $a
+        ::drafts_h::settle $acc
+        set opened [::drafts_h::open $NS_TAGS [tags_stored] $other]
+        set sent [regexp "<removed id=.$a. ts=.\[0-9\]+./>" $opened]
+        set atB [tacky setting get -key tags_ts]
+        tacky tags set -id $c -name C2 -filter {}
+        set atC [tacky setting get -key tags_ts]
+        # There B removed after it was made, C removed before our rename.
+        set ts [expr {$atC + 1000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other $ts {} [dict create $b [expr {$atB + 1}] $c [expr {$atC - 1}]]]
+        list $sent [lmap t [tacky tags list] {dict get $t name}]
+    } -result {1 {{All chats} Unread {Group chats} C2}}
+
+test tags-merge-converges-without-ping-pong {two lists each with a tag the other lacks: the merge goes up once, stamped past both; the node's echo of it and the other device's same merge change nothing and publish nothing} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        set mine [dict get [tacky tags set -name Mine -filter {}] id]
+        ::drafts_h::settle $acc
+        set at [tacky setting get -key tags_ts]
+        $::_client conn clear
+        set ts [expr {$at + 1000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current [tags_from_other $other $ts [list {tphone001 Phone {} 5}]]
+        ::drafts_h::settle $acc
+        set up [tags_publishes $::_client]
+        set merged [tacky setting get -key tags_ts]
+        set stored [tags_stored]
+        $::_client conn clear
+        set ::tag_events {}
+        ::drafts_h::event $::_client $acc $NS_TAGS current $stored
+        set xml [::drafts_h::open $NS_TAGS $stored $other]
+        set again [expr {[tacky tags applyRemote [expr {$merged + 7}] $xml [lindex [tags_agents] 0]]}]
+        ::drafts_h::settle $acc
+        list $up [expr {$merged > $ts}] [tags_publishes $::_client] $again [llength $::tag_events] \
+            [expr {[tag_ids] eq [list all unread groupchats $mine tphone001]}]
+    } -result {1 1 0 0 0 1}
+
+test tags-stamps-are-kept-across-a-restart {each tag's stamp and the removals are saved with the list and read back by a fresh module} \
+    {*}$tags_env -body {
+        set a [dict get [tacky tags set -name A -filter {}] id]
+        set b [dict get [tacky tags set -name B -filter {}] id]
+        tacky tags remove -id $a
+        set before [lindex [tacky tags snapshot] 1]
+        tacky_tags fresh -owner tacky
+        set after [lindex [fresh snapshot] 1]
+        fresh destroy
+        list [expr {$before eq $after}] [regexp "<tag id=.$b. name=.B. ts=.\[0-9\]+." $before] [regexp "<removed id=.$a." $before]
+    } -result {1 1 1}
+
+test tags-merge-keeps-a-gone-auto-workspace-gone {an auto workspace deleted for good here and made again on another device before it heard of that (its list newer) stays deleted; the merge drops it and is sent up} \
+    {*}$tags_env -body {
+        tacky tags dismiss -auto "account $acc"
+        tacky_tags fresh -owner tacky
+        set ts [expr {[fresh ts] + 10}]
+        set behind [fresh applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><tag id='t00000001' name='T' ts='$ts'/><tag id='t00000002' name='A' ts='$ts'><auto>account $acc</auto></tag></tags>" ""]
+        set names [lmap t [fresh list] {dict get $t name}]
+        fresh destroy
+        list $behind $names
+    } -result {1 {{All chats} Unread {Group chats} T}}
+
+test tags-removal-of-a-builtin-is-not-read {a <removed/> naming a built-in tag is left out: built-ins are never synced} \
+    {*}$tags_env -body {
+        tacky tags set -name W -filter {}
+        tacky_tags fresh -owner tacky
+        set ts [expr {[fresh ts] + 10}]
+        fresh applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><removed id='all' ts='$ts'/><removed id='unread' ts='$ts'/><tag id='t00000001' name='T' ts='$ts'/></tags>" ""
+        set xml [lindex [fresh snapshot] 1]
+        set names [lmap t [fresh list] {dict get $t name}]
+        fresh destroy
+        list [regexp {<removed} $xml] $names
+    } -result {0 {{All chats} Unread {Group chats} W T}}
+
+test tags-late-echo-of-our-own-older-publish-sends-nothing {the node's event for one of our publishes that a later change of ours already followed is merged (nothing changes) and sends nothing up} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::settle $acc
+        tacky tags set -name A -filter {}
+        ::drafts_h::settle $acc
+        set first [tags_stored]
+        tacky tags set -name B -filter {}
+        ::drafts_h::settle $acc
+        $::_client conn clear
+        set ::tag_events {}
+        ::drafts_h::event $::_client $acc $NS_TAGS current $first
+        ::drafts_h::settle $acc
+        list [tags_publishes $::_client] [llength $::tag_events] [llength [tag_ids]]
+    } -result {0 0 5}

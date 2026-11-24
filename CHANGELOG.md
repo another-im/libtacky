@@ -1,5 +1,21 @@
 # Changes
 
+## Unreleased
+
+Fixes
+- Workspaces made on one device are no longer lost to a change another
+  device made while it was away (or before its read of the node came
+  back): that device's list, stamped newer, replaced the other's whole on
+  every device (tester, 2026-11-24). The tags lists of two devices are now
+  merged per tag: each `<tag/>` carries the stamp of its last change
+  (`ts`), a removed tag leaves `<removed id ts/>` for 180 days, a tag
+  either side has stays at its newer version unless a later removal names
+  it, and a merge the node's list lacks goes up again
+  (docs/protocol/tags-0.md §5). pte_seal's synced lists take `-older 1`,
+  for an item older than the list here to be merged rather than ignored.
+  An older version ignores the stamps and still takes a newer list whole;
+  a tag it removes comes back from a device that merges.
+
 ## 1.3.0-rc2 — 2026-11-24
 
 The 1.3 line's second release candidate: profile covers; a MUX room's
