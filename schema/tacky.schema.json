@@ -1826,6 +1826,23 @@
         "room": {"type": "jid", "required": true, "doc": "The room's JID."}
       }
     },
+    "MuxDefaultRule": {
+      "doc": "One rule of a MUX room's default subscriptions: the members wearing a hat, in the channels of a category, get a level until they choose their own.",
+      "kind": "object",
+      "fields": {
+        "category": {"type": "string", "doc": "The channels' category; empty for every channel."},
+        "hat": {"type": "string", "required": true, "doc": "The hat URI (https://ns.another.im/mux/hat/everyone for every member)."},
+        "level": {"type": "string", "required": true, "doc": "all, mentions or none."}
+      }
+    },
+    "MuxDefaultSubscriptions": {
+      "doc": "A MUX room's rules of default subscriptions, in their order: the most specific rule wins (a hat and a category, then a hat, then everyone and a category, then everyone), the first of equals; a member's own choice always.",
+      "kind": "object",
+      "fields": {
+        "rules": {"type": "list<MuxDefaultRule>", "required": true, "doc": "The rules in their order."},
+        "version": {"type": "string", "required": true, "doc": "The list's version (d-N); set_default_subscriptions may pass it back."}
+      }
+    },
     "MuxHat": {
       "doc": "A hat of a MUX room, with MUX's fields beside XEP-0317's.",
       "kind": "object",
@@ -2010,7 +2027,9 @@
       "kind": "object",
       "fields": {
         "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
-        "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."}
+        "hat": {"type": "string", "doc": "For a default set by one of the room's rules, that rule's hat URI (the everyone hat for everyone); empty otherwise. Since 1.3.0-rc4."},
+        "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."},
+        "origin": {"type": "string", "doc": "explicit: our own choice; default: the service's (the room's rules, or the join's lobby baseline); empty from a service before default subscriptions. Since 1.3.0-rc4."}
       }
     },
     "MuxVoiceInfo": {
@@ -11230,6 +11249,16 @@
           "reply": "string",
           "notes": "Answers the hat's URI: the one the room's result form names (hats#uri), else the one asked for. Giving, taking and destroying a hat are muc assign_hat, unassign_hat and destroy_hat on the room's JID, which take MUX's rooms as any XEP-0317 room."
         },
+        "default_subscriptions": {
+          "kind": "request",
+          "doc": "A MUX room's rules of default subscriptions (members who see the lobby).",
+          "since": "1.3.0-rc4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "MuxDefaultSubscriptions"
+        },
         "delete_channel": {
           "kind": "request",
           "doc": "Remove a channel of a MUX room (<destroy/> to its JID; manage-channels).",
@@ -11416,6 +11445,19 @@
           "reply": "list<MuxService>",
           "notes": "At most 50 items are asked. may_create is the per-requester https://ns.another.im/mux/0#create feature."
         },
+        "set_default_subscriptions": {
+          "kind": "request",
+          "doc": "Replace a MUX room's rules of default subscriptions (manage-channels or manage-room); an empty list removes them. Members' own choices are never touched.",
+          "since": "1.3.0-rc4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
+            "rules": {"type": "list<MuxDefaultRule>", "required": true, "doc": "The rules in their order."},
+            "version": {"type": "string", "doc": "The version default_subscriptions answered: a stale one is refused (conflict); empty replaces whatever is there."}
+          },
+          "reply": "MuxDefaultSubscriptions",
+          "notes": "Answers the new list with its version. Refusals: forbidden (no manage-channels or manage-room), conflict (stale version), item-not-found (no such hat), not-acceptable (the guest hat), bad-request (a level, or one hat and category twice)."
+        },
         "set_nick": {
           "kind": "request",
           "doc": "Change our nick room-wide (<nick/> to the room JID).",
@@ -11448,11 +11490,21 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
-            "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence."},
+            "level": {"type": "string", "required": true, "doc": "all, mentions, none or presence; default (since 1.3.0-rc4) drops our own choice and hands the channel back to the room's default rules."},
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
           },
           "reply": "list<MuxSubscription>",
           "notes": "Answers the room's subscriptions of ours after the change."
+        },
+        "subscriptions": {
+          "kind": "request",
+          "doc": "Our subscriptions in a MUX room (<subscriptions/> at the room), each with its origin: our own choice or the room's default.",
+          "since": "1.3.0-rc4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
+          },
+          "reply": "list<MuxSubscription>"
         },
         "summary": {
           "kind": "request",
@@ -11561,6 +11613,15 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "gone": {"type": "bool", "doc": "True once it was destroyed."},
             "room": {"type": "jid", "required": true, "doc": "The room's JID."}
+          }
+        },
+        "SubscriptionsChanged": {
+          "doc": "The room's default rules moved some of our subscriptions in a MUX room (a rule changed, a channel made or moved, a hat given or taken): the rows that moved, a row that went at level none.",
+          "since": "1.3.0-rc4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "subscriptions": {"type": "list<MuxSubscription>", "required": true, "doc": "The subscriptions that moved."}
           }
         }
       }

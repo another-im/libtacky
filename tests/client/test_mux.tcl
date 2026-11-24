@@ -503,7 +503,7 @@ test mux-join-sends-nick-token-and-subscriptions-and-reads-the-answer \
             [dict get [lindex $::ev(Joined) 0] -occupant_id] \
             [dict get [lindex $::ev(PermissionsChanged) 0] -allow] \
             [c pubsub subscribed $ROOM urn:xmpp:spaces:0]
-    } -result {Juliet Zk3v {proj.dev@mux.test.example.com mentions} dd72603dXh3o {version p-4 allow {read-history send view} until 0 affiliation member hats {{uri https://ns.another.im/mux/hat/ab title Helpers}}} {{channel proj@mux.test.example.com level all} {channel proj.dev@mux.test.example.com level mentions}} a9 1 dd72603dXh3o {read-history send view} mux}
+    } -result {Juliet Zk3v {proj.dev@mux.test.example.com mentions} dd72603dXh3o {version p-4 allow {read-history send view} until 0 affiliation member hats {{uri https://ns.another.im/mux/hat/ab title Helpers}}} {{channel proj@mux.test.example.com level all origin {} hat {}} {channel proj.dev@mux.test.example.com level mentions origin {} hat {}}} a9 1 dd72603dXh3o {read-history send view} mux}
 
 test mux-join-refusals-in-words \
     {a knock's registration-required says the request waits for approval; an expired token says the link expired; a link to another room is refused before anything goes out} \
@@ -587,7 +587,7 @@ test mux-leave-as-the-only-owner \
     } -result {ERROR: The room's only owner may not leave it}
 
 test mux-set-subscription \
-    {set_subscription sends <update-subscription/> with the channel's level and answers the room's subscriptions; a level that is none of the four is refused} \
+    {set_subscription sends <update-subscription/> with the channel's level and answers the room's subscriptions; a level that is none of the five is refused} \
     {*}$m2_env -body {
         on update-subscription {apply {{iq p} {
             ok [j subscriptions -ns $::NS { j subscription -channel $::DEV -level none }]
@@ -595,7 +595,87 @@ test mux-set-subscription \
         set r [call set_subscription -room $ROOM -channel $DEV -level none]
         list [xsearch [Payload [asked update-subscription]] subscribe -get {@channel @level}] $r \
             [call set_subscription -room $ROOM -channel $DEV -level loud]
-    } -result {{proj.dev@mux.test.example.com none} {{channel proj.dev@mux.test.example.com level none}} {ERROR: mux set_subscription: -level is all, mentions, none or presence}}
+    } -result {{proj.dev@mux.test.example.com none} {{channel proj.dev@mux.test.example.com level none origin {} hat {}}} {ERROR: mux set_subscription: -level is all, mentions, none, presence or default}}
+
+test mux-subscriptions-say-their-origin-and-default-resets \
+    {subscriptions asks <subscriptions/> at the room and answers each row with its origin and, for a rule's default, the rule's hat; set_subscription -level default sends level default (the rules decide again); an origin the service does not define is read as none, a hat beside an explicit row dropped} \
+    {*}$m2_env -body {
+        set H https://ns.another.im/mux/hat/3f2a
+        on subscriptions {apply {{iq p} {
+            ok [j subscriptions -ns $::NS {
+                j subscription -channel $::ROOM -level all -origin default
+                j subscription -channel $::DEV -level all -origin default -hat https://ns.another.im/mux/hat/3f2a
+                j subscription -channel proj.x@mux.test.example.com -level none -origin explicit -hat bogus
+                j subscription -channel proj.y@mux.test.example.com -level none -origin weird
+            }]
+        }}}
+        on update-subscription {apply {{iq p} {
+            ok [j subscriptions -ns $::NS { j subscription -channel $::DEV -level all -origin default -hat https://ns.another.im/mux/hat/3f2a }]
+        }}}
+        set r [call subscriptions -room $ROOM]
+        set u [call set_subscription -room $ROOM -channel $DEV -level default]
+        list [dict get [Payload [asked subscriptions]] ns] \
+            [lmap s $r { list [dict get $s level] [dict get $s origin] [dict get $s hat] }] \
+            [xsearch [Payload [asked update-subscription]] subscribe -get @level] \
+            [expr {[dict get [lindex $u 0] hat] eq $H}]
+    } -result {https://ns.another.im/mux/0 {{all default {}} {all default https://ns.another.im/mux/hat/3f2a} {none explicit {}} {none {} {}}} default 1}
+
+test mux-default-subscriptions-are-read-and-replaced \
+    {default_subscriptions reads the room's rules with their version; set_default_subscriptions sends the rules in their order (category only where given) with the version and answers the new list; a rule that is no dict with hat and level, or a level of the subscriptions' own, is refused before the wire} \
+    {*}$m2_env -body {
+        set S https://ns.another.im/mux/hat/3f2a
+        set E https://ns.another.im/mux/hat/everyone
+        on default-subscriptions {apply {{iq p} {
+            if {[xsearch $iq -get @type] eq "get"} {
+                ok [j default-subscriptions -ns $::NS -version d-1]
+            } else {
+                ok [j default-subscriptions -ns $::NS -version d-2 {
+                    foreach r [xsearch $p rule] { j #as-is $r }
+                    j rule -hat https://ns.another.im/mux/hat/x -level loud
+                }]
+            }
+        }}}
+        set g [call default_subscriptions -room $ROOM]
+        set s [call set_default_subscriptions -room $ROOM -version d-1 \
+            -rules [list [dict create hat $S category Tickets level all] [dict create hat $E level none]]]
+        set p [Payload [asked default-subscriptions]]
+        list $g [xsearch $p -get @version] [lmap r [xsearch $p rule] { xsearch $r -get {@hat @category @level} }] \
+            [dict get $s version] [lmap r [dict get $s rules] { list [dict get $r category] [dict get $r level] }] \
+            [call set_default_subscriptions -room $ROOM -rules {{hat x}}] \
+            [call set_default_subscriptions -room $ROOM -rules [list [dict create hat $S level presence]]]
+    } -result [list {version d-1 rules {}} d-1 [list [list https://ns.another.im/mux/hat/3f2a Tickets all] [list https://ns.another.im/mux/hat/everyone {} none]] d-2 {{Tickets all} {{} none}} {ERROR: mux set_default_subscriptions: a rule is a dict with hat, level and an optional category} {ERROR: mux set_default_subscriptions: a rule's level is all, mentions or none}]
+
+test mux-default-subscriptions-refusals-in-words \
+    {a stale version, a hat the room lacks and a member without the permission are refused in the method's words unless the service gives a text} \
+    {*}$m2_env -body {
+        set out {}
+        foreach c {conflict item-not-found forbidden} {
+            on default-subscriptions [list apply {{c iq p} { list error $c }} $c]
+            lappend out [call set_default_subscriptions -room $ROOM -rules {}]
+        }
+        set out
+    } -result {{ERROR: The default notifications changed meanwhile; read them again} {ERROR: No such hat in this room} {ERROR: We may not change this room's default notifications}}
+
+test mux-subscriptions-changed-from-a-known-room \
+    {a headline <subscriptions/> from a room we joined is <SubscriptionsChanged> with the rows (a channel of another domain left out); from a JID we know nothing of, from a room's full JID, or not a headline, nothing} \
+    {*}$m2_env -body {
+        events SubscriptionsChanged
+        on join {apply {{iq p} { ok [j joined -ns $::NS { j nick -ns http://jabber.org/protocol/nick -body Me }] }}}
+        call join -room $ROOM
+        set sub {
+            j subscriptions -ns $::NS {
+                j subscription -channel proj.t-1@mux.test.example.com -level all -origin default -hat https://ns.another.im/mux/hat/3f2a
+                j subscription -channel evil@other.example -level all -origin default
+            }
+        }
+        c.conn feed [j message -type headline -from $ROOM -to user@test.example.com $sub]
+        c.conn feed [j message -type headline -from other@mux.test.example.com -to user@test.example.com $sub]
+        c.conn feed [j message -type headline -from $ROOM/nick -to user@test.example.com $sub]
+        c.conn feed [j message -type chat -from $ROOM -to user@test.example.com $sub]
+        update
+        list [llength $::ev(SubscriptionsChanged)] [dict get [lindex $::ev(SubscriptionsChanged) 0] -room] \
+            [lmap s [dict get [lindex $::ev(SubscriptionsChanged) 0] -subscriptions] { list [dict get $s channel] [dict get $s level] [dict get $s origin] }]
+    } -result {1 proj@mux.test.example.com {{proj.t-1@mux.test.example.com all default}}}
 
 test mux-participants-pages-by-rsm \
     {participants sends the filters and RSM, answers each member with its hats and its JID only where the room gives one, and the page's bounds} \
