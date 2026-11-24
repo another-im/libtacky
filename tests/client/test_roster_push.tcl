@@ -457,3 +457,102 @@ test roster-ver-resume-does-not-refetch \
         $::_client.conn fire_ready 1
         rp_last_get
     } -result {}
+
+# -- our presence to a contact whose item just went both (CW) ---------------
+# ejabberd 26.09 keeps a contact's caps only from a presence that comes while
+# the item is from or both; when both sides approve at once ours came on to
+# and their session never sends our PEP until our next presence. An
+# item going to -> both or from -> both gets our presence, directed, once.
+
+# The stream up and our broadcast presence on it, then a clean wire.
+proc rp_online {} {
+    $::_client.conn fire_state connected
+    $::_client InitialPresence
+    $::_client.conn clear
+}
+
+# The presences written: {to type has-caps} each.
+proc rp_presences {} {
+    set out {}
+    foreach st [$::_client.conn get_written] {
+        if {[dict get $st tag] ne "presence"} continue
+        lappend out [list [xsearch $st -get @to] [xsearch $st -get @type] \
+            [llength [xsearch $st c -ns http://jabber.org/protocol/caps]]]
+    }
+    return $out
+}
+
+test roster-mutual-from-to-both-says-presence {CW: to -> both sends our presence, with our caps, to the contact's bare JID once} \
+    {*}$roster_common \
+    -body {
+        rp_online
+        rp_push p1 {{-jid alice@example.com -subscription to}}
+        set before [rp_presences]
+        rp_push p2 {{-jid alice@example.com -subscription both}}
+        set after [rp_presences]
+        rp_push p3 {{-jid alice@example.com -name Alice -subscription both}}
+        list $before $after [rp_presences]
+    } -result {{} {{alice@example.com {} 1}} {{alice@example.com {} 1}}}
+
+test roster-mutual-from-from-both-says-presence {CW: from -> both sends our presence to the contact, show and status as broadcast} \
+    {*}$roster_common \
+    -body {
+        $::_client presence set -show away -status lunch
+        rp_online
+        rp_push p1 {{-jid Alice@Example.com -subscription from}}
+        rp_push p2 {{-jid alice@example.com -subscription both}}
+        set st [lindex [lmap s [$::_client.conn get_written] {
+            if {[dict get $s tag] ne "presence"} continue; set s }] 0]
+        list [xsearch $st -get @to] [xsearch $st show -get body] [xsearch $st status -get body]
+    } -result {alice@example.com away lunch}
+
+test roster-mutual-other-transitions-say-nothing {CW: a new item at both, none -> both, both -> both and to -> from send no presence} \
+    {*}$roster_common \
+    -body {
+        rp_online
+        rp_push p1 {{-jid a@example.com -subscription both}}
+        rp_push p2 {{-jid b@example.com -subscription none}}
+        rp_push p3 {{-jid b@example.com -subscription both}}
+        rp_push p4 {{-jid a@example.com -subscription both}}
+        rp_push p5 {{-jid c@example.com -subscription to}}
+        rp_push p6 {{-jid c@example.com -subscription from}}
+        rp_presences
+    } -result {}
+
+test roster-mutual-full-roster-says-nothing {CW: a full roster result moving an item to both sends no presence (the broadcast covers it)} \
+    {*}$roster_common \
+    -body {
+        rp_online
+        rp_push p1 {{-jid alice@example.com -subscription to}}
+        rp_result {{-jid alice@example.com -subscription both}} v9
+        rp_presences
+    } -result {}
+
+test roster-mutual-offline-says-nothing {CW: no presence while the stream is down, or before this stream said our broadcast presence} \
+    {*}$roster_common \
+    -body {
+        rp_online
+        $::_client.conn fire_state disconnected
+        rp_push p1 {{-jid alice@example.com -subscription to}}
+        rp_push p2 {{-jid alice@example.com -subscription both}}
+        set down [rp_presences]
+        $::_client.conn fire_state connected
+        # A stream that has not said our broadcast presence yet.
+        set [$::_client info vars WirePresence] ""
+        rp_push p3 {{-jid bob@example.com -subscription from}}
+        rp_push p4 {{-jid bob@example.com -subscription both}}
+        list $down [rp_presences]
+    } -result {{} {}}
+
+test roster-mutual-blocked-says-nothing {CW: a contact we block gets no presence when its item goes both} \
+    {*}$roster_common \
+    -body {
+        rp_online
+        $::_client.conn feed [j iq -type set -id b1 {
+            j block -ns urn:xmpp:blocking { j item -jid alice@example.com }
+        }]
+        rp_push p1 {{-jid alice@example.com -subscription to}}
+        rp_push p2 {{-jid alice@example.com -subscription both}}
+        rp_presences
+    } -result {}
+
