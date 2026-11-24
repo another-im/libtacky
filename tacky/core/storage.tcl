@@ -70,7 +70,10 @@
 #   ::tacky::core::storage::fail NAME MESSAGE   raise with that errorcode, NAME
 #                                               one of ARG OPEN WRONG_KEY CORRUPT
 #                                               SCHEMA BACKEND NOT_FOUND
-#                                               DUPLICATE_ACCOUNT CLOSED
+#                                               DUPLICATE_ACCOUNT CLOSED NEWER
+#
+# A store a later release line wrote is refused with NEWER and the words
+# "written by a newer libtacky" (NewerStore), the file left as it was.
 
 package require sqlite3
 package require snit
@@ -87,10 +90,24 @@ namespace eval ::tacky::core::storage {
     # by hand rather than migrated.
     variable SCHEMA_VERSION 5
 
-    # The error names and their codes, as tackystorage.c numbered them.
+    # The release line whose schema this code writes, kept in the store
+    # (app_state LINE_MARK) by every open: 12 for the 1.2 line (since
+    # 1.2.27), 13 for this one. A store marked by a later line is refused
+    # (NEWER), as one at a later user_version is: a line may change the
+    # schema in place at one user_version, as 1.3 did at 5, and an older
+    # build reads such a store half (anotherim-js #162: 1.2's chat list
+    # names an index 1.3 shaped otherwise, and every `chatlist get` failed).
+    # A later line that adds columns names them in its own NEWER_COLUMNS for
+    # the builds of its own before the mark; this line has none such.
+    variable STORE_LINE 13
+    variable LINE_MARK {storage store_line}
+    variable NEWER_COLUMNS {}
+
+    # The error names and their codes, as tackystorage.c numbered them;
+    # NEWER (since 1.2.27 and 1.3.0) after them.
     variable Codes {
         ARG 1 OPEN 2 WRONG_KEY 3 CORRUPT 4 SCHEMA 5
-        BACKEND 7 NOT_FOUND 8 DUPLICATE_ACCOUNT 9 CLOSED 10
+        BACKEND 7 NOT_FOUND 8 DUPLICATE_ACCOUNT 9 CLOSED 10 NEWER 11
     }
 }
 
@@ -1725,6 +1742,68 @@ proc ::tacky::core::storage::TellUpgrade {progress step done total} {
 # the schema reset (or from something newer); it is named in the error and
 # left untouched, for the user to delete by hand. PROGRESS is tacky_store's
 # -onupgrade (BuildMissingIndexes).
+# The release line that last wrote the store (app_state LINE_MARK), "" for
+# none: a store no build with the mark opened (1.2.26 and earlier, 1.3.0-rc1
+# and earlier).
+proc ::tacky::core::storage::StoreLine {db} {
+    variable LINE_MARK
+    lassign $LINE_MARK mm mk
+    if {![$db exists {SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_state'}]} {
+        return ""
+    }
+    set v [$db onecolumn {SELECT CAST(value AS TEXT) FROM app_state WHERE module = $mm AND key = $mk}]
+    expr {[string is integer -strict $v] ? $v : ""}
+}
+
+# The store marked as written by this line, unless a later one marked it
+# (NewerStore refused that one already): a 1.2 store (12) becomes 13, and
+# 1.2.27 on refuses it. Inside the caller's transaction.
+proc ::tacky::core::storage::MarkLine {db} {
+    variable STORE_LINE; variable LINE_MARK
+    lassign $LINE_MARK mm mk
+    set have [StoreLine $db]
+    if {$have ne "" && $have >= $STORE_LINE} return
+    set v [string cat $STORE_LINE]
+    $db eval {INSERT OR REPLACE INTO app_state (module, key, value) VALUES ($mm, $mk, CAST($v AS BLOB))}
+}
+
+# Refuse (NEWER) a store a later release line wrote: a later user_version
+# on a store since the reset, a later line's mark, or a column only a later
+# line adds (NEWER_COLUMNS). Nothing is written to it; the error says which
+# line, so a host can tell the user to open it with that version again.
+proc ::tacky::core::storage::NewerStore {db path version} {
+    variable SCHEMA_VERSION; variable STORE_LINE; variable NEWER_COLUMNS
+    variable JID_MARK
+    set newer ""
+    set line [StoreLine $db]
+    # One before the reset (up to v12) is Migrate's SCHEMA refusal: it has
+    # neither mark.
+    lassign $JID_MARK jm jk
+    if {[string is integer -strict $version] && $version > $SCHEMA_VERSION
+            && ($line ne "" || ([$db exists {SELECT 1 FROM sqlite_master
+                                             WHERE type = 'table' AND name = 'app_state'}]
+                                && [$db exists {SELECT 1 FROM app_state
+                                                WHERE module = $jm AND key = $jk}]))} {
+        set newer "schema v$version"
+    }
+    if {$newer eq "" && $line ne "" && $line > $STORE_LINE} {
+        set newer "[expr {$line / 10}].[expr {$line % 10}]"
+    }
+    if {$newer eq ""} {
+        dict for {table cols} $NEWER_COLUMNS {
+            set have [$db eval "SELECT name FROM pragma_table_info('$table')"]
+            dict for {col from} $cols {
+                if {$col in $have} { set newer $from; break }
+            }
+            if {$newer ne ""} break
+        }
+    }
+    if {$newer eq ""} return
+    fail NEWER "cannot open $path: the store was written by a newer libtacky ($newer);\
+        this build ([expr {$STORE_LINE / 10}].[expr {$STORE_LINE % 10}] line) does not read it.\
+        It is left as it was: open it with that version again"
+}
+
 proc ::tacky::core::storage::Migrate {db path {progress ""}} {
     variable SCHEMA_VERSION
     variable SCHEMA_SQL; variable HISTORY_SQL
@@ -1745,10 +1824,13 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             variable JID_MARK
             lassign $JID_MARK mm mk
             $db eval {INSERT INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
+            MarkLine $db
             $db eval "PRAGMA user_version = $SCHEMA_VERSION"
         }
         return
     }
+    # Written by a later line: refused before anything is changed.
+    NewerStore $db $path $version
     # The first alpha's files were v1 too, before the roster's `approved`
     # and everything after; they have no OTR tables, this schema does (and
     # keeps them for this test since OTR itself left).
@@ -1918,6 +2000,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                 $db eval $FTS_TRIGGERS
             }
             FtsSecureDelete $db
+            MarkLine $db
             # Every JID in the one spelling it is compared in, once (below).
             # In a savepoint of its own: should it fail, its changes go,
             # its mark is not written and the store opens as it was, the

@@ -228,10 +228,14 @@ snit::type tacky_messagestore {
     # store without that index (one an outside tool rebuilt: every open
     # makes them, storage.tcl SWEEP_INDEX) gets the statement without the
     # hint and the planner's choice rather than an error that took the whole
-    # chat list with it (audit 2026-10-30 A1 L5).
+    # chat list with it (audit 2026-10-30 A1 L5). Likewise an index of that
+    # name the statement cannot use ("no query solution"): one whose
+    # partial WHERE another build wrote otherwise (anotherim-js #162: 1.2
+    # on a store 1.3 had rebuilt chat_message_unread in).
     proc Hinted {how db sql args} {
         set rc [catch {uplevel 1 [list $db $how $sql {*}$args]} out opts]
-        if {$rc != 1 || ![string match "no such index:*" $out]} {
+        if {$rc != 1 || !([string match "no such index:*" $out]
+                          || [string match "no query solution*" $out])} {
             # catch's options say -level 0, which would not leave Hinted.
             dict incr opts -level
             return -options $opts $out
