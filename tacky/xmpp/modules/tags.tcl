@@ -172,6 +172,23 @@ package require sha1
 # an empty <pins/> is a workspace whose pins were all taken off (a version
 # before 1.3.0-rc1 that saves the list drops it, and the workspace shows
 # the account lists' pins again). There is no limit on how many.
+#
+# A workspace's category rules (since 1.3.0-rc4): `room_categories`, a
+# list of {acc A room R categories {C ..}}, a MUX room on an account and
+# headings of its channel list (the space node's channel `category`). A
+# channel row of that room (ChatEntry mux_room) whose heading
+# (mux_category) is one of them is shown as a chat of `chats` is: after
+# the keys that hold for every chat, whatever the selectors say, and a
+# workspace of rules and no selector shows those channels alone. A
+# channel moved to another heading leaves the workspace when its row
+# learns it (mux.tcl keeps the heading from the room's list, its
+# notifications and the channel's disco#info). On the wire one element,
+# each rule's headings one word each, `ACC/ROOM/HEADING` between spaces
+# (the heading's %, spaces and other blanks percent-encoded):
+# <room_categories>me@x.example/desk@mux.example/New me@x.example/desk@mux.example/In%20progress</room_categories>.
+# A version before it keeps the element as an unknown criterion's text,
+# writes it back and matches without it (a workspace of rules alone shows
+# every chat there).
 
 snit::type tacky_tags {
     option -owner -readonly yes
@@ -186,7 +203,7 @@ snit::type tacky_tags {
         unread     {Unread}      {unread 1}
         groupchats {Group chats} {kind muc}
     }
-    typevariable FILTER_KEYS {accounts auto bot channel chat_accounts chats color domains exclude exclude_accounts groups jid kind muted notify pins skip_accounts skip_domains skip_types symbol types unread}
+    typevariable FILTER_KEYS {accounts auto bot channel chat_accounts chats color domains exclude exclude_accounts groups jid kind muted notify pins room_categories skip_accounts skip_domains skip_types symbol types unread}
     # The workspace keys whose lists travel as one element, values between
     # spaces (since 1.3.0-rc1).
     typevariable WORD_KEYS {domains skip_accounts skip_domains skip_types types}
@@ -627,6 +644,10 @@ snit::type tacky_tags {
                     }
                     dict set out pins $kept
                 }
+                room_categories {
+                    set rules [NormRules $value $strict]
+                    if {[llength $rules]} { dict set out room_categories $rules }
+                }
                 default {
                     if {$strict} { error "tags set: unknown filter key \"$key\"" }
                     if {$value ne ""} { dict set out $key $value }
@@ -707,6 +728,90 @@ snit::type tacky_tags {
             set s [string range $s [expr {[lindex $m 1] + 1}] end]
         }
         return $out$s
+    }
+
+    # `room_categories` as kept (since 1.3.0-rc4): {acc A room R categories
+    # {C ..}} with the account and room bare and lowercased, one rule per
+    # account and room (a second one's headings joining the first's), the
+    # headings trimmed, unique, in the order given. With $strict a rule that
+    # is no such dict, names no JID or no heading is refused; without it
+    # (another device's list) it is dropped.
+    proc NormRules {value strict} {
+        if {[catch {llength $value}]} {
+            if {$strict} { error "tags set: room_categories must be a list of rules" }
+            return {}
+        }
+        set out {}
+        set order {}
+        foreach r $value {
+            if {[catch {dict get $r acc} a] || [catch {dict get $r room} room]
+                    || [catch {dict get $r categories} cats] || [catch {llength $cats}]} {
+                if {$strict} { error "tags set: a room_categories rule is {acc A room R categories {C ..}}" }
+                continue
+            }
+            set a [NormJid $a]
+            set room [NormJid $room]
+            set kept {}
+            foreach c $cats {
+                set c [string trim $c]
+                if {$c ne "" && $c ni $kept} { lappend kept $c }
+            }
+            if {$a eq "" || $room eq "" || ![llength $kept]} {
+                if {$strict} { error "tags set: a room_categories rule needs an account, a room and a heading" }
+                continue
+            }
+            set k [list $a $room]
+            if {![dict exists $out $k]} {
+                lappend order $k
+                dict set out $k {}
+            }
+            foreach c $kept {
+                if {$c ni [dict get $out $k]} { dict lappend out $k $c }
+            }
+        }
+        lmap k $order { dict create acc [lindex $k 0] room [lindex $k 1] categories [dict get $out $k] }
+    }
+
+    # `room_categories` as the wire carries it: ACC/ROOM/HEADING between
+    # spaces, one word per heading.
+    proc RuleWords {rules} {
+        set words {}
+        foreach r $rules {
+            foreach c [dict get $r categories] {
+                lappend words [string cat [dict get $r acc] / [dict get $r room] / \
+                    [string map {% %25 " " %20 \t %09 \n %0A \r %0D} $c]]
+            }
+        }
+        join $words " "
+    }
+
+    # The rules of <room_categories/>'s text (lenient: Normalize groups and
+    # checks them); a word without an account, a room and a heading is
+    # left out.
+    proc RulesFromWords {text} {
+        set out {}
+        foreach w [regexp -all -inline {\S+} $text] {
+            if {![regexp {^([^/]+)/([^/]+)/(.+)$} $w -> a room c]} continue
+            lappend out [list acc $a room $room categories [list [PctDecode $c]]]
+        }
+        return $out
+    }
+
+    # Whether a row is a channel a rule of $filter takes (since
+    # 1.3.0-rc4): a MUX channel (mux_room) of a rule's room on the row's
+    # account $me, under one of the rule's headings (mux_category).
+    proc RuleHits {filter me entry} {
+        if {![dict exists $filter room_categories]} { return 0 }
+        if {![dict exists $entry mux_room] || [dict get $entry mux_room] eq ""} { return 0 }
+        set room [NormJid [dict get $entry mux_room]]
+        set cat [expr {[dict exists $entry mux_category] ? [string trim [dict get $entry mux_category]] : ""}]
+        if {$cat eq ""} { return 0 }
+        foreach r [dict get $filter room_categories] {
+            if {[catch {dict get $r acc} a] || [catch {dict get $r room} rr]
+                    || [catch {dict get $r categories} cats]} continue
+            if {$a eq $me && $rr eq $room && $cat in $cats} { return 1 }
+        }
+        return 0
     }
 
     # A list of accounts as the filters keep them: bare, lowercased, unique.
@@ -858,7 +963,10 @@ snit::type tacky_tags {
         }
         set listed [expr {[dict exists $filter chats] ? [dict get $filter chats] : {}}]
         if {$bare in $listed && [PickedOn $filter chat_accounts $bare $me]} { return 1 }
-        if {[llength $listed]} {
+        # A channel a category rule takes (since 1.3.0-rc4), as a chat of
+        # `chats`.
+        if {[RuleHits $filter $me $entry]} { return 1 }
+        if {[llength $listed] || [dict exists $filter room_categories]} {
             set selectors 0
             foreach key $SELECTOR_KEYS {
                 if {[dict exists $filter $key] && [dict get $filter $key] ne ""} { incr selectors }
@@ -1282,6 +1390,8 @@ snit::type tacky_tags {
                             foreach v $value { j $one -body $v }
                         } elseif {$key eq "pins"} {
                             j pins -body [PinWords $value]
+                        } elseif {$key eq "room_categories"} {
+                            j room_categories -body [RuleWords $value]
                         } elseif {$key in $WORD_KEYS} {
                             j $key -body [join $value " "]
                         } else {
@@ -1345,6 +1455,7 @@ snit::type tacky_tags {
                         }
                     }
                     pins    { dict set filter pins [PinsFromWords $value] }
+                    room_categories { dict set filter room_categories [RulesFromWords $value] }
                     default { dict set filter $key $value }
                 }
             }

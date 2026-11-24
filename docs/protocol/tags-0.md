@@ -77,6 +77,12 @@ other devices through each account's node.
   newer list whole; a tag it removes comes back from a device that merges
   (nothing is lost), and a tag it never saw is kept by the merge. A tag
   without `ts` counts as changed at its list's stamp.
+- Since 1.3.0-rc4 the category rules (§3b): a new child of `<tag/>`,
+  `room_categories`, one element with text. An older version keeps it as
+  an unknown criterion (written back as it came) and ignores it when
+  matching, so on it a workspace of rules alone (no selector, no
+  `<chat/>`) shows every chat, and one with other rules does not show the
+  rules' channels unless those rules take them.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -247,6 +253,39 @@ and its rules:
   older version keeps `<pins>` as an unknown criterion's text and writes
   it back, except an empty one, which it drops (that workspace then shows
   the account lists' pins again). No limit on how many pins.
+
+### 3b. Category rules (since 1.3.0-rc4)
+
+A workspace may take the channels of a MUX room by the heading the
+room's channel list puts them under (the space node item's `category`,
+mux-0): a support desk's ticket channels while they are under "New" or
+"In progress", gone when moved to "Archive".
+
+```xml
+<tag id='t2b8e11d0' name='Desk'>
+  <room_categories>me@example.com/desk@mux.example.com/New me@example.com/desk@mux.example.com/In%20progress</room_categories>
+</tag>
+```
+
+- One element; each word `ACC/ROOM/HEADING`: the account's bare JID, the
+  room's (the lobby's) bare JID, and the heading as the room spells it,
+  its `%`, spaces and other blanks percent-encoded as in `<pins>`. One
+  word per heading; the words of one account and room are one rule
+  (TagFilter `room_categories`, a list of `{acc, room, categories}`). A
+  word without the three parts is left out.
+- Matching (`tags.tcl:RuleHits`): a chat row with `mux_room` naming a
+  rule's room, on the rule's account, whose `mux_category` is one of the
+  rule's headings, is shown as a chat of `<chat/>` is: after
+  `skip_accounts`, `exclude`, `accounts`, `unread` and `muted`, whatever
+  the selectors say. A tag with rules counts as one that names chats: with
+  no selector it shows the chats it names and the rules' channels alone.
+- `mux_category` is learnt by the client from the room's channel list
+  (`mux channels`), the space node's notifications (a channel moved to
+  another heading) and the channel's disco#info (the `#channel` form's
+  `category`), and kept in the account's store. A channel never learnt
+  has none and no rule takes it. A host joins the rules' channels it has
+  no row of yet from the room's list, as it joins a channel shown in the
+  chat list ([chatlist-channels-0.md](chatlist-channels-0.md)).
 
 On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, published with the private options; see

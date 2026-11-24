@@ -217,7 +217,7 @@ test mux-room-describes-a-room-and-learns-its-channel-row \
             [dict get $r online] [dict get $r invite_create] [dict get $r channels] [dict get $r public] \
             [dict get $r token_invite] [dict get $r description] [dict get $r channel kind] \
             [dict get $r channel position] [c mux ChannelOf $ROOM] [c mux IsMuxRoom $ROOM]
-    } -result {Project 1 invite 12 3 members 4 1 1 {Our project} text 10 {room proj@mux.test.example.com kind text} 1}
+    } -result {Project 1 invite 12 3 members 4 1 1 {Our project} text 10 {room proj@mux.test.example.com kind text category Text} 1}
 
 test mux-room-tells-our-own-membership-from-our-permissions \
     {room of a room JID also asks our <permissions/> there: their affiliation and hats are member, affiliation and hats; a refusal, or affiliation none, is no member} \
@@ -536,6 +536,48 @@ test mux-the-space-node-tells-channels-changed-after-the-join \
         set e [lindex $::ev(ChannelsChanged) 0]
         list [llength $::ev(ChannelsChanged)] [dict get $e -room] [dict get $e -changed] [dict get $e -removed]
     } -result {1 proj@mux.test.example.com proj.dev@mux.test.example.com proj.old@mux.test.example.com}
+
+test mux-a-channel's-heading-is-learnt-and-follows-a-move {since 1.3.0-rc4: a channel's heading (category) is kept from the room's list, from a space node item published after the join (a channel moved to another heading) and from its disco#info, and is its chat row's mux_category; a channel listed with no heading and never known is not kept} \
+    {*}$m2_env -body {
+        on pubsub {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id $::DEV {
+                        j conference -ns urn:xmpp:bookmarks:1 -name dev {
+                            j extensions { j channel -ns $::NS -kind text -position 20 -category New }
+                        }
+                    }
+                    j item -id proj.plain@mux.test.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -name plain {
+                            j extensions { j channel -ns $::NS -kind text -position 30 }
+                        }
+                    }
+                }
+            }]
+        }}}
+        call channels -room $ROOM
+        set listed [c mux ChannelOf $DEV]
+        set plain [c mux ChannelOf proj.plain@mux.test.example.com]
+        joined_answer
+        call join -room $ROOM
+        c.conn feed [j message -type headline -from $ROOM {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id $::DEV {
+                        j conference -ns urn:xmpp:bookmarks:1 -name dev {
+                            j extensions { j channel -ns $::NS -kind text -position 20 -category Archive }
+                        }
+                    }
+                }
+            }
+        }]
+        set moved [dict getdef [c mux ChannelOf $DEV] category ""]
+        c bookmarks Put [dict create jid $DEV name dev autojoin 1 nick "" password "" extensions_xml ""]
+        set row [lsearch -inline -glob [lmap e [c chatlist get] {list [dict get $e jid] [dict getdef $e mux_category -]}] "$DEV*"]
+        room_disco
+        call room -jid $DEV
+        list $listed $plain $moved [lindex $row 1] [dict getdef [c mux ChannelOf $DEV] category ""]
+    } -result {{room proj@mux.test.example.com kind text category New} {} Archive Archive Text}
 
 test mux-leave-stops-the-notifications \
     {leave sends <leave/>, tells <Left> and forgets the space node: a later notification is not taken} \

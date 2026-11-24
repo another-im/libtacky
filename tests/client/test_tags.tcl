@@ -1201,6 +1201,85 @@ test tags-ws-pins-older-device-keeps-them {a list from a version before 1.3.0-rc
         set f
     } -result {pins {{acc me@x.example jid a@y.example} {acc me@x.example jid r@m.example?join}}}
 
+# -- a workspace's category rules (since 1.3.0-rc4) ----------------------------
+
+set DESK desk@mux.example.com
+
+test tags-cat-rules-kept-canonical {room_categories is kept one rule per account and room, the JIDs bare and lowercased, the headings trimmed and unique in the order given} \
+    {*}$tags_env -body {
+        set t [tacky workspaces set -name Desk -filter [list room_categories [list \
+            [list acc USER@example.com/res room Desk@MUX.example.com categories {New { In progress } New}] \
+            [list acc $acc room $DESK categories {Waiting}]]]]
+        dict get $t filter
+    } -result {room_categories {{acc user@example.com room desk@mux.example.com categories {New {In progress} Waiting}}}}
+
+test tags-cat-rules-refused-when-wrong {strict set refuses a rule that is no dict, names no account or room, or no heading} \
+    {*}$tags_env -body {
+        lmap rules [list {notadict} [list [list room $DESK categories New]] \
+            [list [list acc $acc room $DESK categories {}]] [list [list acc $acc room {} categories New]]] {
+            list [catch {tacky workspaces set -name D -filter [list room_categories $rules]} e] $e
+        }
+    } -result {{1 {tags set: a room_categories rule is {acc A room R categories {C ..}}}} {1 {tags set: a room_categories rule is {acc A room R categories {C ..}}}} {1 {tags set: a room_categories rule needs an account, a room and a heading}} {1 {tags set: a room_categories rule needs an account, a room and a heading}}}
+
+test tags-cat-match {a channel of the rule's room on its account under one of its headings is shown as a chosen chat; another heading, none, another room or account is not; a workspace of rules alone shows nothing else; exclude, unread and muted still hold; a selector beside the rules adds its chats} \
+    {*}$tags_env -body {
+        set rules [list [list acc $acc room $DESK categories {New {In progress}}]]
+        set f [list room_categories $rules]
+        set rows [list \
+            [list jid t1@mux.example.com?join kind muc mux_room $DESK mux_category New] \
+            [list jid t2@mux.example.com?join kind muc mux_room $DESK mux_category {In progress}] \
+            [list jid t3@mux.example.com?join kind muc mux_room $DESK mux_category Archive] \
+            [list jid t4@mux.example.com?join kind muc mux_room $DESK mux_category ""] \
+            [list jid t5@mux.example.com?join kind muc mux_room $DESK] \
+            [list jid $DESK?join kind muc mux_room $DESK mux_category Text] \
+            [list jid o1@mux.example.com?join kind muc mux_room other@mux.example.com mux_category New] \
+            {jid alice@example.com kind chat}]
+        set excl [list room_categories $rules exclude {t1@mux.example.com}]
+        set unread [list room_categories $rules unread 1]
+        set beside [list room_categories $rules types {people}]
+        list [lmap r $rows {::tacky_tags::Matches $f $acc $r}] \
+            [::tacky_tags::Matches $f $acc2 [lindex $rows 0]] \
+            [::tacky_tags::Matches $excl $acc [lindex $rows 0]] \
+            [::tacky_tags::Matches $unread $acc [dict merge [lindex $rows 0] {unread 0}]] \
+            [::tacky_tags::Matches $unread $acc [dict merge [lindex $rows 0] {unread 2}]] \
+            [lmap r [lrange $rows 0 end] {::tacky_tags::Matches $beside $acc $r}]
+    } -result {{1 1 0 0 0 0 0 0} 0 0 0 1 {1 1 0 0 0 0 0 1}}
+
+test tags-cat-on-the-wire {the rules go as one <room_categories/> element, ACC/ROOM/HEADING between spaces, a heading's blanks and % percent-encoded; a fresh module reads them back} \
+    {*}$tags_env -body {
+        tacky workspaces set -name Desk -filter [list room_categories [list \
+            [list acc $acc room $DESK categories {New {In progress} 100%}]]]
+        set xml [tacky setting get -key tags_custom]
+        tacky_tags fresh -owner tacky
+        set back [dict get [lindex [fresh list] end] filter]
+        fresh destroy
+        list [regexp {<room_categories>user@example.com/desk@mux.example.com/New user@example.com/desk@mux.example.com/In%20progress user@example.com/desk@mux.example.com/100%25</room_categories>} $xml] $back
+    } -result {1 {room_categories {{acc user@example.com room desk@mux.example.com categories {New {In progress} 100%}}}}}
+
+test tags-cat-older-device-keeps-them {a list from a version before 1.3.0-rc4 that kept <room_categories/> as an unknown key's text (and no stamps) is read back as the rules, merged into ours; a word without three parts is left out} \
+    {*}$tags_env -body {
+        tacky_tags fresh -owner tacky
+        fresh applyRemote [expr {[fresh ts] + 10}] {<tags xmlns='https://ns.another.im/tags/0'><tag id='t00000003' name='Desk'><room_categories>Me@x.example/Desk@m.example/New nothing me@x.example/desk@m.example me@x.example/desk@m.example/In%20progress</room_categories></tag></tags>} ""
+        set f [dict get [lindex [fresh list] end] filter]
+        set xml [fresh Serialize]
+        fresh destroy
+        list $f [regexp {<room_categories>me@x.example/desk@m.example/New me@x.example/desk@m.example/In%20progress</room_categories>} $xml]
+    } -result {{room_categories {{acc me@x.example room desk@m.example categories {New {In progress}}}}} 1}
+
+test tags-cat-match-follows-the-row {match answers a rule's channel while its row's heading is one of the rule's, and no more once the channel is moved to another (mux ChannelOf, the row's mux_category)} \
+    {*}$tags_env -body {
+        tags_bookmark t1@mux.example.com
+        tags_bookmark t2@mux.example.com
+        $::_client mux KeepChannel t1@mux.example.com [list room $DESK kind text category New]
+        $::_client mux KeepChannel t2@mux.example.com [list room $DESK kind text category Archive]
+        set id [dict get [tacky workspaces set -name Desk -filter [list room_categories [list \
+            [list acc $acc room $DESK categories {New}]]]] id]
+        set before [tags_match $id]
+        $::_client mux KeepChannel t1@mux.example.com [list room $DESK kind text category Archive]
+        $::_client mux KeepChannel t2@mux.example.com [list room $DESK kind text category New]
+        list $before [tags_match $id]
+    } -result {t1@mux.example.com?join t2@mux.example.com?join}
+
 # -- merging two devices' lists (since 1.3.0-rc3; tester, 2026-11-24) ---------
 
 test tags-change-made-away-keeps-another-devices-tags {a change made here while away (or before the node's read came back) does not drop the workspaces another device made meanwhile: the node's list, older than ours, is merged, and the merge goes up} \

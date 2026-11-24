@@ -133,6 +133,11 @@ test jsonify-tag-filter-workspace-lists {a workspace's lists cross as arrays, on
         ::tacky::core::wire::jsonify convert tags/set {id t00000001 name W builtin 0 filter {auto {account me@x.example} color teal domains corp.example notify mentions skip_accounts {a@x.example b@x.example} skip_domains {gw.example *.spam.example} skip_types bots symbol ♥ types {people groups}}} string
     } -result {{"id":"t00000001","name":"W","builtin":false,"filter":{"auto":"account me@x.example","color":"teal","domains":["corp.example"],"notify":"mentions","skip_accounts":["a@x.example","b@x.example"],"skip_domains":["gw.example","*.spam.example"],"skip_types":["bots"],"symbol":"♥","types":["people","groups"]}}}
 
+test jsonify-tag-filter-room-categories {a workspace's category rules cross as an array of {acc, room, categories} objects, a single heading as a one-element array (since 1.3.0-rc4)} \
+    -body {
+        ::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t1 name D builtin 0 filter {room_categories {{acc me@x.example room desk@m.example categories New} {acc me@x.example room b@m.example categories {New {In progress}}}}}]] string
+    } -result {[{"id":"t1","name":"D","builtin":false,"filter":{"room_categories":[{"acc":"me@x.example","room":"desk@m.example","categories":["New"]},{"acc":"me@x.example","room":"b@m.example","categories":["New","In progress"]}]}}]}
+
 test jsonify-tag-filter-workspace-pins {a workspace's pins cross as an array of {acc, jid} objects, and an emptied list as [] (an absent key is no list of its own; since 1.3.0-rc1)} \
     -body {
         list [::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t1 name W builtin 0 filter {pins {{acc me@x.example jid {r@m.example/Big Nick}} {acc me@x.example jid a@y.example}}}]] string] \
