@@ -397,7 +397,7 @@ namespace eval ::test::avatar_int {
         }
         set mirrored [vcardPhotoBecomes $JULIET $ROMEO $SAMPLE_PNG_B64]
 
-        awaitEvent avatar <Update> -acc $JULIET -hash "" {
+        awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO -hash "" {
             set disVar [namespace current]::_disDone
             set $disVar 0
             tacky avatar disable -acc $ROMEO -command [list apply {{var result} {
@@ -427,7 +427,7 @@ namespace eval ::test::avatar_int {
         }
 
         # Disable and wait for the empty-hash removal notification
-        set eventArgs [awaitEvent avatar <Update> -acc $JULIET -hash "" {
+        set eventArgs [awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO -hash "" {
             set disVar [namespace current]::_disDone
             set $disVar 0
             tacky avatar disable -acc $ROMEO -command [list apply {{var result} {
