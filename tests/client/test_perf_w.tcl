@@ -505,7 +505,9 @@ test perf-w-the-streamed-export-writes-the-document-it-wrote-whole \
         file delete -force $pw_root
     } -body {
         pw_fixed_export $pw_root
-    } -result {874087 ce6a49cd0f2a6f76b0dd4a77e3404cad4ffcdee0690bf386dfd82dc4a8dfb491}
+        # Since the store's line mark (app_state storage/store_line, #162)
+        # the document carries that one row more: 874087 bytes before it.
+    } -result {874189 d3575bb20cdc4b317c66cbebe85218297f7f75cde23b949277d8a586ca4b22f8}
 
 # The sealed document of the same installation, opened again: its 1,500
 # rows are handed to the sealing writer 500 at a time (WriteUser's emit),

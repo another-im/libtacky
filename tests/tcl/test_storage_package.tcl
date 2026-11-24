@@ -589,7 +589,6 @@ F destroy
 
 foreach {label version setup} {
     "a v12 store" 12 {CREATE TABLE accounts (id INTEGER PRIMARY KEY, bare_jid TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL) STRICT}
-    "a newer store" 6 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a first-alpha v1 store without the OTR tables" 1 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a v0 file with tables" 0 {CREATE TABLE something (id INTEGER PRIMARY KEY)}
 } {
@@ -605,6 +604,67 @@ foreach {label version setup} {
     check "  and the file is left as it was" {[info commands O] eq "" && [file exists $old]}
     sqlite3 mk $old
     check "  at its own version" {[mk onecolumn {PRAGMA user_version}] == $version}
+    mk close
+}
+
+# ---- the release line that wrote the store (anotherim-js #162) ----------------------
+
+set fresh [file join $dir line-fresh.db]
+file delete -force $fresh
+tacky_store create L -path $fresh
+check "a new store is marked as the 1.3 line's" {[[L db] onecolumn {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}] eq "13"}
+L destroy
+# What 0.8.18 (1.2.26) left of a store 1.3.0-rc1 had written: 1.3's columns
+# and indexes, no mark; and what 1.2.27 leaves of a 1.2 store, its mark 12.
+# Both open here (going back to the 0.9 beta brings the chat list back) and
+# are this line's from then on.
+foreach {label sql} {
+    "a 1.3 store 1.2.26 opened (no mark)" {DELETE FROM app_state WHERE module = 'storage' AND key = 'store_line'}
+    "a 1.2 store marked by 1.2.27" {UPDATE app_state SET value = CAST('12' AS BLOB) WHERE module = 'storage' AND key = 'store_line'}
+} {
+    set back [file join $dir line-back.db]
+    file delete -force $back $back-wal $back-shm
+    tacky_store create B -path $back
+    set ba [B account_id alice@example.com]
+    [B db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($ba, 'b@x', 11, 'kept')}
+    B destroy
+    sqlite3 mk $back
+    mk eval $sql
+    mk close
+    tacky_store create B -path $back
+    check "$label opens, its rows as they were" {[[B db] eval {SELECT body FROM chat_message}] eq {kept}}
+    check "  and is marked as the 1.3 line's" {[[B db] onecolumn {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}] eq "13"}
+    check "  with 1.3's unread index" {[string first transferred_from [[B db] onecolumn {SELECT sql FROM sqlite_master WHERE name = 'chat_message_unread'}]] >= 0}
+    B destroy
+}
+
+foreach {label line sql} {
+    "a store marked by a 1.4 line" 1.4 {
+        UPDATE app_state SET value = CAST('14' AS BLOB) WHERE module = 'storage' AND key = 'store_line'}
+    "a store at a later user_version" "schema v6" {PRAGMA user_version = 6}
+} {
+    set newer [file join $dir line-newer.db]
+    file delete -force $newer $newer-wal $newer-shm
+    tacky_store create N -path $newer
+    set na [N account_id alice@example.com]
+    [N db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($na, 'b@x', 11, 'kept')}
+    N destroy
+    sqlite3 mk $newer
+    mk eval $sql
+    set before [mk eval {SELECT name, sql FROM sqlite_master ORDER BY name}]
+    set beforeVer [mk onecolumn {PRAGMA user_version}]
+    set beforeMark [mk eval {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}]
+    mk close
+    set rc [catch {tacky_store create N -path $newer} msg opts]
+    check "$label is refused as NEWER" {$rc == 1 && [lindex [dict get $opts -errorcode] 3] eq "NEWER"}
+    check "  saying a newer libtacky ($line) wrote it" \
+        {[string match "*written by a newer libtacky ($line)*" $msg] && [string match "*$newer*" $msg]}
+    sqlite3 mk $newer
+    check "  and the file is left as it was" \
+        {[info commands N] eq "" && [mk eval {SELECT name, sql FROM sqlite_master ORDER BY name}] eq $before
+         && [mk onecolumn {PRAGMA user_version}] == $beforeVer
+         && [mk eval {SELECT CAST(value AS TEXT) FROM app_state WHERE module = 'storage' AND key = 'store_line'}] eq $beforeMark
+         && [mk eval {SELECT body FROM chat_message}] eq {kept}}
     mk close
 }
 
