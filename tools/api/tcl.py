@@ -16,11 +16,14 @@ places, and this module reads all three the way they route:
                                    tacky_client: its `mods` list (each a
                                    tacky_<mod> component) plus conn, iq and bus
 
-A method is reachable over the wire when its name starts with a lower-case
-letter (the tree's convention: an upper-case first letter is private) and its
-argument list is exactly `args` -- a frame always carries `-k v` pairs, and a
-positional parameter would receive "-acc". `delegate method {m x} to c as y`
-adds `x` to module `m`.
+A module is a tacky::type or a plain TclOO class (`oo::class create`), read
+alike: a class's `my X` is a type's `$self X`. A method is reachable over the
+wire when its name starts with a lower-case letter (the tree's convention: an
+upper-case first letter is private), TclOO is not told it is private
+(`private method`, `method NAME -unexport`), and its argument list is exactly
+`args` -- a frame always carries `-k v` pairs, and a positional parameter
+would receive "-acc". `delegate method {m x} to c as y` adds `x` to module
+`m`.
 
 The reply kind is read off the body: a `tackymethod` answers -command itself
 (tacky/xmpp/client/client.tcl's macro), a plain method that reads its caller's -command or
@@ -42,9 +45,18 @@ in it.
 import os
 import re
 
-TYPE_RE = re.compile(r'^(?:snit|tacky)::type\s+(\S+)\s*\{', re.M)
+# A type: a tacky::type (or snit::type), or a class TclOO makes itself.
+TYPE_RE = re.compile(
+    r'^(?:(?:snit|tacky)::type'
+    r'|(?:::)?oo::(?:class|singleton|abstract|configurable)\s+create)'
+    r'\s+(?:::)?(\S+)\s*\{', re.M)
+# A method: `private` before it, or -export/-unexport/-private after its
+# name, are TclOO's (Tcl 9) and say whether it is public.
 METHOD_RE = re.compile(
-    r'^    (tackymethod|method)\s+(\{[^}]*\}|\S+)\s+(\{[^}]*\}|\S+)', re.M)
+    r'^    (?:(private)\s+)?(tackymethod|method)\s+(\{[^}]*\}|\S+)\s+'
+    r'(?:(-export|-unexport|-private)\s+)?(\{[^}]*\}|\S+)', re.M)
+# A plain TclOO method calls its own as `my X`, where a type's said `$self X`.
+MY_RE = re.compile(r'(?<![\w$:])my\s')
 DELEGATE_RE = re.compile(
     r'^    delegate method\s+(\{[^}]*\}|\S+)\s+(?:to\s+(\S+)(?:\s+as\s+(\S+))?|using\s+(.*))$',
     re.M)
@@ -85,7 +97,8 @@ def strip(name):
 
 
 def type_bodies(src):
-    """-> {type name: body text} for every top-level tacky::type (or snit::type)."""
+    """-> {type name: body text} for every top-level tacky::type (or
+    snit::type) and `oo::class create` (or singleton, abstract, configurable)."""
     out = {}
     for m in TYPE_RE.finditer(src):
         start = m.end()
@@ -95,7 +108,9 @@ def type_bodies(src):
 
 
 def method_bodies(body):
-    """-> [(macro, name, arglist, text)] for the type's own methods."""
+    """-> [(macro, name, arglist, text, hidden)] for the type's own methods;
+    hidden when TclOO is told the method is not public (`private method`,
+    `method -unexport`/`-private`). A body's `my X` reads as `$self X`."""
     marks = list(METHOD_RE.finditer(body))
     out = []
     for i, m in enumerate(marks):
@@ -104,13 +119,15 @@ def method_bodies(body):
         close = re.compile(r'^    \}', re.M).search(text)
         if close:
             text = text[:close.end()]
-        out.append((m.group(1), strip(m.group(2)), strip(m.group(3)), text))
+        hidden = bool(m.group(1)) or m.group(4) in ('-unexport', '-private')
+        out.append((m.group(2), strip(m.group(3)), strip(m.group(5)),
+                    MY_RE.sub('$self ', text), hidden))
     return out
 
 
 def comment_above(body, name):
     """The comment block directly above `method name`, as one string."""
-    m = re.search(r'((?:^    #[^\n]*\n)+)^    (?:tackymethod|method)\s+%s\s'
+    m = re.search(r'((?:^    #[^\n]*\n)+)^    (?:private\s+)?(?:tackymethod|method)\s+%s\s'
                   % re.escape(name), body, re.M)
     if not m:
         return ''
@@ -127,10 +144,10 @@ class TclType:
         self.private = set()   # names not reachable over the wire
         self.components = {}   # component -> public name or None
         self.delegates = {}    # wire name -> (component, target)
-        for macro, name_, arglist, text in method_bodies(body):
+        for macro, name_, arglist, text, hidden in method_bodies(body):
             if ' ' in name_:
                 continue
-            if name_[0].islower() and arglist == 'args':
+            if name_[0].islower() and arglist == 'args' and not hidden:
                 args = set()
                 for rx in ARG_RES:
                     args |= set(rx.findall(text))
@@ -148,13 +165,13 @@ class TclType:
         # A body that hands $args to a private helper answering -command
         # (engine's) answers through it.
         helpers = {}
-        for macro, name_, arglist, text in method_bodies(body):
-            if name_[:1].isupper() and reads_command(text):
+        for macro, name_, arglist, text, hidden in method_bodies(body):
+            if (name_[:1].isupper() or hidden) and reads_command(text):
                 helpers[name_] = True
         for info in self.methods.values():
             if info['answers']:
                 continue
-            for hm in re.finditer(r'\$self\s+([A-Z]\w*)\b([^\n\]]*)', info['text']):
+            for hm in re.finditer(r'\$self\s+(\w+)\b([^\n\]]*)', info['text']):
                 if hm.group(1) in helpers and '$args' in hm.group(2):
                     info['answers'] = True
                     break
@@ -242,7 +259,7 @@ class TclTree:
                             'forwards': [], 'comment': '', 'text': ''}
                     # A positional target (disco describe):
                     # read its body for the answer and the options anyway.
-                    for macro, n, _a, text in method_bodies(src.body):
+                    for macro, n, _a, text, _h in method_bodies(src.body):
                         if n == target:
                             args = set()
                             for rx in ARG_RES:

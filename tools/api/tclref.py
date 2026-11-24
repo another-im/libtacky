@@ -12,8 +12,8 @@ the reference. PACKAGES maps each package to its files; for each one
            ::ns::name`, `proc name` inside `namespace eval ::ns`, `namespace
            ensemble create` (the namespace, or its -command) and in C
            Tcl_CreateObjCommand's literal name or a command table's
-           {"name", Proc} rows; tacky::type (snit) types are skipped (they are the
-           client's). Public is a last name component that starts with a
+           {"name", Proc} rows; tacky::type (snit) types and TclOO classes'
+           bodies are skipped (they are the client's). Public is a last name component that starts with a
            lower-case letter (Dial, Get and Set are internal; open, start,
            send are public)
 
@@ -184,7 +184,8 @@ def section(rel, prefix):
 
 _NS_EVAL = re.compile(r'^\s*namespace\s+eval\s+(\S+)\s+\{')
 _PROC = re.compile(r'^\s*proc\s+(\S+)\s+')
-_SNIT = re.compile(r'^\s*(?:(?:::)?snit::(?:type|widget|widgetadaptor|typeadaptor)|(?:::)?tacky::type)\s+\S+\s+\{')
+_SNIT = re.compile(r'^\s*(?:(?:::)?snit::(?:type|widget|widgetadaptor|typeadaptor)|(?:::)?tacky::type'
+                   r'|(?:::)?oo::(?:class|singleton|abstract|configurable)\s+create)\s+\S+\s+\{')
 _ENSEMBLE = re.compile(r'namespace\s+ensemble\s+create(.*)')
 
 
