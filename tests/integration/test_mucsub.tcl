@@ -238,6 +238,32 @@ namespace eval ::test::mucsub_int {
                 }]
         } -result {0 1 juliet absent none {1 1 1 1 1 0 0}}
 
+    # The user, 2026-11-24: a MUC/Sub room's offline members were listed
+    # by address alone though the roster names them and the subscribers
+    # list gives each a nick. The absent subscriber's `name` is the nick
+    # the room's list gives, and the roster's name once there is one.
+    test mucsub-int-people-name-an-absent-subscriber \
+        {an absent subscriber is named by the nick the subscribers list gives, and by the owner's roster name for them once the roster has one} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            subscribe
+            awaitEvent muc <Left> -acc $ROMEO -jid $ROOM {
+                [tacky client $ROMEO] muc leave -jid $ROOM
+            }
+            joinRoom $ROMEO romeo
+            pollUntil {[person $::test::mucsub_int::ROMEO $::test::mucsub_int::JULIET] ne ""}
+            set before [dict get [person $ROMEO $JULIET] name]
+            awaitEvent roster <Changed> -acc $ROMEO {
+                [tacky client $ROMEO] roster item -jid $JULIET -name "Jules Capulet"
+            }
+            set after [dict get [person $ROMEO $JULIET] name]
+            catch {[tacky client $ROMEO] roster remove -jid $JULIET}
+            list $before $after
+        } -result {juliet {Jules Capulet}}
+
     test mucsub-int-message-reaches-subscriber-without-join \
         {a subscriber that never joined gets the room's message in its room chat} \
         {*}$common \
