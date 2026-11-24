@@ -204,10 +204,16 @@ namespace eval ::test::mls_int {
             waitUntil {[row $a ${ROOM}?join $two] ne ""} 60000
             set inArchive [archived $b $ROOM]
             if {"commit" ni $inArchive} { puts stderr "MAM: $::test::mls_int::LastMam" }
-            list $enabled [dict get [$a mls status -jid $ROOM] people] [dict get [$b mls status -jid $ROOM] members] \
+            # The group is the same on both sides; it holds both devices, and
+            # any device htdev left on the rig before (a suite that ran
+            # earlier on the server: test_history_relay's), which is a member
+            # too.
+            set members [dict get [$b mls status -jid $ROOM] members]
+            list $enabled [dict get [$a mls status -jid $ROOM] people] \
+                [expr {$members >= 2 && $members == [dict get [$a mls status -jid $ROOM] members]}] \
                 [dict get [row $b ${ROOM}?join $one] encryption] [dict get [row $a ${ROOM}?join $two] encryption] \
                 [expr {"commit" in $inArchive}] [expr {"application" in $inArchive}]
-        } -result {{ok {}} 2 2 mls mls 1 1}
+        } -result {{ok {}} 2 1 mls mls 1 1}
 
     test mls-int-a-key-package-item-is-readable-by-a-non-contact \
         {mlsb (no contact of htdev) reads htdev's key-package items: the open PEP node} \
@@ -249,9 +255,11 @@ namespace eval ::test::mls_int {
             set line "for all three [clock microseconds]"
             tacky message send -acc $B -chat ${ROOM}?join -body $line
             waitUntil {[row $C ${ROOM}?join $line] ne ""} 60000
-            list $enabled $added [dict get [$C mls status -jid $ROOM] members] \
+            # htdev's two devices and mlsb's, and any device htdev left on the
+            # rig earlier; the third device is in that same group.
+            list $enabled [expr {$added >= 3}] [expr {[dict get [$C mls status -jid $ROOM] members] == $added}] \
                 [dict get [row $C ${ROOM}?join $line] encryption]
-        } -result {{ok {}} 3 3 mls}
+        } -result {{ok {}} 1 1 mls}
 
     test mls-int-a-new-device's-hello-is-answered-once \
         {a new device of htdev joins the room after the enable and says hello on htdev's sealed line; mlsb's next message adds it, and htdev's next one (which saw the same hello before mlsb's commit) takes nothing out: the new device reads it, and the group stays at mlsb's epoch (interop mls-5..8's stale hellos, mls-7's new device never added)} \
