@@ -202,6 +202,11 @@ are counted as below. A welcome refused or not joined ends the wait for
 what comes after it; what is kept when the wait ends unanswered is the
 sender's line marked unreadable, as below.
 
+Our own message to a room MLS seals is stored marked `mls` as well; one
+that waited for the group and goes in the clear after all (`disable`
+before the group was there) loses the mark, told by a `<Status>` with
+`encryption` empty.
+
 A message this device cannot read is stored as the sender's line marked
 `unreadable:https://ns.another.im/mls/0` when the device is in no group for the room;
 when it is in the group but the message is of an epoch before it joined
@@ -460,8 +465,6 @@ epoch the others are past, and its welcome is one they did not ask for.
   device out of step waits for the next speaker instead.
 - Files beyond their metadata in the envelope: the file itself is
   uploaded as the chat's other settings say.
-- Our own sent messages are stored without `encryption` `mls` (what
-  others send is marked).
 - A device that joined by a welcome and has not spoken yet has not looked
   the room's members up: a stranger (whose credential checks) a member
   adds is applied there with no notice and not counted in `strangers`

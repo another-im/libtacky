@@ -1272,7 +1272,12 @@ tacky::type tacky_mls {
         dict set Rooms $room await_timer ""
         $self SaveRooms
         if {[$self Has $room]} { $self SendMarker $room leave }
-        foreach stanza $held { catch {$client write $stanza} }
+        foreach stanza $held {
+            catch {$client write $stanza}
+            # Our row of it said mls (message.tcl StoredEncMode): it went in
+            # the clear after all, and its row says so.
+            catch {$client message Unsealed $room [xsearch $stanza -get @id]}
+        }
         $self Tell $room
         return ""
     }
@@ -1820,6 +1825,15 @@ tacky::type tacky_mls {
     method seals {chatJid} {
         if {[catch {jid norm [jid bare [regsub {\?join$} $chatJid ""]]} room]} { return 0 }
         if {[$Ds Handles $room]} { return 1 }
+        expr {[dict exists $Rooms $room] && [dict get $Rooms $room on]}
+    }
+
+    # Whether what is sent to the room $chatJid is sealed by this module's
+    # group beside the room (mls/0), not a MUX channel's: the stamp
+    # message.tcl gives our own row (StoredEncMode).
+    method RoomSeals {chatJid} {
+        if {[catch {jid norm [jid bare [regsub {\?join$} $chatJid ""]]} room]} { return 0 }
+        if {[$Ds Handles $room]} { return 0 }
         expr {[dict exists $Rooms $room] && [dict get $Rooms $room on]}
     }
 
