@@ -3915,6 +3915,7 @@ snit::type tacky_muc {
             key [expr {$real ne "" ? $real : "nick:$nick"}] \
             occupant "" present 0 self 0 group absent]
         if {[dict getdef $e left 0] > 0} { dict set p left [dict get $e left] }
+        dict set p name [$self AbsentName $real $nick]
         return [$self WithPersonFields $roomJid $real $p]
     }
 
@@ -4323,16 +4324,46 @@ snit::type tacky_muc {
         if {[llength [dict getdef $e hats {}]]} { dict set p hats [dict get $e hats] }
         if {[dict getdef $e sender 0]} { dict set p sender 1 }
         if {[dict getdef $e left 0] > 0} { dict set p left [dict get $e left] }
+        dict set p name [$self AbsentName $real [dict get $e nick]]
         return [$self WithPersonFields $roomJid $real $p]
     }
 
-    # The absent by name: nick, else JID, without case; then JID and
-    # nick. Sorted in C as SortPeople is.
+    # What to call someone absent (since 1.3.0; the user, 2026-11-24, of
+    # an offline member shown by address alone: "I surely know who
+    # bmt@another.im is"): the roster's name for their real JID, else the
+    # nick the room knows them by (a list, the subscribers, their last stay
+    # or their messages), else the nick they publish or carried (XEP-0172,
+    # nick Name), else their cached vCard's full name or nickname; "" when
+    # none, for the host to show the address. Nothing is asked of the
+    # network for it.
+    method AbsentName {real nick} {
+        if {$real ne ""} {
+            set n ""
+            catch {set n [$client roster nameOf $real]}
+            if {$n ne ""} { return $n }
+        }
+        if {$nick ne ""} { return $nick }
+        if {$real eq ""} { return "" }
+        set n ""
+        catch {set n [$client nick Name $real]}
+        if {$n ne ""} { return $n }
+        if {![catch {$client vcard Fields $real} card]} {
+            foreach f {fn nickname} {
+                set n [string trim [dict getdef $card $f ""]]
+                if {$n ne ""} { return $n }
+            }
+        }
+        return ""
+    }
+
+    # The absent by name: their `name`, else JID, without case; then JID
+    # and nick. Sorted in C as SortPeople is.
     proc SortAbsent {absent} {
         set rows [lmap a $absent {
             set nick [dict get $a nick]
             set real [dict get $a jid]
-            list [expr {$nick ne "" ? $nick : $real}] $real $nick $a
+            set name [dict getdef $a name $nick]
+            list [expr {$name ne "" ? $name : $real}] $real $nick $a
         }]
         set rows [lsort -index 2 $rows]
         set rows [lsort -index 1 $rows]

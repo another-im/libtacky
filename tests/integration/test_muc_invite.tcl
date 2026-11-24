@@ -522,4 +522,61 @@ namespace eval ::test::muc_invite_int {
             list [dict get $ev -to] [expr {[dict get $ev -error] in {not-allowed forbidden}}] \
                 [expr {[dict get $ev -text] ne "" || $::env(XMPP_SERVER) eq "mongoose"}]
         } -result {nurse@example.local 1 1}
+
+    # The tester, 2026-11-24: "everywhere it says the server doesn't allow
+    # inviting you, but you still got in". In a members-only room ejabberd
+    # refuses a member's mediated invitation (not-allowed: invitations are
+    # the owners' and admins' unless the room lets members invite), and the
+    # refusal is the room's true word on that invitation; the invitee, a
+    # member already, joins anyway, and a direct invitation (XEP-0249)
+    # reaches them with no refusal. The app sends someone the room already
+    # counts as a member the direct one (anotherim-js MucRoom.inviteAll).
+    test muc-invite-int-member-inviter \
+        {a member's mediated invite into a members-only room is refused with not-allowed and never reaches the invitee; the direct one reaches them, and the invitee, a member, joins} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
+        -setup {
+            ::test::muc_invite_int::setup
+            tacky account add -acc test@example.local -password testpass \
+                -domain example.local -username test
+            tacky account enable -acc test@example.local
+            wait_events {
+                {conn <State> -acc test@example.local -state connected}
+                {message <CatchupDone> -acc test@example.local}
+            }
+        } \
+        -cleanup { ::test::muc_invite_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable JULIET
+
+            set owner test@example.local
+            set room [freshRoom $owner test]
+            set o [tacky client $owner]
+            set form [wait_call $o muc get_config -jid $room]
+            wait_call $o muc set_config -jid $room \
+                -form [::tacky::forms::apply $form {muc#roomconfig_membersonly 1}]
+            wait_call $o muc affiliation -jid $room -target $JULIET -affiliation member
+            wait_call $o muc affiliation -jid $room -target $ROMEO -affiliation member
+            awaitEvent muc <Joined> -acc $JULIET -jid $room {
+                [tacky client $JULIET] muc join -jid $room -nick juliet
+            }
+            set heard [namespace current]::_member_invites
+            set $heard 0
+            set tag [tacky listen muc <Invite> -acc $ROMEO -jid $room \
+                [list apply {{v args} { incr $v }} $heard]]
+            set refused [awaitEvent muc <InviteFailed> -acc $JULIET -jid $room {
+                [tacky client $JULIET] muc invite -jid $room -to $ROMEO
+            }]
+            for {set i 0} {$i < 10} {incr i} { after 100; update }
+            set viaRoom [set $heard]
+            tacky unlisten $tag
+            awaitEvent muc <Invite> -acc $ROMEO -jid $room {
+                [tacky client $JULIET] muc direct_invite -jid $room -to $ROMEO
+            }
+            awaitEvent muc <Joined> -acc $ROMEO -jid $room {
+                [tacky client $ROMEO] muc join -jid $room -nick romeo
+            }
+            list [dict get $refused -to] [dict get $refused -error] $viaRoom \
+                [[tacky client $ROMEO] muc is_joined -jid $room]
+        } -result {romeo@example.local not-allowed 0 1}
 }

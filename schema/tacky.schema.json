@@ -1684,7 +1684,7 @@
         "groups": {"type": "map<int>", "required": true, "doc": "How many people each group has, groups with none left out."},
         "list": {"type": "string", "required": true, "doc": "The member list's state, as OmemoRoomStatus.member_list: the absent are known only where it is `complete` or `partial`; `none` for a room we are not in or whose readers are not known (not members-only and non-anonymous)."},
         "me": {"type": "MucRoomCaps", "required": true, "doc": "What we may do about the room itself."},
-        "people": {"type": "list<MucPerson>", "required": true, "doc": "Everyone in the room, by group (moderator, participant, visitor, other) and by nick within it, then everyone who is not, by nick (else JID) without case."}
+        "people": {"type": "list<MucPerson>", "required": true, "doc": "Everyone in the room, by group (moderator, participant, visitor, other) and by nick within it, then everyone who is not, by name (else JID) without case."}
       }
     },
     "MucPerson": {
@@ -1701,6 +1701,7 @@
         "key": {"type": "string", "required": true, "doc": "The same for one person across reads: their bare real JID, else (since 1.3.0) `occ:<id>`, the occupant id the room vouches for, else `nick:<nick>` (for an absent sender of muc person, the nick they wrote under)."},
         "keys": {"type": "OmemoMemberKeys", "doc": "Their OMEMO keys as room_status counts them, for a member of a room that can use OMEMO; {} for anyone else, ourselves included."},
         "left": {"type": "int", "doc": "Since 1.3.0, the absent only: when this device last saw them leave the room, Unix seconds; absent when it never did (someone a list or the subscribers name, or a sender)."},
+        "name": {"type": "string", "doc": "Since 1.3.0, the absent only: what to call them -- the roster's name for their real JID, else their nick, else the nick they publish or carried (XEP-0172), else their cached vCard's full name or nickname; \"\" when none (show the address). The absent are sorted by it."},
         "nick": {"type": "string", "required": true, "doc": "Their nick; for the absent (since 1.3.0) the nick a list, their last stay or their messages give, \"\" when none does (a member the lists name without one; before 1.3.0 always \"\"); for an absent sender of `person`, the nick they wrote under."},
         "occupant": {"type": "jid", "required": true, "doc": "room/nick, \"\" for the absent."},
         "occupant_id": {"type": "string", "doc": "As Occupant.occupant_id; for the absent (since 1.3.0) the id they last had here or wrote under, only where the room vouches for occupant ids, else \"\"."},

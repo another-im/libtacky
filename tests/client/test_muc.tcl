@@ -7658,6 +7658,28 @@ test muc-people-an-absent-member-under-a-hidden-nick-is-the-one-here \
         }
     } -result {{Alice 1} {me 1}}
 
+# The user, 2026-11-24: a MUC/Sub room's offline members were shown by
+# address alone, though the roster names them and the subscribers list
+# gives each a nick. An absent person's `name` is the roster's name, else
+# their nick, else the nick they publish or carried (XEP-0172), else their
+# vCard's; "" for none. The absent are sorted by it.
+test muc-people-absent-name-roster-then-nick-then-pep \
+    {an absent person's name is the roster's name for their JID, else their room nick, else their published or carried nick, else ""; the absent sort by it} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -features $::muc_private_features
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] \
+            bmt@another.im -name "Boris M" -subscription both]]
+        c nick Heard msg@another.im "Masha"
+        c muc AbsentPut room@muc.example.com {jid bmt@another.im nick bmt subscribed 1}
+        c muc AbsentPut room@muc.example.com {jid assfg@another.im nick Zoe subscribed 1}
+        c muc AbsentPut room@muc.example.com {jid msg@another.im subscribed 1}
+        c muc AbsentPut room@muc.example.com {jid heltaskelta@narayana.im affiliation member}
+        lmap x [dict get [c muc people -jid room@muc.example.com] people] {
+            if {[dict get $x present]} continue
+            list [dict get $x jid] [dict get $x nick] [dict get $x name]
+        }
+    } -result {{bmt@another.im bmt {Boris M}} {heltaskelta@narayana.im {} {}} {msg@another.im {} Masha} {assfg@another.im Zoe Zoe}}
+
 test muc-people-a-failing-unavailable-emit-silences-nothing \
     {an <Unavailable> whose emit fails during a leave's grace leaves <PeopleChanged> working for the next presence (RV26 L12)} \
     {*}$muc_people_env -body {

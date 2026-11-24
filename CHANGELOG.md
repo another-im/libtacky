@@ -3,6 +3,13 @@
 ## Unreleased
 
 Fixes
+- A room's offline members are named again, not shown by address alone
+  (the user, 2026-11-24, of a MUC/Sub room: "I surely know who
+  bmt@another.im is"): `muc people` gives each absent person a `name`, the
+  roster's name for their real JID, else the nick the room's lists, its
+  subscribers or their last stay give, else the nick they publish or
+  carried (XEP-0172), else their cached vCard's full name or nickname, ""
+  for none; the absent are sorted by it. Nothing is asked of the network.
 - Workspaces made on one device are no longer lost to a change another
   device made while it was away (or before its read of the node came
   back): that device's list, stamped newer, replaced the other's whole on
