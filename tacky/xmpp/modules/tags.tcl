@@ -1100,6 +1100,20 @@ snit::type tacky_tags {
         foreach k $rGone {
             if {$k ni $mGone} { lappend mGone $k }
         }
+        # An auto workspace one side deleted for good (<gone/>) and the other
+        # made again meanwhile (ensure, before its read of the node came
+        # back) stays deleted: ensure never makes a gone key again, so such a
+        # tag can only be that race.
+        set kept {}
+        foreach t $mList {
+            set f [dict get $t filter]
+            if {[dict exists $f auto] && [dict get $f auto] in $mGone} {
+                dict unset mStamps [dict get $t id]
+                continue
+            }
+            lappend kept $t
+        }
+        set mList $kept
         set merged [$self SerializeState $mList $mStamps $mRemoved $mGone]
         set moved [expr {$merged ne [$self SerializeState $Custom $Stamps $Removed $Gone]}]
         set lacks [expr {$merged ne [$self SerializeState $list $rStamps $rRemoved $rGone]}]
@@ -1220,7 +1234,7 @@ snit::type tacky_tags {
                 removed {
                     set id [xsearch $child -get @id]
                     set at [xsearch $child -get @ts]
-                    if {$id ne "" && [string is entier -strict $at] && $at > 0
+                    if {$id ne "" && ![IsBuiltin $id] && [string is entier -strict $at] && $at > 0
                             && (![dict exists $removed $id] || [dict get $removed $id] < $at)} {
                         dict set removed $id $at
                     }

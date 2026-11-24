@@ -1315,6 +1315,29 @@ test tags-stamps-are-kept-across-a-restart {each tag's stamp and the removals ar
         list [expr {$before eq $after}] [regexp "<tag id=.$b. name=.B. ts=.\[0-9\]+." $before] [regexp "<removed id=.$a." $before]
     } -result {1 1 1}
 
+test tags-merge-keeps-a-gone-auto-workspace-gone {an auto workspace deleted for good here and made again on another device before it heard of that (its list newer) stays deleted; the merge drops it and is sent up} \
+    {*}$tags_env -body {
+        tacky tags dismiss -auto "account $acc"
+        tacky_tags fresh -owner tacky
+        set ts [expr {[fresh ts] + 10}]
+        set behind [fresh applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><tag id='t00000001' name='T' ts='$ts'/><tag id='t00000002' name='A' ts='$ts'><auto>account $acc</auto></tag></tags>" ""]
+        set names [lmap t [fresh list] {dict get $t name}]
+        fresh destroy
+        list $behind $names
+    } -result {1 {{All chats} Unread {Group chats} T}}
+
+test tags-removal-of-a-builtin-is-not-read {a <removed/> naming a built-in tag is left out: built-ins are never synced} \
+    {*}$tags_env -body {
+        tacky tags set -name W -filter {}
+        tacky_tags fresh -owner tacky
+        set ts [expr {[fresh ts] + 10}]
+        fresh applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><removed id='all' ts='$ts'/><removed id='unread' ts='$ts'/><tag id='t00000001' name='T' ts='$ts'/></tags>" ""
+        set xml [lindex [fresh snapshot] 1]
+        set names [lmap t [fresh list] {dict get $t name}]
+        fresh destroy
+        list [regexp {<removed} $xml] $names
+    } -result {0 {{All chats} Unread {Group chats} W T}}
+
 test tags-late-echo-of-our-own-older-publish-sends-nothing {the node's event for one of our publishes that a later change of ours already followed is merged (nothing changes) and sends nothing up} \
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]

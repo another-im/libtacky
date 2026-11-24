@@ -296,14 +296,17 @@ and `tags.tcl:Parse`):
 2. A stamp equal to `tags_ts` is ignored (ours).
 3. The plaintext must be `<tags xmlns='https://ns.another.im/tags/0'/>`. A `<tag/>`
    with no `id`, no `name`, a built-in's id or an id seen before is left
-   out. Criteria are normalised leniently: a known key with a value that is
-   none of its own is dropped; an unknown key is kept as its text.
+   out, as is a `<removed/>` naming a built-in. Criteria are normalised
+   leniently: a known key with a value that is none of its own is dropped;
+   an unknown key is kept as its text.
 4. The list is merged with ours (`tags.tcl:Merge`): each tag either side
    has is kept at the version with the newer `ts` (equal: the newer
    list's) unless a `<removed/>` of either side stamped no older names it;
    the order is the newer list's, a tag only the older one has placed
    after the tag it follows there; the `<gone/>` keys of both are kept (an
-   older version drops them when it saves). What the merge changes here is
+   older version drops them when it saves), and an auto workspace whose key
+   either side holds as gone is left out (made again on one device before
+   it heard the other deleted it). What the merge changes here is
    announced (`tags <Changed>`) and passed on to every other account's
    node (`tags.tcl:Publish $from`). A newer list the merge adds nothing to
    gives its stamp; a merge the node's list lacks is stamped past both and
