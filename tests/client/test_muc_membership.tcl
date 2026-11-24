@@ -134,6 +134,24 @@ test muc-membership-kick-ban-rename-left \
         list [mn_notices] [mn_bodies]
     } -result {{{renamed alice alice@example.com Annie} {removed bob bob@example.com} {banned carol carol@example.com} {left dave dave@example.com}} {{alice is now Annie} {bob was removed} {carol was banned} {dave left}}}
 
+test muc-membership-named-as-the-roster-names-them \
+    {a membership notice carries the person's name, the roster's before the room nick, and its English line uses it; a stranger with no nick keeps the JID} \
+    {*}$mn_env -body {
+        c roster StoreItem [j item -jid glados@example.com -name GLaDOS -subscription both]
+        c roster StoreItem [j item -jid bob@example.com -name Robert -subscription both]
+        mn_join $MN_PRIVATE {bob bob@example.com/b}
+        c.conn feed [mn_affiliation glados@example.com member]
+        c.conn feed [mn_affiliation eve@example.com member]
+        c.conn feed [mn_presence bob member bob@example.com/b {307} unavailable "" none]
+        set names {}
+        foreach m [dict get [c message messagestore get latest $::CHAT] messages] {
+            set ct [dict getdef $m content {}]
+            if {[dict getdef $ct type ""] ne "muc_membership"} continue
+            lappend names [dict getdef $ct name -]
+        }
+        list $names [mn_bodies]
+    } -result {{GLaDOS - Robert} {{GLaDOS joined} {eve@example.com joined} {Robert was removed}}}
+
 test muc-membership-plain-coming-and-going-tells-nothing \
     {an occupant who leaves or comes back without a status code is no notice} \
     {*}$mn_env -body {

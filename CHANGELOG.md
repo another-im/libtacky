@@ -3,6 +3,11 @@
 ## Unreleased
 
 Host-visible
+- A room's membership notice (`muc_membership`) carries `name`, what to
+  call the person as `muc people` names the absent (the roster's name,
+  else the room nick, else their XEP-0172 or vCard name), and its English
+  `body` uses it: an invitee given membership read "bob@example.com
+  joined" where the roster names them Bob.
 - An unanswered SM ack request no longer ends the session at the first
   `-ack-timeout` when the core read bytes after the `<r/>` and holds
   nothing unsent (`queued_out` 0): the ack gets one more timeout, once

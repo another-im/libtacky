@@ -5662,7 +5662,7 @@ snit::type tacky_muc {
     # Telegram group: its network tells these itself), a change in who
     # belongs is a notice row in the room's chat (content type
     # `muc_membership`, kind joined|left|removed|banned|renamed, nick, jid,
-    # new_nick): someone given an affiliation (joined), one taken
+    # new_nick, name): someone given an affiliation (joined), one taken
     # away (left: 321, or the room's affiliation notice naming none), a kick
     # (removed: 307), a ban (banned: 301, or outcast), a new nick (renamed:
     # 303). Only what the room tells as it happens, while we are in it or
@@ -5795,6 +5795,11 @@ snit::type tacky_muc {
         dict set MembershipRecent $key $now
         set notice [dict create type muc_membership kind $change nick $nick jid $real]
         if {$opts(-new_nick) ne ""} { dict set notice new_nick $opts(-new_nick) }
+        # What to call them, as the members' list does (AbsentName: the
+        # roster's name first): a room's affiliation notice names a JID
+        # alone, and its English line read "bob@example.com joined".
+        set name [$self AbsentName $real $nick]
+        if {$name ne ""} { dict set notice name $name }
         set chat ${roomJid}?join
         set msg [dict create timestamp $ts chat_jid $chat \
             from_jid "" body "" server_status "" notice $notice]

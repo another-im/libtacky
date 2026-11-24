@@ -5617,8 +5617,10 @@ proc NoticeBody {n} {
         }
         muc_membership {
             # A members-only room's change in who belongs (muc.tcl,
-            # "membership notices"), named by nick, else by JID.
-            set who [dict getdef $n nick ""]
+            # "membership notices"), named by their name there (the
+            # roster's first), else by nick, else by JID.
+            set who [dict getdef $n name ""]
+            if {$who eq ""} { set who [dict getdef $n nick ""] }
             if {$who eq ""} { set who [dict getdef $n jid ""] }
             switch -- [dict getdef $n kind ""] {
                 joined { return "$who joined" }
