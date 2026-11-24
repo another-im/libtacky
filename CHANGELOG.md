@@ -1,6 +1,11 @@
 # Changes
 
-## Unreleased
+## 1.3.0-rc2 — 2026-11-24
+
+The 1.3 line's second release candidate: profile covers; a MUX room's
+channels listed alike on every device; every device of the account logs
+the account's calls; MLS channels join from an invitation, and mls/0
+rooms stop forking; faster first open of an old store and MLS messages.
 
 Host-visible
 - Profile covers (`https://ns.another.im/cover/0`, docs/protocol/cover-0.md):
@@ -13,6 +18,10 @@ Host-visible
   the MUX room's other channels a chat list shows as rows of their own,
   kept in the room's bookmark (`https://ns.another.im/chatlist-channels/0`,
   docs/protocol/chatlist-channels-0.md), so every device lists the same.
+- A call another device of ours declined ends `declined` (the call
+  record's reason `other_device`) instead of `other_device`, which hosts
+  drew as answered elsewhere: live, from the archive and for a Matrix
+  call's `m.call.reject`. One taken elsewhere stays `other_device`.
 
 Fixes
 - Calls on the account's other devices: a call another device of ours
@@ -20,13 +29,24 @@ Fixes
   the stream (older than a ring), is a row in the chat's history here too
   (`content.type` call): an outgoing call from the other device cancelled,
   declined, unanswered or ended with its length; an incoming one answered
-  elsewhere `other_device`; one nobody took missed.
-- A call another device of ours declined reads as declined: the ring
-  here ends `declined` (it was `other_device`, "answered elsewhere"), and
-  its row is `declined` with the reason `other_device`, live, from the
-  archive and for a Matrix call's `m.call.reject` alike. Filed
-  from the XEP-0353 messages, live from their carbons and later from the
-  archive; nothing rings, and a call already logged gets no second row.
+  elsewhere `other_device`, declined elsewhere `declined`; one nobody took
+  missed. Filed from the XEP-0353 messages, live from their carbons and
+  later from the archive; nothing rings, and a call already logged gets
+  no second row.
+- MLS channels: an invitation joins the channel (the MUX service's
+  preview and the room's join with the token, then the channel's own
+  external commit); a join that fails says why, and every MLS failure is
+  logged.
+- mls/0 beside a room: no more taking a working member out and adding it
+  back on every hello; a device that turned MLS off and on again, or
+  fell behind, rejoins the room's group instead of making one of its
+  own; a welcome whose signer's key is not fetched yet waits for it.
+- Speed: a 1.2 store's first open tells its column upgrades as
+  `storage <Upgrading>` steps; looseCaptions and the invite tidy-up no
+  longer scan a whole chat or every invite per chat (PR 52); MLS
+  ciphertext digests are native, about 1,000 times faster.
+- Rig suite test_room_resume: a room joined the app's way stays in the
+  chat list across a resumed stream (interop #44).
 
 ## 1.3.0-rc1 — 2026-11-23
 
