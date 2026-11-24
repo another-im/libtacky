@@ -31,7 +31,7 @@
     </repository>
     <release>
       <Version>
-        <revision>1.2.26</revision>
+        <revision>1.2.27</revision>
       </Version>
     </release>
     <implements>

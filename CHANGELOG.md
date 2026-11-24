@@ -1,5 +1,32 @@
 # Changes
 
+## 1.2.27 — 2026-11-24
+
+Built on 1.2.26 (0043c1aa). A patch of the 1.2 line: a store a newer
+line wrote is refused instead of read half (anotherim-js #162).
+
+Host-visible
+- A store a later release line has written is refused at open, with
+  the new storage error NEWER and the words "the store was written by a
+  newer libtacky (1.3)"; the file is left as it was, for that version
+  to open again. 1.3 changes the schema in place (new columns, and an
+  unread-count index shaped otherwise), and 1.2 reading such a store --
+  an app of the 1.2 line installed over one of 1.3 -- failed every
+  `chatlist get`, so a host showed only the chats an event brought
+  back. Every 1.2 release read it so; nothing was deleted.
+- Each open now marks the store with the line that wrote it (12 here).
+  A store with 1.3's columns and no mark (the 1.3.0 betas and rc1) is
+  refused the same way.
+- A statement that names an index the store has in another shape runs
+  without the hint ("no query solution", as "no such index" before),
+  so no such index can take the chat list down.
+
+Tests
+- test_storage_package: stores shaped by 1.3.0-rc1, marked 13 or 14,
+  or at user_version 6 are each refused and left unchanged; a 1.2 store
+  without the mark opens and gains it. test_chatlist: the chat list
+  over 1.3's unread index, which fails on 1.2.26 ("no query solution").
+
 ## 1.2.26 — 2026-11-24
 
 Built on 1.2.25 (420aac60). A patch of the 1.2 line, performance only:
