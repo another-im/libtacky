@@ -13,6 +13,15 @@ Host-visible
   `set_subscription -level default` hands a channel back to the rules; a
   headline `<subscriptions/>` from a room we know as MUX is
   `mux <SubscriptionsChanged> -room R -subscriptions {..}`.
+- A MUX room's joins, leaves and nick changes are membership notices
+  (`muc_membership` joined, left, renamed), as a members-only room's are:
+  the service's bodiless `<event xmlns='https://ns.another.im/mux/0'/>`
+  message from the member's occupant JID, live, on MUC/Sub's system node
+  or from the lobby's archive, one row by its stanza-id. Only in a room
+  known as MUX, only from an occupant JID, never beside a body (a
+  member's message carrying the element stays a message), never ours.
+  The XEP-0045 face of a MUX room no longer adds its own. A nick change
+  reads by the nicks ("carol is now Caz") in every room.
 - A room's membership notice (`muc_membership`) carries `name`, what to
   call the person as `muc people` names the absent (the roster's name,
   else the room nick, else their XEP-0172 or vCard name), and its English

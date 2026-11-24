@@ -667,6 +667,18 @@ snit::type tacky_mucsub {
             return
         }
         if {$name eq "system"} {
+            # Since 1.3.0-rc4, a MUX room's membership event (muc.tcl
+            # MuxMembership): the room's message from one of its occupant
+            # JIDs, read as its messages are; MuxMembership takes it only
+            # in a room known as MUX.
+            set from [xsearch $inner -get @from]
+            if {[dict get $inner tag] eq "message" && [xsearch $inner -get @type] eq "groupchat"
+                    && [jid valid $from] && [jid norm [jid bare $from]] eq $room
+                    && [jid resource $from] ne ""
+                    && [llength [xsearch $inner event -ns https://ns.another.im/mux/0]]} {
+                $client message OnSubscribedRoomMessage $room $inner
+                return
+            }
             jlog inform "mucsub: $room says [dict get $inner tag]" -stanza $inner
             return
         }
