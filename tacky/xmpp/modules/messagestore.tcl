@@ -5627,7 +5627,12 @@ proc NoticeBody {n} {
                 left { return "$who left" }
                 removed { return "$who was removed" }
                 banned { return "$who was banned" }
-                renamed { return "$who is now [dict getdef $n new_nick ""]" }
+                renamed {
+                    # A nick change is told by the nicks (since 1.3.0-rc4).
+                    set old [dict getdef $n nick ""]
+                    if {$old eq ""} { set old $who }
+                    return "$old is now [dict getdef $n new_nick ""]"
+                }
             }
             return ""
         }

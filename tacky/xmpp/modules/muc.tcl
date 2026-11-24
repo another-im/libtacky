@@ -5364,8 +5364,12 @@ snit::type tacky_muc {
             # live here (it takes it from the room's archive).
             set hasPin [expr {$nick ne "" && [llength \
                 [xsearch $stanza pin -ns https://ns.another.im/pin/0]] > 0}]
+            # Since 1.3.0-rc4, a MUX room's membership event, from the
+            # member's occupant JID (MuxMembership says whose it is).
+            set hasMux [expr {$nick ne "" && [llength \
+                [xsearch $stanza event -ns https://ns.another.im/mux/0]] > 0}]
             if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall
-                    || $hasContent || $hasMarker || $hasMls || $hasPin} {
+                    || $hasContent || $hasMarker || $hasMls || $hasPin || $hasMux} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
                 return 1
             }
@@ -5689,6 +5693,13 @@ snit::type tacky_muc {
         # A gateway's room (https://ns.another.im/room/1, any kind) is told by its
         # network's own service messages (a Telegram "joined"), never twice.
         if {[$self KindOf $roomJid] ne ""} { return 0 }
+        # A MUX room tells who joined, left or took another nick itself
+        # (MuxMembership), for the whole room, in its lobby: neither its
+        # lobby nor another of its channels files them twice from the
+        # affiliations and presences of its XEP-0045 face.
+        if {[$client has mux] && ![catch {$client mux ChannelOf $roomJid} ch] && $ch ne ""} {
+            return 0
+        }
         return [dict get [$self PrivacyOf $roomJid] members_only]
     }
 
@@ -5847,6 +5858,67 @@ snit::type tacky_muc {
         } elseif {321 in $codes} {
             $self Membership $roomJid left $nick $real -class out -stanza $stanza -actor $actor
         }
+    }
+
+    # -- a MUX room's membership events (since 1.3.0-rc4) -------------------
+    #
+    # A MUX room (mux.tcl IsMuxRoom: its disco#info advertises
+    # https://ns.another.im/mux/0 and names the JID its own room) keeps
+    # who joined, left or took another nick as a groupchat message in its
+    # lobby's archive, from the member's occupant JID, with no body and
+    # an <event xmlns='https://ns.another.im/mux/0' type='joined|left|nick'/>
+    # (the service's members.tcl; `nick` carries the old one in
+    # <previous/>), sent live on MUC/Sub's system node and to the lobby's
+    # occupants. The service refuses that element in any member's stanza
+    # (its FORBIDDEN_NS), so in a MUX room's own chat it is the service's
+    # word; anywhere else, or beside a body, it is a member's message and
+    # nothing of the kind. The membership notice it makes (muc_membership,
+    # joined, left or renamed) is a row with the event's stanza-id, so the
+    # live copy and the archive's are one. Our own is none: the host shows
+    # our own join its own way.
+    #
+    # Answers "" for a stanza that is no such event, {own 1} for one of
+    # ours, else the notice dict.
+    method MuxMembership {roomJid stanza} {
+        # Asked of every room message (message.tcl ParseMessage): the
+        # cheap refusals first.
+        if {[HasBody $stanza]} { return "" }
+        set ev [xsearch $stanza event -ns https://ns.another.im/mux/0]
+        if {[llength $ev] != 1} { return "" }
+        set ev [lindex $ev 0]
+        if {![$client has mux] || [xsearch $stanza -get @type] ne "groupchat"} { return "" }
+        if {[catch {jid norm [jid bare $roomJid]} roomJid]} { return "" }
+        set from [xsearch $stanza -get @from]
+        if {![jid valid $from] || [jid norm [jid bare $from]] ne $roomJid} { return "" }
+        set nick [jid resource $from]
+        if {$nick eq ""} { return "" }
+        if {[catch {$client mux IsMuxRoom $roomJid} mux] || !$mux} { return "" }
+        switch -- [xsearch $ev -get @type] {
+            joined { set kind joined }
+            left { set kind left }
+            nick { set kind renamed }
+            default { return "" }
+        }
+        set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        set real [$self SenderRealJid $roomJid $nick $occ]
+        if {$occ ne ""} {
+            set mine {}
+            catch {lappend mine [$client mux OwnOccupantId $roomJid]}
+            catch {lappend mine [$self my_occupant_id -jid $roomJid]}
+            if {$occ in $mine} { return [dict create own 1] }
+        }
+        if {$real ne "" && [$self IsOwn $real]} { return [dict create own 1] }
+        if {$kind eq "renamed"} {
+            # The member's occupant JID is the new nick; the old one is
+            # the service's <previous/>. Named by the nicks alone.
+            set old [string trim [xsearch $ev previous -ns https://ns.another.im/mux/0 -get body]]
+            if {$old eq "" || $old eq $nick} { return "" }
+            return [dict create type muc_membership kind renamed nick $old jid $real new_nick $nick]
+        }
+        set notice [dict create type muc_membership kind $kind nick $nick jid $real]
+        set name [$self AbsentName $real $nick]
+        if {$name ne ""} { dict set notice name $name }
+        return $notice
     }
 
     method OnGroupchatMessage {roomJid nick stanza} {

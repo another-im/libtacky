@@ -54,6 +54,31 @@ proc mn_affiliation {real affil {nick ""} {stamp ""}} {
     }
 }
 
+# Answer the last disco#info asked of $::ROOM: a MUX room's (the
+# namespace and the #channel form naming the JID its own room: mux.tcl
+# LearnInfo) unless $mux is 0.
+proc mx_info {{mux 1}} {
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    c.conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Room
+            foreach f $::MX_FEATURES { j feature -var $f }
+            if {$mux} {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body ${::MX_NS}#channel }
+                    j field -var kind { j value -body text }
+                    j field -var room { j value -body $::ROOM }
+                }
+            }
+        }
+    }]
+}
+
 # Join $::ROOM as `me` with the room's $features and the occupants
 # {nick real ...} already there.
 proc mn_join {features {occupants {}}} {
@@ -302,3 +327,180 @@ test muc-membership-mucsub-affiliation-and-kick \
         c muc OnSubscribedPresence $ROOM [mn_presence leo member leo@example.com/l {307} unavailable "" none]
         mn_notices
     } -result {{joined kim kim@example.com} {removed leo leo@example.com}}
+
+# -- a MUX room's membership events (since 1.3.0-rc4) -------------------------
+#
+# The MUX service (members.tcl) archives a join, a leave and a nick change as
+# a bodiless groupchat message from the member's occupant JID with
+# <event xmlns='https://ns.another.im/mux/0' type='joined|left|nick'/>, its
+# own <nick/>, <occupant-id/> and <stanza-id/>; live to the lobby's
+# occupants and on MUC/Sub's system node, and in the lobby's archive.
+
+set MX_NS https://ns.another.im/mux/0
+set MX_FEATURES [list http://jabber.org/protocol/muc muc_membersonly urn:xmpp:sid:0 \
+    urn:xmpp:occupant-id:0 $MX_NS]
+
+# One event: $type about $nick (the occupant JID's nick: the new one for
+# `nick`, whose old one is $prev), occupant id $occ, the archive's id $sid;
+# $body and $guest as a forger or a guest's would have them.
+proc mx_event {type nick occ sid {prev ""} {body ""} {guest 0}} {
+    j message -type groupchat -id $sid -from $::ROOM/$nick -to user@test.example.com/res {
+        j event -ns $::MX_NS -type $type {
+            if {$prev ne ""} { j previous -ns $::MX_NS -body $prev }
+            if {$guest} { j guest -ns $::MX_NS }
+        }
+        if {$body ne ""} { j body -body $body }
+        j nick -ns http://jabber.org/protocol/nick -body $nick
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $::ROOM
+        j store -ns urn:xmpp:hints
+    }
+}
+
+# Join $::ROOM as `me`, a MUX room by its disco#info (the namespace and
+# the #channel form naming the JID its own room: mux.tcl LearnInfo) unless
+# $mux is 0, with occupant id occ-me, the
+# occupants {nick real occupant-id ...} already there.
+proc mx_join {{occupants {}} {mux 1}} {
+    c muc join -jid $::ROOM -nick me
+    mx_info $mux
+    foreach {nick real occ} $occupants {
+        c.conn feed [j presence -from $::ROOM/$nick {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member -jid $real }
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        }]
+    }
+    c.conn feed [j presence -from $::ROOM/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation owner -jid user@test.example.com/res
+            j status -code 110
+        }
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+    }]
+    update idletasks
+}
+
+proc mx_rows {} {
+    lmap m [dict get [c message messagestore get latest $::CHAT] messages] {
+        set ct [dict getdef $m content {}]
+        list [dict getdef $ct type ""] [dict getdef $ct body ""] [dict getdef $m from_jid ""]
+    }
+}
+
+test muc-membership-mux-events-are-notices \
+    {a MUX room's joined, left and nick events are membership notices with no sender: named as the members' list names them, a nick change by its nicks} \
+    {*}$mn_env -body {
+        c roster StoreItem [j item -jid alice@example.com -name Alicia -subscription both]
+        mx_join {bob bob@example.com/b occ-bob}
+        c.conn feed [mx_event joined alice occ-alice s1]
+        c.conn feed [mx_event left bob occ-bob s2]
+        c.conn feed [mx_event nick Caz occ-carol s3 carol]
+        list [mn_notices] [mn_bodies] [lsort -unique [lmap r [mx_rows] {lindex $r 2}]] \
+            [c message messagestore unreadCount $CHAT] [c message messagestore lastMessage $CHAT]
+    } -result {{{joined alice {}} {left bob bob@example.com} {renamed carol {} Caz}} {{alice joined} {bob left} {carol is now Caz}} {{}} 0 {}}
+
+test muc-membership-mux-names-by-the-roster \
+    {a MUX event about someone whose real JID the room vouched for is named by the roster first} \
+    {*}$mn_env -body {
+        c roster StoreItem [j item -jid bob@example.com -name Robert -subscription both]
+        mx_join {bob bob@example.com/b occ-bob}
+        c.conn feed [mx_event left bob occ-bob s2]
+        mn_bodies
+    } -result {{Robert left}}
+
+test muc-membership-mux-live-and-archive-copies-are-one \
+    {an event told live, again on MUC/Sub's system node and again by a page of the room's archive is one row} \
+    {*}$mn_env -body {
+        mx_join
+        c.conn feed [mx_event joined dora occ-dora s7]
+        c mucsub OnEvent $ROOM system [mx_event joined dora occ-dora s7]
+        set page [list [j result -ns urn:xmpp:mam:2 -id s7 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2026-11-24T10:00:00Z
+                j #as-is [mx_event joined dora occ-dora s7]
+            }
+        }]]
+        lassign [c message IngestMamBatch $CHAT [dict create messages $page]] parsed toStore
+        if {[llength $toStore]} { c message messagestore store $toStore }
+        mn_notices
+    } -result {{joined dora {}}}
+
+test muc-membership-mux-from-the-archive \
+    {an event only the room's archive tells (catch-up) is a notice too, dated by the archive} \
+    {*}$mn_env -body {
+        mx_join
+        set page [list [j result -ns urn:xmpp:mam:2 -id s8 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2026-11-24T10:00:00Z
+                j #as-is [mx_event nick Eddie occ-ed s8 ed]
+            }
+        }]]
+        lassign [c message IngestMamBatch $CHAT [dict create messages $page]] parsed toStore
+        c message messagestore store $toStore
+        list [mn_notices] [mn_bodies]
+    } -result {{{renamed ed {} Eddie}} {{ed is now Eddie}}}
+
+test muc-membership-mux-guest-joins-too \
+    {a guest's join (<guest/> in the event) is a notice as a member's is} \
+    {*}$mn_env -body {
+        mx_join
+        c.conn feed [mx_event joined visitor occ-g s9 "" "" 1]
+        mn_bodies
+    } -result {{visitor joined}}
+
+test muc-membership-mux-our-own-is-none \
+    {our own join, leave or nick change in a MUX room (our occupant id) is no notice} \
+    {*}$mn_env -body {
+        mx_join
+        c.conn feed [mx_event joined me occ-me s10]
+        c.conn feed [mx_event nick me2 occ-me s11 me]
+        list [mn_notices] [llength [mx_rows]]
+    } -result {{} 0}
+
+test muc-membership-mux-event-beside-a-body-is-a-message \
+    {a member's message carrying the event element beside a body stays that member's message, no notice} \
+    {*}$mn_env -body {
+        mx_join {mallory mallory@example.com/m occ-mal}
+        c.conn feed [mx_event joined mallory occ-mal s12 "" "hello all"]
+        list [mn_notices] [mx_rows]
+    } -result {{} {{text {hello all} room@muc.example.com/mallory}}}
+
+test muc-membership-mux-event-outside-a-mux-room-is-nothing \
+    {the event element in a room not known as MUX is no notice, and no row} \
+    {*}$mn_env -body {
+        mx_join {mallory mallory@example.com/m occ-mal} 0
+        c.conn feed [mx_event joined zed occ-z s13]
+        c.conn feed [mx_event left mallory occ-mal s14]
+        list [mn_notices] [llength [mx_rows]]
+    } -result {{} 0}
+
+test muc-membership-mux-event-from-the-room-itself-is-nothing \
+    {the event from the room's bare JID (no occupant) is no notice} \
+    {*}$mn_env -body {
+        mx_join
+        set st [mx_event joined zed occ-z s15]
+        dict set st attrs from $ROOM
+        c.conn feed $st
+        list [mn_notices] [llength [mx_rows]]
+    } -result {{} 0}
+
+test muc-membership-mux-face-presences-tell-nothing \
+    {in a MUX room the XEP-0045 face's kicks, nick changes and affiliation notices are no notices: its events tell them} \
+    {*}$mn_env -body {
+        mx_join {bob bob@example.com/b occ-bob alice alice@example.com/a occ-alice}
+        c.conn feed [mn_presence bob member bob@example.com/b {307} unavailable "" none]
+        c.conn feed [mn_presence alice member alice@example.com/a {303} unavailable Annie]
+        c.conn feed [mn_affiliation frank@example.com member]
+        mn_notices
+    } -result {}
+
+test muc-membership-mux-subscribed-room-system-node \
+    {a subscribed MUX room's event on MUC/Sub's system node is a notice} \
+    {*}$mn_sub_env -body {
+        c mux KeepChannel $ROOM [dict create room $ROOM kind text]
+        c mucsub OnEvent $ROOM system [mx_event joined finn occ-finn s16]
+        mx_info
+        c mucsub OnEvent $ROOM system [mx_event joined finn occ-finn s16]
+        update idletasks
+        mn_bodies
+    } -result {{finn joined}}

@@ -15201,6 +15201,15 @@ snit::type tacky_message {
 
     method ParseMessage {msgNode args} {
         set chatJid [dict get $args -chat_jid]
+        # A MUX room's membership event (muc.tcl MuxMembership, since
+        # 1.3.0-rc4): a notice row with no sender, kept under the event's
+        # stanza-id so its live copy and the archive's are one row; ours,
+        # none.
+        set muxNotice ""
+        if {[IsRoomChatJid $chatJid]} {
+            set muxNotice [$client muc MuxMembership [regsub {\?join$} $chatJid {}] $msgNode]
+            if {[dict getdef $muxNotice own 0]} { return "" }
+        }
         lassign [reply::parse $msgNode] replyId replyTo
         # XEP-0201: the thread the message is in, and the one it branched
         # from. Any client's id is kept as it came; THREADS.md §2 says which
@@ -15384,7 +15393,9 @@ snit::type tacky_message {
         # whatever stands beside its empty body -- the chat state or the
         # receipt request a sender writes beside the ciphertext, which the
         # synthesised node keeps -- since what it says is not known yet.
-        if {([ClassifyMessage $msgNode $body] ne "message" || $quoteOnly && $body eq "")
+        if {$muxNotice ne ""} {
+            set notice $muxNotice
+        } elseif {([ClassifyMessage $msgNode $body] ne "message" || $quoteOnly && $body eq "")
                 && [llength $attachments] == 0 && ![dict exists $msgNode omemo_sealed]} {
             return ""
         }
@@ -15456,6 +15467,12 @@ snit::type tacky_message {
         set rawFrom [xsearch $msgNode -get @from]
         set fromJid [NormalizeAuthorJid $chatJid $rawFrom]
         set fromRes [SplitFromResource $chatJid $rawFrom]
+        # A MUX membership notice is the room's, as a plain room's is: no
+        # sender (muc.tcl Membership).
+        if {$muxNotice ne ""} {
+            set fromJid ""
+            set fromRes ""
+        }
         # Drives the lock on peer messages, so it tracks what we actually
         # decrypted. The EME marker (XEP-0380) is a cleartext hint anyone can
         # attach to an unencrypted body, so it must not be read here.
@@ -15491,7 +15508,7 @@ snit::type tacky_message {
             own_id     $ownId \
             origin_id  $originId \
             wire_id    $wireId \
-            occupant_id [$self OccupantIdOf $msgNode] \
+            occupant_id [expr {$muxNotice ne "" ? "" : [$self OccupantIdOf $msgNode]}] \
             reply_id   $replyId \
             reply_to   $replyTo \
             thread     $thread \
