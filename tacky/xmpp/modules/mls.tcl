@@ -228,6 +228,12 @@ snit::type tacky_mls {
     typevariable UNPINNED_MAX 256
     typevariable WAIT_MAX 64
     typevariable WAIT_PER_SENDER 4
+    # Welcomes whose signer's OMEMO key is being fetched (mls-0 §3.4 rule
+    # 3: a key not here yet is no fact against it): {jid/dev} -> list of
+    # {room msgNode mls bytes tries}, looked at again when the fetch ends
+    # (LeafPinned), at most WELCOME_PIN_TRIES fetches, WAIT_MAX in all.
+    variable SignerWait {}
+    typevariable WELCOME_PIN_TRIES 4
 
     constructor args {
         $self configurelist $args
@@ -526,6 +532,18 @@ snit::type tacky_mls {
         foreach room [lsort -unique $rooms] {
             if {[catch {$client message SettleSealed 1 $room?join} err]} {
                 jlog warn "mls: the archive's messages of $room held for a key: $err"
+            }
+        }
+        # Welcomes signed by this device, looked at again (OnWelcome waits
+        # again while no key came, up to WELCOME_PIN_TRIES fetches).
+        if {[dict exists $SignerWait $k]} {
+            set ws [dict get $SignerWait $k]
+            dict unset SignerWait $k
+            foreach w $ws {
+                lassign $w room node mls bytes tries
+                if {[catch {$self OnWelcome $node $mls $bytes $tries} err]} {
+                    jlog warn "mls: a welcome to $room that waited for its signer's key: $err"
+                }
             }
         }
         # A device a commit added, judged now its key fetch ended.
@@ -1092,6 +1110,17 @@ snit::type tacky_mls {
         $self Device
         if {!$Published} { catch {$self TopUp} }
         set r [$self Room $room]
+        if {[dict get $r disabled] && [$self Has $room]} {
+            # It said leave: the others take its leaf out at their next
+            # speak and add it back only after a hello. Sealing with the
+            # group it held would be a group of its own (interop mls-6's
+            # fork); it is dropped, and the device says hello and waits.
+            jlog inform "mls: $room: on again after leave; asking to be added back"
+            catch {tacky::mls::call delete $Dev $room}
+            $self Save
+            dict set r joined -1
+            dict set r disabled 1
+        }
         # Whether the room may have a group already: this device held one,
         # said hello, or saw the room's MLS traffic (Gate).
         set known [expr {[dict get $r joined] >= 0 || [dict get $r disabled]
@@ -1178,6 +1207,12 @@ snit::type tacky_mls {
     method Unawaited {room} {
         if {![dict exists $Rooms $room] || ![dict get $Rooms $room awaiting]} return
         catch {after cancel [dict get $Rooms $room await_timer]}
+        if {[$self SignerAwaited $room]} {
+            # A welcome came and waits for its signer's key: no group of
+            # our own beside the room's meanwhile.
+            dict set Rooms $room await_timer [after $HELLO_RETRY_MS [list catch [mymethod Unawaited $room]]]
+            return
+        }
         dict set Rooms $room await_timer ""
         dict set Rooms $room awaiting 0
         if {![dict get $Rooms $room on] || [$self Has $room]} return
@@ -2055,7 +2090,12 @@ snit::type tacky_mls {
                 dict unset r left $key
                 dict set r hellos $key 1
             }
-            rejoin { dict set r rejoins $key 1 }
+            rejoin {
+                # A device asking to be added again wants to be in, whatever
+                # leave it said before.
+                dict unset r left $key
+                dict set r rejoins $key 1
+            }
             leave { dict set r left $key 1 }
         }
         dict set r synced 0
@@ -2070,7 +2110,7 @@ snit::type tacky_mls {
     # signature the welcome's group info carries is bound to their OMEMO
     # identity and is the account that sent it, (d) this device asked for
     # one (Asked), and (e) that account has an affiliation in the room.
-    method OnWelcome {msgNode mls bytes} {
+    method OnWelcome {msgNode mls bytes {tries 0}} {
         set room [xsearch $mls -get @room]
         if {$room eq "" || [catch {jid norm $room} room]} return
         if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} return
@@ -2089,15 +2129,44 @@ snit::type tacky_mls {
         }
         lassign $sender identity key epoch
         set who [$self Bound $identity $key]
+        if {$who eq ""} {
+            # The signer's OMEMO key may just not be here yet (a device
+            # added after this one last looked, interop mls-6): fetched,
+            # and the welcome looked at again when the fetch ends.
+            lassign [$self Classify $identity $key] state jid dev
+            if {$state in {unpinned unknown} && $jid eq $from && $tries < $WELCOME_PIN_TRIES} {
+                $self AwaitSigner $room $jid $dev [list $msgNode $mls $bytes [incr tries]]
+                return
+            }
+        }
         if {$who eq "" || [lindex $who 0] ne $from} {
             jlog warn "mls: a welcome to $room sent by $from, who did not make it, is not taken"
             return
         }
-        if {![$self Asked $room $who $epoch]} {
+        if {![$self Asked $room $who $epoch $bytes]} {
             jlog warn "mls: a welcome to $room from $from that this device did not ask for is not taken"
             return
         }
         $self Roster $room [mymethod Welcomed $room $from $who $epoch $bytes]
+    }
+
+    # A welcome to $room ($w: {msgNode mls bytes tries}) made by $jid's
+    # device $dev, whose OMEMO key is fetched first.
+    method AwaitSigner {room jid dev w} {
+        jlog inform "mls: a welcome to $room from $jid ($dev) waits for that device's key"
+        dict lappend SignerWait $jid/$dev [list $room {*}$w]
+        set n 0
+        dict for {k ws} $SignerWait { incr n [llength $ws] }
+        if {$n > $WAIT_MAX} { dict unset SignerWait [lindex [dict keys $SignerWait] 0] }
+        $self PinLeaf $room $jid $dev
+    }
+
+    # Whether a welcome to $room waits for its signer's key.
+    method SignerAwaited {room} {
+        dict for {k ws} $SignerWait {
+            foreach w $ws { if {[lindex $w 0] eq $room} { return 1 } }
+        }
+        return 0
     }
 
     # Whether this device takes a welcome to $room made by the member $who
@@ -2106,7 +2175,7 @@ snit::type tacky_mls {
     # at once); or it said rejoin within REJOIN_GAP_MS and the welcome
     # carries its group on (made by one of its leaves, for a later epoch). A
     # group shared with others is replaced in no other case.
-    method Asked {room who epoch} {
+    method Asked {room who epoch {bytes ""}} {
         if {![$self Has $room]} { return 1 }
         set r [$self Room $room]
         if {[dict get $r creating] || [dict get $r created] || [dict get $r contested]} { return 1 }
@@ -2116,6 +2185,22 @@ snit::type tacky_mls {
         foreach {i jid dev} [$self Leaves $room] {
             if {[list $jid $dev] eq $who} { return 1 }
         }
+        # Made by a device added after this one fell behind (a member's new
+        # device, interop mls-6): taken when the group it would join holds
+        # a leaf of the group this device holds besides its own, at the
+        # same index (a group carried on keeps its members' leaves where
+        # they were), i.e. it carries that group on. A fresh group of the
+        # signer's has the signer at leaf 0 and the members it added after
+        # it, so it holds none of ours where ours has it.
+        if {$bytes eq "" || [catch {tacky::mls::call welcome_members $Dev $bytes $room} theirs]} { return 0 }
+        set own [lindex [tacky::mls::call own_leaf $Dev $room] 0]
+        set ours {}
+        foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
+            if {$i != $own} { dict set ours [list $i $identity $key] 1 }
+        }
+        foreach {i identity key} $theirs {
+            if {[dict exists $ours [list $i $identity $key]]} { return 1 }
+        }
         return 0
     }
 
@@ -2124,7 +2209,7 @@ snit::type tacky_mls {
             jlog warn "mls: a welcome to $room from $from, who has no affiliation in it, is not taken"
             return
         }
-        if {![$self Asked $room $who $epoch]} return
+        if {![$self Asked $room $who $epoch $bytes]} return
         if {[catch {tacky::mls::call join $Dev $bytes $room} err]} {
             jlog debug "mls: a welcome to $room from $from was not taken: $err"
             # A member's welcome for us that does not open (its key package
@@ -2155,6 +2240,13 @@ snit::type tacky_mls {
         dict set r awaiting 0
         dict set r joined [lindex [tacky::mls::call epoch $Dev $room] 0]
         dict set r last_commit [$self Now]
+        # The hellos and rejoins seen while this device held no group (or
+        # an old one) are not its to answer: the group it joined is what
+        # their answer made, and taking a leaf out for one of them would
+        # remove a working member (interop mls-5..8's stale hellos). One
+        # still unanswered is said again.
+        dict set r hellos {}
+        dict set r rejoins {}
         if {![dict get $r disabled]} { dict set r on 1 }
         dict set Rooms $room $r
         $self SaveRooms
@@ -2225,6 +2317,13 @@ snit::type tacky_mls {
         dict set Rooms $room created 0
         # A commit for our epoch applied: this device is in step after all.
         dict set Rooms $room rejoin_at 0
+        # Its committer reconciled after the hellos and rejoins the room
+        # relayed before it, as this device saw them (one order): they are
+        # answered, and acting on them again would take the leaves it just
+        # added out again, commit after commit (interop mls-5..8). A device
+        # whose welcome did not open says hello again.
+        dict set Rooms $room hellos {}
+        dict set Rooms $room rejoins {}
         if {!$active} {
             jlog inform "mls: this device was taken out of $room's group"
             catch {tacky::mls::call delete $d $room}
@@ -2275,6 +2374,10 @@ snit::type tacky_mls {
     method Uncontested {room} {
         if {![dict exists $Rooms $room] || ![dict get $Rooms $room contested]} return
         catch {after cancel [dict get $Rooms $room contest_timer]}
+        if {[$self SignerAwaited $room]} {
+            dict set Rooms $room contest_timer [after $HELLO_RETRY_MS [list catch [mymethod Uncontested $room]]]
+            return
+        }
         dict set Rooms $room contest_timer ""
         dict set Rooms $room contested 0
         dict set Rooms $room hello_n 0

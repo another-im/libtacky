@@ -34,6 +34,8 @@
  *   discard H GROUP                    (another commit came first)
  *   welcome_sender H WELCOME GROUP     -> {IDENTITY KEY EPOCH}  (who signed it; nothing
  *                                         changes; refused for another group)
+ *   welcome_members H WELCOME GROUP    -> {INDEX IDENTITY KEY ...}  (the leaves of
+ *                                         the group it would join; nothing changes)
  *   join H WELCOME GROUP               -> {GROUP}  (replaces a group of that id; refused,
  *                                         nothing changed, for another group)
  *   encrypt H GROUP PLAINTEXT          -> {MESSAGE}

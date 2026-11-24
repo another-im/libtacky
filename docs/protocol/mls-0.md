@@ -232,13 +232,22 @@ when all of these hold:
 3. the member whose signature the welcome's GroupInfo carries (its
    `signer` leaf, verified against the welcome's tree) has a credential
    that checks (§3.1), and its JID is the bare JID the welcome came from;
+   while the OMEMO identity of the device it names is not fetched yet,
+   the device fetches it and looks at the welcome again once the fetch
+   ended (a fetch that finds nothing is made again a few times), and
+   meanwhile makes no group of its own (§3.7, §3.8);
 4. that JID has an affiliation in the room (its owner, admin or member
    list);
 5. the device asked for one: it holds no group for the room; or it is
    making the room's group and its first commit is not applied yet (§3.7);
    or it said `rejoin` less than 2 minutes ago and the welcome carries its
-   group on: its signer is a leaf of the group the device holds, for a
-   later epoch.
+   group on, for a later epoch: its signer is a leaf of the group the
+   device holds, or the group the welcome would join holds a leaf of that
+   group other than the device's own at the same leaf index (same
+   credential and signature key: a device added after this one fell
+   behind made it, and a group carried on keeps its members' leaves where
+   they were; a fresh group of the signer's has the signer at leaf 0 and
+   the devices it added after it).
 
 A welcome that passes replaces a group of that id the device held; a group
 shared with others is replaced in no other case. Looking at a welcome uses
@@ -264,7 +273,12 @@ them, `device` its OMEMO device id:
   (a device that says hello holds no group, so that leaf is one whose
   welcome never opened). A hello from a device a commit added less than
   2 minutes ago is its seeing that commit before its welcome, and is not
-  acted on; it says hello again if the welcome does not open.
+  acted on; it says hello again if the welcome does not open. A hello is
+  answered by the first commit that applies after it, whoever made it
+  (its committer saw the same hellos, in the room's order), and a device
+  that joins by a welcome takes the hellos it saw before as answered by
+  the group it joined: neither acts on such a hello again, which would
+  take a working member out. A hello that went unanswered is said again.
 - `rejoin`: a device of the group that met a message of an epoch it never
   had (a lost commit) says it. The epoch a message states is read before
   anything is checked, so it alone is not enough: the message must not
@@ -272,6 +286,8 @@ them, `device` its OMEMO device id:
   of the group's leaves. A commit of the device's epoch that applies
   afterwards ends the wait for a welcome. The next speaker removes its old leaf and
   adds it with a fresh key package in one commit, and sends a welcome.
+  A rejoin, like a hello, ends a `leave` the device said before, and is
+  answered by the first commit that applies after it.
 - `leave`: a device that turned MLS off for the room says it, then sends
   in the clear. The next speaker removes its leaf and does not add it back
   until it says `hello`.
@@ -347,7 +363,11 @@ Then the device makes the group and adds the devices (§3.6), unless the
 room may have one already: `enable` on a device that is out of a room's
 existing group (it held one, turned MLS off, said `hello`, or saw the
 room's `<mls/>` messages) says hello and waits, holding what is sent; it
-makes the group only when no welcome came within 2 minutes. A group made
+makes the group only when no welcome came within 2 minutes, and not while
+a welcome that came waits for its signer's OMEMO identity (§3.4). `enable`
+on a device that said `leave` and still holds the group drops it first:
+the others take its leaf out for the leave and add it back only after a
+hello, so sealing with it would be a group of its own. A group made
 beside the room's would be one nobody else takes: its commit is for an
 epoch the others are past, and its welcome is one they did not ask for.
 `disable` says `leave` and sends in the clear from then on (§3.5).

@@ -300,6 +300,11 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             let (identity, key, epoch) = device.welcome_sender(arg(args, 1)?, arg(args, 2)?)?;
             vec![identity, key, dec(epoch)]
         }
+        "welcome_members" => device
+            .welcome_members(arg(args, 1)?, arg(args, 2)?)?
+            .into_iter()
+            .flat_map(|(index, identity, key)| [dec(u64::from(index)), identity, key])
+            .collect(),
         "join" => vec![device.join(arg(args, 1)?, arg(args, 2)?)?],
         "encrypt" => vec![device.encrypt(arg(args, 1)?, arg(args, 2)?)?],
         "process" => match device.process(arg(args, 1)?)? {

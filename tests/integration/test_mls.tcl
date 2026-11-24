@@ -252,6 +252,50 @@ namespace eval ::test::mls_int {
             list $enabled $added [dict get [$C mls status -jid $ROOM] members] \
                 [dict get [row $C ${ROOM}?join $line] encryption]
         } -result {{ok {}} 3 3 mls}
+
+    test mls-int-a-new-device's-hello-is-answered-once \
+        {a new device of htdev joins the room after the enable and says hello on htdev's sealed line; mlsb's next message adds it, and htdev's next one (which saw the same hello before mlsb's commit) takes nothing out: the new device reads it, and the group stays at mlsb's epoch (interop mls-5..8's stale hellos, mls-7's new device never added)} \
+        {*}$common -setup { ::test::mls_int::setup } -body {
+            variable A
+            variable B
+            variable C
+            variable ROOM
+            variable TwinDir
+            set a [c $A]
+            set b [c $B]
+            set enabled [call $a mls enable -jid $ROOM]
+            waitUntil {[ready $a $ROOM] && [ready $b $ROOM]} 60000
+            set TwinDir [file tempdir tacky-mls-twin]
+            set C [twin devc $TwinDir devc-[clock microseconds]]
+            waitUntil {[$C omemo device_id] != 0}
+            waitUntil {[llength [dict keys [$C mls Kps]]] >= 11}
+            joinAs $C $ROOM cee
+            # htdev speaks on the members it looked up at the enable (its
+            # clock held there): sealed to the group the new device is not
+            # in, which says hello on it.
+            $a mls SetClock [dict get [$a mls Room $ROOM] synced]
+            set one "before the new device [clock microseconds]"
+            tacky message send -acc $A -chat ${ROOM}?join -body $one
+            waitUntil {[dict size [dict get [$a mls Room $ROOM] hellos]] && [dict size [dict get [$b mls Room $ROOM] hellos]]} 60000
+            $a mls SetClock ""
+            set two "mlsb adds it [clock microseconds]"
+            tacky message send -acc $B -chat ${ROOM}?join -body $two
+            # (mlsb's line itself may reach the new device before its
+            # welcome: one it cannot read, for the history relay.)
+            waitUntil {[ready $C $ROOM]} 90000
+            waitUntil {[row $a ${ROOM}?join $two] ne ""} 60000
+            set epoch [dict get [$b mls status -jid $ROOM] epoch]
+            waitUntil {[dict get [$a mls status -jid $ROOM] epoch] == $epoch} 30000
+            set three "htdev after the add [clock microseconds]"
+            tacky message send -acc $A -chat ${ROOM}?join -body $three
+            waitUntil {[row $b ${ROOM}?join $three] ne ""} 60000
+            if {[catch {waitUntil {[row $C ${ROOM}?join $three] ne ""} 30000} err]} {
+                error "$err; htdev [$a mls status -jid $ROOM], mlsb [$b mls status -jid $ROOM], the new device [$C mls status -jid $ROOM]"
+            }
+            list $enabled [dict get [$a mls status -jid $ROOM] epoch] [expr {[dict get [$a mls status -jid $ROOM] epoch] == $epoch}] \
+                [expr {[dict get [$C mls status -jid $ROOM] members] == [dict get [$a mls status -jid $ROOM] members]}] \
+                [dict get [row $C ${ROOM}?join $three] encryption]
+        } -result {{ok {}} 2 1 1 mls}
 }
 
 cleanupTests

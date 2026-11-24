@@ -198,6 +198,7 @@ fn garbage_is_an_error_never_a_panic() {
         let _ = alice.process(bytes);
         let _ = alice.join(bytes, ROOM);
         let _ = alice.welcome_sender(bytes, ROOM);
+        let _ = alice.welcome_members(bytes, ROOM);
     }
 }
 
@@ -230,6 +231,11 @@ fn a_welcome_for_another_group_changes_nothing() {
         let (identity, _key, epoch) = bob.welcome_sender(&stray, ROOM).unwrap();
         assert_eq!((identity.as_slice(), epoch), (&b"mallory@example.org/6"[..], 1));
     }
+    // The group it would join is told the same way: Mallory and Bob.
+    let mut who: Vec<_> = bob.welcome_members(&stray, ROOM).unwrap().into_iter().map(|m| m.1).collect();
+    who.sort();
+    assert_eq!(who, vec![b"bob@example.org/2".to_vec(), b"mallory@example.org/6".to_vec()]);
+    assert!(bob.welcome_members(&stray, OTHER).is_err());
     let m = alice.encrypt(ROOM, b"and still").unwrap();
     assert_eq!(said(bob.process(&m).unwrap()).1, b"and still");
     // Taken for the room's id, it replaces the group (the caller decides).
