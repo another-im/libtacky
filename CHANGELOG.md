@@ -8,8 +8,24 @@ Host-visible
   empty; one that waited for the group and went in the clear after
   `mls disable` loses the mark, with a message `<Status>` saying
   `encryption` "".
+- MLS rooms (mls/0) and MUX channels (mls/1): `message upload_encrypt`
+  and `upload_slot`'s `encrypt` say 1 there whatever `file_never_plain`
+  says, and our own file's row in a room says `mls` from the start.
 
 Fixed
+- Files sent into a room or a MUX channel MLS seals went up as the chat's
+  other settings said -- in the clear with `file_never_plain` off -- and
+  their share as a chat without encryption sends it, with no thumbnail.
+  Such a file is now always uploaded encrypted (XEP-0454) and its share
+  goes as inside an OMEMO 2 envelope: the aesgcm:// body, the XEP-0447
+  share with its XEP-0448 key and the thumbnail's bytes, no OOB, all of
+  it inside the MLS envelope; nothing of the url, the key, the hash or
+  the picture beside the ciphertext. Albums go one sealed message per
+  file; an encrypted file forwarded in keeps its key inside and is not
+  uploaded again; voice messages, retries and `upload_file` alike. A
+  file that waited for the group and goes in the clear after `mls
+  disable` drops its share and thumbnail, as `file_never_plain` sends
+  one.
 - MLS beside a room (mls/0): a device a member's commit adds no longer
   loses what the room relays before it has taken its welcome (interop #39
   section 8: the message the committer sends with the welcome, and a

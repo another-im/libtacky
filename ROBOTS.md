@@ -181,7 +181,10 @@ is unset or "1"; at "0" the row fails with `<Status>` `-direct` 1/0 and
 DirectOffer); a file over the known limit is not tried. And since 1.2.9
 `file_never_plain` (unset = on) encrypts every upload (XEP-0454) in chats
 without OMEMO too, the aesgcm:// url in the clear with no thumbnail, hash
-or source beside it (BuildMessageStanza; UploadEncrypt). A direct file (jinglefile.tcl) tries the data channel, then
+or source beside it (BuildMessageStanza; UploadEncrypt). A room or MUX
+channel MLS seals uploads encrypted whatever it says (MlsFiles, since
+1.3.0), the share built as for an OMEMO 2 envelope (`sealed_share`:
+XEP-0447 with its XEP-0448 key, the thumbnail) and sealed whole. A direct file (jinglefile.tcl) tries the data channel, then
 SOCKS5 (XEP-0260 over XEP-0065, s5b.tcl: plain Tcl sockets, a listener only
 on the address of the route to the server and only while a session wants
 it, none with `file_transfer_p2p` "0"), then IBB, each failure a

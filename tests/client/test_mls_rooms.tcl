@@ -2042,3 +2042,223 @@ test mls-a-device-behind-after-a-restart-takes-a-new-member-device's-welcome {a 
         set got [$::_client mls decryptForwarded [mls_node application [mls_text $pb "back with us"] tablet]]
         list $said $kept [dict get [$::_client mls status -jid $room] members] [xsearch $got body -get body]
     } -result {1 1 3 {back with us}}
+
+# ---- files -------------------------------------------------------------------
+#
+# A file sent to a room MLS seals is always uploaded encrypted (XEP-0454),
+# file_never_plain whatever it says, and its share rides inside the MLS
+# envelope as an OMEMO 2 chat's does: the aesgcm:// body, the XEP-0447 share
+# with its XEP-0448 key and the thumbnail's bytes, no OOB; nothing of the
+# url, the key or the picture beside the ciphertext. The row says mls.
+
+set ::mf_thumb "data:image/png;base64,[binary encode base64 [binary decode hex 89504e470d0a1a0a0000000d49484452]]"
+set ::mf_key [string repeat 0a 12][string repeat 1b 32]
+set ::mf_url aesgcm://up.example/GET/pic.png#$::mf_key
+
+# Our own last row of the room's encryption.
+proc mf_own_enc {} {
+    set rows [dict get [$::_client message messagestore get latest $::room?join] messages]
+    dict get [lindex [lmap m $rows { if {![dict get $m is_outgoing]} continue; set m }] end] encryption
+}
+
+proc mf_file {name} {
+    set dir [file join /tmp mls_files_[pid]]
+    file mkdir $dir
+    set f [open $dir/$name w]; puts -nonewline $f data; close $f
+    return $dir/$name
+}
+
+# The file module's uploads recorded instead of made; each finished by
+# calling its -command.
+proc mf_stub {} {
+    set ::mf_uploads {}
+    mock_rename ::tacky_file upload upload.real
+    mock_proc ::tacky_file upload {args} { lappend ::mf_uploads $args }
+}
+proc mf_unstub {} {
+    mock_rename ::tacky_file upload {}
+    mock_rename ::tacky_file upload.real upload
+}
+
+# MLS on for the room with the peer device $peer in it, file_never_plain
+# off: what decides is MLS alone.
+proc mf_room {} {
+    mls_up [list peer $::acc/laptop]
+    set peer [mls_peer [mls_other $::acc 777]]
+    mls_started [list $peer]
+    tacky setting set -key file_never_plain -value 0
+    return $peer
+}
+
+# What a written stanza shows of a file beside its ciphertext: whether its
+# text names the url, the key or the upload host anywhere, and its OOB,
+# share and thumbnail counts.
+proc mf_clear {stanza} {
+    set xml [::tacky::core::xml::write $stanza]
+    list [expr {[string first aesgcm $xml] >= 0 || [string first $::mf_key $xml] >= 0
+            || [string first up.example $xml] >= 0}] \
+        [llength [xsearch $stanza x -ns jabber:x:oob]] \
+        [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
+        [llength [xsearch $stanza data -ns urn:xmpp:bob]]
+}
+
+# What the envelope of $stanza holds for $peer, as
+# {body-is-url oob share-with-key key-is-ours thumbnail sfs-fallback}.
+proc mf_inside {peer stanza} {
+    set c [xsearch [mls_opened $peer $stanza] content -get node]
+    set enc [lindex [xsearch $c file-sharing sources encrypted -ns urn:xmpp:esfs:0] 0]
+    list [expr {[xsearch $c body -get body] eq $::mf_url}] \
+        [llength [xsearch $c x -ns jabber:x:oob]] \
+        [expr {$enc ne ""}] \
+        [expr {$enc ne "" && [binary encode hex [binary decode base64 [xsearch $enc key -get body]]]
+            eq [string repeat 1b 32]}] \
+        [llength [xsearch $c data -ns urn:xmpp:bob]] \
+        [llength [lmap f [xsearch $c fallback -ns urn:xmpp:fallback:0] {
+            if {[xsearch $f -get @for] ne "urn:xmpp:sfs:0"} continue; set f }]]
+}
+
+test mls-a-file-goes-up-encrypted-its-key-only-inside {a file sent to a room MLS seals goes up encrypted with file_never_plain off, and out sealed: nothing of its url, key, share or thumbnail beside the ciphertext; inside, the aesgcm:// body, the XEP-0447 share with its XEP-0448 key, the thumbnail's bytes and the sfs fallback, no OOB; the row says mls from the start} \
+    -constraints mls {*}$mls_env -body {
+        set peer [mf_room]
+        set path [mf_file pic.png]
+        mf_stub
+        try {
+            set ts [tacky message send_file -acc $acc -chat $room?join -path $path \
+                -thumb $::mf_thumb -thumb-width 4 -thumb-height 4]
+            set first [dict get [$::_client message messagestore rowAt $room?join $ts] encryption]
+            set up [lindex $::mf_uploads 0]
+            {*}[dict get $up -command] $::mf_url
+            update
+        } finally {
+            mf_unstub
+            tacky setting set -key file_never_plain -value ""
+            file delete -force [file dirname $path]
+        }
+        set app [lindex [mls_written application] end]
+        set row [lindex [dict get [$::_client message messagestore get latest $room?join] messages] end]
+        list [dict get $up -encrypt] [dict get $up -peer] $first [mf_clear $app] [mf_inside $peer $app] \
+            [dict get $row encryption] [dict get [lindex [dict get $row content attachments] 0] url]
+    } \
+    -result [list 1 {} mls {0 0 0 0} {1 0 1 1 1 1} mls $::mf_url]
+
+test mls-upload-encrypt-says-yes-in-a-room-mls-seals {upload_encrypt and upload_slot answer encrypt 1 for a room MLS seals with file_never_plain off (a host that uploads itself encrypts), and 0 there once MLS is off} \
+    -constraints mls {*}$mls_env -body {
+        mf_room
+        try {
+            set on [tacky message upload_encrypt -acc $acc -chat $room?join]
+            set ::mf_slot ""
+            mock_rename ::tacky_file slot slot.real
+            mock_proc ::tacky_file slot {args} { {*}[dict get $args -command] [dict create put https://up.example/put get https://up.example/get headers {}] }
+            try {
+                $::_client message upload_slot -chat $room?join -name pic.png -size 4 -mime image/png \
+                    -command {apply {{slot} { set ::mf_slot $slot }}}
+            } finally {
+                mock_rename ::tacky_file slot {}
+                mock_rename ::tacky_file slot.real slot
+            }
+            $::_client mls disable -jid $room
+            set off [tacky message upload_encrypt -acc $acc -chat $room?join]
+        } finally {
+            tacky setting set -key file_never_plain -value ""
+        }
+        list $on [dict get $::mf_slot encrypt] $off
+    } -result {1 1 0}
+
+test mls-a-file-from-a-member-opens-as-an-omemo-one {a member's sealed file (the aesgcm:// body, the XEP-0447 share with its XEP-0448 key, the thumbnail's bytes) is stored as a file of the room, encryption mls, its url the aesgcm:// one with the key, its name and thumbnail kept} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_started [list $peer]
+        set share [dict create url $::mf_url name pic.png mime image/png size 4 type image \
+            thumb $::mf_thumb thumb_width 4 thumb_height 4]
+        set nodes [list [j body -ns jabber:client -body $::mf_url] \
+            {*}[$::_client message EncryptedShareNodes $share] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]
+        set node [mls_node application [mls_sealed $peer $nodes]]
+        dict set node attrs to $acc/phone
+        $::_client conn feed $node
+        update
+        set m [lindex [dict get [$::_client message messagestore get latest $room?join] messages] end]
+        set att [lindex [dict get $m content attachments] 0]
+        list [dict get $m encryption] [dict get $att url] [dict get $att name] \
+            [expr {[dict getdef $att thumb ""] ne ""}]
+    } -result [list mls $::mf_url pic.png 1]
+
+test mls-an-album-goes-file-by-file-each-encrypted-and-sealed {an album to a room MLS seals, file_never_plain off, goes one sealed message per file, each uploaded encrypted with its key inside} \
+    -constraints mls {*}$mls_env -body {
+        set peer [mf_room]
+        set p1 [mf_file a.png]
+        set p2 [mf_file b.png]
+        mf_stub
+        try {
+            tacky message send_album -acc $acc -chat $room?join \
+                -files [list [dict create path $p1 thumb $::mf_thumb] [dict create path $p2]]
+            foreach up $::mf_uploads { {*}[dict get $up -command] $::mf_url }
+            update
+        } finally {
+            mf_unstub
+            tacky setting set -key file_never_plain -value ""
+            file delete -force [file dirname $p1]
+        }
+        set apps [lrange [mls_written application] end-1 end]
+        list [lmap up $::mf_uploads { dict get $up -encrypt }] \
+            [lmap a $apps { mf_clear $a }] [lmap a $apps { lrange [mf_inside $peer $a] 0 3 }]
+    } \
+    -result {{1 1} {{0 0 0 0} {0 0 0 0}} {{1 0 1 1} {1 0 1 1}}}
+
+test mls-an-encrypted-file-forwarded-in-keeps-its-key-inside {an encrypted file forwarded into a room MLS seals is not uploaded again: its share goes with its key inside the MLS envelope, nothing of it beside the ciphertext, and the row says mls} \
+    -constraints mls {*}$mls_env -body {
+        set peer [mf_room]
+        $::_client message messagestore store [list [dict create timestamp 2000000 \
+            chat_jid alice@example.com from_jid alice@example.com/phone body $::mf_url \
+            server_id "" own_id "" raw_xml "" encryption omemo \
+            attachments [list [dict create url $::mf_url path "" type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        mf_stub
+        try {
+            tacky message forward -acc $acc -chat alice@example.com \
+                -id [$::_client message messagestore idAt alice@example.com 2000000] -to $room?join
+            update
+        } finally {
+            mf_unstub
+            tacky setting set -key file_never_plain -value ""
+        }
+        set app [lindex [mls_written application] end]
+        set c [xsearch [mls_opened $peer $app] content -get node]
+        set row [lindex [dict get [$::_client message messagestore get latest $room?join] messages] end]
+        list [llength $::mf_uploads] [mf_clear $app] \
+            [llength [xsearch $c file-sharing sources encrypted -ns urn:xmpp:esfs:0]] \
+            [llength [xsearch $c x -ns jabber:x:oob]] [llength [xsearch $c forwarded -ns urn:xmpp:forward:0]] \
+            [dict get $row encryption]
+    } -result {0 {0 0 0 0} 1 0 1 mls}
+
+test mls-a-held-file-that-goes-in-the-clear-loses-its-thumbnail {a file whose message waited for the room's group, MLS turned off before the group was there, goes in the clear as a file in a chat without encryption does: its aesgcm:// body and OOB, no share, hash or thumbnail beside them; its row loses the mls stamp} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_offer [list $peer]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        set path [mf_file pic.png]
+        mf_stub
+        try {
+            tacky message send_file -acc $acc -chat $room?join -path $path \
+                -thumb $::mf_thumb -thumb-width 4 -thumb-height 4
+            set up [lindex $::mf_uploads 0]
+            {*}[dict get $up -command] $::mf_url
+            update
+        } finally {
+            mf_unstub
+            file delete -force [file dirname $path]
+        }
+        set held [list [dict get $up -encrypt] [mf_own_enc] [llength [mls_written application]]]
+        $::_client mls disable -jid $room
+        update
+        set w [lindex [lmap x [$::_client conn get_written] {
+            if {[xsearch $x -get @type] ne "groupchat" || [xsearch $x body -get body] ne $::mf_url} continue
+            set x }] end]
+        list $held [expr {$w ne ""}] [llength [xsearch $w mls -ns $NS_MLS]] \
+            [xsearch $w x -ns jabber:x:oob url -get body] \
+            [llength [xsearch $w file-sharing -ns urn:xmpp:sfs:0]] [llength [xsearch $w data -ns urn:xmpp:bob]] \
+            [mf_own_enc]
+    } -result [list {1 mls 0} 1 0 $::mf_url 0 0 {}]

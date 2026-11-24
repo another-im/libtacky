@@ -1372,3 +1372,49 @@ test mlsc-r1-n7-group-info-reads-stay-under-six-a-minute {at most six group-info
     } -result {6 7}
 
 cleanupTests
+
+# ---- files ------------------------------------------------------------------------
+
+test mlsc-a-file-goes-up-encrypted-its-key-only-inside {a file sent to a channel goes up encrypted with file_never_plain off, and out as an MLS application message with nothing of its url, key, share or thumbnail beside the ciphertext; inside, the aesgcm:// body and the XEP-0447 share with its XEP-0448 key and the thumbnail's bytes, no OOB} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_follow [list $peer]
+        tacky setting set -key file_never_plain -value 0
+        set key [string repeat 0a 12][string repeat 1b 32]
+        set url aesgcm://up.example/GET/pic.png#$key
+        set dir [file join /tmp mlsc_files_[pid]]
+        file mkdir $dir
+        set f [open $dir/pic.png w]; puts -nonewline $f data; close $f
+        set ::mlsc_uploads {}
+        mock_rename ::tacky_file upload upload.real
+        mock_proc ::tacky_file upload {args} { lappend ::mlsc_uploads $args }
+        try {
+            set encrypt [tacky message upload_encrypt -acc $acc -chat $CH?join]
+            tacky message send_file -acc $acc -chat $CH?join -path $dir/pic.png \
+                -thumb "data:image/png;base64,[binary encode base64 [binary decode hex 89504e470d0a1a0a0000000d49484452]]"
+            set up [lindex $::mlsc_uploads 0]
+            {*}[dict get $up -command] $url
+            mlsc_settle
+        } finally {
+            mock_rename ::tacky_file upload {}
+            mock_rename ::tacky_file upload.real upload
+            tacky setting set -key file_never_plain -value ""
+            file delete -force $dir
+        }
+        set sent [lindex [mlsc_apps] end]
+        set xml [::tacky::core::xml::write $sent]
+        set m [lindex [xsearch $sent mls -ns $NS1] 0]
+        lassign [mls process $peer [binary decode base64 [xsearch $m -get body]]] kind sender plain
+        set c [dict get [::tacky::xmpp::sce::unwrap $plain -from $acc -to $CH -groupchat 1] content]
+        set kids [lmap n $c { dict get $n tag }]
+        set body [lindex [lmap n $c { if {[dict get $n tag] ne "body"} continue; dict get $n body }] 0]
+        set fs [lindex [lmap n $c { if {[dict get $n tag] ne "file-sharing"} continue; set n }] 0]
+        list $encrypt [dict get $up -encrypt] \
+            [expr {[string first aesgcm $xml] >= 0 || [string first $key $xml] >= 0 || [string first up.example $xml] >= 0}] \
+            [expr {$body eq $url}] [llength [xsearch $fs sources encrypted -ns urn:xmpp:esfs:0]] \
+            [expr {"data" in $kids}] [expr {"x" in $kids}]
+    } -result {1 1 0 1 1 1 0}

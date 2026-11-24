@@ -5864,7 +5864,13 @@ tacky::type tacky_message {
     #            outside L: nodes that go beside any encryption, never in it
     #                       (the <store/> hint, https://ns.another.im/push-hint/0);
     #            fallback_body T: the OMEMO fallback body in place of
-    #                       FALLBACK_BODY (a sealed album's, since 1.3.0-rc1).
+    #                       FALLBACK_BODY (a sealed album's, since 1.3.0-rc1);
+    #            sealed_share 1: the message is one MLS seals at the write
+    #                       (MlsFiles, since 1.3.0): an aesgcm:// share goes
+    #                       as an OMEMO 2 envelope carries it (XEP-0447 with
+    #                       its XEP-0448 key, the thumbnail's bytes, the
+    #                       sfs fallback; no OOB, no SIMS), which the MLS
+    #                       envelope then holds whole.
     #
     # OMEMO fail-closed: the wire form encrypts or throws, never cleartext.
     # See security invariant #2 in tacky/xmpp/modules/omemo.tcl.
@@ -5915,6 +5921,14 @@ tacky::type tacky_message {
             lappend pointers {*}$attachNodes
         }
         set nobody [expr {[string is true -strict [dict getdef $more nobody 0]] && !$omemo}]
+        # A file MLS seals at the write (sealed_share): built in the clear
+        # here, its share in the form an OMEMO 2 envelope carries, the
+        # whole of it inside the MLS envelope on the wire (mls.tcl
+        # outgoing). Only an uploaded share with a key in its url.
+        set mlsShare [expr {!$omemo && [string is true -strict [dict getdef $more sealed_share 0]]
+            && [dict size $share] > 0 && ![dict getdef $share p2p 0]
+            && [is_media_key_url [dict getdef $share url ""]]}]
+        if {$mlsShare} { set oobUrl "" }
         set outside [dict getdef $more outside {}]
         if {$thread ne ""} {
             if {$threadParent ne "" && $threadParent ne $thread} {
@@ -6155,6 +6169,19 @@ tacky::type tacky_message {
                 foreach node [$self P2pShareNodes $share] { j #as-is $node }
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             }
+            # A file MLS seals (sealed_share): the share as inside an OMEMO 2
+            # envelope (EncryptedShareNodes) and the body, its aesgcm://
+            # url, marked as its stand-in (XEP-0447 §3), unless the content
+            # brought its own mark.
+            if {$mlsShare} {
+                foreach node [$self EncryptedShareNodes $share] { j #as-is $node }
+                if {![llength [lmap n $extra {
+                        if {[dict get $n tag] ne "fallback"
+                            || [xsearch $n -get @for] ne "urn:xmpp:sfs:0"} continue
+                        set n }]]} {
+                    j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+                }
+            }
             if {$legacyShare && [dict getdef $share p2p 0]} {
                 j #as-is [jinglepub_node $share]
             } elseif {$legacyOutside} {
@@ -6165,7 +6192,9 @@ tacky::type tacky_message {
             # thumbnail; one that does not sees the same share it always saw,
             # which is why the <body> and the <x/> above stay exactly as they
             # were. `ExtractAttachments` prefers this one on the way back in.
-            if {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire
+            if {$mlsShare} {
+                # Above.
+            } elseif {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire
                     && !$omemo && [is_media_key_url [dict getdef $share url ""]]} {
                 # An encrypted share without OMEMO (file_never_plain, since
                 # 1.2.9): the aesgcm:// body and OOB, and at most the
@@ -6300,9 +6329,27 @@ tacky::type tacky_message {
         expr {$v ne "0"}
     }
 
-    # Whether a file sent in a chat of $encMode goes up encrypted.
-    method UploadEncrypt {encMode} {
-        expr {$encMode eq "omemo" || [$self NeverPlainFiles]}
+    # Whether a file sent in a chat of $encMode goes up encrypted: under
+    # OMEMO, in a room or channel MLS seals ($chatJid, MlsFiles; since
+    # 1.3.0, whatever file_never_plain says), else as file_never_plain
+    # says.
+    method UploadEncrypt {encMode {chatJid ""}} {
+        expr {$encMode in {omemo mls} || ($chatJid ne "" && [$self MlsFiles $chatJid])
+            || [$self NeverPlainFiles]}
+    }
+
+    # Whether a file sent to $chatJid now goes in an MLS-sealed message: a
+    # groupchat message to a room whose group beside it (mls/0) or to a
+    # MUX channel (mls/1) MLS seals at the write (mls.tcl seals). Such a
+    # file is always uploaded encrypted (XEP-0454), and its share rides
+    # inside the envelope as an OMEMO 2 chat's does (BuildMessageStanza's
+    # sealed_share): the XEP-0447 share with its XEP-0448 key and the
+    # thumbnail's bytes beside the aesgcm:// body, no OOB (since 1.3.0;
+    # before, the file went up as the chat's other settings said, in the
+    # clear with file_never_plain off).
+    method MlsFiles {chatJid} {
+        if {![string match {*\?join} $chatJid] || ![$client has mls]} { return 0 }
+        expr {![catch {$client mls seals $chatJid} sealed] && $sealed}
     }
 
     # The chat `file upload -peer` is told, for a file that goes to the
@@ -6310,10 +6357,11 @@ tacky::type tacky_message {
     # a chat with no encryption of its own. That upload is in the clear
     # whatever file_never_plain says -- the gateway is the recipient's
     # side, and nothing of the file lands on our server; an OMEMO chat's
-    # file goes encrypted to our own service as ever, since the gateway
-    # could not read the message that carries its key.
+    # file, or one MLS seals (MlsFiles), goes encrypted to our own service
+    # as ever, since the gateway could not read the message that carries
+    # its key.
     method UploadPeer {chatJid encMode} {
-        expr {$encMode eq "" ? $chatJid : ""}
+        expr {$encMode eq "" && ![$self MlsFiles $chatJid] ? $chatJid : ""}
     }
 
     method LegacySimsNode {share} {
@@ -6569,6 +6617,37 @@ tacky::type tacky_message {
             -timestamp [dict get $row timestamp] \
             -server_status [dict get $row server_status] \
             -fail_reason [dict getdef $row fail_reason ""] -encryption ""
+    }
+
+    # A stanza built for MLS to seal ($stanza, held by mls.tcl for the
+    # room's group) that goes in the clear after all (mls disable first):
+    # a file's share built for the envelope (BuildMessageStanza's
+    # sealed_share) loses what file_never_plain keeps out of the clear --
+    # the XEP-0447 share with its hash, the thumbnail's bytes and their
+    # fallback mark -- and goes as its aesgcm:// body and OOB alone, as a
+    # file in a chat without encryption does. Anything else as it is.
+    method InTheClear {stanza} {
+        set sealedShare 0
+        foreach fs [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0] {
+            if {[llength [xsearch $fs sources encrypted -ns urn:xmpp:esfs:0]]} { set sealedShare 1 }
+        }
+        if {!$sealedShare} { return $stanza }
+        set body [string trim [xsearch $stanza body -get body]]
+        set kids {}
+        foreach c [dict get $stanza children] {
+            set tag [dict get $c tag]
+            set ns [dict getdef $c ns ""]
+            if {($tag eq "file-sharing" && $ns eq "urn:xmpp:sfs:0")
+                    || ($tag eq "data" && $ns eq "urn:xmpp:bob")
+                    || ($tag eq "fallback" && $ns eq "urn:xmpp:fallback:0"
+                        && [xsearch $c -get @for] eq "urn:xmpp:sfs:0")} continue
+            lappend kids $c
+        }
+        if {[is_media_key_url $body] && ![llength [xsearch $stanza x -ns jabber:x:oob]]} {
+            lappend kids [j x -ns jabber:x:oob { j url -body $body }]
+        }
+        dict set stanza children $kids
+        return $stanza
     }
 
     # Whether a chat JID is the account's own bare JID: the chat with oneself.
@@ -7187,7 +7266,7 @@ tacky::type tacky_message {
             timestamp $sentAt chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
-            encryption $encMode \
+            encryption [expr {$at eq "" ? [$self StoredEncMode $chatJid $msgType $encMode] : $encMode}] \
             attachments [ShareAttachments $att ""] \
             reply_id $replyId reply_to $replyTo reply_fallback [expr {$replyId ne ""}] attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
@@ -7232,7 +7311,7 @@ tacky::type tacky_message {
         if {$opts(-path) ne "" && [file isfile $opts(-path)]
                 && !($encMode eq "" && [$client file AtGateway $chatJid])} {
             set wire [expr {[file size $opts(-path)]
-                + ([$self UploadEncrypt $encMode] ? 16 : 0)}]
+                + ([$self UploadEncrypt $encMode $chatJid] ? 16 : 0)}]
             if {[$self UploadImpossible $wire]} {
                 $self OnUploadDone $chatJid $oid $ts $opts(-path) $att $encMode 1 "" \
                     [$self UploadImpossibleText $wire]
@@ -7383,6 +7462,10 @@ tacky::type tacky_message {
         set envelope [expr {$encMode eq "omemo" && $at eq "" && [$client has omemo]
             && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone}]
         if {$envelope} { set sealed 0 }
+        # A room or channel MLS seals (since 1.3.0): file by file, each
+        # uploaded encrypted and its share sealed as send_file's
+        # (MlsFiles), whatever file_never_plain says.
+        if {!$envelope && [$self MlsFiles $chatJid]} { set sealed 1 }
         if {!$sealed && !$envelope && [$self NeverPlainFiles]} {
             set atGateway [$client file AtGateway [$self UploadPeer $chatJid $encMode]]
             foreach f $files {
@@ -7515,7 +7598,7 @@ tacky::type tacky_message {
                 # encrypted to ours, as an OMEMO chat's single file does.
                 set enc [dict getdef $row encryption ""]
                 $client file upload -id $ts -path [dict getdef $att path ""] \
-                    -name [dict getdef $att name ""] -encrypt [$self UploadEncrypt $enc] \
+                    -name [dict getdef $att name ""] -encrypt [$self UploadEncrypt $enc $chatJid] \
                     -peer [$self UploadPeer $chatJid $enc] \
                     -personal [$self IsSelfChat $chatJid] \
                     -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
@@ -8641,7 +8724,7 @@ tacky::type tacky_message {
     method OwnUploadSlot {chatJid encMode name size mime cmd ecb} {
         # Under OMEMO, and with file_never_plain on (since 1.2.9) in any
         # chat: the host encrypts into the slot (XEP-0454).
-        set encrypt [$self UploadEncrypt $encMode]
+        set encrypt [$self UploadEncrypt $encMode $chatJid]
         # The file's type, encrypted or not, as `file upload` asks for it:
         # the name keeps its extension, so the type tells the server nothing
         # the url does not, and a server serves the type it was told -- the
@@ -8707,7 +8790,7 @@ tacky::type tacky_message {
         }
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
-        set encrypt [$self UploadEncrypt $encMode]
+        set encrypt [$self UploadEncrypt $encMode $chatJid]
         # Read now: the host may drop its copy once the url is in hand.
         set hash ""
         catch {set hash [sha256_file_b64 $path]}
@@ -8737,7 +8820,7 @@ tacky::type tacky_message {
         array set opts {-chat ""}
         array set opts $args
         lassign [$self DeriveAddressing $opts(-chat)] msgType
-        return [$self UploadEncrypt [$self OutgoingEncMode $opts(-chat) $msgType]]
+        return [$self UploadEncrypt [$self OutgoingEncMode $opts(-chat) $msgType] $opts(-chat)]
     }
 
     # The transfer id is the message id (== own_id == timestamp), so the GUI,
@@ -8747,7 +8830,7 @@ tacky::type tacky_message {
     # completion that turns the GET URL into the actual outgoing stanza.
     method StartUpload {chatJid oid ts path att encMode {direct 1}} {
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
-            -encrypt [$self UploadEncrypt $encMode] \
+            -encrypt [$self UploadEncrypt $encMode $chatJid] \
             -personal [$self IsSelfChat $chatJid] \
             -peer [$self UploadPeer $chatJid $encMode] \
             -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct] \
@@ -8845,11 +8928,16 @@ tacky::type tacky_message {
         # here. The OMEMO branch above emits no OOB and no SIMS: both would be
         # cleartext beside an encrypted body, and a XEP-0264 thumbnail in the
         # clear is a preview of the picture the user asked us to encrypt.
+        # In a room or channel MLS seals (MlsFiles) the share goes as inside
+        # an OMEMO 2 envelope, thumbnail and key with it, all of it in the
+        # MLS envelope at the write; the row says mls as the room's other
+        # rows do (StoredEncMode).
+        set more [expr {[$self MlsFiles $chatJid] ? {sealed_share 1} : {}}]
         set stanza [$self BuildMessageStanza wire $chatJid $url $oid \
             $msgType $toJid "" $replyId $replyTo 0 "" $url [dict replace $att url $url] {} \
-            $thread $threadParent]
+            $thread $threadParent $more]
         $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
-            [ShareAttachments $att $url] ""
+            [ShareAttachments $att $url] [$self StoredEncMode $chatJid $msgType ""]
         $self EmitMessagePatch $chatJid $ts
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending
@@ -9654,6 +9742,12 @@ tacky::type tacky_message {
         }
         dict with parts {}
         lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
+        # A file to a room or channel MLS seals goes again as it first did
+        # (OnUploaded): its share as an OMEMO 2 envelope carries it, inside
+        # the MLS one, no OOB.
+        if {$encMode eq "" && [$self MlsFiles $chatJid]} {
+            dict set more sealed_share 1
+        }
 
         jlog debug "RetrySend $chatJid oid=$oid encMode=$encMode"
 
@@ -11132,6 +11226,11 @@ tacky::type tacky_message {
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $target $msgType]
+        # A room or channel MLS seals at the write (MlsFiles, since 1.3.0)
+        # is an encrypted wire too: an encrypted share goes with its key
+        # inside the MLS envelope, as into an OMEMO chat, never uploaded
+        # again.
+        set mlsFiles [expr {$encMode eq "" && [$self MlsFiles $target]}]
 
         # Nothing that holds a media key goes out where the wire is not
         # encrypted: the original's body is the aesgcm:// url itself for a
@@ -11139,12 +11238,12 @@ tacky::type tacky_message {
         # carries that body inside <forwarded/> and keeps it on the row. In
         # the clear what is left of it is the caption, the url gone; a share
         # with no words has none, and its fresh url stands in (ForwardNodes).
-        if {$encMode ne "omemo"} {
+        if {$encMode ne "omemo" && !$mlsFiles} {
             set origBody [ForwardPlainBody $origBody \
                 [expr {[dict size $share] > 0 ? [dict get $share url] : ""}]]
         }
 
-        if {[dict size $share] > 0 && $encMode ne "omemo" \
+        if {[dict size $share] > 0 && $encMode ne "omemo" && !$mlsFiles \
                 && [is_media_key_url [dict get $share url]]} {
             # The bytes go up again in the clear, from our own file where
             # the share is ours, else from the download -- which is
@@ -11172,8 +11271,9 @@ tacky::type tacky_message {
             set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
                 $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
-                    -encrypt [$self NeverPlainFiles] \
-                    -personal [$self IsSelfChat $target] -peer $target -command $done \
+                    -encrypt [$self UploadEncrypt "" $target] \
+                    -personal [$self IsSelfChat $target] -peer [$self UploadPeer $target ""] \
+                    -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
                 return $ts
             }
@@ -11193,6 +11293,7 @@ tacky::type tacky_message {
         lassign [$self ForwardWire $header $origBody $share $encMode] wireBody extra
         set oobUrl [expr {[dict size $share] > 0 && $encMode eq "" \
             ? [dict get $share url] : ""}]
+        set more [expr {$mlsFiles ? {sealed_share 1} : {}}]
         set stanza ""
         set leftOut {}
         set status pending
@@ -11205,7 +11306,7 @@ tacky::type tacky_message {
         try {
             if {!$behind} {
                 set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
-                    $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra]
+                    $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra "" "" $more]
                 set leftOut $BuiltLeftOut
             }
         } trap TACKY_OMEMO_NOT_READY {emsg} {
@@ -11222,8 +11323,9 @@ tacky::type tacky_message {
             raw_xml [expr {$stanza eq "" ? "" \
                 : [::tacky::core::xml::write [$self BuildMessageStanza readable $target \
                     $wireBody $oid $msgType $toJid $encMode "" "" 0 "" $oobUrl \
-                    $share $extra]]}] \
-            server_status $status encryption $encMode fail_reason $failReason \
+                    $share $extra "" "" $more]]}] \
+            server_status $status \
+            encryption [$self StoredEncMode $target $msgType $encMode] fail_reason $failReason \
             omemo_profiles [StanzaProfiles $stanza] omemo_left_out $leftOut \
             forward $header]
         if {[dict size $share] > 0} {
@@ -11265,8 +11367,8 @@ tacky::type tacky_message {
             $self OnForwardCopyFailed $target $oid $ts $err
             return
         }
-        $client file upload -id $ts -path $copy -encrypt [$self NeverPlainFiles] \
-            -personal [$self IsSelfChat $target] -peer $target \
+        $client file upload -id $ts -path $copy -encrypt [$self UploadEncrypt "" $target] \
+            -personal [$self IsSelfChat $target] -peer [$self UploadPeer $target ""] \
             -command [mymethod OnForwardCopyUploaded $dir $target $oid $ts $att $header $origBody] \
             -onerror [mymethod OnForwardUploadError $target $oid $ts $dir]
     }

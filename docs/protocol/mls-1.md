@@ -110,7 +110,9 @@ times, before its asker hears the refusal.
 XEP-0420 envelope (padded to 256 bytes) inside an MLS application
 message: `<mls type='app' epoch='E'/>`, `<store/>`, EME; no body, no
 fallback. What the service needs (ids, `<store/>`, chat states) stays
-outside.
+outside. A file (`send_file`, an album's, a forward's) goes as into a
+room MLS seals (mls-0 §3.3): always uploaded encrypted, its key, share
+and thumbnail only inside the envelope.
 
 ## History
 

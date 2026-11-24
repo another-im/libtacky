@@ -337,6 +337,84 @@ namespace eval ::test::mls_int {
                 [expr {[dict get [$C mls status -jid $ROOM] members] == [dict get [$a mls status -jid $ROOM] members]}] \
                 [dict get [row $C ${ROOM}?join $two] encryption] [dict get [row $C ${ROOM}?join $three] encryption]
         } -result {{ok {}} 2 1 1 mls mls}
+
+    # A file into a room MLS seals (since 1.3.0): with file_never_plain off
+    # it still goes up encrypted, and its url, key and share ride only
+    # inside the MLS envelope -- no <message/> either side's session wrote
+    # or read names them in the clear (the console rings). mlsb's row is a
+    # file of the room, encryption mls, which downloads over https and
+    # opens to the same bytes, so the server's copy is the ciphertext.
+    ::tcltest::testConstraint httpsUpload [info exists ::env(XMPP_UPLOAD_PORT)]
+
+    test mls-int-a-file-goes-up-encrypted-and-only-inside \
+        {htdev sends a file to the room MLS seals with file_never_plain off: it goes up encrypted, mlsb gets it as an aesgcm:// file of encryption mls and opens the same bytes, htdev's own row says mls, and no message on either side's wire names its url, key or path in the clear} \
+        -constraints {withServer mlsBuilt httpsUpload} -cleanup { ::test::mls_int::cleanup } \
+        -setup { ::test::mls_int::setup } -body {
+            variable A
+            variable B
+            variable ROOM
+            variable TIMEOUT
+            set a [c $A]
+            set b [c $B]
+            tacky setting set -key tls_ca_file -value [server_tls_ca]
+            set enabled [call $a mls enable -jid $ROOM]
+            waitUntil {[ready $a $ROOM] && [ready $b $ROOM]} 60000
+            foreach x [list $a $b] { $x conn console_backlog 2000 }
+            tacky setting set -key file_never_plain -value 0
+            set dir [file tempdir tacky-mls-file]
+            set plain [string repeat "sealed file bytes " 300]
+            set name mlsfile-[clock microseconds].png
+            set p [file join $dir $name]
+            set f [open $p wb]; puts -nonewline $f $plain; close $f
+            set var [namespace current]::arrived
+            set $var ""
+            set tag [tacky listen message <New> -acc $B -jid ${ROOM}?join [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+            }} $var]]
+            tacky message send_file -acc $A -chat ${ROOM}?join -path $p
+            wait_var $var 60000
+            tacky unlisten $tag
+            tacky setting set -key file_never_plain -value ""
+            set m [set $var]
+            set aurl [dict get [lindex [dict get $m content attachments] 0] url]
+            set got [namespace current]::landed
+            set $got ""
+            $b file download -url $aurl \
+                -command [list apply {{var args} { set $var ok }} $got] \
+                -onerror [list apply {{var e} { set $var $e }} $got]
+            wait_var $got $TIMEOUT
+            set back [$b file read -url $aurl]
+            # Our own row (its stamp may have moved to the room's on the
+            # reflection): the one with the file.
+            set own ""
+            foreach r [dict get [$a message messagestore get latest ${ROOM}?join] messages] {
+                if {[dict get $r is_outgoing] && [llength [dict getdef $r content attachments {}]]} {
+                    set own [dict get $r encryption]
+                }
+            }
+            # The url's path (its name is unique) and its key (the fragment):
+            # in no <message/> written or read, in any form.
+            regexp {^aesgcm://[^/]+(/[^#]*)#(.*)$} $aurl -> path frag
+            set leaks {}
+            set seen 0
+            foreach x [list $a $b] {
+                foreach e [$x conn console 1] {
+                    set xml [dict get $e xml]
+                    if {![string match <message* $xml]} continue
+                    # The sealed message itself, each side: written by
+                    # htdev, read by mlsb.
+                    if {[string first https://ns.another.im/mls/0 $xml] >= 0 && [string first application $xml] >= 0} { incr seen }
+                    foreach needle [list aesgcm:// $path $frag $name] {
+                        if {[string first $needle $xml] >= 0} { lappend leaks [dict get $e dir] $needle }
+                    }
+                }
+                $x conn console 0
+            }
+            file delete -force $dir
+            list $enabled [string match aesgcm://* $aurl] [dict get $m encryption] $own \
+                [set $got] [expr {$back eq $plain}] [expr {$seen >= 2}] $leaks
+        } -result {{ok {}} 1 mls mls ok 1 1 {}}
 }
 
 cleanupTests
