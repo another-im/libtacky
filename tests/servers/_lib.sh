@@ -137,6 +137,9 @@ USERS=(
   "trustdb:trustdbpass"
   # test_roster.tcl: an account whose roster versions only that suite moves.
   "rosterver:rosterverpass"
+  # test_special_jids.tcl: an account whose roster holds the unusual
+  # contacts only that suite adds.
+  "specialjid:specialjidpass"
   # test_webxdc.tcl: a pair whose apps' updates go clear and under OMEMO 2,
   # on no other suite's roster or archive.
   "wxa:wxapass"

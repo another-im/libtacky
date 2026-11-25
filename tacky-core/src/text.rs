@@ -231,4 +231,87 @@ mod tests {
         assert!(precis_check(Class::Freeform, "a\u{200d}b").is_some());
         assert!(precis_check(Class::Freeform, "\u{200c}").is_some());
     }
+
+    // Contacts with special characters (2026-11-25): what the parts of the
+    // addresses and names a roster may hold get from the two classes.
+
+    #[test]
+    fn xep0106_escaped_localparts_are_printable_ascii_valid_in_both_classes() {
+        for s in [
+            "john\\20doe",
+            "a\\22b",
+            "at\\26t",
+            "o\\27brien",
+            "a\\2fb",
+            "c\\3apath",
+            "\\3ctag\\3e",
+            "bob\\40example.org",
+            "back\\5cslash",
+        ] {
+            assert_eq!(precis_check(Class::Identifier, s), None, "{s}");
+            assert_eq!(precis_check(Class::Freeform, s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn cyrillic_cjk_and_rtl_letters_are_valid_and_emoji_is_freeform_only() {
+        let names = ["\u{438}\u{432}\u{430}\u{43d}", "\u{674e}\u{5c0f}\u{9f8d}", "\u{632}\u{64a}\u{62f}", "\u{5e9}\u{5dc}\u{5d5}\u{5dd}"];
+        for s in names {
+            assert_eq!(precis_check(Class::Identifier, s), None, "{s}");
+            assert_eq!(precis_check(Class::Freeform, s), None, "{s}");
+        }
+        assert_eq!(precis_check(Class::Identifier, "\u{1f600}smile").unwrap(), "U+1F600 is a symbol");
+        assert_eq!(precis_check(Class::Freeform, "\u{1f600}smile"), None);
+    }
+
+    #[test]
+    fn a_space_at_either_end_is_freeform_only() {
+        // The report's 'username@jabber.fr ' has its space in the domain,
+        // which a host refuses before asking; in a localpart or a resource
+        // a space is IdentifierClass's to refuse and FreeformClass's to take.
+        for s in ["username ", " username", "user name"] {
+            assert_eq!(precis_check(Class::Identifier, s).unwrap(), "U+0020 is a space", "{s:?}");
+            assert_eq!(precis_check(Class::Freeform, s), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn zero_width_bidi_controls_and_line_breaks_are_refused_in_both() {
+        // ZWSP, LRM, RLO, PDF, word joiner, BOM; then NUL, tab, LF, CR, DEL.
+        for s in [
+            "a\u{200b}b",
+            "a\u{200e}b",
+            "\u{202e}evil",
+            "evil\u{202c}",
+            "a\u{2060}b",
+            "\u{feff}a",
+            "a\u{0}b",
+            "a\tb",
+            "two\nlines",
+            "a\rb",
+            "a\u{7f}",
+        ] {
+            assert!(precis_check(Class::Identifier, s).is_some(), "{s:?}");
+            assert!(precis_check(Class::Freeform, s).is_some(), "{s:?}");
+        }
+        assert_eq!(
+            precis_check(Class::Freeform, "\u{202e}evil").unwrap(),
+            "U+202E is a default-ignorable code point or a noncharacter"
+        );
+        assert_eq!(precis_check(Class::Freeform, "two\nlines").unwrap(), "U+000A is a control character");
+    }
+
+    #[test]
+    fn decomposed_names_compose_and_fullwidth_forms_fold_only_under_nfkc() {
+        // A Cyrillic short i written as i + breve, an a-umlaut written as a
+        // + diaeresis: one code point each after NFC.
+        assert_eq!(normalize(Form::Nfc, "\u{438}\u{306}"), "\u{439}");
+        assert_eq!(normalize(Form::Nfc, "A\u{308}nne"), "\u{c4}nne");
+        assert_eq!(normalize(Form::Nfc, "\u{ff21}nne"), "\u{ff21}nne");
+        assert_eq!(normalize(Form::Nfkc, "\u{ff21}nne"), "Anne");
+        // Already composed text, emoji and markup are left alone.
+        for s in ["\u{674e}\u{5c0f}\u{9f8d}", "\u{1f600}", "<b>&amp;</b>"] {
+            assert_eq!(normalize(Form::Nfc, s), s);
+        }
+    }
 }
