@@ -7940,8 +7940,18 @@ tacky::type tacky_omemo {
         }
         # A room's private message goes in the clear: its occupant has no
         # devices to look up by that address. A contact's full JID (a call's
-        # JMI) is no room's.
-        if {[jid resource $peerJid] ne "" && [$self IsRoom [jid bare $peerJid]]} { return 0 }
+        # JMI) is no room's. Nor is a full JID whose bare JID is no roster
+        # contact of ours: a chat JID with a resource is a room's private
+        # chat (message.tcl files nothing else so), and one of a room this
+        # client has nothing of yet (an empty store, a room never joined)
+        # was taken for a contact's and failed "no devices on ...'s device
+        # lists" (interop #52, after 1.3.0-rc5).
+        if {[jid resource $peerJid] ne ""} {
+            set bare [jid bare $peerJid]
+            if {[$self IsRoom $bare]} { return 0 }
+            if {[jid norm $bare] ne [jid norm [jid bare [$client cget -jid]]]
+                    && ![catch {$client roster itemOf $bare} item] && $item eq ""} { return 0 }
+        }
         set v [$self ExplicitChoice $peerJid]
         if {$v ne ""} { return $v }
         return [expr {[$self PeerSupport $peerJid] ne "no"}]

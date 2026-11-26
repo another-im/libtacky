@@ -1057,6 +1057,11 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     set rejoins {}
     if {!$resumed} {
         lassign [sm::FreshReplay $replay $answered [expr {$mode eq "client"}]] replay rejoins
+        if {$mode eq "client"} {
+            lassign [sm::HoldRoomPms [Get $S pending]] pending pms
+            Set $S pending $pending
+            set rejoins [concat $rejoins $pms]
+        }
     }
     if {[llength $replay]} { Set $S pending [concat $replay [Get $S pending]] }
     Flush $S

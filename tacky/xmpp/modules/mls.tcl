@@ -258,6 +258,13 @@ tacky::type tacky_mls {
     variable PreTimers {}
     typevariable PREWELCOME_MS 60000
     typevariable PREWELCOME_MAX 256
+    # A welcome due within this long before a restart is due again after
+    # it (Restore): the archive hands the room's messages over again.
+    typevariable WELCOME_DUE_RESTART_MS 600000
+    # How long a device a commit added is remembered (`added`): a hello of
+    # its is weighed by the hello's own time against the add (OnMarker), so
+    # one the archive hands over again later is weighed as it was then.
+    typevariable ADDED_KEEP_MS 86400000
 
     constructor args {
         $self configurelist $args
@@ -289,8 +296,17 @@ tacky::type tacky_mls {
         dict for {room v} $kept {
             if {[catch {dict size $v}]} continue
             set r [$self Fresh]
-            foreach k {on disabled left joined last_commit seen pending kind removing adding welcome} {
+            foreach k {on disabled left joined last_commit seen pending kind removing adding welcome
+                    added raced applied_at welcome_due} {
                 if {[dict exists $v $k]} { dict set r $k [dict get $v $k] }
+            }
+            # A welcome due when the process stopped (a commit of the room
+            # seen, a welcome looked at) may still come: what the room's
+            # archive hands over again meanwhile is kept for it afresh
+            # (interop #39 section 10, "Held messages over a restart").
+            set due [dict get $r welcome_due]
+            if {$due > 0 && [$self Now] - $due < $WELCOME_DUE_RESTART_MS && [dict get $r joined] < 0} {
+                dict set r welcome_due [$self Now]
             }
             dict set Rooms $room $r
         }
@@ -318,7 +334,7 @@ tacky::type tacky_mls {
             left {} hellos {} rejoins {} strangers 0 noticed {} full 0 \
             hello_n 0 hello_at 0 hello_timer "" rejoin_at 0 waiters {} \
             contested 0 contest_timer "" suspects {} seen 0 awaiting 0 await_timer "" \
-            commit_timer "" welcome_due 0
+            commit_timer "" welcome_due 0 applied_at 0 raced {}
     }
 
     # Now, in ms, on the process's clock (tacky::clock, which a suite
@@ -336,6 +352,11 @@ tacky::type tacky_mls {
                 catch {tacky::clock after cancel [dict get $r $t]}
             }
         }
+        # What was kept for a welcome is gone with the process too: the
+        # archive hands it over again (Restore's welcome_due).
+        dict for {room t} $PreTimers { catch {tacky::clock after cancel $t} }
+        set PreTimers {}
+        set PreWelcome {}
         $self Restore
         catch {$Ds Restore}
     }
@@ -364,7 +385,7 @@ tacky::type tacky_mls {
             if {![dict get $r on] && ![dict get $r disabled] && [dict get $r joined] < 0
                     && ![dict get $r seen] && [dict get $r pending] eq ""} continue
             dict set out $room [dict filter $r key on disabled left joined last_commit seen \
-                pending kind removing adding welcome]
+                pending kind removing adding welcome added raced applied_at welcome_due]
         }
         catch {$self Store rooms $out}
     }
@@ -624,6 +645,13 @@ tacky::type tacky_mls {
 
     method OnJoined {args} {
         set room [jid norm [dict getdef $args -jid ""]]
+        # A commit of ours pending (kept over a restart, or written while
+        # the room was gone): sent now that the room takes it.
+        if {[dict exists $Rooms $room] && [dict get $Rooms $room pending] ne "" && [$self Usable]} {
+            jlog inform "mls: $room: joined; our pending commit goes again"
+            catch {$self WriteCommit $room}
+            $self ArmResend $room 0
+        }
         set ws [dict filter $Waiting script {k v} { expr {[lindex $k 0] eq $room} }]
         if {![dict size $ws]} return
         foreach k [dict keys $ws] { dict unset Waiting $k }
@@ -1643,7 +1671,16 @@ tacky::type tacky_mls {
         $self WriteCommit $room
     }
 
+    # Whether this client is in $room now (its join answered): what we
+    # write to the room before that bounces. A client with no MUC module
+    # (a suite's) is taken to be in.
+    method InRoom {room} {
+        if {[catch {$client muc is_joined -jid $room} in]} { return 1 }
+        expr {$in ? 1 : 0}
+    }
+
     method WriteCommit {room} {
+        if {![$self InRoom $room]} return
         set b64 [dict get $Rooms $room pending]
         $client write [j message -to $room -type groupchat -id mls-[binary encode hex [tacky::crypto::random 8]] {
             j mls -ns $NS -type commit -body $b64
@@ -1664,6 +1701,16 @@ tacky::type tacky_mls {
         if {![dict exists $Rooms $room]} return
         dict set Rooms $room commit_timer ""
         if {[dict get $Rooms $room pending] eq ""} return
+        if {![$self InRoom $room]} {
+            # Not in the room (yet): it would bounce our commit ("only
+            # occupants may send"), and the next copy would go a whole wait
+            # later, past the minute its welcome's new device holds what
+            # comes with it (interop #39 section 10, the leftover). Written
+            # at the join (OnJoined), the waits from then on.
+            jlog inform "mls: $room: our commit waits for the room's join before it is sent again"
+            $self ArmResend $room $n
+            return
+        }
         if {$n >= [llength $RESEND_MS]} {
             jlog warn "mls: $room: the room never handed our commit back; it is dropped and made again"
             if {![catch {$self Device} d]} {
@@ -1680,7 +1727,8 @@ tacky::type tacky_mls {
     }
 
     # Our own commit came back from the room: it counts.
-    method Merged {room} {
+    method Merged {room {at ""}} {
+        if {$at eq ""} { set at [$self Now] }
         set d [$self Device]
         if {[catch {tacky::mls::call merge $d $room} err]} {
             # Nothing of ours is staged any more (another commit merged over
@@ -1701,18 +1749,30 @@ tacky::type tacky_mls {
         dict set r kind ""
         dict set r created 0
         dict set r last_commit [$self Now]
+        # A device taken out is no longer one a commit added: its hello
+        # asks to be added anew (interop #39 mls-11).
         foreach key [dict get $r removing] {
             dict unset r rejoins $key
+            dict unset r added $key
+            dict unset r raced $key
         }
         dict set r removing {}
         if {$kind eq "add"} { dict set r hellos {} }
-        # Who this commit added: a hello from one of them within
-        # HELLO_RETRY_MS is its device seeing the commit before its welcome.
+        dict set r applied_at [expr {max([dict get $r applied_at], $at)}]
+        # Who this commit added: a hello from one of them said within
+        # HELLO_RETRY_MS of it is its device seeing the commit before its
+        # welcome (OnMarker weighs it by the hello's own time).
         set now [$self Now]
-        dict for {key at} [dict get $r added] {
-            if {$now - $at >= $HELLO_RETRY_MS} { dict unset r added $key }
+        dict for {key t} [dict get $r added] {
+            if {$now - $t >= $ADDED_KEEP_MS} {
+                dict unset r added $key
+                dict unset r raced $key
+            }
         }
-        foreach key [dict get $r adding] { dict set r added $key $now }
+        foreach key [dict get $r adding] {
+            dict set r added $key $at
+            dict unset r raced $key
+        }
         dict set r adding {}
         set welcome [dict get $r welcome]
         dict set r welcome ""
@@ -1967,10 +2027,14 @@ tacky::type tacky_mls {
         }
         set type [xsearch $mls -get @type]
         set isMam [expr {$ts ne "" && $ts != 0}]
+        # When it was said: the archive's stamp (microseconds) for the
+        # archive's copy, else now. A marker is weighed by it (OnMarker), a
+        # commit applied marks it (applied_at).
+        set when [expr {$isMam && [string is wide -strict $ts] ? $ts / 1000 : [$self Now]}]
         if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} { return "" }
         if {$type ne "welcome" && [xsearch $msgNode -get @type] eq "groupchat"} { $self Seen $from }
         if {$type in {hello rejoin leave}} {
-            if {[$self Usable]} { $self OnMarker $from $type $mls $msgNode $isMam }
+            if {[$self Usable]} { $self OnMarker $from $type $mls $msgNode $isMam $when }
             return ""
         }
         if {$type ni {application commit welcome}} { return "" }
@@ -2000,7 +2064,7 @@ tacky::type tacky_mls {
             return [expr {$handshake ? "" : [$self Unreadable $msgNode]}]
         }
         if {$handshake} {
-            $self OnCommit $from $bytes $msgNode $isMam
+            $self OnCommit $from $bytes $msgNode $isMam $when
             return ""
         }
         set room $from
@@ -2009,12 +2073,11 @@ tacky::type tacky_mls {
             return [$self PreWelcome $room $bytes $msgNode $isMam]
         }
         if {[catch {tacky::mls::call peek $bytes} at] || [lindex $at 0] ne $room} {
+            jlog inform "mls: a message of $room that is no MLS message of its group is the sender's line marked unreadable"
             return [$self Unreadable $msgNode]
         }
         set epoch [lindex $at 1]
         set hash [::tacky::MlsCtHash $bytes]
-        # Kept before the welcome and read now, in this group.
-        dict unset PreWelcome $hash
         # Our own, reflected: what it held.
         if {[dict exists $Sent $hash]} {
             return [$self Opened $msgNode [dict get $Sent $hash] [$self Me] [$self MyDev]]
@@ -2039,24 +2102,29 @@ tacky::type tacky_mls {
         }
         set r [$self Room $room]
         set ours [lindex [tacky::mls::call epoch $d $room] 0]
+        # What the group this device holds cannot open may be of the group a
+        # welcome on its way brings (it said rejoin, or a welcome is being
+        # looked at): kept for it as a device with no group keeps it
+        # (Unopened; interop #39 mls-11's fA, which reached a device with a
+        # stale group with the welcome that re-added it).
         if {$epoch > $ours} {
             $self OutOfStep $room $bytes $msgNode $isMam
-            return [$self NotForUs $msgNode]
+            return [$self Unopened $room $hash $msgNode $isMam "of epoch $epoch, past this device's $ours"]
         }
         if {$epoch < [dict get $r joined]} {
             # Sealed for an epoch before the welcome that put this device in
             # the group: MLS gives a joiner no key of an earlier epoch, by
             # design (RFC 9420 §8). Counted as such, for the history relay.
-            jlog inform "mls: a message of $room of epoch $epoch, before this device joined at [dict get $r joined], cannot be read here"
-            return [$self NotForUs $msgNode]
+            return [$self Unopened $room $hash $msgNode $isMam "of epoch $epoch, before this device joined at [dict get $r joined],"]
         }
         if {$epoch + $PAST_EPOCHS < $ours} {
-            return [$self NotForUs $msgNode]
+            return [$self Unopened $room $hash $msgNode $isMam "of epoch $epoch, more than $PAST_EPOCHS before this device's $ours,"]
         }
         if {[catch {tacky::mls::call process $d $bytes} got]} {
-            jlog debug "mls: a message of $room does not open: $got"
-            return [$self NotForUs $msgNode]
+            return [$self Unopened $room $hash $msgNode $isMam "that does not open ($got)"]
         }
+        # Kept before the welcome and read now, in this group.
+        dict unset PreWelcome $hash
         $self Save
         set replay [$self Stored replay]
         lappend replay $key
@@ -2220,6 +2288,9 @@ tacky::type tacky_mls {
     method WelcomeMaybe {room} {
         if {![dict exists $Rooms $room]} { dict set Rooms $room [$self Fresh] }
         dict set Rooms $room welcome_due [$self Now]
+        # Kept over a restart (Restore): the archive hands the room's
+        # messages over again then, to be kept for the welcome afresh.
+        $self SaveRooms
     }
 
     # A welcome to $room was refused or did not join: none is due from
@@ -2244,7 +2315,52 @@ tacky::type tacky_mls {
             jlog inform "mls: a message of $room that came before this device's welcome is counted as unread: no welcome was taken in time"
             return [$self Unreadable $msgNode]
         }
-        if {![$self WelcomeDue $room]} { return [$self Unreadable $msgNode] }
+        if {![$self WelcomeDue $room]} {
+            jlog inform "mls: a message of $room, which this device holds no group for and expects no welcome to, is the sender's line marked unreadable"
+            return [$self Unreadable $msgNode]
+        }
+        return [$self Keep $room $hash $msgNode $isMam]
+    }
+
+    # An application message of $room that the group this device holds
+    # cannot open ($why says why, for the log): kept while a welcome to the
+    # room may be on its way (StaleHold), as PreWelcome keeps one for a
+    # device with no group, and read in the group the welcome brings
+    # (PreWelcomed); else, or once its time is up, counted in the chat's
+    # run of messages this device could not read (NotForUs).
+    method Unopened {room hash msgNode isMam why} {
+        if {[dict exists $PreWelcome $hash]} {
+            if {[$self Now] - [dict get $PreWelcome $hash at] < $PREWELCOME_MS} {
+                return [expr {$isMam ? [$self PreHeld $msgNode] : ""}]
+            }
+            dict unset PreWelcome $hash
+            jlog inform "mls: a message of $room $why, kept for a welcome on its way, is counted as unread: no welcome was taken in time"
+            return [$self NotForUs $msgNode]
+        }
+        if {[$self StaleHold $room]} {
+            jlog inform "mls: a message of $room $why is kept: a welcome to the room may be on its way to this device"
+            return [$self Keep $room $hash $msgNode $isMam]
+        }
+        jlog inform "mls: a message of $room $why cannot be read here"
+        return [$self NotForUs $msgNode]
+    }
+
+    # Whether a welcome to $room may be on its way to this device, which
+    # holds a group for it: it said rejoin lately, or a welcome to the room
+    # is waiting or being looked at (WelcomeDue).
+    method StaleHold {room} {
+        set r [$self Room $room]
+        set at [dict get $r rejoin_at]
+        if {$at > 0 && [$self Now] - $at < $REJOIN_GAP_MS} { return 1 }
+        $self WelcomeDue $room
+    }
+
+    # Keep the message $hash of $room for a welcome on its way: a live one
+    # not shown, the archive's a sealed placeholder row (PreHeld), for at
+    # most PREWELCOME_MS, PREWELCOME_MAX at once (the oldest goes as if its
+    # time were up).
+    method Keep {room hash msgNode isMam} {
+        set now [$self Now]
         dict set PreWelcome $hash [dict create room $room node $msgNode mam $isMam at $now]
         set live [dict filter $PreWelcome script {h p} { expr {[dict get $p at] > 0} }]
         if {[dict size $live] > $PREWELCOME_MAX} {
@@ -2334,20 +2450,49 @@ tacky::type tacky_mls {
         return $msgNode
     }
 
-    method OnMarker {room kind mls msgNode isMam} {
+    method OnMarker {room kind mls msgNode isMam {at ""}} {
+        if {$at eq ""} { set at [$self Now] }
         set dev [xsearch $mls -get @device]
         if {![string is digit -strict $dev] || [string length $dev] > 10} return
         if {[catch {$client omemo RoomSender $room $msgNode $isMam} jid] || $jid eq ""} return
         if {$jid eq [$self Me] && $dev == [$self MyDev]} return
         set key $jid/$dev
         set r [$self Room $room]
+        # A marker said before a commit this device applied since was
+        # answered by it (its committer saw it first, in the room's order):
+        # only the archive's copy can be that old -- a page of history read
+        # back, a catch-up over what came live -- and acting on it again
+        # would take a working member out (interop #39 section 11, the
+        # app's re-add after the idle minutes), or out for a leave it took
+        # back with a hello since.
+        if {$at < [dict get $r applied_at]} {
+            jlog debug "mls: $room: a $kind of $key from the archive, older than the last commit applied here, is answered already"
+            return
+        }
         switch -- $kind {
             hello {
-                # A device our last commit added, seeing that commit before
-                # its welcome: not yet one whose welcome did not open (it says
-                # hello again in HELLO_RETRY_MS if so).
-                if {[dict exists $r added $key] && [$self Now] - [dict get $r added $key] < $HELLO_RETRY_MS} {
-                    return
+                # A device a commit added, seeing that commit before its
+                # welcome: not yet one whose welcome did not open (it says
+                # hello again in HELLO_RETRY_MS if so). Weighed by when the
+                # hello was said, so the archive's copy of it read later is
+                # still that (one said before the add was answered by it).
+                # And the first hello such a device says after the add is
+                # that, however late it reaches us: a device whose welcome
+                # did not open says hello again (at once on the failed join,
+                # then after HELLO_RETRY_MS), which is acted on. A hello the
+                # server held back (a client state indication's queue, a
+                # stream resumed late) reached the app as committer after its
+                # idle minutes and took its member out (interop #39 section
+                # 11).
+                if {[dict exists $r added $key]} {
+                    set since [expr {$at - [dict get $r added $key]}]
+                    if {$since < $HELLO_RETRY_MS || ![dict exists $r raced $key]} {
+                        jlog debug "mls: $room: a hello of $key, said $since ms after the commit that added it, is its welcome on the way"
+                        dict set r raced $key 1
+                        dict set Rooms $room $r
+                        $self SaveRooms
+                        return
+                    }
                 }
                 dict unset r left $key
                 dict set r hellos $key 1
@@ -2358,7 +2503,17 @@ tacky::type tacky_mls {
                 dict unset r left $key
                 dict set r rejoins $key 1
             }
-            leave { dict set r left $key 1 }
+            leave {
+                # Out of the group from now on: once its leaf is out, a hello
+                # of its (it turned MLS on again) asks to be added anew, at
+                # once, whenever the commit that added it before was (interop
+                # #39 mls-11: its hello within two minutes of that add was
+                # taken for a welcome on the way, and it made a group of its
+                # own).
+                dict set r left $key 1
+                dict unset r added $key
+                dict unset r raced $key
+            }
         }
         dict set r synced 0
         dict set Rooms $room $r
@@ -2519,6 +2674,9 @@ tacky::type tacky_mls {
         # still unanswered is said again.
         dict set r hellos {}
         dict set r rejoins {}
+        # The welcome came: none is due any more (what was kept for it is
+        # read below, PreWelcomed).
+        dict set r welcome_due 0
         if {![dict get $r disabled]} { dict set r on 1 }
         dict set Rooms $room $r
         $self SaveRooms
@@ -2536,12 +2694,13 @@ tacky::type tacky_mls {
         $self PreWelcomed $room
     }
 
-    method OnCommit {room bytes msgNode isMam} {
+    method OnCommit {room bytes msgNode isMam {when ""}} {
+        if {$when eq ""} { set when [$self Now] }
         if {![dict exists $Rooms $room]} { dict set Rooms $room [$self Fresh] }
         set d $Dev
         set pending [dict get $Rooms $room pending]
         if {$pending ne "" && $pending eq [binary encode base64 $bytes]} {
-            $self Merged $room
+            $self Merged $room $when
             return
         }
         if {![$self Has $room]} {
@@ -2592,6 +2751,7 @@ tacky::type tacky_mls {
             set redo 1
         }
         dict set Rooms $room created 0
+        dict set Rooms $room applied_at [expr {max([dict get $Rooms $room applied_at], $when)}]
         # A commit for our epoch applied: this device is in step after all.
         dict set Rooms $room rejoin_at 0
         # Its committer reconciled after the hellos and rejoins the room
@@ -2612,7 +2772,9 @@ tacky::type tacky_mls {
             return
         }
         $self Strangers $room $before $committer
-        $self Added $room $before
+        $self Removed $room $before
+        $self Added $room $before $when
+        $self SaveRooms
         $self PinLeaves $room
         if {$redo} { tacky::clock after idle [list catch [mymethod Sync $room 1]] }
         $self Flush $room
@@ -2690,14 +2852,34 @@ tacky::type tacky_mls {
 
     # The devices another member's commit added (new leaves since $before):
     # a hello of theirs soon after is their seeing the commit first.
-    method Added {room before} {
+    method Added {room before {at ""}} {
+        if {$at eq ""} { set at [$self Now] }
         set had {}
         foreach {i identity key} $before { dict set had $i/$identity 1 }
-        set now [$self Now]
         foreach {i identity key} [tacky::mls::call leaves $Dev $room] {
             if {[dict exists $had $i/$identity]} continue
             lassign [$self Classify $identity $key] state jid dev
-            if {$jid ne ""} { dict set Rooms $room added $jid/$dev $now }
+            if {$jid ne ""} {
+                dict set Rooms $room added $jid/$dev $at
+                dict unset Rooms $room raced $jid/$dev
+            }
+        }
+    }
+
+    # The devices another member's commit took out ($before: the raw leaves
+    # before it): no longer ones a commit added, so a hello of theirs asks
+    # to be added anew at once (interop #39 mls-11: a device taken out for
+    # its leave, its hello within two minutes of its first add dropped).
+    method Removed {room before} {
+        set now {}
+        foreach {i identity key} [tacky::mls::call leaves $Dev $room] { dict set now $i/$identity 1 }
+        foreach {i identity key} $before {
+            if {[dict exists $now $i/$identity]} continue
+            lassign [$self Classify $identity $key] state jid dev
+            if {$jid ne ""} {
+                dict unset Rooms $room added $jid/$dev
+                dict unset Rooms $room raced $jid/$dev
+            }
         }
     }
 

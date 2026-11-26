@@ -338,6 +338,73 @@ namespace eval ::test::mls_int {
                 [dict get [row $C ${ROOM}?join $two] encryption] [dict get [row $C ${ROOM}?join $three] encryption]
         } -result {{ok {}} 2 1 1 mls mls}
 
+    test mls-int-a-device-that-left-and-came-back-is-added-again \
+        {mlsb turns MLS off (leave) and htdev's next line takes it out; mlsb turns MLS on again within two minutes of the add that put it in and says hello: htdev's next line adds it back, mlsb takes that welcome (no group of its own) and reads the line (interop #39 mls-11)} \
+        {*}$common -setup { ::test::mls_int::setup } -body {
+            variable A
+            variable B
+            variable ROOM
+            set a [c $A]
+            set b [c $B]
+            set enabled [call $a mls enable -jid $ROOM]
+            waitUntil {[ready $a $ROOM] && [ready $b $ROOM]} 60000
+            set key $B/[$b omemo device_id]
+            $b mls disable -jid $ROOM
+            waitUntil {[dict exists [dict get [$a mls Room $ROOM] left] $key]} 30000
+            tacky message send -acc $A -chat ${ROOM}?join -body "without mlsb [clock microseconds]"
+            waitUntil {[dict get [$a mls status -jid $ROOM] epoch] >= 2} 60000
+            set out [dict get [$a mls status -jid $ROOM] epoch]
+            call $b mls enable -jid $ROOM
+            if {[catch {waitUntil {[dict exists [dict get [$a mls Room $ROOM] hellos] $key]} 30000} err]} {
+                error "$err; htdev [$a mls status -jid $ROOM] added [dict get [$a mls Room $ROOM] added], mlsb [$b mls status -jid $ROOM]"
+            }
+            set line "mlsb back [clock microseconds]"
+            tacky message send -acc $A -chat ${ROOM}?join -body $line
+            if {[catch {waitUntil {[ready $b $ROOM]} 60000} err]} {
+                error "$err; htdev [$a mls status -jid $ROOM], mlsb [$b mls status -jid $ROOM]"
+            }
+            waitUntil {[row $b ${ROOM}?join $line] ne ""} 60000
+            list $enabled $out [expr {[dict get [$b mls status -jid $ROOM] epoch] == [dict get [$a mls status -jid $ROOM] epoch]}] \
+                [expr {[dict get [$b mls status -jid $ROOM] members] == [dict get [$a mls status -jid $ROOM] members]}] \
+                [dict get [row $b ${ROOM}?join $line] encryption]
+        } -result {{ok {}} 2 1 1 mls}
+
+    test mls-int-the-member's-early-hello-takes-nobody-out-after-the-idle-time \
+        {mlsb says hello on htdev's enabling commit, before its welcome, and htdev takes it for that (the race of interop #39 section 11, the app as committer); htdev stays idle past the two minutes (shortened here) and opens the room, whose newest page comes from the archive: its next line commits nothing, the group stays at its first epoch, and mlsb reads the line} \
+        {*}$common -setup { ::test::mls_int::setup } -cleanup {
+            set ::tacky_mls::HELLO_RETRY_MS 120000
+            ::test::mls_int::cleanup
+        } -body {
+            variable A
+            variable B
+            variable ROOM
+            set a [c $A]
+            set b [c $B]
+            set ::tacky_mls::HELLO_RETRY_MS 8000
+            set enabled [call $a mls enable -jid $ROOM]
+            waitUntil {[ready $a $ROOM] && [ready $b $ROOM]} 60000
+            set key $B/[$b omemo device_id]
+            # mlsb's hello, said on the commit before the welcome came: in
+            # the room's archive after the commit, and taken by htdev for
+            # its welcome on the way.
+            waitUntil {"hello" in [archived $a $ROOM]} 20000
+            waitUntil {[dict exists [dict get [$a mls Room $ROOM] raced] $key]} 20000
+            set early [archived $a $ROOM]
+            settle 9000
+            set page [call $a message history -chat ${ROOM}?join -limit 50]
+            settle 1000
+            set marks [dict size [dict get [$a mls Room $ROOM] hellos]]
+            set line "after the idle time [clock microseconds]"
+            tacky message send -acc $A -chat ${ROOM}?join -body $line
+            if {[catch {waitUntil {[row $b ${ROOM}?join $line] ne ""} 60000} err]} {
+                error "$err; htdev [$a mls status -jid $ROOM], mlsb [$b mls status -jid $ROOM]"
+            }
+            settle 2000
+            list $enabled [lindex $page 0] [lsearch -all -inline $early commit] $marks \
+                [dict get [$a mls status -jid $ROOM] epoch] [dict get [$b mls status -jid $ROOM] epoch] \
+                [dict get [row $b ${ROOM}?join $line] encryption]
+        } -result {{ok {}} ok commit 0 1 1 mls}
+
     # A file into a room MLS seals (since 1.3.0): with file_never_plain off
     # it still goes up encrypted, and its url, key and share ride only
     # inside the MLS envelope -- no <message/> either side's session wrote

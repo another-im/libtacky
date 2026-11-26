@@ -3,11 +3,47 @@
 ## Unreleased
 
 Fixed
+- MLS rooms (interop #39, 2026-11-26): a device that said `leave`, or
+  that another member took out, and turned MLS on again within two
+  minutes of the commit that first added it was not added back (its hello
+  was taken for a welcome on the way) and made a group of its own; its
+  hello is now acted on at once (mls-11). A hello or a marker the room's
+  archive hands over again later (a page of history read back) is weighed
+  by its own time: one said just after the commit that added its device
+  is still its welcome on the way, one said before a commit applied since
+  is answered; and the first hello a device says after the add is taken
+  for its welcome on the way however late it arrives (a server that held
+  it back), a second one counts. So a working member is no longer taken
+  out and added again after an idle while (section 11, the app as
+  committer). A device that holds a stale group (it said `rejoin`, or a welcome is being looked at)
+  keeps what its group cannot open for the welcome on its way, as a
+  device with no group does, instead of storing it unreadable (mls-11's
+  fA). A pending commit is written only once the room is joined (at its
+  self-presence after a restart), so the room no longer bounces it and
+  the welcome no longer comes a whole resend wait late (section 10's
+  leftover). What was kept for a welcome is kept again after a restart
+  when the archive hands it over, and every message counted unread says
+  why in the log. mls-0 §3.3, §3.5, §3.7 and §5 (a welcome more than 60 s
+  late leaves what was kept for it unreadable, mls-10) say so.
 - MLS beside a room (mls/0): our own correction of a message in a room
   MLS seals leaves the row marked `encryption` `mls`; it was stamped
   empty, so a host drew the corrected line as not encrypted (interop #39
   section 11). A correction that waited for the group and went in the
   clear after `mls disable` loses the mark, as a message does.
+- A room's private message (interop #52, what still went wrong on
+  1.3.0-rc5): one written while the stream was down, or into a link that
+  died, waits on a fresh session for the room's rejoin instead of going
+  first and being refused (the session holds it with the room's
+  messages); a room's refusal is matched to the row by our own id, so
+  Prosody's (no muc#user <x/>) and one that comes while the room is being
+  joined again fail the row instead of leaving it sent, and an ack or the
+  archive's copy after it does not make it sent; a PM to a room the client
+  joined and left this process joins it again under the old nick; to a
+  room it has nothing of, the JID's disco#info is asked and a room fails
+  the row `not-in-room` before anything is written; `muc pm` sends as
+  `message send` does (an id, a row, the gate, a refusal on the row); a
+  room/nick JID whose bare JID is no roster contact is no OMEMO chat (it
+  failed "no devices on ...'s device lists").
 
 ## 1.3.0-rc5 — 2026-11-26
 

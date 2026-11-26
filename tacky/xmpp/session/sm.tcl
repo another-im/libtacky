@@ -903,8 +903,13 @@ proc ::tacky::xmpp::session::sm::TakeAnswered {S} {
 # server binds a new resource to every session (MongooseIM's Bind 2,
 # <tag>/<random>) the message replayed ahead of the join was refused
 # (not-acceptable) and its row failed, though the room had the first copy
-# (test_flaky_send.tcl's flaky-room-ack-lost-fresh). Returns {replay
-# rejoins}, both lists of {node op} pairs.
+# (test_flaky_send.tcl's flaky-room-ack-lost-fresh). A room's private
+# message (to room/nick, carrying XEP-0045's muc#user <x/>, as
+# message.tcl writes every one) is held so too: the room checks the
+# sender's role in the room, and ahead of the rejoin the fresh session has
+# none -- ejabberd refused it forbidden, Prosody not-acceptable (interop
+# #52, after 1.3.0-rc5). Returns {replay rejoins}, both lists of {node op}
+# pairs.
 proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}} {
     set out {}
     set held {}
@@ -916,8 +921,9 @@ proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}
         if {$tag eq "presence" && ![dict exists $attrs to]} continue
         if {$tag eq "iq" && [dict getdef $attrs type ""] in {get set}
                 && [dict exists $answered [dict getdef $attrs id ""]]} continue
-        if {$holdJoins && $tag eq "message" && [dict getdef $attrs type ""] eq "groupchat"
-                && [dict getdef $attrs to ""] ne "" && [string first / [dict get $attrs to]] < 0} {
+        if {$holdJoins && $tag eq "message" && ([RoomPm $node]
+                || ([dict getdef $attrs type ""] eq "groupchat"
+                    && [dict getdef $attrs to ""] ne "" && [string first / [dict get $attrs to]] < 0))} {
             lappend roomSends $e
             continue
         }
@@ -940,6 +946,40 @@ proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}
     set rejoins {}
     foreach {- h} $held { lappend rejoins $h }
     return [list $out [concat $rejoins $roomSends]]
+}
+
+# Whether $node is a room's private message: a message to a full JID
+# that carries XEP-0045's muc#user <x/> (XEP-0045 7.5), not an error.
+proc ::tacky::xmpp::session::sm::RoomPm {node} {
+    set attrs [dict get $node attrs]
+    if {[dict get $node tag] ne "message" || [dict getdef $attrs type ""] eq "error"
+            || [string first / [dict getdef $attrs to ""]] < 0} { return 0 }
+    foreach c [dict get $node children] {
+        if {[dict get $c tag] eq "x" && [dict get $c ns] eq "http://jabber.org/protocol/muc#user"} {
+            return 1
+        }
+    }
+    return 0
+}
+
+# What the host queued while no stream was up ($pending, {node op} pairs),
+# on a fresh session of a client: its rooms' private messages (RoomPm) are
+# taken out and handed up with the rejoins, as FreshReplay's are, for the
+# room module to write once this session is in the room; the rest stays
+# queued. A message written while the link was down went out first thing
+# on the new stream, ahead of the rejoin, and the room refused it (interop
+# #52: "a PM written while the stream is down"). Returns {pending held}.
+proc ::tacky::xmpp::session::sm::HoldRoomPms {pending} {
+    set keep {}
+    set held {}
+    foreach e $pending {
+        if {[RoomPm [lindex $e 0]]} {
+            lappend held $e
+        } else {
+            lappend keep $e
+        }
+    }
+    return [list $keep $held]
 }
 
 # join for a directed available presence to room/nick carrying XEP-0045's
