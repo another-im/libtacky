@@ -423,6 +423,116 @@ namespace eval ::test::mucsub_int {
                 [expr {!![call mucsub subscribed -acc $JULIET -jid $ROOM]}]
         } -result {0 1 0 0}
 
+    # interop #52: a room takes a private message from an occupant only.
+    # ejabberd checks allowpm against the role of the sending full JID, so
+    # with private messages for participants a resource that is not in the
+    # room (only subscribed, or out of it since a fresh session) was
+    # refused forbidden "You are not allowed to send private messages",
+    # while the account's device in the room sent fine. libtacky joins the
+    # room first (muc PmGate, message PmHeld).
+
+    # romeo, the owner, lets only participants send private messages, and
+    # with $extra (field value ...) sets more.
+    proc allowPm {who {extra {}}} {
+        variable ROMEO
+        variable ROOM
+        set form [call muc get_config -acc $ROMEO -jid $ROOM]
+        set form [::tacky::forms::apply $form [list muc#roomconfig_allowpm $who {*}$extra]]
+        call muc set_config -acc $ROMEO -jid $ROOM -form $form
+    }
+
+    # juliet's row of $body in her private chat with romeo:
+    # {server_status fail_reason}, or "" when there is none.
+    proc pmRow {body} {
+        variable JULIET
+        variable ROOM
+        foreach m [dict get \
+                [[tacky client $JULIET] message messagestore get latest $ROOM/romeo] messages] {
+            if {[::test::helpers::msgText $m] eq $body} {
+                return [list [dict get $m server_status] [dict getdef $m fail_reason ""]]
+            }
+        }
+        return ""
+    }
+
+    # juliet sends romeo $body privately; romeo's copy, from $ROOM/juliet.
+    proc julietWhispers {body} {
+        variable ROMEO
+        variable JULIET
+        variable ROOM
+        awaitEvent message <New> -acc $ROMEO -jid $ROOM/juliet {
+            [tacky client $JULIET] message send -chat $ROOM/romeo -body $body
+        }
+    }
+
+    proc dropBookmark {} {
+        variable JULIET
+        variable ROOM
+        catch {[tacky client $JULIET] bookmarks remove -jid $ROOM}
+    }
+
+    test mucsub-int-pm-from-a-subscriber-joins-first \
+        {a private message from a client only subscribed to a room that keeps private messages to participants joins the room first and reaches the occupant (interop #52)} \
+        {*}$common \
+        -body {
+            variable JULIET
+            variable ROOM
+            allowPm participants
+            subscribe
+            set before [expr {!![call muc is_joined -acc $JULIET -jid $ROOM]}]
+            set ev [julietWhispers "pm from a follower"]
+            pollUntil {[lindex [::test::mucsub_int::pmRow "pm from a follower"] 0] eq ""}
+            list $before [::test::helpers::msgText [dict get $ev -message]] \
+                [expr {!![call muc is_joined -acc $JULIET -jid $ROOM]}] \
+                [pmRow "pm from a follower"]
+        } -result {0 {pm from a follower} 1 {{} {}}}
+
+    test mucsub-int-pm-after-a-fresh-session \
+        {a private message sent as soon as a fresh session is up, before or while the bookmark rejoins the room, waits for the room and reaches the occupant (interop #52)} \
+        {*}$common \
+        -body {
+            variable JULIET
+            variable ROOM
+            allowPm participants
+            awaitEvent muc <Joined> -acc $JULIET -jid $ROOM {
+                [tacky client $JULIET] bookmarks item -jid $ROOM -nick juliet -autojoin 1
+            }
+            awaitEvent conn <State> -acc $JULIET -state disconnected {
+                tacky account disable -acc $JULIET
+            }
+            set ev [awaitEvent message <New> -acc $::test::mucsub_int::ROMEO -jid $ROOM/juliet {
+                awaitEvent conn <State> -acc $JULIET -state connected {
+                    tacky account enable -acc $JULIET
+                }
+                [tacky client $JULIET] message send -chat $ROOM/romeo -body "pm after a reconnect"
+            }]
+            pollUntil {[lindex [::test::mucsub_int::pmRow "pm after a reconnect"] 0] eq ""}
+            list [::test::helpers::msgText [dict get $ev -message]] \
+                [pmRow "pm after a reconnect"]
+        } -cleanup {
+            ::test::mucsub_int::dropBookmark
+            ::test::mucsub_int::cleanup
+        } -result {{pm after a reconnect} {{} {}}}
+
+    test mucsub-int-pm-room-refuses-the-join \
+        {a private message from outside a members-only room the client cannot join fails as not-in-room, not with the room's forbidden (interop #52)} \
+        {*}$common \
+        -body {
+            variable JULIET
+            variable ROOM
+            allowPm participants {muc#roomconfig_membersonly 1}
+            [tacky client $JULIET] bookmarks item -jid $ROOM -nick juliet -autojoin 0
+            pollUntil {[[tacky client $::test::mucsub_int::JULIET] bookmarks Row $::test::mucsub_int::ROOM] ne ""}
+            set ev [awaitEvent message <Status> -acc $JULIET -jid $ROOM/romeo -server_status failed {
+                [tacky client $JULIET] message send -chat $ROOM/romeo -body "pm from outside"
+            }]
+            list [dict get $ev -fail_reason] [pmRow "pm from outside"] \
+                [expr {!![call muc is_joined -acc $JULIET -jid $ROOM]}]
+        } -cleanup {
+            ::test::mucsub_int::dropBookmark
+            ::test::mucsub_int::cleanup
+        } -result {not-in-room {failed not-in-room} 0}
+
     # The room made persistent by its owner, romeo, as anotherim-server's
     # rooms are by default (the rig's are not): a restart keeps it, and its
     # subscribers, rather than dropping a temporary room.

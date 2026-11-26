@@ -6413,6 +6413,10 @@ tacky::type tacky_omemo {
         if {[dict exists $Rooms $room]} { return 1 }
         if {![catch {$client muc IsKnown $room} known] && $known} { return 1 }
         if {![catch {$client bookmarks Row $room} bm] && $bm ne ""} { return 1 }
+        # One followed over MUC/Sub alone (since 1.3.0): before, a private
+        # message to its occupant was taken for a contact's full JID and
+        # parked for OMEMO keys the room has none of (interop #52).
+        if {![catch {$client muc Subscribed $room} sub] && $sub} { return 1 }
         expr {![catch {$client muc PrivacyOf $room} p] && [dict get $p known]}
     }
 
