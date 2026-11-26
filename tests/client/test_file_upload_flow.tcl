@@ -227,6 +227,27 @@ test file-upload-encrypted-hide-0-keeps-the-name \
             [xsearch $req request -get @content-type]
     } -result {2064 pic.png image/png}
 
+test file-upload-encrypted-hide-name-keeps-the-kind \
+    {-hide name (a message a device reads under OMEMO 0.3): the slot names a random name with the file's extension, and the file's type, which the PUT states} \
+    {*}$upf_env -body {
+        upf_upload [upf_file Pic.JPG 2048] -encrypt 1 -hide name
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        set t [lindex [upf_events <Transfer>] 0]
+        list [xsearch $req request -get @size] [regexp {^[0-9a-f]{16}\.jpg$} [xsearch $req request -get @filename]] \
+            [xsearch $req request -get @content-type] [dict get $t -type]
+    } -result {2064 1 image/jpeg image/jpeg}
+
+test file-upload-hidden-slot-name-takes-a-plain-extension-only \
+    {upload_hidden_slot name: the extension lowercased when it is 1 to 10 letters or digits, none otherwise; the type given or the name's} \
+    -body {
+        lmap {n m} {a.tar.GZ "" "x.jpeg" "" notes "" "a.b c" "" v.mp4 video/x-custom "a.verylongextension" ""} {
+            lassign [upload_hidden_slot name $n $m] fn type
+            list [regsub {^[0-9a-f]{16}} $fn H] $type
+        }
+    } -result {{H.gz application/octet-stream} {H.jpeg image/jpeg} {H application/octet-stream} {H application/octet-stream} {H.mp4 video/x-custom} {H application/octet-stream}}
+
 test file-upload-encrypted-names-differ \
     {two encrypted uploads of the same file ask for two different random names} \
     {*}$upf_env -body {

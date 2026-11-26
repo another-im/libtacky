@@ -6090,9 +6090,9 @@ tacky::type tacky_message {
         # aesgcm:// body alone, so a 0.3 reader shows a file with no name and
         # a voice note as a plain file (interop#1 S3). At "1", the name, the size, the
         # media type and a note's length go in the clear, to the peer's
-        # server and into both archives. Our own server learns only the size
-        # from the upload slot request since 1.3.0 (upload_hidden_slot); it
-        # saw the name and the type there too before.
+        # server and into both archives. Our own server learns the size and
+        # the kind, not the name, from the upload slot request since 1.3.0
+        # (upload_hidden_slot `name`); it saw the name there too before.
         # A direct file's bare <jinglepub/> names no file (the session id
         # alone) and is sent whatever the setting says (since 1.2.8; before,
         # at "0" it was left out with the SIMS).
@@ -6355,15 +6355,32 @@ tacky::type tacky_message {
             || [$self NeverPlainFiles]}
     }
 
-    # Whether an encrypted file's upload slot hides the file's name and
-    # type (`file upload -hide`, upload_hidden_slot; since 1.3.0): when the
-    # message that carries it is sealed, OMEMO or MLS, so its name and type
-    # go only inside the envelope. Not for a file encrypted only by
-    # file_never_plain in a chat without either: that message goes in the
-    # clear, the url is all a reader has of the file's name, and the server
-    # sees the url anyway.
+    # How much of an encrypted file's name and type its upload slot hides
+    # (`file upload -hide`, upload_hidden_slot; since 1.3.0, the user's
+    # rulings of 2026-11-27): `1` all of it -- a random name with no
+    # extension and application/octet-stream -- for a message MLS seals, or
+    # OMEMO 2 alone (omemo EnvelopeAlone), whose envelope carries the name
+    # and type; `name` the name alone, the random name keeping the file's
+    # extension and the slot its type, for an OMEMO message any device gets
+    # under 0.3 (or whose lists are not all known yet): 0.3 seals the body
+    # alone, and Conversations and Gajim tell a picture only by the url's
+    # extension and the type the server serves; `0` nothing, for a file
+    # encrypted only by file_never_plain in a chat with neither, whose
+    # message goes in the clear with the url as the file's only name.
     method UploadHide {encMode {chatJid ""}} {
-        expr {$encMode in {omemo mls} || ($chatJid ne "" && [$self MlsFiles $chatJid])}
+        if {$encMode eq "mls" || ($chatJid ne "" && [$self MlsFiles $chatJid])} { return 1 }
+        if {$encMode ne "omemo"} { return 0 }
+        if {$chatJid ne "" && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone} {
+            return 1
+        }
+        return name
+    }
+
+    # UploadHide for a file sent to $chatJid by the chat's mode now (a
+    # forward's, a sticker's fallback).
+    method UploadHideNow {chatJid} {
+        lassign [$self DeriveAddressing $chatJid] msgType
+        $self UploadHide [$self OutgoingEncMode $chatJid $msgType] $chatJid
     }
 
     # Whether a file sent to $chatJid now goes in an MLS-sealed message: a
@@ -6375,13 +6392,6 @@ tacky::type tacky_message {
     # thumbnail's bytes beside the aesgcm:// body, no OOB (since 1.3.0;
     # before, the file went up as the chat's other settings said, in the
     # clear with file_never_plain off).
-    # UploadHide for a file sent to $chatJid by the chat's mode now (a
-    # forward's).
-    method UploadHideNow {chatJid} {
-        lassign [$self DeriveAddressing $chatJid] msgType
-        $self UploadHide [$self OutgoingEncMode $chatJid $msgType] $chatJid
-    }
-
     method MlsFiles {chatJid} {
         if {![string match {*\?join} $chatJid] || ![$client has mls]} { return 0 }
         expr {![catch {$client mls seals $chatJid} sealed] && $sealed}
@@ -8776,8 +8786,9 @@ tacky::type tacky_message {
         # host's PUT states (the slot's `content_type`). The real name and
         # type go only inside the envelope, from send_file's -name and -mime.
         if {$encrypt} { incr size 16 }
-        if {$encrypt && [$self UploadHide $encMode $chatJid]} {
-            lassign [upload_hidden_slot] name mime
+        if {$encrypt} {
+            set hide [$self UploadHide $encMode $chatJid]
+            if {$hide ne "0"} { lassign [upload_hidden_slot $hide $name $mime] name mime }
         }
         $client file slot -name $name -size $size -mime $mime \
             -personal [$self IsSelfChat $chatJid] \
@@ -9452,9 +9463,11 @@ tacky::type tacky_message {
             return
         }
         dict set StickerPrep $oid 1
-        # The copy keeps the picture's extension. Its slot names neither
-        # name nor type since 1.3.0 (an encrypted upload: upload_hidden_slot),
-        # so a reader that goes by the url alone draws it only by its bytes.
+        # The copy keeps the picture's extension: an encrypted upload's slot
+        # (since 1.3.0, upload_hidden_slot) keeps it, with the type, under a
+        # random name when a device gets the message under OMEMO 0.3, whose
+        # readers draw by the url's extension and the type served; under
+        # OMEMO 2 alone or MLS it names neither (UploadHide).
         set ext [string tolower [file extension [attachment_basename $url]]]
         if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} {
             set ext [dict getdef {image/png .png image/webp .webp image/gif .gif
@@ -9503,7 +9516,7 @@ tacky::type tacky_message {
     }
 
     method StickerFallbackUpload {chatJid oid dir path} {
-        $client file upload -path $path -encrypt 1 \
+        $client file upload -path $path -encrypt 1 -hide [$self UploadHideNow $chatJid] \
             -personal [$self IsSelfChat $chatJid] \
             -command [mymethod StickerFallbackDone $chatJid $oid $dir] \
             -onerror [list apply {{self chatJid oid dir why} {

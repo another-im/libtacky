@@ -118,6 +118,59 @@ namespace eval ::test::file_int {
         return [set $var]
     }
 
+    # The rig's OMEMO bots (tests/servers/omemo-bot, with_bot.sh): bot@
+    # speaks 0.3 alone (as Gajim), bot-v2@ OMEMO 2 alone (as Kaidan).
+    proc envJid {args} {
+        foreach v $args {
+            if {[info exists ::env($v)] && $::env($v) ne ""} { return $::env($v) }
+        }
+        return ""
+    }
+    variable BOT_LEGACY [envJid OMEMO_BOT_LEGACY_JID OMEMO_BOT_JID]
+    variable BOT_V2     [envJid OMEMO_BOT_V2_JID]
+    ::tcltest::testConstraint botLegacy [expr {$BOT_LEGACY ne ""}]
+    ::tcltest::testConstraint botV2 [expr {$BOT_V2 ne ""}]
+
+    # Romeo sends $path to $bot under OMEMO: {filename content-type url} of
+    # the upload, the slot request's two read off romeo's own console, the
+    # url off his row once the upload is done.
+    proc sendToBot {bot path} {
+        variable ROMEO
+        variable TIMEOUT
+        set c [tacky client $ROMEO]
+        set var [namespace current]::prepped
+        set $var 0
+        $c omemo prepare_chat -jid $bot -command [list apply {{var args} { set $var 1 }} $var]
+        if {![set $var]} { wait_var $var $TIMEOUT }
+        $c omemo set_enabled -jid $bot -value 1
+        $c conn console_backlog 2000
+        $c conn console 1
+        tacky message send_file -acc $ROMEO -chat $bot -path $path
+        set url ""
+        set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+        while {$url eq "" && [clock milliseconds] < $deadline} {
+            foreach r [dict get [$c message messagestore get latest $bot] messages] {
+                if {![dict get $r is_outgoing]} continue
+                foreach a [dict getdef $r content attachments {}] {
+                    if {[dict getdef $a url ""] ne ""} { set url [dict get $a url] }
+                }
+            }
+            if {$url eq ""} {
+                set t [namespace current]::tick
+                set $t 0; after 200 [list set $t 1]; vwait $t
+            }
+        }
+        set fn ""; set ct ""
+        foreach e [$c conn console 1] {
+            set xml [dict get $e xml]
+            if {[string first urn:xmpp:http:upload:0 $xml] < 0 || [string first <request $xml] < 0} continue
+            regexp {filename=['"]([^'"]*)['"]} $xml -> fn
+            regexp {content-type=['"]([^'"]*)['"]} $xml -> ct
+        }
+        $c conn console 0
+        list $fn $ct $url
+    }
+
     set common {
         -constraints {withServer httpsUpload}
         -setup { ::test::file_int::setup }
@@ -324,4 +377,29 @@ namespace eval ::test::file_int {
             list [llength $atts] [dict get $a name] [dict get $a url] [dict getdef $a unreadable -] \
                 [dict get $m content caption]
         } -result {1 secret.png {} cipher {}}
+
+    # Since 1.3.0 (the user's rulings of 2026-11-27): an encrypted file's
+    # slot never names the file. A message a device reads under OMEMO 0.3,
+    # whose readers have only the url, keeps the extension and the type, so
+    # Conversations and Gajim still tell a picture; one OMEMO 2 alone seals
+    # hides both, the name and type riding inside the envelope.
+    test file-int-omemo-slot-hides-the-name \
+        {romeo's picture to the 0.3 bot goes up as 16 hex digits .png under image/png; to the OMEMO 2 bot as 16 hex digits under application/octet-stream; neither url nor slot names the file} \
+        -constraints {withServer httpsUpload botLegacy botV2} \
+        -setup { ::test::file_int::setup } -cleanup { ::test::file_int::cleanup } -body {
+            variable BOT_LEGACY
+            variable BOT_V2
+            set dir [file join [::tcltest::temporaryDirectory] file-int-omemo-[pid]]
+            file mkdir $dir
+            set out {}
+            foreach bot [list $BOT_LEGACY $BOT_V2] {
+                set p [file join $dir holiday-[clock microseconds].png]
+                set f [open $p wb]; puts -nonewline $f [string repeat "png-ish " 200]; close $f
+                lassign [sendToBot $bot $p] fn ct url
+                lappend out [regsub {^[0-9a-f]{16}} $fn H] $ct \
+                    [regexp "/[regsub {\.} $fn {\.}]#" $url] [string first holiday $url]
+            }
+            file delete -force $dir
+            set out
+        } -result {H.png image/png 1 -1 H application/octet-stream 1 -1}
 }

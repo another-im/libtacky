@@ -2790,21 +2790,34 @@ test message-uploadslot-plaintext-never-plain {with file_never_plain unset (on) 
 # 1.3.0 neither the name nor the type is the file's: a random name with no
 # extension and application/octet-stream, which the host's PUT states
 # (`content_type`).
-test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size under a random name and application/octet-stream and says so} -constraints omemoBuilt \
+test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size under a random name and says so: a chat some device reads under OMEMO 0.3 (or whose lists are not all in) keeps the file's extension and type; OMEMO 2 alone hides both, application/octet-stream} -constraints omemoBuilt \
     {*}$file_env -body {
     slot_resolve_service
     $::_client omemo set_enabled -jid bob@example.com -value 1
-    $::_client conn clear
-    set ::_got NONE
-    $::_client message upload_slot -chat bob@example.com -name pic.png -size 2048 \
-        -command [list apply {{d} {set ::_got $d}}]
-    set req [xsearch [lindex [$::_client conn get_written] end] \
-        request -ns urn:xmpp:http:upload:0 -get node]
-    slot_answer
-    list [regexp {^[0-9a-f]{16}$} [xsearch $req -get @filename]] [xsearch $req -get @size] \
-         [xsearch $req -get @content-type] [dict get $::_got encrypt] \
-         [dict get $::_got content_type]
-} -result {1 2064 application/octet-stream 1 application/octet-stream}
+    set out {}
+    foreach alone {0 1} {
+        mock_rename ::tacky_omemo EnvelopeAlone EnvelopeAlone.real
+        mock_proc ::tacky_omemo EnvelopeAlone {chatJid} [list return $alone]
+        try {
+            $::_client conn clear
+            set ::_got NONE
+            $::_client message upload_slot -chat bob@example.com -name Pic.PNG -size 2048 \
+                -command [list apply {{d} {set ::_got $d}}]
+            set req [xsearch [lindex [$::_client conn get_written] end] \
+                request -ns urn:xmpp:http:upload:0 -get node]
+            slot_answer
+        } finally {
+            mock_rename ::tacky_omemo EnvelopeAlone {}
+            mock_rename ::tacky_omemo EnvelopeAlone.real EnvelopeAlone
+        }
+        set fn [xsearch $req -get @filename]
+        lappend out [expr {[regexp {^[0-9a-f]{16}\.png$} $fn] ? "hex.png"
+                : [regexp {^[0-9a-f]{16}$} $fn] ? "hex" : $fn}] [xsearch $req -get @size] \
+            [xsearch $req -get @content-type] [dict get $::_got encrypt] \
+            [dict get $::_got content_type]
+    }
+    set out
+} -result {hex.png 2064 image/png 1 image/png hex 2064 application/octet-stream 1 application/octet-stream}
 
 # The tag would make an empty file 16 bytes, a size a service grants.
 test message-uploadslot-empty-is-refused {an empty file is refused before the tag is added and before any <request/>, plaintext or OMEMO} \
