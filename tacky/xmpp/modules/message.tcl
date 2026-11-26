@@ -3396,6 +3396,21 @@ tacky::type tacky_message {
                 if {$condition eq "unknown"} { set condition delivery }
                 # XEP-0191 3.5: refused because we block the addressee.
                 if {[::tacky_blocking::BlockedError $stanza]} { set condition blocked }
+                # A room's private message refused as one from outside the
+                # room (forbidden, not-acceptable: interop #52): `not-in-room`
+                # when this client is not in the room now; in it, the room's
+                # own rule refused it (allowpm, a visitor's), and the room is
+                # asked whether it still has us (a stay it ended unheard).
+                if {$condition in {forbidden not-acceptable}
+                        && [string first / $chatJid] >= 0 && ![IsRoomChatJid $chatJid]
+                        && [$client has muc]} {
+                    set pmRoom [jid norm [jid bare $chatJid]]
+                    if {[$client muc InRoomNow $pmRoom]} {
+                        $client muc PingOnHint $pmRoom "a private message of ours was refused"
+                    } elseif {[$self KnownRoom $pmRoom]} {
+                        set condition not-in-room
+                    }
+                }
                 # A XEP-0466 negotiation of ours refused (a gateway's
                 # not-acceptable): the chat's timer as it was.
                 if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id [xsearch $stanza -get @from]} }
@@ -5611,6 +5626,9 @@ tacky::type tacky_message {
     # WiredNow: after a restart RetryPending sends what is pending in
     # order. Entries whose row is no longer waiting are pruned on sight.
     variable Held {}
+    # own_id -> {chat_jid stanza}: a room's private message kept off the
+    # wire until this client is in the room (PmHeld). Memory-only.
+    variable PmWaiting {}
     # own_id -> 1 for a pending OMEMO send that left the device (not
     # NeverLeft) and that this session's RetryPending (or a room's
     # FlushRoomRetry) has judged, after the archive, to send again: the
@@ -9933,6 +9951,9 @@ tacky::type tacky_message {
     # would be refused again on every retry and every reconnect, so the row
     # fails with fail_reason too-large instead of staying pending.
     method WriteOrFail {chatJid oid stanza} {
+        # A room's private message waits until this client is in the room
+        # (PmHeld).
+        if {[$self PmHeld $chatJid $oid $stanza]} return
         # A silent row's every stanza carries the marker (SilentEl): the
         # first send's, a retry's, an upload's.
         set row [$messagestore rowByOwnId $chatJid $oid]
@@ -9952,6 +9973,70 @@ tacky::type tacky_message {
             jlog warn "message to $chatJid not sent: too large for the server ($emsg)"
             $self MarkOutgoingFailed $chatJid $oid too-large 0 $emsg
         }
+    }
+
+    # A room's private message (room@service/nick) goes only from a client
+    # in the room: a resource that is not (only subscribed over MUC/Sub, or
+    # out of the room since a stream that was not resumed) has no role
+    # there, and the room refuses it whatever it lets its occupants do
+    # (ejabberd: forbidden "You are not allowed to send private
+    # messages"), while another device of the account in the room sends
+    # fine (interop #52). muc PmGate says whether it goes now; else it is
+    # kept here, off the wire, until the room has us (PmIn, which writes
+    # it) or will not (PmOut). 1 when it was kept or failed, 0 to write it.
+    # A row sent again while it waits (RetryPending, FlushHeld) replaces
+    # the kept stanza and waits with it. Since 1.3.0.
+    method PmHeld {chatJid oid stanza} {
+        if {[string first / $chatJid] < 0 || [IsRoomChatJid $chatJid]
+                || ![$client has muc]} { return 0 }
+        set waiting [dict exists $PmWaiting $oid]
+        dict set PmWaiting $oid [list $chatJid $stanza]
+        if {$waiting} {
+            $self ClearWired $oid
+            return 1
+        }
+        set gate [$client muc PmGate [jid bare $chatJid] \
+            [mymethod PmIn $oid] [mymethod PmOut $oid]]
+        switch -- $gate {
+            go {
+                dict unset PmWaiting $oid
+                return 0
+            }
+            refuse {
+                dict unset PmWaiting $oid
+                $self MarkOutgoingFailed $chatJid $oid not-in-room 0 "You left this room"
+                return 1
+            }
+        }
+        # Off the wire while it waits: a disconnect before the room
+        # answers leaves it pending, for RetryPending on the next stream.
+        # (A join refused at once has answered PmOut already.)
+        if {[dict exists $PmWaiting $oid]} { $self ClearWired $oid }
+        return 1
+    }
+
+    # The room has us: the kept private message goes, unless its row went
+    # meanwhile (deleted, failed, confirmed).
+    method PmIn {oid} {
+        if {![dict exists $PmWaiting $oid]} return
+        lassign [dict get $PmWaiting $oid] chatJid stanza
+        dict unset PmWaiting $oid
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row ne "" && [dict get $row server_status] ni {pending uploading}} return
+        $self MarkWired $oid
+        $self WriteOrFail $chatJid $oid $stanza
+    }
+
+    # The room did not take us: the kept private message fails,
+    # fail_reason `not-in-room`, with the refusal's words. A stream gone
+    # before the answer fails nothing: the row stays pending and
+    # RetryPending sends it on the next one, through the gate again.
+    method PmOut {oid text} {
+        if {![dict exists $PmWaiting $oid]} return
+        lassign [dict get $PmWaiting $oid] chatJid
+        dict unset PmWaiting $oid
+        if {$text eq "Disconnected"} return
+        $self MarkOutgoingFailed $chatJid $oid not-in-room 0 $text
     }
 
     # The XEP-0466 timer a wire stanza of $chatJid's goes under, 0 for none:
