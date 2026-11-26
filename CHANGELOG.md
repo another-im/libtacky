@@ -4,17 +4,20 @@
 
 Host-visible
 - The upload slot of an encrypted file for an OMEMO chat or an MLS room
-  names neither the file's name nor its type: 16 random hex digits with
-  no extension and application/octet-stream, where since 1.2.14 it named
-  both on purpose (interop #39 section 11). The name, type and size go
-  only inside the envelope. `message upload_slot` answers the type the
-  PUT states as `content_type`; a host that PUTs itself must use it.
-  `file upload` takes `-hide` (unset: hidden whenever encrypted). A
-  plain file's slot is unchanged, and so is one encrypted only by
-  `file_never_plain` in a chat with neither, whose message goes in the
-  clear with the url its only name. An OMEMO 0.3 reader, which goes by the url, sees a
-  file with no name or extension: Dino still draws a picture by its
-  bytes, Conversations shows a file, Gajim offers a download.
+  no longer names the file (since 1.2.14 it named it on purpose; interop
+  #39 section 11): 16 random hex digits. Under OMEMO 2 alone or MLS also
+  no extension and application/octet-stream, the name, type and size
+  going only inside the envelope. When a device reads the message under
+  OMEMO 0.3, which seals the body alone, the random name keeps the file's
+  extension and the slot its type (`3f9a….jpg`, image/jpeg), so
+  Conversations and Gajim still preview a picture: the server learns its
+  kind, never its name. The sticker fallback follows the same rules.
+  `message upload_slot` answers the type the PUT states as
+  `content_type`; a host that PUTs itself must use it. `file upload`
+  takes `-hide` (`1`, `name`, `0`; unset `1`). A plain file's slot is
+  unchanged, and so is one encrypted only by `file_never_plain` in a
+  chat with neither, whose message goes in the clear with the url its
+  only name.
 - A thumbnail sent to others is never WebP (Dino refuses one, interop
   #34 M32): a WebP thumbnail goes as none. `file set_thumbnail`
   defaults to image/jpeg.
