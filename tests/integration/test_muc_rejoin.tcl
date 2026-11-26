@@ -466,6 +466,118 @@ namespace eval ::test::muc_rejoin {
             list $in $out [timeouts]
         } -result {1 {} {}}
 
+    # interop #52 (after 1.3.0-rc5): a room's private message goes only
+    # from a client in the room. Every room refuses one from outside it
+    # (ejabberd not-acceptable "Only occupants ..." or forbidden under
+    # allowpm, Prosody not-acceptable with no muc#user <x/>), so a PM that
+    # leaves ahead of the rejoin is refused on both servers.
+
+    # The rows of $acc's chat $chat whose text is $body: {server_status
+    # fail_reason} each.
+    proc pmRows {acc chat body} {
+        set out {}
+        foreach m [[c $acc] message messagestore rows $chat] {
+            if {[dict get $m body] eq $body} {
+                lappend out [list [dict get $m server_status] [dict get $m fail_reason]]
+            }
+        }
+        return $out
+    }
+
+    # Whether a <message> to $to went out on mucjoina's wire.
+    proc pmOnWire {to} {
+        variable Console
+        foreach e $Console {
+            lassign $e - dir xml
+            if {$dir eq "out" && [regexp {^<message} $xml]
+                    && [string first "to='$to'" $xml] >= 0} { return 1 }
+        }
+        return 0
+    }
+
+    # mucjoinb, the owner, got $body privately from room/me, once; and
+    # mucjoina's row of it is sent ("" status) -- both within $ms.
+    proc pmArrived {room body {ms 30000}} {
+        variable ME
+        variable OWNER
+        set r [jid norm $room]
+        catch {until {[llength [pmRows $OWNER $r/me $body]] >= 1
+            && [pmRows $ME $r/owner $body] eq {{{} {}}}} $ms "the PM delivered"}
+        list [llength [pmRows $OWNER $r/me $body]] [pmRows $ME $r/owner $body]
+    }
+
+    foreach {tag fresh} {resumed 0 fresh 1} {
+        test muc-rejoin-pm-while-down-$tag "a private message written while the link is down ($tag): it reaches the occupant once the client is in the room again, its row sent (interop #52)" \
+            {*}$common -body [string map [list @F@ $fresh] {
+                variable proxy
+                variable ME
+                set r [room pmdown]
+                bookmarkIn $r me
+                if {@F@} stallNextResume
+                $proxy down
+                $proxy kill
+                until {[[c $ME] conn state] ne "connected"} 15000
+                [c $ME] message send -chat [jid norm $r]/owner -body "pm while down"
+                sleep 2000
+                $proxy up
+                until {[[c $ME] conn state] eq "connected"} 30000
+                if {@F@} unstall
+                list [pmArrived $r "pm while down"] [dict get [[c $ME] conn status] link resumed]
+            }] -result [list {1 {{{} {}}}} [expr {!$fresh}]]
+    }
+
+    test muc-rejoin-pm-into-a-dying-link-fresh {a private message written into a link that dies before the server has it, the session not resumed: replayed after the rejoin, it reaches the occupant, its row sent (interop #52)} \
+        {*}$common -body {
+            variable proxy
+            variable ME
+            set r [room pmdying]
+            bookmarkIn $r me
+            until {[dict get [[c $ME] conn status] unacked] == 0} 15000 "acknowledged"
+            $proxy mode c2s drop
+            [c $ME] message send -chat [jid norm $r]/owner -body "pm into a dying link"
+            sleep 300
+            stallNextResume
+            $proxy kill
+            $proxy mode c2s pass
+            until {[[c $ME] conn state] eq "connected"} 30000
+            unstall
+            pmArrived $r "pm into a dying link"
+        } -result {1 {{{} {}}}}
+
+    test muc-rejoin-pm-to-a-room-left {a private message to an occupant of a room the client joined and left (no bookmark): joined again under the old nick, then delivered (interop #52)} \
+        {*}$common -body {
+            variable ME
+            set r [room pmleft]
+            set norm [jid norm $r]
+            lassign [call [c $ME] muc join -jid $norm -nick me] ok
+            until {[ownerSees $r me]} 15000 "joined"
+            [c $ME] muc leave -jid $norm
+            until {![[c $ME] muc IsKnown $norm] && ![ownerSees $r me]} 15000 "left"
+            [c $ME] message send -chat $norm/owner -body "pm after leaving"
+            list $ok [pmArrived $r "pm after leaving"] [joined [list $r]]
+        } -result {ok {1 {{{} {}}}} 1}
+
+    test muc-rejoin-pm-to-a-room-never-joined {a private message to an occupant of a room the client has nothing of fails not-in-room, and nothing goes to the room (interop #52)} \
+        {*}$common -body {
+            variable ME
+            set r [room pmnever]
+            set norm [jid norm $r]
+            [c $ME] message send -chat $norm/owner -body "pm from outside"
+            catch {until {[lindex [pmRows $ME $norm/owner "pm from outside"] 0 0] eq "failed"} 15000}
+            sleep 1000
+            list [pmRows $ME $norm/owner "pm from outside"] [pmOnWire $norm/owner] \
+                [llength [pmRows $::test::muc_rejoin::OWNER $norm/me "pm from outside"]]
+        } -result {{{failed not-in-room}} 0 0}
+
+    test muc-rejoin-muc-pm-has-a-row {muc pm to an occupant of a room the client is in: delivered, with a row of ours (interop #52)} \
+        {*}$common -body {
+            variable ME
+            set r [room pmapi]
+            bookmarkIn $r me
+            [c $ME] muc pm -jid [jid norm $r]/owner -body "pm by muc pm"
+            pmArrived $r "pm by muc pm"
+        } -result {1 {{{} {}}}}
+
     # The link down for longer than a join may wait for its room: the join
     # asked meanwhile is not the room's to answer until the link is back.
     foreach {tag fresh} {resumed 0 fresh 1} {

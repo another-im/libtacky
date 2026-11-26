@@ -80,7 +80,9 @@ and a second join has the room replay its history once more (sm.tcl
 FreshReplay). A room's message (groupchat, to the room) goes up there too,
 after the joins, for the room module to write once the session is an
 occupant again: a server may bind the fresh session a new resource, and a
-room refuses a message from a non-occupant. Nor a request the host
+room refuses a message from a non-occupant. So does a room's private
+message (to room/nick, with XEP-0045's muc#user <x/>), whether it was out
+unacknowledged or queued while no stream was up (sm.tcl HoldRoomPms). Nor a request the host
 withdrew (`withdraw H ID ?TO?`: its iq timeout answered the caller, so the
 server is not to get it later), which comes off the pending and the
 unacknowledged queue alike.

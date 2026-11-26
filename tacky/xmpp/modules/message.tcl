@@ -3396,21 +3396,13 @@ tacky::type tacky_message {
                 if {$condition eq "unknown"} { set condition delivery }
                 # XEP-0191 3.5: refused because we block the addressee.
                 if {[::tacky_blocking::BlockedError $stanza]} { set condition blocked }
-                # A room's private message refused as one from outside the
-                # room (forbidden, not-acceptable: interop #52): `not-in-room`
-                # when this client is not in the room now; in it, the room's
-                # own rule refused it (allowpm, a visitor's), and the room is
-                # asked whether it still has us (a stay it ended unheard).
-                if {$condition in {forbidden not-acceptable}
-                        && [string first / $chatJid] >= 0 && ![IsRoomChatJid $chatJid]
-                        && [$client has muc]} {
-                    set pmRoom [jid norm [jid bare $chatJid]]
-                    if {[$client muc InRoomNow $pmRoom]} {
-                        $client muc PingOnHint $pmRoom "a private message of ours was refused"
-                    } elseif {[$self KnownRoom $pmRoom]} {
-                        set condition not-in-room
-                    }
-                }
+                # A room's private message of ours refused (PmBounced): found
+                # by our id in the room's private chats, whatever the
+                # room's error names -- Prosody's carries no muc#user <x/>,
+                # so it was filed under the room's bare JID and the row
+                # stayed sent (interop #52, after 1.3.0-rc5).
+                if {!$isOwn && [$self PmBounced [jid norm [jid bare [xsearch $stanza -get @from]]] \
+                        [jid resource [xsearch $stanza -get @from]] $stanza]} return
                 # A XEP-0466 negotiation of ours refused (a gateway's
                 # not-acceptable): the chat's timer as it was.
                 if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id [xsearch $stanza -get @from]} }
@@ -5629,6 +5621,9 @@ tacky::type tacky_message {
     # own_id -> {chat_jid stanza}: a room's private message kept off the
     # wire until this client is in the room (PmHeld). Memory-only.
     variable PmWaiting {}
+    # own_id -> 1: a private message muc's gate let through (PmIn), written
+    # once without asking it again (PmHeld).
+    variable PmPass {}
     # own_id -> 1 for a pending OMEMO send that left the device (not
     # NeverLeft) and that this session's RetryPending (or a room's
     # FlushRoomRetry) has judged, after the archive, to send again: the
@@ -9996,6 +9991,10 @@ tacky::type tacky_message {
     method PmHeld {chatJid oid stanza} {
         if {[string first / $chatJid] < 0 || [IsRoomChatJid $chatJid]
                 || ![$client has muc]} { return 0 }
+        if {[dict exists $PmPass $oid]} {
+            dict unset PmPass $oid
+            return 0
+        }
         set waiting [dict exists $PmWaiting $oid]
         dict set PmWaiting $oid [list $chatJid $stanza]
         if {$waiting} {
@@ -10031,7 +10030,75 @@ tacky::type tacky_message {
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row ne "" && [dict get $row server_status] ni {pending uploading}} return
         $self MarkWired $oid
-        $self WriteOrFail $chatJid $oid $stanza
+        dict set PmPass $oid 1
+        try {
+            $self WriteOrFail $chatJid $oid $stanza
+        } finally {
+            dict unset PmPass $oid
+        }
+    }
+
+    # A room's private message the old session wrote, held by a fresh one
+    # for muc (sm.tcl FreshReplay, HoldRoomPms; muc OnFreshStream): through
+    # PmHeld as a send of ours is, so it goes once we are in the room, or
+    # its row fails not-in-room when we cannot be. 1 when it was taken
+    # (written, kept or failed), 0 when no pending row of ours has its id
+    # (muc writes it then). Since 1.3.0 (after rc5, interop #52).
+    method PmReplay {node} {
+        set oid [xsearch $node -get @id]
+        if {$oid eq ""} { return 0 }
+        set chats [$messagestore pendingChatsOf $oid]
+        if {[llength $chats] != 1} { return 0 }
+        set chatJid [lindex $chats 0]
+        if {[string first / $chatJid] < 0 || [IsRoomChatJid $chatJid]} { return 0 }
+        if {[$self PmHeld $chatJid $oid $node]} { return 1 }
+        $self MarkWired $oid
+        $client write $node
+        return 1
+    }
+
+    # A room's refusal of a private message of ours, matched by our id
+    # alone: the room's private chat ($roomJid/<nick>) holding a send of
+    # ours under the error's id, pending or acked within BounceWindowUs --
+    # the one to $fromNick when the error names one (an occupant's word
+    # fails only our message to that nick), any of the room's when it
+    # comes from the room's bare JID. What the room echoes does not
+    # matter (Prosody's carries no muc#user <x/>), nor whether muc still
+    # has the room (a refusal that came after the old stay's <Left> or
+    # during the new <Joining>, interop #52 after 1.3.0-rc5). An error is
+    # the row's last word: a later ack or archive copy confirms only a
+    # pending row (messagestore). Refused as from outside the room
+    # (forbidden, not-acceptable) while this client is not in it now: fail
+    # reason `not-in-room`; in it, the room's own rule refused it
+    # (allowpm, a visitor's), and the room is asked whether it still has
+    # us. 1 when a row was failed, 0 when none matched.
+    method PmBounced {roomJid fromNick stanza} {
+        set id [xsearch $stanza -get @id]
+        if {$id eq "" || $roomJid eq "" || ![$client has muc]} { return 0 }
+        set chat ""
+        foreach c [$messagestore ownIdChats $id \
+                [expr {[tacky::clock microseconds] - $BounceWindowUs}]] {
+            if {[IsRoomChatJid $c] || [string first / $c] < 0} continue
+            if {[catch {jid norm [jid bare $c]} b] || $b ne $roomJid} continue
+            if {$fromNick ne "" && [jid resource $c] ne $fromNick} continue
+            set chat $c
+            break
+        }
+        if {$chat eq ""} { return 0 }
+        set serr [stanza_error $stanza]
+        set condition [dict get $serr condition]
+        if {$condition eq "unknown"} { set condition delivery }
+        if {$condition in {forbidden not-acceptable}} {
+            if {[$client muc InRoomNow $roomJid]} {
+                $client muc PingOnHint $roomJid "a private message of ours was refused"
+            } else {
+                set condition not-in-room
+            }
+        }
+        jlog debug "$roomJid: our private message $id refused ([dict get $serr condition])"
+        dict unset PmWaiting $id
+        $self MarkOutgoingFailed $chat $id $condition 1 [dict get $serr text]
+        return 1
     }
 
     # The room did not take us: the kept private message fails,

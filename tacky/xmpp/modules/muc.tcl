@@ -414,6 +414,13 @@ tacky::type tacky_muc {
     # password}, joined again at the next fresh stream (GuestRejoin).
     variable GuestRooms {}
 
+    # room -> {nick password} of a stay of ours this process saw end (we
+    # left, were put out, or the client disconnected): a private message
+    # to one of its occupants joins it again under that nick (PmGate),
+    # though no bookmark or subscription names it. Memory-only, started
+    # again past 1024 rooms. Since 1.3.0.
+    variable PastStay -array {}
+
     option -client -readonly yes
 
     constructor args {
@@ -474,6 +481,7 @@ tacky::type tacky_muc {
         }
         foreach room [array names Rooms] {
             if {![info exists Hidden($room)]} { $self SnapshotTake $room }
+            $self NotePastStay $room
             $self LeavesDrop $room
         }
         array unset AbsentAsked *
@@ -695,9 +703,14 @@ tacky::type tacky_muc {
                     $client write $node
                 }
                 pm {
-                    # Written once we are in the room, or as it is when we
-                    # cannot be (the room's refusal then fails its row).
+                    # Through the message module's gate (message PmReplay):
+                    # written once we are in the room, or its row failed
+                    # not-in-room when we cannot be. One with no row of
+                    # its own (a chat state) is written once we are in,
+                    # or as it is.
                     lassign $action - room node
+                    if {[$client has message]
+                            && ![catch {$client message PmReplay $node} took] && $took} continue
                     set w [list $client write $node]
                     if {[$self PmGate $room $w [list apply {{w args} { {*}$w }} $w]] ne "wait"} {
                         {*}$w
@@ -2870,8 +2883,18 @@ tacky::type tacky_muc {
         $client message send -chat $opts(-jid)?join -body $opts(-body)
     }
 
+    # A private message to an occupant, as `message send` to its
+    # room/nick chat (since 1.3.0, after rc5; before, a bare stanza with
+    # no id and no row, so a room's refusal reached the host as nothing,
+    # interop #52): a row, the room's gate (PmGate), a refusal on the
+    # row. A client without the message module writes the stanza as it
+    # was.
     method pm {args} {
         array set opts $args
+        if {[$client has message]} {
+            $client message send -chat $opts(-jid) -body $opts(-body)
+            return
+        }
         $client write [j message -to $opts(-jid) -type chat {
             j body -body $opts(-body)
             j x -ns http://jabber.org/protocol/muc#user
@@ -2888,17 +2911,23 @@ tacky::type tacky_muc {
     # fine (interop #52). So message.tcl asks here before a PM goes
     # (WriteOrFail), and is answered:
     #   go      in the room on this stream (a group call's hidden stay
-    #           too), no live stream (the session queues it, and a fresh
-    #           stream holds it for the room: OnFreshStream), or a room
-    #           we have nothing of (not ours to judge: the server answers)
+    #           too), or no live stream (the session queues it, and a
+    #           fresh stream holds it for the room: sm.tcl FreshReplay and
+    #           HoldRoomPms, OnFreshStream)
     #   wait    a join is out, or one is started now -- the room
     #           bookmarked or subscribed to, joined under the bookmark's
-    #           nick and password, else the subscription's, never created
-    #           (JoinIfExists) -- and $onOk is called once we are in, or
-    #           $onFail with the join's refusal ("Disconnected" when the
-    #           stream went first)
+    #           nick and password, else the subscription's, else under
+    #           the nick of a stay of ours this process saw end
+    #           (PastStay), never created (JoinIfExists) -- and $onOk is
+    #           called once we are in, or $onFail with the join's
+    #           refusal ("Disconnected" when the stream went first);
+    #           or, for a JID we know nothing of, its disco#info is
+    #           asked (PmProbe): a room (a conference identity) we are
+    #           not in fails at once, before the wire, and anything else
+    #           goes ($onOk: the server answers, and message.tcl matches
+    #           its refusal to the row by our id)
     #   refuse  we are on our way out of the room
-    # (since 1.3.0).
+    # (since 1.3.0; PastStay and PmProbe after 1.3.0-rc5, interop #52).
     method PmGate {roomJid onOk onFail} {
         if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return go }
         if {[catch {$client conn connected_since} since] || $since == 0} { return go }
@@ -2924,7 +2953,12 @@ tacky::type tacky_muc {
             set bm ""
             catch {set bm [$client bookmarks Row $roomJid]}
             set sub [$self Subscribed $roomJid]
-            if {$bm eq "" && !$sub} { return go }
+            if {$bm eq "" && !$sub} {
+                if {![info exists PastStay($roomJid)]} {
+                    return [$self PmProbe $roomJid $onOk $onFail]
+                }
+                lassign $PastStay($roomJid) nick password
+            }
             if {$bm ne ""} {
                 set nick [dict get $bm nick]
                 set password [dict get $bm password]
@@ -2938,6 +2972,34 @@ tacky::type tacky_muc {
         $self JoinIfExists -jid $roomJid -nick $nick {*}$pw \
             -command $ok -onerror $onFail
         return wait
+    }
+
+    # PmGate's answer for a JID no room of ours names: its disco#info
+    # (shared for the session, disco ask) says whether it is a room. One
+    # is not ours to write to from outside: $onFail with "You are not in
+    # this room" -- the room would refuse it (ejabberd not-acceptable "Only
+    # occupants are allowed to send messages to the conference", forbidden
+    # under allowpm; Prosody not-acceptable "You are not currently
+    # connected to this chat"), and Prosody's refusal names no room
+    # (no muc#user <x/>). Anything else -- not a room, no answer -- $onOk.
+    method PmProbe {roomJid onOk onFail} {
+        ::tacky::disco::ask $client $roomJid [mymethod PmProbed $roomJid $onOk $onFail]
+        return wait
+    }
+
+    method PmProbed {roomJid onOk onFail stanza} {
+        set room 0
+        if {[xsearch $stanza -get @type] eq "result"} {
+            xsearch $stanza query identity -script id {
+                if {[xsearch $id -get @category] eq "conference"} { set room 1 }
+            }
+        }
+        if {$room && ![info exists Rooms($roomJid)]} {
+            jlog inform "$roomJid: a private message not sent (this client is not in the room)"
+            {*}$onFail "You are not in this room"
+            return
+        }
+        {*}$onOk
     }
 
     # Whether this client is in $roomJid on the stream it has now (a room
@@ -6824,6 +6886,16 @@ tacky::type tacky_muc {
     method FailRoomSend {roomJid stanza {fromOccupant 0}} {
         set id [xsearch $stanza -get @id]
         if {$id eq ""} return
+        # A private message of ours the room refused is failed whether we
+        # are in the room or not (message PmBounced, by our id): it is no
+        # replayed groupchat the room took a first copy of. Before, one
+        # refused while the fresh session was joining again (the old
+        # stay's <Left>, the new <Joining>) was left as it was, and the
+        # server's ack or the archive's copy then had it sent (interop
+        # #52, after 1.3.0-rc5).
+        set nick [expr {$fromOccupant ? [jid resource [xsearch $stanza -get @from]] : ""}]
+        if {[$client has message]
+                && ![catch {$client message PmBounced $roomJid $nick $stanza} took] && $took} return
         if {![dict get $Rooms($roomJid) joined]} {
             jlog debug "$roomJid: an error for $id while not joined; the row is left as it is"
             return
@@ -6948,6 +7020,7 @@ tacky::type tacky_muc {
     # (its callers named their reason already; this is the last resort,
     # so no path out of a room leaves a host's token unanswered).
     method CleanupRoom {roomJid} {
+        $self NotePastStay $roomJid
         $self FailJoin $roomJid "The join was given up"
         $self Abandon $roomJid
         tacky::clock after cancel [dict getdef $ReflectChecks $roomJid ""]
@@ -6958,6 +7031,16 @@ tacky::type tacky_muc {
         # The next stay asks the room's lists again.
         unset -nocomplain AbsentAsked($roomJid)
         $self CancelJoinTimer $roomJid
+    }
+
+    # A stay of ours in $roomJid (joined, not hidden) is ending: its nick
+    # and password kept (PastStay).
+    method NotePastStay {roomJid} {
+        if {![info exists Rooms($roomJid)] || ![dict get $Rooms($roomJid) joined]
+                || [info exists Hidden($roomJid)]} return
+        if {[array size PastStay] >= 1024} { array unset PastStay * }
+        set PastStay($roomJid) [list [dict get $Rooms($roomJid) nick] \
+            [lindex [dict getdef $Rooms($roomJid) enter {}] 0]]
     }
 
     # -- XEP-0503 a room's space (since 1.2.0) ------------------------------

@@ -13020,6 +13020,37 @@ proc msg_chat_jids {} {
     lsort -unique [lmap row [$::_client message messagestore rows] { dict get $row chat_jid }]
 }
 
+# interop #52 (ejabberd, comment 3468): the room refuses our private
+# message and ejabberd keeps the refused copy in our own archive anyway; the
+# catch-up that brings that copy does not make the failed row sent.
+test message-pm-refused-stays-failed-past-its-archive-copy \
+    {a private message the room refused stays failed when the account archive's copy of it comes back} \
+    {*}$msg_common \
+    -body {
+        set chat room@muc.example.com/bob
+        $::_client message send -chat $chat -body "psst"
+        set sent ""
+        foreach w [$::_client conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $chat} { set sent $w }
+        }
+        set id [xsearch $sent -get @id]
+        $::_client conn feed [j message -type error -from $chat -id $id {
+            j x -ns http://jabber.org/protocol/muc#user
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set failed [dict get [lindex [$::_client message messagestore rows $chat] end] server_status]
+        set copy [j message -type chat -from user@test.example.com/res -to $chat -id $id {
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            j x -ns http://jabber.org/protocol/muc#user
+            j body -body "psst"
+        }]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result_with arch1 [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1] $copy]]]
+        set rows [$::_client message messagestore rows $chat]
+        list $failed [llength $rows] [dict get [lindex $rows end] server_status] \
+            [dict get [lindex $rows end] fail_reason]
+    } -result {failed 1 failed not-in-room}
+
 test message-pm-chat-state-goes-to-the-pm-chat \
     {an occupant's bodiless chat state is told for room/nick, not for a phantom room@muc chat} \
     {*}$msg_emit_common \
