@@ -1498,6 +1498,7 @@ namespace eval ::tacky::core::storage {
         avatar_meta    {^(.+)$}
         avatar_none    {^(.+)$}
         cover_meta     {^(.+)$}
+        profilestyle_meta {^(.+)$}
         muc_features   {^(.+)$}
         mucsub         {^(.+)$}
         muc_occupant   {^(\S+) \S+$}

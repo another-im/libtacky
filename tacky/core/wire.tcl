@@ -296,6 +296,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
         avatar_meta {bytes int width int height int}
         cover_meta  {bytes int width int height int}
+        profile_style {wallpaper {dict {bytes int width int height int}}}
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int expires int}
         activity    {received int expires int}
@@ -593,6 +594,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         avatar/inject           string
         cover/metadata          cover_meta
         cover/data              base64
+        profilestyle/get        profile_style
+        profilestyle/wallpaper  base64
         nick/get                string
         mood/get                mood
         mood/list               {list mood}
@@ -860,6 +863,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         avatar/publish          {data base64 png base64}
         avatar/inject           {data base64}
         cover/publish           {data base64}
+        profilestyle/publish    {wallpaper base64}
         storage/unlock          {key base64 deviceKey base64 mainKey base64 mainDeviceKey base64}
         storage/set_pin         {deviceKey base64 mainDeviceKey base64}
         storage/set_device_key  {key base64 mainKey base64}

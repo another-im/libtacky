@@ -6,7 +6,7 @@ tacky::type tacky_client {
     # modules that sync a list (chatlist, omemo, file) declare it there, and
     # its <Ready> read of the seal keys goes out before their lists' reads.
     set mods {
-        pubsub caps pte_seal bob message mam roster bookmarks presence avatar cover muc vcard
+        pubsub caps pte_seal bob message mam roster bookmarks presence avatar cover profilestyle muc vcard
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay mls blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc

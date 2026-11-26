@@ -73,7 +73,7 @@ proc cs_opened {o} {
 proc cs_chats {node} {
     lmap c [dict get $node children] {
         set out [list [xsearch $c -get @jid]]
-        foreach k {wallpaper accent dim blur} {
+        foreach k {wallpaper accent dim blur color} {
             set v [xsearch $c -get @$k]
             if {$v ne ""} { lappend out $k=$v }
         }
@@ -398,6 +398,40 @@ test chatstyle-newer-list-applied {a newer list another own device sealed and si
         list [$::_client chats styles] [expr {[cs_ts] == $ts}] $rows [llength [cs_told]] \
             [expr {[lindex [cs_told] 0] eq [$::_client chats styles]}] [cs_publishes]
     } -result {{{jid {} wallpaper plain} {jid bob@example.com wallpaper pattern accent #abcdef dim 0.4} {jid cy@example.com accent #000} {jid dee@example.com blur 0.5}} 1 {alice@example.com bob@example.com} 1 1 0}
+
+test chatstyle-account-colour {the account's default keeps the account's colour (how the user tells their accounts apart): set lower-cased, merged, dropped by empty, refused on a chat or when no colour} \
+    {*}$cs_env -body {
+        cs_roster alice@example.com
+        $::_client chats set_style -color #C9A0DC -accent #abc
+        set one [$::_client chats style]
+        $::_client chats set_style -wallpaper plain
+        set two [$::_client chats style]
+        $::_client chats set_style -color ""
+        set three [$::_client chats style]
+        set errs {}
+        foreach call {{-jid alice@example.com -color #fff} {-color red}} {
+            lappend errs [catch {$::_client chats set_style {*}$call}]
+        }
+        list $one $two $three $errs [$::_client chats style -jid alice@example.com]
+    } -result {{accent #abc color #c9a0dc} {wallpaper plain accent #abc color #c9a0dc} {wallpaper plain accent #abc} {1 1} {}}
+
+test chatstyle-account-colour-synced {the colour goes to the node on the default entry and comes back from another device's list; on a chat's entry it is left out} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        cs_roster bob@example.com
+        $::_client chats set_style -color #123
+        ::drafts_h::settle $acc
+        set sent [cs_chats [cs_opened $other]]
+        $::_client conn clear
+        set ts [expr {[cs_ts] + 5000000}]
+        set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE {
+            j chat -jid bob@example.com -wallpaper plain -color #fff
+            j chat -color #ABCDEF -accent #000
+        }]]
+        cs_event [cs_from_other $other $ts $xml]
+        ::drafts_h::settle $acc
+        list $sent [$::_client chats styles]
+    } -result {{{{} color=#123}} {{jid {} accent #000 color #abcdef} {jid bob@example.com wallpaper plain}}}
 
 test chatstyle-older-list-ignored {a list stamped no newer than the one here changes nothing and is not told} \
     {*}$cs_env -body {

@@ -3,6 +3,16 @@
 ## Unreleased
 
 Host-visible
+- Profile styles (`https://ns.another.im/profile-style/0`,
+  docs/protocol/profile-style-0.md): module `profilestyle` with `publish`,
+  `clear`, `get`, `wallpaper`, `refresh`, `visible`, `invisible` and
+  `<Update>`, types `ProfileStyle` and `ProfileWallpaper`: a wallpaper (at
+  most 128 KiB) and an accent on the profile, for everyone or only the
+  account's own devices.
+- `chats set_style` without `jid` (the account's default) takes `color`,
+  and `ChatStyle` carries it: the account's colour among the user's
+  accounts, synced sealed to its devices, never published; refused on a
+  chat.
 - MLS beside a room (mls/0): our own message to a room MLS seals is
   stored with `encryption` `mls`, as the others' are, where it was
   empty; one that waited for the group and went in the clear after

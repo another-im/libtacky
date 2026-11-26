@@ -237,6 +237,9 @@ namespace eval ::tacky::core::wire {
         presence {
             get idle is_online own resources set set_idle
         }
+        profilestyle {
+            clear get invisible publish refresh visible wallpaper
+        }
         pubsub {
             affiliations configuration create delete items publish purge
             retract set_affiliations set_configuration subscribe subscriptions
@@ -839,6 +842,13 @@ namespace eval ::tacky::core::wire {
         presence/resources {acc jid}
         presence/set {acc show}
         presence/set_idle {acc since}
+        profilestyle/clear {acc}
+        profilestyle/get {acc jid}
+        profilestyle/invisible {acc jid}
+        profilestyle/publish {acc}
+        profilestyle/refresh {acc jid}
+        profilestyle/visible {acc jid}
+        profilestyle/wallpaper {acc hash}
         pubsub/affiliations {acc node}
         pubsub/configuration {acc node}
         pubsub/create {acc}
@@ -1116,6 +1126,7 @@ namespace eval ::tacky::core::wire {
         polls/vote {choices list_int}
         presence/set {follow_mood bool priority int}
         presence/set_idle {since int}
+        profilestyle/publish {height int width int}
         pubsub/create {config dict}
         pubsub/items {ids list max int}
         pubsub/publish {options dict}
@@ -1682,6 +1693,13 @@ namespace eval ::tacky::core::wire {
         presence/resources {acc jid jid jid}
         presence/set {acc jid}
         presence/set_idle {acc jid}
+        profilestyle/clear {acc jid}
+        profilestyle/get {acc jid jid jid}
+        profilestyle/invisible {acc jid jid jid}
+        profilestyle/publish {acc jid}
+        profilestyle/refresh {acc jid jid jid}
+        profilestyle/visible {acc jid jid jid}
+        profilestyle/wallpaper {acc jid}
         pubsub/affiliations {acc jid jid jid}
         pubsub/configuration {acc jid jid jid}
         pubsub/create {acc jid jid jid}
