@@ -5342,6 +5342,191 @@ test muc-error-from-an-occupant-fails-our-private-message {an error from room/ni
             [c muc is_joined -jid room@muc.example.com]
     } -result {failed item-not-found 1}
 
+# interop #52 after 1.3.0-rc5: a room's refusal of our private message is
+# matched to its row by our id, whatever the room echoes and whatever muc
+# holds of the room.
+proc muc_pm_sent {to} {
+    set sent ""
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $to} { set sent $w }
+    }
+    return $sent
+}
+proc muc_pm_row {chat} {
+    set row [lindex [c message messagestore rows $chat] end]
+    list [dict get $row server_status] [dict get $row fail_reason]
+}
+
+test muc-pm-refused-by-the-room-bare-without-x-fails \
+    {a room we are not in refuses our private message from its bare JID with no muc#user <x/> (Prosody): the PM row fails not-in-room, no chat with the room's bare JID} \
+    {*}$muc_common \
+    -body {
+        c message send -chat room@muc.example.com/bob -body "psst"
+        set id [xsearch [muc_pm_sent room@muc.example.com/bob] -get @id]
+        c.conn feed [j message -type error -from room@muc.example.com -id $id {
+            j body -body "psst"
+            j error -type cancel {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "You are not currently connected to this chat"
+            }
+        }]
+        list [muc_pm_row room@muc.example.com/bob] \
+            [llength [c message messagestore rows room@muc.example.com]] \
+            [dict get [lindex [c message messagestore rows room@muc.example.com/bob] end] fail_text]
+    } -result {{failed not-in-room} 0 {You are not currently connected to this chat}}
+
+test muc-pm-refused-while-joining-fails \
+    {our private message refused while muc is joining the room (a fresh session's rejoin) fails its row: the error is not taken for a replayed groupchat's} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c message send -chat room@muc.example.com/bob -body "psst"
+        set id [xsearch [muc_pm_sent room@muc.example.com/bob] -get @id]
+        c.conn feed [j message -type error -from room@muc.example.com/bob -id $id {
+            j x -ns http://jabber.org/protocol/muc#user
+            j error -type auth {
+                j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        list [muc_pm_row room@muc.example.com/bob] [c muc IsJoining room@muc.example.com]
+    } -result {{failed not-in-room} 1}
+
+test muc-pm-refused-then-acked-stays-failed \
+    {the room's refusal of our private message wins over the server's ack that comes after it} \
+    {*}$muc_common \
+    -body {
+        c message send -chat room@muc.example.com/bob -body "psst"
+        set id [xsearch [muc_pm_sent room@muc.example.com/bob] -get @id]
+        c.conn feed [j message -type error -from room@muc.example.com -id $id {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn fire_acked [list [muc_pm_sent room@muc.example.com/bob]]
+        muc_pm_row room@muc.example.com/bob
+    } -result {failed not-in-room}
+
+test muc-pm-error-from-another-nick-fails-nothing \
+    {an error from another occupant (room/eve) with the id of our private message to bob fails nothing} \
+    {*}$muc_common \
+    -body {
+        c message send -chat room@muc.example.com/bob -body "psst"
+        set id [xsearch [muc_pm_sent room@muc.example.com/bob] -get @id]
+        c.conn feed [j message -type error -from room@muc.example.com/eve -id $id {
+            j x -ns http://jabber.org/protocol/muc#user
+            j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        lindex [muc_pm_row room@muc.example.com/bob] 0
+    } -result pending
+
+test muc-pm-to-a-room-left-joins-it-again \
+    {a private message to an occupant of a room this client left joins it again under the nick it had, and goes once in} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 1
+        muc_join room@muc.example.com me
+        c muc leave -jid room@muc.example.com
+        c.conn feed [muc_presence from room@muc.example.com/me type unavailable role none]
+        set gone [c muc IsKnown room@muc.example.com]
+        c.conn clear
+        c message send -chat room@muc.example.com/bob -body "psst"
+        set before [muc_pm_sent room@muc.example.com/bob]
+        muc_info_answer room@muc.example.com $::muc_features
+        set joins [muc_join_presences room@muc.example.com me]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list $gone [expr {$before eq ""}] $joins [expr {[muc_pm_sent room@muc.example.com/bob] ne ""}]
+    } -result {0 1 1 1}
+
+proc muc_disco_to {to} {
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $to
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+    }
+    return $q
+}
+
+test muc-pm-to-a-room-never-joined-fails-before-the-wire \
+    {a private message to room/nick of a room this client knows nothing of asks its disco#info: a room fails the row not-in-room, nothing written to it} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 1
+        c.conn clear
+        c message send -chat far@muc.example.com/bob -body "psst"
+        set q [muc_disco_to far@muc.example.com]
+        c.conn feed [j iq -type result -from far@muc.example.com -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Far
+                j feature -var http://jabber.org/protocol/muc
+            }
+        }]
+        update
+        list [expr {$q ne ""}] [expr {[muc_pm_sent far@muc.example.com/bob] eq ""}] \
+            [muc_pm_row far@muc.example.com/bob] [c muc IsKnown far@muc.example.com]
+    } -result {1 1 {failed not-in-room} 0}
+
+test muc-pm-to-a-full-jid-that-is-no-room-goes \
+    {a private-chat send to a full JID whose disco#info names no room is written as it is, once} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 1
+        c.conn clear
+        c message send -chat bot@example.org/x -body "psst"
+        set q [muc_disco_to bot@example.org]
+        c.conn feed [j iq -type error -from bot@example.org -id [xsearch $q -get @id] {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        set n 0
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq "bot@example.org/x"} { incr n }
+        }
+        list [expr {$q ne ""}] $n [lindex [muc_pm_row bot@example.org/x] 0]
+    } -result {1 1 pending}
+
+test muc-held-pm-of-the-old-session-waits-for-the-room \
+    {the old session's private message, held by the fresh stream, goes through the gate: the room joined again first, the PM written once in, once} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c message send -chat room@muc.example.com/bob -body "psst"
+        set node [muc_pm_sent room@muc.example.com/bob]
+        c.conn clear
+        c.conn set_rejoins [list $node]
+        muc_stream_up 0
+        update
+        set before [muc_pm_sent room@muc.example.com/bob]
+        muc_info_answer room@muc.example.com $::muc_features
+        set joins [muc_join_presences room@muc.example.com me]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        set n 0
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq "room@muc.example.com/bob"} { incr n }
+        }
+        list [expr {$before eq ""}] $joins $n
+    } -result {1 1 1}
+
+test muc-pm-makes-a-row \
+    {muc pm sends as message send does: an id, a row in the room/nick chat} \
+    {*}$muc_common \
+    -body {
+        c muc pm -jid room@muc.example.com/someone -body "psst"
+        set m [muc_pm_sent room@muc.example.com/someone]
+        list [expr {[xsearch $m -get @id] ne ""}] \
+            [llength [c message messagestore rows room@muc.example.com/someone]]
+    } -result {1 1}
+
+test muc-pm-to-an-unknown-room-is-not-omemo \
+    {a room/nick JID whose bare JID is no contact and no known room is no contact for OMEMO: in the clear; a contact's full JID is as its bare JID} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [j iq -type set -id rp1 {
+            j query -ns jabber:iq:roster { j item -jid friend@example.org -subscription both }
+        }]
+        list [c omemo IsEnabled far@muc.example.com/bob] \
+            [expr {[c omemo IsEnabled friend@example.org/phone] == [c omemo IsEnabled friend@example.org]}]
+    } -result {0 1}
+
 test muc-reaction-refused-in-a-private-chat-reverts \
     {an error from room/nick answering our reaction in its private chat puts our reactions back} \
     {*}$muc_common \

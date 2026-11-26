@@ -828,6 +828,60 @@ test sm-r14-a-fresh-session-holds-a-room-message {a refused resume replays no ro
         [lmap n [dict getdef $e rejoins {}] { list [dict get $n tag] [dict get $n attrs to] }]
 } -result {0 1 1 {{presence a@muc.example.test/me} {message a@muc.example.test}}}
 
+proc pm_to {to id} {
+    j message -type chat -to $to -id $id {
+        j body -body psst
+        j x -ns http://jabber.org/protocol/muc#user
+    }
+}
+
+# interop #52 after 1.3.0-rc5: a room's private message (muc#user <x/>)
+# went first thing on the fresh stream, ahead of the rejoin, and the room
+# refused it; it is held with the room's messages now.
+test sm-nb-a-fresh-session-holds-a-room-pm {a refused resume replays no room private message (to room/nick with muc#user <x/>): it goes up with the joins, for the room module} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
+    tacky::xmpp::session::send $S [pm_to a@muc.example.test/nurse p1]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::wire
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    set e [lsearch -inline -index 1 [rig::notable] ready]
+    list [string match *id='p1'* $w] [string match *id='m1'* $w] \
+        [lmap n [dict getdef $e rejoins {}] { list [dict get $n tag] [dict get $n attrs to] }]
+} -result {0 1 {{presence a@muc.example.test/me} {message a@muc.example.test/nurse}}}
+
+test sm-nb-a-room-pm-written-while-down-is-held {a room private message written while no stream is up waits for the room module on a fresh session; another message queued beside it goes} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    rig::wire
+    drop
+    tacky::xmpp::session::send $S [pm_to a@muc.example.test/nurse p2]
+    tacky::xmpp::session::send $S [rig::msg m2]
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [string match *id='p2'* $w] [string match *id='m2'* $w] [rejoins_of [rig::notable]]
+} -result {0 1 a@muc.example.test/nurse}
+
+test sm-nb-a-resume-writes-the-room-pm {a resumed stream writes a room private message queued while down: the session is still in the room} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    rig::wire
+    drop
+    tacky::xmpp::session::send $S [pm_to a@muc.example.test/nurse p3]
+    rig::advance 100
+    rig::open
+    rig::login
+    list [string match *id='p3'* [rig::wire]] [rejoins_of [rig::notable]]
+} -result {1 {}}
+
 test sm-r14-a-queued-leave-takes-the-join-back {a join and then a leave of the same room in the old queue: the leave is replayed, the join not handed up; another room's join still is} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     tacky::xmpp::session::send $S [join_to a@muc.example.test/me]

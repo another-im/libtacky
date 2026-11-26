@@ -30,6 +30,20 @@ Fixed
   empty, so a host drew the corrected line as not encrypted (interop #39
   section 11). A correction that waited for the group and went in the
   clear after `mls disable` loses the mark, as a message does.
+- A room's private message (interop #52, what still went wrong on
+  1.3.0-rc5): one written while the stream was down, or into a link that
+  died, waits on a fresh session for the room's rejoin instead of going
+  first and being refused (the session holds it with the room's
+  messages); a room's refusal is matched to the row by our own id, so
+  Prosody's (no muc#user <x/>) and one that comes while the room is being
+  joined again fail the row instead of leaving it sent, and an ack or the
+  archive's copy after it does not make it sent; a PM to a room the client
+  joined and left this process joins it again under the old nick; to a
+  room it has nothing of, the JID's disco#info is asked and a room fails
+  the row `not-in-room` before anything is written; `muc pm` sends as
+  `message send` does (an id, a row, the gate, a refusal on the row); a
+  room/nick JID whose bare JID is no roster contact is no OMEMO chat (it
+  failed "no devices on ...'s device lists").
 
 ## 1.3.0-rc5 — 2026-11-26
 
