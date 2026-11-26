@@ -52,7 +52,7 @@ namespace eval ::test::muc_readers_int {
         return ""
     }
 
-    proc setup {{private 1}} {
+    proc setup {{private 1} {archive 1}} {
         variable HOST
         variable ROMEO
         variable JULIET
@@ -88,6 +88,18 @@ namespace eval ::test::muc_readers_int {
             wait_call $c muc set_config -jid $ROOM -form $form
             wait_call $c muc affiliation -jid $ROOM -target $JULIET -affiliation member
         }
+        if {!$archive} {
+            # The room's archive off (ejabberd's `mam` field, Prosody's
+            # muc#roomconfig_enablearchiving): it gives no stanza-id.
+            set form [wait_call $c muc get_config -jid $ROOM]
+            set vars [lmap f [dict get $form fields] { dict get $f var }]
+            set off ""
+            foreach v {mam muc#roomconfig_enablearchiving} {
+                if {$v in $vars} { set off $v; break }
+            }
+            if {$off eq ""} { error "the room's form has no archive field" }
+            wait_call $c muc set_config -jid $ROOM -form [::tacky::forms::apply $form [list $off 0]]
+        }
         awaitEvent muc <Joined> -acc $JULIET -jid $ROOM {
             [tacky client $JULIET] muc join -jid $ROOM -nick juliet
         }
@@ -107,8 +119,9 @@ namespace eval ::test::muc_readers_int {
         }
     }
 
-    # Romeo's message $body, as juliet's row with the room's stanza-id.
-    proc deliver {body} {
+    # Romeo's message $body, as juliet's row with the room's stanza-id
+    # ($sid 0: a room keeping no archive, which gives none).
+    proc deliver {body {sid 1}} {
         variable ROMEO
         variable JULIET
         variable CHAT
@@ -117,7 +130,7 @@ namespace eval ::test::muc_readers_int {
         }
         set deadline [expr {[clock milliseconds] + 10000}]
         while {[set row [rowOfBody $JULIET $body]] eq ""
-                || [dict get $row server_id] eq ""} {
+                || ($sid && [dict get $row server_id] eq "")} {
             if {[clock milliseconds] > $deadline} { error "juliet has no archived row" }
             after 100 { set ::test::muc_readers_int::tick 1 }
             vwait ::test::muc_readers_int::tick
@@ -183,4 +196,26 @@ namespace eval ::test::muc_readers_int {
             list $before [lmap r [[tacky client $ROMEO] message readers -chat $CHAT \
                 -id [row_id_of [tacky client $ROMEO] $CHAT [dict get $mine timestamp]]] { dict get $r nick }]
         } -result {0 juliet}
+
+    test muc-readers-int-a-room-without-archive-marks-by-the-message-id \
+        {in a private room keeping no archive (no stanza-ids) juliet's read names romeo's message by its origin-id: his row turns read and its readers list juliet (since 1.3.0)} \
+        -constraints withServer \
+        -setup { ::test::muc_readers_int::setup 1 0 } \
+        -cleanup { ::test::muc_readers_int::cleanup } -body {
+            variable ROMEO
+            variable JULIET
+            variable CHAT
+            set row [deliver "no archive" 0]
+            set ev [awaitEvent message <Readers> -acc $ROMEO -jid $CHAT {
+                [tacky client $JULIET] message mark_displayed -chat $CHAT \
+                    -id [row_id $JULIET $CHAT [dict get $row timestamp]]
+            }]
+            set mine [rowOfBody $ROMEO "no archive"]
+            set readers [[tacky client $ROMEO] message readers -chat $CHAT \
+                -id [row_id $ROMEO $CHAT [dict get $mine timestamp]]]
+            list [dict get $row server_id] \
+                [dict get [[tacky client $ROMEO] message messagestore rowAt $CHAT \
+                    [dict get $mine timestamp]] remote_status] \
+                [lmap r $readers { dict get $r nick }]
+        } -result {{} read juliet}
 }

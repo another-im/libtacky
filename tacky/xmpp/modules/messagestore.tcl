@@ -4733,21 +4733,40 @@ tacky::type tacky_messagestore {
     }
 
     # The newest $limit messages at or before $ts that are not ours (no
-    # own_id) and have a stanza-id, newest first, as {server_id timestamp
-    # raw_xml} triples: the candidates a room's displayed marker may name
-    # (message.tcl RoomDisplayed, which takes the first that asked for
-    # markers). Since 1.2.20.
-    method inboundServerIds {chatJid ts limit} {
+    # own_id), newest first, as {id timestamp raw_xml} triples: the
+    # candidates a room's displayed marker may name (message.tcl
+    # RoomDisplayed, which takes the first that asked for markers). The id
+    # is the room's stanza-id; since 1.3.0, for a message the room gave
+    # none (a room keeping no archive), the id its sender gave it: its
+    # origin-id, as a reply names it (reply::pick_id), else its id
+    # attribute. Since 1.2.20.
+    method inboundMarkIds {chatJid ts limit} {
         set ts [Int $ts]
         set limit [Int $limit]
         set out {}
-        $db eval {SELECT server_id, timestamp, raw_xml FROM chat_message
+        $db eval {SELECT server_id, wire_id, origin_id, timestamp, raw_xml FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND server_id != '' AND own_id = '' AND timestamp <= $ts
+              AND (server_id != '' OR wire_id != '' OR origin_id != '')
+              AND own_id = '' AND timestamp <= $ts
             ORDER BY timestamp DESC LIMIT $limit} {
-            lappend out [list $server_id $timestamp $raw_xml]
+            set id [expr {$server_id ne "" ? $server_id
+                : $origin_id ne "" ? $origin_id : $wire_id}]
+            lappend out [list $id $timestamp $raw_xml]
         }
         return $out
+    }
+
+    # The stamp of the oldest message of $chatJid the room gave no stanza-id
+    # that carries $id as the id its sender gave it (origin-id or id
+    # attribute), or "": what a room's marker names in a room keeping no
+    # archive (message.tcl ApplyRoomMarker, since 1.3.0). A message with a
+    # stanza-id is named by that alone.
+    method unstampedIdTs {chatJid id} {
+        if {$id eq ""} { return "" }
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND server_id = '' AND (origin_id = $id OR wire_id = $id)
+            ORDER BY timestamp LIMIT 1}
     }
 
     # Newest real message timestamp for a chat, or "". One chat's MAX on

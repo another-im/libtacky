@@ -4180,6 +4180,9 @@ tacky::type tacky_message {
             set row [$messagestore rowByOwnId $chatJid $targetId]
             if {$row ne ""} { set ts [dict get $row timestamp] }
         }
+        # A room keeping no archive stamps no stanza-id: its markers name
+        # the id the message's sender gave it (since 1.3.0).
+        if {$ts eq ""} { set ts [$messagestore unstampedIdTs $chatJid $targetId] }
         if {$ts eq ""} return
         # When they read: the marker's own time (Classify's stamp: the
         # archive's or XEP-0203's, else its arrival), since 1.2.22.
@@ -10237,7 +10240,9 @@ tacky::type tacky_message {
 
     # Since 1.2.20 (the user, 2026-11-18, bringing back 1.1.14's), a room
     # read up to $ts tells the room so: one groupchat `displayed` marker
-    # (XEP-0333 §5) naming, by the stanza-id the room gave it, the newest
+    # (XEP-0333 §5) naming, by the stanza-id the room gave it (since 1.3.0
+    # in a room keeping no archive, which gives none, by the id its sender
+    # gave it: inboundMarkIds), the newest
     # message at or before the read point that is not ours and asked for
     # markers (<markable/>; XEP-0333 §4: one that did not MUST NOT be
     # marked), looking back over at most RoomMarkLookback messages past
@@ -10286,7 +10291,7 @@ tacky::type tacky_message {
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
         if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
         set found ""
-        foreach c [$messagestore inboundServerIds $chatJid $ts $RoomMarkLookback] {
+        foreach c [$messagestore inboundMarkIds $chatJid $ts $RoomMarkLookback] {
             lassign $c serverId at xml
             if {[RowMarkable [dict create raw_xml $xml]]} {
                 set found $c
