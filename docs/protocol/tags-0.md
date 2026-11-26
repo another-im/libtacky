@@ -88,9 +88,9 @@ other devices through each account's node.
   rules' channels unless those rules take them.
 - Since 1.3.0-rc5 Default (§3c): a tag with `<auto>default</auto>`.
   An older version drops the `auto` value it does not know and shows
-  Default as a workspace of its own; when it saves the list again the tag
-  goes without `auto`, and a newer device then takes it as any other
-  workspace (only the id says it was Default).
+  Default as a workspace of its own, named `Chats`; when it saves the
+  list again the tag goes without `auto`, and a newer device then takes
+  it as any other workspace (only the id says it was Default).
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -307,7 +307,7 @@ verb on an installation (setting `workspaces_default`, `1` since) makes
 Default, a tag of every chat of every account:
 
 ```xml
-<tag id='t7505d64a' name='Default' ts='1'><auto>default</auto></tag>
+<tag id='t7505d64a' name='Chats' ts='1'><auto>default</auto></tag>
 ```
 
 - Its id is `t` and the first 8 hex digits of SHA-1(`default`), the same
@@ -325,8 +325,11 @@ Default, a tag of every chat of every account:
   back, stamped as a change (newer than the removals that emptied it).
 - A removed Default is not written as `<gone/>`: its `<removed/>` keeps it
   away. `ensure` and `dismiss` refuse `-auto default`; `set` keeps the key.
-- The name is `Default`; a host may draw that name in the user's language
-  until the user renames it.
+- The name is `Chats`; a host may draw that name in the user's language
+  until the user renames it. The 1.3.0-rc5 development builds named it
+  `Default`: a tag with `<auto>default</auto>` read under that name and
+  stamped `1` (never changed) is taken as `Chats`, and goes up so with
+  the list's next change.
 
 ### 3d. Appearance (since 1.3.0)
 

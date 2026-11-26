@@ -191,7 +191,9 @@ package require sha1
 # dismiss, a list from another device) gets Default back. A removed
 # Default is not remembered as gone (Gone): its removal stamp keeps it
 # away. A version before 1.3.0-rc5 drops the `auto` it does not know and
-# shows Default as a workspace of its own like any other.
+# shows Default as a workspace of its own like any other. It is named
+# Chats; one read under its first name, Default, never changed (its
+# stamp 1), is Chats too (Parse).
 #
 # A workspace's category rules (since 1.3.0-rc4): `room_categories`, a
 # list of {acc A room R categories {C ..}}, a MUX room on an account and
@@ -219,6 +221,9 @@ tacky::type tacky_tags {
     typevariable ACTIVE_KEY tags_active
     # 1 once a host of workspaces ran here: Default made, and kept (since 1.3.0-rc5).
     typevariable DEFAULT_KEY workspaces_default
+    # Default's name; a host may draw it in the user's language until the
+    # user renames it (tags-0.md §3c).
+    typevariable DEFAULT_NAME Chats
     # id name filter, in the order the hosts draw them.
     typevariable BUILTIN {
         all        {All chats}   {}
@@ -431,7 +436,7 @@ tacky::type tacky_tags {
         }
         set id [DefaultId]
         if {[$self CustomIndex $id] >= 0} { return 0 }
-        set Custom [linsert $Custom 0 [dict create id $id name Default filter {auto default}]]
+        set Custom [linsert $Custom 0 [dict create id $id name $DEFAULT_NAME filter {auto default}]]
         dict unset Removed $id
         set at [lsearch -exact $Gone default]
         if {$at >= 0} { set Gone [lreplace $Gone $at $at] }
@@ -1608,8 +1613,16 @@ tacky::type tacky_tags {
                 }
                 if {[dict size $out1]} { dict set filter ${key}_accounts $out1 }
             }
+            set filter [$self Normalize $filter 0]
+            # Default's first name (1.3.0-rc5 development builds) reads as
+            # today's when never changed, its stamp still 1: Chats (§3c). A
+            # name the user gave it, Default too, is kept.
+            if {$name eq "Default" && [xsearch $tagNode -get @ts] eq "1"
+                    && [dict exists $filter auto] && [dict get $filter auto] eq "default"} {
+                set name $DEFAULT_NAME
+            }
             lappend seen $id
-            lappend out [dict create id $id name $name filter [$self Normalize $filter 0]]
+            lappend out [dict create id $id name $name filter $filter]
         }
         return $out
     }
