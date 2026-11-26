@@ -200,7 +200,15 @@ welcome brings, or later, open as any other; those of an earlier epoch
 cannot, by design (MLS gives a joiner no key of an epoch before it), and
 are counted as below. A welcome refused or not joined ends the wait for
 what comes after it; what is kept when the wait ends unanswered is the
-sender's line marked unreadable, as below.
+sender's line marked unreadable, as below. A device that holds a group
+for the room which cannot open a message (of a later epoch, or the
+group is a stale one) keeps it the same way while a welcome may be on
+its way to it -- it said `rejoin` less than 2 minutes ago, or a welcome
+to the room is waiting or being looked at -- and reads it in the group
+the welcome brings; one whose wait ends is counted as below. What is
+kept lives in the process: after a restart the room's archive hands it
+over again, and a device that expected a welcome when it stopped (in the
+10 minutes before) keeps it again for the full time.
 
 Our own message to a room MLS seals is stored marked `mls` as well; one
 that waited for the group and goes in the clear after all (`disable`
@@ -320,9 +328,17 @@ them, `device` its OMEMO device id:
   The next speaker adds it, if its JID has an affiliation and it passes
   §3.1, removing in the same commit a leaf of that device if one is left
   (a device that says hello holds no group, so that leaf is one whose
-  welcome never opened). A hello from a device a commit added less than
-  2 minutes ago is its seeing that commit before its welcome, and is not
-  acted on; it says hello again if the welcome does not open. A hello is
+  welcome never opened). A hello said less than 2 minutes after a commit
+  added its device is its seeing that commit before its welcome, and is
+  not acted on; it says hello again if the welcome does not open. The
+  time is the hello's own (the archive's stamp for the archive's copy),
+  so a copy the archive hands over later (a page of history read back)
+  is weighed as it was then. The first hello such a device says after the
+  add is taken so too however late it arrives (a server that held it
+  back, a stream resumed late): a device whose welcome did not open says
+  hello again, and that one is acted on. A device taken out since that
+  add (its `leave`, a member's removal) is no longer one it added: its
+  hello is acted on at once. A hello is
   answered by the first commit that applies after it, whoever made it
   (its committer saw the same hellos, in the room's order), and a device
   that joins by a welcome takes the hellos it saw before as answered by
@@ -340,6 +356,11 @@ them, `device` its OMEMO device id:
 - `leave`: a device that turned MLS off for the room says it, then sends
   in the clear. The next speaker removes its leaf and does not add it back
   until it says `hello`.
+
+A marker the archive hands over again that was said before a commit the
+device applied since (or before the welcome it joined by) was answered by
+it and is not acted on again: a `hello` or `rejoin` would take a working
+member out, an old `leave` one that came back.
 
 A reader takes the marker's JID from the room (as in §3.3), never from the
 marker; `device` names a device of that JID only, so an occupant can steer
@@ -379,7 +400,12 @@ back and counts. The pending commit and the welcomes it owes are kept
 across a restart, so the room's echo still counts and the welcomes go.
 A commit the room does not hand back (lost on the way) is written again,
 the same bytes, after 30 s, 1, 2, 4 and 8 minutes; then it is dropped
-and its change made again. What the user sends while a commit is
+and its change made again. A commit is written only while the device is
+in the room: one made or kept over a restart before the room answered
+the join goes at the room's self-presence (status 110), the waits
+counted from then, since the room bounces what an occupant-to-be sends
+and the next copy would go a whole wait later, past the minute the new
+device keeps what comes before its welcome (§3.3). What the user sends while a commit is
 pending, or before the group exists, waits and goes out sealed
 afterwards. Messages of up to
 8 past epochs still open.
@@ -496,6 +522,13 @@ epoch the others are past, and its welcome is one they did not ask for.
 - A message to a room MLS is on for waits while the device holds no group
   (until a welcome, or `disable`), with no event saying so and no time
   limit.
+- A message kept for a welcome (§3.3) that is taken more than 60 seconds
+  after the message came stays the sender's line marked unreadable: the
+  welcome does not open it again, nor does a restart (the archive's copy
+  is no longer kept), nor the history relay (which hands over only
+  messages of an epoch before the device joined). The ciphertext is not
+  kept past the wait. A member's message of the welcome's epoch said in
+  that minute is lost on the new device so.
 - An `enable` that waited 2 minutes for a welcome in vain makes a group
   (§3.8) even when the room's group exists and its members were only
   silent; the two meet again when one of them speaks (`rejoin`, §3.5).
