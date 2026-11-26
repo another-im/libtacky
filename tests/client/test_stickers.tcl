@@ -1431,9 +1431,9 @@ test stickers-catalogue-retry-is-cancelled-with-the-module \
             st_answer [st_last_iq items] error {
                 j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
             }
-            set waiting [llength [lsearch -all -regexp [lmap a [after info] { lindex [after info $a] 0 }] {Catalogue(Retry|Page)}]]
+            set waiting [llength [lsearch -all -regexp [lmap a [tacky::clock after info] { lindex [tacky::clock after info $a] 0 }] {Catalogue(Retry|Page)}]]
             ::st_l5 destroy
-            set left [llength [lsearch -all -regexp [lmap a [after info] { lindex [after info $a] 0 }] {Catalogue(Retry|Page)}]]
+            set left [llength [lsearch -all -regexp [lmap a [tacky::clock after info] { lindex [tacky::clock after info $a] 0 }] {Catalogue(Retry|Page)}]]
             after 120 {set ::st_tick 1}
             vwait ::st_tick
         } finally {

@@ -2370,11 +2370,11 @@ test groupcall-teardown-cancels-pending-timers {destroying the module leaves no 
         c.groupcall join -jid other@muc.example.com
         set gc [c.groupcall info vars Rooms]
         set ns [namespace qualifiers $gc]
-        set before [llength [lmap id [after info] {
-            if {[lindex [after info $id] 0 0] ne "${ns}::my"} continue; set id}]]
+        set before [llength [lmap id [tacky::clock after info] {
+            if {[lindex [tacky::clock after info $id] 0 0] ne "${ns}::my"} continue; set id}]]
         c.groupcall destroy
-        set after_ [llength [lmap id [after info] {
-            if {[lindex [after info $id] 0 0] ne "${ns}::my"} continue; set id}]]
+        set after_ [llength [lmap id [tacky::clock after info] {
+            if {[lindex [tacky::clock after info $id] 0 0] ne "${ns}::my"} continue; set id}]]
         list [expr {$before > 0}] $after_
     } -result {1 0}
 

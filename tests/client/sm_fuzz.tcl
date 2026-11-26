@@ -101,45 +101,20 @@ proc behind {a b} { expr {[ahead $a $b] >= 0x80000000} }
 
 # --- virtual time -----------------------------------------------------------
 #
-# The session's clock is mock_stream's; every `after` of a positive delay
-# waits on it and fires as sim::advance passes it. `after 0` and `after
+# The process's clock (tacky::clock), frozen by mock_stream's virtual mode:
+# the session's `now`, its wall clock and every library timer of a positive
+# delay wait on it. sim::advance moves it from one timer's time to the next
+# (mockstream::advance runs the timers due and lets the session look at its
+# deadlines), the server taking its turn after each. `after 0` and `after
 # idle` stay real: `update` runs them.
-
-namespace eval vt { variable timers {}; variable seq 0; variable on 0 }
-rename ::after ::_smRealAfter
-proc ::after {args} {
-    if {$::vt::on} {
-        set a0 [lindex $args 0]
-        if {[string is entier -strict $a0] && $a0 > 0 && [llength $args] > 1} {
-            set id vafter#[incr ::vt::seq]
-            dict set ::vt::timers $id [list [expr {[mockstream::Now] + $a0}] $::vt::seq \
-                [concat {*}[lrange $args 1 end]]]
-            return $id
-        }
-        if {$a0 eq "cancel" && [llength $args] == 2 && [dict exists $::vt::timers [lindex $args 1]]} {
-            dict unset ::vt::timers [lindex $args 1]
-            return
-        }
-    }
-    tailcall ::_smRealAfter {*}$args
-}
 
 proc sim::advance {ms} {
     set target [expr {[mockstream::Now] + $ms}]
     while 1 {
-        set best ""
-        dict for {id t} $::vt::timers {
-            lassign $t due seq
-            if {$due > $target} continue
-            if {$best eq "" || $due < [lindex $bt 0] || ($due == [lindex $bt 0] && $seq < [lindex $bt 1])} {
-                set best $id; set bt $t
-            }
-        }
-        if {$best eq ""} break
-        dict unset ::vt::timers $best
-        set step [expr {[lindex $bt 0] - [mockstream::Now]}]
-        if {$step > 0} { mockstream::advance $step }
-        if {[catch {uplevel #0 [lindex $bt 2]} err]} { fail error "timer: $err" }
+        set due ""
+        foreach {token at} [tacky::clock pending] { set due [expr {$at - $::mockstream::Epoch}]; break }
+        if {$due eq "" || $due > $target} break
+        mockstream::advance [expr {max(0, $due - [mockstream::Now])}]
         pump
     }
     set step [expr {$target - [mockstream::Now]}]
@@ -980,7 +955,8 @@ proc sim::reset {seed} {
     set ::model::seq 0
     set ::model::hostState up
     set ::model::resumedStream 0
-    set ::vt::timers {}
+    # Each seed from the same moment, with no timer of the last one.
+    tacky::clock thaw -drop
     say "seed $seed profile $::srv::profile wrap $::srv::wrapAt"
 }
 
@@ -1012,7 +988,6 @@ proc sim::run {seed nEvents} {
     mockstream::install
     mockstream::clock virtual
     mockstream::orphans
-    set ::vt::on 1
     set S [tacky::xmpp::session::open -command ::model::OnEvent]
     set ::model::S $S
     tacky::xmpp::session::configure $S -domain example.test -host 127.0.0.1 -port 1 \
@@ -1132,7 +1107,6 @@ proc sim::seed {seed nEvents {opts {}}} {
     if {[catch {sim::run $seed $nEvents} err]} {
         sim::fail error "run: $err [string range $::errorInfo 0 600]"
     }
-    set ::vt::on 0
     return $::sim::findings
 }
 

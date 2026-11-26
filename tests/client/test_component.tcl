@@ -113,8 +113,8 @@ set ::DYING_MS $::tacky::xmpp::session::stream::DYING_MS
 # script ends with the session's name (`... Deliver $S`) is seen too.
 proc leftTimers {H S} {
     set left {}
-    foreach a [after info] {
-        set script [lindex [after info $a] 0]
+    foreach a [tacky::clock after info] {
+        set script [lindex [tacky::clock after info $a] 0]
         if {[catch {llength $script}]} { lappend left $script; continue }
         if {[lsearch -exact $script $H] >= 0 || [lsearch -exact $script $S] >= 0} {
             lappend left $script
@@ -640,7 +640,7 @@ test component-destroy-leaves-no-timer {destroy with a request pending and event
         [catch {tacky::xmpp::component status $H} e] $e
 } -result {{} {} 0 1 {no such component: tackycomponent*}} -match glob
 
-test component-destroy-before-connect-leaves-no-timer-at-once {destroy of a component that never dialled drops its session at once, leaving nothing in after info} {*}$common -body {
+test component-destroy-before-connect-leaves-no-timer-at-once {destroy of a component that never dialled drops its session at once, leaving nothing in tacky::clock after info} {*}$common -body {
     mk
     set H $::H
     set S [::tacky::xmpp::component::Get $H session]

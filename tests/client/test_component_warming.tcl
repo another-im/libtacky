@@ -409,8 +409,8 @@ test warming-destroy-leaves-no-replay-timer {destroy right after warming H 0 wit
     tacky::xmpp::component destroy $h
     set ::H ""
     set left {}
-    foreach a [after info] {
-        set s [lindex [after info $a] 0]
+    foreach a [tacky::clock after info] {
+        set s [lindex [tacky::clock after info $a] 0]
         if {[string match "*Fire $h *" $s]} { lappend left $s }
     }
     set left

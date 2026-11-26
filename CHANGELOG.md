@@ -153,6 +153,11 @@ Tcl
   `seconds` or a timer of Tcl's `after` under `tacky/` outside
   `tacky/core/clock.tcl`. `tacky::clock after info` and `after cancel`
   of a script know the timers of a frozen clock as Tcl's do.
+- The suites keep virtual time by `tacky::clock` alone: mock_stream's
+  virtual mode freezes it and reads the session's monotonic and wall
+  clocks from it (`mockstream::jump` moves it without running anything),
+  and sm_fuzz, muc_fuzz and test_omemo_devices no longer rename Tcl's
+  `after` and `clock`.
 
 ## 1.3.0-rc4 — 2026-11-24
 

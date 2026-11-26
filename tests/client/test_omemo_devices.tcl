@@ -50,7 +50,7 @@ proc ::test::omdev::cleanup {} {
     set ::xmpp::client::omemo::DOMAIN_DOWN_MS 600000
     set ::xmpp::client::omemo::DOMAIN_VOTE_BURST_MS 3000
     ::test::omdev::realDraws
-    ::test::omdev::realTime
+    tacky::clock thaw -drop
 }
 
 # Have the device id draws come out as $ids, in order (a draw past them is
@@ -102,64 +102,16 @@ proc ::test::omdev::pause {ms} {
 # measured them against the wall clock, with the server's answers paced by
 # real pauses, failed about one run in three on a loaded machine: a 50 ms
 # pause that took 300 ms put the fetches past a deadline they would never
-# reach in the time the test meant. Once virtualDeadlines is called, an
-# `after` whose script is the module's OnBundleFetchTimeout is kept here
-# instead of in the event loop (and so is its cancel); every other `after`
-# is the real one. advance moves the clock and runs the deadlines it passed,
-# in the order they fall due. realTime (in cleanup) puts `after` back.
-# $patterns (globs on the `after` script) name the timers kept: the
-# deadlines by default, the device list retries (FetchDevicelist) too where
-# a test waits for one.
-proc ::test::omdev::virtualDeadlines {{patterns {*OnBundleFetchTimeout*}}} {
-    if {[info commands ::test::omdev::realAfter] ne ""} return
-    set ::test::omdev::vpatterns $patterns
-    set ::test::omdev::now 0
-    set ::test::omdev::vseq 0
-    set ::test::omdev::vtimers [dict create]
-    rename ::after ::test::omdev::realAfter
-    proc ::after {args} {
-        if {[llength $args] == 2 && [string is integer -strict [lindex $args 0]]
-                && [lsearch -exact [lmap pat $::test::omdev::vpatterns {
-                    string match $pat [lindex $args 1]
-                }] 1] >= 0} {
-            set tok vafter#[incr ::test::omdev::vseq]
-            dict set ::test::omdev::vtimers $tok \
-                [list [expr {$::test::omdev::now + [lindex $args 0]}] [lindex $args 1]]
-            return $tok
-        }
-        if {[lindex $args 0] eq "cancel" && [llength $args] == 2
-                && [dict exists $::test::omdev::vtimers [lindex $args 1]]} {
-            dict unset ::test::omdev::vtimers [lindex $args 1]
-            return
-        }
-        uplevel 1 [list ::test::omdev::realAfter {*}$args]
-    }
-}
-proc ::test::omdev::realTime {} {
-    if {[info commands ::test::omdev::realAfter] eq ""} return
-    rename ::after {}
-    rename ::test::omdev::realAfter ::after
-    unset -nocomplain ::test::omdev::vtimers
+# reach in the time the test meant. virtualDeadlines freezes the process's
+# clock (tacky::clock), so every timer of the library (the fetch deadlines,
+# the device list retries) waits on it; advance moves it and runs the timers
+# it passed, in the order they fall due. The fixture thaws it.
+proc ::test::omdev::virtualDeadlines {} {
+    if {![tacky::clock frozen]} { tacky::clock freeze }
 }
 proc ::test::omdev::advance {ms} {
     update
-    set until [expr {$::test::omdev::now + $ms}]
-    while 1 {
-        set next ""
-        dict for {tok t} $::test::omdev::vtimers {
-            lassign $t due
-            if {$due <= $until && ($next eq "" || $due < [lindex $nextT 0])} {
-                set next $tok
-                set nextT $t
-            }
-        }
-        if {$next eq ""} break
-        dict unset ::test::omdev::vtimers $next
-        set ::test::omdev::now [lindex $nextT 0]
-        uplevel #0 [lindex $nextT 1]
-        update
-    }
-    set ::test::omdev::now $until
+    tacky::clock advance $ms
 }
 
 # Written IQ fetches (pubsub items) of $node, to $jid.
@@ -343,7 +295,7 @@ test omemo-devicelist-event-from-our-account-still-counts {our own account's eve
 proc ::test::omdev::slowServe {n ms rounds} {
     variable JBARE
     # A deadline set before this would still run on the wall clock.
-    if {[info commands ::test::omdev::realAfter] eq ""} {
+    if {![tacky::clock frozen]} {
         error "slowServe: call virtualDeadlines before the first fetch"
     }
     set ::test::omdev::peak 0
@@ -887,7 +839,7 @@ test omemo-new-device-own-list-is-asked-for-again-until-it-is-read {the list the
         # ran out before the unmute on a loaded machine, the fetch went to the
         # muted node and was never answered, so no retry followed it (27 of
         # 240 runs under load).
-        ::test::omdev::virtualDeadlines {*OnBundleFetchTimeout* *FetchDevicelist*}
+        ::test::omdev::virtualDeadlines
         set ::xmpp::client::omemo::LIST_RETRY_MS 30
         lassign [::test::omdev::newDeviceWithUnreadList] p fetches
         srv unmute [::test::omdev::dnode $p]

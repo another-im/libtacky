@@ -86,8 +86,8 @@ set ::DYING_MS $::tacky::xmpp::session::stream::DYING_MS
 # the script taken as a list, so `... Deliver $S` is seen too.
 proc leftTimers {H S} {
     set left {}
-    foreach a [after info] {
-        set script [lindex [after info $a] 0]
+    foreach a [tacky::clock after info] {
+        set script [lindex [tacky::clock after info $a] 0]
         if {[catch {llength $script}]} { lappend left $script; continue }
         if {[lsearch -exact $script $H] >= 0 || [lsearch -exact $script $S] >= 0} {
             lappend left $script

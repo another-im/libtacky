@@ -436,8 +436,8 @@ test lease-destroy-leaves-no-timer {destroy cancels the lease's step and event t
     step $l
     tacky::xmpp::component::lease destroy $l
     set left {}
-    foreach a [after info] {
-        if {[string match "*lease::* $l*" [lindex [after info $a] 0]]} { lappend left $a }
+    foreach a [tacky::clock after info] {
+        if {[string match "*lease::* $l*" [lindex [tacky::clock after info $a] 0]]} { lappend left $a }
     }
     list $left [catch {tacky::xmpp::component::lease status $l} e] [expr {$e eq "no such lease: $l"}]
 } -result {{} 1 1}

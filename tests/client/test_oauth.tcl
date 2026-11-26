@@ -474,12 +474,12 @@ tacky_test oauth-destroy-cancels-the-sign-in-timer {a sign-in still under way wh
     -body {
         tacky account add -acc o@example.com -password secret
         begin o@example.com
-        set before [llength [lsearch -all -glob [lmap t [after info] {after info $t}] *OAuthFail*]]
+        set before [llength [lsearch -all -glob [lmap t [tacky::clock after info] {tacky::clock after info $t}] *OAuthFail*]]
         tacky destroy
         # The fixture's undo still says `tacky destroy`: a stand-in that
         # takes that one call and goes.
         proc ::tacky {args} { rename ::tacky {} }
-        list $before [llength [lsearch -all -glob [lmap t [after info] {after info $t}] *OAuthFail*]]
+        list $before [llength [lsearch -all -glob [lmap t [tacky::clock after info] {tacky::clock after info $t}] *OAuthFail*]]
     } -result {1 0}
 
 tacky_test oauth-remove-drops-the-sign-in-under-way {an account removed while a sign-in is under way is not made again by a later oauth_finish} \

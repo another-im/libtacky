@@ -1230,7 +1230,7 @@ test calls-archive-a-call-still-ringing-rings-for-what-is-left {a propose the ar
             c.conn clear
             c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-ar5 $::PEER] 3]]
             set rang [list [calls_jmi_sent [calls_last_written]] [lindex [calls_events] end 0]]
-            set left [expr {[lindex [after info [dict get [calls_state] tk-ar5 ring_timer]] 0] ne ""}]
+            set left [expr {[lindex [tacky::clock after info [dict get [calls_state] tk-ar5 ring_timer]] 0] ne ""}]
             # The timer's remaining time is not readable; the ring ends
             # within the second left, not after a fresh four.
             after 1500 {set ::waited 1}; vwait ::waited

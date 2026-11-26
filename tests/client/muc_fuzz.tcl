@@ -86,10 +86,6 @@ set ::NS_ST urn:ietf:params:xml:ns:xmpp-stanzas
 
 namespace eval sim {
     variable epoch 1767225600000000
-    variable now $epoch
-    variable virtual 0
-    variable timers {}
-    variable afterSeq 0
     variable findings {}
     variable log {}
     variable verbose 0
@@ -112,77 +108,25 @@ namespace eval sim {
 
 # --- virtual time ---------------------------------------------------------
 #
-# The clock moves only as the model says; every `after` of a positive delay
-# waits on it (sim::advance fires what falls due). `after 0` and `after
-# idle` stay real: they are "soon", and `update` runs them.
+# The process's clock (tacky::clock), frozen at the epoch for each seed: it
+# moves only as the model says, and every library timer of a positive delay
+# waits on it. sim::advance moves it from one timer's time to the next (a
+# timer's error goes to bgerror), the server answering after each. `after
+# 0` and `after idle` stay real: they are "soon", and `update` runs them.
 
-rename ::clock ::_realclock
-proc ::clock {sub args} {
-    switch -- $sub {
-        microseconds { incr ::sim::now }
-        milliseconds { expr {[incr ::sim::now] / 1000} }
-        seconds { expr {[incr ::sim::now] / 1000000} }
-        default { tailcall ::_realclock $sub {*}$args }
-    }
-}
-
-rename ::after ::_simRealAfter
-proc ::after {args} {
-    if {$::sim::virtual} {
-        set a0 [lindex $args 0]
-        if {[string is entier -strict $a0] && $a0 > 0 && [llength $args] > 1} {
-            set id vafter#[incr ::sim::afterSeq]
-            dict set ::sim::timers $id [list \
-                [expr {$::sim::now / 1000 + $a0}] $::sim::afterSeq \
-                [concat {*}[lrange $args 1 end]]]
-            return $id
-        }
-        if {$a0 eq "cancel" && [llength $args] > 1} {
-            set rest [lrange $args 1 end]
-            if {[llength $rest] == 1 && [dict exists $::sim::timers [lindex $rest 0]]} {
-                dict unset ::sim::timers [lindex $rest 0]
-                return
-            }
-            set script [concat {*}$rest]
-            dict for {id t} $::sim::timers {
-                if {[lindex $t 2] eq $script} { dict unset ::sim::timers $id; return }
-            }
-        }
-        if {$a0 eq "info" && [llength $args] == 2
-                && [dict exists $::sim::timers [lindex $args 1]]} {
-            return [list [lindex [dict get $::sim::timers [lindex $args 1]] 2] timer]
-        }
-    }
-    tailcall ::_simRealAfter {*}$args
-}
-
-# Move the clock on by $ms, firing each timer as it falls due, in order.
 proc sim::advance {ms} {
-    variable now; variable timers
-    set target [expr {$now + $ms * 1000}]
+    set target [expr {[tacky::clock milliseconds] + $ms}]
     while 1 {
-        set best ""
-        dict for {id t} $timers {
-            lassign $t due seq
-            if {$due * 1000 > $target} continue
-            if {$best eq "" || $due < [lindex $bt 0]
-                    || ($due == [lindex $bt 0] && $seq < [lindex $bt 1])} {
-                set best $id; set bt $t
-            }
-        }
-        if {$best eq ""} break
-        dict unset timers $best
-        set now [expr {max($now, [lindex $bt 0] * 1000)}]
-        if {[catch {uplevel #0 [lindex $bt 2]} err]} {
-            if {[string match "Could not save bookmark*" $err] || [string match "Could not remove bookmark*" $err]} {
-                say "  bookmarks error told the host: $err"
-            } else { fail error "timer: $err" }
-        }
+        set due ""
+        foreach {token at} [tacky::clock pending] { set due $at; break }
+        if {$due eq "" || $due > $target} break
+        tacky::clock advance [expr {max(0, $due - [tacky::clock milliseconds])}]
         # The network is fast against the clock's steps: what the timer
         # wrote is answered before the next one falls due.
         pump 1
     }
-    set now [expr {max($now, $target)}]
+    set step [expr {$target - [tacky::clock milliseconds]}]
+    if {$step > 0} { tacky::clock advance $step }
 }
 
 # --- stanzas ----------------------------------------------------------------
@@ -1647,7 +1591,7 @@ proc sim::nextEvent {} {
 }
 
 proc sim::reset {seed} {
-    variable srv; variable now; variable epoch
+    variable srv; variable epoch
     array unset srv *
     variable c2s {}
     variable s2c {}
@@ -1664,7 +1608,8 @@ proc sim::reset {seed} {
     variable evJoined; array unset evJoined *
     variable nickPending; array unset nickPending *
     variable pingNA {}
-    set now $epoch
+    tacky::clock thaw -drop
+    tacky::clock freeze $epoch
     srand $seed
     # A non-occupant's presence without <x/>: kicked (333, the spec since
     # 1.32), joined (groupchat 1.0), or ignored.
@@ -1755,7 +1700,7 @@ proc sim::settle {} {
 proc sim::run {seed nEvents} {
     variable autoAnswer; variable mode; variable srv; variable joinAnswers
     reset $seed
-    set ::tacky_muc::MonoCmd {clock milliseconds}
+    set ::tacky_muc::MonoCmd {tacky::clock milliseconds}
     cl bus subscribe ::sim <Disconnect> [list sim::onEvent <Disconnect>]
     foreach e {<Joined> <Left> <Destroyed> <Presence> <Unavailable> <NickChanged>} {
         cl bus subscribe ::sim muc:$e [list sim::onEvent $e]
@@ -1797,7 +1742,6 @@ proc sim::seed {seed nEvents {opts {}}} {
     set ::sim::opts [dict merge {-rejoin 1 -nickout 1 -profile mixed -bookmarks 0} $opts]
     set tenv [tacky_env -mock conn -account $::ACC]
     uplevel #0 [dict get $tenv -setup]
-    set ::sim::virtual 1
     if {[catch {sim::run $seed $nEvents} err]} {
         sim::fail error "run: $err [string range $::errorInfo 0 600]"
     }
@@ -1808,8 +1752,7 @@ proc sim::seed {seed nEvents {opts {}}} {
         if {$::sim::verbose} { puts "FAULT [dict get $f trace]" }
     }
     catch {$::_client bus unsubscribe ::sim}
-    set ::sim::virtual 0
-    set ::sim::timers {}
+    tacky::clock thaw -drop
     uplevel #0 [dict get $tenv -cleanup]
     return $::sim::findings
 }

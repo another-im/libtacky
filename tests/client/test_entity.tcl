@@ -377,15 +377,15 @@ test entity-after-and-cancel {after runs its script once at global level; cancel
     list $::fired [llength [lsearch -all [logs error] "*timer boom*"]]
 } -result {a 1}
 
-test entity-timers-go-with-destroy {destroy cancels the entity's timers: none is left in after info and none fires} {*}$common -body {
+test entity-timers-go-with-destroy {destroy cancels the entity's timers: none is left in tacky::clock after info and none fires} {*}$common -body {
     mk
     set ::fired 0
     $::E after 100 {incr ::fired}
     $::E after 60000 {incr ::fired}
     set E $::E
     tacky::xmpp::component destroy $::H
-    set left [lmap a [after info] {
-        set s [lindex [after info $a] 0]
+    set left [lmap a [tacky::clock after info] {
+        set s [lindex [tacky::clock after info $a] 0]
         if {[string match *entity* $s]} { set s } else continue
     }]
     settle 200
@@ -518,9 +518,9 @@ test entity-client-after-cancel-and-destroy {the client's after runs its script 
     c cancel bogus
     settle 80
     c after 60000 {lappend ::fired late}
-    set before [llength [lmap a [after info] { if {[string match *FireTimer* [lindex [after info $a] 0]]} { set a } else continue }]]
+    set before [llength [lmap a [tacky::clock after info] { if {[string match *FireTimer* [lindex [tacky::clock after info $a] 0]]} { set a } else continue }]]
     c destroy
-    set after_ [llength [lmap a [after info] { if {[string match *FireTimer* [lindex [after info $a] 0]]} { set a } else continue }]]
+    set after_ [llength [lmap a [tacky::clock after info] { if {[string match *FireTimer* [lindex [tacky::clock after info $a] 0]]} { set a } else continue }]]
     tacky_client c -host test.example.com -port 5222 -username user -password pass -resource res
     list $::fired $before $after_
 } -result {a 1 0}
