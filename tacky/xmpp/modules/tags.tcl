@@ -173,6 +173,21 @@ package require sha1
 # before 1.3.0-rc1 that saves the list drops it, and the workspace shows
 # the account lists' pins again). There is no limit on how many.
 #
+# The Default workspace (since 1.3.0-rc5): a host of workspaces always
+# has one at least. The first `workspaces` verb on an installation (the
+# installation setting workspaces_default, 1 since) makes Default -- every
+# chat of every account, `auto default`, the id `t` and the first 8 hex
+# digits of the SHA-1 of `default` on every device -- first among the
+# workspaces the user had, and puts it in front where the built-in `all`
+# was (a 0.9 beta's Everything). Its own stamp is 1, older than any
+# change: a rename or a removal made on any device wins over a Default
+# another one makes. From then on (EnsureDefault) the last workspace cannot
+# be removed by the user, and a list left empty otherwise (a room left, a
+# dismiss, a list from another device) gets Default back. A removed
+# Default is not remembered as gone (Gone): its removal stamp keeps it
+# away. A version before 1.3.0-rc5 drops the `auto` it does not know and
+# shows Default as a workspace of its own like any other.
+#
 # A workspace's category rules (since 1.3.0-rc4): `room_categories`, a
 # list of {acc A room R categories {C ..}}, a MUX room on an account and
 # headings of its channel list (the space node's channel `category`). A
@@ -197,6 +212,8 @@ tacky::type tacky_tags {
     typevariable CUSTOM_KEY tags_custom
     typevariable TS_KEY tags_ts
     typevariable ACTIVE_KEY tags_active
+    # 1 once a host of workspaces ran here: Default made, and kept (since 1.3.0-rc5).
+    typevariable DEFAULT_KEY workspaces_default
     # id name filter, in the order the hosts draw them.
     typevariable BUILTIN {
         all        {All chats}   {}
@@ -234,6 +251,8 @@ tacky::type tacky_tags {
     variable Last {}
     # The synced tags list of every live account (attach/detach; chatlist.tcl).
     variable Agents {}
+    # 1 while the installation keeps a workspace at least (DEFAULT_KEY).
+    variable Floor 0
 
     constructor args {
         $self configurelist $args
@@ -280,12 +299,19 @@ tacky::type tacky_tags {
         return [$self ActiveId]
     }
 
-    # The chosen id while it names a tag, `all` otherwise (a custom tag
-    # removed on another device, say).
+    # The chosen id while it names a tag, otherwise (a custom tag removed
+    # on another device, say) the fallback.
     method ActiveId {} {
         set id [$self Setting $ACTIVE_KEY]
-        if {$id eq "" || [$self Find $id] eq ""} { return all }
+        if {$id eq "" || [$self Find $id] eq ""} { return [$self Fallback] }
         return $id
+    }
+
+    # What stands in front when the chosen tag is gone: `all`, or with
+    # workspaces kept (Floor) the first of them.
+    method Fallback {} {
+        if {$Floor && [llength $Custom]} { return [dict get [lindex $Custom 0] id] }
+        return all
     }
 
     tackymethod select {args} {
@@ -357,17 +383,81 @@ tacky::type tacky_tags {
         if {[IsBuiltin $id]} { error "a built-in tag cannot be removed: $id" }
         set at [$self CustomIndex $id]
         if {$at < 0} { error "no such tag: $id" }
+        set gone [AsBool $opts(-gone)]
+        # The last workspace stays (since 1.3.0-rc5): the user removes it
+        # only while another one is there; one its cause went from (a room
+        # left: -gone 0) goes, and Default comes back in its place.
+        if {$Floor && $gone && [llength $Custom] == 1} {
+            error "the last workspace cannot be removed: $id"
+        }
         # An auto workspace removed by the user is not made again; one its
-        # cause went from (a room left: -gone 0) may be.
+        # cause went from (a room left: -gone 0) may be. Default is kept
+        # away by its removal's stamp alone.
         set f [dict get [lindex $Custom $at] filter]
-        if {[dict exists $f auto] && [AsBool $opts(-gone)] && [dict get $f auto] ni $Gone} {
+        if {[dict exists $f auto] && $gone && [dict get $f auto] ni [concat $Gone default]} {
             lappend Gone [dict get $f auto]
         }
         set Custom [lreplace $Custom $at $at]
         set active [$self Setting $ACTIVE_KEY]
-        if {$active eq $id} { $backend setting set -key $ACTIVE_KEY -value all }
+        if {$active eq $id} { $backend setting set -key $ACTIVE_KEY -value [$self Fallback] }
         $self Changed
+        $self EnsureDefault 0
         return ""
+    }
+
+    # Default (the module header), made when there is none and $migrate
+    # (the first `workspaces` verb here) or the list is empty while the
+    # installation keeps one (Floor). Made by the first verb its own stamp
+    # is 1, so what any device did to it wins; made again for a list left
+    # empty it is a change like any other, newer than the removals that
+    # emptied it. A list stamped before goes up with it; a list never
+    # written (a new installation) stays unwritten, so a device's first
+    # read takes the node's list as newer and merges Default into it. 1
+    # when made.
+    method EnsureDefault {migrate} {
+        if {!$Floor} { return 0 }
+        if {!$migrate && [llength $Custom]} { return 0 }
+        foreach t $Custom {
+            if {[dict exists $t filter auto] && [dict get $t filter auto] eq "default"} { return 0 }
+        }
+        set id [DefaultId]
+        if {[$self CustomIndex $id] >= 0} { return 0 }
+        set Custom [linsert $Custom 0 [dict create id $id name Default filter {auto default}]]
+        dict unset Removed $id
+        set at [lsearch -exact $Gone default]
+        if {$at >= 0} { set Gone [lreplace $Gone $at $at] }
+        set active [$self Setting $ACTIVE_KEY]
+        if {$active in {"" all} || [$self Find $active] eq ""} {
+            $backend setting set -key $ACTIVE_KEY -value $id
+        }
+        if {$Ts > 0} {
+            set now [clock microseconds]
+            set Ts [expr {$now > $Ts ? $now : $Ts + 1}]
+            $self StampChanges $Ts
+        } else {
+            set Last [ById $Custom]
+        }
+        if {$migrate || $Ts == 0} { dict set Stamps $id 1 }
+        $self Save
+        $self Emit
+        if {$Ts > 0} { $self Publish "" }
+        return 1
+    }
+
+    # Default's id, the same on every device.
+    proc DefaultId {} {
+        return t[string range [::sha1::sha1 -hex default] 0 7]
+    }
+
+    # A host of workspaces is here (every `workspaces` verb, before it
+    # runs): the first time on this installation Default is made and kept
+    # from then on (the module header).
+    method WorkspacesHost {} {
+        if {$Floor} { return }
+        # A store not open yet keeps nothing: the next verb tries again.
+        if {[catch {$backend setting set -key $DEFAULT_KEY -value 1}]} { return }
+        set Floor 1
+        $self EnsureDefault 1
     }
 
     # An auto workspace's id (since 1.3.0-rc1): the custom tag whose `auto` is
@@ -379,7 +469,7 @@ tacky::type tacky_tags {
         array set opts {-auto "" -id "" -name "" -filter {}}
         array set opts $args
         set auto [NormAuto $opts(-auto)]
-        if {$auto eq ""} { error "tags ensure: -auto must be `account <acc>` or `room <acc> <room>`" }
+        if {$auto in {"" default}} { error "tags ensure: -auto must be `account <acc>` or `room <acc> <room>`" }
         if {$auto in $Gone} { return "" }
         foreach t $Custom {
             if {[dict exists $t filter auto] && [dict get $t filter auto] eq $auto} {
@@ -416,7 +506,7 @@ tacky::type tacky_tags {
         array set opts {-auto ""}
         array set opts $args
         set auto [NormAuto $opts(-auto)]
-        if {$auto eq ""} { error "tags dismiss: -auto must be `account <acc>` or `room <acc> <room>`" }
+        if {$auto in {"" default}} { error "tags dismiss: -auto must be `account <acc>` or `room <acc> <room>`" }
         set moved 0
         if {$auto ni $Gone} { lappend Gone $auto; set moved 1 }
         set kept {}
@@ -432,13 +522,15 @@ tacky::type tacky_tags {
         }
         set Custom $kept
         if {$moved} { $self Changed }
+        $self EnsureDefault 0
         return ""
     }
 
-    # `account <acc>` or `room <acc> <room>`, the JIDs bare and lowercased;
-    # "" for anything else.
+    # `account <acc>`, `room <acc> <room>` (the JIDs bare and lowercased)
+    # or `default` (Default, since 1.3.0-rc5); "" for anything else.
     proc NormAuto {value} {
         set words [regexp -all -inline {\S+} $value]
+        if {$words eq "default"} { return default }
         switch -- [lindex $words 0] {
             account {
                 if {[llength $words] != 2} { return "" }
@@ -1094,6 +1186,8 @@ tacky::type tacky_tags {
             lassign [$self ParseStamps $xml $list $Ts] Stamps Removed
         }
         set Last [ById $Custom]
+        set Floor [expr {[$self Setting $DEFAULT_KEY] eq "1"}]
+        $self EnsureDefault 0
     }
 
     # The settings were replaced underneath (storage import): read the list
@@ -1242,6 +1336,9 @@ tacky::type tacky_tags {
         $self Save
         if {$moved} { $self Emit }
         $self Publish $from
+        # A list left empty (an older device removed the last workspace):
+        # Default again, published to every node.
+        $self EnsureDefault 0
         return $lacks
     }
 
@@ -1410,7 +1507,7 @@ tacky::type tacky_tags {
         foreach child [dict get $node children] {
             if {[dict get $child tag] ne "gone"} continue
             set k [NormAuto [xsearch $child -get body]]
-            if {$k ne "" && $k ni $out} { lappend out $k }
+            if {$k ni [concat {""} default $out]} { lappend out $k }
         }
         return $out
     }
@@ -1484,20 +1581,25 @@ tacky::type tacky_tags {
 #   tacky workspaces unpin -id I -acc A -jid J          -> the workspace's pins
 #   tacky workspaces move -id I -acc A -jid J -place N  -> the workspace's pins
 # The pins verbs are this module's alone (tacky_tags pinChange; the
-# header's "A workspace's pins").
+# header's "A workspace's pins"). Every verb first has the installation
+# keep a workspace at least (Default; the header's "The Default workspace").
 tacky::type tacky_workspaces {
     option -owner -readonly yes
 
-    tackymethod list {args} { return [$options(-owner) tags list {*}$args] }
-    tackymethod active {args} { return [$options(-owner) tags active {*}$args] }
-    tackymethod select {args} { return [$options(-owner) tags select {*}$args] }
-    tackymethod set {args} { return [$options(-owner) tags set {*}$args] }
-    tackymethod remove {args} { return [$options(-owner) tags remove {*}$args] }
-    tackymethod order {args} { return [$options(-owner) tags order {*}$args] }
-    tackymethod match {args} { return [$options(-owner) tags match {*}$args] }
-    tackymethod ensure {args} { return [$options(-owner) tags ensure {*}$args] }
-    tackymethod dismiss {args} { return [$options(-owner) tags dismiss {*}$args] }
-    tackymethod pin {args} { return [$options(-owner) tags pinChange pin $args] }
-    tackymethod unpin {args} { return [$options(-owner) tags pinChange unpin $args] }
-    tackymethod move {args} { return [$options(-owner) tags pinChange move $args] }
+    # A host that speaks this module draws workspaces: Default is made
+    # and kept (tacky_tags WorkspacesHost, since 1.3.0-rc5).
+    method Host {} { $options(-owner) tags WorkspacesHost }
+
+    tackymethod list {args} { $self Host; return [$options(-owner) tags list {*}$args] }
+    tackymethod active {args} { $self Host; return [$options(-owner) tags active {*}$args] }
+    tackymethod select {args} { $self Host; return [$options(-owner) tags select {*}$args] }
+    tackymethod set {args} { $self Host; return [$options(-owner) tags set {*}$args] }
+    tackymethod remove {args} { $self Host; return [$options(-owner) tags remove {*}$args] }
+    tackymethod order {args} { $self Host; return [$options(-owner) tags order {*}$args] }
+    tackymethod match {args} { $self Host; return [$options(-owner) tags match {*}$args] }
+    tackymethod ensure {args} { $self Host; return [$options(-owner) tags ensure {*}$args] }
+    tackymethod dismiss {args} { $self Host; return [$options(-owner) tags dismiss {*}$args] }
+    tackymethod pin {args} { $self Host; return [$options(-owner) tags pinChange pin $args] }
+    tackymethod unpin {args} { $self Host; return [$options(-owner) tags pinChange unpin $args] }
+    tackymethod move {args} { $self Host; return [$options(-owner) tags pinChange move $args] }
 }

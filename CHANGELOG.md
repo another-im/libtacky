@@ -13,6 +13,14 @@ Host-visible
   and `ChatStyle` carries it: the account's colour among the user's
   accounts, synced sealed to its devices, never published; refused on a
   chat.
+- Workspaces: one Default workspace, every chat of every account. The
+  first `workspaces` verb on an installation makes it (the same id on
+  every device), first among the user's workspaces and in front where
+  `all` was; from then on `workspaces remove` refuses the last workspace,
+  and a list left empty otherwise gets Default back. It syncs as any
+  workspace; a rename or a removal on any device wins over a Default
+  another device makes. An older version shows it as a workspace named
+  Default (docs/protocol/tags-0.md §3c).
 - MLS beside a room (mls/0): our own message to a room MLS seals is
   stored with `encryption` `mls`, as the others' are, where it was
   empty; one that waited for the group and went in the clear after
