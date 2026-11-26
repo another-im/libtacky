@@ -194,26 +194,46 @@ test file-upload-broken-put-fails-with-the-transport-error \
         upf_last
     } -result {failed {PUT status=error code=0 (TLS handshake failed)}}
 
-# The ciphertext goes up under the file's own type, as Gajim and
-# Conversations upload theirs: a server serves the type it was told, and
-# Gajim previews only a Content-Type it can show, so an octet-stream picture
-# was offered as a download instead of drawn.
+# The ciphertext's slot names neither the file's name nor its type (since
+# 1.3.0, the user's ruling of 2026-11-27): 16 random hex digits with no
+# extension, and application/octet-stream, which the PUT states too. The
+# name and type ride only inside the encrypted message.
 test file-upload-encrypted-share-is-an-aesgcm-url \
-    {an encrypted upload PUTs the ciphertext under the file's type and ends with an aesgcm:// URL holding the key} \
+    {an encrypted upload asks a slot of a random name and application/octet-stream, PUTs the ciphertext under that type and ends with an aesgcm:// URL holding the key} \
     {*}$upf_env -body {
         upf_upload [upf_file pic.png 2048] -encrypt 1
         upf_serve_disco
         set req [upf_request urn:xmpp:http:upload:0]
         set slotSize [xsearch $req request -get @size]
         set slotType [xsearch $req request -get @content-type]
+        set slotName [xsearch $req request -get @filename]
         upf_serve_slot
         set t [lindex [upf_events <Transfer>] 0]
         set tmp [dict get $t -path]
         tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
         lassign [aesgcm_parse $::upf_res] http iv key
-        list $slotSize $slotType [dict get $t -type] [upf_last] $http \
-            [string length $iv] [string length $key] [file exists $tmp]
-    } -result [list 2064 image/png image/png {done {}} $UPF_GET 12 32 0]
+        list $slotSize $slotType [regexp {^[0-9a-f]{16}$} $slotName] \
+            [string match *pic* [$::_client conn get_written]] [dict get $t -type] \
+            [upf_last] $http [string length $iv] [string length $key] [file exists $tmp]
+    } -result [list 2064 application/octet-stream 1 0 application/octet-stream {done {}} $UPF_GET 12 32 0]
+
+test file-upload-encrypted-hide-0-keeps-the-name \
+    {-hide 0 (a file encrypted only by file_never_plain): the encrypted upload's slot keeps the file's name and type} \
+    {*}$upf_env -body {
+        upf_upload [upf_file pic.png 2048] -encrypt 1 -hide 0
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        list [xsearch $req request -get @size] [xsearch $req request -get @filename] \
+            [xsearch $req request -get @content-type]
+    } -result {2064 pic.png image/png}
+
+test file-upload-encrypted-names-differ \
+    {two encrypted uploads of the same file ask for two different random names} \
+    {*}$upf_env -body {
+        lassign [upload_hidden_slot] a ta
+        lassign [upload_hidden_slot] b tb
+        list [expr {$a ne $b}] [regexp {^[0-9a-f]{16}$} $a] $ta $tb
+    } -result {1 1 application/octet-stream application/octet-stream}
 
 test file-upload-cancelled-put-ends-idle-once \
     {cancelling during the PUT ends the upload idle, and the PUT's own end adds nothing} \

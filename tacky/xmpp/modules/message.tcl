@@ -6090,8 +6090,9 @@ tacky::type tacky_message {
         # aesgcm:// body alone, so a 0.3 reader shows a file with no name and
         # a voice note as a plain file (interop#1 S3). At "1", the name, the size, the
         # media type and a note's length go in the clear, to the peer's
-        # server and into both archives; our own server saw the name, the
-        # size and the type in the upload slot request anyway.
+        # server and into both archives. Our own server learns only the size
+        # from the upload slot request since 1.3.0 (upload_hidden_slot); it
+        # saw the name and the type there too before.
         # A direct file's bare <jinglepub/> names no file (the session id
         # alone) and is sent whatever the setting says (since 1.2.8; before,
         # at "0" it was left out with the SIMS).
@@ -6354,6 +6355,17 @@ tacky::type tacky_message {
             || [$self NeverPlainFiles]}
     }
 
+    # Whether an encrypted file's upload slot hides the file's name and
+    # type (`file upload -hide`, upload_hidden_slot; since 1.3.0): when the
+    # message that carries it is sealed, OMEMO or MLS, so its name and type
+    # go only inside the envelope. Not for a file encrypted only by
+    # file_never_plain in a chat without either: that message goes in the
+    # clear, the url is all a reader has of the file's name, and the server
+    # sees the url anyway.
+    method UploadHide {encMode {chatJid ""}} {
+        expr {$encMode in {omemo mls} || ($chatJid ne "" && [$self MlsFiles $chatJid])}
+    }
+
     # Whether a file sent to $chatJid now goes in an MLS-sealed message: a
     # groupchat message to a room whose group beside it (mls/0) or to a
     # MUX channel (mls/1) MLS seals at the write (mls.tcl seals). Such a
@@ -6363,6 +6375,13 @@ tacky::type tacky_message {
     # thumbnail's bytes beside the aesgcm:// body, no OOB (since 1.3.0;
     # before, the file went up as the chat's other settings said, in the
     # clear with file_never_plain off).
+    # UploadHide for a file sent to $chatJid by the chat's mode now (a
+    # forward's).
+    method UploadHideNow {chatJid} {
+        lassign [$self DeriveAddressing $chatJid] msgType
+        $self UploadHide [$self OutgoingEncMode $chatJid $msgType] $chatJid
+    }
+
     method MlsFiles {chatJid} {
         if {![string match {*\?join} $chatJid] || ![$client has mls]} { return 0 }
         expr {![catch {$client mls seals $chatJid} sealed] && $sealed}
@@ -7622,6 +7641,7 @@ tacky::type tacky_message {
                 set enc [dict getdef $row encryption ""]
                 $client file upload -id $ts -path [dict getdef $att path ""] \
                     -name [dict getdef $att name ""] -encrypt [$self UploadEncrypt $enc $chatJid] \
+                    -hide [$self UploadHide $enc $chatJid] \
                     -peer [$self UploadPeer $chatJid $enc] \
                     -personal [$self IsSelfChat $chatJid] \
                     -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
@@ -8748,11 +8768,17 @@ tacky::type tacky_message {
         # Under OMEMO, and with file_never_plain on (since 1.2.9) in any
         # chat: the host encrypts into the slot (XEP-0454).
         set encrypt [$self UploadEncrypt $encMode $chatJid]
-        # The file's type, encrypted or not, as `file upload` asks for it:
-        # the name keeps its extension, so the type tells the server nothing
-        # the url does not, and a server serves the type it was told -- the
-        # one a reader such as Gajim checks before it previews a picture.
+        # A plain file's slot names its name and type, as `file upload`
+        # asks for one. An encrypted file for a sealed message (OMEMO, MLS:
+        # UploadHide) names neither (since 1.3.0, as `file upload -hide`
+        # asks for its own: upload_hidden_slot): a random name with no
+        # extension and application/octet-stream, the Content-Type the
+        # host's PUT states (the slot's `content_type`). The real name and
+        # type go only inside the envelope, from send_file's -name and -mime.
         if {$encrypt} { incr size 16 }
+        if {$encrypt && [$self UploadHide $encMode $chatJid]} {
+            lassign [upload_hidden_slot] name mime
+        }
         $client file slot -name $name -size $size -mime $mime \
             -personal [$self IsSelfChat $chatJid] \
             -onerror $ecb \
@@ -8818,7 +8844,7 @@ tacky::type tacky_message {
         set hash ""
         catch {set hash [sha256_file_b64 $path]}
         $client file upload -id $opts(-id) -path $path -name $opts(-name) \
-            -encrypt $encrypt \
+            -encrypt $encrypt -hide [$self UploadHide $encMode $chatJid] \
             -personal [$self IsSelfChat $chatJid] \
             -peer [$self UploadPeer $chatJid $encMode] \
             -command [mymethod OnFileUploaded $opts(-command) $opts(-onerror) $hash $encrypt] \
@@ -8854,6 +8880,7 @@ tacky::type tacky_message {
     method StartUpload {chatJid oid ts path att encMode {direct 1}} {
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode $chatJid] \
+            -hide [$self UploadHide $encMode $chatJid] \
             -personal [$self IsSelfChat $chatJid] \
             -peer [$self UploadPeer $chatJid $encMode] \
             -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct] \
@@ -9425,8 +9452,9 @@ tacky::type tacky_message {
             return
         }
         dict set StickerPrep $oid 1
-        # The upload's name keeps the picture's extension: the server serves
-        # the type it names, which a reader goes by before it draws it.
+        # The copy keeps the picture's extension. Its slot names neither
+        # name nor type since 1.3.0 (an encrypted upload: upload_hidden_slot),
+        # so a reader that goes by the url alone draws it only by its bytes.
         set ext [string tolower [file extension [attachment_basename $url]]]
         if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} {
             set ext [dict getdef {image/png .png image/webp .webp image/gif .gif
@@ -11458,6 +11486,7 @@ tacky::type tacky_message {
             if {$path ne ""} {
                 $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
                     -encrypt [$self UploadEncrypt "" $target] \
+                    -hide [$self UploadHideNow $target] \
                     -personal [$self IsSelfChat $target] -peer [$self UploadPeer $target ""] \
                     -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
@@ -11554,6 +11583,7 @@ tacky::type tacky_message {
             return
         }
         $client file upload -id $ts -path $copy -encrypt [$self UploadEncrypt "" $target] \
+            -hide [$self UploadHideNow $target] \
             -personal [$self IsSelfChat $target] -peer [$self UploadPeer $target ""] \
             -command [mymethod OnForwardCopyUploaded $dir $target $oid $ts $att $header $origBody] \
             -onerror [mymethod OnForwardUploadError $target $oid $ts $dir]
@@ -18278,11 +18308,22 @@ proc ShareAttachment {args} {
         # bytes under (#39, since 1.2.14).
         set name [attachment_file_name $opts(-name)]
         if {$name eq ""} { set name [file tail $path] }
+        # The kind and type by the path's extension, else the name's, else
+        # the host's -mime (since 1.3.0): a file downloaded from an
+        # encrypted upload is kept under a name with no extension, its url
+        # having none (upload_hidden_slot).
+        set kind [attachment_kind $path]
+        if {$kind eq "file"} { set kind [attachment_kind $name] }
+        set mime [attachment_mime $path]
+        if {$mime eq "application/octet-stream"} { set mime [attachment_mime $name] }
+        if {$mime eq "application/octet-stream" && [string trim $opts(-mime)] ne ""} {
+            set mime [string tolower [string trim $opts(-mime)]]
+        }
         return [dict merge $thumb [dict create path $path \
-            type [attachment_kind $path] \
+            type $kind \
             name $name \
             size [expr {[file isfile $path] ? [file size $path] : ""}] \
-            mime [attachment_mime $path]]]
+            mime $mime]]
     }
     set name $opts(-name)
     if {$name eq ""} { set name [attachment_url_name $opts(-url)] }
