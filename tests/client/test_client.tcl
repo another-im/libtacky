@@ -412,6 +412,87 @@ test client-password-rejected-no-text {a rejected change with no text falls back
     } -result {not-allowed}
 
 
+# #59: ejabberd refuses a change (not-allowed) on a stream signed in with a
+# FAST token, or resumed from one; the change goes over a stream of its own
+# that signs in with the current password.
+proc pw_not_allowed {} {
+    pw_reply -type error {
+        j error -type cancel {
+            j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Account must me authenticated with current password"
+        }
+    }
+}
+
+test client-password-not-allowed-goes-over-a-password-stream \
+    {a change refused not-allowed (ejabberd on a FAST or resumed session, #59) goes once over a stream of its own signed in with -old_password: same server, no FAST token, no stream management, no reconnect; its answer stores the new password, answers -command and closes that stream} \
+    {*}$pw_common \
+    -body {
+        set ::pw_reply pending
+        $::_client.conn configure -fast-token tok -fast-token-mechanism HT-SHA-256-EXPR
+        $::_client change_password -password newpass -old_password oldpass \
+            -command {apply {{msg} {set ::pw_reply [list replied $msg]}}}
+        pw_not_allowed
+        set pw $::_client.pwconn
+        set opened [list [$pw cget -host] [$pw cget -username] [$pw cget -password] \
+            [$pw cget -fast-token] [$pw cget -user-agent-id] [$pw cget -sm] [$pw cget -autoreconnect] \
+            [string match tacky-password-* [$pw cget -resource]] [$pw get_connects]]
+        set mainWritten [llength [$::_client.conn get_written]]
+        $pw fire_ready 0
+        set iq [lindex [$pw get_written] end]
+        set sent [list [xsearch $iq -get @type] [xsearch $iq query -ns jabber:iq:register username -get body] \
+            [xsearch $iq query password -get body]]
+        $pw feed [j iq -type result -id [xsearch $iq -get @id] -from test.example.com]
+        list $opened $sent $::pw_reply [$::_client cget -password] \
+            [tacky account get -acc user@test.example.com -field password] [$pw get_closed] \
+            [expr {[llength [$::_client.conn get_written]] == $mainWritten}]
+    } -result {{test.example.com user oldpass {} {} 0 0 1 1} {set user newpass} {replied {}} newpass newpass 1 1}
+
+test client-password-a-wrong-current-password-says-so \
+    {the password stream's sign-in refused: the change fails saying the current password is not correct, and the stored password stays (#59)} \
+    {*}$pw_common \
+    -body {
+        set ::pw_err ""
+        set before [$::_client cget -password]
+        $::_client change_password -password newpass -old_password wrong \
+            -onerror {apply {{msg} {set ::pw_err $msg}}}
+        pw_not_allowed
+        set pw $::_client.pwconn
+        {*}[$pw cget -onautherror] "not-authorized"
+        list $::pw_err [expr {[$::_client cget -password] eq $before}] [$pw get_closed]
+    } -result {{The current password is not correct} 1 1}
+
+test client-password-the-password-stream-refused-too-is-told \
+    {a change the password stream's server refuses as well is told with its words, once; nothing stored (#59)} \
+    {*}$pw_common \
+    -body {
+        set ::pw_err {}
+        $::_client change_password -password newpass -old_password oldpass \
+            -onerror {apply {{msg} {lappend ::pw_err $msg}}}
+        pw_not_allowed
+        set pw $::_client.pwconn
+        $pw fire_ready 0
+        set iq [lindex [$pw get_written] end]
+        $pw feed [j iq -type error -id [xsearch $iq -get @id] -from test.example.com {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Too weak"
+            }
+        }]
+        list $::pw_err [expr {[$::_client cget -password] ne "newpass"}]
+    } -result {{{Too weak}} 1}
+
+test client-password-not-allowed-without-a-current-password-is-told \
+    {not-allowed with no current password given or stored: no second stream, the server's refusal is told (#59)} \
+    {*}$pw_common \
+    -body {
+        set ::pw_err ""
+        $::_client configure -password ""
+        $::_client change_password -password newpass -onerror {apply {{msg} {set ::pw_err $msg}}}
+        pw_not_allowed
+        list $::pw_err [llength [info commands $::_client.pwconn]]
+    } -result {{Account must me authenticated with current password} 0}
+
 test client-connect-names-the-users-language-on-the-stream {connect gives the conn the `language` setting as -lang (the stream header's xml:lang, RFC 6120 §4.7.4); none set and no locale, none; a value that is no language tag is not passed on (PA2 L1)} \
     {*}$pw_common \
     -body {

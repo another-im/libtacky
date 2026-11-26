@@ -1490,6 +1490,18 @@ tacky::type tacky_client {
     # XEP-0077 password change. A server that answers with a form (3.3) is
     # sent it filled, once: the username, -old_password (the stored password
     # when it is not given) and the new one (tacky_register FillPasswordForm).
+    #
+    # A server may take a change only on a stream that signed in with the
+    # password: ejabberd (mod_register) answers not-allowed ("Account must be
+    # authenticated with current password") on a session signed in with a
+    # FAST token (XEP-0484), and on one resumed from such, since a resume
+    # keeps the first sign-in's mechanism -- after any reconnect (#59). Then,
+    # when the current password is known (-old_password, else the stored
+    # one), the change goes once more over a short stream of its own that
+    # signs in with it (PasswordStream): no FAST, no stream management, no
+    # presence, closed at the answer. The account's own stream is not
+    # touched. A current password the server turns down there is told as
+    # such.
     method change_password {args} {
         array set opts {-command "" -onerror "" -old_password ""}
         array set opts $args
@@ -1529,26 +1541,128 @@ tacky::type tacky_client {
                                   $command $onerror 1]
                 return
             }
-            set errText [xsearch $stanza error text -get body]
-            if {$errText eq ""} {
-                set errChild [xsearch $stanza error 0 -get node]
-                if {$errChild ne ""} {
-                    set errText [dict get $errChild tag]
-                } else {
-                    set errText "Password change failed"
+            # Not on this stream (#59): over one that signs in with the
+            # current password, once.
+            if {!$formSent && [dict get [stanza_error $stanza] condition] eq "not-allowed"} {
+                if {$oldPassword eq ""} { set oldPassword [$conn cget -password] }
+                if {$oldPassword ne ""} {
+                    $self PasswordStream $newPassword $oldPassword $command $onerror
+                    return
                 }
             }
             if {$onerror ne ""} {
-                {*}$onerror $errText
+                {*}$onerror [PasswordErrorText $stanza]
             }
             return
         }
+        $self PasswordChanged $newPassword $command
+    }
+
+    # The words of a refused change: the server's text, else its condition.
+    proc PasswordErrorText {stanza} {
+        set errText [xsearch $stanza error text -get body]
+        if {$errText eq ""} {
+            set errChild [xsearch $stanza error 0 -get node]
+            if {$errChild ne ""} {
+                set errText [dict get $errChild tag]
+            } else {
+                set errText "Password change failed"
+            }
+        }
+        return $errText
+    }
+
+    method PasswordChanged {newPassword command} {
         $conn configure -password $newPassword
         set acc [$self AccountKey]
         $options(-owner) account set -acc $acc -password $newPassword
         if {$command ne ""} {
             {*}$command ""
         }
+    }
+
+    # The stream a password change goes over when the account's own cannot
+    # carry it (change_password): the account's endpoint, TLS trust and
+    # proxy, signed in with $oldPassword under a resource of its own, no
+    # FAST token (none presented, none asked for: no user-agent id), no
+    # stream management, no reconnect. Given up after PwStreamMs.
+    variable PwStream ""
+    variable PwTimer ""
+    typevariable PwStreamMs 30000
+
+    method PasswordStream {newPassword oldPassword command onerror} {
+        $self PasswordStreamEnd
+        set opts {}
+        foreach o {-host -port -tls -connect-host -url -tls-ca -tls-overrides -proxy -lang} {
+            lappend opts $o [$conn cget $o]
+        }
+        set done [list $newPassword $oldPassword $command $onerror]
+        set PwStream [conn $self.pwconn {*}$opts \
+            -username [$conn cget -username] -password $oldPassword \
+            -resource tacky-password-[format %08x [expr {int(rand() * 0xffffffff)}]] \
+            -autoreconnect 0 \
+            -onready [mymethod PwReady $done] \
+            -onautherror [mymethod PwFailed $done auth] \
+            -ondisconnect [mymethod PwFailed $done transport] \
+            -oncertificate [mymethod PwFailed $done certificate] \
+            -onstanza [mymethod PwStanza $done]]
+        catch {$PwStream configure -sm 0}
+        set PwTimer [after $PwStreamMs [mymethod PwFailed $done timeout]]
+        $PwStream connect
+    }
+
+    method PwReady {done args} {
+        if {$PwStream eq ""} return
+        lassign $done newPassword
+        set why [::tacky_register::PasswordRefusal [$PwStream status]]
+        if {$why ne ""} {
+            $self PwFailed $done refused "The password is not changed: $why"
+            return
+        }
+        $PwStream write [j iq -type set -id tacky-pw-1 -to [$conn cget -host] {
+            j query -ns jabber:iq:register {
+                j username -body [$conn cget -username]
+                j password -body $newPassword
+            }
+        }]
+    }
+
+    method PwStanza {done stanza} {
+        if {$PwStream eq "" || [dict get $stanza tag] ne "iq"
+                || [xsearch $stanza -get @id] ne "tacky-pw-1"
+                || [xsearch $stanza -get @type] ni {result error}} return
+        lassign $done newPassword oldPassword command onerror
+        $self PasswordStreamEnd
+        if {[xsearch $stanza -get @type] eq "result"} {
+            $self PasswordChanged $newPassword $command
+            return
+        }
+        if {$onerror ne ""} { {*}$onerror [PasswordErrorText $stanza] }
+    }
+
+    method PwFailed {done why args} {
+        if {$PwStream eq ""} return
+        lassign $done newPassword oldPassword command onerror
+        $self PasswordStreamEnd
+        set text [switch -- $why {
+            auth { string cat "The current password is not correct" }
+            certificate { string cat "The password is not changed: the server's certificate is not trusted" }
+            timeout { string cat "The password is not changed: the server did not answer" }
+            refused { lindex $args 0 }
+            default { string cat "The password is not changed: the server could not be reached" }
+        }]
+        if {$onerror ne ""} { {*}$onerror $text }
+    }
+
+    method PasswordStreamEnd {} {
+        if {$PwTimer ne ""} { after cancel $PwTimer; set PwTimer "" }
+        if {$PwStream eq ""} return
+        set c $PwStream
+        set PwStream ""
+        catch {$c configure -onready "" -onautherror "" -ondisconnect "" -oncertificate "" \
+            -onstanza "" -onclosed ""}
+        catch {$c close}
+        after idle [list catch [list $c destroy]]
     }
 
     # XEP-0077 §3.2 account removal: the server forgets the account. Only
@@ -2346,6 +2460,7 @@ tacky::type tacky_client {
             catch {jlog inform "call tier: $CallTierSealed message(s) kept sealed\
                 for the main tier" -obj $self}
         }
+        catch {$self PasswordStreamEnd}
         if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
         if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
         # What the account had going ends while its modules and link are
