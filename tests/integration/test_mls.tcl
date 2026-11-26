@@ -468,7 +468,15 @@ namespace eval ::test::mls_int {
             foreach x [list $a $b] {
                 foreach e [$x conn console 1] {
                     set xml [dict get $e xml]
-                    if {![string match <message* $xml]} continue
+                    # Since 1.3.0 the upload slot names neither the file's
+                    # name nor its type (upload_hidden_slot).
+                    if {![string match <message* $xml]} {
+                        if {[string first urn:xmpp:http:upload:0 $xml] < 0} continue
+                        foreach needle [list $name image/png] {
+                            if {[string first $needle $xml] >= 0} { lappend leaks [dict get $e dir] slot:$needle }
+                        }
+                        continue
+                    }
                     # The sealed message itself, each side: written by
                     # htdev, read by mlsb.
                     if {[string first https://ns.another.im/mls/0 $xml] >= 0 && [string first application $xml] >= 0} { incr seen }
@@ -479,9 +487,12 @@ namespace eval ::test::mls_int {
                 $x conn console 0
             }
             file delete -force $dir
+            set att [lindex [dict get $m content attachments] 0]
             list $enabled [string match aesgcm://* $aurl] [dict get $m encryption] $own \
-                [set $got] [expr {$back eq $plain}] [expr {$seen >= 2}] $leaks
-        } -result {{ok {}} 1 mls mls ok 1 1 {}}
+                [set $got] [expr {$back eq $plain}] [expr {$seen >= 2}] $leaks \
+                [regexp {/[0-9a-f]{16}$} $path] [expr {[dict get $att name] eq $name}] \
+                [dict getdef $att mime ""]
+        } -result {{ok {}} 1 mls mls ok 1 1 {} 1 1 image/png}
 }
 
 cleanupTests

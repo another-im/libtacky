@@ -2474,7 +2474,7 @@ test jinglefile-incoming-sessions-capped {past INCOMING_PER_PEER from one accoun
 # ---- XEP-0264: the offer's thumbnail -----------------------------------------
 
 set ::ftt::THUMB_B64 UklGRiQAAABXRUJQVlA4
-set ::ftt::THUMB_URI "data:image/webp;base64,$::ftt::THUMB_B64"
+set ::ftt::THUMB_URI "data:image/jpeg;base64,$::ftt::THUMB_B64"
 
 test jinglefile-offer-carries-the-thumbnail {the host's thumbnail rides in the offer by cid, and the receiver fetches it from the sender onto its row} \
     {*}$::ftt::common -body {
@@ -2496,7 +2496,7 @@ test jinglefile-offer-carries-the-thumbnail {the host's thumbnail rides in the o
     set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
     list [xsearch $t -get @uri] [xsearch $t -get @media-type] [xsearch $t -get @width] \
         $asked [dict get $att thumb] [dict get $att thumb_width]
-} -result [list cid:[::tacky::bob::cid [binary decode base64 $::ftt::THUMB_B64]] image/webp 160 1 $::ftt::THUMB_URI 160]
+} -result [list cid:[::tacky::bob::cid [binary decode base64 $::ftt::THUMB_B64]] image/jpeg 160 1 $::ftt::THUMB_URI 160]
 
 test jinglefile-offered-thumbnail-must-be-its-cid {a thumbnail whose fetched bytes do not hash to its cid is not drawn} \
     {*}$::ftt::common -body {

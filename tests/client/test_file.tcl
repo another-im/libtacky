@@ -2761,13 +2761,14 @@ test message-uploadslot-plaintext {with file_never_plain 0 a plaintext chat asks
     } finally {
         tacky setting set -key file_never_plain -value ""
     }
-    list [xsearch $req -get @size] [xsearch $req -get @content-type] \
-         [dict get $::_got encrypt]
-} -result {2048 image/png 0}
+    list [xsearch $req -get @filename] [xsearch $req -get @size] \
+         [xsearch $req -get @content-type] [dict get $::_got encrypt] \
+         [dict get $::_got content_type]
+} -result {pic.png 2048 image/png 0 image/png}
 
 # file_never_plain (since 1.2.9), unset: a plaintext chat's host encrypts
 # into the slot too, asked for the ciphertext's size.
-test message-uploadslot-plaintext-never-plain {with file_never_plain unset (on) a plaintext chat's slot is the ciphertext's and says encrypt} \
+test message-uploadslot-plaintext-never-plain {with file_never_plain unset (on) a plaintext chat's slot is the ciphertext's and says encrypt; its message goes in the clear, so the slot keeps the file's name and type (only a sealed chat's hides them, since 1.3.0)} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client omemo set_enabled -jid bob@example.com -value 0
@@ -2779,14 +2780,17 @@ test message-uploadslot-plaintext-never-plain {with file_never_plain unset (on) 
         request -ns urn:xmpp:http:upload:0 -get node]
     slot_answer
     list [xsearch $req -get @size] [xsearch $req -get @content-type] \
-         [dict get $::_got encrypt]
-} -result {2064 image/png 1}
+         [xsearch $req -get @filename] \
+         [dict get $::_got encrypt] [dict get $::_got content_type]
+} -result {2064 image/png pic.png 1 image/png}
 
 # XEP-0454 is AES-256-GCM and the tag rides with the ciphertext, so what goes
 # up is 16 bytes longer than the file. The server enforces the size it was
-# told against the body it receives, so it has to be told that one. The type
-# stays the file's: the server serves it, and Gajim previews nothing else.
-test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size under the file's type and says so} -constraints omemoBuilt \
+# told against the body it receives, so it has to be told that one. Since
+# 1.3.0 neither the name nor the type is the file's: a random name with no
+# extension and application/octet-stream, which the host's PUT states
+# (`content_type`).
+test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size under a random name and application/octet-stream and says so} -constraints omemoBuilt \
     {*}$file_env -body {
     slot_resolve_service
     $::_client omemo set_enabled -jid bob@example.com -value 1
@@ -2797,9 +2801,10 @@ test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size unde
     set req [xsearch [lindex [$::_client conn get_written] end] \
         request -ns urn:xmpp:http:upload:0 -get node]
     slot_answer
-    list [xsearch $req -get @filename] [xsearch $req -get @size] \
-         [xsearch $req -get @content-type] [dict get $::_got encrypt]
-} -result {pic.png 2064 image/png 1}
+    list [regexp {^[0-9a-f]{16}$} [xsearch $req -get @filename]] [xsearch $req -get @size] \
+         [xsearch $req -get @content-type] [dict get $::_got encrypt] \
+         [dict get $::_got content_type]
+} -result {1 2064 application/octet-stream 1 application/octet-stream}
 
 # The tag would make an empty file 16 bytes, a size a service grants.
 test message-uploadslot-empty-is-refused {an empty file is refused before the tag is added and before any <request/>, plaintext or OMEMO} \
@@ -3076,12 +3081,12 @@ test message-sendfile-url-infers-from-the-url {name, mime and kind fall back to 
 
 # A one-pixel WebP is not needed: nothing here decodes, and the checks are
 # about which bytes travel where.
-set thumb_b64 UklGRiQAAABXRUJQVlA4
-set thumb_uri "data:image/webp;base64,$thumb_b64"
+set thumb_b64 /9j/4AAQSkZJRgABAQAA
+set thumb_uri "data:image/jpeg;base64,$thumb_b64"
 
 proc sims_message {args} {
     array set o {-uri https://dl.example/GET/pic.png -name pic.png \
-        -mime image/png -size 20480 -thumb "" -tmime image/webp \
+        -mime image/png -size 20480 -thumb "" -tmime image/jpeg \
         -cid "" -width 160 -height 90 -bob 1}
     array set o $args
     set cid $o(-cid)
@@ -3177,6 +3182,14 @@ test sims-outgoing-thumbnail-cap {a thumbnail past the cap never goes on the wir
          [llength [thumb_data_parts "data:image/png;base64,[string repeat A 87380]"]]
 } -result {{} 2}
 
+test sims-outgoing-thumbnail-never-webp {a WebP thumbnail never goes on the wire (Dino refuses one, interop #34 M32): thumb_data_parts refuses it outgoing, takes it for a received description (0); JPEG and PNG pass} -body {
+    list [thumb_data_parts "data:image/webp;base64,UklGRg=="] \
+         [thumb_data_parts "data:IMAGE/WEBP;base64,UklGRg=="] \
+         [thumb_data_parts "data:image/webp;base64,UklGRg==" 0] \
+         [thumb_data_parts "data:image/jpeg;base64,/9j/"] \
+         [thumb_data_parts "data:image/png;base64,iVBO"]
+} -result {{} {} {image/webp UklGRg==} {image/jpeg /9j/} {image/png iVBO}}
+
 test sims-thumbnail-rejects-non-base64 {a fragment that is not base64 is dropped} -body {
     list [thumb_data_uri image/png "not base64!"] \
          [thumb_data_parts "data:image/png;base64,not base64!"] \
@@ -3204,7 +3217,7 @@ test sims-send-emits-the-envelope {a plaintext share carries SIMS beside its OOB
          [expr {[xsearch $thumb -get @uri] eq "cid:[xsearch $bob -get @cid]"}] \
          [xsearch $bob -get body]
 } -result [list pic.png 2048 image/png https://dl.example/GET/pic.png \
-    image/webp 160 1 $thumb_b64]
+    image/jpeg 160 1 $thumb_b64]
 
 # The whole point of the envelope, checked as one thing: what we send is what
 # we read, so our own two clients agree without either of them being the
@@ -3272,7 +3285,7 @@ test sims-send-omits-unmeasured-dimensions {a thumbnail with no size carries no 
         file thumbnail -ns urn:xmpp:thumbs:1] 0]
     list [dict get $t attrs] [dict exists $t attrs width]
 } -result [list [list uri "cid:[::tacky::bob::cid [binary decode base64 $thumb_b64]]" \
-    media-type image/webp] 0]
+    media-type image/jpeg] 0]
 
 # A plain XEP-0066 share states no media type, and empty is the one value a
 # client cannot use: a browser handed an octet-stream image offers to save it
@@ -3294,7 +3307,7 @@ test oob-attachment-guesses-its-media-type {an OOB share carries a usable mime} 
 
 proc sfs_message {args} {
     array set o {-url https://dl.example/GET/pic.png -name pic.png \
-        -mime image/png -size 20480 -thumb "" -tmime image/webp -oob 0 \
+        -mime image/png -size 20480 -thumb "" -tmime image/jpeg -oob 0 \
         -body "" -fallback 0 -encrypted "" -disposition inline -hashes {}}
     array set o $args
     set cid ""
@@ -3843,8 +3856,8 @@ test sfs-outgoing-share-carries-a-data-thumbnail {a plaintext share's XEP-0447 m
             [llength [xsearch $s reference -ns urn:xmpp:reference:0 media-sharing \
                 -ns urn:xmpp:sims:1 file thumbnail -ns urn:xmpp:thumbs:1]] \
             [llength [xsearch $s data -ns urn:xmpp:bob]]
-    } -result [list [list [list cid:[::tacky::bob::cid [binary decode base64 $thumb_b64]] image/webp 160 90] \
-        [list $thumb_uri image/webp 160 90]] 1 1]
+    } -result [list [list [list cid:[::tacky::bob::cid [binary decode base64 $thumb_b64]] image/jpeg 160 90] \
+        [list $thumb_uri image/jpeg 160 90]] 1 1]
 
 test sfs-encrypted-share-nodes-carry-a-data-thumbnail {the share inside the envelope names its thumbnail inline as well, and a reader with only that draws it} \
     {*}$file_env -body {
@@ -3859,7 +3872,7 @@ test sfs-encrypted-share-nodes-carry-a-data-thumbnail {the share inside the enve
         set back [lindex [ExtractAttachments $m $aes] 0]
         list [lindex [sfs_thumbs $fs] 1] [dict get $back thumb] \
             [dict get $back thumb_width] [dict get $back thumb_height]
-    } -result [list [list $thumb_uri image/webp 160 90] $thumb_uri 160 90]
+    } -result [list [list $thumb_uri image/jpeg 160 90] $thumb_uri 160 90]
 
 # The cap is the reader's (MergeThumbnail): 21848 base64 characters, which
 # hold 16 KiB and, in the last group, up to two bytes more.
@@ -4694,25 +4707,47 @@ test sendfile-carries-the-hosts-metadata {send_file's width, height and desc and
 # Forge #39: a host keeps the bytes under a name of its own (the app's shell
 # one of ASCII, "______.png" for a Cyrillic name); the user's name, -name,
 # is the one the row, the share and the upload slot carry.
-test sendfile-keeps-a-unicode-name {send_file -name names the row and the slot, not the host's file} \
+test sendfile-keeps-a-unicode-name {send_file -name names the row and the slot, not the host's file, in a chat without OMEMO whether file_never_plain encrypts the file or not (its message is in the clear)} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
     file mkdir $::_upcache
     set path [file join $::_upcache ______.png]
     set f [open $path wb]; puts -nonewline $f $::png8; close $f
     slot_resolve_service
-    $::_client conn clear
-    $::_client message send_file -chat bob@example.com -path $path \
-        -name "\u0424\u043e\u0442\u043e.png"
-    set row [lindex [$::_client message messagestore rows bob@example.com] 0]
-    set att [lindex [dict get $row attachments] 0]
-    set req ""
-    foreach st [$::_client conn get_written] {
-        set r [xsearch $st request -ns urn:xmpp:http:upload:0 -get node]
-        if {$r ne ""} { set req $r }
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    set out {}
+    foreach never {0 1} {
+        tacky setting set -key file_never_plain -value $never
+        try {
+            $::_client conn clear
+            $::_client message send_file -chat bob@example.com -path $path \
+                -name "\u0424\u043e\u0442\u043e.png"
+        } finally {
+            tacky setting set -key file_never_plain -value ""
+        }
+        set row [lindex [$::_client message messagestore rows bob@example.com] end]
+        set att [lindex [dict get $row attachments] 0]
+        set req ""
+        foreach st [$::_client conn get_written] {
+            set r [xsearch $st request -ns urn:xmpp:http:upload:0 -get node]
+            if {$r ne ""} { set req $r }
+        }
+        set slotName [xsearch $req -get @filename]
+        lappend out [expr {[dict get $att name] eq "\u0424\u043e\u0442\u043e.png"}] \
+            [dict get $att mime] \
+            [expr {$slotName eq "\u0424\u043e\u0442\u043e.png" ? "name"
+                : [regexp {^[0-9a-f]{16}$} $slotName] ? "hidden" : $slotName}] \
+            [xsearch $req -get @content-type]
     }
-    list [expr {[dict get $att name] eq "\u0424\u043e\u0442\u043e.png"}] \
-        [expr {[xsearch $req -get @filename] eq "\u0424\u043e\u0442\u043e.png"}]
-} -result {1 1}
+    set out
+} -result {1 image/png name image/png 1 image/png name image/png}
+
+test share-attachment-of-a-path-with-no-extension {a kept copy with no extension (an encrypted upload's url has none since 1.3.0) takes its kind and type from -name, else -mime} -body {
+    set a [ShareAttachment -path /tmp/0123456789abcdef -name cat.jpg]
+    set b [ShareAttachment -path /tmp/0123456789abcdef -name notes -mime Application/PDF]
+    set c [ShareAttachment -path /tmp/pic.png -name x.bin]
+    list [dict get $a type] [dict get $a mime] [dict get $b type] [dict get $b mime] \
+        [dict get $c type] [dict get $c mime]
+} -result {image image/jpeg file application/pdf image image/png}
 
 test file-name-keeps-letters {attachment_file_name keeps any script, takes out what is unsafe} -body {
     list [attachment_file_name "\u041e\u0442\u0447\u0451\u0442 2026.pdf"] \
