@@ -130,6 +130,33 @@ test muc-readers-later-marker-covers-earlier-messages \
             [rd_readers [rd_ts s3]] [rd_status s2]
     } -result {2 1 {{occ:occ-b bob {}}} read}
 
+test muc-readers-leave-out-the-author \
+    {a message's readers leave out its author, whose marker on a later line covers their own: by occupant id, and by nick in a room without ids (interop #40)} \
+    {*}$readers_env -body {
+        rd_join
+        c.conn feed [rd_presence alice occ-a]
+        c.conn feed [rd_presence bob occ-b]
+        rd_incoming alice occ-a "from alice" s1
+        rd_incoming bob occ-b "from bob" s2
+        rd_displayed alice occ-a s2
+        rd_displayed bob occ-b s2
+        list [rd_readers [rd_ts s1]] [rd_readers [rd_ts s2]] [llength [rd_readers]]
+    } -result {{{occ:occ-b bob {}}} {{occ:occ-a alice {}}} 2}
+
+test muc-readers-leave-out-the-author-without-occupant-ids \
+    {in a room without occupant ids the author is left out by nick, whether the room named them by real JID or by nick} \
+    {*}$readers_env -body {
+        rd_join {http://jabber.org/protocol/muc urn:xmpp:sid:0}
+        c.conn feed [rd_presence alice "" alice@example.org/phone]
+        c.conn feed [rd_presence carol ""]
+        rd_incoming alice "" "from alice" s1
+        rd_incoming carol "" "from carol" s2
+        rd_incoming carol "" "again" s3
+        rd_displayed alice "" s3
+        rd_displayed carol "" s3
+        list [rd_readers [rd_ts s1]] [rd_readers [rd_ts s2]]
+    } -result {{{nick:carol carol {}}} {{jid:alice@example.org alice alice@example.org}}}
+
 test muc-readers-move-only-forward \
     {an older marker after a newer one from the same reader changes nothing and tells nothing} \
     {*}$readers_env -body {
@@ -268,6 +295,58 @@ test muc-readers-later-read-marks-again-never-back \
         c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
         lmap d [rd_sent_displayed] { lindex $d 2 }
     } -result {s1 s2}
+
+# A private room keeping no archive: no urn:xmpp:sid:0, no stanza-ids.
+set PRIVATE_NOARCHIVE {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0
+    muc_membersonly muc_nonanonymous}
+
+test muc-readers-no-archive-room-marks-by-the-message-id \
+    {in a room that gives no stanza-id our displayed marker names the message by the id its sender gave it, its origin-id, else its id attribute (since 1.3.0)} \
+    {*}$readers_env -body {
+        rd_join $::PRIVATE_NOARCHIVE
+        c.conn feed [j message -type groupchat -id a-1 -from $::ROOM/alice {
+            j body -body "one"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-a
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        set t1 [c message messagestore maxTimestamp $::CHAT]
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT $t1]
+        c.conn feed [j message -type groupchat -id b-2 -from $::ROOM/bob {
+            j body -body "two"
+            j origin-id -ns urn:xmpp:sid:0 -id o-2
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-b
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        set t2 [c message messagestore maxTimestamp $::CHAT]
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT $t2]
+        lmap d [rd_sent_displayed] { lindex $d 2 }
+    } -result {a-1 o-2}
+
+test muc-readers-no-archive-room-takes-markers-by-the-message-id \
+    {in a room that gives no stanza-id an occupant's marker naming our message's id, or another occupant's origin-id, counts its reader and reads ours; it never lands on a message the room gave a stanza-id (since 1.3.0)} \
+    {*}$readers_env -body {
+        rd_join {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}
+        c.conn feed [rd_presence alice occ-a]
+        c.conn feed [rd_presence bob occ-b]
+        c message send -chat $::CHAT -body "mine"
+        set oid [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [j message -type groupchat -id $oid -from $::ROOM/me {
+            j body -body "mine"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        }]
+        set mine [c message messagestore maxTimestamp $::CHAT]
+        c.conn feed [j message -type groupchat -id b-1 -from $::ROOM/bob {
+            j body -body "from bob"
+            j origin-id -ns urn:xmpp:sid:0 -id o-b1
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-b
+        }]
+        set bobs [c message messagestore maxTimestamp $::CHAT]
+        rd_displayed alice occ-a $oid
+        set first [list [rd_readers $mine] [dict get [c message messagestore rowAt $::CHAT $mine] remote_status]]
+        rd_displayed alice occ-a o-b1
+        list {*}$first [rd_readers $bobs]
+    } -result {{{occ:occ-a alice {}}} read {{occ:occ-a alice {}}}}
 
 test muc-readers-unmarkable-message-not-marked \
     {a room message that did not ask for markers gets none} \

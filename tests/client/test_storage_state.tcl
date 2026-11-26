@@ -58,6 +58,18 @@ test storage-state-through-encrypt-lock-unlock {state moves plaintext, unlocked,
         lappend out [t storage state] [t storage Readable]
     } -result {plaintext 1 unlocked 1 locked 0 unlocked 1}
 
+test storage-state-log-before-the-unlock {a store opened locked has its log component already: the host reads and sets the level before the unlock, and the unlock keeps it (interop #40)} \
+    {*}$persistent -body {
+        t storage encrypt -passphrase pw
+        t destroy
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        set out [list [t storage state] [catch {t log get_level} lvl] [expr {$lvl ne ""}]]
+        lappend out [catch {t log set_level -level [t log get_level]} err] $err
+        t storage unlock -passphrase pw
+        lappend out [t storage state] [catch {t log get_level}]
+    } -result {locked 0 1 0 {} unlocked 0}
+
 test storage-state-ignores-a-pending-request {a requested encrypt changes status but not state: the store is still plaintext until the relaunch} \
     {*}$persistent -body {
         t storage request_encrypt

@@ -582,6 +582,10 @@ tacky::type tacky_type {
             -config-dir $options(-config-dir) -data-dir $options(-data-dir) \
             -cache-dir $options(-cache-dir)
         set db [$storage store]
+        # The log reads nothing of the store: a host sets and reads its
+        # level and file before the unlock too (interop #40).
+        install log using tacky_log ${selfns}::log \
+            -cache-dir $options(-cache-dir)
         # An encrypted accounts.db can't run any query until `storage unlock`
         # verifies the passphrase; a pending encrypt request needs a fresh
         # passphrase from the gate before there's anything to unlock. Either
@@ -650,8 +654,6 @@ tacky::type tacky_type {
                 {*}[concat {*}[lmap {k v} $options(-directory) {list -$k $v}]]
         }
         install debugtap using tacky_debugtap ${selfns}::debugtap -owner $self
-        install log using tacky_log ${selfns}::log \
-            -cache-dir $options(-cache-dir)
         install color using tacky_color ${selfns}::color
         install library using tacky_library ${selfns}::library
         # The chat list's tags (modules/tags.tcl): the installation's, read

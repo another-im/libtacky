@@ -4172,6 +4172,9 @@ tacky::type tacky_message {
             set row [$messagestore rowByOwnId $chatJid $targetId]
             if {$row ne ""} { set ts [dict get $row timestamp] }
         }
+        # A room keeping no archive stamps no stanza-id: its markers name
+        # the id the message's sender gave it (since 1.3.0).
+        if {$ts eq ""} { set ts [$messagestore unstampedIdTs $chatJid $targetId] }
         if {$ts eq ""} return
         # When they read: the marker's own time (Classify's stamp: the
         # archive's or XEP-0203's, else its arrival), since 1.2.22.
@@ -10332,7 +10335,9 @@ tacky::type tacky_message {
 
     # Since 1.2.20 (the user, 2026-11-18, bringing back 1.1.14's), a room
     # read up to $ts tells the room so: one groupchat `displayed` marker
-    # (XEP-0333 §5) naming, by the stanza-id the room gave it, the newest
+    # (XEP-0333 §5) naming, by the stanza-id the room gave it (since 1.3.0
+    # in a room keeping no archive, which gives none, by the id its sender
+    # gave it: inboundMarkIds), the newest
     # message at or before the read point that is not ours and asked for
     # markers (<markable/>; XEP-0333 §4: one that did not MUST NOT be
     # marked), looking back over at most RoomMarkLookback messages past
@@ -10381,7 +10386,7 @@ tacky::type tacky_message {
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
         if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
         set found ""
-        foreach c [$messagestore inboundServerIds $chatJid $ts $RoomMarkLookback] {
+        foreach c [$messagestore inboundMarkIds $chatJid $ts $RoomMarkLookback] {
             lassign $c serverId at xml
             if {[RowMarkable [dict create raw_xml $xml]]} {
                 set found $c
@@ -10965,7 +10970,29 @@ tacky::type tacky_message {
         array set opts {-timestamp 0}
         array set opts $args
         set chat $opts(-chat)
-        if {[IsRoomChatJid $chat]} { return [$messagestore readers $chat $opts(-timestamp)] }
+        if {[IsRoomChatJid $chat]} {
+            set out [$messagestore readers $chat $opts(-timestamp)]
+            if {$opts(-timestamp) == 0} { return $out }
+            # A message's readers leave out its author: their marker on a
+            # later line covers their own (interop #40). By occupant id where
+            # the row has one, else by nick for a reader the room named by
+            # nick or real JID.
+            set row [$messagestore rowAt $chat $opts(-timestamp)]
+            if {$row eq ""} { return $out }
+            set occ [dict get $row occupant_id]
+            # A room's row keeps the nick in from_jid (room/nick).
+            set nick [dict get $row from_resource]
+            if {$nick eq "" && [catch {jid resource [dict get $row from_jid]} nick]} {
+                set nick ""
+            }
+            return [lmap r $out {
+                set key [dict get $r reader]
+                if {$occ ne "" ? $key eq "occ:$occ"
+                        : $nick ne "" && ![string match occ:* $key]
+                          && [dict get $r nick] eq $nick} continue
+                set r
+            }]
+        }
         # A 1:1 chat's one reader, its peer (since 1.2.22, PeerRead); a
         # room's private chat has none.
         if {[catch {jid resource $chat} res] || $res ne ""} { return {} }
@@ -14854,7 +14881,19 @@ tacky::type tacky_message {
             dict set corr pending 1
             return $corr
         }
-        if {$row eq ""} { return "" }
+        if {$row eq ""} {
+            # Not its author's to correct. A peer's refused correction stays a
+            # message of its own (its words are theirs), but one from our own
+            # other device naming a message we did not write (a peer's live
+            # share, say) would become an outgoing row of words we never sent
+            # as a message: XEP-0308 lets only the author correct, so it is
+            # dropped (interop #34, M25).
+            if {[dict get $sender is_own]} {
+                jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: our own device naming a message not ours"
+                return [dict create drop 1]
+            }
+            return ""
+        }
         dict set corr target_ts [dict get $row timestamp]
         return $corr
     }

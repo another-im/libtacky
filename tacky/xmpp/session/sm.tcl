@@ -68,7 +68,9 @@
 #   per connection: enabled, received, outbound, newid, newloc, max, r_pending,
 #     last_op (the op of the host's last element written, "" when it was
 #     no stanza),
-#     ack_owed, last_acked, unrequested {t0 n} or "", resume (the id this
+#     ack_owed, last_acked, unrequested {t0 n} or "", asks (the count
+#     each <r/> out covers, oldest first: Answered), reasked (a stale <a/>
+#     had the request asked again), resume (the id this
 #     dial offers), resume_sent, resume_refused, pinging (the
 #     stream confirms by ping), pings {id outbound ..} (those not answered,
 #     each with the count it covers)
@@ -104,6 +106,7 @@ proc ::tacky::xmpp::session::sm::Init {S} {
         unacked {} unacked_bytes 0 sent_h 0 window "" max_unacked $MAX_UNACKED window_bytes $WINDOW_BYTES \
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
         last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
+        asks {} reasked 0 \
         pinging 0 pings {} ping_seq 0 answered {} struck {} last_op "" location "" newloc ""]
 }
 
@@ -124,6 +127,7 @@ proc ::tacky::xmpp::session::sm::Reset {S} {
     Unconfirmed $S
     foreach {k v} {enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0
                    last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0
+                   asks {} reasked 0
                    pinging 0 pings {} last_op "" newloc ""} {
         P $S $k $v
     }
@@ -439,6 +443,9 @@ proc ::tacky::xmpp::session::sm::Node {tag attrs} {
 proc ::tacky::xmpp::session::sm::AskNow {S} {
     if {[G $S enabled]} {
         session::Send $S [Node r {}]
+        # A server that never answers ends on the ack timeout; without one
+        # the list keeps its newest 256.
+        P $S asks [lrange [linsert [G $S asks] end [G $S outbound]] end-255 end]
     } elseif {[G $S pinging]} {
         set seq [expr {[G $S ping_seq] + 1}]
         P $S ping_seq $seq
@@ -624,8 +631,24 @@ proc ::tacky::xmpp::session::sm::Handle {S node} {
                 session::End $S transport [CountError $S $h] undefined-condition
                 return 1
             }
-            liveness::Acked $S
+            # XEP-0198 §4: an <a/> answers the <r/>s whose count it reaches.
+            # One that reaches none of them and confirms nothing new -- an h
+            # at or below the last one, a stale or forged count -- is no
+            # sign of the link: the requests stay unanswered (their timeout
+            # runs on) and the oldest is asked again, once.
+            set answered [Answered $S $h]
             set acked [Pop $S $h]
+            if {!$answered && ![llength $acked] && [Ahead [G $S outbound] $h] != 0} {
+                session::Log $S debug "the server's <a h='$h'/> confirms nothing new\
+                    (sent [G $S outbound]): not taken as an answer"
+                if {[llength [G $S asks]] && ![G $S reasked]} {
+                    P $S reasked 1
+                    AskNow $S
+                }
+                return 1
+            }
+            P $S reasked 0
+            liveness::Acked $S
             if {[llength $acked]} { EmitAcked $S $acked }
             session::Flush $S
             return 1
@@ -732,6 +755,19 @@ proc ::tacky::xmpp::session::sm::CountError {S h} {
         [dict create tag handled-count-too-high ns $NS attrs [dict create h $h send-count $sent] \
             body {} tail {} children {}]]]
     return "stream error: undefined-condition: handled-count-too-high: the server reports $h handled, $sent were sent"
+}
+
+# Whether h answers one of the <r/>s out (asks: the count each covers,
+# oldest first): those it reaches are answered and dropped.
+proc ::tacky::xmpp::session::sm::Answered {S h} {
+    set asks [G $S asks]
+    set i 0
+    foreach c $asks {
+        if {[Ahead $h $c] >= 0x80000000} break
+        incr i
+    }
+    if {$i} { P $S asks [lrange $asks $i end] }
+    return [expr {$i > 0}]
 }
 
 # Every stanza the server's h confirms, oldest first, off the queue, as

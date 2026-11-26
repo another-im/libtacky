@@ -208,7 +208,9 @@ to the room is waiting or being looked at -- and reads it in the group
 the welcome brings; one whose wait ends is counted as below. What is
 kept lives in the process: after a restart the room's archive hands it
 over again, and a device that expected a welcome when it stopped (in the
-10 minutes before) keeps it again for the full time.
+10 minutes before) keeps it again for the full time. Past 256 kept at
+once, the oldest by arrival (in whichever room) gives way first: its wait
+ends at once and it is marked unreadable, the newest kept.
 
 Our own message to a room MLS seals is stored marked `mls` as well, and
 so is the row our correction of it changes; one that waited for the group and goes in the clear after all (`disable`
