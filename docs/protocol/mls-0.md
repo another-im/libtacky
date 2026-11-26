@@ -202,8 +202,8 @@ are counted as below. A welcome refused or not joined ends the wait for
 what comes after it; what is kept when the wait ends unanswered is the
 sender's line marked unreadable, as below.
 
-Our own message to a room MLS seals is stored marked `mls` as well; one
-that waited for the group and goes in the clear after all (`disable`
+Our own message to a room MLS seals is stored marked `mls` as well, and
+so is the row our correction of it changes; one that waited for the group and goes in the clear after all (`disable`
 before the group was there) loses the mark, told by a `<Status>` with
 `encryption` empty.
 
