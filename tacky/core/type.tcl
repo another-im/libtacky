@@ -332,11 +332,24 @@ proc ::tacky::type::Build {} {
         set arglist args
         set cbody {my configurelist $args}
     }
-    set cbody "[Locals $cls $arglist $cbody]$cbody"
-    if {$readonly} {
-        set cbody "try [list $cbody] finally {set Snit_built 1}"
+    # The body is a method of its own, <tacky-ctor>, which the constructor
+    # calls once the prelude has set the path: `namespace path` makes the
+    # body it runs in be compiled again on its next run, so a body after it
+    # in the constructor was compiled anew for every instance (3.5 ms for a
+    # body of 300 lines, against 15 us as a method; some 20 ms of each test
+    # client's 28). The constructor keeps the arglist, so a wrong call is
+    # refused in the same words, and hands each argument on as it came.
+    set fwd {}
+    foreach a $arglist {
+        set n [lindex $a 0]
+        lappend fwd [expr {$n eq "args" ? "{*}\$args" : "\$[list $n]"}]
     }
-    append def [list constructor $arglist "$prelude;$cbody"] \n
+    append def [list method <tacky-ctor> $arglist "[Locals $cls $arglist $cbody]$cbody"] \n
+    set call "my <tacky-ctor> [join $fwd]"
+    if {$readonly} {
+        set call "try [list $call] finally {set Snit_built 1}"
+    }
+    append def [list constructor $arglist "$prelude;$call"] \n
     if {$dtor ne ""} { append def [list destructor "[Locals $cls {} $dtor]$dtor"] \n }
 
     # Options: configurelist, configure and cget, one switch each; `info`.

@@ -1613,6 +1613,32 @@ proc ::tacky::core::storage::TempPath {} {
     return $path
 }
 
+# A new transient store's first contents: the empty store Migrate makes,
+# made once per process in memory (TransientTemplate) and copied into each
+# new transient file page by page (sqlite's backup), rather than its schema
+# run again for each. The store itself is still a file, as above; only its
+# first pages come from memory. A transient file is this process's own,
+# made a moment ago from this process's schema, so it needs nothing of what
+# Migrate does to a file found on disk. Empty when no template could be
+# made: each store then runs Migrate as before.
+proc ::tacky::core::storage::TransientTemplate {} {
+    variable Template
+    if {[info exists Template]} { return $Template }
+    set Template ""
+    set t [namespace current]::TemplateDb
+    if {[catch {
+        sqlite3 $t :memory:
+        $t eval {PRAGMA foreign_keys = ON}
+        Migrate $t :memory:
+    } err]} {
+        catch {$t close}
+        set msg "storage: no transient template, each transient store migrates: $err"
+        if {[catch {jlog warn $msg}]} { puts stderr $msg }
+        return ""
+    }
+    set Template $t
+}
+
 # Whether this sqlite3 package carries the codec. `PRAGMA key` against
 # plain SQLite is an unknown pragma, ignored silently -- a key would appear
 # accepted and the file be written in the clear -- so a key is refused up
@@ -2074,6 +2100,13 @@ tacky::type tacky_store {
             ::tacky::core::storage::CreatePrivate $path
         }
         set db ${selfns}::db
+        # A transient store starts as a copy of the process's migrated
+        # template (TransientTemplate) and skips Migrate.
+        set fromTemplate 0
+        if {$Temp ne "" && [set tmpl [::tacky::core::storage::TransientTemplate]] ne ""
+                && ![catch {$tmpl backup $path}]} {
+            set fromTemplate 1
+        }
         try {
             sqlite3 $db $path
             if {$keyed} {
@@ -2121,7 +2154,9 @@ tacky::type tacky_store {
             # keyed catch-up bench of 2026-11-02: SQL 552 -> 246 ms on the
             # rig's account walk, 530 -> 460 us a result in-process).
             $db cache size 100
-            ::tacky::core::storage::Migrate $db $path $options(-onupgrade)
+            if {!$fromTemplate} {
+                ::tacky::core::storage::Migrate $db $path $options(-onupgrade)
+            }
             # And the write-ahead log starts empty: its frames can hold the
             # earlier contents of pages since rewritten. Another connection
             # still reading keeps it from truncating, which is no error.
