@@ -15,8 +15,7 @@ Fixed
   for its welcome on the way however late it arrives (a server that held
   it back), a second one counts. So a working member is no longer taken
   out and added again after an idle while (section 11, the app as
-  committer). A device that
-  holds a stale group (it said `rejoin`, or a welcome is being looked at)
+  committer). A device that holds a stale group (it said `rejoin`, or a welcome is being looked at)
   keeps what its group cannot open for the welcome on its way, as a
   device with no group does, instead of storing it unreadable (mls-11's
   fA). A pending commit is written only once the room is joined (at its
@@ -26,6 +25,11 @@ Fixed
   when the archive hands it over, and every message counted unread says
   why in the log. mls-0 §3.3, §3.5, §3.7 and §5 (a welcome more than 60 s
   late leaves what was kept for it unreadable, mls-10) say so.
+- MLS beside a room (mls/0): our own correction of a message in a room
+  MLS seals leaves the row marked `encryption` `mls`; it was stamped
+  empty, so a host drew the corrected line as not encrypted (interop #39
+  section 11). A correction that waited for the group and went in the
+  clear after `mls disable` loses the mark, as a message does.
 
 ## 1.3.0-rc5 — 2026-11-26
 

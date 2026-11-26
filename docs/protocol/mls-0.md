@@ -210,8 +210,8 @@ kept lives in the process: after a restart the room's archive hands it
 over again, and a device that expected a welcome when it stopped (in the
 10 minutes before) keeps it again for the full time.
 
-Our own message to a room MLS seals is stored marked `mls` as well; one
-that waited for the group and goes in the clear after all (`disable`
+Our own message to a room MLS seals is stored marked `mls` as well, and
+so is the row our correction of it changes; one that waited for the group and goes in the clear after all (`disable`
 before the group was there) loses the mark, told by a `<Status>` with
 `encryption` empty.
 
