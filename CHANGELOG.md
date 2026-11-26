@@ -142,6 +142,10 @@ Tcl
   timers through it; on real time it maps straight onto `clock` and
   `after`. The message suite's offline and resume window tests now run a
   replay on a frozen clock instead of editing the module's variables.
+- `mls` and `historyrelay` read the time and set their timers through
+  `tacky::clock` as well; `mls SetClock` and the `historyrelay` type's
+  `Skew`, each module's own test clock, are gone (the suites freeze and
+  shift `tacky::clock` instead).
 
 ## 1.3.0-rc4 — 2026-11-24
 

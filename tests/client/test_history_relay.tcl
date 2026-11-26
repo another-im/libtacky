@@ -21,6 +21,14 @@ tacky::type::method tacky_historyrelay OnlineDevices {} {
 }
 tacky::type::method tacky_historytransfer active {} { expr {[info exists ::hr_busy] && $::hr_busy} }
 
+# The process's clock (tacky::clock) $ms ahead of real time: what the
+# deafness rules are read against (historyrelay Now); the fixture thaws it.
+set ::hr_skew 0
+proc hr_skew {ms} {
+    tacky::clock shift [expr {$ms - $::hr_skew}]
+    set ::hr_skew $ms
+}
+
 set hr_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::hr_online [list $::hr_peer]
     set ::hr_show {}
@@ -37,7 +45,7 @@ set hr_env [tacky_env -mock conn -account $acc -extra-setup {
     ::drafts_h::cleanup
     unset -nocomplain ::hr_catchups ::hr_events ::hr_online ::hr_keys ::hr_show ::hr_busy \
         ::hr_relay ::hr_members ::hr_member_online
-    set ::tacky_historyrelay::Skew 0
+    set ::hr_skew 0
     set ::tacky_historyrelay::RETRY_MS 15000
     set ::tacky_historyrelay::RETRY_MAX 20
     set ::hr_peer $::acc/laptop
@@ -572,7 +580,7 @@ test history-relay-asker-skips-unverified-devices {a device that said it is one 
         update
         set before [hr_infos]
         # Both deaf now (888 refused, 777 gave nothing); an hour later only 777's is asked.
-        set ::tacky_historyrelay::Skew 3600000
+        hr_skew 3600000
         $::_client conn clear
         hr_unreadable bob@example.com 2000000
         $::_client historyrelay ask
@@ -633,16 +641,16 @@ test history-relay-deafness-runs-out {a device that answered nothing is not aske
         hr_until {[hr_written info] ne ""}
         hr_iq error [xsearch [hr_written info] -get @id] {j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }}
         foreach skew {599000 601000} {
-            set ::tacky_historyrelay::Skew $skew
+            hr_skew $skew
             lappend out [llength [$::_client historyrelay Candidates]]
         }
         # Says it answered enough: an hour.
-        set ::tacky_historyrelay::Skew 601000
+        hr_skew 601000
         $::_client conn clear
         hr_asked $other
         hr_iq error [xsearch [hr_written request] -get @id] {j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }}
         foreach skew {3000000 4300000} {
-            set ::tacky_historyrelay::Skew $skew
+            hr_skew $skew
             lappend out [llength [$::_client historyrelay Candidates]]
         }
         set out
@@ -661,14 +669,14 @@ test history-relay-a-late-answer-is-no-refusal {an <info/> or a request that is 
         hr_until {[hr_written info] ne ""}
         hr_iq error [xsearch [hr_written info] -get @id] $late
         foreach skew {59000 61000} {
-            set ::tacky_historyrelay::Skew $skew
+            hr_skew $skew
             lappend out [llength [$::_client historyrelay Candidates]]
         }
         $::_client conn clear
         set ask1 [hr_asked $other]
         hr_iq error [xsearch [hr_written request] -get @id] $late
         foreach skew {120000 122000} {
-            set ::tacky_historyrelay::Skew $skew
+            hr_skew $skew
             lappend out [llength [$::_client historyrelay Candidates]]
         }
         $::_client conn clear

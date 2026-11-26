@@ -87,6 +87,16 @@ proc mls_until {script} {
     }
 }
 
+# The process's clock (tacky::clock) at $ms, nothing run on the way there:
+# frozen at it on the first call, moved to it after (the fixture thaws it).
+proc mls_clock_at {ms} {
+    if {![tacky::clock frozen]} {
+        tacky::clock freeze [expr {$ms * 1000}]
+        return
+    }
+    tacky::clock shift [expr {$ms - [tacky::clock milliseconds]}]
+}
+
 proc mls_settle {} {
     for {set i 0} {$i < 20} {incr i} { update; after 1 }
     ::drafts_h::settle $::acc
@@ -456,21 +466,21 @@ test mls-joins-by-a-welcome-and-seals-from-then-on {a device added by another me
 test mls-old-one-time-key-packages-are-replaced {a one-time key package older than half of OpenMLS's lifetime (42 days) is retracted from the node and replaced at the next top-up, and forgotten a day later; younger ones are kept} \
     -constraints mls {*}$mls_env -body {
         set t0 [expr {1000 * 86400000}]
-        $::_client mls SetClock $t0
+        mls_clock_at $t0
         mls_up
         mls_until {[llength [mls_published]] >= 33}
         set first [lmap {id last kp} [mls_published] { if {$last} continue; set id }]
         $::_client conn clear
-        $::_client mls SetClock [expr {$t0 + 41 * 86400000}]
+        mls_clock_at [expr {$t0 + 41 * 86400000}]
         $::_client mls TopUp
         set young [list [llength [mls_retracted]] [llength [lmap {id last kp} [mls_published] { if {$last} continue; set id }]]]
         $::_client conn clear
-        $::_client mls SetClock [expr {$t0 + 42 * 86400000}]
+        mls_clock_at [expr {$t0 + 42 * 86400000}]
         $::_client mls TopUp
         set gone [mls_retracted]
         set fresh [lmap {id last kp} [mls_published] { if {$last} continue; set id }]
         set held [dict size [dict filter [$::_client mls Kps] script {k e} { dict exists $e retire }]]
-        $::_client mls SetClock [expr {$t0 + 43 * 86400000}]
+        mls_clock_at [expr {$t0 + 43 * 86400000}]
         $::_client mls TopUp
         set after [dict size [dict filter [$::_client mls Kps] script {k e} { dict exists $e retire }]]
         list $young [expr {[lsort $gone] eq [lsort -unique $first]}] [llength $fresh] \
@@ -1113,11 +1123,11 @@ test mls-a-device-without-a-group-says-hello {a device that is in no group for a
         mls_up [list peer $acc/laptop]
         set peer [mls_peer [mls_other $acc 777]]
         mls create $peer $room
-        $::_client mls SetClock 1000000
+        mls_clock_at 1000000
         set got [$::_client mls decryptForwarded [mls_node application [lindex [mls encrypt $peer $room hidden] 0]]]
         $::_client mls decryptForwarded [mls_node application [lindex [mls encrypt $peer $room hidden2] 0]]
         set once [llength [mls_written hello]]
-        $::_client mls SetClock [expr {1000000 + 121000}]
+        mls_clock_at [expr {1000000 + 121000}]
         $::_client mls decryptForwarded [mls_node application [lindex [mls encrypt $peer $room hidden3] 0]]
         set hello [lindex [mls_written hello] 0]
         list [dict get $got unreadable] $once [llength [mls_written hello]] \
@@ -1159,7 +1169,7 @@ test mls-a-member-out-of-the-room-is-removed-and-a-stranger-flagged {a device ad
         set notice [lindex [dict get [$::_client message messagestore get latest $room?join] messages] end]
         # Bob loses his affiliation.
         set ::mls_roster [list $acc]
-        $::_client mls SetClock [expr {[clock milliseconds] + 120000}]
+        mls_clock_at [expr {[tacky::clock milliseconds] + 120000}]
         $::_client write [j message -to $room -type groupchat -id s1 { j body -body "just us" }]
         mls_until {[llength [mls_written commit]] == 2}
         mls_relay [lindex [mls_written commit] end]
@@ -1221,7 +1231,7 @@ test mls-hello-from-a-device-already-in-the-group-takes-its-leaf-out-and-adds-it
         mls_relay [lindex [mls_written commit] end]
         mls_offer [list $pa]
         # Past the time a device just added may say hello before its welcome.
-        $::_client mls SetClock [expr {[clock milliseconds] + 121000}]
+        mls_clock_at [expr {[tacky::clock milliseconds] + 121000}]
         mls_relay [mls_marker hello 777]
         $::_client write [j message -to $room -type groupchat -id hl1 { j body -body "in again" }]
         mls_until {[llength [mls_written commit]] == 2}
@@ -1711,13 +1721,13 @@ test mls-the-daily-update-is-an-empty-commit-a-day-after-the-last {a device comm
         mls_up
         set pa [mls_peer [mls_other $acc 777]]
         set t0 [expr {1000 * 86400000}]
-        $::_client mls SetClock $t0
+        mls_clock_at $t0
         mls_started [list $pa]
-        $::_client mls SetClock [expr {$t0 + 86400000 - 60000}]
+        mls_clock_at [expr {$t0 + 86400000 - 60000}]
         $::_client mls Tick
         mls_settle
         set early [llength [mls_written commit]]
-        $::_client mls SetClock [expr {$t0 + 2 * 86400000 - 1}]
+        mls_clock_at [expr {$t0 + 2 * 86400000 - 1}]
         $::_client mls Tick
         mls_until {[llength [mls_written commit]] == 2}
         set update [lindex [mls_written commit] end]
@@ -1873,7 +1883,7 @@ test mls-a-hello-seen-before-the-welcome-is-not-acted-on-after-it {a hello a dev
         mls join $pb $w $room
         mls_welcome $w $acc/laptop
         mls_until {[dict get [$::_client mls status -jid $room] ready]}
-        $::_client mls SetClock [expr {[clock milliseconds] + 121000}]
+        mls_clock_at [expr {[tacky::clock milliseconds] + 121000}]
         set ::mls_kps [dict create $acc [list [mls_item $pa] [mls_item $pb]]]
         $::_client write [j message -to $room -type groupchat -id sh1 { j body -body "no churn" }]
         mls_until {[llength [mls_written application]]}
@@ -1893,7 +1903,7 @@ test mls-a-hello-another-member's-commit-answered-is-not-acted-on-again {a membe
         mls merge $pa $room
         $::_client mls decryptForwarded [mls_node commit $c]
         mls join $pb $w $room
-        $::_client mls SetClock [expr {[clock milliseconds] + 121000}]
+        mls_clock_at [expr {[tacky::clock milliseconds] + 121000}]
         set ::mls_kps [dict create $acc [list [mls_item $pa] [mls_item $pb]]]
         $::_client write [j message -to $room -type groupchat -id sh2 { j body -body "answered" }]
         mls_until {[llength [mls_written application]]}
@@ -1920,7 +1930,7 @@ test mls-a-device-off-the-list-as-held-is-judged-on-the-list-read-again {a membe
         mls merge $pa $room
         mls_relay [mls_node commit $c] bee
         mls join $pb $w $room
-        $::_client mls SetClock [expr {[clock milliseconds] + 61000}]
+        mls_clock_at [expr {[tacky::clock milliseconds] + 61000}]
         set ::mls_kps [dict create $bob [list [mls_item $pa] [mls_item $pb]]]
         set commits [llength [mls_written commit]]
         $::_client write [j message -to $room -type groupchat -id dl1 { j body -body "still here" }]
@@ -1938,7 +1948,7 @@ test mls-a-device-off-the-list-as-held-is-judged-on-the-list-read-again {a membe
         catch {$::_client omemo FetchDevicelist $bob legacy}
         mls_settle
         set ::tacky_mls::LIST_REREAD_MS 0
-        $::_client mls SetClock [expr {[clock milliseconds] + 122000}]
+        mls_clock_at [expr {[tacky::clock milliseconds] + 122000}]
         $::_client write [j message -to $room -type groupchat -id dl2 { j body -body "gone now" }]
         set end [expr {[clock milliseconds] + 10000}]
         while {[llength [mls_written commit]] == $commits && [clock milliseconds] < $end} { mls_settle }
