@@ -122,7 +122,7 @@ catch {package require tacky::crypto}
 #       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
 #   $client file export   -url U | -path P -to DEST [-command {cb ok}]
 #   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
-#   $client file upload   -id ID -path P [-name N] [-encrypt 0|1] [-personal 0|1] [-peer CHAT] \
+#   $client file upload   -id ID -path P [-name N] [-encrypt 0|1] [-hide 0|1] [-personal 0|1] [-peer CHAT] \
 #       -command {cb $getUrl} [-onerror {cb $why}] ;# "" on failure, or $why with -onerror
 #   $client file slot     -name N -size BYTES [-mime M] [-personal 0|1] \
 #       -command {cb $slotDict} [-onerror {cb $why}]
@@ -2606,7 +2606,8 @@ tacky::type tacky_file {
     # --- Upload (XEP-0363) ----------------------------------------------
 
     method upload {args} {
-        array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""}
+        array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""
+            -hide ""}
         array set opts $args
         set id $opts(-id)
         set path $opts(-path)
@@ -2619,6 +2620,12 @@ tacky::type tacky_file {
         # Named on every <Update>, the failure below's included: a host
         # tells by it which of its files is gone.
         dict set Transfers($id) localpath $path
+        # -hide (since 1.3.0): whether an encrypted file's slot hides its
+        # name and type (upload_hidden_slot); unset, it does whenever the
+        # file goes up encrypted. `message` says 0 for a file encrypted
+        # only by file_never_plain, whose message goes in the clear.
+        dict set Transfers($id) hide [expr {$opts(-hide) eq "" ? 1
+            : [string is true -strict $opts(-hide)]}]
 
         if {![file isfile $path] || ![file readable $path]} {
             $self Terminal $id failed "file not readable"
@@ -2630,18 +2637,14 @@ tacky::type tacky_file {
             $self Terminal $id failed "file is empty"
             return
         }
-        # URL keeps the original filename (extension drives kind detection),
-        # and the content type is the file's, encrypted or not: the name in
-        # the url tells the server the kind already, and a reader may go by
-        # the type the server serves. Gajim fetches a preview only of a
-        # Content-Type it can show (gtk/preview/preview.py hands
-        # ALL_MIME_TYPES to the download, multiprocess/http.py refuses any
-        # other), so an aesgcm:// picture PUT as application/octet-stream
-        # was offered as a download and never drawn; Gajim and Conversations
-        # upload their own encrypted files with the file's type.
-        # The name the slot asks for is the user's (-name, since 1.2.14):
-        # a host keeps the bytes under a name of its own -- the app's shell
-        # one of ASCII only -- and the url went out with that one (#39).
+        # A plain file's slot asks for its own name and type: the url keeps
+        # the filename (its extension drives a reader's kind detection), and
+        # the server serves the type it was told. The name is the user's
+        # (-name, since 1.2.14): a host keeps the bytes under a name of its
+        # own -- the app's shell one of ASCII only -- and the url went out
+        # with that one (#39). An encrypted file's slot names neither
+        # (OnServiceForUpload, upload_hidden_slot) unless -hide says 0: its
+        # name and type travel only inside the encrypted message.
         set name [attachment_file_name $opts(-name)]
         if {$name eq ""} { set name [file tail $path] }
         set mime [attachment_mime $name]
@@ -2906,6 +2909,12 @@ tacky::type tacky_file {
             # review of 1.2.14, L1): the slot IQ gets a fresh one.
             $self Watch $id
         }
+        # The slot of an encrypted file names neither its name nor its
+        # type (since 1.3.0, unless -hide 0): the server, and anyone who
+        # sees the url, learns only that some file of this size went up.
+        if {[dict get $Transfers($id) encrypt] && [dict getdef $Transfers($id) hide 1]} {
+            lassign [upload_hidden_slot] name mime
+        }
         $self RequestSlot $serviceJid $name $size $mime \
             [mymethod OnSlotForUpload $id $serial $putPath $mime]
     }
@@ -3118,13 +3127,17 @@ tacky::type tacky_file {
         }
         if {$mime eq ""} { set mime [attachment_mime $name] }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForCaller $cmd $ecb $max [expr {$what eq "gateway" ? $serviceJid : ""}]]
+            [mymethod OnSlotForCaller $cmd $ecb $max [expr {$what eq "gateway" ? $serviceJid : ""}] $mime]
     }
 
     # A gateway's slot for a host that PUTs itself ($gateway the service):
     # one on a host of neither the gateway's domain nor ours is refused
     # (GatewayPutHostOk), the host's own PUT being no public-only one.
-    method OnSlotForCaller {cmd ecb max gateway slot} {
+    # `content_type` (since 1.3.0) is the type the slot was asked for,
+    # the Content-Type the host's PUT states: an encrypted file's slot
+    # asks application/octet-stream (`message upload_slot`), not the
+    # file's own type.
+    method OnSlotForCaller {cmd ecb max gateway mime slot} {
         lassign $slot putUrl getUrl headers why
         if {$putUrl eq "" || $getUrl eq ""} {
             $self SlotFailed $ecb [expr {$why ne "" ? $why : "server returned no slot"}]
@@ -3136,7 +3149,7 @@ tacky::type tacky_file {
         }
         if {$cmd eq ""} return
         {*}$cmd [dict create put_url $putUrl get_url $getUrl \
-            headers $headers max_file_size $max]
+            headers $headers max_file_size $max content_type $mime]
     }
 
     # --- Keep (docs/protocol/storage-0.md) -------------------------------
@@ -3584,7 +3597,7 @@ tacky::type tacky_file {
     }
 
     method set_thumbnail {args} {
-        set opts [dict merge {-url "" -path "" -data "" -mime image/webp -width 0 -height 0} $args]
+        set opts [dict merge {-url "" -path "" -data "" -mime image/jpeg -width 0 -height 0} $args]
         set hash [$self ThumbKey set_thumbnail $opts]
         set data [dict get $opts -data]
         set mime [dict get $opts -mime]
@@ -3795,12 +3808,19 @@ proc thumb_data_uri {mime b64} {
 # The inverse: {mime base64} out of a `data:` URI, or {} if it is not one we
 # made. What goes back on the wire as XEP-0231, so it is checked as strictly
 # on the way out as on the way in: the size cap too (a host's 70 KB
-# thumbnail made a 95 KB stanza; XEP-0264 5, interop C15).
-proc thumb_data_parts {uri} {
+# thumbnail made a 95 KB stanza; XEP-0264 5, interop C15). Never WebP on
+# the way out ($outgoing 1, since 1.3.0): Dino refuses a WebP `data:`
+# thumbnail and draws a bare download button (interop #34 M32), so a
+# thumbnail sent to others is JPEG, PNG or GIF, and a WebP one (a host's,
+# or one a forward carries on) goes as none; Tacky decodes no picture to
+# convert it. $outgoing 0 is a received description's check (linkmeta),
+# where WebP is still taken.
+proc thumb_data_parts {uri {outgoing 1}} {
     if {![regexp {^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$} $uri -> mime b64]} {
         return {}
     }
     if {![is_thumb_mime $mime]} { return {} }
+    if {$outgoing && [string tolower $mime] eq "image/webp"} { return {} }
     if {[string length $b64] / 4 * 3 > [thumb_max_bytes]} { return {} }
     return [list $mime $b64]
 }
@@ -4210,6 +4230,25 @@ proc attachment_kind {nameOrUrl} {
     set ext [string tolower [file extension [attachment_basename $nameOrUrl]]]
     if {$ext in {.png .jpg .jpeg .gif .webp .bmp}} { return image }
     return file
+}
+
+# The {name type} an encrypted file's upload slot asks for (XEP-0363
+# filename and content-type; since 1.3.0, the user's ruling of
+# 2026-11-27, interop #39 section 11): 16 random hex digits with no
+# extension, and application/octet-stream. Until then the slot named the
+# file's own name and type, so the server learnt both of a file whose bytes
+# it never sees in the clear. The real name, type and size ride only inside
+# the encrypted message (XEP-0446 in the OMEMO 2 or MLS envelope); a reader
+# that goes by the url (OMEMO 0.3, which seals the body alone) sees a file
+# with no name and no extension.
+proc upload_hidden_slot {} {
+    foreach rng {::tacky::crypto::random ::tacky::omemo::random} {
+        if {![catch {binary encode hex [$rng 8]} hex]} {
+            return [list $hex application/octet-stream]
+        }
+    }
+    return [list [format %08x%08x [expr {int(rand() * 0xffffffff)}] \
+        [expr {int(rand() * 0xffffffff)}]] application/octet-stream]
 }
 
 proc attachment_mime {name} {

@@ -208,10 +208,13 @@ namespace eval ::test::file_int {
                 -onerror [list apply {{var m} { set $var $m }} $var]
             wait_var $var $::test::file_int::TIMEOUT
             set back [$acc file read -url $aurl]
+            # Its message goes in the clear, the url its only name: the slot
+            # keeps the file's name (only a sealed chat's hides it, 1.3.0).
             list [string match aesgcm://127.0.0.1:*/* $aurl] [dict get $m encryption] \
                 [string first urn:xmpp:thumbs:1 $raw] [string first urn:xmpp:hashes:2 $raw] \
-                [set $var] [expr {$back eq $plain}]
-        } -result {1 {} -1 -1 ok 1}
+                [set $var] [expr {$back eq $plain}] \
+                [string match */np.png#* $aurl]
+        } -result {1 {} -1 -1 ok 1 1}
 
     # Since 1.3.0-beta5: a composer's file put up the moment it is picked
     # (`message upload_file`), with no row and nothing sent, then sent by

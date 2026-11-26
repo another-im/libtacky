@@ -1035,7 +1035,7 @@ namespace eval ::tacky::core::wire {
         file/slot {personal bool size int}
         file/transfer_done {retry_after int}
         file/transfer_progress {total int}
-        file/upload {encrypt bool personal bool}
+        file/upload {encrypt bool hide bool personal bool}
         gateway/register {form dict values dict}
         geoloc/publish {accuracy double lat double lon double timestamp int}
         geoloc/set_allowed {jids list}

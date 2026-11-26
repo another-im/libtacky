@@ -242,7 +242,7 @@ proc linkmeta::sanitize {lm body} {
     set desc [clean [dict getdef $lm description ""] $DESC_MAX]
     set site [clean [dict getdef $lm site ""] $SITE_MAX]
     set image ""
-    set parts [thumb_data_parts [string trim [dict getdef $lm image ""]]]
+    set parts [thumb_data_parts [string trim [dict getdef $lm image ""]] 0]
     if {$parts ne ""} {
         lassign $parts mime b64
         if {[string length $b64] <= $IMAGE_IN_MAX * 4 / 3 + 4

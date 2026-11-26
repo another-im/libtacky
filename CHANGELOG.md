@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+Host-visible
+- The upload slot of an encrypted file for an OMEMO chat or an MLS room
+  names neither the file's name nor its type: 16 random hex digits with
+  no extension and application/octet-stream, where since 1.2.14 it named
+  both on purpose (interop #39 section 11). The name, type and size go
+  only inside the envelope. `message upload_slot` answers the type the
+  PUT states as `content_type`; a host that PUTs itself must use it.
+  `file upload` takes `-hide` (unset: hidden whenever encrypted). A
+  plain file's slot is unchanged, and so is one encrypted only by
+  `file_never_plain` in a chat with neither, whose message goes in the
+  clear with the url its only name. An OMEMO 0.3 reader, which goes by the url, sees a
+  file with no name or extension: Dino still draws a picture by its
+  bytes, Conversations shows a file, Gajim offers a download.
+- A thumbnail sent to others is never WebP (Dino refuses one, interop
+  #34 M32): a WebP thumbnail goes as none. `file set_thumbnail`
+  defaults to image/jpeg.
+
 Fixed
 - MLS rooms (interop #39, 2026-11-26): a device that said `leave`, or
   that another member took out, and turned MLS on again within two
