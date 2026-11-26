@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.3.0-rc5 — 2026-11-26
+
+The 1.3 line's fifth release candidate: one Default workspace named
+Chats and a workspace's appearance, profile styles, a quiet
+notification level, a room's groups written and told to its gateway,
+MLS rooms with files always encrypted and nothing scheduled, a room's
+private message sent from inside the room (interop #52), and change
+password after a reconnect.
+
 Host-visible
 - A workspace's appearance (tags-0.md §3d): `workspaces set` takes
   `theme` (`auto`, `light`, `dark`), `accent` (`#rrggbb`), `shape`

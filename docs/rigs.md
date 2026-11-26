@@ -23,7 +23,7 @@ resolve).
 
 | suite | cases | Prosody | ejabberd | MongooseIM | Openfire |
 |---|---:|---:|---:|---:|---:|
-| test_account_password.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_account_password.tcl | 4 | 3 / 1 / 0 | 4 / 0 / 0 | 2 / 2 / 0 | 2 / 2 / 0 |
 | test_album.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 1 / 8 | 0 / 1 / 8 |
 | test_anonymous.tcl | 7 | 0 / 1 / 6 | 0 / 0 / 7 | 0 / 1 / 6 | 0 / 1 / 6 |
 | test_apps.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
@@ -73,7 +73,7 @@ resolve).
 | test_message_delete.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 |
 | test_microblog.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 0 / 5 / 0 | 2 / 3 / 0 |
 | test_mix.tcl | 6 | 0 / 6 / 0 | 6 / 0 / 0 | 0 / 6 / 0 | 0 / 6 / 0 |
-| test_mls.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
+| test_mls.tcl | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 |
 | test_mood_geoloc.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 3 / 4 / 0 | 2 / 5 / 0 |
 | test_mtproto_direct.tcl | 5 | 4 / 0 / 1 | 4 / 0 / 1 | 3 / 1 / 1 | 4 / 0 / 1 |
 | test_mtproto_gateway.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
@@ -84,7 +84,7 @@ resolve).
 | test_muc_hats.tcl | 3 | 0 / 3 / 0 | 3 / 0 / 0 | 1 / 2 / 0 | 0 / 3 / 0 |
 | test_muc_invite.tcl | 11 | 9 / 2 / 0 | 10 / 1 / 0 | 9 / 2 / 0 | 8 / 3 / 0 |
 | test_muc_membership.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_muc_mention.tcl | 3 | 3 / 0 / 0 | 2 / 1 / 0 | 0 / 3 / 0 | 0 / 3 / 0 |
+| test_muc_mention.tcl | 4 | 4 / 0 / 0 | 3 / 1 / 0 | 0 / 4 / 0 | 0 / 4 / 0 |
 | test_muc_moderation.tcl | 10 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
 | test_muc_own_nick.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 1 / 2 / 0 | 2 / 1 / 0 |
 | test_muc_own_presence.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -93,7 +93,7 @@ resolve).
 | test_muc_removal.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_server_joins.tcl | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 |
 | test_mucservice.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_mucsub.tcl | 11 | 0 / 11 / 0 | 11 / 0 / 0 | 0 / 11 / 0 | 0 / 11 / 0 |
+| test_mucsub.tcl | 14 | 0 / 14 / 0 | 14 / 0 / 0 | 0 / 14 / 0 | 0 / 14 / 0 |
 | test_oauth.tcl | 12 | 8 / 4 / 0 | 4 / 8 / 0 | 0 / 12 / 0 | 0 / 12 / 0 |
 | test_omemo.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_omemo2_interop.tcl | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 |
@@ -106,6 +106,7 @@ resolve).
 | test_pep_statuses.tcl | 8 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_pins_sync.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_polls.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 0 / 4 / 0 | 4 / 0 / 0 |
+| test_profilestyle.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_pte_reseal.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_pubsub_generic.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_push.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 0 / 4 / 0 | 4 / 0 / 0 |
@@ -123,6 +124,7 @@ resolve).
 | test_shared_pins.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_sm_window.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
 | test_spaces.tcl | 3 | 1 / 2 / 0 | 3 / 0 / 0 | 1 / 2 / 0 | 3 / 0 / 0 |
+| test_special_jids.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_stickers.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
 | test_stories.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_strangers.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
@@ -133,7 +135,7 @@ resolve).
 | test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_webxdc.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| **total** | **627** | **407 / 46 / 174** | **431 / 14 / 182** | **349 / 113 / 165** | **351 / 113 / 163** |
+| **total** | **639** | **414 / 50 / 175** | **442 / 14 / 183** | **354 / 119 / 166** | **356 / 119 / 164** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
