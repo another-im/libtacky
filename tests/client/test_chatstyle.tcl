@@ -73,7 +73,7 @@ proc cs_opened {o} {
 proc cs_chats {node} {
     lmap c [dict get $node children] {
         set out [list [xsearch $c -get @jid]]
-        foreach k {wallpaper accent dim blur color} {
+        foreach k {wallpaper accent dim blur color label} {
             set v [xsearch $c -get @$k]
             if {$v ne ""} { lappend out $k=$v }
         }
@@ -432,6 +432,46 @@ test chatstyle-account-colour-synced {the colour goes to the node on the default
         ::drafts_h::settle $acc
         list $sent [$::_client chats styles]
     } -result {{{{} color=#123}} {{jid {} accent #000 color #abcdef} {jid bob@example.com wallpaper plain}}}
+
+test chatstyle-account-label {the account's default keeps the account's name among the user's accounts: one line, trimmed, merged, dropped by empty, refused on a chat or past 64 characters} \
+    {*}$cs_env -body {
+        cs_roster alice@example.com
+        $::_client chats set_style -label "  Work\t \nphone " -color #123
+        set one [$::_client chats style]
+        $::_client chats set_style -label Работа
+        set two [$::_client chats style]
+        $::_client chats set_style -label ""
+        set three [$::_client chats style]
+        set errs {}
+        foreach call [list {-jid alice@example.com -label Me} [list -label [string repeat x 65]]] {
+            lappend errs [catch {$::_client chats set_style {*}$call}]
+        }
+        $::_client chats set_style -label [string repeat ж 64]
+        list $one $two $three $errs [$::_client chats style -jid alice@example.com] [string length [dict get [$::_client chats style] label]]
+    } -result {{color #123 label {Work phone}} {color #123 label Работа} {color #123} {1 1} {} 64}
+
+test chatstyle-account-label-synced {the label goes to the node on the default entry and comes back from another device's list; on a chat's entry or past 64 characters it is left out} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        cs_roster bob@example.com
+        $::_client chats set_style -label Home
+        ::drafts_h::settle $acc
+        set sent [cs_chats [cs_opened $other]]
+        $::_client conn clear
+        set ts [expr {[cs_ts] + 5000000}]
+        set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE {
+            j chat -jid bob@example.com -wallpaper plain -label Bob
+            j chat -label " Office " -accent #000
+        }]]
+        cs_event [cs_from_other $other $ts $xml]
+        ::drafts_h::settle $acc
+        set got [$::_client chats styles]
+        set ts [expr {$ts + 5000000}]
+        set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE [list j chat -label [string repeat y 65]]]]
+        cs_event [cs_from_other $other $ts $xml]
+        ::drafts_h::settle $acc
+        list $sent $got [$::_client chats styles]
+    } -result {{{{} label=Home}} {{jid {} accent #000 label Office} {jid bob@example.com wallpaper plain}} {}}
 
 test chatstyle-older-list-ignored {a list stamped no newer than the one here changes nothing and is not told} \
     {*}$cs_env -body {

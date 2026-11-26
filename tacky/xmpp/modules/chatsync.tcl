@@ -108,9 +108,9 @@
 #           <image url='aesgcm://...' type='image/jpeg' size='N' width='W'
 #                  height='H' hash='sha-256:BASE64'/>
 #         </chat>...
-#         <chat wallpaper='pattern' color='#c9a0dc'/>
+#         <chat wallpaper='pattern' color='#c9a0dc' label='Work'/>
 #                                          (no jid: the account's default;
-#                                          color only there)
+#                                          color and label only there)
 #       </styles>
 #     The picture's bytes are never in the item: encrypted as an OMEMO
 #     media share is (a fresh AES-256-GCM key) and put on the account's
@@ -149,8 +149,8 @@
 #          message not stored here (yet)
 #   tacky chatsync set_style -acc A ?-jid J? ?-wallpaper W? ?-accent C?
 #       ?-dim D? ?-blur B? ?-image PATH?   (no -jid: the account's default)
-#       ?-color C?  (the default only: the account's colour among our
-#       accounts, never published)
+#       ?-color C? ?-label L?  (the default only: the account's colour
+#       and its name among our accounts, never published)
 #   tacky chatsync clear_style -acc A ?-jid J?
 #   tacky chatsync style -acc A ?-jid J?   -> the chat's style, {} for none
 #   tacky chatsync styles -acc A           -> [{jid J ...}...]
@@ -264,6 +264,8 @@ tacky::type tacky_chatsync {
     # sealed (base64, one key per device) must still fit ejabberd's
     # default stanza limit of 256 KiB.
     typevariable MAX_STYLES 500
+    # An account's label among the user's accounts (set_style -label), in characters.
+    typevariable MAX_LABEL 64
     typevariable MAX_ATTR 64
     typevariable MAX_IMAGE 4194304
     typevariable MAX_ITEM 131072
@@ -1352,6 +1354,20 @@ tacky::type tacky_chatsync {
                 error "the color is a colour as #rrggbb, not \"$v\""
             }
         }
+        # The account's name among our accounts (the default only, never
+        # published either): what the user calls it where their accounts
+        # are told apart, in place of the host's own derivation.
+        if {[dict exists $args -label]} {
+            if {$jid ne ""} { error "label is the account's, not a chat's: give no -jid" }
+            set v [LabelNorm [dict get $args -label]]
+            if {$v eq ""} {
+                dict unset style label
+            } elseif {[string length $v] <= $MAX_LABEL} {
+                dict set style label $v
+            } else {
+                error "the label is at most $MAX_LABEL characters"
+            }
+        }
         # The picture's reference comes with its upload; until then the
         # wallpaper is what it was.
         if {$wallpaper ni {"" image}} {
@@ -1420,7 +1436,7 @@ tacky::type tacky_chatsync {
     # `encrypted`.
     method StyleView {style} {
         set v {}
-        foreach k {wallpaper accent dim blur color} {
+        foreach k {wallpaper accent dim blur color label} {
             if {[dict exists $style $k]} { dict set v $k [dict get $style $k] }
         }
         if {[dict exists $style image]} {
@@ -1554,7 +1570,7 @@ tacky::type tacky_chatsync {
                 set style [dict get $styles $jid]
                 set attrs {}
                 if {$jid ne ""} { lappend attrs -jid $jid }
-                foreach k {wallpaper accent dim blur color} {
+                foreach k {wallpaper accent dim blur color label} {
                     if {[dict exists $style $k]} { lappend attrs -$k [dict get $style $k] }
                 }
                 if {[dict exists $style image]} {
@@ -1589,8 +1605,8 @@ tacky::type tacky_chatsync {
             if {$jid ne "" && ![IsChatJid $jid]} continue
             if {[dict exists $remote $jid]} continue
             set style [ReadStyle $chatNode]
-            # The colour is the account default's only.
-            if {$jid ne ""} { dict unset style color }
+            # The colour and the label are the account default's only.
+            if {$jid ne ""} { set style [dict remove $style color label] }
             if {[dict size $style]} { dict set remote $jid $style }
         }
         if {![string is entier -strict $ts] || $ts <= [$self stylesTs]} { return 0 }
@@ -1609,6 +1625,12 @@ tacky::type tacky_chatsync {
         return 0
     }
 
+    # An account's label as kept: control characters out, white space
+    # runs one space, trimmed.
+    proc LabelNorm {v} {
+        string trim [regsub -all {\s+} [regsub -all {[\x00-\x1f\x7f]} $v " "] " "]
+    }
+
     # One <chat/> of a list read: what of it is within bounds.
     proc ReadStyle {chatNode} {
         set style {}
@@ -1622,6 +1644,8 @@ tacky::type tacky_chatsync {
         }
         set v [string tolower [xsearch $chatNode -get @color]]
         if {[regexp {^#([0-9a-f]{3}|[0-9a-f]{6})$} $v]} { dict set style color $v }
+        set v [LabelNorm [xsearch $chatNode -get @label]]
+        if {$v ne "" && [string length $v] <= $MAX_LABEL} { dict set style label $v }
         set imgs [xsearch $chatNode image]
         if {[llength $imgs]} {
             set img [ReadImage [lindex $imgs 0]]

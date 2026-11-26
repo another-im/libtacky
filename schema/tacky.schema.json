@@ -385,6 +385,7 @@
         "dim": {"type": "double", "doc": "How far the host darkens the wallpaper, from 0 to 1."},
         "image": {"type": "ChatStyleImage", "doc": "The picture, with `wallpaper` `image`. Left out when its url's host is none of the account's (the storage service's domain, the upload service's or the account's: never fetched, logged once)."},
         "jid": {"type": "string", "doc": "In `chats styles` and <ChatStyles> only: the chat, empty for the account's default."},
+        "label": {"type": "string", "doc": "Since 1.3.0. The account's default only: the account's name among the user's accounts, what the host shows where it tells them apart in place of its own derivation; at most 64 characters, one line."},
         "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` or `none`."}
       }
     },
@@ -5441,6 +5442,7 @@
             "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
             "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
             "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
+            "label": {"type": "string", "doc": "Since 1.3.0. The account's default only (no `jid`): the account's name among the user's accounts (how they are told apart), at most 64 characters; control characters and runs of white space become one space, and empty drops it. Never published to contacts; refused on a chat."},
             "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
           },
           "reply": "ChatStyle",
@@ -5666,6 +5668,7 @@
             "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
             "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
             "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
+            "label": {"type": "string", "doc": "Since 1.3.0. The account's default only (no `jid`): the account's name among the user's accounts (how they are told apart), at most 64 characters; control characters and runs of white space become one space, and empty drops it. Never published to contacts; refused on a chat."},
             "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
           },
           "reply": "string"

@@ -19,6 +19,12 @@ Host-visible
   #34 M32): a WebP thumbnail goes as none. `file set_thumbnail`
   defaults to image/jpeg.
 
+Added
+- `chats set_style -label L` on the account's default (chatstyle-0
+  `label`): the account's name among the user's accounts, beside its
+  `color`, synced sealed to the account's devices and never published;
+  one line, at most 64 characters, refused on a chat.
+
 Fixed
 - MLS rooms (interop #39, 2026-11-26): a device that said `leave`, or
   that another member took out, and turned MLS on again within two
