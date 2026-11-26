@@ -105,7 +105,9 @@
 #           <image url='aesgcm://...' type='image/jpeg' size='N' width='W'
 #                  height='H' hash='sha-256:BASE64'/>
 #         </chat>...
-#         <chat wallpaper='pattern'/>      (no jid: the account's default)
+#         <chat wallpaper='pattern' color='#c9a0dc'/>
+#                                          (no jid: the account's default;
+#                                          color only there)
 #       </styles>
 #     The picture's bytes are never in the item: encrypted as an OMEMO
 #     media share is (a fresh AES-256-GCM key) and put on the account's
@@ -144,6 +146,8 @@
 #          message not stored here (yet)
 #   tacky chatsync set_style -acc A ?-jid J? ?-wallpaper W? ?-accent C?
 #       ?-dim D? ?-blur B? ?-image PATH?   (no -jid: the account's default)
+#       ?-color C?  (the default only: the account's colour among our
+#       accounts, never published)
 #   tacky chatsync clear_style -acc A ?-jid J?
 #   tacky chatsync style -acc A ?-jid J?   -> the chat's style, {} for none
 #   tacky chatsync styles -acc A           -> [{jid J ...}...]
@@ -1307,6 +1311,19 @@ tacky::type tacky_chatsync {
                 error "$k is a number from 0 to 1, not \"$v\""
             }
         }
+        # The account's colour among our accounts (the default only, never
+        # published to contacts): how the user tells their accounts apart.
+        if {[dict exists $args -color]} {
+            if {$jid ne ""} { error "color is the account's, not a chat's: give no -jid" }
+            set v [string trim [dict get $args -color]]
+            if {$v eq ""} {
+                dict unset style color
+            } elseif {[regexp {^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$} $v]} {
+                dict set style color [string tolower $v]
+            } else {
+                error "the color is a colour as #rrggbb, not \"$v\""
+            }
+        }
         # The picture's reference comes with its upload; until then the
         # wallpaper is what it was.
         if {$wallpaper ni {"" image}} {
@@ -1375,7 +1392,7 @@ tacky::type tacky_chatsync {
     # `encrypted`.
     method StyleView {style} {
         set v {}
-        foreach k {wallpaper accent dim blur} {
+        foreach k {wallpaper accent dim blur color} {
             if {[dict exists $style $k]} { dict set v $k [dict get $style $k] }
         }
         if {[dict exists $style image]} {
@@ -1509,7 +1526,7 @@ tacky::type tacky_chatsync {
                 set style [dict get $styles $jid]
                 set attrs {}
                 if {$jid ne ""} { lappend attrs -jid $jid }
-                foreach k {wallpaper accent dim blur} {
+                foreach k {wallpaper accent dim blur color} {
                     if {[dict exists $style $k]} { lappend attrs -$k [dict get $style $k] }
                 }
                 if {[dict exists $style image]} {
@@ -1544,6 +1561,8 @@ tacky::type tacky_chatsync {
             if {$jid ne "" && ![IsChatJid $jid]} continue
             if {[dict exists $remote $jid]} continue
             set style [ReadStyle $chatNode]
+            # The colour is the account default's only.
+            if {$jid ne ""} { dict unset style color }
             if {[dict size $style]} { dict set remote $jid $style }
         }
         if {![string is entier -strict $ts] || $ts <= [$self stylesTs]} { return 0 }
@@ -1573,6 +1592,8 @@ tacky::type tacky_chatsync {
             set v [xsearch $chatNode -get @$k]
             if {$v ne "" && [UnitOk $v]} { dict set style $k $v }
         }
+        set v [string tolower [xsearch $chatNode -get @color]]
+        if {[regexp {^#([0-9a-f]{3}|[0-9a-f]{6})$} $v]} { dict set style color $v }
         set imgs [xsearch $chatNode image]
         if {[llength $imgs]} {
             set img [ReadImage [lindex $imgs 0]]

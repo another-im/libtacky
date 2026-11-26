@@ -379,6 +379,7 @@
       "fields": {
         "accent": {"type": "string", "doc": "`#rgb` or `#rrggbb` (lower-case), or `auto`: the host takes the accent from the picture."},
         "blur": {"type": "double", "doc": "How far the host blurs the wallpaper, from 0 to 1."},
+        "color": {"type": "string", "doc": "The account's default only: the account's colour among the user's accounts, `#rgb` or `#rrggbb`."},
         "dim": {"type": "double", "doc": "How far the host darkens the wallpaper, from 0 to 1."},
         "image": {"type": "ChatStyleImage", "doc": "The picture, with `wallpaper` `image`. Left out when its url's host is none of the account's (the storage service's domain, the upload service's or the account's: never fetched, logged once)."},
         "jid": {"type": "string", "doc": "In `chats styles` and <ChatStyles> only: the chat, empty for the account's default."},
@@ -2420,6 +2421,28 @@
         "idle_since": {"type": "timestamp_us", "doc": "Our XEP-0319 idle time, 0 when not idle."},
         "priority": {"type": "int"},
         "status": {"type": "string", "doc": "The status our presence carries: the mood's text while it follows the mood, else the explicit one."}
+      }
+    },
+    "ProfileStyle": {
+      "doc": "A profile's style (https://ns.another.im/profile-style/0): an accent and a wallpaper, published for contacts or for our own devices.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "accent": {"type": "string", "doc": "The accent: #rgb or #rrggbb, or auto (from the wallpaper); absent for the reader's own."},
+        "access": {"type": "string", "doc": "Our own style only: public (everyone reads it) or private (only our devices)."},
+        "wallpaper": {"type": "ProfileWallpaper", "doc": "The wallpaper, when there is one: its bytes come from `wallpaper` by hash."}
+      }
+    },
+    "ProfileWallpaper": {
+      "doc": "A profile style's wallpaper.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "bytes": {"type": "int", "doc": "The image's size in bytes, when the style said."},
+        "hash": {"type": "string", "required": true, "doc": "The image's SHA-1 in hex, the key `wallpaper` takes."},
+        "height": {"type": "int", "doc": "Height in pixels, when the style said."},
+        "type": {"type": "string", "doc": "The image's MIME type, when the style said."},
+        "width": {"type": "int", "doc": "Width in pixels, when the style said."}
       }
     },
     "PubsubAffiliation": {
@@ -5394,6 +5417,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "accent": {"type": "string", "doc": "An sRGB colour `#rgb` or `#rrggbb` (kept lower-cased), `auto` (the host takes it from the picture), or empty to drop it (the theme's own)."},
             "blur": {"type": "double|string", "doc": "How far the host blurs the wallpaper, 0 to 1; empty drops it."},
+            "color": {"type": "string", "doc": "The account's default only (no `jid`): the account's colour among the user's accounts (how they are told apart), `#rgb` or `#rrggbb`; empty drops it. Never published to contacts; refused on a chat."},
             "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
             "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
             "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
@@ -5618,6 +5642,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "accent": {"type": "string", "doc": "An sRGB colour `#rgb` or `#rrggbb` (kept lower-cased), `auto` (the host takes it from the picture), or empty to drop it (the theme's own)."},
             "blur": {"type": "double|string", "doc": "How far the host blurs the wallpaper, 0 to 1; empty drops it."},
+            "color": {"type": "string", "doc": "The account's default only (no `jid`): the account's colour among the user's accounts (how they are told apart), `#rgb` or `#rrggbb`; empty drops it. Never published to contacts; refused on a chat."},
             "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
             "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
             "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
@@ -12851,6 +12876,95 @@
             "priority": {"type": "int"},
             "show": {"type": "string"},
             "status": {"type": "string", "doc": "The status our presence carries (the mood's text while it follows the mood)."}
+          }
+        }
+      }
+    },
+    "profilestyle": {
+      "doc": "Profile styles: the look a person gives their profile beside the avatar and the cover -- a wallpaper and an accent -- published over PEP for everyone or for the account's own devices only (https://ns.another.im/profile-style/0, docs/protocol/profile-style-0.md); our own (publish, clear) and the cache of everyone else's.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/profilestyle.tcl"],
+      "methods": {
+        "clear": {
+          "kind": "request",
+          "doc": "Remove our style: publish an empty one (the defaults) and drop our local copy. Answers \"\" once the server has it.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The stored style of a JID; empty when it has none, or none is known yet.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          },
+          "reply": "ProfileStyle"
+        },
+        "invisible": {
+          "kind": "notify",
+          "doc": "The host no longer shows this JID's profile.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          }
+        },
+        "publish": {
+          "kind": "request",
+          "doc": "Publish our style; what is not given stays as it was. A new wallpaper is sent as given (cropping, scaling and encoding are the host's), at most 128 KiB (131,072 bytes), else refused before anything is sent (errorcode {TACKY PROFILESTYLE TOO_LARGE}). private keeps the style and wallpaper to the account's own devices (access model whitelist; a server without publish-options refuses it); going private from public first publishes an empty style so contacts drop theirs. Answers \"\" once the server has it all; <Update> follows for our own JID.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "accent": {"type": "string", "required": false, "doc": "#rgb, #rrggbb or auto; empty for none."},
+            "access": {"type": "string", "required": false, "doc": "public (everyone, the default) or private (only our devices)."},
+            "height": {"type": "int", "required": false, "doc": "The wallpaper's height in pixels."},
+            "type": {"type": "string", "required": false, "doc": "The wallpaper's MIME type (image/jpeg by default); anything but image/* is refused."},
+            "wallpaper": {"type": "base64", "required": false, "doc": "New wallpaper bytes; empty removes the wallpaper."},
+            "width": {"type": "int", "required": false, "doc": "The wallpaper's width in pixels."}
+          },
+          "reply": "string"
+        },
+        "refresh": {
+          "kind": "request",
+          "doc": "Read a JID's style node again, past the cache (a node we may not read -- item-not-found, forbidden, not-authorized, not-allowed -- is no style). Answers \"\" once it is read.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          },
+          "reply": "string"
+        },
+        "visible": {
+          "kind": "notify",
+          "doc": "The host shows this JID's profile: fetch its wallpaper when it changed and emit <Update>. Our own account's is always fetched.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          }
+        },
+        "wallpaper": {
+          "kind": "request",
+          "doc": "The wallpaper bytes stored under a hash; empty when none is.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "hash": {"type": "string", "required": true, "doc": "The image's SHA-1, from `get`."}
+          },
+          "reply": "base64"
+        }
+      },
+      "events": {
+        "Update": {
+          "doc": "A JID's style changed, or its wallpaper came in: `get` says what it is now.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid"}
           }
         }
       }

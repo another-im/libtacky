@@ -88,6 +88,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
 | `https://ns.another.im/cover/0` | The profile cover: a wide picture behind the avatar and name, in a data and a metadata PEP node as XEP-0084 has an avatar, contacts told by `+notify` | Implemented (MOSTLY) | v1.3.0-rc2 | [cover-0.md](cover-0.md) |
+| `https://ns.another.im/profile-style/0` | The profile's look: the avatar's shape and ring, an accent, a wallpaper (its bytes in a data node as XEP-0084's); public or only for the account's own devices | Implemented (MOSTLY) | v1.3.0 | [profile-style-0.md](profile-style-0.md) |
 | `https://ns.another.im/pep-expiry/0` | `<expires at/>` inside a XEP-0107 mood or XEP-0108 activity: a status that ends by itself | Implemented (MOSTLY) | v1.1.0-beta1 | [pep-expiry-0.md](pep-expiry-0.md) |
 | `https://ns.another.im/directory/0` | Listing oneself in a people directory (name, phone, personal code); the search is XEP-0055 | Implemented (MOSTLY, under XEP-0055) | v1.1.0-beta1 | [directory-0.md](directory-0.md) |
 | `https://ns.another.im/storage/0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |

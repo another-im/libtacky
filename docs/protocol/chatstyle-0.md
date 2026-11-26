@@ -43,7 +43,7 @@ The plaintext (the payload sealed into the item), built by
            type='image/jpeg' size='412033' width='1600' height='1200'
            hash='sha-256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='/>
   </chat>
-  <chat wallpaper='pattern'/>
+  <chat wallpaper='pattern' color='#c9a0dc'/>
 </styles>
 ```
 
@@ -55,6 +55,15 @@ The plaintext (the payload sealed into the item), built by
 - `wallpaper`: `pattern`, `plain`, `image` or `none`. `accent`: `#rgb` or
   `#rrggbb`, lower-case, or `auto` (the host derives it from the picture).
   `dim`, `blur`: a number from 0 to 1. Each only when chosen.
+- `color`, on the account's default only (since 1.3.0): the account's
+  colour among the user's accounts, `#rgb` or `#rrggbb` lower-case, how
+  the user tells them apart (a host tints the account's label, a ring on
+  its chats' avatars and its sending chip with it). The user's alone,
+  never published to contacts (what contacts see is
+  [profile-style-0.md](profile-style-0.md)) and no part of the chat's
+  look: a host does not draw the chat in it. Absent, a host may take the
+  profile style's accent, else the account's XEP-0392 colour; nothing goes
+  the other way. On a chat's entry it is left out.
 - `<image/>`, at most one, with `wallpaper='image'`: `url` the picture's
   `aesgcm://` URL (XEP-0454: the `https://` URL it is fetched as, its
   fragment the hex IV and key), `type` `image/jpeg`, `image/png` or
