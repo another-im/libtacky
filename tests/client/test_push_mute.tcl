@@ -402,3 +402,21 @@ test push-mute-a-workspace-setting-changed-enables-the-target-again \
         lassign [lindex [mute_enables] end] node fields
         list [llength $first] [mute_field [lindex $first 0 1] apushMuted] [llength $second] [mute_field $fields apushMuted]
     } -result {1 alice@example.com 0 -}
+
+# libtacky#57 (since 1.3.0): a quiet chat goes to the server on its own
+# list, apushQuiet, a room with our nick there so a mention still rings.
+test push-mute-quiet-chats-go-on-apushQuiet \
+    {a quiet 1:1 chat is sent as its JID and a quiet room as "room nick" on apushQuiet, on neither other list; a chat with no quiet one leaves the field out} \
+    {*}$mute_common -body {
+        $::_client conn clear
+        apush_target tok
+        set before [dict keys [lindex [mute_enables] end 1]]
+        $::_client bookmarks item -jid busy@conf.example.com -nick bob
+        $::_client notify set -chat busy@conf.example.com?join -muted 0 -quiet 1
+        $::_client notify set -chat alice@example.com -quiet 1
+        $::_client conn clear
+        apush_target tok
+        lassign [lindex [mute_enables] end] node fields
+        list [expr {"apushQuiet" in $before}] [lsort [mute_field $fields apushQuiet]] \
+            [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
+    } -result {0 {alice@example.com {busy@conf.example.com bob}} - -}

@@ -18,8 +18,27 @@ Host-visible
 - MLS rooms (mls/0) and MUX channels (mls/1): `message upload_encrypt`
   and `upload_slot`'s `encrypt` say 1 there whatever `file_never_plain`
   says, and our own file's row in a room says `mls` from the start.
+- A quiet level (libtacky#57): `notify set -quiet 1` on a chat that is
+  not muted keeps every message told of with no sound, a mention still
+  ringing; `notify get`, `<Settings>` and ChatEntry carry `quiet`, a
+  `<Notify>` of such a chat that does not mention us says `-quiet 1`. A
+  mute ends it, a room's timed mute over it goes back to it (`back`
+  `quiet`). Synced over the mute list (`quiet` on every chat not muted,
+  mute-0.md) and pushed through a third apush list, `apushQuiet`.
+- A room's folders (libtacky#56): `bookmarks get` answers `groups`, the
+  folders a gateway wrote into the room's bookmark
+  (https://ns.another.im/folders/0, docs/protocol/folders-0.md), and the
+  room's ChatEntry carries them, so a workspace's `groups` takes rooms.
 
 Fixed
+- Our nick in a room message's text no longer counts as a mention
+  wherever it stands (libtacky#55: "Privet, Max", or a link with the nick
+  in it, rang a mentions-only room). With no mention marked, the nick
+  counts only where it addresses us: `@nick`, or opening the message
+  before a colon or comma ("Max: ...", what Conversations and Gajim put
+  in when one taps a name), never inside a link; a message that marks
+  its mentions (XEP-0372 or XEP-0513) has said whom it names, and our
+  nick in its text counts not at all.
 - Files sent into a room or a MUX channel MLS seals went up as the chat's
   other settings said -- in the clear with `file_never_plain` off -- and
   their share as a chat without encryption sends it, with no thumbnail.

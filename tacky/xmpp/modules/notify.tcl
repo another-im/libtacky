@@ -29,13 +29,21 @@
 # device-local here; the chatsync module mirrors it to the account's other
 # devices over PEP.
 #
-#   notify get -chat J                 -> {muted B mentions B until U}
+#   notify get -chat J                 -> {muted B mentions B quiet B until U}
 #                                         (U "" | never | RFC 3339 on the wire;
 #                                         ShouldNotify's precedence applied)
-#   notify set -chat J ?-muted B? ?-mentions B? ?-until ""|never|<epoch>?
+#   notify set -chat J ?-muted B? ?-mentions B? ?-quiet B? ?-until ""|never|<epoch>?
+#
+# Quiet (since 1.3.0, libtacky#57): a chat that is not muted may be quiet,
+# every message still told of but with no sound: its <Notify> says -quiet
+# 1, unless the message mentions us, which rings as ever. A mute ends it
+# (a muted chat is never quiet); a room's timed mute over a quiet room
+# goes back to quiet (Back `quiet`). Kept in the account's settings
+# (notify_quiet) beside notify_until, synced over the mute list as
+# quiet='1', and pushed by mod_apush marked silent (push.tcl apushQuiet).
 #
 # For the other modules (not the wire):
-#   $client notify Back J            -> "" | all | mentions | none
+#   $client notify Back J            -> "" | all | quiet | mentions | none
 #   $client notify SetBack J B       ;# where a room's timed mute lapses to,
 #                                    ;# set before the `notify set` of the
 #                                    ;# mute; a set that leaves no timed
@@ -43,8 +51,9 @@
 #
 #   notify <Notify>     -jid J -timestamp T -nick N -body S -unread C -mention B
 #                       -silent B (1: the message asked to be quiet, silent-0.md)
+#                       -quiet B (1: the chat is quiet and this is no mention)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
-#   notify <Settings>   -jid J -muted B -mentions B -until U
+#   notify <Settings>   -jid J -muted B -mentions B -quiet B -until U
 #
 # A missed call (calls.tcl's calls:<Missed>: the caller gave up, the ring
 # ran out, or it was turned away busy) alerts by the chat's mute like a
@@ -98,9 +107,9 @@ tacky::type tacky_notify {
         set policy [$self OwnPolicy $chat]
         if {![$self HasPolicy $chat]} {
             switch -- [$self RoomSetting $chat] {
-                always     { set policy {muted 0 mentions 1 until ""} }
-                on-mention { set policy {muted 1 mentions 1 until ""} }
-                never      { set policy {muted 1 mentions 0 until ""} }
+                always     { set policy {muted 0 mentions 1 quiet 0 until ""} }
+                on-mention { set policy {muted 1 mentions 1 quiet 0 until ""} }
+                never      { set policy {muted 1 mentions 0 quiet 0 until ""} }
             }
         }
         dict set policy until [UntilWire [dict get $policy until]]
@@ -126,12 +135,14 @@ tacky::type tacky_notify {
             $self SetBack $chat ""
             if {[dict get $policy muted] != [dict get $default muted]
                     || [dict get $policy mentions] != [dict get $default mentions]} {
-                set policy $default
                 $self Store setNotifyPolicy $chat \
-                    [dict get $policy muted] [dict get $policy mentions]
+                    [dict get $default muted] [dict get $default mentions]
             }
+            set policy [dict remove $default quiet]
+            $self SetQuiet $chat [dict getdef $default quiet 0]
             $self SetUntil $chat ""
         }
+        dict set policy quiet [expr {![dict get $policy muted] && [$self Quiet $chat]}]
         dict set policy until $until
         return $policy
     }
@@ -149,6 +160,12 @@ tacky::type tacky_notify {
             $self SetUntil $chat $opts(-until)
         }
         if {![dict get $policy muted]} { $self SetUntil $chat "" }
+        # Quiet belongs to a chat that is not muted: a mute ends it.
+        if {[dict get $policy muted]} {
+            $self SetQuiet $chat 0
+        } elseif {[info exists opts(-quiet)]} {
+            $self SetQuiet $chat [AsBool $opts(-quiet)]
+        }
         # Where a timed mute goes back to belongs to that mute alone.
         if {![string is entier -strict [$self Until $chat]]} { $self SetBack $chat "" }
         $self Store setNotifyPolicy $chat \
@@ -156,7 +173,29 @@ tacky::type tacky_notify {
         $client emit notify <Settings> -jid $chat \
             -muted [dict get $policy muted] \
             -mentions [dict get $policy mentions] \
+            -quiet [$self Quiet $chat] \
             -until [UntilWire [$self Until $chat]]
+    }
+
+    # Whether the chat is quiet (the file header), in the account's
+    # settings: notify_quiet, a dict of the quiet chats.
+    method Quiet {chat} {
+        set all [$client setting get -key notify_quiet]
+        if {$all eq "" || [catch {dict size $all}]} { return 0 }
+        return [dict exists $all $chat]
+    }
+
+    method SetQuiet {chat quiet} {
+        set all [$client setting get -key notify_quiet]
+        if {$all eq "" || [catch {dict size $all}]} { set all {} }
+        if {!$quiet} {
+            if {![dict exists $all $chat]} return
+            dict unset all $chat
+        } else {
+            if {[dict exists $all $chat]} return
+            dict set all $chat 1
+        }
+        $client setting set -key notify_quiet -value $all
     }
 
     # The mute's end, per chat, in the account's settings: "" | never | epoch.
@@ -192,7 +231,7 @@ tacky::type tacky_notify {
     }
 
     method SetBack {chat back} {
-        if {$back ni {all mentions none} || ![string match {*\?join} $chat]} { set back "" }
+        if {$back ni {all quiet mentions none} || ![string match {*\?join} $chat]} { set back "" }
         set all [$client setting get -key notify_back]
         if {$all eq "" || [catch {dict size $all}]} { set all {} }
         if {$back eq ""} {
@@ -209,6 +248,7 @@ tacky::type tacky_notify {
     proc BackPolicy {chat back} {
         switch -- $back {
             all      { return {muted 0 mentions 1} }
+            quiet    { return {muted 0 mentions 1 quiet 1} }
             mentions { return {muted 1 mentions 1} }
             none     { return {muted 1 mentions 0} }
         }
@@ -249,7 +289,7 @@ tacky::type tacky_notify {
     }
 
     # Our own policy (OwnPolicy) as one level for the whole chat, for the
-    # apush mute lists (push.tcl): {level all|mentions|none until U}. Only
+    # apush mute lists (push.tcl): {level all|quiet|mentions|none until U}. Only
     # what this account set, synced over chatsync, or the default of the
     # chat's kind: a room's XEP-0492 setting is left to the client that
     # fetches its messages, never put in a server's push filter. A 1:1 chat
@@ -257,10 +297,19 @@ tacky::type tacky_notify {
     # mentions says.
     method ownLevel {chat} {
         set policy [$self OwnPolicy $chat]
-        if {![dict get $policy muted]} { return {level all until ""} }
+        if {![dict get $policy muted]} {
+            return [dict create level [expr {[dict get $policy quiet] ? "quiet" : "all"}] until ""]
+        }
         set room [string match {*\?join} $chat]
         set level [expr {$room && [dict get $policy mentions] ? "mentions" : "none"}]
         return [dict create level $level until [dict get $policy until]]
+    }
+
+    # Whether an alert for the chat goes out quiet: the chat is quiet and
+    # the message does not mention us.
+    method QuietFor {chatJid mention} {
+        if {$mention} { return 0 }
+        return [dict get [$self get -chat $chatJid] quiet]
     }
 
     method HasPolicy {chatJid} {
@@ -316,6 +365,7 @@ tacky::type tacky_notify {
         # message is told of once (the user, 2026-10-28).
         $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
             from [dict get $opts(-message) from_jid] body $body silent $silent \
+            quiet [$self QuietFor $opts(-jid) $mention] \
             id [dict getdef $opts(-message) origin_id ""] \
             server_id [dict getdef $opts(-message) server_id ""]]
     }
@@ -358,6 +408,7 @@ tacky::type tacky_notify {
             -unread [$self Store unreadCount $chatJid] \
             -mention [dict get $alert mention] \
             -silent [dict getdef $alert silent 0] \
+            -quiet [dict getdef $alert quiet 0] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
     }
@@ -429,7 +480,7 @@ tacky::type tacky_notify {
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
             $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
                 from $fromJid body [RowPreview $body $attachments] \
-                silent [expr {$silent eq "1"}]]
+                silent [expr {$silent eq "1"}] quiet [$self QuietFor $opts(-jid) $mention]]
         }
     }
 

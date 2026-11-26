@@ -259,7 +259,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         muc_invite_link {expires_in int uses_left int}
         room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool hats bool occupants int contacts list form form}
         roster_item {approved bool groups list last_seen int}
-        bookmark    {autojoin bool pinned bool listed list}
+        bookmark    {autojoin bool pinned bool listed list groups list}
         sticker_pack {restricted bool held bool stickers {list sticker}}
         sticker     {size int width int height int suggest list}
         story       {published int expires int viewed bool}
@@ -290,7 +290,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool requires list}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool requires list quiet bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
@@ -694,7 +694,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/set_blind_trust   bool
         omemo/set_enabled       bool
         chatlist/get            {list chat_entry}
-        notify/get              {dict {muted bool mentions bool}}
+        notify/get              {dict {muted bool mentions bool quiet bool}}
         push/support            {dict {tacky {list {dict {features list}}}}}
         push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string}}}
         storage/info            {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list}}
@@ -761,8 +761,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         muc/<VoiceRequest>      {dict {form form}}
         muc/<RoomInfo>          {dict {info room_info}}
         chatlist/<Item>         {dict {item chat_entry}}
-        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool}}
-        notify/<Settings>       {dict {muted bool mentions bool}}
+        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool}}
+        notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
         notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
         notify/<SealedRead>     {dict {chat string timestamp int}}
         mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool direct bool}}

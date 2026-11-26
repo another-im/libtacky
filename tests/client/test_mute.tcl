@@ -459,3 +459,44 @@ test mute-an-older-devices-republish-keeps-our-back \
             [list alice@example.com 1 1 never]]
         list [$::_client notify Back $room] [$::_client notify Back $other]
     } -result {all {}}
+
+# -- quiet (since 1.3.0, libtacky#57) ------------------------------------------
+
+test mute-quiet-round-trips-through-the-published-list \
+    {a quiet chat goes out as quiet='1', an unmuted one as quiet='0', a muted one without it; a remote list's quiet='1' is applied without republishing} \
+    {*}$mute_env -body {
+        tacky notify set -acc $acc -chat alice@example.com -quiet 1
+        tacky notify set -acc $acc -chat bob@example.com -muted 0
+        tacky chats mute -acc $acc -jid carol@example.com
+        set st [lindex [mute_publishes] end]
+        set out {}
+        xsearch $st pubsub publish item chats chat -script c {
+            lappend out [list [xsearch $c -get @jid] [xsearch $c -get @quiet]]
+        }
+        set n [llength [mute_publishes]]
+        $::_client conn feed [j message -from $::acc -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NS_MUTE {
+                    j item -id current {
+                        j chats -ns $::NS_MUTE {
+                            j chat -jid dave@example.com -muted 0 -mentions 1 -quiet 1
+                            j chat -jid erin@example.com -muted 1 -mentions 1 -quiet 1
+                        }
+                    }
+                }
+            }
+        }]
+        list [lsort $out] [dict get [$::_client notify get -chat dave@example.com] quiet] \
+            [dict get [$::_client notify get -chat erin@example.com] quiet] \
+            [expr {[llength [mute_publishes]] - $n}]
+    } -result {{{alice@example.com 1} {bob@example.com 0} {carol@example.com {}}} 1 0 0}
+
+test mute-an-older-devices-republish-keeps-our-quiet \
+    {a list from a device that knows no quiet (the entry the same but for the attribute) keeps the quiet here; an entry that changed the policy does not} \
+    {*}$mute_env -body {
+        tacky notify set -acc $acc -chat alice@example.com -quiet 1
+        tacky notify set -acc $acc -chat bob@example.com -quiet 1
+        mute_remote [list [list alice@example.com 0 1 ""] [list bob@example.com 0 0 ""]]
+        list [dict get [$::_client notify get -chat alice@example.com] quiet] \
+            [dict get [$::_client notify get -chat bob@example.com] quiet]
+    } -result {1 0}

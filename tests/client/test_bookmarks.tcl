@@ -41,7 +41,7 @@ test bookmarks-get-item-shape {get returns the full item dict incl. derived room
     -body {
         bm_insert room@muc.example.com name "Room" autojoin 1 nick me password pw
         c bookmarks get
-    } -result {{jid room@muc.example.com name Room autojoin 1 nick me password pw pinned 0 listed {} notification unspecified room_state idle room_reason {} room_error {}}}
+    } -result {{jid room@muc.example.com name Room autojoin 1 nick me password pw pinned 0 listed {} groups {} notification unspecified room_state idle room_reason {} room_error {}}}
 
 test bookmarks-jid-input-canonicalized {-jid accepts a chat JID with ?join suffix} \
     {*}$bookmarks_common \

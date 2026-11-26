@@ -154,4 +154,52 @@ namespace eval ::test::muc_mention_int {
                 [regexp {<mention[^>]*mentions=.urn:xmpp:mentions:0#channel} $raw] \
                 [regexp {<markup[^>]*urn:xmpp:markup:0} $raw]
         } -result {1 everyone 1 1}
+
+    # libtacky#55 and #57 (since 1.3.0), through a real room: juliet's room
+    # at its default (mentions only) alerts on "@juliet" and on "juliet:"
+    # alone, never on "privet, juliet" or a link with her nick; made quiet,
+    # it alerts on everything, -quiet 1 but for the mention.
+    test muc-mention-int-addressed-nick-and-a-quiet-room \
+        {in the room at its default only the messages addressing juliet alert; quiet, every message alerts quietly and a mention loudly} \
+        -constraints {withServer notOpenfire notMongoose} \
+        -setup { ::test::muc_mention_int::setup } \
+        -cleanup { ::test::muc_mention_int::cleanup } -body {
+            variable ROMEO
+            variable JULIET
+            set room "mq-[clock microseconds]@conference.example.local"
+            set c [tacky client $ROMEO]
+            set jc [tacky client $JULIET]
+            [$jc cget -owner] setting set -key notify_delay_ms -value 0
+            [$jc cget -owner] setting set -key notify_grace_ms -value 0
+            $c muc join -jid $room -nick romeo
+            waitUntil {[$c muc is_joined -jid $room]}
+            wait_call $c muc create_instant -jid $room
+            $jc muc join -jid $room -nick juliet
+            waitUntil {[$jc muc is_joined -jid $room]}
+            waitUntil {[$c muc occupant -jid $room -nick juliet] ne ""}
+            set log [namespace current]::alerts[incr [namespace current]::_n]
+            set $log {}
+            set tag [tacky listen notify <Notify> -acc $JULIET [list apply {{v a} {
+                lappend $v [list [dict get $a -body] [dict get $a -mention] [dict get $a -quiet]]
+            }} $log]]
+            try {
+                set n 0
+                foreach body {"privet, juliet" "see https://example.com/juliet-bridge" "@juliet look" "juliet: here"} {
+                    tacky message send -acc $ROMEO -chat $room?join -body $body
+                    incr n
+                    waitUntil {[llength [lmap m [dict get [$jc message messagestore get latest $room?join] messages] {
+                        if {[::test::helpers::msgText $m] ne $body} continue; set m }]] > 0} 10000
+                }
+                set before [set $log]
+                set $log {}
+                tacky notify set -acc $JULIET -chat $room?join -muted 0 -quiet 1
+                foreach body {"good morning" "@juliet now"} {
+                    tacky message send -acc $ROMEO -chat $room?join -body $body
+                    waitUntil {[llength [lmap m [dict get [$jc message messagestore get latest $room?join] messages] {
+                        if {[::test::helpers::msgText $m] ne $body} continue; set m }]] > 0} 10000
+                }
+                waitUntil {[llength [set $log]] >= 2} 10000
+                list $before [set $log]
+            } finally { tacky unlisten $tag }
+        } -result {{{{@juliet look} 1 0} {{juliet: here} 1 0}} {{{good morning} 0 1} {{@juliet now} 1 0}}}
 }

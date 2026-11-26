@@ -82,6 +82,10 @@
 #     extensions, replaced whole and republished; an empty list removes
 #     it. A room with no bookmark is refused, a list already as asked
 #     sends nothing. `get` answers it as each row's `listed`.
+# `get` answers each row's `groups` too (since 1.3.0): the folders a
+#     gateway filed the room in, <folders xmlns='https://ns.another.im/folders/0'>
+#     in its extensions (docs/protocol/folders-0.md), which the room's
+#     chat-list row carries as a contact's carries its roster groups.
 # tacky bookmarks compat -acc $jid
 #     -> unknown | supported | unsupported: whether the server unifies these
 #     bookmarks with XEP-0048's (urn:xmpp:bookmarks:1#compat on the
@@ -478,6 +482,7 @@ tacky::type tacky_bookmarks {
                 password [dict get $row password] \
                 pinned [PinnedIn [dict get $row extensions]] \
                 listed [ListedIn [dict get $row extensions]] \
+                groups [FoldersIn [dict get $row extensions]] \
                 notification [NotifyResolve [dict get $row extensions] {*}[$self OwnIdentity]] \
                 room_state [$self RoomState $jid] \
                 room_reason [$self ResolveMucReason $jid] \
@@ -1878,6 +1883,32 @@ tacky::type tacky_bookmarks {
             }
         }
         return $out
+    }
+
+    # -- Folders a room is filed in (https://ns.another.im/folders/0) -------
+    #
+    # A gateway that files rooms in folders (tackygram: a Telegram chat
+    # folder's groups and channels) names them in the room's bookmark:
+    # <folders xmlns='https://ns.another.im/folders/0'> with a <folder/>
+    # per folder, its text the name, in <extensions/>. `get` answers them as
+    # each row's `groups`, which the chat list's room row carries as a
+    # contact's row carries its roster groups, so a workspace's `groups`
+    # takes rooms too (docs/protocol/folders-0.md). Read only here; any
+    # other write keeps the element (XEP-0402 4.2).
+    typevariable FOLDERS_NS https://ns.another.im/folders/0
+
+    proc FoldersIn {extNode} {
+        if {$extNode eq ""} { return {} }
+        set out {}
+        foreach holder [xsearch $extNode folders -ns $FOLDERS_NS] {
+            foreach name [xsearch $holder folder -gather body] {
+                set name [string trim $name]
+                if {$name eq "" || $name in $out} continue
+                lappend out $name
+                if {[llength $out] >= 64} break
+            }
+        }
+        return [lsort $out]
     }
 
     proc ListedMerge {extNode jids} {

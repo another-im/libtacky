@@ -138,7 +138,8 @@
 # `notify` folds the notification policy into the one word a row draws a
 # bell from: all (not muted), mentions (muted, a mention still alerts) or
 # none (muted outright). `muted`/`muted_until` stay beside it for the
-# clients that act on the policy rather than draw it.
+# clients that act on the policy rather than draw it. `quiet` (since 1.3.0)
+# is 1 on a chat on every message whose alerts make no sound (notify.tcl).
 #
 # The module is the sole funnel: it consumes roster/bookmarks/chats/room-state,
 # read-watermark and tail-message signals and normalizes them into three
@@ -929,6 +930,7 @@ tacky::type tacky_chatlist {
         dict set entry muted_until [dict get $policy until]
         dict set entry notify [expr {![dict get $policy muted] ? "all"
             : [dict get $policy mentions] ? "mentions" : "none"}]
+        dict set entry quiet [dict getdef $policy quiet 0]
         # The draft is chatsync's, which is built after this module: its
         # constructor applies the mute mirror, and each notify <Settings>
         # that raises rebuilds the row here before the client has the
@@ -1079,6 +1081,7 @@ tacky::type tacky_chatlist {
         dict set entry muted_until [dict get $policy until]
         dict set entry notify [expr {![dict get $policy muted] ? "all"
             : [dict get $policy mentions] ? "mentions" : "none"}]
+        dict set entry quiet [dict getdef $policy quiet 0]
         if {[catch {$client chatsync draftFor $chatJid} draft]} { set draft "" }
         dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
         dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]

@@ -15928,11 +15928,15 @@ tacky::type tacky_message {
     # (xmpp:room@service/ournick) or of our account; a XEP-0513 one of our
     # occupant id (only where the room vouches for ids: my_occupant_id is ""
     # elsewhere), of our bare JID, of everyone in the room, of a role or
-    # (0.1.1, since 1.3.0) an affiliation we hold or a hat we wear; or our
-    # nick in the text, caseless and as a whole word: not
-    # inside a longer one, however the nick starts or ends -- a nick of
-    # punctuation or ending in it ("[bot]", "a.") is found as much as a word
-    # is. A mention marked <noping/> is the sender's wish that we not be
+    # (0.1.1, since 1.3.0) an affiliation we hold or a hat we wear; a reply
+    # to a message of ours. Our nick in the text counts only from a sender
+    # whose message marks no mention at all (a client that marks none, such
+    # as Conversations or Gajim), and then only where it addresses us
+    # (nick_addressed_in, since 1.3.0, libtacky#55): "@nick", or the nick
+    # opening the message before a colon or comma ("nick: ...", what those
+    # clients put in when one taps a name), caseless and never inside a
+    # link; "hi nick" or a link with the nick in it is no mention. A message
+    # that marks mentions has said whom it names. A mention marked <noping/> is the sender's wish that we not be
     # alerted, and it never counts: one that names us (and none that would
     # alert does) keeps our nick in the text from counting too. <active/>
     # counts as any mention; what active means is the host's to judge.
@@ -16007,7 +16011,10 @@ tacky::type tacky_message {
         }
         if {$quiet} { return 0 }
         if {[$self RepliesToOurs $chatJid $room $replyId]} { return 1 }
-        return [nick_named_in $nick $body]
+        # A sender whose client marks mentions has said whom it names: our
+        # nick in its text is no mention of us (libtacky#55).
+        if {[llength $mentions]} { return 0 }
+        return [nick_addressed_in $nick $body]
     }
 
     # Whether a room message's XEP-0461 reply id is the room's stanza-id of
@@ -16251,13 +16258,20 @@ proc SignalPeer {jid} {
     return $bare
 }
 
-# Whether $body names $nick as a whole word, caseless: the characters either
-# side are not word characters (or the body's ends). \y would demand a word
-# character at the nick's own edges, and so never found one that starts or
-# ends with punctuation.
-proc nick_named_in {nick body} {
+# Whether $body addresses $nick (MentionsMe's rule for a message that marks
+# no mentions, since 1.3.0; before, any whole-word nick counted): "@nick" as
+# a whole word anywhere, or the nick opening the body (after blanks) before
+# a colon or comma, caseless; the characters either side are not word
+# characters, so a nick that starts or ends with punctuation ("[bot]",
+# "a.") is found as much as a word is. Links are taken out first, so
+# "https://example.com/@nick" and "https://example.com/nick-bridge" name
+# nobody.
+proc nick_addressed_in {nick body} {
+    if {$nick eq ""} { return 0 }
+    regsub -all -nocase {(?:[a-z][a-z0-9+.-]*://|www\.|xmpp:|mailto:)\S+} $body { } body
     set quoted [regsub -all {\W} $nick {\\&}]
-    return [regexp -nocase -- "(?:^|\\W)${quoted}(?=\\W|$)" $body]
+    if {[regexp -nocase -- "(?:^|\\W)@${quoted}(?=\\W|$)" $body]} { return 1 }
+    return [regexp -nocase -- "^\\s*${quoted}\\s*\[:,\]" $body]
 }
 
 # The mentions a message carries (XEP-0372 <reference type='mention'/>), as

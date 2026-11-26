@@ -4,15 +4,15 @@
 |---|---|
 | **Namespace** | `https://ns.another.im/mute/0` (PEP node and payload) |
 | **Status** | Implemented; listed under XEP-0223 in docs/features.md (no row of its own) |
-| **Since** | v0.9.9-alpha3 (under an older prefix); `https://ns.another.im/mute/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7); sealed since v1.0.0-alpha5; `back` since v1.0.5; stamp order since 1.1.0-beta1 |
+| **Since** | v0.9.9-alpha3 (under an older prefix); `https://ns.another.im/mute/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7); sealed since v1.0.0-alpha5; `back` since v1.0.5; stamp order since 1.1.0-beta1; `quiet` since v1.3.0 |
 | **Code** | `tacky/xmpp/modules/chatsync.tcl` (`mute`, `unmute`, `OnSettings`, `PublishMutes`, `StatePayloadOut`, `StatePayloadIn`, `ApplyMuteItem`), `tacky/xmpp/modules/notify.tcl` (the policy), `tacky/xmpp/modules/push.tcl` (push mute lists) |
 | **Disco feature** | `https://ns.another.im/mute/0+notify` (`chatsync.tcl:constructor`) |
 | **Depends on** | XEP-0163, XEP-0223, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
 
-The account's per-chat notification policy (muted, mentions, until when,
-and for a room the level it returns to) is the same on all its devices.
+The account's per-chat notification policy (muted, mentions, quiet, until
+when, and for a room the level it returns to) is the same on all its devices.
 The whole list is one item; the last writer wins.
 
 ## 2. Version history
@@ -21,6 +21,8 @@ The whole list is one item; the last writer wins.
   from v0.9.9-alpha6; sealed under `sealed:1` since v1.0.0-alpha5;
   `https://ns.another.im/mute/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7). Old names are not read.
 - `back` added in v1.0.5; a list without it is read as before (§5).
+- `quiet` added in v1.3.0 (libtacky#57), and `back='quiet'`; a list
+  without it is read as before (§5).
 - An item in clear is still read by a device without an OMEMO identity
   (while no stamp is kept here, §5) and, from such a device, still written.
   Since 1.1.5 a device with an OMEMO identity reads none, stamp or not.
@@ -39,15 +41,19 @@ identity) is (`PublishMutes`):
   <chat jid='romeo@example.net' muted='1' mentions='1' until='never'/>
   <chat jid='council@rooms.example.org?join' muted='1' mentions='0'
         until='2026-10-21T22:00:00Z' back='all'/>
-  <chat jid='nurse@example.org' muted='0' mentions='1'/>
+  <chat jid='nurse@example.org' muted='0' mentions='1' quiet='0'/>
+  <chat jid='busy@rooms.example.org?join' muted='0' mentions='1' quiet='1'/>
 </chats>
 ```
 
 - `jid`: the chat key: a bare JID, or `room@service?join` for a room.
 - `muted`, `mentions`: `0`/`1` (read as true for `1`, `true`, `yes`, `on`).
 - `until`: `never`, or an RFC 3339 UTC time; absent for no mute end.
-- `back`: `all`, `mentions` or `none`, only on a room's mute with an end:
-  what the room returns to when the mute lapses.
+- `quiet`: `0`/`1`, written on every chat that is not muted (since
+  v1.3.0): `1` for a chat on every message whose alerts make no sound
+  unless they mention us. Never on a muted chat.
+- `back`: `all`, `quiet` (since v1.3.0), `mentions` or `none`, only on a
+  room's mute with an end: what the room returns to when the mute lapses.
 
 Sealed, the item is a PTE element as in [sealed-1.md §3](sealed-1.md#3-wire-format)
 with this as its plaintext; in clear, the `<chats/>` element is the item's
@@ -111,6 +117,9 @@ Reader (`StatePayloadIn`, `ApplyMuteItem`):
 - `back` is taken only on a room's entry with a numeric end. An entry
   without `back` that otherwise equals this device's keeps this device's
   `back` (an older device republishing the list).
+- `quiet` is taken only on an entry that is not muted. An entry without
+  the attribute whose `muted` and `mentions` equal this device's keeps
+  this device's `quiet` (an older device republishing the list).
 - A purge or delete event empties the list, under the rule for what
   carries no stamp.
 
@@ -119,8 +128,10 @@ Reader (`StatePayloadIn`, `ApplyMuteItem`):
 - A chat not listed has the default policy.
 - A room's mute silences mentions too unless `mentions='1'` (mentions only).
 - `unmute` lands on the default, not on "every message".
+- A quiet chat alerts with no sound unless the message mentions us; a
+  mute ends it.
 - The list also feeds push registrations (`push.tcl`: `apushMuted`,
-  `apushMentionsOnly`), from the notify module's view of it.
+  `apushMentionsOnly`, `apushQuiet`), from the notify module's view of it.
 
 ## 7. Security considerations
 
