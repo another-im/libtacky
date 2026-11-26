@@ -583,7 +583,14 @@ tacky::type tacky_muc {
             }
         }
         foreach node $sends {
-            set room [jid norm [xsearch $node -get @to]]
+            # A private message (room@service/nick) is its room's too: held
+            # for the room's self-presence as its groupchat is, or, for a
+            # room this session is not joining again, sent once we are in
+            # it (PmGate; before 1.3.0 it went at once, keyed by its full
+            # JID, and a room refused it as from outside: interop #52).
+            set to [xsearch $node -get @to]
+            set room [jid norm [jid bare $to]]
+            set pm [expr {[jid resource $to] ne ""}]
             set back [expr {[info exists HeldSends($room)]
                 || ![catch {$client bookmarks autojoin -jid $room} auto] && $auto in {1 true}}]
             # A join of the old session's redone here (resend, join) brings
@@ -598,6 +605,8 @@ tacky::type tacky_muc {
                 lappend HeldSends($room) $node
                 tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
                 dict set HeldSendTimers $room [tacky::clock after $HeldSendMs [mymethod FlushHeldSends $room]]
+            } elseif {$pm} {
+                lappend actions [list pm $room $node]
             } else {
                 lappend actions [list send $room $node]
             }
@@ -684,6 +693,15 @@ tacky::type tacky_muc {
                 send {
                     lassign $action - room node
                     $client write $node
+                }
+                pm {
+                    # Written once we are in the room, or as it is when we
+                    # cannot be (the room's refusal then fails its row).
+                    lassign $action - room node
+                    set w [list $client write $node]
+                    if {[$self PmGate $room $w [list apply {{w args} { {*}$w }} $w]] ne "wait"} {
+                        {*}$w
+                    }
                 }
                 rewrite {
                     lassign $action - room joinSerial
@@ -2858,6 +2876,78 @@ tacky::type tacky_muc {
             j body -body $opts(-body)
             j x -ns http://jabber.org/protocol/muc#user
         }]
+    }
+
+    # A room takes a private message from an occupant only: ejabberd
+    # checks the room's allowpm against the role of the sending full JID
+    # (mod_muc_room is_user_allowed_private_message), and a resource that
+    # is not in the room -- only subscribed over MUC/Sub, or out of it
+    # since a stream that was not resumed -- has role none and is refused
+    # forbidden "You are not allowed to send private messages" however the
+    # room is set, while another device of the account in the room sends
+    # fine (interop #52). So message.tcl asks here before a PM goes
+    # (WriteOrFail), and is answered:
+    #   go      in the room on this stream (a group call's hidden stay
+    #           too), no live stream (the session queues it, and a fresh
+    #           stream holds it for the room: OnFreshStream), or a room
+    #           we have nothing of (not ours to judge: the server answers)
+    #   wait    a join is out, or one is started now -- the room
+    #           bookmarked or subscribed to, joined under the bookmark's
+    #           nick and password, else the subscription's, never created
+    #           (JoinIfExists) -- and $onOk is called once we are in, or
+    #           $onFail with the join's refusal ("Disconnected" when the
+    #           stream went first)
+    #   refuse  we are on our way out of the room
+    # (since 1.3.0).
+    method PmGate {roomJid onOk onFail} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return go }
+        if {[catch {$client conn connected_since} since] || $since == 0} { return go }
+        # A join answers its -command with its result: $onOk takes none.
+        set ok [list apply {{cmd args} { {*}$cmd }} $onOk]
+        if {[info exists Rooms($roomJid)]} {
+            set r $Rooms($roomJid)
+            if {[dict get $r leaving]} { return refuse }
+            if {[dict get $r joined] && [dict getdef $r stream -1] == $StreamSerial} {
+                return go
+            }
+            if {![dict get $r joined]} {
+                lappend JoinCallbacks($roomJid) [list $ok $onFail]
+                return wait
+            }
+            # Marked joined from a stream gone (LeaveStale not run yet):
+            # joined again under the same nick, as `join` takes such a stay.
+            set nick [dict get $r nick]
+            set password [lindex [dict getdef $r enter {}] 0]
+        } else {
+            set nick ""
+            set password ""
+            set bm ""
+            catch {set bm [$client bookmarks Row $roomJid]}
+            set sub [$self Subscribed $roomJid]
+            if {$bm eq "" && !$sub} { return go }
+            if {$bm ne ""} {
+                set nick [dict get $bm nick]
+                set password [dict get $bm password]
+            }
+            if {$nick eq "" && $sub} { set nick [$self SubscribedNick $roomJid] }
+            if {$nick eq "" && [catch {$client bookmarks default_nick} nick]} { set nick "" }
+            if {$nick eq ""} { return go }
+        }
+        jlog inform "$roomJid: joined to send a private message (this client is not in the room)"
+        set pw [expr {$password ne "" ? [list -password $password] : {}}]
+        $self JoinIfExists -jid $roomJid -nick $nick {*}$pw \
+            -command $ok -onerror $onFail
+        return wait
+    }
+
+    # Whether this client is in $roomJid on the stream it has now (a room
+    # marked joined from a stream gone is not): message.tcl's reading of a
+    # private message's bounce (message.tcl OnMessage).
+    method InRoomNow {roomJid} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid]} { return 0 }
+        expr {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) joined]
+            && ![dict get $Rooms($roomJid) leaving]
+            && [dict getdef $Rooms($roomJid) stream -1] == $StreamSerial}
     }
 
     method subject {args} {

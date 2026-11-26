@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.3.0-rc5 — 2026-11-26
+
+The 1.3 line's fifth release candidate: one Default workspace named
+Chats and a workspace's appearance, profile styles, a quiet
+notification level, a room's groups written and told to its gateway,
+MLS rooms with files always encrypted and nothing scheduled, a room's
+private message sent from inside the room (interop #52), and change
+password after a reconnect.
+
 Host-visible
 - A workspace's appearance (tags-0.md §3d): `workspaces set` takes
   `theme` (`auto`, `light`, `dark`), `accent` (`#rrggbb`), `shape`
@@ -69,6 +78,18 @@ Host-visible
   notice type, `schedule_cancelled` (`count`, `reason` `mls`).
 
 Fixed
+- A room's private message from a device that was not in the room (only
+  following it over MUC/Sub, or out of it since a reconnect that was not
+  resumed) was refused by the room ("You are not allowed to send private
+  messages": ejabberd checks the sending resource's role) while another
+  device of the account sent fine (interop #52). The message now waits
+  until this client is in the room: a join already out, else one started
+  for it (the bookmark's nick and password, else the subscription's; a
+  room that is gone is not created); a message the previous session left
+  unsent waits for the room as its groupchat does. A refused join, or a
+  refusal of the message as from outside the room, fails the row with the
+  new fail_reason `not-in-room`; a refusal while in the room asks the room
+  whether it still has us (XEP-0410).
 - A message scheduled into a room or MUX channel MLS seals went out in
   the clear at its time: the server's scheduler sends what it was handed,
   outside the group. Such a send is now refused, as in a secret chat;
