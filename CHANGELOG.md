@@ -132,6 +132,17 @@ Performance
   memory, rather than running the schema again: same contents, a
   fraction of the work.
 
+Tcl
+- `tacky::clock` (package `tacky::core::clock`): the process's clock,
+  with Tcl's words (`milliseconds`, `microseconds`, `seconds`, `after`
+  with `idle` and `cancel`), which a suite can stop (`freeze`), move on
+  with its timers run in order (`advance`), set wrong (`shift`) and give
+  back (`thaw`). The message module, its store, and the client's and a
+  component entity's `after` and `cancel` read the time and set their
+  timers through it; on real time it maps straight onto `clock` and
+  `after`. The message suite's offline and resume window tests now run a
+  replay on a frozen clock instead of editing the module's variables.
+
 ## 1.3.0-rc4 — 2026-11-24
 
 The 1.3 line's fourth release candidate: MUX default subscriptions and

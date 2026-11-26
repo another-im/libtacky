@@ -486,7 +486,7 @@ test message-live-fields {stored live message has correct fields} \
 
 # A stamp a minute old, as the server writes one on a queued stanza.
 proc msg_recent_stamp {{ago 60}} {
-    clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
+    clock format [expr {[tacky::clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
 }
 
 # The device's record of when it was last active on the account, as the
@@ -626,9 +626,10 @@ test message-live-offline-window-closes-by-itself \
     {the offline window ends on its timer, after which a server-looking stamp is the peer's} \
     {*}$msg_common \
     -body {
+        tacky::clock freeze
         msg_ready
-        $::_client message CloseOfflineWindow
-        set before [clock microseconds]
+        tacky::clock advance $::tacky_message::OfflineWindowMs
+        set before [tacky::clock microseconds]
         $::_client conn feed [j message -type chat -from alice@example.com/phone {
             j body -body "late"
             j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp]
@@ -1115,35 +1116,36 @@ test message-live-resume-window-ends-with-the-first-live-message \
 # The replay a resumed stream brings can put thousands of presences ahead of
 # the queued messages, and working through them takes longer than
 # OfflineWindowMs: the windows end on quiet, not on how long they have been
-# open. Helpers: a presence as the replay resends it, and the window's
-# timer as it runs once the window has been open $ms (its open time moved
-# back, nothing slept).
+# open. Helpers, on a frozen clock (tacky::clock): a presence as the replay
+# resends it, and a replay of such presences one each STEP ms for MS ms,
+# the clock moving on between them.
 proc msg_replayed_presence {n} {
     $::_client conn feed [j presence -from contact$n@telegram.example.com/tg {
         j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30] -body Resent
     }]
 }
-proc msg_window_tick_after {ms} {
-    set v [$::_client message info vars WindowOpenMs]
-    set $v [expr {[set $v] - $ms}]
-    $::_client message OfflineWindowTick
+proc msg_replay_for {ms {step 1000}} {
+    for {set t 0} {$t < $ms} {incr t $step} {
+        msg_replayed_presence [expr {$t / $step}]
+        tacky::clock advance $step
+    }
 }
 
 test message-live-resumed-queue-behind-a-long-replay-keeps-its-stamps \
     {messages resent on resume behind more than OfflineWindowMs of replayed presences keep their stamps, and a stamp from before the drop is still the peer's} \
     {*}$msg_common \
     -body {
+        tacky::clock freeze
         msg_ready
         $::_client conn fire_disconnect gone
         msg_ready_resumed
-        for {set i 0} {$i < 3} {incr i} { msg_replayed_presence $i }
-        msg_window_tick_after 20000
+        msg_replay_for 20000
         set stamp [msg_recent_stamp 30]
         $::_client conn feed [j message -type chat -id q11 -from bob@example.com/phone {
             j body -body "queued behind the presences"
             j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp -body Resent
         }]
-        set before [clock microseconds]
+        set before [tacky::clock microseconds]
         $::_client conn feed [j message -type chat -id q12 -from alice@example.com/phone {
             j body -body "two days old, said to be queued"
             j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp [expr {2 * 86400}]]
@@ -1156,13 +1158,13 @@ test message-live-resume-window-after-a-long-replay-ends-with-the-first-live-mes
     {a resume window held open by a long replay still ends with the first message that has no server stamp} \
     {*}$msg_common \
     -body {
+        tacky::clock freeze
         msg_ready
         $::_client conn fire_disconnect gone
         msg_ready_resumed
-        msg_replayed_presence 0
-        msg_window_tick_after 20000
+        msg_replay_for 20000
         $::_client conn feed [j message -type chat -id l3 -from bob@example.com/pc { j body -body live }]
-        set before [clock microseconds]
+        set before [tacky::clock microseconds]
         $::_client conn feed [j message -type chat -id q13 -from alice@example.com/phone {
             j body -body "late"
             j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30]
@@ -1174,11 +1176,12 @@ test message-live-offline-flush-behind-a-long-presence-burst-keeps-its-stamps \
     {the offline flush behind more than OfflineWindowMs of presences after login keeps its stamps} \
     {*}$msg_common \
     -body {
+        tacky::clock freeze
         msg_ready
-        for {set i 0} {$i < 3} {incr i} {
+        for {set i 0} {$i < 20} {incr i} {
             $::_client conn feed [j presence -from contact$i@telegram.example.com/tg]
+            tacky::clock advance 1000
         }
-        msg_window_tick_after 20000
         set stamp [msg_recent_stamp 3600]
         $::_client conn feed [j message -type chat -id f3 -from alice@example.com/phone {
             j body -body "stored while we were away"
@@ -1191,13 +1194,12 @@ test message-live-resume-window-ends-after-OfflineWindowMs-of-quiet \
     {the resume window ends once nothing has come in for OfflineWindowMs} \
     {*}$msg_common \
     -body {
+        tacky::clock freeze
         msg_ready
         msg_ready_resumed
         msg_replayed_presence 0
-        set v [$::_client message info vars LastInboundMs]
-        set $v [expr {[set $v] - 20000}]
-        msg_window_tick_after 20000
-        set before [clock microseconds]
+        tacky::clock advance $::tacky_message::OfflineWindowMs
+        set before [tacky::clock microseconds]
         $::_client conn feed [j message -type chat -id q14 -from alice@example.com/phone {
             j body -body "late"
             j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30]
@@ -1209,11 +1211,11 @@ test message-live-resume-window-ends-at-its-cap-however-busy-the-stream \
     {a stream that never goes quiet still ends the resume window after OfflineWindowCapMs} \
     {*}$msg_common \
     -body {
+        tacky::clock freeze
         msg_ready
         msg_ready_resumed
-        msg_replayed_presence 0
-        msg_window_tick_after [expr {$::tacky_message::OfflineWindowCapMs + 1000}]
-        set before [clock microseconds]
+        msg_replay_for [expr {$::tacky_message::OfflineWindowCapMs + 1000}] 10000
+        set before [tacky::clock microseconds]
         $::_client conn feed [j message -type chat -id q15 -from alice@example.com/phone {
             j body -body "late"
             j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30]
@@ -1273,10 +1275,11 @@ test message-live-room-delay-on-a-pm-uses-arrival \
     {a private message is no part of the room's history: a room stamp on it is the occupant's} \
     {*}$msg_common \
     -body {
+        tacky::clock freeze
         msg_ready
-        $::_client message CloseOfflineWindow
+        tacky::clock advance $::tacky_message::OfflineWindowMs
         msg_muc_join room@muc.example.com me
-        set before [clock microseconds]
+        set before [tacky::clock microseconds]
         $::_client conn feed [j message -type chat -from room@muc.example.com/mallory {
             j body -body "pm"
             j x -ns http://jabber.org/protocol/muc#user

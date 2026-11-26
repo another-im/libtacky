@@ -43,8 +43,9 @@
 #                                 EVENT key value ..} to the handle's -command
 #                                 (each key without its dash)
 #   $E after MS SCRIPT -> TOKEN | $E cancel TOKEN
-#                                 a timer owned by the entity, SCRIPT run at
-#                                 global level, an error in it logged; destroy
+#                                 a timer owned by the entity, on the process's
+#                                 clock (tacky::clock), SCRIPT run at global
+#                                 level, an error in it logged; destroy
 #                                 cancels every one left
 #   $E log LEVEL TEXT             debug info warn error: a `log` event
 #   $E MODULE ...                 a module loaded on this entity, as `$client
@@ -73,6 +74,7 @@
 # through the entity.
 
 package require tacky::core::type
+package require tacky::core::clock
 package require tacky::xmpp
 package require tacky::crypto
 
@@ -158,7 +160,7 @@ tacky::type ::tacky::xmpp::component::entity::Entity {
             }
         }
         set Modules {}
-        foreach n [array names Timers] { after cancel [lindex $Timers($n) 0] }
+        foreach n [array names Timers] { tacky::clock after cancel [lindex $Timers($n) 0] }
         array unset Timers
         catch {$bus destroy}
     }
@@ -262,14 +264,14 @@ tacky::type ::tacky::xmpp::component::entity::Entity {
 
     method after {ms script} {
         set n [incr ::tacky::xmpp::component::entity::Tn]
-        set Timers($n) [list [after $ms [mymethod Fire $n]] $script]
+        set Timers($n) [list [tacky::clock after $ms [mymethod Fire $n]] $script]
         return entityafter$n
     }
 
     method cancel {token} {
         if {![regexp {^entityafter([0-9]+)$} $token -> n]} return
         if {![info exists Timers($n)]} return
-        after cancel [lindex $Timers($n) 0]
+        tacky::clock after cancel [lindex $Timers($n) 0]
         unset Timers($n)
     }
 

@@ -114,6 +114,7 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [tacky::core::storage (tacky/core)](#tackycorestorage-tackycore)
   - [tacky::core::keyring (tacky/core)](#tackycorekeyring-tackycore)
   - [tacky::core::build (tacky/core)](#tackycorebuild-tackycore)
+  - [tacky::core::clock (tacky/core)](#tackycoreclock-tackycore)
   - [tacky::media (tacky/media)](#tackymedia-tackymedia)
   - [tacky::media::native (tacky/media)](#tackymedianative-tackymedia)
   - [tacky::media::host (tacky/media)](#tackymediahost-tackymedia)
@@ -6641,6 +6642,74 @@ build.tcl - the package `tacky::core::build`: what this build of libtacky carrie
 libtacky.a says which (embed/tacky.c sets ::tacky::core::build::compiled from what it was compiled with, before anything loads). A Tcl program over the shared extensions in \_build/ext/ (the suites, tclsh) has no such word: there a protocol is built when its binding loads, which a build without it leaves out of \_build/ext/ (deps.mk prune-off-exts). OpenPGP is no binding of its own but tacky-crypto's feature in tacky::crypto (since 1.3.0, WITH_OPENPGP): there it is built when the ensemble says so.
 
 Commands: `tacky::core::build::binding`, `tacky::core::build::has`, `tacky::core::build::known`, `tacky::core::build::protocols`, `tacky::core::build::refuse`
+
+## tacky::core::clock (tacky/core)
+
+clock.tcl - the package `tacky::core::clock`: the process's clock. The library reads the time and sets its timers through `tacky::clock` instead of Tcl's `clock` and `after`, so that a suite can stop time and move it on by hand while the harness, the mock stream and the event loop's own sockets keep the real one. One clock for the process: every tacky instance, client and component in it shares it.
+
+Its words are Tcl's, so a call is Tcl's with `tacky::` in front:
+
+```
+  tacky::clock milliseconds           -> now, in milliseconds
+  tacky::clock microseconds           -> now, in microseconds
+  tacky::clock seconds                -> now, in seconds
+  tacky::clock after MS SCRIPT ?ARG ..?   -> TOKEN: SCRIPT (with the ARGs,
+                                        concatenated) at global level once
+                                        MS ms have passed on this clock,
+                                        its error to bgerror
+  tacky::clock after idle SCRIPT ?ARG ..?   -> TOKEN: once the event loop
+                                        is idle; always the real loop's
+  tacky::clock after cancel TOKEN     the timer of TOKEN does not run; a
+                                        token that has run or is unknown
+                                        is ignored
+  tacky::clock format|scan|add|clicks ..   Tcl's `clock`, as it is (scan
+                                        and add with no -base read the
+                                        real time)
+```
+
+For the suites (real time is the default, and what a host runs on):
+
+```
+  tacky::clock freeze ?US?            stop the clock, at US microseconds
+                                        (by default the real time now): it
+                                        moves only by `advance` and
+                                        `shift`; a timer of a positive
+                                        delay waits on it, while `after 0`
+                                        and `after idle` stay the real
+                                        loop's (an `update` runs them);
+                                        and `microseconds` is one more
+                                        than its last answer when the
+                                        clock has not moved, so two rows
+                                        stamped in one instant still order
+  tacky::clock advance MS             move a frozen clock on by MS ms,
+                                        running every timer that falls
+                                        due, in the order they fall due
+                                        (of two due together, the one set
+                                        first), each at its own time, with
+                                        an `update` before each and after
+                                        the last; an error when the clock
+                                        is not frozen
+  tacky::clock shift MS               move the clock by MS ms (negative:
+                                        back) without running anything: a
+                                        clock that is wrong rather than
+                                        time that passed; on real time an
+                                        offset added to every reading
+  tacky::clock frozen                 -> 1 when frozen, else 0
+  tacky::clock pending                -> the frozen clock's timers not yet
+                                        run, {TOKEN DUE_MS ..} in the
+                                        order they will run
+  tacky::clock thaw ?-drop?           back to real time, no offset; each
+                                        timer still waiting is handed to
+                                        the real loop with what was left
+                                        of its delay, its TOKEN still good
+                                        for `after cancel`, or with -drop
+                                        (a suite's cleanup) dropped, with
+                                        those an earlier thaw handed over
+```
+
+A suite that freezes this clock compares stamps with `tacky::clock microseconds`: Tcl's `clock` stays the real time. On real time with no offset the ensemble maps straight onto `clock` and `after` (Remap), so the library pays nothing for it.
+
+Commands: `tacky::clock`, `tacky::clock::advance`, `tacky::clock::after`, `tacky::clock::freeze`, `tacky::clock::frozen`, `tacky::clock::microseconds`, `tacky::clock::milliseconds`, `tacky::clock::pending`, `tacky::clock::seconds`, `tacky::clock::shift`, `tacky::clock::thaw`
 
 ## tacky::media (tacky/media)
 

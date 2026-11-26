@@ -692,18 +692,18 @@ tacky::type tacky_message {
         # What the account kept before `preserve_history` was turned off
         # while this client did not exist goes as it starts: deferred, as
         # the file module that drops the files is installed after this one.
-        set SweepTimer [after idle [mymethod SweepKept]]
+        set SweepTimer [tacky::clock after idle [mymethod SweepKept]]
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler urn:xmpp:mds:displayed:0}
-        if {$FirstWalkTimer ne ""} { after cancel $FirstWalkTimer }
-        if {$SweepTimer ne ""} { after cancel $SweepTimer }
-        if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
-        if {$RetractionTimer ne ""} { after cancel $RetractionTimer }
-        if {$SignalTimer ne ""} { after cancel $SignalTimer }
-        catch {after cancel $CaptionLook}
+        if {$FirstWalkTimer ne ""} { tacky::clock after cancel $FirstWalkTimer }
+        if {$SweepTimer ne ""} { tacky::clock after cancel $SweepTimer }
+        if {$OfflineTimer ne ""} { tacky::clock after cancel $OfflineTimer }
+        if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
+        if {$SignalTimer ne ""} { tacky::clock after cancel $SignalTimer }
+        catch {tacky::clock after cancel $CaptionLook}
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
     }
@@ -740,7 +740,7 @@ tacky::type tacky_message {
         set BookmarksSeen 0
         # What the server stored while we were away comes now (LiveStamp),
         # none of it from before the previous session's last activity.
-        set SessionStartUs [clock microseconds]
+        set SessionStartUs [tacky::clock microseconds]
         set DropUs ""
         set ResumeFloorUs ""
         set floor [$self StoredActivity]
@@ -1040,7 +1040,7 @@ tacky::type tacky_message {
             if {$wasFirst} { set FirstWalkRun "" }
             if {!$wasFirst && $Live && !$Restarting
                     && [llength [$self FirstWalkCursor get]]} {
-                after idle [mymethod ContinueFirstWalk]
+                tacky::clock after idle [mymethod ContinueFirstWalk]
             }
         }
     }
@@ -1854,8 +1854,8 @@ tacky::type tacky_message {
         # A second <Ready> inside the wait (a rebind after a resource
         # conflict) re-arms; the old timer would release a page of its own
         # under the same bracket (reviews/2026-09-28/tacky.md L1).
-        if {$FirstWalkTimer ne ""} { after cancel $FirstWalkTimer }
-        set FirstWalkTimer [after $FirstWalkWaitMs [mymethod FirstWalkWaitOver]]
+        if {$FirstWalkTimer ne ""} { tacky::clock after cancel $FirstWalkTimer }
+        set FirstWalkTimer [tacky::clock after $FirstWalkWaitMs [mymethod FirstWalkWaitOver]]
         $self StartFirstWalk
     }
 
@@ -1871,7 +1871,7 @@ tacky::type tacky_message {
     method OnBookmarksFetched {args} {
         set BookmarksSeen 1
         if {$FirstWalkTimer eq ""} return
-        after cancel $FirstWalkTimer
+        tacky::clock after cancel $FirstWalkTimer
         $self FirstWalkWaitOver
     }
 
@@ -1901,7 +1901,7 @@ tacky::type tacky_message {
         if {![dict exists $CatchupInFlight ""]} return
         set FirstWalkLive 1
         set FirstWalkRun [dict get $CatchupInFlight ""]
-        set from [expr {[clock microseconds] - $FirstWalkWindowUs}]
+        set from [expr {[tacky::clock microseconds] - $FirstWalkWindowUs}]
         set acc [dict create counts {} mins {} floor "" mode backward \
             start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""] firstWalk 1]
         # Kept until the walk ends (OnCatchup): a drop or a restart before
@@ -3190,7 +3190,7 @@ tacky::type tacky_message {
             # newest message, and when that is the page's newest too (what
             # followed came in live, not archived yet) the page's own span is
             # empty.
-            set now [clock microseconds]
+            set now [tacky::clock microseconds]
             dict for {jid maxTs} [expr {$replay ? {} : $perChatMax}] {
                 set minTs [dict get $perChatMin $jid]
                 set sweepFrom [$self PageSweepEdge $jid $archiveFloor $minTs]
@@ -3321,7 +3321,7 @@ tacky::type tacky_message {
         lassign [$self LinkHeardUs] heard slept
         if {$DropUs eq ""} { set DropUs $heard }
         set SuspectFromUs [expr {$slept ? $heard : ""}]
-        set SuspectUntilUs [expr {$slept ? [clock microseconds] : ""}]
+        set SuspectUntilUs [expr {$slept ? [tacky::clock microseconds] : ""}]
         set SuspectWalked 0
         set SuspectRoomsDone {}
         # A send from here on waits in the session's queue for the next
@@ -3337,7 +3337,7 @@ tacky::type tacky_message {
         set ProvisionalSids {}
         array unset PendingRetry
         if {$FirstWalkTimer ne ""} {
-            after cancel $FirstWalkTimer
+            tacky::clock after cancel $FirstWalkTimer
             set FirstWalkTimer ""
         }
         # A first page held for the bookmarks belongs to the run the drop
@@ -3442,7 +3442,7 @@ tacky::type tacky_message {
             set carried [$self CarriedNick $chatJid $fromBare $stanza]
             if {$carried ne ""} {
                 set at [ParseTimestamp [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]]
-                set now [clock microseconds]
+                set now [tacky::clock microseconds]
                 if {$at eq "" || $at > $now} { set at $now }
                 if {[catch {$client nick Heard $fromBare $carried $at} err]} {
                     jlog warn "nick: the nick $fromBare carried was not kept: $err"
@@ -3482,7 +3482,7 @@ tacky::type tacky_message {
     method OwnBounceChat {selfChat id} {
         if {[$messagestore rowByOwnId $selfChat $id] ne ""} { return $selfChat }
         set chats [$messagestore ownIdChats $id \
-            [expr {[clock microseconds] - $BounceWindowUs}]]
+            [expr {[tacky::clock microseconds] - $BounceWindowUs}]]
         expr {[llength $chats] == 1 ? [lindex $chats 0] : $selfChat}
     }
 
@@ -3655,7 +3655,7 @@ tacky::type tacky_message {
                     dict set StrangerList $jid 1
                     return
                 }
-                set now [clock seconds]
+                set now [tacky::clock seconds]
                 set StrangerTaken [lmap t $StrangerTaken {
                     if {$now - $t >= 3600} continue
                     set t
@@ -4045,7 +4045,7 @@ tacky::type tacky_message {
         }
         if {$tier eq "read"} {
             set at [$self TrustedStamp $chatJid $stanza]
-            $self PeerRead $chatJid $targetId [expr {$at eq "" ? [clock microseconds] : $at}] 0
+            $self PeerRead $chatJid $targetId [expr {$at eq "" ? [tacky::clock microseconds] : $at}] 0
         }
         return 1
     }
@@ -4499,7 +4499,7 @@ tacky::type tacky_message {
     # stamp the server did write keeps the window open, and must: the
     # flush is made of those.
     method LiveStamp {chatJid stanza} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set myJid [$client cget -jid]
         if {$myJid eq ""} { return $now }
         set stamp [$self TrustedStamp $chatJid $stanza]
@@ -4567,7 +4567,7 @@ tacky::type tacky_message {
     #                     it is answered (LiveStamp's header, "One clock")
     # An empty one believes only our own account's stamp on its own stanza.
     proc trusted_stamp {stanza ownBare {window {}}} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         if {$ownBare eq ""} { return "" }
         set w [dict merge {chat "" offline 0 offline_floor_us "" resume 0
             session_start_us "" resume_floor_us "" heard_floor_us "" join {} server_offset_us ""} $window]
@@ -4643,13 +4643,13 @@ tacky::type tacky_message {
         } else {
             set OfflineWindow 1
         }
-        set WindowOpenMs [clock milliseconds]
+        set WindowOpenMs [tacky::clock milliseconds]
         set LastInboundMs $WindowOpenMs
-        set OfflineTimer [after $OfflineWindowMs [mymethod OfflineWindowTick]]
+        set OfflineTimer [tacky::clock after $OfflineWindowMs [mymethod OfflineWindowTick]]
     }
 
     method NoteInbound {args} {
-        set LastInboundMs [clock milliseconds]
+        set LastInboundMs [tacky::clock milliseconds]
     }
 
     # The window's timer: it ends the window once the stream has been quiet
@@ -4658,23 +4658,23 @@ tacky::type tacky_message {
     # event is served between the deliverer's batches (client.tcl), so a
     # replay still being worked through has just moved LastInboundMs.
     method OfflineWindowTick {} {
-        if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
+        if {$OfflineTimer ne ""} { tacky::clock after cancel $OfflineTimer }
         set OfflineTimer ""
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set quiet [expr {$now - $LastInboundMs}]
         if {$quiet >= $OfflineWindowMs || $now - $WindowOpenMs >= $OfflineWindowCapMs} {
             $self CloseOfflineWindow
             return
         }
         set wait [expr {min($OfflineWindowMs - $quiet, $WindowOpenMs + $OfflineWindowCapMs - $now)}]
-        set OfflineTimer [after $wait [mymethod OfflineWindowTick]]
+        set OfflineTimer [tacky::clock after $wait [mymethod OfflineWindowTick]]
     }
 
     method CloseOfflineWindow {} {
         set OfflineWindow 0
         set ResumeWindow 0
         if {$OfflineTimer ne ""} {
-            after cancel $OfflineTimer
+            tacky::clock after cancel $OfflineTimer
             set OfflineTimer ""
         }
     }
@@ -4696,7 +4696,7 @@ tacky::type tacky_message {
     # live traffic refreshes it at most once an ActivityNoteUs, so a long
     # run costs one write a minute and not one a stanza.
     method NoteActivity {{force 0}} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         if {!$force && $now - $ActivityStoredUs < $ActivityNoteUs} return
         set ActivityStoredUs $now
         set at [lindex [$self LinkHeardUs] 0]
@@ -4711,7 +4711,7 @@ tacky::type tacky_message {
     # now, so the moment stands where the link last proved itself; else it
     # is now. Now too for a connection that says nothing of it.
     method LinkHeardUs {} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set st {}
         catch {set st [$client conn status]}
         if {![dict exists $st slept] || ![dict get $st slept]} { return [list $now 0] }
@@ -5194,7 +5194,7 @@ tacky::type tacky_message {
         dict set stanza attrs from [$client cget -jid]
         set id [xsearch $stanza -get @id]
         set msg [$self ParseMessage $stanza -chat_jid $chatJid \
-            -timestamp [clock microseconds] -server_id "" -own_id $id -origin_id $id]
+            -timestamp [tacky::clock microseconds] -server_id "" -own_id $id -origin_id $id]
         if {$msg eq ""} return
         set result [$messagestore store [list $msg]]
         $self HandleInsertion $chatJid [dict get $result inserted] 1
@@ -5427,7 +5427,7 @@ tacky::type tacky_message {
         # A room's call row is filed under room?join, the chat every other
         # row of the room lives in.
         if {[string match {*\?join} $chat]} { append chatJid ?join }
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         if {[string is wide -strict $at] && $at > 0} {
             set ts [expr {min($at, $ts)}]
         }
@@ -5470,7 +5470,7 @@ tacky::type tacky_message {
         set notice [dict create type omemo_session jid [dict get $args -jid] \
             device [dict get $args -device] profile legacy \
             direction [dict get $args -direction]]
-        set msg [dict create timestamp [clock microseconds] chat_jid $chatJid \
+        set msg [dict create timestamp [tacky::clock microseconds] chat_jid $chatJid \
             from_jid "" body "" server_status "" notice $notice]
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         if {![llength $inserted]} return
@@ -6751,7 +6751,7 @@ tacky::type tacky_message {
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
 
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set oid [new_wire_id]
 
         lassign [$self DeriveAddressing $opts(-chat)] \
@@ -7232,7 +7232,7 @@ tacky::type tacky_message {
         # A scheduled file is uploaded, never sent directly: nobody may be
         # there to take it when it goes.
         set target [expr {$at ne "" ? "" : [$self P2pTarget $chatJid $opts(-path)]}]
-        set sentAt [clock microseconds]
+        set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
@@ -7520,7 +7520,7 @@ tacky::type tacky_message {
             if {$h ne ""} { dict set att sha256 $h }
             lappend atts $att
         }
-        set sentAt [clock microseconds]
+        set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         if {$at ne ""} {
             # Scheduled: the one-message form (AlbumWire), the caption its body.
@@ -7845,7 +7845,7 @@ tacky::type tacky_message {
         if {![dict exists $CaptionWaits $chatJid]} return
         if {[dict getdef $args -server_status ""] eq "uploading"} return
         if {$CaptionLook eq ""} {
-            set CaptionLook [after idle [mymethod LookAtCaptions]]
+            set CaptionLook [tacky::clock after idle [mymethod LookAtCaptions]]
         }
     }
 
@@ -8460,7 +8460,7 @@ tacky::type tacky_message {
         array set opts $args
         set chatJid $opts(-chat)
         set msg [dict create \
-            timestamp [clock microseconds] chat_jid $chatJid \
+            timestamp [tacky::clock microseconds] chat_jid $chatJid \
             from_jid [jid bare $opts(-from)] from_resource [jid resource $opts(-from)] \
             body "" server_id "" own_id "" origin_id "" raw_xml "" \
             encryption $opts(-encryption) sender_fp [encoding convertfrom iso8859-1 $opts(-sender_fp)] \
@@ -9266,7 +9266,7 @@ tacky::type tacky_message {
         set oid [dict get $msg own_id]
         dict incr ParkedPasses $oid
         set passes [dict get $ParkedPasses $oid]
-        set age [expr {[clock microseconds] - [dict getdef $msg timestamp 0]}]
+        set age [expr {[tacky::clock microseconds] - [dict getdef $msg timestamp 0]}]
         if {$passes < $ParkedMaxPasses || $age < $ParkedMinAgeUs} { return 0 }
         jlog warn "message to [dict get $msg chat_jid] oid=$oid: still waiting for\
             OMEMO keys after $passes connects; marking it not sent"
@@ -9980,7 +9980,7 @@ tacky::type tacky_message {
         if {$acked} {
             set row [$messagestore rowByOwnId $chatJid $oid]
             if {$row ne "" && [dict get $row server_status] eq ""
-                    && [dict get $row timestamp] < [clock microseconds] - $BounceWindowUs} {
+                    && [dict get $row timestamp] < [tacky::clock microseconds] - $BounceWindowUs} {
                 jlog debug "message: a late bounce of $oid in $chatJid ignored"
                 return
             }
@@ -11039,7 +11039,7 @@ tacky::type tacky_message {
         # The row as it is before the correction, for a bounce to put back
         # (RevertEdit).
         set before [$messagestore editStateAt $chatJid $opts(-timestamp)]
-        set editTs [clock microseconds]
+        set editTs [tacky::clock microseconds]
         # No sender_fp on our own rows: we never decrypt our own sends, and
         # is_own already authorizes correcting them from any of our devices.
         if {$quickOnly} {
@@ -11057,7 +11057,7 @@ tacky::type tacky_message {
         $messagestore addAlias $chatJid $oid $targetId
         if {$targetTs ne ""} {
             dict set EditSends $oid [dict create chat $chatJid target_ts $targetTs \
-                edit_ts $editTs before $before at [clock microseconds]]
+                edit_ts $editTs before $before at [tacky::clock microseconds]]
             if {[dict size $EditSends] > $EditSendsMax} {
                 DropOldestKey EditSends
             }
@@ -11082,9 +11082,9 @@ tacky::type tacky_message {
         set e [dict get $EditSends $id]
         if {[string tolower [dict get $e chat]] ne [string tolower $chatJid]} { return 0 }
         dict unset EditSends $id
-        if {[dict get $e at] < [clock microseconds] - $BounceWindowUs} { return 1 }
+        if {[dict get $e at] < [tacky::clock microseconds] - $BounceWindowUs} { return 1 }
         set ts [$messagestore revertEditAt $chatJid [dict get $e target_ts] \
-            [dict get $e edit_ts] [dict get $e before] [clock microseconds]]
+            [dict get $e edit_ts] [dict get $e before] [tacky::clock microseconds]]
         if {$ts eq ""} { return 1 }
         jlog inform "correction $id in $chatJid refused ($condition): the message back to what it said"
         $self EmitMessagePatch $chatJid $ts
@@ -11222,7 +11222,7 @@ tacky::type tacky_message {
         if {$intoMatrix} {
             return [$client matrix Forward $target $header $origBody $share]
         }
-        set sentAt [clock microseconds]
+        set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $target $msgType]
@@ -11700,7 +11700,7 @@ tacky::type tacky_message {
             return
         }
         $self TrySealRetraction $chatJid $targetId \
-            [expr {[clock milliseconds] + $RetractionHoldMs}]
+            [expr {[tacky::clock milliseconds] + $RetractionHoldMs}]
     }
 
     # One go at sealing a retraction: written sealed, in the clear for a
@@ -11709,7 +11709,7 @@ tacky::type tacky_message {
         if {[catch {$client omemo encrypt_bodiless $chatJid \
                 [RetractionContent $targetId] [$self RetractHint]} enc opts]} {
             set code [lindex [dict getdef $opts -errorcode {}] 0]
-            if {$code eq "TACKY_OMEMO_NOT_READY" && [clock milliseconds] < $deadline} {
+            if {$code eq "TACKY_OMEMO_NOT_READY" && [tacky::clock milliseconds] < $deadline} {
                 jlog debug "message: retraction of $targetId in $chatJid held for keys: $enc"
                 lappend HeldRetractions [list $chatJid $targetId $deadline]
                 $self ArmRetractionTimer
@@ -11825,14 +11825,14 @@ tacky::type tacky_message {
     # memory, at most MaxHeldSignals (the oldest goes as its deadline
     # would have it).
     method SendSignal {chatJid content write {deadline ""}} {
-        if {$deadline eq ""} { set deadline [expr {[clock milliseconds] + $SignalHoldMs}] }
+        if {$deadline eq ""} { set deadline [expr {[tacky::clock milliseconds] + $SignalHoldMs}] }
         set v [$self SealedSignal $chatJid $content]
         switch -- [lindex $v 0] {
             sealed { $self {*}$write [lindex $v 1]; return }
             clear  { $self {*}$write ""; return }
         }
         set why [lindex $v 1]
-        if {[clock milliseconds] >= $deadline} {
+        if {[tacky::clock milliseconds] >= $deadline} {
             $self GiveUpSignal $chatJid $write $why
             return
         }
@@ -11903,12 +11903,12 @@ tacky::type tacky_message {
 
     # The hold's timer: due at the earliest deadline, while any is held.
     method ArmSignalTimer {} {
-        if {$SignalTimer ne ""} { after cancel $SignalTimer }
+        if {$SignalTimer ne ""} { tacky::clock after cancel $SignalTimer }
         set SignalTimer ""
         if {![llength $HeldSignals]} return
         set due [tcl::mathfunc::min {*}[lmap h $HeldSignals { lindex $h 3 }]]
-        set wait [expr {max(0, $due - [clock milliseconds])}]
-        set SignalTimer [after $wait [mymethod SignalTimerFired]]
+        set wait [expr {max(0, $due - [tacky::clock milliseconds])}]
+        set SignalTimer [tacky::clock after $wait [mymethod SignalTimerFired]]
     }
     method SignalTimerFired {} {
         set SignalTimer ""
@@ -11971,12 +11971,12 @@ tacky::type tacky_message {
 
     # The hold's timer: due at the earliest deadline, while any is held.
     method ArmRetractionTimer {} {
-        if {$RetractionTimer ne ""} { after cancel $RetractionTimer }
+        if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
         set RetractionTimer ""
         if {![llength $HeldRetractions]} return
         set due [tcl::mathfunc::min {*}[lmap h $HeldRetractions { lindex $h 2 }]]
-        set wait [expr {max(0, $due - [clock milliseconds])}]
-        set RetractionTimer [after $wait [mymethod RetractionTimerFired]]
+        set wait [expr {max(0, $due - [tacky::clock milliseconds])}]
+        set RetractionTimer [tacky::clock after $wait [mymethod RetractionTimerFired]]
     }
     method RetractionTimerFired {} {
         set RetractionTimer ""
@@ -12147,7 +12147,7 @@ tacky::type tacky_message {
         set matrix [$self MatrixRoutes $chatJid]
         set old [$messagestore ownReactions $chatJid $targetId $ownId]
         $messagestore applyReaction $chatJid $targetId $ownId $ownLabel 1 \
-            $emojis [clock microseconds] local
+            $emojis [tacky::clock microseconds] local
         $self EmitReactionPatch $chatJid $targetTs
         if {$matrix} {
             $client matrix React $chatJid $targetTs $old $emojis
@@ -12161,7 +12161,7 @@ tacky::type tacky_message {
         set rid [$self SendReactions $toJid $msgType $targetId $emojis]
         dict set ReactionSends $rid [dict create chat $chatJid target $targetId \
             target_ts $targetTs sender $ownId label $ownLabel old $old sent $emojis \
-            at [clock microseconds]]
+            at [tacky::clock microseconds]]
         if {[dict size $ReactionSends] > $ReactionSendsMax} {
             DropOldestKey ReactionSends
         }
@@ -12180,14 +12180,14 @@ tacky::type tacky_message {
         # (room/nick) saw the id too and neither reverts nor spends it.
         if {[string tolower [dict get $r chat]] ne [string tolower $chatJid]} { return 0 }
         dict unset ReactionSends $id
-        if {[dict get $r at] < [clock microseconds] - $BounceWindowUs} { return 1 }
+        if {[dict get $r at] < [tacky::clock microseconds] - $BounceWindowUs} { return 1 }
         set target [dict get $r target]
         if {[$messagestore ownReactions $chatJid $target [dict get $r sender]] ne [dict get $r sent]} {
             return 1
         }
         jlog inform "reaction $id to $target in $chatJid refused: our reactions back to what they were"
         $messagestore applyReaction $chatJid $target [dict get $r sender] [dict get $r label] 1 \
-            [dict get $r old] [clock microseconds] local
+            [dict get $r old] [tacky::clock microseconds] local
         $self EmitReactionPatch $chatJid [dict get $r target_ts]
         return 1
     }
@@ -13467,7 +13467,7 @@ tacky::type tacky_message {
         set ts [$self FromServerClock [ParseTimestamp \
             [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
         if {$ts eq ""} {
-            set ts [clock microseconds]
+            set ts [tacky::clock microseconds]
             set tsClock local
         } else {
             set tsClock server

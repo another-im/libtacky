@@ -606,7 +606,7 @@ tacky::type tacky_messagestore {
         # `preserve_history` is on (the default): then nothing is lost to
         # a timer, and the sweep retracts it at once, what it said kept as
         # its history (the user's ruling of 2026-10-27).
-        if {$expires > 0 && $expires <= [clock microseconds] && ![$self preserving]} { return "" }
+        if {$expires > 0 && $expires <= [tacky::clock microseconds] && ![$self preserving]} { return "" }
         dict set m eph_expires $expires
         return $m
     }
@@ -1457,7 +1457,7 @@ tacky::type tacky_messagestore {
     method noteReader {chatJid reader nick realJid ts {readAt 0}} {
         if {$reader eq "" || ![string is entier -strict $ts] || $ts <= 0} { return "" }
         set ts [Int $ts]
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set readAt [expr {[string is entier -strict $readAt] && $readAt > 0
             ? min([Int $readAt], $now) : $now}]
         set prev [One $db {SELECT read_ts FROM chat_reader
@@ -1535,7 +1535,7 @@ tacky::type tacky_messagestore {
             set moved 1
             # XEP-0466: a received message's countdown starts once it is
             # displayed (here, or on another device of ours).
-            set now [clock microseconds]
+            set now [tacky::clock microseconds]
             set started [$db eval {SELECT timestamp FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND eph_ttl != 0
                   AND eph_expires = 0 AND timestamp <= $ts AND own_id = ''}]
@@ -1654,7 +1654,7 @@ tacky::type tacky_messagestore {
         if {[$self preserving]} {
             if {[dict get $row retracted] != 0} { return "" }
             set at [dict get $row eph_expires]
-            if {![string is entier -strict $at] || $at <= 0} { set at [clock microseconds] }
+            if {![string is entier -strict $at] || $at <= 0} { set at [tacky::clock microseconds] }
             if {[$self applyRetractAt $chatJid $ts $at] eq ""} { return "" }
             return [dict create row $row urls {} kept 1]
         }
@@ -2741,7 +2741,7 @@ tacky::type tacky_messagestore {
 
     method applyRetractAt {chatJid targetTs {ts ""} {moderatedBy ""} {reason ""}} {
         set targetTs [Int $targetTs]
-        set ts [expr {$ts eq "" ? [clock microseconds] : [Int $ts]}]
+        set ts [expr {$ts eq "" ? [tacky::clock microseconds] : [Int $ts]}]
         set out ""
         set preserve [$self preserving]
         $db transaction {
@@ -3149,7 +3149,7 @@ tacky::type tacky_messagestore {
     method transferRows {cursor limit} {
         set limit [Int $limit]
         lassign $cursor curChat curTs
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set secret [::tacky_backup::SecretChats $db $account]
         set cols $::tacky_backup::RowColumns
         set out {}
@@ -3181,7 +3181,7 @@ tacky::type tacky_messagestore {
     # How many rows transferRows hands out in all, the secret chats' few
     # included: a progress bar's total.
     method transferCount {} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         One $db {SELECT COUNT(*) FROM chat_message
             WHERE account_id=$account AND kind='message' AND unreadable=''
               AND encryption IN ('omemo', 'mls') AND notice='' AND call=''
@@ -3359,7 +3359,7 @@ tacky::type tacky_messagestore {
     method transferLookup {chatJid serverId originId from} {
         if {$serverId eq "" && $originId eq ""} { return "" }
         if {$chatJid in [::tacky_backup::SecretChats $db $account] || [$self OtrOnly $chatJid]} { return "" }
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set cols $::tacky_backup::RowColumns
         # Each id by its partial index (`!= ''` stated), the oldest match
         # first as the walk down the chat found it before.
@@ -3991,7 +3991,7 @@ tacky::type tacky_messagestore {
             }
             return $n
         }
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         $db transaction {
             # Each row copied as it is read, never the chat's rows at once.
             $db eval {SELECT * FROM chat_message WHERE account_id=$account
@@ -4080,7 +4080,7 @@ tacky::type tacky_messagestore {
     # no live row still shows, for message.tcl UncacheUrls.
     method deleteRows {chatJid ids} {
         set keep [$self preserving]
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set gone {}
         set urls {}
         $db transaction {
@@ -4243,7 +4243,7 @@ tacky::type tacky_messagestore {
     # deleted. Its unreadable bookkeeping goes with them (OTR keeps none).
     # Returns how many rows left the chat.
     method archiveForeign {chatJid} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set n 0
         $db transaction {
             set stamps {}

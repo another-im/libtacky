@@ -20,6 +20,9 @@ unset -nocomplain _pkg
 
 package require base64
 package require tacky::core::type
+# The process's clock (clock.tcl): the modules read the time and set their
+# timers through `tacky::clock`, which a suite can stop.
+package require tacky::core::clock
 package require control
 package require tacky::xmpp
 # The redaction of every log and trace (redact.tcl): jlog and tacky_bg use it.

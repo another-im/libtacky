@@ -724,18 +724,18 @@ tacky::type tacky_client {
     method kind {} { return client }
 
     # A timer the client owns: SCRIPT runs once at global level after MS ms
-    # (an error in it is logged), unless cancelled; destroy cancels every
-    # one left.
+    # on the process's clock (tacky::clock), an error in it logged, unless
+    # cancelled; destroy cancels every one left.
     method after {ms script} {
         set n [incr TimerSeq]
-        set Timers($n) [after $ms [mymethod FireTimer $n $script]]
+        set Timers($n) [tacky::clock after $ms [mymethod FireTimer $n $script]]
         return clientafter$n
     }
 
     method cancel {token} {
         if {![regexp {^clientafter([0-9]+)$} $token -> n]} return
         if {![info exists Timers($n)]} return
-        after cancel $Timers($n)
+        tacky::clock after cancel $Timers($n)
         unset Timers($n)
     }
 
@@ -2475,7 +2475,7 @@ tacky::type tacky_client {
         }
         # The entity's timers, after the modules that may have cancelled
         # theirs in their destructors.
-        foreach n [array names Timers] { after cancel $Timers($n) }
+        foreach n [array names Timers] { tacky::clock after cancel $Timers($n) }
         array unset Timers
         catch {$bus destroy}
         catch {$conn destroy}
