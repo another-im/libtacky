@@ -167,7 +167,7 @@ tacky::type tacky_polls {
         set poll [dict get $row poll]
         if {[dict getdef $poll closed 0]} { error "polls vote: the poll is closed" }
         set deadline [dict getdef $poll deadline ""]
-        if {$deadline ne "" && [clock microseconds] >= $deadline} {
+        if {$deadline ne "" && [tacky::clock microseconds] >= $deadline} {
             error "polls vote: the poll's deadline has passed"
         }
         set emojis [OptionEmojis $poll]
@@ -351,14 +351,14 @@ tacky::type tacky_polls {
         set node [lindex [xsearch $stanza poll-results -ns $NS] 0]
         set tallies [KnownTallies $poll [ParseTallies $node]]
         set closed [expr {[xsearch $node -get @closed] in {true 1}}]
-        dict set poll answer [dict create at [clock microseconds] closed $closed tallies $tallies]
+        dict set poll answer [dict create at [tacky::clock microseconds] closed $closed tallies $tallies]
         # In a room whose poll row has no occupant id, the creator was found
         # by nick (CreatorJid), which someone else may hold now: the answer
         # is kept as theirs to show, but it does not close the poll.
         set byNick [expr {[string match {*\?join} $chatJid] && [dict get $row occupant_id] eq ""}]
         if {$closed && !$byNick && ![dict getdef $poll closed 0]} {
             dict set poll closed 1
-            dict set poll closed_ts [clock microseconds]
+            dict set poll closed_ts [tacky::clock microseconds]
             dict set poll results $tallies
         }
         $self MS setPoll $chatJid $ts $poll
@@ -497,7 +497,7 @@ tacky::type tacky_polls {
         }
         if {[IsRoomChatJid $chatJid] && [dict get $row own_id] eq ""
                 && ![dict getdef $poll closed 0]
-                && [clock microseconds] - $ts > $LateUs} {
+                && [tacky::clock microseconds] - $ts > $LateUs} {
             $self AskCreator $chatJid $row
         }
     }

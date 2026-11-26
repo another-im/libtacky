@@ -169,8 +169,8 @@ tacky::type tacky_stories {
     destructor {
         catch {$client pubsub unhandler $NS}
         catch {$client bus unsubscribe $self}
-        dict for {id t} $Timers { after cancel $t }
-        after cancel $SeenTimer
+        dict for {id t} $Timers { tacky::clock after cancel $t }
+        tacky::clock after cancel $SeenTimer
     }
 
     # -- state ------------------------------------------------------------------
@@ -215,7 +215,7 @@ tacky::type tacky_stories {
 
     # A change here: stamped past the clock and the stamp it had, published.
     method ViewedChanged {} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set ts [$self viewedTs]
         $self SetViewedTs [expr {$now > $ts ? $now : $ts + 1}]
         catch {$client pte_seal publish stories-viewed}
@@ -312,7 +312,7 @@ tacky::type tacky_stories {
         catch {[$client store] commit $ops}
     }
 
-    proc Now {} { clock seconds }
+    proc Now {} { tacky::clock seconds }
 
     proc Stamp {secs} { clock format $secs -format %Y-%m-%dT%H:%M:%SZ -gmt 1 }
 
@@ -406,7 +406,7 @@ tacky::type tacky_stories {
     # restart tells at its <Ready> what expired meanwhile. Our own expire
     # by their retraction (Expire), whose notification tells them.
     method Expired {} {
-        after cancel $SeenTimer
+        tacky::clock after cancel $SeenTimer
         set SeenTimer ""
         set now [Now]
         set gone {}
@@ -428,7 +428,7 @@ tacky::type tacky_stories {
         if {$next ne ""} {
             # `after` takes at most a 32-bit count of milliseconds.
             set left [expr {min(($next - $now) * 1000, 2000000000)}]
-            set SeenTimer [after $left [list catch [mymethod Expired]]]
+            set SeenTimer [tacky::clock after $left [list catch [mymethod Expired]]]
         }
     }
 
@@ -489,12 +489,12 @@ tacky::type tacky_stories {
 
     # Retract our story $id when it expires, now if it has.
     method Schedule {id} {
-        if {[dict exists $Timers $id]} { after cancel [dict get $Timers $id] }
+        if {[dict exists $Timers $id]} { tacky::clock after cancel [dict get $Timers $id] }
         set left [expr {([dict get $Own $id] - [Now]) * 1000}]
         if {$left < 0} { set left 0 }
         # `after` takes at most a 32-bit count of milliseconds.
         if {$left > 2000000000} { set left 2000000000 }
-        dict set Timers $id [after $left [list catch [mymethod Expire $id]]]
+        dict set Timers $id [tacky::clock after $left [list catch [mymethod Expire $id]]]
     }
 
     method Expire {id} {
@@ -520,7 +520,7 @@ tacky::type tacky_stories {
     method OnRetracted {id command value} {
         dict unset Own $id
         if {[dict exists $Timers $id]} {
-            after cancel [dict get $Timers $id]
+            tacky::clock after cancel [dict get $Timers $id]
             dict unset Timers $id
         }
         $self Save own

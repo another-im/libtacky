@@ -445,7 +445,7 @@ tacky::type tacky_tags {
             $backend setting set -key $ACTIVE_KEY -value $id
         }
         if {$Ts > 0} {
-            set now [clock microseconds]
+            set now [tacky::clock microseconds]
             set Ts [expr {$now > $Ts ? $now : $Ts + 1}]
             $self StampChanges $Ts
         } else {
@@ -1255,7 +1255,7 @@ tacky::type tacky_tags {
     # A change made here: a fresh stamp, saved, announced, published by
     # every account.
     method Changed {} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set Ts [expr {$now > $Ts ? $now : $Ts + 1}]
         $self StampChanges $Ts
         $self Save
@@ -1377,7 +1377,7 @@ tacky::type tacky_tags {
         set Last [ById $Custom]
         if {$lacks || !$newer} {
             # Past both lists, for every device to take the merge as newer.
-            set now [clock microseconds]
+            set now [tacky::clock microseconds]
             set top [expr {$ts > $Ts ? $ts : $Ts}]
             set Ts [expr {$now > $top ? $now : $top + 1}]
         } else {
@@ -1462,7 +1462,7 @@ tacky::type tacky_tags {
     # The removals younger than 180 days, sorted by id: a device away
     # longer than that may bring a tag removed meanwhile back.
     proc PruneRemoved {removed} {
-        set floor [expr {[clock microseconds] - 180 * 86400 * 1000000}]
+        set floor [expr {[tacky::clock microseconds] - 180 * 86400 * 1000000}]
         set out {}
         foreach id [lsort [dict keys $removed]] {
             if {[dict get $removed $id] >= $floor} { dict set out $id [dict get $removed $id] }

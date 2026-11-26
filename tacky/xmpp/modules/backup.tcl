@@ -319,7 +319,7 @@ proc ::tacky_backup::ParseStamp {s} {
     return [expr {$secs * 1000000 + $frac}]
 }
 
-proc ::tacky_backup::NowSecs {} { clock seconds }
+proc ::tacky_backup::NowSecs {} { tacky::clock seconds }
 
 # -- the node dict (tacky/xmpp) ---------------------------------------------
 
@@ -773,7 +773,7 @@ proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
     # size again.
     set opened 0
     set pending 0
-    set now [clock microseconds]
+    set now [tacky::clock microseconds]
     $db eval "SELECT [join [lmap c $RowColumns { string cat m. $c }] {, }]
               FROM (SELECT rowid AS k FROM chat_message WHERE account_id = \$acc
                     ORDER BY timestamp, chat_jid LIMIT -1) s
@@ -941,7 +941,7 @@ proc ::tacky_backup::CertOnImport {value} {
         sha256 trusted_at ignore_until ignored_at ignore_sha256]]
     set until [dict get $rec ignore_until]
     if {$until ne ""} {
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set limit [expr {$now + [::tacky_cert::ignore_seconds]}]
         if {![string is entier -strict $until]} {
             dict set rec ignore_until ""
@@ -2105,7 +2105,7 @@ proc ::tacky_backup::ImportVCard {children} {
     if {[catch {::tacky::core::xml::write $card} xml]} { Format "cannot serialise a vCard: $xml" }
     set payload [Utf8 $xml]
     set acc $st(acc); set me $st(me)
-    set at [clock milliseconds]
+    set at [tacky::clock milliseconds]
     $st(db) eval {INSERT OR REPLACE INTO pep_items(account_id, publisher, node, item_id, payload, at)
         VALUES ($acc, $me, $NS_VCARD_TEMP, 'current', @payload, $at)}
 }
@@ -2131,7 +2131,7 @@ proc ::tacky_backup::ImportPepItem {node item} {
         set payload [Utf8 $xml]
     }
     set acc $st(acc); set me $st(me)
-    set at [clock milliseconds]
+    set at [tacky::clock milliseconds]
     $st(db) eval {INSERT OR REPLACE INTO pep_items(account_id, publisher, node, item_id, payload, at)
         VALUES ($acc, $me, $node, $itemId, @payload, $at)}
 }
@@ -2142,7 +2142,7 @@ proc ::tacky_backup::ImportClientChild {el} {
     variable PepNodesSkipped
     set acc $st(acc); set me $st(me)
     set db $st(db)
-    set now [clock milliseconds]
+    set now [tacky::clock milliseconds]
     switch -- [dict get $el tag] {
         pep-item {
             set node [Attr $el node]
@@ -2300,7 +2300,7 @@ proc ::tacky_backup::InsertRow {row} {
     # An ephemeral row whose end has passed is not restored (audit M2),
     # unless it is the tombstone the end left (preserve_history on).
     set expires [dict getdef $row eph_expires 0]
-    if {[string is entier -strict $expires] && $expires != 0 && $expires <= [clock microseconds]
+    if {[string is entier -strict $expires] && $expires != 0 && $expires <= [tacky::clock microseconds]
             && ![string is true -strict [dict getdef $row retracted 0]]} return
     foreach c {eph_ttl eph_expires} {
         if {![string is entier -strict [dict getdef $row $c 0]]} { dict set row $c 0 }

@@ -331,8 +331,8 @@ tacky::type tacky_matrix {
         catch {$client bus unsubscribe $self}
         if {$Driver ne ""} { catch {$Driver destroy} }
         catch {$Backup destroy}
-        if {$TickTimer ne ""} { after cancel $TickTimer }
-        foreach id $Afters { after cancel $id }
+        if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
+        foreach id $Afters { tacky::clock after cancel $id }
         dict for {txn s} $Sas { catch {::tacky::xmpp::matrix::sas free [dict get $s s]} }
         if {$Acc ne ""} { catch {::tacky::olm account free $Acc} }
     }
@@ -388,8 +388,8 @@ tacky::type tacky_matrix {
     # SCRIPT (a method and its arguments) once the event loop is idle, its
     # id kept so the module's end cancels it.
     method Later {args} {
-        set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
-        lappend Afters [after idle [list {*}[mymethod {*}$args]]]
+        set Afters [lmap id $Afters { if {$id ni [tacky::clock after info]} continue; set id }]
+        lappend Afters [tacky::clock after idle [list {*}[mymethod {*}$args]]]
     }
 
     # VALUE kept for a callback: the token it goes by.
@@ -729,7 +729,7 @@ tacky::type tacky_matrix {
         set Live 0
         set Resumed 0
         set SendBusy [dict create]
-        if {$TickTimer ne ""} { after cancel $TickTimer; set TickTimer "" }
+        if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
     }
 
     # The roster's transports we are registered with (subscription to or
@@ -859,7 +859,7 @@ tacky::type tacky_matrix {
     # A room event of the driver's (an m.call.* event): queued to the chat,
     # Megolm-encrypted when the room is, the plain <event/> otherwise.
     method SendEvent {chat etype content} {
-        $self Enqueue [Bare $chat] [dict create kind event oid [clock microseconds] \
+        $self Enqueue [Bare $chat] [dict create kind event oid [tacky::clock microseconds] \
             type $etype content $content]
     }
 
@@ -928,13 +928,13 @@ tacky::type tacky_matrix {
     }
 
     method ScheduleTick {} {
-        if {$TickTimer ne ""} { after cancel $TickTimer }
-        set TickTimer [after 60000 [mymethod Tick]]
+        if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
+        set TickTimer [tacky::clock after 60000 [mymethod Tick]]
     }
 
     method Tick {{now ""}} {
         set TickTimer ""
-        if {$now eq ""} { set now [clock milliseconds] }
+        if {$now eq ""} { set now [tacky::clock milliseconds] }
         # SAS timeouts; one ended SAS_KEEP_MS ago is forgotten, as is one
         # over and past its time (any peer may start one, so they must not
         # pile up).
@@ -1248,7 +1248,7 @@ tacky::type tacky_matrix {
         if {![regexp {^@[^:]+:.+$} $mxid]} return
         set text [xsearch $u -get body]
         set obj [::tacky::xmpp::matrix::jparse $text]
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set ops {}
         set user [$self Get user/$mxid]
         set dks [::tacky::xmpp::matrix::jget $obj device_keys]
@@ -1463,7 +1463,7 @@ tacky::type tacky_matrix {
         dict set rec pickle [binary encode base64 [::tacky::olm session to_bytes $h]]
         dict set rec mxid $mxid
         dict set rec device $dev
-        dict set rec last_used [clock milliseconds]
+        dict set rec last_used [tacky::clock milliseconds]
         $self PutOp $key $rec
     }
 
@@ -1738,7 +1738,7 @@ tacky::type tacky_matrix {
                     ::tacky::olm account generate_fallback_key $Acc
                     set a [$self Get account]
                     dict set a fallback_published 0
-                    dict set a fb_prev_at [clock milliseconds]
+                    dict set a fb_prev_at [tacky::clock milliseconds]
                     $self SaveAccount account $a
                     $self UploadKeys 0 [expr {[string is integer -strict $n] ? $n : 0}]
                 } elseif {[string is integer -strict $n] && $n < $::tacky::xmpp::client::matrix::OTK_LOW} {
@@ -1923,7 +1923,7 @@ tacky::type tacky_matrix {
     # A new Olm session with (MXID, DEV) of curve key CURVE, from a claimed
     # key, announced with m.dummy; once an hour a device at most.
     method Unwedge {mxid dev curve} {
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {$now - [dict getdef $Unwedged $curve 0] < $::tacky::xmpp::client::matrix::UNWEDGE_MS} return
         dict set Unwedged $curve $now
         set devs [list $mxid $dev]
@@ -2256,7 +2256,7 @@ tacky::type tacky_matrix {
         if {$p eq ""} return
         # The account's key backup, when it has one, is asked too.
         $Backup Wanted $room $sid
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {!$force && $now - [dict get $p requested_at] < $::tacky::xmpp::client::matrix::KEYREQ_MS} return
         # At most KEYREQ_PER_MIN requests a minute in all; one over it is
         # asked at the next placeholder or request_keys.
@@ -2346,7 +2346,7 @@ tacky::type tacky_matrix {
             rotation_period_msgs [xsearch $ri -get @rotation_period_msgs] \
             power [xsearch $ri -get @power] members $members \
             powers $powers redact $redact \
-            fetched_at [clock milliseconds]]
+            fetched_at [tacky::clock milliseconds]]
         set wasEnc [dict getdef $old encrypted 0]
         $self Put room/$id $r
         dict set JidRoom [Bare $chat] $id
@@ -2393,7 +2393,7 @@ tacky::type tacky_matrix {
         set ri [xsearch $answer room-info -ns $::tacky::xmpp::client::matrix::NS -get node]
         set id [$self TakeRoomInfo $chat $ri]
         if {$id eq ""} { {*}$cmd error "no room id"; return }
-        dict set Fresh $id [clock milliseconds]
+        dict set Fresh $id [tacky::clock milliseconds]
         {*}$cmd ok $id
     }
 
@@ -2522,7 +2522,7 @@ tacky::type tacky_matrix {
         set row [$client message messagestore rowAt $chat $opts(-timestamp)]
         if {$row eq "" || [dict get $row own_id] eq ""} return
         set evid [$self EventOf $chat $row]
-        set oid [clock microseconds]
+        set oid [tacky::clock microseconds]
         set stamp [dict create encryption matrix sender_fp ""]
         set targetTs [$client message messagestore applyEditAt $chat [dict get $row timestamp] \
             $opts(-body) "" $oid $stamp local]
@@ -2704,7 +2704,7 @@ tacky::type tacky_matrix {
                 set c [::tacky::xmpp::matrix::jput $c org.tacky.reacts_to_xmpp_id \
                     [::tacky::xmpp::matrix::jstr [dict get $row own_id]]]
             }
-            $self Enqueue $chat [dict create kind event oid r[clock microseconds].[incr ReactSeq] \
+            $self Enqueue $chat [dict create kind event oid r[tacky::clock microseconds].[incr ReactSeq] \
                 type m.reaction content $c react [list $target $k]]
         }
         foreach k $old {
@@ -2820,7 +2820,7 @@ tacky::type tacky_matrix {
     # REPLYTS ("" for none): its reply_evid the event id the reply names
     # ("" when it names none), which is no column.
     method OwnRow {chat body replyTs} {
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set me [$client cget -jid]
         set row [dict create timestamp $ts chat_jid $chat \
             from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body $body \
@@ -3151,7 +3151,7 @@ tacky::type tacky_matrix {
         }
         set enc [::tacky::xmpp::matrix::encrypt_file $bytes]
         set tmp [file join [$client cget -cache-dir] attachments upload \
-            "[clock microseconds][incr TmpSeq].mxc"]
+            "[tacky::clock microseconds][incr TmpSeq].mxc"]
         file mkdir [file dirname $tmp]
         set out [open $tmp wb]
         try { puts -nonewline $out [dict get $enc ciphertext] } finally { close $out }
@@ -3280,7 +3280,7 @@ tacky::type tacky_matrix {
         # answer is five minutes old, or a MUC presence of the room came
         # since (OnRoomPresence); a send of ours renews nothing (AUDIT-B B5:
         # a room written to every five minutes was never asked again).
-        if {$room ne "" && [clock milliseconds] - [dict getdef $Fresh $room 0] < 300000} {
+        if {$room ne "" && [tacky::clock milliseconds] - [dict getdef $Fresh $room 0] < 300000} {
             $self PlanRoom $chat $job ok $room
             return
         }
@@ -3395,7 +3395,7 @@ tacky::type tacky_matrix {
         set me [$self OwnMxid]
         if {$me ni $members} { lappend members $me }
         set stale {}
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         foreach m $members {
             set u [$self Get user/$m]
             if {$u eq "" || $now - [dict getdef $u fetched_at 0] > $::tacky::xmpp::client::matrix::QUERY_MAX_AGE_MS} {
@@ -3414,7 +3414,7 @@ tacky::type tacky_matrix {
     method Outbound {room} {
         set r [$self Get room/$room]
         set o [$self Get megolm_out/$room]
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set pms [dict getdef $r rotation_period_ms ""]
         set pmsg [dict getdef $r rotation_period_msgs ""]
         if {![string is wide -strict $pms] || $pms <= 0} { set pms $::tacky::xmpp::client::matrix::ROTATION_MS }
@@ -4087,7 +4087,7 @@ tacky::type tacky_matrix {
             set dk device/$sm/[dict get $rec device]
             set d [$self Get $dk]
             if {$d ne ""} {
-                dict set d last_used [clock milliseconds]
+                dict set d last_used [tacky::clock milliseconds]
                 $self Put $dk $d
             }
         }
@@ -4548,7 +4548,7 @@ tacky::type tacky_matrix {
         if {$room eq ""} { return 0 }
         set r [$self Get room/$room]
         set level [dict getdef $r redact ""]
-        set fresh [expr {$r ne "" && [clock milliseconds] - [dict getdef $Fresh $room 0] < 300000}]
+        set fresh [expr {$r ne "" && [tacky::clock milliseconds] - [dict getdef $Fresh $room 0] < 300000}]
         if {($level eq "" || !$fresh) && !$asked} { return ask }
         if {$level eq ""} { return 0 }
         expr {[dict getdef [dict getdef $r powers {}] $redactor 0] >= $level}
@@ -4650,7 +4650,7 @@ tacky::type tacky_matrix {
         }
         if {$after in {done cancelled}} {
             catch {::tacky::xmpp::matrix::sas free [dict get $e s]}
-            if {![dict exists $Sas $key ended_at]} { dict set Sas $key ended_at [clock milliseconds] }
+            if {![dict exists $Sas $key ended_at]} { dict set Sas $key ended_at [tacky::clock milliseconds] }
         }
     }
 
@@ -4661,7 +4661,7 @@ tacky::type tacky_matrix {
             return
         }
         set chat [dict get $e chat]
-        set oid [clock microseconds]
+        set oid [tacky::clock microseconds]
         $self Enqueue $chat [dict create kind event oid $oid type $etype content $content \
             sas [dict get $e key]]
     }
@@ -4715,7 +4715,7 @@ tacky::type tacky_matrix {
     method SasToDevice {etype sender content} {
         set txn [::tacky::xmpp::matrix::jval $content transaction_id]
         if {$txn eq ""} return
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {$etype eq "m.key.verification.request"} {
             if {[$self SasFind $sender $txn] ne "" || ![$self SasAdmit $sender $txn]} return
             set dev [::tacky::xmpp::matrix::jval $content from_device]
@@ -4736,7 +4736,7 @@ tacky::type tacky_matrix {
     method SasRoom {chat room f etype content} {
         set sender [dict get $f sender]
         if {$sender eq "" || $sender eq [$self OwnMxid]} return
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {$etype eq "m.room.message"} {
             if {[::tacky::xmpp::matrix::jval $content to] ne [$self OwnMxid]} return
             set txn [dict get $f id]
@@ -4796,7 +4796,7 @@ tacky::type tacky_matrix {
                 }
             }
             set xs [$self Get xsign]
-            set rec [dict create master [dict get $user master] signed "" ts [clock microseconds]]
+            set rec [dict create master [dict get $user master] signed "" ts [tacky::clock microseconds]]
             if {$xs ne "" && [dict getdef $user master_json ""] ne ""} {
                 catch {
                     dict set rec signed [::tacky::xmpp::matrix::jtext [::tacky::xmpp::matrix::sign_master \
@@ -4839,7 +4839,7 @@ tacky::type tacky_matrix {
         if {$xs eq ""} {
             if {$gwMaster ne "" || !$SecretsRead} return
             set xs [::tacky::xmpp::matrix::xsign_new]
-            dict set xs ts [clock microseconds]
+            dict set xs ts [tacky::clock microseconds]
             $self Put xsign $xs
             catch {$client pte_seal publish matrix-secrets}
         }
@@ -5143,7 +5143,7 @@ tacky::type tacky_matrix {
     tackymethod verify_user {args} {
         set mxid [dict get $args -mxid]
         set dev [dict getdef $args -device ""]
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set us [dict create user [$self OwnMxid] device [$self OwnDevice]]
         if {$dev ne ""} {
             # Their keys asked meanwhile: the MACs are checked against them.
@@ -5231,7 +5231,7 @@ tacky::type tacky_matrix {
             return -code error -errorcode {MATRIX NOT_READY} "this device is not registered with a Matrix gateway"
         }
         set xs [::tacky::xmpp::matrix::xsign_new]
-        dict set xs ts [clock microseconds]
+        dict set xs ts [tacky::clock microseconds]
         $self Put xsign $xs
         # Our verifications of others, signed again with the new key.
         set ops {}
@@ -5243,7 +5243,7 @@ tacky::type tacky_matrix {
                 catch {dict set v signed [::tacky::xmpp::matrix::jtext [::tacky::xmpp::matrix::sign_master \
                     $xs [$self OwnMxid] [::tacky::xmpp::matrix::jparse $mj]]]}
             }
-            dict set v ts [clock microseconds]
+            dict set v ts [tacky::clock microseconds]
             lappend ops [$self PutOp $k $v]
         }
         $store commit $ops

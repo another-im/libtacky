@@ -147,7 +147,7 @@ tacky::type tacky_directory {
     method Allowed {from {now ""}} {
         if {![jid valid $from]} { return 0 }
         set asker [jid norm [jid bare $from]]
-        if {$now eq ""} { set now [clock milliseconds] }
+        if {$now eq ""} { set now [tacky::clock milliseconds] }
         $self Prune $now
         set limits [list jid:$asker $options(-rate) \
             domain:[jid domain $asker] $options(-domain-rate) \

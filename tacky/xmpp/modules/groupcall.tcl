@@ -336,14 +336,14 @@ tacky::type tacky_groupcall {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        foreach room [array names Dirty] { catch {after cancel $Dirty($room)} }
-        foreach room [array names LevelTimer] { catch {after cancel $LevelTimer($room)} }
+        foreach room [array names Dirty] { catch {tacky::clock after cancel $Dirty($room)} }
+        foreach room [array names LevelTimer] { catch {tacky::clock after cancel $LevelTimer($room)} }
         foreach room [array names Rooms] {
-            catch {after cancel [dict get $Rooms($room) timer]}
-            catch {dict for {n t} [dict get $Rooms($room) expect] { after cancel $t }}
+            catch {tacky::clock after cancel [dict get $Rooms($room) timer]}
+            catch {dict for {n t} [dict get $Rooms($room) expect] { tacky::clock after cancel $t }}
         }
         foreach room [array names Held] {
-            dict for {sid h} $Held($room) { catch {after cancel [dict get $h timer]} }
+            dict for {sid h} $Held($room) { catch {tacky::clock after cancel [dict get $h timer]} }
         }
         # Every timer of ours, the idle answers an offline question gets
         # (AskRoom, start, join) among them, would fire into an instance
@@ -453,7 +453,7 @@ tacky::type tacky_groupcall {
         # A hosted call: its room, under a nick no other device of ours has.
         set chat [expr {$opts(-chat) eq "" ? "" : [ChatBare $opts(-chat)]}]
         if {![$client iq IsLive]} {
-            after idle [mymethod EmitLeftOffline $room $chat]
+            tacky::clock after idle [mymethod EmitLeftOffline $room $chat]
             return
         }
         set Calls($room) [dict create chat $chat id $opts(-id) ours 0 \
@@ -905,7 +905,7 @@ tacky::type tacky_groupcall {
             if {$n >= $MAX_HELD_UNSEEN} { return "" }
         }
         dict set Held($room) $sid [dict create from $from unseen $unseen \
-            timer [after $HOLD_MS [mymethod OnHoldTimeout $room $sid]]]
+            timer [tacky::clock after $HOLD_MS [mymethod OnHoldTimeout $room $sid]]]
         jlog debug "groupcall: $room: holding $from's initiate ($sid) for their presence"
         return hold
     }
@@ -925,7 +925,7 @@ tacky::type tacky_groupcall {
         set real [jid norm $real]
         dict for {sid h} $Held($room) {
             if {[dict get $h from] ne $real} continue
-            after cancel [dict get $h timer]
+            tacky::clock after cancel [dict get $h timer]
             dict unset Held($room) $sid
             $client calls ResumeHeld $sid
         }
@@ -937,7 +937,7 @@ tacky::type tacky_groupcall {
         set held $Held($room)
         unset Held($room)
         dict for {sid h} $held {
-            after cancel [dict get $h timer]
+            tacky::clock after cancel [dict get $h timer]
             $client calls RefuseHeld $sid
         }
     }
@@ -1050,7 +1050,7 @@ tacky::type tacky_groupcall {
         if {[dict get $Rooms($room) state] eq "preparing" && $preparing} {
             if {![dict get $Rooms($room) echoed]} {
                 dict set Rooms($room) echoed 1
-                after cancel [dict get $Rooms($room) timer]
+                tacky::clock after cancel [dict get $Rooms($room) timer]
                 dict set Rooms($room) timer ""
             }
             $self MaybeAnnounce $room
@@ -1086,7 +1086,7 @@ tacky::type tacky_groupcall {
         if {$waiting} {
             if {[dict get $Rooms($room) timer] eq ""} {
                 dict set Rooms($room) timer \
-                    [after $PREPARE_TIMEOUT_MS [mymethod OnPrepareTimeout $room]]
+                    [tacky::clock after $PREPARE_TIMEOUT_MS [mymethod OnPrepareTimeout $room]]
             }
             return
         }
@@ -1103,7 +1103,7 @@ tacky::type tacky_groupcall {
 
     # Publish our contents and connect to everyone already in.
     method Announce {room} {
-        after cancel [dict get $Rooms($room) timer]
+        tacky::clock after cancel [dict get $Rooms($room) timer]
         dict set Rooms($room) timer ""
         # Nothing to announce without the backend's payload types. Take the
         # <preparing/> back and give up, or the join would wait forever.
@@ -1173,13 +1173,13 @@ tacky::type tacky_groupcall {
         set ms [expr {$factor * ([string compare $mine [jid norm $real]] < 0
                       ? $EXPECT_MS : 2 * $EXPECT_MS)}]
         $self CancelExpect $room $nick
-        dict set Rooms($room) expect $nick [after $ms [mymethod OnExpectTimeout $room $nick]]
+        dict set Rooms($room) expect $nick [tacky::clock after $ms [mymethod OnExpectTimeout $room $nick]]
     }
 
     method CancelExpect {room nick} {
         if {![info exists Rooms($room)]
                 || ![dict exists $Rooms($room) expect $nick]} return
-        after cancel [dict get $Rooms($room) expect $nick]
+        tacky::clock after cancel [dict get $Rooms($room) expect $nick]
         dict unset Rooms($room) expect $nick
     }
 
@@ -1263,7 +1263,7 @@ tacky::type tacky_groupcall {
             if {[dict exists $Rooms($room) expect $old]} {
                 dict set Rooms($room) expect $new [dict get $Rooms($room) expect $old]
                 dict unset Rooms($room) expect $old
-                after cancel [dict get $Rooms($room) expect $new]
+                tacky::clock after cancel [dict get $Rooms($room) expect $new]
                 $self ArmExpect $room $new
             }
         }
@@ -1451,7 +1451,7 @@ tacky::type tacky_groupcall {
         set room [jid norm [dict get $args -jid]]
         switch -- $ev {
             <Joined> {
-                dict set StateX($room) since [clock microseconds]
+                dict set StateX($room) since [tacky::clock microseconds]
                 if {[info exists Rooms($room)]} {
                     dict set StateX($room) video [dict get $Rooms($room) video]
                 }
@@ -1586,11 +1586,11 @@ tacky::type tacky_groupcall {
     # level known. Nothing is said while nothing is known.
     method LevelArm {room} {
         if {[info exists LevelTimer($room)]} return
-        set LevelTimer($room) [after $LEVEL_MS [mymethod LevelTick $room]]
+        set LevelTimer($room) [tacky::clock after $LEVEL_MS [mymethod LevelTick $room]]
     }
 
     method LevelStop {room} {
-        if {[info exists LevelTimer($room)]} { after cancel $LevelTimer($room) }
+        if {[info exists LevelTimer($room)]} { tacky::clock after cancel $LevelTimer($room) }
         unset -nocomplain LevelTimer($room) LevelSent($room)
     }
 
@@ -1629,7 +1629,7 @@ tacky::type tacky_groupcall {
     method Touch {room} {
         set room [jid norm $room]
         if {[info exists Dirty($room)]} return
-        set Dirty($room) [after idle [mymethod Flush $room]]
+        set Dirty($room) [tacky::clock after idle [mymethod Flush $room]]
     }
 
     method Flush {room} {
@@ -1774,8 +1774,8 @@ tacky::type tacky_groupcall {
         # and GiveUp; here only forgotten, so a later `muc status` or a
         # rejoin after a fresh stream does not say it again).
         $client muc SetPresenceExtension $room $NS {} 0
-        after cancel [dict get $state timer]
-        dict for {n t} [dict get $state expect] { after cancel $t }
+        tacky::clock after cancel [dict get $state timer]
+        dict for {n t} [dict get $state expect] { tacky::clock after cancel $t }
         unset Rooms($room)
         $self DropHeld $room
         if {[dict get $state preview] ne ""} {
@@ -1914,7 +1914,7 @@ tacky::type tacky_groupcall {
         set Rooms($room) [dict create state preparing video $video mode mesh \
             payloads {} peers {} echoed 0 preview "" view {} expect {} \
             device $device \
-            timer [after $ECHO_TIMEOUT_MS [mymethod OnEchoTimeout $room]]]
+            timer [tacky::clock after $ECHO_TIMEOUT_MS [mymethod OnEchoTimeout $room]]]
         if {![info exists Muji($room)]} { set Muji($room) {} }
         $client muc SetPresenceExtension $room $NS [list [$self PreparingNode $device]]
         if {$video} { $self OpenPreview $room }
@@ -2127,7 +2127,7 @@ tacky::type tacky_groupcall {
         if {$cmd ne ""} { lappend Asking($room) $cmd }
         if {$inFlight} return
         if {![$client iq IsLive]} {
-            after idle [mymethod OnRoomInfo $room "" $tries ""]
+            tacky::clock after idle [mymethod OnRoomInfo $room "" $tries ""]
             return
         }
         set gen [expr {[info exists Gen($room)] ? $Gen($room) : 0}]
@@ -2342,7 +2342,7 @@ tacky::type tacky_groupcall {
                 {*}[dict get $spec withheld] [Unreadable $key "its OMEMO keys did not come"]
                 return
             }
-            after $SEAL_RETRY_MS [mymethod Post $chat $nodes $msgType $spec [incr tries]]
+            tacky::clock after $SEAL_RETRY_MS [mymethod Post $chat $nodes $msgType $spec [incr tries]]
             return
         }
         set id [dict get $spec id]

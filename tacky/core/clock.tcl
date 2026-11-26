@@ -15,9 +15,13 @@
 #                                         its error to bgerror
 #   tacky::clock after idle SCRIPT ?ARG ..?   -> TOKEN: once the event loop
 #                                         is idle; always the real loop's
-#   tacky::clock after cancel TOKEN     the timer of TOKEN does not run; a
-#                                         token that has run or is unknown
-#                                         is ignored
+#   tacky::clock after cancel TOKEN|SCRIPT ..   the timer of TOKEN, or the
+#                                         first whose script is SCRIPT, does
+#                                         not run; one that has run or is
+#                                         unknown is ignored
+#   tacky::clock after info ?TOKEN?     -> every timer waiting, or TOKEN's
+#                                         {SCRIPT timer|idle}, as Tcl's
+#                                         `after info` (a frozen one's too)
 #   tacky::clock format|scan|add|clicks ..   Tcl's `clock`, as it is (scan
 #                                         and add with no -base read the
 #                                         real time)
@@ -76,7 +80,7 @@ namespace eval ::tacky::clock {
     # The frozen clock's timers: TOKEN -> {DUE_US SEQ SCRIPT}.
     variable Timers [dict create]
     variable Seq 0
-    # A timer handed to the real loop by `thaw`: TOKEN -> the real one.
+    # A timer handed to the real loop by `thaw`: TOKEN -> {REAL_ID SCRIPT}.
     variable Thawed [dict create]
 }
 
@@ -135,18 +139,9 @@ proc ::tacky::clock::after {ms args} {
     variable Timers
     variable Seq
     variable Thawed
-    if {$ms eq "cancel" && [llength $args] == 1} {
-        set token [lindex $args 0]
-        if {[dict exists $Timers $token]} {
-            dict unset Timers $token
-            return
-        }
-        if {[dict exists $Thawed $token]} {
-            ::after cancel [dict get $Thawed $token]
-            dict unset Thawed $token
-            if {![dict size $Thawed]} { Remap }
-            return
-        }
+    switch -- $ms {
+        cancel { tailcall ::tacky::clock::Cancel {*}$args }
+        info { tailcall ::tacky::clock::Info {*}$args }
     }
     if {$Now eq "" || ![string is entier -strict $ms] || $ms <= 0 || ![llength $args]} {
         tailcall ::after $ms {*}$args
@@ -154,6 +149,69 @@ proc ::tacky::clock::after {ms args} {
     set token tacky::clock#[incr Seq]
     dict set Timers $token [list [expr {$Now + $ms * 1000}] $Seq [concat {*}$args]]
     return $token
+}
+
+# after cancel TOKEN, or after cancel SCRIPT ?ARG ..? (the first timer whose
+# script it is, a frozen or handed-over one first).
+proc ::tacky::clock::Cancel {args} {
+    variable Timers
+    variable Thawed
+    if {[llength $args] == 1} {
+        set token [lindex $args 0]
+        if {[dict exists $Timers $token]} {
+            dict unset Timers $token
+            return
+        }
+        if {[dict exists $Thawed $token]} {
+            ::after cancel [lindex [dict get $Thawed $token] 0]
+            Unthaw $token
+            return
+        }
+    }
+    set script [concat {*}$args]
+    foreach {token t} [pending] {
+        if {[lindex [dict get $Timers $token] 2] eq $script} {
+            dict unset Timers $token
+            return
+        }
+    }
+    dict for {token t} $Thawed {
+        if {[lindex $t 1] eq $script} {
+            ::after cancel [lindex $t 0]
+            Unthaw $token
+            return
+        }
+    }
+    tailcall ::after cancel {*}$args
+}
+
+# after info ?TOKEN?: Tcl's, with the frozen timers and those thaw handed
+# over under their own tokens.
+proc ::tacky::clock::Info {args} {
+    variable Timers
+    variable Thawed
+    if {[llength $args] == 1} {
+        set token [lindex $args 0]
+        if {[dict exists $Timers $token]} {
+            return [list [lindex [dict get $Timers $token] 2] timer]
+        }
+        if {[dict exists $Thawed $token]} {
+            return [list [lindex [dict get $Thawed $token] 1] timer]
+        }
+    }
+    if {[llength $args]} { tailcall ::after info {*}$args }
+    set real [::after info]
+    dict for {token t} $Thawed {
+        set i [lsearch -exact $real [lindex $t 0]]
+        if {$i >= 0} { lset real $i $token }
+    }
+    return [concat [dict keys $Timers] $real]
+}
+
+proc ::tacky::clock::Unthaw {token} {
+    variable Thawed
+    dict unset Thawed $token
+    if {![dict size $Thawed]} { Remap }
 }
 
 proc ::tacky::clock::freeze {{us ""}} {
@@ -250,13 +308,14 @@ proc ::tacky::clock::thaw {args} {
         return -code error "tacky::clock thaw: wrong args, should be \"thaw ?-drop?\""
     }
     if {$args eq "-drop"} {
-        dict for {token real} $Thawed { ::after cancel $real }
+        dict for {token t} $Thawed { ::after cancel [lindex $t 0] }
         set Thawed [dict create]
     } elseif {$Now ne ""} {
         dict for {token t} $Timers {
             lassign $t due _ script
             set left [expr {max(0, ($due - $Now) / 1000)}]
-            dict set Thawed $token [::after $left [list ::tacky::clock::FireThawed $token $script]]
+            dict set Thawed $token [list \
+                [::after $left [list ::tacky::clock::FireThawed $token $script]] $script]
         }
     }
     set Timers [dict create]
@@ -267,9 +326,7 @@ proc ::tacky::clock::thaw {args} {
 }
 
 proc ::tacky::clock::FireThawed {token script} {
-    variable Thawed
-    dict unset Thawed $token
-    if {![dict size $Thawed]} { Remap }
+    Unthaw $token
     uplevel #0 $script
 }
 

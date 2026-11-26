@@ -369,7 +369,7 @@ tacky::type tacky_account {
     destructor {
         foreach jid [array names OAuth] { catch {$self OAuthDrop $jid} }
         foreach link [array names Links] {
-            foreach t [dict getdef $Links($link) timers {}] { catch {after cancel $t} }
+            foreach t [dict getdef $Links($link) timers {}] { catch {tacky::clock after cancel $t} }
         }
     }
 
@@ -1131,7 +1131,7 @@ tacky::type tacky_account {
             -onready [mymethod LinkReady $link $opts(-timeout)] \
             -onautherror [mymethod LinkFail $link "sign-in refused: "] \
             -ondisconnect [mymethod LinkFail $link ""]
-        dict lappend st timers [after $opts(-timeout) \
+        dict lappend st timers [tacky::clock after $opts(-timeout) \
             [mymethod LinkFail $link "" "timed out waiting for the server's token"]]
         set Links($link) $st
         $link connect
@@ -1186,9 +1186,9 @@ tacky::type tacky_account {
     # the overall deadline gives way to this one.
     method LinkReady {link timeout resumed} {
         if {![info exists Links($link)]} return
-        foreach t [dict get $Links($link) timers] { after cancel $t }
+        foreach t [dict get $Links($link) timers] { tacky::clock after cancel $t }
         set grace [expr {min(1500, $timeout)}]
-        dict set Links($link) timers [list [after $grace [mymethod LinkFail $link "" \
+        dict set Links($link) timers [list [tacky::clock after $grace [mymethod LinkFail $link "" \
             "the server offers no FAST token for HT-SHA-256-NONE (XEP-0484); the device cannot be linked this way"]]]
     }
 
@@ -1211,10 +1211,10 @@ tacky::type tacky_account {
     # unwound: this runs inside one of them. Whatever the session reports
     # after this finds no entry and is ignored.
     method LinkFinish {link} {
-        foreach t [dict get $Links($link) timers] { after cancel $t }
+        foreach t [dict get $Links($link) timers] { tacky::clock after cancel $t }
         unset Links($link)
         catch {$link close}
-        after idle [list catch [list $link destroy]]
+        tacky::clock after idle [list catch [list $link destroy]]
     }
 
     # ---- OAuth sign-in (the header's OAuth, XEP-0493) --------------------
@@ -1285,7 +1285,7 @@ tacky::type tacky_account {
                 "the server offers no OAuth sign-in (XEP-0493 OAUTHBEARER, or ejabberd's X-OAUTH2): "] \
             -ondisconnect [mymethod OAuthFail $jid $d ""] \
             -onready [mymethod OAuthReadyWithoutToken $jid $d]
-        dict set OAuth($jid) timer [after $OAUTH_TIMEOUT \
+        dict set OAuth($jid) timer [tacky::clock after $OAUTH_TIMEOUT \
             [mymethod OAuthFail $jid $d "" "timed out waiting for the server"]]
         $d connect
         return ""
@@ -1387,12 +1387,12 @@ tacky::type tacky_account {
     # The discovery dial is over: close it once its callback has unwound.
     method OAuthEndDial {jid} {
         set st $OAuth($jid)
-        catch {after cancel [dict get $st timer]}
+        catch {tacky::clock after cancel [dict get $st timer]}
         set c [dict getdef $st conn ""]
         dict set OAuth($jid) conn ""
         if {$c ne ""} {
             catch {$c close}
-            after idle [list catch [list $c destroy]]
+            tacky::clock after idle [list catch [list $c destroy]]
         }
     }
 

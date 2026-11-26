@@ -6659,9 +6659,13 @@ Its words are Tcl's, so a call is Tcl's with `tacky::` in front:
                                         its error to bgerror
   tacky::clock after idle SCRIPT ?ARG ..?   -> TOKEN: once the event loop
                                         is idle; always the real loop's
-  tacky::clock after cancel TOKEN     the timer of TOKEN does not run; a
-                                        token that has run or is unknown
-                                        is ignored
+  tacky::clock after cancel TOKEN|SCRIPT ..   the timer of TOKEN, or the
+                                        first whose script is SCRIPT, does
+                                        not run; one that has run or is
+                                        unknown is ignored
+  tacky::clock after info ?TOKEN?     -> every timer waiting, or TOKEN's
+                                        {SCRIPT timer|idle}, as Tcl's
+                                        `after info` (a frozen one's too)
   tacky::clock format|scan|add|clicks ..   Tcl's `clock`, as it is (scan
                                         and add with no -base read the
                                         real time)

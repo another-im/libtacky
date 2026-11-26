@@ -157,8 +157,8 @@ tacky::type tacky_matrixbackup {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        if {$RetryTimer ne ""} { after cancel $RetryTimer }
-        foreach id $Afters { after cancel $id }
+        if {$RetryTimer ne ""} { tacky::clock after cancel $RetryTimer }
+        foreach id $Afters { tacky::clock after cancel $id }
     }
 
     # =====================================================================
@@ -216,8 +216,8 @@ tacky::type tacky_matrixbackup {
     }
 
     method Later {args} {
-        set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
-        lappend Afters [after idle [list {*}[mymethod {*}$args]]]
+        set Afters [lmap id $Afters { if {$id ni [tacky::clock after info]} continue; set id }]
+        lappend Afters [tacky::clock after idle [list {*}[mymethod {*}$args]]]
     }
 
     # =====================================================================
@@ -245,7 +245,7 @@ tacky::type tacky_matrixbackup {
         set Putting 0
         set Busy ""
         set RestoreQ {}
-        if {$RetryTimer ne ""} { after cancel $RetryTimer; set RetryTimer "" }
+        if {$RetryTimer ne ""} { tacky::clock after cancel $RetryTimer; set RetryTimer "" }
     }
 
     method OnOwnKeysReady {args} { $self Later Start }
@@ -301,8 +301,8 @@ tacky::type tacky_matrixbackup {
     method RetryLater {args} {
         set Backoff [expr {$Backoff ? min(2 * $Backoff, $::tacky::xmpp::client::matrixbackup::BACKOFF_MAX_MS)
             : $::tacky::xmpp::client::matrixbackup::BACKOFF_MIN_MS}]
-        if {$RetryTimer ne ""} { after cancel $RetryTimer }
-        set RetryTimer [after $Backoff [mymethod Retry {*}$args]]
+        if {$RetryTimer ne ""} { tacky::clock after cancel $RetryTimer }
+        set RetryTimer [tacky::clock after $Backoff [mymethod Retry {*}$args]]
     }
     method Retry {args} {
         set RetryTimer ""
@@ -372,7 +372,7 @@ tacky::type tacky_matrixbackup {
             }
             lappend ops [$self SetBOp secret [binary encode base64 $secret] public $pub version $id \
                 count [xsearch $v -get @count] etag [xsearch $v -get @etag] off 0 \
-                {*}[expr {$typed ne "" ? [list ts [clock microseconds] restored ""] : {}}]]
+                {*}[expr {$typed ne "" ? [list ts [tacky::clock microseconds] restored ""] : {}}]]
             $store commit $ops
             if {$typed ne ""} { catch {$client pte_seal publish matrix-secrets} }
             $self SetState ready
@@ -470,7 +470,7 @@ tacky::type tacky_matrixbackup {
         set Theirs ""
         set ops [$self ForgetMarksOps]
         lappend ops [$self SetBOp secret [binary encode base64 $secret] public $pub version $id \
-            ts [clock microseconds] off 0 restored $id count 0 etag ""]
+            ts [tacky::clock microseconds] off 0 restored $id count 0 etag ""]
         $store commit $ops
         catch {$client pte_seal publish matrix-secrets}
         jlog inform "matrix: a key backup was made on the gateway (version $id)"
@@ -707,7 +707,7 @@ tacky::type tacky_matrixbackup {
     # A placeholder of (ROOM, SID) waits: the backup is asked for it.
     method Wanted {room sid} {
         if {$State ne "ready" || ![$self Ready] || [$self Secret] eq ""} return
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set w [dict getdef $Wants $room/$sid 0]
         if {$now - $w < $::tacky::xmpp::client::matrixbackup::WANT_MS} return
         if {[dict size $Wants] > 4096} { set Wants {} }
@@ -878,9 +878,9 @@ tacky::type tacky_matrixbackup {
         set Error ""
         set Theirs ""
         set Backoff 0
-        if {$RetryTimer ne ""} { after cancel $RetryTimer; set RetryTimer "" }
+        if {$RetryTimer ne ""} { tacky::clock after cancel $RetryTimer; set RetryTimer "" }
         if {[$self B off 0]} {
-            $self SetB off 0 ts [clock microseconds]
+            $self SetB off 0 ts [tacky::clock microseconds]
             catch {$client pte_seal publish matrix-secrets}
         }
         set State waiting
@@ -897,9 +897,9 @@ tacky::type tacky_matrixbackup {
             $self Iq set [j backup -ns $::tacky::xmpp::client::matrixbackup::NS { j delete -version $v }] \
                 [mymethod OnDeleted $v]
         }
-        if {$RetryTimer ne ""} { after cancel $RetryTimer; set RetryTimer "" }
+        if {$RetryTimer ne ""} { tacky::clock after cancel $RetryTimer; set RetryTimer "" }
         set ops [$self ForgetMarksOps]
-        lappend ops [$self PutOp backup [dict create off 1 ts [clock microseconds]]]
+        lappend ops [$self PutOp backup [dict create off 1 ts [tacky::clock microseconds]]]
         $store commit $ops
         set Error ""
         set Theirs ""
@@ -932,11 +932,11 @@ tacky::type tacky_matrixbackup {
             if {[catch {::tacky::olm backup recovery_secret $k} secret]} {
                 return -code error -errorcode {MATRIX ARG} "not a recovery key (a character is wrong or missing)"
             }
-            if {[$self B off 0]} { $self SetB off 0 ts [clock microseconds] }
+            if {[$self B off 0]} { $self SetB off 0 ts [tacky::clock microseconds] }
             set Error ""
             set Typed $secret
             set Backoff 0
-            if {$RetryTimer ne ""} { after cancel $RetryTimer; set RetryTimer "" }
+            if {$RetryTimer ne ""} { tacky::clock after cancel $RetryTimer; set RetryTimer "" }
             set State waiting
             set Asking 1
             $self Iq get [j backup -ns $::tacky::xmpp::client::matrixbackup::NS { j version }] [mymethod OnVersion]

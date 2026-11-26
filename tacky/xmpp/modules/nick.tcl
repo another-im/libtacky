@@ -232,7 +232,7 @@ tacky::type tacky_nick {
         if {$nick eq ""} return
         if {$jid eq [jid norm [jid bare [$client cget -jid]]]} return
         if {[$client roster nameOf $jid] ne ""} return
-        if {$ts eq ""} { set ts [clock microseconds] }
+        if {$ts eq ""} { set ts [tacky::clock microseconds] }
         set at [expr {entier($ts) / 1000}]
         set store [$client store]
         set acc [$client account_id]

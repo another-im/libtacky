@@ -267,13 +267,13 @@ tacky::type tacky_ephemeral {
         $client bus subscribe $self message:<Settled> [mymethod OnSettled]
         # The rows whose time ran out while the client was not running go
         # once every module is in (message's UncacheUrls, file's uncache).
-        set Timer [after idle [mymethod Sweep]]
+        set Timer [tacky::clock after idle [mymethod Sweep]]
         set TimerAt 0
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
-        if {$Timer ne ""} { after cancel $Timer }
+        if {$Timer ne ""} { tacky::clock after cancel $Timer }
     }
 
     # The chat a host names: a room's ?join form kept, a room PM's
@@ -314,10 +314,10 @@ tacky::type tacky_ephemeral {
         }]
         set prev [expr {[dict exists $Chats $chat] ? [dict get $Chats $chat]
             : [dict create seconds 0 stamp 0 by "" own 0]}]
-        dict set Pending $id [list $chat $prev [jid norm [jid bare $to]] [clock microseconds]]
+        dict set Pending $id [list $chat $prev [jid norm [jid bare $to]] [tacky::clock microseconds]]
         if {[dict size $Pending] > 32} { set Pending [dict remove $Pending [lindex [dict keys $Pending] 0]] }
         $client write $stanza
-        $self Apply $chat $seconds [clock microseconds] [jid bare [$client cget -jid]] 1
+        $self Apply $chat $seconds [tacky::clock microseconds] [jid bare [$client cget -jid]] 1
         return $id
     }
 
@@ -473,7 +473,7 @@ tacky::type tacky_ephemeral {
         if {$to eq "" || [catch {list [jid norm [jid bare $from]] [jid resource $from]} f]
                 || [lindex $f 0] ne $to
                 || ([string match {*\?join} $chat] && [lindex $f 1] ne "")} return
-        if {[clock microseconds] - $sent > $BOUNCE_WINDOW_US} {
+        if {[tacky::clock microseconds] - $sent > $BOUNCE_WINDOW_US} {
             dict unset Pending $id
             return
         }
@@ -486,7 +486,7 @@ tacky::type tacky_ephemeral {
         $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
             ephemeral chat:$chat $prev]]
         if {$cur != [dict get $prev seconds]} {
-            $self Notice $chat [dict get $prev seconds] [clock microseconds] $to 0
+            $self Notice $chat [dict get $prev seconds] [tacky::clock microseconds] $to 0
             $client emit ephemeral <TimerChanged> -jid $chat -seconds [dict get $prev seconds] -by $chat
         }
     }
@@ -536,13 +536,13 @@ tacky::type tacky_ephemeral {
         set next [$client message messagestore ephemeralNext]
         if {$next eq ""} return
         if {$Timer ne "" && $TimerAt != 0 && $TimerAt <= $next} return
-        if {$Timer ne ""} { after cancel $Timer }
-        set ms [expr {max(0, ($next - [clock microseconds] + 999) / 1000)}]
+        if {$Timer ne ""} { tacky::clock after cancel $Timer }
+        set ms [expr {max(0, ($next - [tacky::clock microseconds] + 999) / 1000)}]
         # `after` takes at most a 32-bit count of milliseconds: a far end is
         # looked at again in a day.
         set ms [expr {min($ms, 86400000)}]
         set TimerAt $next
-        set Timer [after $ms [mymethod Sweep]]
+        set Timer [tacky::clock after $ms [mymethod Sweep]]
     }
 
     # End every row whose time is up (messagestore expireRow: retracted
@@ -551,10 +551,10 @@ tacky::type tacky_ephemeral {
     method Sweep {} {
         # Called unarmed too (a test, the constructor): a pending arm is
         # cancelled, never left to fire after the module is gone.
-        if {$Timer ne ""} { after cancel $Timer }
+        if {$Timer ne ""} { tacky::clock after cancel $Timer }
         set Timer ""
         set TimerAt 0
-        foreach due [$client message messagestore ephemeralDue [clock microseconds]] {
+        foreach due [$client message messagestore ephemeralDue [tacky::clock microseconds]] {
             lassign $due chat ts id
             if {[catch {$client message messagestore expireRow $chat $ts} gone] || $gone eq ""} continue
             if {[dict getdef $gone kept 0]} {

@@ -517,7 +517,7 @@ tacky::type jlog_type {
     method FormatLine {opts_list} {
         array set opts {-obj "" -level debug -text "" -acc ""}
         array set opts $opts_list
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set ts [clock format [expr {$now / 1000}] -format {%Y-%m-%d %H:%M:%S}]
         append ts [format .%03d [expr {$now % 1000}]]
         set who $opts(-obj)

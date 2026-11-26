@@ -253,7 +253,7 @@ proc ::tacky::xmpp::directory::listing {S jid fields args} {
             }
             return
         }
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         $S eval {UPDATE people SET phone_normalised = nullif($ph, ''), listed_at = $now
                  WHERE jid = $jid}
         return
@@ -267,7 +267,7 @@ proc ::tacky::xmpp::directory::listing {S jid fields args} {
             ::tacky::xmpp::fail conflict -text "This personal code is listed by another account"
         }
     }
-    set now [clock seconds]
+    set now [tacky::clock seconds]
     set folded [Fold $name]
     $S eval {
         INSERT INTO people (jid, name, name_folded, phone_normalised, code, provisioned,
@@ -345,7 +345,7 @@ proc ::tacky::xmpp::directory::import {S chan} {
     if {[llength $bad]} {
         return -code error -errorcode {TACKY DIRECTORY IMPORT} [join $bad \n]
     }
-    set now [clock seconds]
+    set now [tacky::clock seconds]
     $S transaction {
         foreach g $good {
             lassign $g j name ph code

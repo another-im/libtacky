@@ -118,7 +118,7 @@ proc ::tacky::xmpp::directory::OnForm {H req} {
 # refused search counts against nothing.
 proc ::tacky::xmpp::directory::Allowed {H who} {
     variable Served
-    set now [clock milliseconds]
+    set now [tacky::clock milliseconds]
     set asked [dict get $Served($H) asked]
     if {$now - [dict get $Served($H) pruned] >= 60000} {
         dict set Served($H) pruned $now

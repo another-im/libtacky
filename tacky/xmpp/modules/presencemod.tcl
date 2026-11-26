@@ -227,7 +227,7 @@ tacky::type tacky_presence {
     }
 
     destructor {
-        after cancel $FlushTimer
+        tacky::clock after cancel $FlushTimer
         catch {$client bus unsubscribe $self}
     }
 
@@ -268,7 +268,7 @@ tacky::type tacky_presence {
     # A JID's presence moved: say so now, or note it for the flush.
     method Changed {bareJid} {
         if {$FlushTimer eq ""} {
-            set now [clock milliseconds]
+            set now [tacky::clock milliseconds]
             if {$now - $BurstStart >= $BurstWindowMs} {
                 set BurstStart $now
                 set BurstCount 0
@@ -278,7 +278,7 @@ tacky::type tacky_presence {
                 $self EmitChanged $bareJid
                 return
             }
-            set FlushTimer [after $FlushDelay [mymethod FlushChanged]]
+            set FlushTimer [tacky::clock after $FlushDelay [mymethod FlushChanged]]
         }
         dict set Pending $bareJid 1
         incr Folded
@@ -293,10 +293,10 @@ tacky::type tacky_presence {
         set Pending {}
         if {$Folded >= $BurstMax} {
             set FlushDelay [expr {min($FlushDelay * 2, $FlushMaxMs)}]
-            set FlushTimer [after $FlushDelay [mymethod FlushChanged]]
+            set FlushTimer [tacky::clock after $FlushDelay [mymethod FlushChanged]]
         } else {
             set FlushDelay $BurstWindowMs
-            set BurstStart [clock milliseconds]
+            set BurstStart [tacky::clock milliseconds]
             set BurstCount 0
         }
         set Folded 0
@@ -313,7 +313,7 @@ tacky::type tacky_presence {
     }
 
     method DropPending {} {
-        after cancel $FlushTimer
+        tacky::clock after cancel $FlushTimer
         set FlushTimer ""
         set Pending {}
         set Folded 0
@@ -542,7 +542,7 @@ tacky::type tacky_presence {
         if {![string is entier -strict $since] || $since < 0} {
             error "presence set_idle: -since must be microseconds since the epoch, or 0"
         }
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         if {$since > $now} { set since $now }
         # The wire's stamp has whole seconds.
         set since [expr {$since / 1000000 * 1000000}]
@@ -778,12 +778,12 @@ tacky::type tacky_presence {
             if {$idle == 0} {
                 set secs [xsearch $stanza query -ns jabber:iq:last -get @seconds]
                 if {[string is digit -strict $secs] && [string length $secs] <= 10 && $secs > 0} {
-                    set idle [expr {[clock microseconds] - $secs * 1000000}]
+                    set idle [expr {[tacky::clock microseconds] - $secs * 1000000}]
                 }
             }
             # Nobody went idle in the future: a peer's clock ahead of ours
             # (or a lie) is taken as now.
-            set now [clock microseconds]
+            set now [tacky::clock microseconds]
             if {$idle > $now} { set idle $now }
 
             # The caps the caps module reads: XEP-0390's hash before

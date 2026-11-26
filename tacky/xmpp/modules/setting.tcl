@@ -247,7 +247,7 @@ tacky::type tacky_setting {
     # last minute and is still the last shown for its host.
     method CertificateRejected {source report} {
         set key [::tacky_cert::key $source $report]
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         if {[dict exists $CertAsked $key] && $now - [dict get $CertAsked $key] < $CERT_ASK_AGAIN_SECONDS
                 && [::tacky_cert::showing $CertShown $report]} return
         # Oldest first: the one asked about again moves to the end.

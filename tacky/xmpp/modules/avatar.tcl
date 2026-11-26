@@ -271,7 +271,7 @@ tacky::type tacky_avatar {
         set acc [$client account_id]
         if {$none} {
             [$client store] commit [list [::tacky::core::storage::op_module_put_text \
-                $acc avatar_none $jid [clock seconds]]]
+                $acc avatar_none $jid [tacky::clock seconds]]]
         } else {
             [$client store] commit [list [::tacky::core::storage::op_module_delete \
                 $acc avatar_none $jid]]
@@ -897,7 +897,7 @@ tacky::type tacky_avatar {
     method FetchVCardFor {jid hash} {
         # A new hash starts its own retries.
         if {[dict exists $VCardRetry $jid]} {
-            catch {after cancel [dict get $VCardRetry $jid token]}
+            catch {tacky::clock after cancel [dict get $VCardRetry $jid token]}
             dict unset VCardRetry $jid
         }
         dict unset VCardAsked $jid
@@ -938,7 +938,7 @@ tacky::type tacky_avatar {
         set hash [dict get $VCardAsked $jid]
         set ms [expr {$VCardRetryMs << $tries}]
         dict set VCardRetry $jid [dict create tries [incr tries] \
-            token [after $ms [mymethod RetryVCard $jid $hash]]]
+            token [tacky::clock after $ms [mymethod RetryVCard $jid $hash]]]
     }
 
     method RetryVCard {jid hash} {
@@ -954,7 +954,7 @@ tacky::type tacky_avatar {
 
     method CancelVCardRetries {} {
         dict for {jid r} $VCardRetry {
-            if {[dict get $r token] ne ""} { after cancel [dict get $r token] }
+            if {[dict get $r token] ne ""} { tacky::clock after cancel [dict get $r token] }
         }
         set VCardRetry [dict create]
     }
@@ -985,7 +985,7 @@ tacky::type tacky_avatar {
         }
         $self EnsureAnswered $jid [expr {[xsearch $stanza vCard PHOTO BINVAL -get body] eq ""}]
         if {[dict exists $VCardRetry $jid]} {
-            catch {after cancel [dict get $VCardRetry $jid token]}
+            catch {tacky::clock after cancel [dict get $VCardRetry $jid token]}
             dict unset VCardRetry $jid
         }
 

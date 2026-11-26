@@ -222,7 +222,7 @@ tacky::type tacky_mucsub {
     method ChallengedSubscribe {room} {
         set room [jid norm [jid bare $room]]
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] mucsub captcha:$room [clock seconds]]]}
+            [$client account_id] mucsub captcha:$room [tacky::clock seconds]]]}
         unset -nocomplain Subscribing($room)
         if {![info exists SubWaiting($room)]} return
         set waiting $SubWaiting($room)
@@ -238,7 +238,7 @@ tacky::type tacky_mucsub {
     method CaptchaHeld {room} {
         if {[catch {[$client store] module_get_text [$client account_id] mucsub captcha:$room} at]
                 || ![string is wide -strict $at]} { return 0 }
-        expr {[clock seconds] - $at < $CAPTCHA_HOLD_SECS}
+        expr {[tacky::clock seconds] - $at < $CAPTCHA_HOLD_SECS}
     }
 
     # Whether a subscribe of ours to $room is out and unanswered (captcha.tcl
@@ -597,7 +597,7 @@ tacky::type tacky_mucsub {
         }
         set u $Unknown($room)
         if {![dict get $u asking]
-                && [clock seconds] - [dict get $u at] < $UNKNOWN_ASK_SECS} { return 0 }
+                && [tacky::clock seconds] - [dict get $u at] < $UNKNOWN_ASK_SECS} { return 0 }
         if {[llength [dict get $u held]] < $UNKNOWN_HELD_MAX} {
             dict lappend u held $stanza
         } else {
@@ -611,7 +611,7 @@ tacky::type tacky_mucsub {
         if {![dict get $u asking]} {
             jlog inform "mucsub: an event from $room, which our subscriptions do not list; asking $service"
             dict set u asking 1
-            dict set u at [clock seconds]
+            dict set u at [tacky::clock seconds]
             $client iq request -type get -to $service -payload [j subscriptions -ns $NS] \
                 -command [mymethod OnUnknownListed $room $service]
         }

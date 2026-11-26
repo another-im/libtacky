@@ -86,7 +86,7 @@ proc ::tacky_cert::fingerprint {args} {
 # trust_certificate's record: the pin, an exception held there ended (the
 # pin is the narrower answer).
 proc ::tacky_cert::pinned {fp} {
-    return [dict merge [blank] [dict create sha256 $fp trusted_at [clock seconds]]]
+    return [dict merge [blank] [dict create sha256 $fp trusted_at [tacky::clock seconds]]]
 }
 
 # The fingerprint of the certificate last shown to the user for the host:
@@ -144,7 +144,7 @@ proc ::tacky_cert::remember {seen report max} {
 proc ::tacky_cert::ignored {records host fp} {
     set rec [blank]
     if {[dict exists $records $host]} { set rec [dict merge $rec [dict get $records $host]] }
-    set now [clock seconds]
+    set now [tacky::clock seconds]
     dict set rec ignore_until [expr {$now + [ignore_seconds]}]
     dict set rec ignored_at $now
     dict set rec ignore_sha256 $fp
@@ -170,7 +170,7 @@ proc ::tacky_cert::overrides {records} {
 # host, the times 0 when not set, expired for an ended exception, and
 # ignore_sha256 the leaf the exception is for.
 proc ::tacky_cert::listing {records} {
-    set now [clock seconds]
+    set now [tacky::clock seconds]
     set out {}
     dict for {host r} $records {
         set until [dict get $r ignore_until]
@@ -202,7 +202,7 @@ proc ::tacky_cert::judge {records source report args} {
     if {[dict exists $records $host]} {
         set r [dict get $records $host]
         set until [dict get $r ignore_until]
-        if {$until ne "" && $until <= [clock seconds]} {
+        if {$until ne "" && $until <= [tacky::clock seconds]} {
             set ended 1
         }
         if {[dict get $r sha256] ne "" && [dict get $r sha256] ne $fp} {

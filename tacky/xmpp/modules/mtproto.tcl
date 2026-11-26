@@ -327,8 +327,8 @@ tacky::type tacky_mtproto {
         catch {$client iq unhandler get $::tacky::xmpp::client::mtproto::NS}
         catch {$client iq unhandler set $::tacky::xmpp::client::mtproto::NS_DIRECT}
         catch {$client bus unsubscribe $self}
-        if {$TickTimer ne ""} { after cancel $TickTimer }
-        dict for {k id} $TtlTimers { after cancel $id }
+        if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
+        dict for {k id} $TtlTimers { tacky::clock after cancel $id }
     }
 
     # =====================================================================
@@ -664,7 +664,7 @@ tacky::type tacky_mtproto {
             # A direct chat's <message> to the peer's device (rule 11): the
             # sealed bytes and the date the peer's read will name; a
             # message held for the device goes again as it was.
-            if {![dict exists $e date]} { dict set e date [clock seconds] }
+            if {![dict exists $e date]} { dict set e date [tacky::clock seconds] }
             set attrs [list -ns $::tacky::xmpp::client::mtproto::NS_DIRECT \
                 -chat [dict get $Chats $jid chat_id] -date [dict get $e date]]
             if {[dict get $e kind] ne "send"} { lappend attrs -service true }
@@ -936,13 +936,13 @@ tacky::type tacky_mtproto {
                 || [string length $gaBytes] > 256} {
             Fail bad-request
         }
-        if {$date eq ""} { set date [clock seconds] }
+        if {$date eq ""} { set date [tacky::clock seconds] }
         dict unset Elsewhere $jid
         $self Bound $peer
         set c [dict merge [$self Fresh] [dict create chat_id $chatId peer $peer \
-            access_hash $hash role recipient state offered created [clock seconds] \
+            access_hash $hash role recipient state offered created [tacky::clock seconds] \
             gw [jid domain $peer] date $date admin [expr {$admin eq "" ? 0 : $admin}] \
-            g_a [binary encode base64 $gaBytes] asked [clock milliseconds]]]
+            g_a [binary encode base64 $gaBytes] asked [tacky::clock milliseconds]]]
         dict set Chats $jid $c
         $self Save $jid
         set name ""
@@ -1056,7 +1056,7 @@ tacky::type tacky_mtproto {
         if {$gb eq "" || $fp eq "" || [catch {::tacky::xmpp::client::mtproto::unb64 $gb} gbBytes]} {
             Fail bad-request
         }
-        if {[catch {::tacky::xmpp::mtproto::established [dict get $c engine] $gbBytes $fp [clock seconds]} r]} {
+        if {[catch {::tacky::xmpp::mtproto::established [dict get $c engine] $gbBytes $fp [tacky::clock seconds]} r]} {
             # The key does not match its fingerprint, or g_b is out of
             # range: the chat is aborted (§1.1).
             jlog warn "mtproto: $jid could not be established: $r"
@@ -1108,7 +1108,7 @@ tacky::type tacky_mtproto {
             Fail bad-request
         }
         set date [::tacky::xmpp::client::mtproto::int [xsearch $child -get @date]]
-        if {$date eq ""} { set date [clock seconds] }
+        if {$date eq ""} { set date [tacky::clock seconds] }
         set fileRef ""
         set f [xsearch $child file -get node]
         if {$tag eq "message" && $f ne ""} {
@@ -1127,7 +1127,7 @@ tacky::type tacky_mtproto {
         set was [dict get $Chats $jid]
         try {
             $db transaction {
-                set r [::tacky::xmpp::client::mtproto::pair [::tacky::xmpp::mtproto::receive [dict get $Chats $jid engine] $data [clock seconds]]]
+                set r [::tacky::xmpp::client::mtproto::pair [::tacky::xmpp::mtproto::receive [dict get $Chats $jid engine] $data [tacky::clock seconds]]]
                 $self TakeEngine $jid [dict get $r state]
                 dict set Chats $jid gw_seq $seq
                 set post [$self Items $jid [dict get $r items] $date $fileRef]
@@ -1185,7 +1185,7 @@ tacky::type tacky_mtproto {
         dict set Chats $jid engine $engine
         set after [dict getdef [$self Describe $jid] fp ""]
         if {$before ne "" && $after ne "" && $before != 0 && $after != $before} {
-            dict set Chats $jid rekeyed_at [clock seconds]
+            dict set Chats $jid rekeyed_at [tacky::clock seconds]
             jlog debug "mtproto: $jid re-keyed"
         }
     }
@@ -1254,7 +1254,7 @@ tacky::type tacky_mtproto {
     }
 
     method StoreNotice {jid notice} {
-        set msg [dict create timestamp [clock microseconds] chat_jid $jid \
+        set msg [dict create timestamp [tacky::clock microseconds] chat_jid $jid \
             from_jid "" body "" server_status "" notice $notice]
         lindex [dict get [$client message messagestore store [list $msg]] inserted] 0
     }
@@ -1297,7 +1297,7 @@ tacky::type tacky_mtproto {
                 set replyTo [dict get $target from_jid]
             }
         }
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set m [dict create timestamp $ts chat_jid $jid from_jid $peer \
             from_resource $fromRes body $body \
             server_id "" own_id "" origin_id $rid reply_id $reply reply_to $replyTo \
@@ -1517,7 +1517,7 @@ tacky::type tacky_mtproto {
 
     method StartTtl {jid rid} {
         set m [dict get $Chats $jid msgs $rid]
-        set at [expr {[clock milliseconds] + 1000 * [dict get $m ttl]}]
+        set at [expr {[tacky::clock milliseconds] + 1000 * [dict get $m ttl]}]
         dict set Chats $jid msgs $rid expires $at
         $self ArmTtl $jid $rid $at
         # The row's expires_at now runs (RowTimer): the host told.
@@ -1537,8 +1537,8 @@ tacky::type tacky_mtproto {
 
     method ArmTtl {jid rid at} {
         set key [list $jid $rid]
-        if {[dict exists $TtlTimers $key]} { after cancel [dict get $TtlTimers $key] }
-        dict set TtlTimers $key [after [expr {max(0, $at - [clock milliseconds])}] \
+        if {[dict exists $TtlTimers $key]} { tacky::clock after cancel [dict get $TtlTimers $key] }
+        dict set TtlTimers $key [tacky::clock after [expr {max(0, $at - [tacky::clock milliseconds])}] \
             [mymethod Expire $jid $rid]]
     }
 
@@ -1553,7 +1553,7 @@ tacky::type tacky_mtproto {
     method CancelTtlOf {jid rid} {
         set key [list $jid $rid]
         if {[dict exists $TtlTimers $key]} {
-            after cancel [dict get $TtlTimers $key]
+            tacky::clock after cancel [dict get $TtlTimers $key]
             dict unset TtlTimers $key
         }
     }
@@ -1561,7 +1561,7 @@ tacky::type tacky_mtproto {
     method CancelTtl {jid} {
         dict for {key id} $TtlTimers {
             if {[lindex $key 0] eq $jid} {
-                after cancel $id
+                tacky::clock after cancel $id
                 dict unset TtlTimers $key
             }
         }
@@ -1688,7 +1688,7 @@ tacky::type tacky_mtproto {
         if {$opts(-sticker) ne ""} {
             return [$self SendSticker $jid $opts(-sticker) $silent]
         }
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set why [$self NotReady $jid]
         set rid [::tacky::xmpp::client::mtproto::rand64]
         set data ""
@@ -1752,7 +1752,7 @@ tacky::type tacky_mtproto {
         set sent [xsearch $answer sent -ns $ns -get node]
         set date ""
         if {$sent ne ""} { set date [::tacky::xmpp::client::mtproto::int [xsearch $sent -get @date]] }
-        if {$date eq ""} { set date [clock seconds] }
+        if {$date eq ""} { set date [tacky::clock seconds] }
         set p [dict getdef [dict get $Chats $jid pending] $rid {}]
         dict unset Chats $jid pending $rid
         set ttl [$self TtlFor $jid [dict getdef $p duration 0]]
@@ -1837,7 +1837,7 @@ tacky::type tacky_mtproto {
         if {![file isfile $opts(-path)] || [file size $opts(-path)] == 0} {
             error "send_file: the file is empty or not readable: [file tail $opts(-path)]"
         }
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set why [$self NotReady $jid]
         set att [ShareAttachment -path $opts(-path) -name $opts(-name) -mime $opts(-mime) \
             -thumb $opts(-thumb) -thumb-width $opts(-thumb-width) -thumb-height $opts(-thumb-height) \
@@ -1907,7 +1907,7 @@ tacky::type tacky_mtproto {
         if {$why ne ""} {
             return -code error -errorcode {MTPROTO NOT_READY} "the Telegram secret chat is not ready: $why"
         }
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         $client file download -url $url -command [mymethod OnStickerBytes $jid $att $silent]
         return $ts
     }
@@ -2057,7 +2057,7 @@ tacky::type tacky_mtproto {
         set key [::tacky::crypto::random 32]
         set iv [::tacky::crypto::random 32]
         set tmp [file join [$client cget -cache-dir] attachments upload \
-            "[clock microseconds][::tacky::xmpp::client::mtproto::rand32].bin"]
+            "[tacky::clock microseconds][::tacky::xmpp::client::mtproto::rand32].bin"]
         file mkdir [file dirname $tmp]
         set h [::tacky::mtproto::ige_new $key $iv encrypt]
         set in [open $path rb]
@@ -2268,7 +2268,7 @@ tacky::type tacky_mtproto {
         set Accepting [dict create]
         set TypingSent [dict create]
         set Stalled [dict create]
-        if {$TickTimer ne ""} { after cancel $TickTimer; set TickTimer "" }
+        if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
     }
 
     # The transports of the roster (items with no @ we are subscribed to).
@@ -2382,15 +2382,15 @@ tacky::type tacky_mtproto {
     }
 
     method ScheduleTick {} {
-        if {$TickTimer ne ""} { after cancel $TickTimer }
-        set TickTimer [after $::tacky::xmpp::client::mtproto::TICK_MS [mymethod Tick]]
+        if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
+        set TickTimer [tacky::clock after $::tacky::xmpp::client::mtproto::TICK_MS [mymethod Tick]]
     }
 
     # The engines' timers: a gap's 120 s, re-keying by age (§1.4, §1.5);
     # and a re-key of ours the peer never answers (RekeyTimeout).
     method Tick {{now ""}} {
         set TickTimer ""
-        if {$now eq ""} { set now [clock seconds] }
+        if {$now eq ""} { set now [tacky::clock seconds] }
         # A held direct queue tries again each tick: the presence that
         # would have woken it may have been missed (rule 11).
         foreach jid [dict keys $Stalled] { $self Unstall $jid }
@@ -2521,8 +2521,8 @@ tacky::type tacky_mtproto {
         }
         set jid [DirectJid $bare $chatId]
         dict set Chats $jid [dict merge [$self Fresh] [dict create chat_id $chatId peer $bare \
-            role creator owner [$self OwnResource] state requested created [clock seconds] \
-            engine $engine device $device date [clock seconds]]]
+            role creator owner [$self OwnResource] state requested created [tacky::clock seconds] \
+            engine $engine device $device date [tacky::clock seconds]]]
         $self Save $jid
         $self EmitState $jid
         if {$cmd ne ""} { {*}$cmd $jid }
@@ -2537,7 +2537,7 @@ tacky::type tacky_mtproto {
             set e [::tacky::xmpp::mtproto::create -role recipient -peer_value $ga \
                 -p $::tacky::xmpp::client::mtproto::DIRECT_P -g $::tacky::xmpp::client::mtproto::DIRECT_G \
                 -random [::tacky::crypto::random 256]]
-            lassign [::tacky::xmpp::mtproto::accept $e $ga [clock seconds]] engine bodies
+            lassign [::tacky::xmpp::mtproto::accept $e $ga [tacky::clock seconds]] engine bodies
             set fp [dict get [::tacky::xmpp::mtproto::describe $engine] fp]
             set gb [dict get $engine g_a]
         } err]} {
@@ -2566,7 +2566,7 @@ tacky::type tacky_mtproto {
         }
         dict set Chats $jid owner [$self OwnResource]
         dict set Chats $jid g_a ""
-        $self Established $jid $engine [clock seconds]
+        $self Established $jid $engine [tacky::clock seconds]
         $self SendAll $jid $bodies
         if {$cmd ne ""} { {*}$cmd $jid }
     }
@@ -2663,10 +2663,10 @@ tacky::type tacky_mtproto {
             FailD bad-request
         }
         $self Bound $peer
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         dict set Chats $jid [dict merge [$self Fresh] [dict create chat_id $chatId peer $peer \
             role recipient state offered created $now device $from date $now \
-            g_a [binary encode base64 $gaBytes] asked [clock milliseconds]]]
+            g_a [binary encode base64 $gaBytes] asked [tacky::clock milliseconds]]]
         $self Save $jid
         set name ""
         catch {set name [$client author ResolveBareName $peer]}
@@ -2689,7 +2689,7 @@ tacky::type tacky_mtproto {
         if {$gb eq "" || $fp eq "" || [catch {::tacky::xmpp::client::mtproto::unb64 $gb} gbBytes]} {
             FailD bad-request
         }
-        if {[catch {::tacky::xmpp::mtproto::established [dict get $c engine] $gbBytes $fp [clock seconds]} r]} {
+        if {[catch {::tacky::xmpp::mtproto::established [dict get $c engine] $gbBytes $fp [tacky::clock seconds]} r]} {
             jlog warn "mtproto: $jid could not be established: $r"
             $self EmitError $jid "the key exchange failed: $r"
             $self Ended $jid key 0
@@ -2697,7 +2697,7 @@ tacky::type tacky_mtproto {
             FailD not-acceptable key-mismatch
         }
         lassign $r engine bodies
-        $self Established $jid $engine [clock seconds]
+        $self Established $jid $engine [tacky::clock seconds]
         list [list send $bodies]
     }
 
@@ -2716,7 +2716,7 @@ tacky::type tacky_mtproto {
         if {[catch {::tacky::xmpp::client::mtproto::unb64 $dataText} data] || $data eq ""} {
             FailD bad-request
         }
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set date [::tacky::xmpp::client::mtproto::int [xsearch $child -get @date]]
         if {$date eq "" || abs($date - $now) > $::tacky::xmpp::client::mtproto::DIRECT_SKEW} {
             set date $now
@@ -2856,8 +2856,8 @@ tacky::type tacky_mtproto {
         dict unset Elsewhere $jid
         dict set Chats $jid [dict merge [$self Fresh] [dict create chat_id $id peer $bare \
             access_hash $hash role creator owner [$self OwnResource] state requested \
-            created [clock seconds] engine $engine gw [jid domain $bare] \
-            date [expr {$date eq "" ? [clock seconds] : $date}]]]
+            created [tacky::clock seconds] engine $engine gw [jid domain $bare] \
+            date [expr {$date eq "" ? [tacky::clock seconds] : $date}]]]
         $self Save $jid
         $self EmitState $jid
         if {$cmd ne ""} { {*}$cmd $jid }
@@ -2908,7 +2908,7 @@ tacky::type tacky_mtproto {
             set ga [binary decode base64 [dict get $Chats $jid g_a]]
             set e [::tacky::xmpp::mtproto::create -role recipient -peer_value $ga \
                 -p [dict get $DhCache $gw p] -g [dict get $DhCache $gw g] -random $random]
-            lassign [::tacky::xmpp::mtproto::accept $e $ga [clock seconds]] engine bodies
+            lassign [::tacky::xmpp::mtproto::accept $e $ga [tacky::clock seconds]] engine bodies
             set d [::tacky::xmpp::mtproto::describe $engine]
             # Our own public value is the state's g_a for either role.
             set gb [dict get $engine g_a]

@@ -213,3 +213,41 @@ test clock-thaw-drop-drops-every-timer-not-yet-run \
         vwait ::tt::done
         list $::tt::log [tacky::clock pending] [dict get [namespace ensemble configure ::tacky::clock -map] after]
     } -result {{} {} ::after}
+
+test clock-after-info-names-frozen-timers \
+    {after info lists the frozen timers with the real ones and gives a frozen timer's script; one run or cancelled is gone} \
+    {*}$::tt::common -body {
+        tacky::clock freeze 0
+        set a [tacky::clock after 10 ::tt::note a]
+        set b [tacky::clock after 20 ::tt::note b]
+        set real [tacky::clock after 100000 ::tt::note real]
+        tacky::clock after cancel $real
+        set listed [expr {$a in [tacky::clock after info] && $b in [tacky::clock after info]}]
+        set info [tacky::clock after info $a]
+        tacky::clock advance 10
+        tacky::clock after cancel $b
+        list $listed $info [lsearch -inline -glob [tacky::clock after info] tacky::clock#*]
+    } -result {1 {{::tt::note a} timer} {}}
+
+test clock-after-cancel-by-script-takes-a-frozen-timer \
+    {after cancel with a script takes the frozen timer that runs it, as Tcl's does} \
+    {*}$::tt::common -body {
+        tacky::clock freeze 0
+        tacky::clock after 10 [list ::tt::note one]
+        tacky::clock after 10 [list ::tt::note two]
+        tacky::clock after cancel [list ::tt::note one]
+        tacky::clock advance 10
+        set ::tt::log
+    } -result {two}
+
+test clock-thawed-timers-stay-known-by-their-tokens \
+    {after a thaw, after info and cancel by script still find a handed-over timer under its token} \
+    {*}$::tt::common -body {
+        tacky::clock freeze 0
+        set t [tacky::clock after 100000 [list ::tt::note late]]
+        tacky::clock thaw
+        set seen [list [expr {$t in [tacky::clock after info]}] [tacky::clock after info $t]]
+        tacky::clock after cancel [list ::tt::note late]
+        lappend seen [expr {$t in [tacky::clock after info]}] \
+            [dict get [namespace ensemble configure ::tacky::clock -map] after]
+    } -result {1 {{::tt::note late} timer} 0 ::after}

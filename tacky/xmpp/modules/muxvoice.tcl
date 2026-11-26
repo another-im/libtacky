@@ -424,13 +424,13 @@ tacky::type tacky_muxvoice {
         set key [::tacky::crypto::random 32]
         set index [expr {$index % 256}]
         dict set Sess $jid keys $index $key
-        dict set Sess $jid key_made [clock milliseconds]
+        dict set Sess $jid key_made [tacky::clock milliseconds]
         $self E2ee set_key $jid [$self SelfId $jid] $index $key
         $self SendKey $jid $index
         if {$now} {
             $self UseKey $jid $index
         } else {
-            after [V USE_DELAY_MS] [list catch [mymethod UseKey $jid $index]]
+            tacky::clock after [V USE_DELAY_MS] [list catch [mymethod UseKey $jid $index]]
         }
     }
 
@@ -681,7 +681,7 @@ tacky::type tacky_muxvoice {
         if {[xsearch $stanza -get @type] ne "result"} { return "" }
         set info [::tacky::muxvoice::info [lindex [xsearch $stanza query -ns $NS_INFO] 0]]
         if {$info eq ""} { return "" }
-        dict set Info $jid [dict create info $info at [clock milliseconds]]
+        dict set Info $jid [dict create info $info at [tacky::clock milliseconds]]
         # The room is the channel's own service's: another domain's claim
         # is not believed.
         set room [dict get $info room]
@@ -873,8 +873,8 @@ tacky::type tacky_muxvoice {
         dict set Calls $jid [dict create state asking video $video ours $ours identity "" \
             muted 0 deaf 0 hand 0 gen [incr Seq] verb $verb]
         set known [dict getdef $Info $jid {}]
-        if {$known ne "" && [clock milliseconds] - [dict get $known at] < $INFO_TTL_MS} {
-            after idle [mymethod Joinable $jid [dict get $Calls $jid gen] [dict get $known info] ""]
+        if {$known ne "" && [tacky::clock milliseconds] - [dict get $known at] < $INFO_TTL_MS} {
+            tacky::clock after idle [mymethod Joinable $jid [dict get $Calls $jid gen] [dict get $known info] ""]
         } else {
             $self AskInfo $jid [mymethod Joinable $jid [dict get $Calls $jid gen]]
         }
@@ -956,7 +956,7 @@ tacky::type tacky_muxvoice {
         dict set Sess $jid [dict create jid $jid chat $jid room "" \
             state joining gen A video $video ours [dict get $c ours] \
             focus [dict create gen A livekit_service_url $url alias ""] jwt "" sfu "" \
-            member_id "" delay_id "" event_id "" created [clock milliseconds] \
+            member_id "" delay_id "" event_id "" created [tacky::clock milliseconds] \
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb [dict get $c verb] sid "" \

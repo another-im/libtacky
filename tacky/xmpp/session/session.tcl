@@ -506,10 +506,10 @@ proc ::tacky::xmpp::session::destroy {S} {
         catch {tacky::core::stream finish $h [expr {max(0, $by - [tacky::core::stream now])}]}
         catch {tacky::core::stream destroy $h}
     }
-    dict for {h id} [Get $S bury] { after cancel $id }
+    dict for {h id} [Get $S bury] { tacky::clock after cancel $id }
     liveness::Cancel $S
     set d [Get $S deliver]
-    if {$d ne ""} { after cancel $d }
+    if {$d ne ""} { tacky::clock after cancel $d }
     unset State($S)
     return
 }
@@ -547,7 +547,7 @@ proc ::tacky::xmpp::session::session::Emit {S ev} {
     variable ::tacky::xmpp::session::State
     dict lappend State($S) events $ev
     if {[dict get $State($S) deliver] eq ""} {
-        dict set State($S) deliver [after 0 [list ::tacky::xmpp::session::session::Deliver $S]]
+        dict set State($S) deliver [tacky::clock after 0 [list ::tacky::xmpp::session::session::Deliver $S]]
     }
 }
 
@@ -573,7 +573,7 @@ proc ::tacky::xmpp::session::session::Deliver {S} {
         # As tackycore's delivery did: an error in the host's script is
         # reported through bgerror, and delivery goes on.
         if {[catch {{*}$cmd $S $ev} msg opts]} {
-            after 0 [list return -options $opts $msg]
+            tacky::clock after 0 [list return -options $opts $msg]
         }
     }
 }

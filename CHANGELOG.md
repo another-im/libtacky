@@ -146,6 +146,13 @@ Tcl
   `tacky::clock` as well; `mls SetClock` and the `historyrelay` type's
   `Skew`, each module's own test clock, are gone (the suites freeze and
   shift `tacky::clock` instead).
+- The rest of the library reads the time and sets its timers through
+  `tacky::clock` too (the session, `tacky::http`, the component,
+  `mucservice`, `directory`, the stores and every client module), and
+  `make check-api` refuses a `clock milliseconds`, `microseconds`,
+  `seconds` or a timer of Tcl's `after` under `tacky/` outside
+  `tacky/core/clock.tcl`. `tacky::clock after info` and `after cancel`
+  of a script know the timers of a frozen clock as Tcl's do.
 
 ## 1.3.0-rc4 — 2026-11-24
 

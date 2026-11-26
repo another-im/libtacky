@@ -905,7 +905,7 @@ tacky::type tacky_disco {
     # {tzo utc} now: the offset, and UTC as RFC 3339 with no fractions.
     proc TimeNow {} {
         upvar ::tacky_disco::Now Now
-        set secs [expr {$Now eq "" ? [clock seconds] : $Now}]
+        set secs [expr {$Now eq "" ? [tacky::clock seconds] : $Now}]
         return [list [Tzo $secs] \
             [clock format $secs -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]]
     }

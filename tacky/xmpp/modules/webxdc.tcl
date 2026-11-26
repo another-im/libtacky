@@ -239,7 +239,7 @@ tacky::type tacky_webxdc {
     proc NewThread {} {
         if {[catch {::tacky::omemo::random 16} r] || [string length $r] != 16} {
             set r [binary format I4 [list [expr {int(rand() * 0xffffffff)}] \
-                [clock clicks] [clock microseconds] [expr {int(rand() * 0xffffffff)}]]]
+                [clock clicks] [tacky::clock microseconds] [expr {int(rand() * 0xffffffff)}]]]
         }
         binary scan $r H8H4H4H4H12 a b c d e
         return $a-$b-$c-$d-$e
@@ -296,7 +296,7 @@ tacky::type tacky_webxdc {
                 return
             }
             if {$how eq "wait"} {
-                after $SEAL_RETRY_MS [mymethod Deliver $chat wait $to $msgType $id $content $outside [incr tries]]
+                tacky::clock after $SEAL_RETRY_MS [mymethod Deliver $chat wait $to $msgType $id $content $outside [incr tries]]
                 return
             }
         }
@@ -373,7 +373,7 @@ tacky::type tacky_webxdc {
         $self Deliver $chat $how $to $type $id [webxdc::update_children $update] \
             [list [j origin-id -ns urn:xmpp:sid:0 -id $id] [j store -ns $::webxdc::NS_HINTS]]
         $self StoreUpdate $chat $appId [jid bare [$client cget -jid]] 1 $id \
-            [clock microseconds] $update
+            [tacky::clock microseconds] $update
         return $id
     }
 

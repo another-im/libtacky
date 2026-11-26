@@ -94,7 +94,7 @@ tacky::type tacky_notify {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        dict for {key token} $Pending { catch {after cancel $token} }
+        dict for {key token} $Pending { catch {tacky::clock after cancel $token} }
     }
 
     # -- policy ---------------------------------------------------------
@@ -122,7 +122,7 @@ tacky::type tacky_notify {
     method OwnPolicy {chat} {
         set policy [$self Store notifyPolicy $chat]
         set until [$self Until $chat]
-        if {[string is entier -strict $until] && $until <= [clock seconds]} {
+        if {[string is entier -strict $until] && $until <= [tacky::clock seconds]} {
             # Lapsed: the chat is back at its kind's default from here on,
             # and stays so. A 1:1 chat is unmuted; a room is muted with
             # mentions through again, not "every message", which is a
@@ -378,7 +378,7 @@ tacky::type tacky_notify {
             $self Fire $alert
             return
         }
-        dict set Pending $key [after $delay [mymethod Fire $alert]]
+        dict set Pending $key [tacky::clock after $delay [mymethod Fire $alert]]
     }
 
     method Fire {alert} {
@@ -423,7 +423,7 @@ tacky::type tacky_notify {
         if {$jid eq ""} return
         if {![$self ShouldNotify $jid 0]} return
         set ts $opts(-timestamp)
-        if {$ts eq ""} { set ts [clock microseconds] }
+        if {$ts eq ""} { set ts [tacky::clock microseconds] }
         $client emit notify <MissedCall> -jid $jid -timestamp $ts \
             -nick [$self SenderName $jid $jid] \
             -sid $opts(-sid) -reason $opts(-reason) -video $opts(-video)
@@ -447,7 +447,7 @@ tacky::type tacky_notify {
         dict for {key token} $Pending {
             lassign $key jid ts
             if {$jid eq $opts(-jid) && $ts <= $opts(-timestamp)} {
-                after cancel $token
+                tacky::clock after cancel $token
                 lappend stale $key
             }
         }
@@ -456,14 +456,14 @@ tacky::type tacky_notify {
 
     # Another device of ours is in use: the grace period starts over.
     method OnElsewhere {args} {
-        set ElsewhereAt [clock milliseconds]
+        set ElsewhereAt [tacky::clock milliseconds]
     }
 
     method InGrace {} {
         if {$ElsewhereAt == 0} { return 0 }
         set ms [tacky_setting_get $client notify_grace_ms]
         if {![string is entier -strict $ms]} { set ms $DefaultGraceMs }
-        return [expr {[clock milliseconds] - $ElsewhereAt < $ms}]
+        return [expr {[tacky::clock milliseconds] - $ElsewhereAt < $ms}]
     }
 
     # Messages that arrived while we were away. No delay: there is no live
@@ -490,7 +490,7 @@ tacky::type tacky_notify {
         if {[tacky_setting_get $client notify_floor] ne ""} return
         catch {
             [$client cget -owner] setting set \
-                -key notify_floor -value [clock microseconds]
+                -key notify_floor -value [tacky::clock microseconds]
         }
     }
 

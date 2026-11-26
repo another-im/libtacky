@@ -84,16 +84,16 @@ proc ::tacky::hashcash::solve {prefix label deadlineMs done fail {progress ""} {
         # Refused as the solver would refuse it, from the event loop as
         # every other answer comes.
         set Solves($token) [dict create done $done fail $fail \
-            timer [after 0 [list ::tacky::hashcash::Refuse $token $why]]]
+            timer [tacky::clock after 0 [list ::tacky::hashcash::Refuse $token $why]]]
         return $token
     }
     set pn [string length [encoding convertto utf-8 $prefix]]
     set Solves($token) [dict create prefix $prefix label [string tolower $label] \
-        counter 0 deadline [expr {[clock milliseconds] + $deadlineMs}] \
+        counter 0 deadline [expr {[tacky::clock milliseconds] + $deadlineMs}] \
         seconds [expr {$deadlineMs / 1000}] done $done fail $fail \
         native [SliceTries $pn 1] tcl [SliceTries $pn 0] \
-        progress $progress every $everyMs lastp [clock milliseconds] \
-        timer [after 0 [list ::tacky::hashcash::Slice $token]]]
+        progress $progress every $everyMs lastp [tacky::clock milliseconds] \
+        timer [tacky::clock after 0 [list ::tacky::hashcash::Slice $token]]]
     return $token
 }
 
@@ -119,7 +119,7 @@ proc ::tacky::hashcash::Refuse {token why} {
 proc ::tacky::hashcash::cancel {token} {
     variable Solves
     if {![info exists Solves($token)]} return
-    after cancel [dict get $Solves($token) timer]
+    tacky::clock after cancel [dict get $Solves($token) timer]
     unset Solves($token)
 }
 
@@ -129,7 +129,7 @@ proc ::tacky::hashcash::Slice {token} {
     if {![info exists Solves($token)]} return
     set s $Solves($token)
     dict with s {}
-    if {[clock milliseconds] > $deadline} {
+    if {[tacky::clock milliseconds] > $deadline} {
         unset Solves($token)
         {*}$fail [list deadline $seconds]
         return
@@ -164,10 +164,10 @@ proc ::tacky::hashcash::Slice {token} {
         return
     }
     dict set Solves($token) counter $counter
-    if {$progress ne "" && [clock milliseconds] - $lastp >= $every} {
-        dict set Solves($token) lastp [clock milliseconds]
+    if {$progress ne "" && [tacky::clock milliseconds] - $lastp >= $every} {
+        dict set Solves($token) lastp [tacky::clock milliseconds]
         if {[catch {{*}$progress $counter} err]} { catch {jlog warn "hashcash progress: $err"} }
         if {![info exists Solves($token)]} return
     }
-    dict set Solves($token) timer [after 0 [list ::tacky::hashcash::Slice $token]]
+    dict set Solves($token) timer [tacky::clock after 0 [list ::tacky::hashcash::Slice $token]]
 }

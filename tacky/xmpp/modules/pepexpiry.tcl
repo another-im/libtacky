@@ -68,7 +68,7 @@ proc pep_expiry_check {what us} {
         error "$what set: -expires must be microseconds since the epoch, or 0"
     }
     if {$us == 0} { return 0 }
-    if {$us <= [clock microseconds]} {
+    if {$us <= [tacky::clock microseconds]} {
         error "$what set: -expires is in the past"
     }
     # XEP-0082's DateTime has four digits of year: a later stamp is written
@@ -110,7 +110,7 @@ tacky::type tacky_pep_expiry {
     destructor {
         catch {$client bus unsubscribe $self}
         foreach jid [array names Timers] {
-            after cancel [lindex $Timers($jid) 0]
+            tacky::clock after cancel [lindex $Timers($jid) 0]
         }
     }
 
@@ -123,23 +123,23 @@ tacky::type tacky_pep_expiry {
             set pending [$self Pending]
             # One already past is the expiry itself, which Fire and
             # OnOwnInfo clear on the server.
-            if {$pending > 0 && $us != $pending && [clock microseconds] < $pending} {
+            if {$pending > 0 && $us != $pending && [tacky::clock microseconds] < $pending} {
                 $self published 0
             }
         }
         if {[info exists Timers($jid)]} {
-            after cancel [lindex $Timers($jid) 0]
+            tacky::clock after cancel [lindex $Timers($jid) 0]
             unset Timers($jid)
         }
         if {$us eq "" || $us <= 0} return
-        set delay [expr {max(0, ($us + 999) / 1000 - [clock milliseconds])}]
+        set delay [expr {max(0, ($us + 999) / 1000 - [tacky::clock milliseconds])}]
         if {$delay > $MaxDelayMs} { set delay $MaxDelayMs }
-        set Timers($jid) [list [after $delay [mymethod Fire $jid $us]] $us]
+        set Timers($jid) [list [tacky::clock after $delay [mymethod Fire $jid $us]] $us]
     }
 
     method Fire {jid us} {
         unset -nocomplain Timers($jid)
-        if {[clock microseconds] < $us} {
+        if {[tacky::clock microseconds] < $us} {
             # A long wait cut at MaxDelayMs, or a clock that ran slow.
             $self watch $jid $us
             return
@@ -174,7 +174,7 @@ tacky::type tacky_pep_expiry {
     method OnOwnInfo {args} {
         if {[dict getdef $args -pep unknown] eq "unsupported"} return
         set pending [$self Pending]
-        if {$pending > 0 && [clock microseconds] >= $pending} {
+        if {$pending > 0 && [tacky::clock microseconds] >= $pending} {
             $self ClearOnServer
         }
     }

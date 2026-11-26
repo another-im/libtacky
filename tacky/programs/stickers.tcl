@@ -58,7 +58,7 @@ proc ::tacky::stickers_tool::Sink {json} {
             set state [dict getdef $data state ""]
             if {$state eq "connected" && $stage eq "signin"} {
                 set stage publish
-                after idle ::tacky::stickers_tool::Publish
+                tacky::clock after idle ::tacky::stickers_tool::Publish
             } elseif {$state eq "waiting" && $stage eq "signin"} {
                 Finish 1 "could not sign in as $acc (the connection failed; retrying in [dict getdef $data retry_in ?] s)"
             }
@@ -155,7 +155,7 @@ proc ::tacky::stickers_tool::main {argv} {
     if {$opts(-tls-ca) ne ""} {
         ::tacky::backend setting set -key tls_ca_file -value [file normalize $opts(-tls-ca)]
     }
-    set timer [after [expr {$opts(-timeout) * 1000}] \
+    set timer [tacky::clock after [expr {$opts(-timeout) * 1000}] \
         [list ::tacky::stickers_tool::Finish 1 "timed out after $opts(-timeout) s"]]
     if {[catch {
         ::tacky::backend account add -acc $acc -password $password \
@@ -165,7 +165,7 @@ proc ::tacky::stickers_tool::main {argv} {
         Finish 1 "cannot sign in as $acc: $err"
     }
     if {$done eq ""} { vwait ::tacky::stickers_tool::done }
-    after cancel $timer
+    tacky::clock after cancel $timer
     lassign $done code text
     if {$code == 0} {
         puts $text

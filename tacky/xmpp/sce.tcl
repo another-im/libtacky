@@ -174,7 +174,7 @@ proc ::tacky::xmpp::sce::wrap {nodes args} {
     if {$how ne "0"} {
         set at [dict get $o -at]
         if {$at eq ""} {
-            set at [clock microseconds]
+            set at [tacky::clock microseconds]
         } elseif {![string is wide -strict $at] || $at < 0} {
             Fail USAGE "wrap: -at must be epoch microseconds, not \"$at\""
         }

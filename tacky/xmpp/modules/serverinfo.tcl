@@ -136,7 +136,7 @@ tacky::type tacky_serverinfo {
     destructor {
         catch {$client bus unsubscribe $self}
         foreach id [array names Pending] {
-            catch {after cancel [dict get $Pending($id) timer]}
+            catch {tacky::clock after cancel [dict get $Pending($id) timer]}
         }
         if {$Console} {
             catch {$client conn console 0}
@@ -191,7 +191,7 @@ tacky::type tacky_serverinfo {
     method OnConsole {dir xml bytes} {
         if {!$Console} return
         $client emit account <XmlConsole> -dir $dir -xml $xml -bytes $bytes \
-            -ts [clock milliseconds]
+            -ts [tacky::clock milliseconds]
     }
 
     # -- XEP-0455 service outage status (the header) -------------------------
@@ -274,7 +274,7 @@ tacky::type tacky_serverinfo {
         if {$OutageBurst || $OutageReq ne ""} return
         set addresses [$self OutageStored addresses]
         if {![llength $addresses]} return
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {$OutageLast ne "" && $now - $OutageLast < $OUTAGE_EVERY_MS} return
         set OutageBurst 1
         set OutageLast $now
@@ -328,7 +328,7 @@ tacky::type tacky_serverinfo {
         set OutageReq ""
         set OutageError ""
         dict set st url $url
-        dict set st fetched_at [clock seconds]
+        dict set st fetched_at [tacky::clock seconds]
         $self OutagePut status $st
         set message [PickMessage [dict get $st messages] [$self Language]]
         jlog inform "XEP-0455 status from $url: [expr {[dict get $st active] ? "an outage" : "no outage"}]" \
@@ -426,7 +426,7 @@ tacky::type tacky_serverinfo {
         if {[llength [$client search services]] == 0} { lappend waiting services }
         set Pending($id) [dict create command $command \
             waiting $waiting version "" query $query \
-            timer [after $WAIT_MS [mymethod Finish $id]]]
+            timer [tacky::clock after $WAIT_MS [mymethod Finish $id]]]
 
         $client iq request -type get -to $domain -timeout $WAIT_MS \
             -payload [j query -ns $NS_VERSION] \
@@ -493,7 +493,7 @@ tacky::type tacky_serverinfo {
         if {![info exists Pending($id)]} return
         set p $Pending($id)
         unset Pending($id)
-        catch {after cancel [dict get $p timer]}
+        catch {tacky::clock after cancel [dict get $p timer]}
         {*}[dict get $p command] [$self Snapshot [dict get $p version] [dict get $p query]]
     }
 

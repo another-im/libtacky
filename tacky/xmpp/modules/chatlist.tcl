@@ -462,7 +462,7 @@ tacky::type tacky_chatlist {
     # A stamp for a change made here: past the clock and past the stamp the
     # list has, even one from a device whose clock runs ahead.
     method FreshPinsTs {} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set ts [$self pinsTs]
         return [expr {$now > $ts ? $now : $ts + 1}]
     }
@@ -589,7 +589,7 @@ tacky::type tacky_chatlist {
         }
         set marks [$self Marks]
         if {![dict exists $marks $chatJid]} {
-            dict set marks $chatJid [clock microseconds]
+            dict set marks $chatJid [tacky::clock microseconds]
             $self MarksChangedHere $marks
         }
         return ""
@@ -610,7 +610,7 @@ tacky::type tacky_chatlist {
             $self SetMarks $marks [$self marksTs] $before
             return
         }
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set ts [$self marksTs]
         $self SetMarks $marks [expr {$now > $ts ? $now : $ts + 1}] $before
         catch {$client pte_seal publish chatunread}

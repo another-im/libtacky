@@ -77,6 +77,7 @@
 
 package require sqlite3
 package require tacky::core::type
+package require tacky::core::clock
 
 package provide tacky::core::storage 0.1
 
@@ -2510,7 +2511,7 @@ tacky::type tacky_store {
         $self db
         set id [$db onecolumn {SELECT id FROM accounts WHERE bare_jid = $jid}]
         if {$id ne ""} { return $id }
-        set at [clock milliseconds]
+        set at [tacky::clock milliseconds]
         $db eval {INSERT INTO accounts (bare_jid, created_at) VALUES ($jid, $at)}
         return [$db last_insert_rowid]
     }
@@ -2943,7 +2944,7 @@ proc ::tacky::core::storage::op_roster_version {account version} {
 
 # A PEP/pubsub item. `payload` is bytes; `at` milliseconds.
 proc ::tacky::core::storage::op_pep_put {account publisher node itemId payload {at ""}} {
-    if {$at eq ""} { set at [clock milliseconds] }
+    if {$at eq ""} { set at [tacky::clock milliseconds] }
     dict create op upsert_pep_item account $account \
         publisher $publisher node $node item_id $itemId payload $payload at [expr {int($at)}]
 }

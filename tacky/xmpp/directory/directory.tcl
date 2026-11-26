@@ -157,7 +157,7 @@ proc ::tacky::xmpp::directory::Say {level text} {
     variable LogLevel
     set levels {debug 0 info 1 warn 2 error 3}
     if {[dict get $levels $level] < $LogLevel} return
-    puts stderr "[clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1] $level $text"
+    puts stderr "[clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1] $level $text"
 }
 
 proc ::tacky::xmpp::directory::OnEvent {H ev} {

@@ -53,7 +53,7 @@
 namespace eval ::tacky::xmpp::session::liveness {
     namespace path ::tacky::xmpp::session
     # How the wall clock is read (a test moves it: mock_stream.tcl).
-    variable WallCmd {clock milliseconds}
+    variable WallCmd {tacky::clock milliseconds}
     # The default -probe-grace: how long a probe waits for any byte back.
     variable PROBE_GRACE 1000
     # The most ack timeouts in a row that bytes read since the request hold
@@ -829,18 +829,18 @@ proc ::tacky::xmpp::session::liveness::Arm {S now} {
     set at [Soonest $S]
     set timer [G $S timer]
     if {$timer ne "" && ($at eq "" || $at >= [G $S timer_at])} return
-    if {$timer ne ""} { after cancel $timer }
+    if {$timer ne ""} { tacky::clock after cancel $timer }
     P $S timer_at $at
     if {$at eq ""} {
         P $S timer ""
         return
     }
-    P $S timer [after [expr {max(0, $at - $now)}] [list ::tacky::xmpp::session::liveness::Tick $S]]
+    P $S timer [tacky::clock after [expr {max(0, $at - $now)}] [list ::tacky::xmpp::session::liveness::Tick $S]]
 }
 
 proc ::tacky::xmpp::session::liveness::Cancel {S} {
     set timer [G $S timer]
-    if {$timer ne ""} { after cancel $timer }
+    if {$timer ne ""} { tacky::clock after cancel $timer }
     P $S timer ""
     P $S timer_at ""
 }
@@ -848,7 +848,7 @@ proc ::tacky::xmpp::session::liveness::Cancel {S} {
 # Settle again from the event loop: after an end, out of whatever element
 # or timer ended the connection.
 proc ::tacky::xmpp::session::liveness::Later {S} {
-    after 0 [list ::tacky::xmpp::session::liveness::Settle $S]
+    tacky::clock after 0 [list ::tacky::xmpp::session::liveness::Settle $S]
 }
 
 # Whether the wake check runs: a link, or a wait to dial other than the

@@ -413,7 +413,7 @@ def _show(shape):
 
 
 def check(schema):
-    findings = {k: [] for k in ('schema', 'tcl', 'replies', 'events', 'generated', 'tclref')}
+    findings = {k: [] for k in ('schema', 'tcl', 'replies', 'events', 'generated', 'tclref', 'clock')}
     findings['schema'] = validate(schema)
     if findings['schema']:
         return findings
@@ -529,7 +529,44 @@ def check(schema):
     # -- tclref ---------------------------------------------------------------------------
     import tclref
     findings['tclref'] = tclref.check()
+    findings['clock'] = clock_check()
     return findings
+
+
+# -- the process's clock ------------------------------------------------------------
+# The library reads the time and sets its timers through tacky::clock
+# (tacky/core/clock.tcl), which a suite stops and moves; a read of Tcl's clock
+# or a timer of Tcl's after in it stays on real time when a suite has stopped
+# the clock. Comment lines are not read, nor a line that continues the one
+# before it with `after` as its first word (a list's word, not a timer).
+CLOCK_READ = re.compile(r'(\[|\{\s*)clock (milliseconds|microseconds|seconds)\b')
+CLOCK_AFTER = re.compile(r'(\[|^\s*|\{\s*|catch \{)after (idle|cancel|info|\$|[0-9]|\[)')
+
+
+def clock_check():
+    out = []
+    for d, _, files in sorted(os.walk(os.path.join(ROOT, 'tacky'))):
+        for name in sorted(files):
+            if not name.endswith('.tcl'):
+                continue
+            rel = os.path.relpath(os.path.join(d, name), ROOT)
+            if rel == os.path.join('tacky', 'core', 'clock.tcl'):
+                continue
+            with open(os.path.join(ROOT, rel), encoding='utf-8') as f:
+                lines = f.read().split('\n')
+            for i, line in enumerate(lines):
+                if line.lstrip().startswith('#'):
+                    continue
+                m = CLOCK_READ.search(line)
+                if m:
+                    out.append('%s:%d: `clock %s`; read it as `tacky::clock %s`, the clock a '
+                               'suite stops' % (rel, i + 1, m.group(2), m.group(2)))
+                for m in CLOCK_AFTER.finditer(line):
+                    if m.group(1).strip() == '' and i and lines[i - 1].rstrip().endswith('\\'):
+                        continue
+                    out.append('%s:%d: a timer of Tcl\'s `after`; set it with `tacky::clock after`, '
+                               'on the clock a suite stops' % (rel, i + 1))
+    return out
 
 
 # -- the generated files --------------------------------------------------------
@@ -594,8 +631,8 @@ def main(argv):
             print('check-api: %d finding%s' % (total, '' if total == 1 else 's'), file=sys.stderr)
             return 1
         print('check-api: %d modules, %d methods, %d events, %d types; Tcl, tacky::core::wire '
-              'and generated files agree, and every tacky::* package header names its '
-              'public commands' % counts(schema))
+              'and generated files agree, every tacky::* package header names its '
+              'public commands, and the library keeps time by tacky::clock' % counts(schema))
         return 0
     errs = validate(schema)
     if errs:

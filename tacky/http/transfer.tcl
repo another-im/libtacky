@@ -143,10 +143,10 @@ proc ::tacky::http::NewTransfer {handle spec} {
     set ms [dict get $spec timeout_ms]
     if {$ms > 0} {
         # `after` takes an int: a deadline past 24 days is none in practice.
-        Put $t timer [after [expr {min($ms, 0x7fffffff)}] [list [namespace current]::Step $t Timeout]]
+        Put $t timer [tacky::clock after [expr {min($ms, 0x7fffffff)}] [list [namespace current]::Step $t Timeout]]
     }
     # Nothing, not even a refusal of the URL, is delivered from inside start.
-    Put $t begin [after 0 [list [namespace current]::Step $t Begin]]
+    Put $t begin [tacky::clock after 0 [list [namespace current]::Step $t Begin]]
     return $t
 }
 
@@ -233,7 +233,7 @@ proc ::tacky::http::Finish {t status error body url} {
 proc ::tacky::http::Discard {t} {
     variable State
     foreach key {timer begin} {
-        if {[Get $t $key] ne ""} { after cancel [Get $t $key] }
+        if {[Get $t $key] ne ""} { tacky::clock after cancel [Get $t $key] }
     }
     # A dial still out is cancelled (a no-op once it has answered); its
     # answer, should one still come, finds no state and is dropped by Step.
@@ -261,7 +261,7 @@ proc ::tacky::http::CloseChannels {t} {
 # (RECEIVED reaching a known TOTAL).
 proc ::tacky::http::Progress {t received total} {
     variable PROGRESS_MS
-    set now [clock milliseconds]
+    set now [tacky::clock milliseconds]
     set last [Get $t last_progress]
     if {$last eq "" || $now - $last >= $PROGRESS_MS || ($total > 0 && $received >= $total)} {
         Put $t last_progress $now
@@ -277,7 +277,7 @@ proc ::tacky::http::Emit {handle event} {
     if {![info exists Hqueue($handle)]} return
     lappend Hqueue($handle) $event
     if {$Hwake($handle) eq ""} {
-        set Hwake($handle) [after 0 [list [namespace current]::DeliverEvents $handle]]
+        set Hwake($handle) [tacky::clock after 0 [list [namespace current]::DeliverEvents $handle]]
     }
 }
 

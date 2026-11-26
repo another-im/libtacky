@@ -203,7 +203,7 @@ tacky::type tacky_bookmarks {
     destructor {
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler urn:xmpp:bookmarks:1}
-        dict for {jid t} $RejoinLater { after cancel $t }
+        dict for {jid t} $RejoinLater { tacky::clock after cancel $t }
         $self CancelJoinRetries
     }
 
@@ -824,11 +824,11 @@ tacky::type tacky_bookmarks {
                     || [$self WantsPassword $jid])} return
         }
         set n [dict getdef $JoinRetry $jid n 0]
-        after cancel [dict getdef $JoinRetry $jid timer ""]
+        tacky::clock after cancel [dict getdef $JoinRetry $jid timer ""]
         set wait [lindex $JoinRetryMs [expr {min($n, [llength $JoinRetryMs] - 1)}]]
         jlog inform "$jid: the join failed ($condition); joining again in [expr {$wait / 1000}] s"
         dict set JoinRetry $jid [dict create n [expr {$n + 1}] \
-            timer [after $wait [mymethod RetryJoinNow $jid]]]
+            timer [tacky::clock after $wait [mymethod RetryJoinNow $jid]]]
     }
 
     # A gateway's room refused for good (RetryJoinLater): noted for the
@@ -844,7 +844,7 @@ tacky::type tacky_bookmarks {
             return
         }
         set n [dict getdef $JoinRetry $jid n 0]
-        after cancel [dict getdef $JoinRetry $jid timer ""]
+        tacky::clock after cancel [dict getdef $JoinRetry $jid timer ""]
         if {$n >= [llength $GatewayRetryMs]} {
             dict set JoinRetry $jid [dict create n $n timer ""]
             jlog inform "$jid: the gateway still says $condition; joined again when the gateway is back"
@@ -853,7 +853,7 @@ tacky::type tacky_bookmarks {
         set wait [lindex $GatewayRetryMs $n]
         jlog inform "$jid: the gateway said $condition (its groups loading, or the link gone); joining again in [expr {$wait / 1000}] s"
         dict set JoinRetry $jid [dict create n [expr {$n + 1}] \
-            timer [after $wait [mymethod RetryJoinNow $jid]]]
+            timer [tacky::clock after $wait [mymethod RetryJoinNow $jid]]]
     }
 
     # presence <Changed>: a gateway's presence available after it was not
@@ -918,12 +918,12 @@ tacky::type tacky_bookmarks {
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
         dict unset GatewayFailed $jid
         if {![dict exists $JoinRetry $jid]} return
-        after cancel [dict get $JoinRetry $jid timer]
+        tacky::clock after cancel [dict get $JoinRetry $jid timer]
         dict unset JoinRetry $jid
     }
 
     method CancelJoinRetries {} {
-        dict for {jid r} $JoinRetry { after cancel [dict get $r timer] }
+        dict for {jid r} $JoinRetry { tacky::clock after cancel [dict get $r timer] }
         set JoinRetry {}
         set GatewayFailed {}
     }
@@ -956,13 +956,13 @@ tacky::type tacky_bookmarks {
         foreach code {301 307 321 322} {
             if {$code in $codes} return
         }
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {[dict exists $mucRejoined $jid]
                 && $now - [dict get $mucRejoined $jid] < $RejoinSpacingMs} {
             if {[dict exists $RejoinLater $jid]} return
             set wait [expr {$RejoinSpacingMs - ($now - [dict get $mucRejoined $jid])}]
             jlog inform "$jid: put out again within [expr {$RejoinSpacingMs / 1000}] s of re-entering; re-entering in [expr {$wait / 1000}] s"
-            dict set RejoinLater $jid [after $wait [mymethod RejoinNow $jid]]
+            dict set RejoinLater $jid [tacky::clock after $wait [mymethod RejoinNow $jid]]
             return
         }
         dict set mucRejoined $jid $now
@@ -971,12 +971,12 @@ tacky::type tacky_bookmarks {
 
     method RejoinNow {jid} {
         dict unset RejoinLater $jid
-        dict set mucRejoined $jid [clock milliseconds]
+        dict set mucRejoined $jid [tacky::clock milliseconds]
         $self AutojoinOne $jid
     }
 
     method CancelRejoins {} {
-        dict for {jid t} $RejoinLater { after cancel $t }
+        dict for {jid t} $RejoinLater { tacky::clock after cancel $t }
         set RejoinLater {}
     }
 
@@ -1014,7 +1014,7 @@ tacky::type tacky_bookmarks {
             set on [expr {[dict get $w op] eq "retract" ? "OnRetractResult" : "OnPublishResult"}]
             if {[catch {$self $on $jid [dict get $w command] [dict get $w onerror] \
                     [dict get $w seq] $gone} err]} {
-                after idle [list error $err]
+                tacky::clock after idle [list error $err]
             }
         }
     }
@@ -1754,7 +1754,7 @@ tacky::type tacky_bookmarks {
     method OnLegacyWritten {commands stanza} {
         foreach command $commands {
             if {[catch {{*}$command $stanza} err]} {
-                after idle [list error $err]
+                tacky::clock after idle [list error $err]
             }
         }
     }

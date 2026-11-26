@@ -412,7 +412,7 @@ tacky::type tacky_linkmeta {
 
     destructor {
         foreach {url ws} $Waiters {
-            foreach {id cmd} $ws { after cancel [list $self WaitOver $url $id] }
+            foreach {id cmd} $ws { tacky::clock after cancel [list $self WaitOver $url $id] }
         }
     }
 
@@ -520,7 +520,7 @@ tacky::type tacky_linkmeta {
         }
         set id [incr Seq]
         dict lappend Waiters $url $id $cmd
-        if {$limit > 0} { after $limit [list $self WaitOver $url $id] }
+        if {$limit > 0} { tacky::clock after $limit [list $self WaitOver $url $id] }
         $self Start $url
     }
 
@@ -535,7 +535,7 @@ tacky::type tacky_linkmeta {
     }
 
     method Prune {} {
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         dict for {url e} $Cache {
             if {[dict get $e state] eq "done" && $now - [dict get $e at] > $::linkmeta::CACHE_MS} {
                 dict unset Cache $url
@@ -550,7 +550,7 @@ tacky::type tacky_linkmeta {
 
     method Start {url} {
         if {[dict exists $Cache $url]} return
-        dict set Cache $url [dict create state running at [clock milliseconds] lm "" why ""]
+        dict set Cache $url [dict create state running at [tacky::clock milliseconds] lm "" why ""]
         $self Get $url $::linkmeta::HTML_MAX $::linkmeta::FETCH_MS [mymethod OnPage $url]
     }
 
@@ -570,7 +570,7 @@ tacky::type tacky_linkmeta {
                     -command $done
             }
         } err]} {
-            after idle [list {*}$done "" [dict create status error code 0 error $err message $err]]
+            tacky::clock after idle [list {*}$done "" [dict create status error code 0 error $err message $err]]
         }
     }
 
@@ -640,11 +640,11 @@ tacky::type tacky_linkmeta {
 
     method Finish {url lm why} {
         if {![dict exists $Cache $url]} return
-        dict set Cache $url [dict create state done at [clock milliseconds] lm $lm why $why]
+        dict set Cache $url [dict create state done at [tacky::clock milliseconds] lm $lm why $why]
         set ws [expr {[dict exists $Waiters $url] ? [dict get $Waiters $url] : {}}]
         dict unset Waiters $url
         foreach {id cmd} $ws {
-            after cancel [list $self WaitOver $url $id]
+            tacky::clock after cancel [list $self WaitOver $url $id]
             if {[catch {{*}$cmd $lm $why} err]} {
                 jlog warn "link preview of [log_url $url]: $err"
             }

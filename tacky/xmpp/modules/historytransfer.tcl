@@ -179,8 +179,8 @@ tacky::type tacky_historytransfer {
     destructor {
         catch {$client iq unhandler set $NS}
         catch {$client iq unhandler get $NS}
-        catch {after cancel $OutTimer}
-        catch {after cancel $InTimer}
+        catch {tacky::clock after cancel $OutTimer}
+        catch {tacky::clock after cancel $InTimer}
         catch {$self Sweep $Out}
         catch {$self Sweep $In}
     }
@@ -309,7 +309,7 @@ tacky::type tacky_historytransfer {
         if {$t eq ""} return
         set sid [dict get $t sid]
         set jid [dict get $t jid]
-        after cancel [expr {$role eq "out" ? $OutTimer : $InTimer}]
+        tacky::clock after cancel [expr {$role eq "out" ? $OutTimer : $InTimer}]
         foreach k {upload download} {
             if {[dict exists $t $k]} { unset -nocomplain Host([dict get $t $k]) }
         }
@@ -319,7 +319,7 @@ tacky::type tacky_historytransfer {
         }
         $self Sweep $t
         if {$hold && $role eq "in" && [dict get $t state] in {committed asked}} {
-            set Refused [clock milliseconds]
+            set Refused [tacky::clock milliseconds]
             set dev [dict get $t device]
             set gap [expr {[dict exists $Backoff $dev]
                 ? min(2 * [dict get $Backoff $dev gap], $PROMPT_MAX_MS) : $PROMPT_GAP_MS}]
@@ -332,7 +332,7 @@ tacky::type tacky_historytransfer {
                 }
                 dict unset Backoff $first
             }
-            dict set Backoff $dev [dict create gap $gap until [expr {[clock milliseconds] + $gap}]]
+            dict set Backoff $dev [dict create gap $gap until [expr {[tacky::clock milliseconds] + $gap}]]
         }
         set t ""
         if {$notify} { catch {$self Tell $jid [j cancel -ns $NS -sid $sid]} }
@@ -343,11 +343,11 @@ tacky::type tacky_historytransfer {
 
     method Arm {role ms} {
         if {$role eq "out"} {
-            after cancel $OutTimer
-            set OutTimer [after $ms [mymethod Fail out expired 1]]
+            tacky::clock after cancel $OutTimer
+            set OutTimer [tacky::clock after $ms [mymethod Fail out expired 1]]
         } else {
-            after cancel $InTimer
-            set InTimer [after $ms [mymethod Fail in expired 1]]
+            tacky::clock after cancel $InTimer
+            set InTimer [tacky::clock after $ms [mymethod Fail in expired 1]]
         }
     }
 
@@ -495,7 +495,7 @@ tacky::type tacky_historytransfer {
             dict set In total [$client message messagestore transferCount]
             $self Arm in $TRANSFER_TTL_MS
             $self Progress in $In export 0 [dict get $In total]
-            after 0 [mymethod Export [dict get $In sid]]
+            tacky::clock after 0 [mymethod Export [dict get $In sid]]
             return ""
         }
         error "No such history transfer: $opts(-id)"
@@ -545,7 +545,7 @@ tacky::type tacky_historytransfer {
         if {$In ne "" && [dict get $In state] ne "committed"} {
             ::tacky::xmpp::fail resource-constraint -text "another transfer is under way"
         }
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {$now - $Refused < $PROMPT_GAP_MS
                 || ([dict exists $Backoff $dev] && $now < [dict get $Backoff $dev until])} {
             ::tacky::xmpp::fail resource-constraint -text "asked too soon"
@@ -682,7 +682,7 @@ tacky::type tacky_historytransfer {
             return
         }
         if {$more} {
-            after 0 [mymethod Export $sid]
+            tacky::clock after 0 [mymethod Export $sid]
             return
         }
         if {![llength [dict get $In parts]]} {
@@ -906,7 +906,7 @@ tacky::type tacky_historytransfer {
                     -size [dict get $p size] -rows [dict get $p rows]
             }
         }]]
-        set sealed [::xmpp::client::pte_seal::seal [list $NS $sid] [clock microseconds] $text \
+        set sealed [::xmpp::client::pte_seal::seal [list $NS $sid] [tacky::clock microseconds] $text \
             [list [list [dict get $In device] [dict get $In pub]]] $h $NS_SEALED1]
         dict set In state sent
         dict unset In key
@@ -935,7 +935,7 @@ tacky::type tacky_historytransfer {
         $client iq respond -for $stanza
         set count [dict get $In rows]
         dict unset Backoff [dict get $In device]
-        after cancel $InTimer
+        tacky::clock after cancel $InTimer
         $self Sweep $In
         set In ""
         $client emit historytransfer <Done> -id $sid -role sender -count $count -skipped 0 -chats {}
@@ -1166,7 +1166,7 @@ tacky::type tacky_historytransfer {
         $self Progress out $Out import [dict get $Out count] \
             [expr {[dict get $Out count] + [dict get $Out skipped] + [llength $records]}]
         if {[llength $records]} {
-            after 0 [mymethod Import $sid $records]
+            tacky::clock after 0 [mymethod Import $sid $records]
             return
         }
         dict incr Out index
@@ -1180,7 +1180,7 @@ tacky::type tacky_historytransfer {
         set chats [dict get $Out chats]
         set kept [dict get $Out kept]
         set jid [dict get $Out jid]
-        after cancel $OutTimer
+        tacky::clock after cancel $OutTimer
         $self Sweep $Out
         set Out ""
         # The sender says the history went only now.

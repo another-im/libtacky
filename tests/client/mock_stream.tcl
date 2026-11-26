@@ -131,7 +131,7 @@ proc mockstream::uninstall {} {
     if {[info commands ::tacky::stream__real] ne ""} {
         rename ::tacky::stream__real ::tacky::core::stream
     }
-    set ::tacky::xmpp::session::liveness::WallCmd {clock milliseconds}
+    set ::tacky::xmpp::session::liveness::WallCmd {tacky::clock milliseconds}
     set ::tacky::xmpp::session::liveness::DrawCmd {}
     array unset H
     set Installed 0

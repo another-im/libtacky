@@ -67,7 +67,7 @@ tacky::type tacky_tune {
     }
 
     destructor {
-        catch {after cancel $Timer}
+        catch {tacky::clock after cancel $Timer}
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $NS}
     }
@@ -152,11 +152,11 @@ tacky::type tacky_tune {
         if {$command ne ""} { lset Pending 1 [linsert [lindex $Pending 1] end $command] }
         if {$onerror ne ""} { lset Pending 2 [linsert [lindex $Pending 2] end $onerror] }
         if {$Timer ne ""} return
-        set delay [expr {$LastSent + $MinIntervalMs - [clock milliseconds]}]
+        set delay [expr {$LastSent + $MinIntervalMs - [tacky::clock milliseconds]}]
         if {$delay <= 0} {
             $self Flush
         } else {
-            set Timer [after $delay [mymethod Flush]]
+            set Timer [tacky::clock after $delay [mymethod Flush]]
         }
     }
 
@@ -165,7 +165,7 @@ tacky::type tacky_tune {
         if {$Pending eq ""} return
         lassign $Pending st commands onerrors
         set Pending ""
-        set LastSent [clock milliseconds]
+        set LastSent [tacky::clock milliseconds]
         $client pubsub publishItem $NS [ItemFor $st] {} \
             [mymethod OnPublished $st $commands $onerrors]
     }
@@ -255,7 +255,7 @@ tacky::type tacky_tune {
         if {$old ne "" && $st ne "" && [dict get $old st] eq $st} return
         set store [$client store]
         set acc [$client account_id]
-        set at [clock milliseconds]
+        set at [tacky::clock milliseconds]
         if {$st eq ""} {
             $store commit [list [::tacky::core::storage::op_pep_remove $acc $jid $NS current]]
         } else {

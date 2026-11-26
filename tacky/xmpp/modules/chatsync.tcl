@@ -315,8 +315,8 @@ tacky::type tacky_chatsync {
     }
 
     destructor {
-        after cancel $RereadToken
-        after cancel $FetchToken
+        tacky::clock after cancel $RereadToken
+        tacky::clock after cancel $FetchToken
         catch {$client pubsub unhandler $NS_MUTE}
         catch {$client pubsub unhandler $NS_DRAFT}
         catch {$client pubsub unhandler $NS_PINS}
@@ -399,7 +399,7 @@ tacky::type tacky_chatsync {
         set LegacyLogged 0
         dict set NodeState $NS_MUTE pending
         dict set NodeState $NS_PINS pending
-        after cancel $RereadToken
+        tacky::clock after cancel $RereadToken
         set RereadToken ""
         set KeptItems {}
         set KeptDrafts {}
@@ -411,8 +411,8 @@ tacky::type tacky_chatsync {
         $self Read $NS_PINS OnPinsResult
         # A picture a style names that is not in the file store yet (the
         # last session ended before it came, or failed).
-        after cancel $FetchToken
-        set FetchToken [after idle [mymethod FetchMissing]]
+        tacky::clock after cancel $FetchToken
+        set FetchToken [tacky::clock after idle [mymethod FetchMissing]]
     }
 
     method Read {node handler} {
@@ -428,7 +428,7 @@ tacky::type tacky_chatsync {
     method OnTrustList {args} {
         if {$RereadToken ne "" || ![dict exists $args -jid]} return
         if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
-        set RereadToken [after idle [mymethod Reread]]
+        set RereadToken [tacky::clock after idle [mymethod Reread]]
     }
 
     # Our own device list was applied (a device of ours left it, or came):
@@ -436,7 +436,7 @@ tacky::type tacky_chatsync {
     # read is read again, and taken as the server's no more (UnreadableSigner).
     method OnSelfReady {args} {
         if {$RereadToken ne ""} return
-        set RereadToken [after idle [mymethod Reread]]
+        set RereadToken [tacky::clock after idle [mymethod Reread]]
     }
 
     # What was not readable is opened again from the item kept (KeptItems,
@@ -541,7 +541,7 @@ tacky::type tacky_chatsync {
                 if {$id in $ids} { return [$self pinned_messages -jid $jid] }
             }
         }
-        set p [dict create id [lindex $ids 0] at [clock seconds]]
+        set p [dict create id [lindex $ids 0] at [tacky::clock seconds]]
         if {[llength $ids] > 1} { dict set p also [lrange $ids 1 $MaxAlso] }
         lappend list $p
         dict set Pins $jid $list
@@ -943,7 +943,7 @@ tacky::type tacky_chatsync {
     proc UntilToEpoch {until} {
         if {$until eq "" || $until eq "never"} { return never }
         if {[string is entier -strict $until]} {
-            return [expr {[clock seconds] + $until}]
+            return [expr {[tacky::clock seconds] + $until}]
         }
         return [Rfc3339ToEpoch $until]
     }
@@ -991,7 +991,7 @@ tacky::type tacky_chatsync {
     method PublishMutes {} {
         # An anonymous account's mutes stay on this device (since 1.3.0-rc1).
         if {![catch {$client anonymous} anon] && $anon} return
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set lapsed 0
         set node [j chats -ns $NS_MUTE {
             dict for {jid pol} $Mutes {
@@ -1038,7 +1038,7 @@ tacky::type tacky_chatsync {
     # stamp here now: the node's list goes back to being applied only when
     # newer.
     method StatePayloadOut {node payload} {
-        set ts [expr {max([clock microseconds], [$self StampOf $node] + 1)}]
+        set ts [expr {max([tacky::clock microseconds], [$self StampOf $node] + 1)}]
         set sealed [$client pte_seal seal $node $MUTE_ITEM $ts \
             [::tacky::core::xml::write $payload]]
         if {$sealed ne ""} {
@@ -1528,7 +1528,7 @@ tacky::type tacky_chatsync {
         $client setting set -key $STYLES_KEY -value $Styles
         if {$moved} {
             set ts [$self stylesTs]
-            set now [clock microseconds]
+            set now [tacky::clock microseconds]
             $client setting set -key $STYLES_TS_KEY -value [expr {$now > $ts ? $now : $ts + 1}]
             catch {$client pte_seal publish chatstyle}
         }
@@ -1827,7 +1827,7 @@ tacky::type tacky_chatsync {
         }
         if {[dict exists $Drafts $jid]
                 && [dict get $Drafts $jid text] eq $opts(-text)} return
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         if {[dict exists $Cleared $jid]} {
             dict unset Cleared $jid
             $self SaveCleared $jid
@@ -1882,7 +1882,7 @@ tacky::type tacky_chatsync {
         if {![dict exists $Drafts $jid]} return
         dict unset Drafts $jid
         if {$retract} {
-            dict set Cleared $jid [clock microseconds]
+            dict set Cleared $jid [tacky::clock microseconds]
             $self SaveCleared $jid
         }
         $self SaveDraft $jid

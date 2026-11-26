@@ -88,6 +88,7 @@
 
 package require tacky::crypto
 package require tacky::otr
+package require tacky::core::clock
 package provide tacky::xmpp::otr 0.1
 
 namespace eval ::tacky::xmpp::otr {
@@ -490,7 +491,7 @@ proc ::tacky::xmpp::otr::GoEncrypted {stVar their_fp their_keyid bold} {
     dict set st ssid_bold $bold
     dict set st msgstate encrypted
     # The AKE's messages count as sent: no heartbeat for the first message.
-    dict set st lastsent [clock seconds]
+    dict set st lastsent [tacky::clock seconds]
     ClearAke st
 }
 
@@ -693,7 +694,7 @@ proc ::tacky::xmpp::otr::DataMessage {stVar text tlvs flags} {
     set mac [keys_mac [dict get $k h] $signed]
     set msg [Encode $signed$mac[Data [dict get $st saved_macs]]]
     dict set st saved_macs ""
-    dict set st lastsent [clock seconds]
+    dict set st lastsent [tacky::clock seconds]
     return [Emit st $msg]
 }
 
@@ -1097,7 +1098,7 @@ proc ::tacky::xmpp::otr::Offer {stVar resVar} {
 }
 
 proc ::tacky::xmpp::otr::receive {s body {now ""}} {
-    if {$now eq ""} { set now [clock seconds] }
+    if {$now eq ""} { set now [tacky::clock seconds] }
     With $s {
         set res [dict create status none text "" encrypted 0 send {} state "" changed 0 \
             ended 0 offer 0 smp {} tlvs {}]

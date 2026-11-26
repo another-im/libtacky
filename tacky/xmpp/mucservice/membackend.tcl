@@ -203,7 +203,7 @@ proc ::tacky::xmpp::mucservice::mem::Async {m method args} {
     }
     set ms [G $M($m) [list delay $method] 0]
     if {$ms > 0} {
-        after $ms [list {*}$cb $r]
+        tacky::clock after $ms [list {*}$cb $r]
     } else {
         {*}$cb $r
     }
@@ -368,12 +368,12 @@ proc ::tacky::xmpp::mucservice::mem::M_post {m room mid kind stanza {ctx {}}} {
     }
     if {[G $r {info post_pending} 0] && $kind eq "message"} {
         # answered later by the test: notify posted
-        return [dict create pending t[clock microseconds]]
+        return [dict create pending t[tacky::clock microseconds]]
     }
     if {$kind ni $ARCHIVED} { return [dict create id ""] }
     set id [Next $m $room]
     dict set M($m) rooms $room archive [linsert [dict get $M($m) rooms $room archive] end \
-        [dict create id $id stamp [clock seconds] mid $mid kind $kind \
+        [dict create id $id stamp [tacky::clock seconds] mid $mid kind $kind \
             from [dict get $stanza attrs from] cid [G $stanza {attrs id}] stanza $stanza]]
     dict create id $id
 }
@@ -502,7 +502,7 @@ proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason {ctx {}}
     set a [lindex $all $i]
     set tomb [dict create tag message ns "" body "" tail "" \
         attrs [dict create type groupchat from [dict get $a from]] children [list \
-            [j retracted -ns urn:xmpp:message-retract:1 -stamp [clock format [clock seconds] -format {%Y-%m-%dT%H:%M:%SZ} -gmt 1] {
+            [j retracted -ns urn:xmpp:message-retract:1 -stamp [clock format [tacky::clock seconds] -format {%Y-%m-%dT%H:%M:%SZ} -gmt 1] {
                 j moderated -ns urn:xmpp:message-moderate:1 -by $room
                 if {$reason ne ""} { j reason -body $reason }
             }]]]
@@ -517,7 +517,7 @@ proc ::tacky::xmpp::mucservice::mem::M_moderate {m room actor id reason {ctx {}}
         }]]]
     set nid [Next $m $room]
     dict set M($m) rooms $room archive [linsert [dict get $M($m) rooms $room archive] end \
-        [dict create id $nid stamp [clock seconds] mid "" kind moderation from $room cid "" stanza $mod]]
+        [dict create id $nid stamp [tacky::clock seconds] mid "" kind moderation from $room cid "" stanza $mod]]
     dict create id $nid
 }
 

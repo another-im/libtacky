@@ -81,9 +81,9 @@ tacky::type tacky_matrixcall {
     }
 
     destructor {
-        foreach id $Afters { after cancel $id }
+        foreach id $Afters { tacky::clock after cancel $id }
         dict for {sid rec} $Calls {
-            if {[dict get $rec batch_timer] ne ""} { after cancel [dict get $rec batch_timer] }
+            if {[dict get $rec batch_timer] ne ""} { tacky::clock after cancel [dict get $rec batch_timer] }
         }
     }
 
@@ -102,7 +102,7 @@ tacky::type tacky_matrixcall {
     method Forget {sid} {
         if {![dict exists $Calls $sid]} return
         set t [dict get $Calls $sid batch_timer]
-        if {$t ne ""} { after cancel $t }
+        if {$t ne ""} { tacky::clock after cancel $t }
         dict unset Calls $sid
     }
 
@@ -159,8 +159,8 @@ tacky::type tacky_matrixcall {
     # asked for it returned (calls.tcl's accept writes its <proceed/> and
     # then sets its state; an initiate fed inside the write would be undone).
     method Later {args} {
-        set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
-        lappend Afters [after 0 [list {*}[mymethod {*}$args]]]
+        set Afters [lmap id $Afters { if {$id ni [tacky::clock after info]} continue; set id }]
+        lappend Afters [tacky::clock after 0 [list {*}[mymethod {*}$args]]]
     }
 
     method FeedMessage {stanza} {
@@ -323,8 +323,8 @@ tacky::type tacky_matrixcall {
             }
         }
         if {$cb ne ""} {
-            set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
-            lappend Afters [after 0 [list {*}$cb [j iq -type result -id mxc[incr Seq]]]]
+            set Afters [lmap id $Afters { if {$id ni [tacky::clock after info]} continue; set id }]
+            lappend Afters [tacky::clock after 0 [list {*}$cb [j iq -type result -id mxc[incr Seq]]]]
         }
     }
 
@@ -395,14 +395,14 @@ tacky::type tacky_matrixcall {
         }
         if {[llength [dict get $Calls $sid batch]] && [dict get $Calls $sid batch_timer] eq ""} {
             dict set Calls $sid batch_timer \
-                [after $::tacky::xmpp::client::matrixcall::BATCH_MS [mymethod Flush $sid]]
+                [tacky::clock after $::tacky::xmpp::client::matrixcall::BATCH_MS [mymethod Flush $sid]]
         }
     }
 
     method Flush {sid {done 0}} {
         if {![dict exists $Calls $sid]} return
         set t [dict get $Calls $sid batch_timer]
-        if {$t ne ""} { after cancel $t }
+        if {$t ne ""} { tacky::clock after cancel $t }
         dict set Calls $sid batch_timer ""
         set batch [dict get $Calls $sid batch]
         dict set Calls $sid batch {}

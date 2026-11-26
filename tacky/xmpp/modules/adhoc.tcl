@@ -559,14 +559,14 @@ tacky::type tacky_adhoc {
     method Tombstone {sid requester node} {
         $self PruneEnded
         dict unset ended $sid
-        dict set ended $sid [dict create requester $requester node $node at [clock milliseconds]]
+        dict set ended $sid [dict create requester $requester node $node at [tacky::clock milliseconds]]
         while {[dict size $ended] > $options(-max-sessions)} {
             dict unset ended [lindex [dict keys $ended] 0]
         }
     }
 
     method PruneEnded {} {
-        set oldest [expr {[clock milliseconds] - $options(-session-timeout)}]
+        set oldest [expr {[tacky::clock milliseconds] - $options(-session-timeout)}]
         dict for {sid rec} $ended {
             if {[dict get $rec at] >= $oldest} break
             dict unset ended $sid
