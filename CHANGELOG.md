@@ -30,6 +30,18 @@ Fixed
   design), and when no welcome is taken in time it is the sender's line
   marked unreadable, as before.
 
+Performance
+- A `tacky::type` instance no longer has its constructor's body compiled
+  again for each instance: the prelude's `namespace path` made Tcl
+  recompile the body it ran in, so every client module, store and other
+  type instance paid a full compile of its constructor. The body is now a
+  private method (`<tacky-ctor>`) the constructor calls with the same
+  arguments; a wrong call is refused in the same words.
+- A transient store (the tests' stores, a session with no config dir)
+  starts as a page copy of an empty store migrated once per process in
+  memory, rather than running the schema again: same contents, a
+  fraction of the work.
+
 ## 1.3.0-rc4 — 2026-11-24
 
 The 1.3 line's fourth release candidate: MUX default subscriptions and
