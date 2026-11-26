@@ -1274,7 +1274,9 @@ test mls-hello-from-a-device-already-in-the-group-takes-its-leaf-out-and-adds-it
         mls_until {[llength [mls_written commit]]}
         mls_relay [lindex [mls_written commit] end]
         mls_offer [list $pa]
-        # Past the time a device just added may say hello before its welcome.
+        # It saw the commit before its welcome and said hello (its welcome
+        # on the way), and says it again past two minutes: that one counts.
+        mls_relay [mls_marker hello 777]
         mls_clock_at [expr {[tacky::clock milliseconds] + 121000}]
         mls_relay [mls_marker hello 777]
         $::_client write [j message -to $room -type groupchat -id hl1 { j body -body "in again" }]
@@ -1692,6 +1694,199 @@ test mls-what-comes-before-a-welcome-that-never-comes-is-unreadable-in-time {a m
     } -result [list [list $mls_fallback unreadable:$NS_MLS] \
         [list $mls_fallback unreadable:$NS_MLS $mls_fallback unreadable:$NS_MLS] \
         [lrepeat 4 $mls_fallback unreadable:$NS_MLS] 8]
+
+# ---- interop #39 of 2026-11-26 (mls-10, mls-11, section 10, section 11) ------
+
+test mls-a-device-that-left-says-hello-and-is-added-back-at-once {a device our commit added that says leave, is taken out at the next speak and turns MLS on again within two minutes of that add says hello: the next speak adds it anew at once, its hello no longer taken for a welcome on the way (interop #39 mls-11: it was dropped, and the device made a group of its own)} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_started [list $pa]
+        mls_relay [mls_marker leave 777]
+        $::_client write [j message -to $room -type groupchat -id lv1 { j body -body "after the leave" }]
+        mls_until {[llength [mls_written commit]] == 2}
+        mls_relay [lindex [mls_written commit] end]
+        mls_settle
+        set out [dict get [$::_client mls status -jid $room] members]
+        # On again: it drops the group it held and says hello.
+        mls delete $pa $room
+        mls_offer [list $pa]
+        mls_relay [mls_marker hello 777]
+        $::_client write [j message -to $room -type groupchat -id lv2 { j body -body "back again" }]
+        mls_until {[llength [mls_written commit]] == 3}
+        mls_relay [lindex [mls_written commit] end]
+        mls_settle
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+        set sent [lindex [mls_written application] end]
+        list $out [dict get [$::_client mls status -jid $room] members] \
+            [xsearch [mls_opened $pa $sent] content body -get body]
+    } -result {1 2 {back again}}
+
+test mls-a-device-another-member-took-out-says-hello-and-is-added-back-at-once {a device our commit added that another member's commit takes out, and that says hello within two minutes of our add, is added anew at our next speak (interop #39 mls-11, the removal)} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop tablet $acc/tablet]
+        set pa [mls_peer [mls_other $acc 777]]
+        set pb [mls_peer [mls_other $acc 888]]
+        mls_started [list $pa $pb]
+        lassign [mls remove $pb $room [lindex [mls identity $pa] 0]] out
+        mls merge $pb $room
+        $::_client mls decryptForwarded [mls_node commit $out tablet]
+        set after [dict get [$::_client mls status -jid $room] members]
+        mls delete $pa $room
+        mls_offer [list $pa $pb]
+        mls_relay [mls_marker hello 777]
+        $::_client write [j message -to $room -type groupchat -id rm1 { j body -body "in again" }]
+        mls_until {[llength [mls_written commit]] == 2}
+        mls_relay [lindex [mls_written commit] end]
+        mls_settle
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+        set sent [lindex [mls_written application] end]
+        list $after [dict get [$::_client mls status -jid $room] members] \
+            [xsearch [mls_opened $pa $sent] content body -get body]
+    } -result {2 3 {in again}}
+
+test mls-a-device-behind-keeps-what-comes-with-the-welcome-that-adds-it-anew {a device that holds the room's group but fell behind (a commit lost) says rejoin; the member's commit that adds it anew and the line it sends then, of the epoch the welcome brings, reach it before it took that welcome: the line is kept, not shown meanwhile, and read with its text once the welcome is taken, as a device with no group keeps it (interop #39 mls-11's fA, stored unreadable before)} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_started [list $pa]
+        # A commit of the member's this device never gets.
+        lassign [mls commit $pa $room 0] lost
+        mls merge $pa $room
+        # The member takes our old leaf out and adds us anew, and speaks.
+        lassign [mls remove $pa $room [lindex [mls identity [$::_client mls Device]] 0]] c3
+        mls merge $pa $room
+        lassign [mls add $pa $room [lindex [mls_own_kps] 0]] c4 w
+        mls merge $pa $room
+        set line [mls_node application [mls_text $pa "with your welcome"]]
+        dict set line attrs to $acc/phone
+        foreach c [list $c3 $c4] {
+            set n [mls_node commit $c]
+            dict set n attrs to $acc/phone
+            $::_client conn feed $n
+        }
+        $::_client conn feed $line
+        update
+        set before [list [mls_rows] [llength [mls_written rejoin]]]
+        $::_client conn feed [j message -from $acc/laptop -to $acc/phone -type chat -id w-[clock microseconds] {
+            j mls -ns $NS_MLS -type welcome -room $room -body [binary encode base64 $w]
+            j store -ns urn:xmpp:hints
+        }]
+        mls_settle
+        mls_until {[dict get [$::_client mls status -jid $room] epoch] == 4}
+        mls_settle
+        list $before [mls_rows]
+    } -result {{{} 1} {{with your welcome} {}}}
+
+test mls-a-pending-commit-goes-only-once-the-room-is-joined {a commit of ours is written to the room only once this client is in it: one made while the join is not answered yet, or kept over a restart before the join, goes at the room's self-presence, not before (the room bounces it, and the next copy would go 30 s later: interop #39 section 10's leftover)} \
+    -constraints mls {*}$mls_env -body {
+        ::drafts_h::up $::_client $::acc phone
+        $::_client muc join -jid $::room -nick me
+        update
+        mls_occupant peer $acc/laptop
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[dict get [$::_client mls Room $room] pending] ne ""}
+        set made [llength [mls_written commit]]
+        $::_client mls Reload
+        $::_client mls OnReady
+        mls_settle
+        set restarted [llength [mls_written commit]]
+        $::_client conn feed [j presence -from $::room/me -to $::acc/phone {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -jid $::acc/phone
+                j status -code 110
+            }
+        }]
+        mls_settle
+        set joined [llength [mls_written commit]]
+        mls_relay [lindex [mls_written commit] end]
+        mls_settle
+        list $made $restarted $joined [dict get [$::_client mls status -jid $room] epoch] [llength [mls_written welcome]]
+    } -result {0 0 1 1 1}
+
+test mls-a-hello-the-archive-hands-over-again-is-weighed-by-its-time {a hello a device our commit added said before its welcome, dropped then, read again from the room's archive three minutes later (a page of history read back) is still its welcome on the way: the next speak commits nothing; a rejoin from the archive older than a commit applied since is answered by it (interop #39 section 11: the app took its member out and added it again after the idle minutes)} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        mls_vouching [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        mls_relay [lindex [mls_written commit] end]
+        set t0 [tacky::clock milliseconds]
+        set hello [j message -from $::room/peer -type groupchat -id hl-[clock microseconds] {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-peer
+            j mls -ns $::NS_MLS -type hello -device 777
+            j store -ns urn:xmpp:hints
+        }]
+        $::_client mls decryptForwarded $hello
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+        mls_clock_at [expr {$t0 + 180000}]
+        $::_client mls decryptForwarded $hello [expr {($t0 + 150) * 1000}]
+        set rejoin [j message -from $::room/peer -type groupchat -id rj-[clock microseconds] {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-peer
+            j mls -ns $::NS_MLS -type rejoin -device 777
+            j store -ns urn:xmpp:hints
+        }]
+        $::_client mls decryptForwarded $rejoin [expr {($t0 - 5000) * 1000}]
+        set r [$::_client mls Room $room]
+        set marks [list [dict size [dict get $r hellos]] [dict size [dict get $r rejoins]]]
+        $::_client write [j message -to $room -type groupchat -id hl2 { j body -body "after the idle minutes" }]
+        mls_until {[llength [mls_written application]]}
+        set sent [lindex [mls_written application] end]
+        list $marks [llength [mls_written commit]] [xsearch [mls_opened $pa $sent] content body -get body]
+    } -result {{0 0} 1 {after the idle minutes}}
+
+test mls-a-hello-held-back-by-the-server-is-its-welcome-on-the-way {the first hello of a device our commit added, said before its welcome but reaching this device only after the idle minutes (a server's client state queue, a late resume), is still its welcome on the way: the next speak commits nothing; a second hello past two minutes is one whose welcome did not open, and counts (interop #39 section 11)} \
+    -constraints mls {*}$mls_env -body {
+        mls_up [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls_offer [list $pa]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        mls_relay [lindex [mls_written commit] end]
+        mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+        mls_clock_at [expr {[tacky::clock milliseconds] + 180000}]
+        mls_relay [mls_marker hello 777]
+        $::_client write [j message -to $room -type groupchat -id hb1 { j body -body "after the idle minutes" }]
+        mls_until {[llength [mls_written application]]}
+        set first [list [llength [mls_written commit]] [xsearch [mls_opened $pa [lindex [mls_written application] end]] content body -get body]]
+        mls_clock_at [expr {[tacky::clock milliseconds] + 121000}]
+        mls_offer [list $pa]
+        mls_relay [mls_marker hello 777]
+        $::_client write [j message -to $room -type groupchat -id hb2 { j body -body "again" }]
+        mls_until {[llength [mls_written commit]] == 2}
+        list $first [llength [mls_written commit]]
+    } -result {{1 {after the idle minutes}} 2}
+
+test mls-what-was-kept-for-a-welcome-is-kept-again-after-a-restart {a device with no group for the room that saw the commit adding it, restarted before its welcome: the room's archive hands the messages over again and they are kept for the welcome afresh (a sealed placeholder), not counted unread at once, and read once the welcome is taken (interop #39 section 10, "Held messages over a restart")} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        mls_vouching [list peer $acc/laptop]
+        set pa [mls_peer [mls_other $acc 777]]
+        mls create $pa $room
+        lassign [mls add $pa $room [lindex [mls_own_kps] 0]] c1 w
+        mls merge $pa $room
+        mls_relay [j message -from $::room/peer -type groupchat -id c1 {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-peer
+            j mls -ns $::NS_MLS -type commit -body [binary encode base64 $c1]
+        }] peer
+        $::_client mls Reload
+        set node [j message -from $::room/peer -type groupchat -id m1 {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-peer
+            j mls -ns $::NS_MLS -type application -body [binary encode base64 [mls_text $pa "kept again"]]
+            j body -body "This message is encrypted with MLS, which this app cannot read."
+        }]
+        set ts [expr {[tacky::clock milliseconds] * 1000}]
+        set kept [$::_client mls decryptForwarded $node $ts]
+        mls_welcome $w $acc/laptop
+        mls_settle
+        mls_until {[dict get [$::_client mls status -jid $room] ready]}
+        set read [$::_client mls decryptForwarded $node $ts]
+        list [dict getdef $kept omemo_sealed ""] [dict exists $kept unreadable] [xsearch $read body -get body]
+    } -result {mls_prewelcome 0 {kept again}}
 
 # ---- key packages ------------------------------------------------------------
 

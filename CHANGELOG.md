@@ -3,6 +3,28 @@
 ## Unreleased
 
 Fixed
+- MLS rooms (interop #39, 2026-11-26): a device that said `leave`, or
+  that another member took out, and turned MLS on again within two
+  minutes of the commit that first added it was not added back (its hello
+  was taken for a welcome on the way) and made a group of its own; its
+  hello is now acted on at once (mls-11). A hello or a marker the room's
+  archive hands over again later (a page of history read back) is weighed
+  by its own time: one said just after the commit that added its device
+  is still its welcome on the way, one said before a commit applied since
+  is answered; and the first hello a device says after the add is taken
+  for its welcome on the way however late it arrives (a server that held
+  it back), a second one counts. So a working member is no longer taken
+  out and added again after an idle while (section 11, the app as
+  committer). A device that holds a stale group (it said `rejoin`, or a welcome is being looked at)
+  keeps what its group cannot open for the welcome on its way, as a
+  device with no group does, instead of storing it unreadable (mls-11's
+  fA). A pending commit is written only once the room is joined (at its
+  self-presence after a restart), so the room no longer bounces it and
+  the welcome no longer comes a whole resend wait late (section 10's
+  leftover). What was kept for a welcome is kept again after a restart
+  when the archive hands it over, and every message counted unread says
+  why in the log. mls-0 §3.3, §3.5, §3.7 and §5 (a welcome more than 60 s
+  late leaves what was kept for it unreadable, mls-10) say so.
 - MLS beside a room (mls/0): our own correction of a message in a room
   MLS seals leaves the row marked `encryption` `mls`; it was stamped
   empty, so a host drew the corrected line as not encrypted (interop #39
