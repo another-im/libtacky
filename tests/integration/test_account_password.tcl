@@ -73,6 +73,36 @@ namespace eval ::test::account_password_int {
         return $r
     }
 
+    # Change it with the current password given, as the app's form does.
+    proc changeWith {new old} {
+        variable ACC
+        variable Current
+        set r [call tacky account change_password -acc $ACC -password $new -old_password $old]
+        if {[lindex $r 0] eq "ok"} { set Current $new }
+        return $r
+    }
+
+    # The account signed in again from its FAST token alone: the token the
+    # password sign-in stored, the stored password dropped, then a fresh
+    # stream (disable, enable), which can only present the token. 1 once
+    # connected on it.
+    proc viaFast {} {
+        variable ACC
+        variable TIMEOUT
+        set deadline [expr {[clock milliseconds] + 10000}]
+        while {[tacky account get -acc $ACC -field fast_token] eq ""} {
+            if {[clock milliseconds] > $deadline} { error "no FAST token stored" }
+            after 100 [list set [namespace current]::tick 1]
+            vwait [namespace current]::tick
+        }
+        tacky account disable -acc $ACC
+        tacky account set -acc $ACC -password ""
+        set seen [expect_events [list [list conn <State> -acc $ACC -state connected]]]
+        tacky account enable -acc $ACC
+        wait_expected $seen $TIMEOUT
+        expr {[tacky account get -acc $ACC -field password] eq ""}
+    }
+
     proc setup {} {
         variable Current
         if {![signIn $Current]} { error "pwchange does not sign in with $Current" }
@@ -124,4 +154,37 @@ namespace eval ::test::account_password_int {
             wait_expected $seen $TIMEOUT
             list $r [[tacky client $ACC] conn isReady]
         } -result {{ok {}} 1}
+
+    # #59: ejabberd takes a change only on a stream signed in with the
+    # password; on one signed in with the FAST token the change goes over a
+    # stream of its own signed in with the current password.
+    test account-password-int-a-change-after-a-fast-sign-in \
+        {signed in again by the FAST token (a reconnect, a restart), the change with the current password given goes through, and the new password signs in (#59)} \
+        -constraints {withServer notMongoose notOpenfire} \
+        -setup { ::test::account_password_int::setup } \
+        -cleanup { ::test::account_password_int::cleanup } \
+        -body {
+            variable ACC
+            variable ORIGINAL
+            set fast [viaFast]
+            set new "pw-[clock microseconds]"
+            set r [changeWith $new $ORIGINAL]
+            set stored [tacky account get -acc $ACC -field password]
+            set ready [[tacky client $ACC] conn isReady]
+            list $fast $r [expr {$stored eq $new}] $ready [signIn $new]
+        } -result {1 {ok {}} 1 1 1}
+
+    test account-password-int-a-wrong-current-password-after-a-fast-sign-in \
+        {on ejabberd, after a FAST sign-in, a change with a wrong current password fails saying so, the account stays signed in, nothing is stored and the password is unchanged (#59)} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
+        -setup { ::test::account_password_int::setup } \
+        -cleanup { ::test::account_password_int::cleanup } \
+        -body {
+            variable ACC
+            variable ORIGINAL
+            set fast [viaFast]
+            set r [changeWith "pw-[clock microseconds]" wrong-password]
+            list $fast $r [tacky account get -acc $ACC -field password] \
+                [[tacky client $ACC] conn isReady] [signIn $ORIGINAL]
+        } -result {1 {error {The current password is not correct}} {} 1 1}
 }

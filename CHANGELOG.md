@@ -27,7 +27,29 @@ Host-visible
   and `upload_slot`'s `encrypt` say 1 there whatever `file_never_plain`
   says, and our own file's row in a room says `mls` from the start.
 
+- `schedule`: a room or MUX channel MLS seals cannot be scheduled
+  (`schedule supported` reason `mls`, a send with `at` refused
+  {SCHEDULE MLS}, `edit` and `send_now` refused there), and a new
+  notice type, `schedule_cancelled` (`count`, `reason` `mls`).
+
 Fixed
+- A message scheduled into a room or MUX channel MLS seals went out in
+  the clear at its time: the server's scheduler sends what it was handed,
+  outside the group. Such a send is now refused, as in a secret chat;
+  what waits for a scheduler there when MLS comes on (at its status, a
+  sign-in's list, a submit about to go, another device's item) is
+  cancelled at the scheduler or dropped before it reaches one, and the
+  chat says how many in a notice. mls-0 §5's limitation is gone.
+- `account change_password` after a reconnect or a restart (#59): the
+  account then signs in with its FAST token, and ejabberd takes a
+  password change only on a stream signed in with the password (and a
+  resumed stream keeps the first sign-in's mechanism), so the change
+  failed with its "Account must me authenticated with current password".
+  A change refused not-allowed now goes once more over a short stream of
+  its own signed in with the current password (`old_password`, else the
+  stored one): no FAST token, no stream management, closed at the
+  answer, the account's stream untouched. A wrong current password fails
+  as "The current password is not correct".
 - Files sent into a room or a MUX channel MLS seals went up as the chat's
   other settings said -- in the clear with `file_never_plain` off -- and
   their share as a chat without encryption sends it, with no thumbnail.

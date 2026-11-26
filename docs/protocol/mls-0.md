@@ -230,6 +230,15 @@ when it is in the group but the message is of an epoch before it joined
 this device could not read, so another device of the account can hand it
 over (history relay).
 
+Nothing is scheduled into a room MLS seals (schedule-0.md): a scheduler
+sends the stanza it was handed, outside the group, so it would go in the
+clear. Since 1.3.0 `schedule supported` says `mls` there and a send with
+`at` is refused {SCHEDULE MLS}, as in a secret chat; what waits for a
+scheduler in a room (or MUX channel) when MLS comes on there -- at its
+`<Status>`, a sign-in's list or a submit about to go -- is cancelled at
+the scheduler, or dropped before it reaches one, and the chat gets a
+notice (`schedule_cancelled`, with `count`).
+
 ### 3.4 Commits and welcomes
 
 A commit:
@@ -479,9 +488,6 @@ epoch the others are past, and its welcome is one they did not ask for.
   built for native and Android only, and only with `WITH_MLS=1`.
 - External commits (RFC 9420 §12.4.3.2) and GroupInfo publication: a
   device out of step waits for the next speaker instead.
-- A scheduled message (`-at`) to a room MLS seals: the server's scheduler
-  sends it, so it goes in the clear (a file's share as with
-  `file_never_plain`, its upload still encrypted).
 - A device that joined by a welcome and has not spoken yet has not looked
   the room's members up: a stranger (whose credential checks) a member
   adds is applied there with no notice and not counted in `strangers`
