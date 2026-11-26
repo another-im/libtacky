@@ -82,10 +82,15 @@
 #     extensions, replaced whole and republished; an empty list removes
 #     it. A room with no bookmark is refused, a list already as asked
 #     sends nothing. `get` answers it as each row's `listed`.
-# `get` answers each row's `groups` too (since 1.3.0): the folders a
-#     gateway filed the room in, <folders xmlns='https://ns.another.im/folders/0'>
-#     in its extensions (docs/protocol/folders-0.md), which the room's
-#     chat-list row carries as a contact's carries its roster groups.
+# tacky bookmarks set_groups -acc $jid -jid $roomJid -groups {G ..}
+#     The room's groups, as a contact's roster groups:
+#     <folders xmlns='https://ns.another.im/folders/0'> with a <folder/>
+#     each in the bookmark's extensions, replaced whole and republished;
+#     an empty list removes it. `get` answers it as each row's `groups`
+#     (the chat list's room row carries them). A gateway's room is told
+#     to its gateway when it announces the namespace (roster TellFolders).
+#     A room with no bookmark is refused; groups already as asked send
+#     nothing.
 # tacky bookmarks compat -acc $jid
 #     -> unknown | supported | unsupported: whether the server unifies these
 #     bookmarks with XEP-0048's (urn:xmpp:bookmarks:1#compat on the
@@ -1885,32 +1890,6 @@ tacky::type tacky_bookmarks {
         return $out
     }
 
-    # -- Folders a room is filed in (https://ns.another.im/folders/0) -------
-    #
-    # A gateway that files rooms in folders (tackygram: a Telegram chat
-    # folder's groups and channels) names them in the room's bookmark:
-    # <folders xmlns='https://ns.another.im/folders/0'> with a <folder/>
-    # per folder, its text the name, in <extensions/>. `get` answers them as
-    # each row's `groups`, which the chat list's room row carries as a
-    # contact's row carries its roster groups, so a workspace's `groups`
-    # takes rooms too (docs/protocol/folders-0.md). Read only here; any
-    # other write keeps the element (XEP-0402 4.2).
-    typevariable FOLDERS_NS https://ns.another.im/folders/0
-
-    proc FoldersIn {extNode} {
-        if {$extNode eq ""} { return {} }
-        set out {}
-        foreach holder [xsearch $extNode folders -ns $FOLDERS_NS] {
-            foreach name [xsearch $holder folder -gather body] {
-                set name [string trim $name]
-                if {$name eq "" || $name in $out} continue
-                lappend out $name
-                if {[llength $out] >= 64} break
-            }
-        }
-        return [lsort $out]
-    }
-
     proc ListedMerge {extNode jids} {
         set children {}
         if {$extNode ne ""} {
@@ -1946,6 +1925,71 @@ tacky::type tacky_bookmarks {
         set extNode [dict get $row extensions]
         if {[ListedIn $extNode] eq $jids} return
         $self item -jid $jid -extensions [ListedMerge $extNode $jids]
+        return
+    }
+
+    # -- The room's groups (https://ns.another.im/folders/0)
+    #
+    # A room is put in groups as a contact is (RFC 6121 <group/>), so a
+    # chat list's group (a Telegram folder through a gateway, a workspace's
+    # `groups` rule) holds its rooms beside its people: <folders/> in the
+    # bookmark's <extensions/>, one <folder/> with the group's name each;
+    # every other extension is kept (XEP-0402 4.2). `get` answers them as
+    # each row's `groups`, which the chat list's room row carries. A
+    # gateway's room whose gateway announces the namespace is told of the
+    # change as its contacts are (roster TellFolders), so the folders on
+    # the other network follow; the gateway writes the same element when
+    # the other network moves the room. docs/protocol/folders-0.md.
+    typevariable FOLDERS_NS https://ns.another.im/folders/0
+
+    proc FoldersIn {extNode} {
+        if {$extNode eq ""} { return {} }
+        set out {}
+        foreach holder [xsearch $extNode folders -ns $FOLDERS_NS] {
+            foreach g [xsearch $holder folder -gather body] {
+                set g [string trim $g]
+                if {$g eq "" || $g in $out} continue
+                lappend out $g
+                if {[llength $out] >= 64} break
+            }
+        }
+        return [lsort $out]
+    }
+
+    proc FoldersMerge {extNode groups} {
+        set children {}
+        if {$extNode ne ""} {
+            foreach child [dict get $extNode children] {
+                if {[dict get $child tag] eq "folders" && [dict get $child ns] eq $FOLDERS_NS} continue
+                lappend children $child
+            }
+        }
+        if {[llength $groups]} {
+            set kids [lmap g $groups { dict create tag folder ns $FOLDERS_NS \
+                attrs {} body $g tail "" children {} }]
+            lappend children [dict create tag folders ns $FOLDERS_NS attrs {} \
+                body "" tail "" children $kids]
+        }
+        return [dict create tag extensions ns urn:xmpp:bookmarks:1 attrs {} \
+            body "" tail "" children $children]
+    }
+
+    tackymethod set_groups {args} {
+        set jid [jid norm [jid bare [dict get $args -jid]]]
+        set groups {}
+        foreach g [dict get $args -groups] {
+            set g [string trim $g]
+            if {$g ne "" && $g ni $groups} { lappend groups $g }
+        }
+        set groups [lsort $groups]
+        set row [$self Row $jid]
+        if {$row eq ""} {
+            error "bookmarks set_groups: no bookmark for $jid"
+        }
+        set extNode [dict get $row extensions]
+        if {[FoldersIn $extNode] eq $groups} return
+        $self item -jid $jid -extensions [FoldersMerge $extNode $groups]
+        if {[$client has roster]} { $client roster TellFolders $jid $groups }
         return
     }
 }

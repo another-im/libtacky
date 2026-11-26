@@ -201,7 +201,7 @@
       "open": true,
       "fields": {
         "autojoin": {"type": "bool", "required": true},
-        "groups": {"type": "list<string>", "doc": "Since 1.3.0. The folders the room is filed in, sorted: <folders xmlns='https://ns.another.im/folders/0'> with a <folder/> each in its extensions, as a gateway writes them (tackygram: the Telegram chat folders of a group or channel; docs/protocol/folders-0.md); empty for none. The room's ChatEntry.groups carries them, so a workspace's `groups` takes rooms as it takes contacts."},
+        "groups": {"type": "list<string>", "doc": "Since 1.3.0. The room's groups, as a contact's roster groups, sorted: <folders xmlns='https://ns.another.im/folders/0'> in its bookmark's extensions (docs/protocol/folders-0.md), set with bookmarks set_groups or written by a gateway that carries its network's folders. ChatEntry.groups of the room's row is the same list. Empty for none."},
         "jid": {"type": "jid", "required": true},
         "listed": {"type": "list<jid>", "doc": "Since 1.3.0-rc2. A MUX room's bookmark (its lobby's): the room's other channels the user shows in the chat list as rows of their own, in the order set with bookmarks set_listed (<channels xmlns='https://ns.another.im/chatlist-channels/0'> in its extensions, docs/protocol/chatlist-channels-0.md); empty for none and for any other room."},
         "name": {"type": "string"},
@@ -321,7 +321,7 @@
         "draft_ts": {"type": "string"},
         "encrypted_possible": {"type": "bool"},
         "groupchat": {"type": "bool", "required": true},
-        "groups": {"type": "list<string>", "required": true, "doc": "A contact's roster groups; since 1.3.0 a bookmarked room's folders (Bookmark.groups, https://ns.another.im/folders/0). Empty for any other row."},
+        "groups": {"type": "list<string>", "required": true, "doc": "A contact's roster groups; since 1.3.0 a room's groups too, from its bookmark (Bookmark.groups, docs/protocol/folders-0.md). Empty for none."},
         "idle_since": {"type": "timestamp_us", "doc": "A 1:1 contact's XEP-0319 idle time across their resources (`presence idle`), 0 for none and always for a room; tacky re-emits the row when it moves."},
         "invited": {"type": "bool", "doc": "A group chat we are not in (no `autojoin`) that holds an invite still `pending`: usually why an unjoined room is listed at all."},
         "jid": {"type": "jid", "required": true},
@@ -2977,7 +2977,7 @@
         "domains": {"type": "list<string>", "doc": "A selector: only chats whose JID's domain is one of these (lowercased, no `@`); `*.example.org` takes example.org and its subdomains. Synced as one `<domains/>` element, the domains between spaces. Since 1.3.0-rc1; an older version keeps the key and ignores it."},
         "exclude": {"type": "list<jid>", "doc": "Chats never shown, a chosen one or one the selectors pick: bare JIDs, lowercased, a room without its `?join`. Since 1.2.0; an older version keeps the key and ignores it."},
         "exclude_accounts": {"type": "map<list<jid>>", "doc": "The same as `chat_accounts` for `exclude`: an excluded chat named here is left out only on those accounts' rows. Every key must be in `exclude`. Synced as `<exclude acc='...'/>`; a version before 1.3.0 ignores it (the chat left out on every account) and drops it when it saves the tag again. Since 1.3.0."},
-        "groups": {"type": "list<string>", "doc": "Only chats whose roster item is in at least one of these roster groups."},
+        "groups": {"type": "list<string>", "doc": "Only chats whose roster item is in at least one of these roster groups (since 1.3.0 a room too, by its bookmark's groups: Bookmark.groups)."},
         "jid": {"type": "string", "doc": "A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`. Only `*` (any run) and `?` (any one character) are wildcards; every other character, `[`, `]` and `\\` among them, stands for itself."},
         "kind": {"type": "string", "doc": "`chat` for private chats (a contact or a room PM), `muc` for group chats; absent for both."},
         "muted": {"type": "bool", "doc": "Only muted chats (true) or only chats that are not muted (false); absent for both."},
@@ -4239,6 +4239,18 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "string"
+        },
+        "set_groups": {
+          "kind": "request",
+          "doc": "Put a room in groups, as a contact is with roster item -groups: <folders xmlns='https://ns.another.im/folders/0'> with a <folder/> each in its XEP-0402 bookmark's extensions, replaced whole (every other extension kept) and republished, so every device of the account has them; Bookmark.groups and the room's ChatEntry.groups carry them, and a workspace's `groups` rule takes the room. A gateway's room is told to its gateway too when the gateway announces the namespace (docs/protocol/folders-0.md), so the folders on the other network follow.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "groups": {"type": "list<string>", "required": true, "doc": "The room's whole list of groups; empty takes it out of every group. Blank names and repeats are left out."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Fails on a room with no bookmark (none is made for it). Groups already as asked send nothing."
         },
         "set_listed": {
           "kind": "request",
@@ -13467,7 +13479,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "groups": {"type": "list<string>", "required": false, "doc": "Roster groups."},
+            "groups": {"type": "list<string>", "required": false, "doc": "Roster groups. Since 1.3.0 a change of a gateway's contact's groups is told to the gateway too when it announces https://ns.another.im/folders/0 (docs/protocol/folders-0.md), so the folders on the other network follow."},
             "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
             "name": {"type": "string", "required": false, "doc": "The contact's name; an empty one clears it. Left out, the stored name is kept, as the stored groups are when groups is left out."}
           }
