@@ -24,8 +24,11 @@ Host-visible
   `all` was; from then on `workspaces remove` refuses the last workspace,
   and a list left empty otherwise gets Default back. It syncs as any
   workspace; a rename or a removal on any device wins over a Default
-  another device makes. An older version shows it as a workspace named
-  Default (docs/protocol/tags-0.md §3c).
+  another device makes. It is named Chats (a host may draw the name in
+  the user's language until the user renames it); one made by a
+  development build under the name Default, never renamed, reads as
+  Chats. An older version shows it as a workspace named Chats
+  (docs/protocol/tags-0.md §3c).
 - A room's groups written (https://ns.another.im/folders/0, docs/protocol/
   folders-0.md): `bookmarks set_groups` puts a room in groups as `roster
   item -groups` puts a contact, as <folders/> in its XEP-0402 bookmark,

@@ -1491,6 +1491,13 @@ test tags-late-echo-of-our-own-older-publish-sends-nothing {the node's event for
 # Default's id, the same on every device.
 proc ws_default_id {} { return t[string range [::sha1::sha1 -hex default] 0 7] }
 
+# Workspace $id's name.
+proc ws_name {id} {
+    foreach t [tacky workspaces list] {
+        if {[dict get $t id] eq $id} { return [dict get $t name] }
+    }
+}
+
 test ws-default-made-by-the-first-workspaces-verb {a host of workspaces finds Default, every chat of every account, in front; the tags verbs alone make none; a list never written stays unwritten} \
     {*}$tags_env -body {
         set before [tag_ids]
@@ -1499,9 +1506,9 @@ test ws-default-made-by-the-first-workspaces-verb {a host of workspaces finds De
         list $before [lmap t $list {dict get $t id}] [dict get $d name] [dict get $d filter] \
             [expr {[dict get $d id] eq [ws_default_id]}] [expr {[tacky workspaces active] eq [ws_default_id]}] \
             [tacky setting get -key workspaces_default] [lindex [tacky tags snapshot] 0] \
-            [regexp "<tag id=.[ws_default_id]. name=.Default. ts=.1.><auto>default</auto></tag>" [lindex [tacky tags snapshot] 1]] \
+            [regexp "<tag id=.[ws_default_id]. name=.Chats. ts=.1.><auto>default</auto></tag>" [lindex [tacky tags snapshot] 1]] \
             [llength [tacky workspaces list]]
-    } -match glob -result {{all unread groupchats} {all unread groupchats t*} Default {auto default} 1 1 1 0 1 4}
+    } -match glob -result {{all unread groupchats} {all unread groupchats t*} Chats {auto default} 1 1 1 0 1 4}
 
 test ws-default-migrates-everything {an installation with workspaces gets Default first, in front where all was, stamped 1 and sent up with the list; the user's stay} \
     {*}$tags_env -body {
@@ -1517,7 +1524,7 @@ test ws-default-migrates-everything {an installation with workspaces gets Defaul
         set xml [lindex [tacky tags snapshot] 1]
         list [expr {[tag_ids] eq [list all unread groupchats [ws_default_id] $a $b]}] \
             [expr {[tacky tags active] eq [ws_default_id]}] [expr {[tacky tags ts] > $ts}] \
-            [regexp "<tag id=.[ws_default_id]. name=.Default. ts=.1.>" $xml] [tags_publishes $::_client]
+            [regexp "<tag id=.[ws_default_id]. name=.Chats. ts=.1.>" $xml] [tags_publishes $::_client]
     } -result {1 1 1 1 1}
 
 test ws-default-chosen-workspace-stays-in-front {a workspace chosen before the migration stays in front} \
@@ -1557,7 +1564,7 @@ test ws-default-back-when-a-room-goes {the last workspace taken away by its caus
         tacky workspaces remove -id [ws_default_id]
         tacky workspaces remove -id $r -gone 0
         set left [tag_ids]
-        set stamp [regexp "<tag id=.[ws_default_id]. name=.Default. ts=.1.>" [lindex [tacky tags snapshot] 1]]
+        set stamp [regexp "<tag id=.[ws_default_id]. name=.Chats. ts=.1.>" [lindex [tacky tags snapshot] 1]]
         tacky workspaces ensure -auto "room $acc desk@mux.example" -name Desk
         tacky workspaces remove -id [ws_default_id]
         tacky workspaces dismiss -auto "room $acc desk@mux.example"
@@ -1601,9 +1608,9 @@ test ws-default-back-when-another-device-empties-the-list {a list from another d
         set ts [expr {[clock microseconds] + 10}]
         tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><removed id='$d' ts='$ts'/></tags>" ""
         set xml [lindex [tacky tags snapshot] 1]
-        regexp "<tag id=.$d. name=.Default. ts=.(\[0-9\]+).>" $xml -> at
+        regexp "<tag id=.$d. name=.Chats. ts=.(\[0-9\]+).>" $xml -> at
         list [lmap t [tacky workspaces list] {dict get $t name}] [expr {$at > $ts}] [regexp "<removed id=.$d." $xml]
-    } -result {{{All chats} Unread {Group chats} Default} 1 0}
+    } -result {{{All chats} Unread {Group chats} Chats} 1 0}
 
 test ws-default-kept-across-a-restart {a fresh module on an installation of workspaces keeps the floor: an empty list read gets Default} \
     {*}$tags_env -body {
@@ -1614,4 +1621,24 @@ test ws-default-kept-across-a-restart {a fresh module on an installation of work
         set err [catch {fresh remove -id [ws_default_id]}]
         fresh destroy
         list $names $err
-    } -result {{{All chats} Unread {Group chats} Default} 1}
+    } -result {{{All chats} Unread {Group chats} Chats} 1}
+
+test ws-default-first-name-reads-as-chats {Default under its first name, Default, never changed (stamp 1), is Chats, here and in a list from another device; one renamed keeps its name, Default too} \
+    {*}$tags_env -body {
+        tacky workspaces list
+        set d [ws_default_id]
+        set ts [expr {[clock microseconds] + 10}]
+        tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><tag id='$d' name='Default' ts='1'><auto>default</auto></tag><tag id='t00000001' name='Default' ts='$ts'/></tags>" ""
+        set names [lmap t [tacky workspaces list] {dict get $t name}]
+        set stored [regexp "<tag id=.$d. name=.Chats. ts=.1.>" [lindex [tacky tags snapshot] 1]]
+        tacky setting set -key tags_custom -value "<tags xmlns='https://ns.another.im/tags/0'><tag id='$d' name='Default' ts='1'><auto>default</auto></tag></tags>"
+        tacky_tags fresh -owner tacky
+        set restarted [lmap t [fresh list] {dict get $t name}]
+        fresh destroy
+        set ts [expr {[clock microseconds] + 20}]
+        tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><tag id='$d' name='Home' ts='$ts'><auto>default</auto></tag></tags>" ""
+        set home [ws_name $d]
+        set ts [expr {[clock microseconds] + 30}]
+        tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><tag id='$d' name='Default' ts='$ts'><auto>default</auto></tag></tags>" ""
+        list $names $stored $restarted $home [ws_name $d]
+    } -result {{{All chats} Unread {Group chats} Chats Default} 1 {{All chats} Unread {Group chats} Chats} Home Default}
