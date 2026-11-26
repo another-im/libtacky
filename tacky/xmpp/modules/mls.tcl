@@ -1273,6 +1273,9 @@ tacky::type tacky_mls {
         $self SaveRooms
         if {[$self Has $room]} { $self SendMarker $room leave }
         foreach stanza $held {
+            # A file's share built for the envelope goes as a file in the
+            # clear does (message.tcl InTheClear): no thumbnail, no hash.
+            catch {set stanza [$client message InTheClear $stanza]}
             catch {$client write $stanza}
             # Our row of it said mls (message.tcl StoredEncMode): it went in
             # the clear after all, and its row says so.

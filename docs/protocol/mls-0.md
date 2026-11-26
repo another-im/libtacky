@@ -207,6 +207,22 @@ that waited for the group and goes in the clear after all (`disable`
 before the group was there) loses the mark, told by a `<Status>` with
 `encryption` empty.
 
+A file sent to a room MLS seals is always uploaded encrypted (XEP-0454,
+AES-256-GCM), whatever `file_never_plain` says, and its share goes as
+inside an OMEMO 2 envelope: the aesgcm:// url as the body, the XEP-0447
+`<file-sharing/>` with its XEP-0448 `<encrypted/>` source (the key, the
+iv, the https url), the thumbnail's XEP-0231 `<data/>` and the XEP-0428
+fallback for `urn:xmpp:sfs:0`; no OOB and no SIMS. All of it is content,
+so nothing of the url, the key, the file's hash or its picture stands
+beside the ciphertext. An album goes one message per file; an encrypted
+file forwarded in keeps its url and key (inside the envelope), never
+uploaded again. A reader opens such a share from the message it opened
+as from an OMEMO one. One that waited for the group and goes in the
+clear after all drops the share and the thumbnail and goes as its
+aesgcm:// body and OOB, as a file in a chat without encryption does. A
+host that uploads itself asks `message upload_encrypt` (or
+`upload_slot`'s `encrypt`), which say 1 for such a room.
+
 A message this device cannot read is stored as the sender's line marked
 `unreadable:https://ns.another.im/mls/0` when the device is in no group for the room;
 when it is in the group but the message is of an epoch before it joined
@@ -463,8 +479,9 @@ epoch the others are past, and its welcome is one they did not ask for.
   built for native and Android only, and only with `WITH_MLS=1`.
 - External commits (RFC 9420 §12.4.3.2) and GroupInfo publication: a
   device out of step waits for the next speaker instead.
-- Files beyond their metadata in the envelope: the file itself is
-  uploaded as the chat's other settings say.
+- A scheduled message (`-at`) to a room MLS seals: the server's scheduler
+  sends it, so it goes in the clear (a file's share as with
+  `file_never_plain`, its upload still encrypted).
 - A device that joined by a welcome and has not spoken yet has not looked
   the room's members up: a stranger (whose credential checks) a member
   adds is applied there with no notice and not counted in `strangers`
