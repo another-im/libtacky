@@ -83,6 +83,11 @@ other devices through each account's node.
   matching, so on it a workspace of rules alone (no selector, no
   `<chat/>`) shows every chat, and one with other rules does not show the
   rules' channels unless those rules take them.
+- Since 1.3.0-rc5 Default (§3c): a tag with `<auto>default</auto>`.
+  An older version drops the `auto` value it does not know and shows
+  Default as a workspace of its own; when it saves the list again the tag
+  goes without `auto`, and a newer device then takes it as any other
+  workspace (only the id says it was Default).
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -292,6 +297,34 @@ On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, 
 [chatpins-0.md](chatpins-0.md) section 3 for the full publish, which differs
 only in the node name.
 
+### 3c. Default (since 1.3.0-rc5)
+
+A host of workspaces always has one at least. The first `workspaces`
+verb on an installation (setting `workspaces_default`, `1` since) makes
+Default, a tag of every chat of every account:
+
+```xml
+<tag id='t7505d64a' name='Default' ts='1'><auto>default</auto></tag>
+```
+
+- Its id is `t` and the first 8 hex digits of SHA-1(`default`), the same
+  on every device, so devices that make it make one tag.
+- It goes first among the tags the user had, and takes the front where
+  the built-in `all` was (the 0.9 betas' Everything); a tag chosen before
+  stays in front.
+- Its own stamp is `1`, older than any change: a rename or a removal made
+  on any device wins over a Default another device makes. A list never
+  written (a new installation) is not written for it: the first read of
+  the node merges it in.
+- From then on `remove` refuses the last tag (`the last workspace cannot
+  be removed: I`); a list left empty otherwise -- a room's workspace taken
+  away (`-gone 0`), a `dismiss`, a list from another device -- gets Default
+  back, stamped as a change (newer than the removals that emptied it).
+- A removed Default is not written as `<gone/>`: its `<removed/>` keeps it
+  away. `ensure` and `dismiss` refuse `-auto default`; `set` keeps the key.
+- The name is `Default`; a host may draw that name in the user's language
+  until the user renames it.
+
 ## 4. Node and configuration
 
 - Node `https://ns.another.im/tags/0` on each signed-in account's own PEP service, one
@@ -361,6 +394,8 @@ and `tags.tcl:Parse`):
   stay as they came (`tags.tcl:set`).
 - Removing the active tag sets this device's active tag back to `all`. A
   remote list that drops the active tag makes `tags active` answer `all`.
+  On an installation of workspaces (§3c) it is the first tag left instead.
+- On an installation of workspaces at least one tag remains (§3c).
 - The matching rule is `tags.tcl:Matches`; a client applying tags to its
   own rows mirrors it key for key, and a key added here is added there in
   the same release.
