@@ -1,6 +1,8 @@
 # tacky roster get -acc $jid
 # tacky roster request -acc $jid
 # tacky roster item -acc $jid -jid $contactJid ?-name ...? ?-groups ...?
+#   -groups changing a gateway's contact's groups is told to the gateway
+#   too where it announces https://ns.another.im/folders/0 (TellFolders)
 # tacky roster remove -acc $jid -jid $contactJid
 # tacky roster subscription -acc $jid -jid $contactJid
 # tacky roster subscribe -acc $jid -jid $contact
@@ -381,8 +383,10 @@ tacky::type tacky_roster {
     method item {args} {
         set jid [jid norm [dict get $args -jid]]
         array set opts [dict remove $args -jid]
-        if {![info exists opts(-groups)]} {
-            set opts(-groups) [$self Groups $jid]
+        set before [$self Groups $jid]
+        set told [info exists opts(-groups)]
+        if {!$told} {
+            set opts(-groups) $before
         }
         if {![info exists opts(-name)]} {
             set opts(-name) [$self nameOf $jid]
@@ -400,6 +404,46 @@ tacky::type tacky_roster {
                 }
             }
         }]
+        if {$told && [lsort -unique $opts(-groups)] ne $before} {
+            $self TellFolders $jid [lsort -unique $opts(-groups)]
+        }
+    }
+
+    # A gateway's chat put in other groups by the user (roster item
+    # -groups, bookmarks set_groups) is told to its gateway, when the
+    # gateway announces https://ns.another.im/folders/0, so the folders on
+    # the other network follow (docs/protocol/folders-0.md): <folders
+    # jid/> with the chat's whole list of groups, one <folder/> each. Only
+    # a gateway the account is registered with (transportUser, as the
+    # blocklist's copies) is asked or told. A refusal is logged; the
+    # gateway's next sync puts the groups back as the other network has
+    # them.
+    typevariable FOLDERS_NS https://ns.another.im/folders/0
+    method TellFolders {jid groups} {
+        set bare [jid norm [jid bare $jid]]
+        if {[string first @ $bare] < 0 || ![$self transportUser $bare]} return
+        set dom [jid domain $bare]
+        if {[catch {::tacky::disco::ask $client $dom \
+                [mymethod OnFoldersInfo $dom $bare $groups]} err]} {
+            jlog warn "roster: the groups of $bare not told to $dom: $err"
+        }
+    }
+
+    method OnFoldersInfo {dom bare groups stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} return
+        if {$FOLDERS_NS ni [xsearch $stanza query feature -gather @var]} return
+        $client iq request -type set -to $dom \
+            -payload [j folders -ns $FOLDERS_NS -jid $bare {
+                foreach g $groups { j folder -body $g }
+            }] \
+            -command [mymethod OnFoldersResult $dom $bare]
+    }
+
+    method OnFoldersResult {dom bare stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set text [xsearch $stanza error text -get body]
+        if {$text eq ""} { set text [lindex [xsearch $stanza error * -gather tag] 0] }
+        jlog warn "roster: $dom refused the groups of $bare: $text"
     }
 
     # Return subscription state for a JID (none/to/from/both or "" if absent)

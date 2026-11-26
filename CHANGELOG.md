@@ -21,6 +21,13 @@ Host-visible
   workspace; a rename or a removal on any device wins over a Default
   another device makes. An older version shows it as a workspace named
   Default (docs/protocol/tags-0.md §3c).
+- A room's groups written (https://ns.another.im/folders/0, docs/protocol/
+  folders-0.md): `bookmarks set_groups` puts a room in groups as `roster
+  item -groups` puts a contact, as <folders/> in its XEP-0402 bookmark,
+  which `bookmarks get` and the room's row already read. A gateway's
+  contact or room whose groups the user changes is told to its gateway
+  when the gateway announces the namespace, so the folders on the other
+  network follow (tackygram: Telegram's folders).
 - MLS beside a room (mls/0): our own message to a room MLS seals is
   stored with `encryption` `mls`, as the others' are, where it was
   empty; one that waited for the group and went in the clear after
