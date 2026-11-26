@@ -727,3 +727,49 @@ test notify-logged-call-row-is-no-alert {the call's row in the chat alerts as no
         notify_jmi retract tk-m7
         list $::alerts [llength $::missed]
     } -result {{} 1}
+
+# -- quiet (since 1.3.0, libtacky#57) ------------------------------------------
+
+test notify-quiet-chat-alerts-quietly {a quiet chat still alerts on every message, -quiet 1, and a mention in a quiet room rings (-quiet 0)} \
+    {*}$notify_common -body {
+        set ::q {}
+        tacky listen notify <Notify> {apply {{ev} { lappend ::q [list [dict get $ev -jid] [dict get $ev -quiet]] }}}
+        notify_join room@conf.example.com me
+        tacky notify set -acc $acc -chat alice@example.com -quiet 1
+        tacky notify set -acc $acc -chat room@conf.example.com?join -muted 0 -quiet 1
+        notify_incoming "hello" q1
+        notify_room_message room@conf.example.com bob "good morning all" q2
+        notify_room_message room@conf.example.com bob "@me look" q3
+        set ::q
+    } -result {{alice@example.com 1} {room@conf.example.com?join 1} {room@conf.example.com?join 0}}
+
+test notify-quiet-in-get-settings-and-the-row {notify get, <Settings> and the chat row say quiet; a mute ends it, and so does unmute} \
+    {*}$notify_common -body {
+        set ::ev {}
+        notify_incoming "hello" q0
+        tacky listen notify <Settings> {apply {{e} { lappend ::ev [dict get $e -quiet] }}}
+        tacky notify set -acc $acc -chat alice@example.com -quiet 1
+        set got [dict get [tacky notify get -acc $acc -chat alice@example.com] quiet]
+        set level [dict get [$::_client notify ownLevel alice@example.com] level]
+        set row [lindex [lmap e [$::_client chatlist get] {
+            if {[dict get $e jid] ne "alice@example.com"} continue
+            list [dict get $e notify] [dict get $e quiet]
+        }] 0]
+        tacky chats mute -acc $acc -jid alice@example.com
+        set muted [dict get [tacky notify get -acc $acc -chat alice@example.com] quiet]
+        tacky chats unmute -acc $acc -jid alice@example.com
+        list $got $level $row $muted [dict get [tacky notify get -acc $acc -chat alice@example.com] quiet] $::ev
+    } -result {1 quiet {all 1} 0 0 {1 0 0}}
+
+test notify-quiet-room-timed-mute-lapses-back-to-quiet {a quiet room muted for a time goes back to quiet when the mute lapses} \
+    {*}$notify_common -body {
+        set room room@conf.example.com?join
+        tacky notify set -acc $acc -chat $room -muted 0 -quiet 1
+        tacky chats mute -acc $acc -jid $room -until 3600
+        set back [$::_client notify Back $room]
+        set all [$::_client setting get -key notify_until]
+        dict set all $room [expr {[clock seconds] - 5}]
+        $::_client setting set -key notify_until -value $all
+        set p [tacky notify get -acc $acc -chat $room]
+        list $back [dict get $p muted] [dict get $p quiet] [dict get [$::_client notify ownLevel $room] level]
+    } -result {quiet 0 1 quiet}

@@ -5251,12 +5251,12 @@ proc msg_room_says {nick body} {
     return [msg_mention_at room@muc.example.com?join $ts]
 }
 
-test message-mention-nick-match {a room message naming our nick is flagged} \
+test message-mention-nick-match {a room message addressing our nick is flagged; one that only names it is not (since 1.3.0, libtacky#55)} \
     {*}$msg_common \
     -body {
         msg_muc_join room@muc.example.com bob
-        list [msg_room_says alice "bob: ping"] [msg_room_says alice "hi BOB"]
-    } -result {1 1}
+        list [msg_room_says alice "bob: ping"] [msg_room_says alice "hi @BOB"] [msg_room_says alice "hi BOB"]
+    } -result {1 1 0}
 
 test message-mention-word-boundary {a longer word containing the nick is not a mention} \
     {*}$msg_common \
@@ -5269,7 +5269,7 @@ test message-mention-nick-is-literal {regex characters in a nick match literally
     {*}$msg_common \
     -body {
         msg_muc_join room@muc.example.com a.b
-        list [msg_room_says alice "axb"] [msg_room_says alice "a.b hello"]
+        list [msg_room_says alice "axb: hello"] [msg_room_says alice "a.b: hello"]
     } -result {0 1}
 
 test message-mention-own-message-never {our own room message never mentions us} \

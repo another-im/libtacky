@@ -219,7 +219,7 @@ test bookmarks-legacy-fetch-parsed \
         list [bl_rows] $::actions \
             [xsearch [dict get $quiet extensions] pinned -get ns] \
             [c bookmarks get]
-    } -result {{{lobby@muc.example.com Lobby 1 juliet s3cret} {quiet@muc.example.com {} 0 jc {}}} clear urn:example:pin {{jid lobby@muc.example.com name Lobby autojoin 1 nick juliet password s3cret pinned 0 listed {} notification unspecified room_state joining room_reason {} room_error {}} {jid quiet@muc.example.com name {} autojoin 0 nick jc password {} pinned 0 listed {} notification unspecified room_state idle room_reason {} room_error {}}}}
+    } -result {{{lobby@muc.example.com Lobby 1 juliet s3cret} {quiet@muc.example.com {} 0 jc {}}} clear urn:example:pin {{jid lobby@muc.example.com name Lobby autojoin 1 nick juliet password s3cret pinned 0 listed {} groups {} notification unspecified room_state joining room_reason {} room_error {}} {jid quiet@muc.example.com name {} autojoin 0 nick jc password {} pinned 0 listed {} groups {} notification unspecified room_state idle room_reason {} room_error {}}}}
 
 test bookmarks-legacy-autojoin-joins-the-rooms \
     {an autojoin room of the legacy store is joined with its nick and password, one without autojoin is not} \

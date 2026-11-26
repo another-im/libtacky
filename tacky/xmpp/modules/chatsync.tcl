@@ -35,11 +35,14 @@
 #
 #   https://ns.another.im/mute/0    one item, id `current`, the whole list each time:
 #       <chats xmlns='https://ns.another.im/mute/0'>
-#         <chat jid='J' muted='0|1' mentions='0|1' until='never|RFC3339'
-#               back='all|mentions|none'/>...
+#         <chat jid='J' muted='0|1' mentions='0|1' ?quiet='1'? until='never|RFC3339'
+#               back='all|quiet|mentions|none'/>...
 #       </chats>
-#     back (since 1.0.5, all|mentions|none) only on a room's mute with an
-#     end: the level the room goes back to when it lapses (notify Back);
+#     quiet (since 1.3.0) on every chat not muted, 1 for a quiet one (notify
+#     Quiet), 0 otherwise; a list without it is an older device's, and a
+#     chat it did not change keeps the quiet this device has.
+#     back (since 1.0.5, all|mentions|none; quiet since 1.3.0) only on a
+#     room's mute with an end: the level the room goes back to when it lapses (notify Back);
 #     without it, as an older device writes and reads it, the room's
 #     default -- save that an entry the same as ours but for a missing
 #     back (an older device republishing the list) keeps ours.
@@ -361,7 +364,8 @@ tacky::type tacky_chatsync {
             catch {
                 $client notify SetBack $jid [dict getdef $pol back ""]
                 $client notify set -chat $jid -muted [dict get $pol muted] \
-                    -mentions [dict get $pol mentions] -until [dict get $pol until]
+                    -mentions [dict get $pol mentions] -quiet [dict getdef $pol quiet 0] \
+                    -until [dict get $pol until]
             }
         }
         set Applying 0
@@ -903,6 +907,8 @@ tacky::type tacky_chatsync {
             if {[string is entier -strict $until]} {
                 if {[string is entier -strict [$client notify Until $jid]]} {
                     set back [$client notify Back $jid]
+                } elseif {![dict get $pol muted] && [dict getdef $pol quiet 0]} {
+                    set back quiet
                 } elseif {![dict get $pol muted]} {
                     set back all
                 } elseif {[dict get $pol mentions]} {
@@ -929,7 +935,7 @@ tacky::type tacky_chatsync {
         set jid $opts(-jid)
         set default [::tacky_notify::DefaultPolicy $jid]
         $client notify set -chat $jid -muted [dict get $default muted] \
-            -mentions [dict get $default mentions] -until ""
+            -mentions [dict get $default mentions] -quiet 0 -until ""
         return [$client notify get -chat $jid]
     }
 
@@ -955,7 +961,7 @@ tacky::type tacky_chatsync {
     # notify <Settings>: keep the mirror and, unless the change is the one
     # we are applying from PEP, publish the list.
     method OnSettings {args} {
-        array set opts {-jid "" -muted 0 -mentions 1 -until ""}
+        array set opts {-jid "" -muted 0 -mentions 1 -quiet 0 -until ""}
         array set opts $args
         if {$opts(-jid) eq ""} return
         set until $opts(-until)
@@ -964,6 +970,7 @@ tacky::type tacky_chatsync {
         }
         dict set Mutes $opts(-jid) [dict create muted [AsBool $opts(-muted)] \
             mentions [AsBool $opts(-mentions)] until $until]
+        if {[AsBool $opts(-quiet)]} { dict set Mutes $opts(-jid) quiet 1 }
         set back [$client notify Back $opts(-jid)]
         if {$back ne ""} { dict set Mutes $opts(-jid) back $back }
         $self SaveMutes
@@ -995,6 +1002,8 @@ tacky::type tacky_chatsync {
                         set pol [$client notify get -chat $jid]
                         dict set pol until ""
                         dict unset pol back
+                        # The mirror keeps quiet only when it is on (OnSettings).
+                        if {![dict getdef $pol quiet 0]} { dict unset pol quiet }
                         dict set Mutes $jid $pol
                         set lapsed 1
                         set until ""
@@ -1003,6 +1012,9 @@ tacky::type tacky_chatsync {
                     }
                 }
                 set attrs [list -jid $jid -muted [dict get $pol muted] -mentions [dict get $pol mentions]]
+                # quiet on every chat that is not muted, 0 too: a list
+                # without it is an older device's (ApplyMuteItem).
+                if {![dict get $pol muted]} { lappend attrs -quiet [dict getdef $pol quiet 0] }
                 if {$until ne ""} { lappend attrs -until $until }
                 if {$until ni {"" never} && [dict getdef $pol back ""] ne ""} {
                     lappend attrs -back [dict get $pol back]
@@ -1213,8 +1225,23 @@ tacky::type tacky_chatsync {
                     muted [AsBool [xsearch $chatNode -get @muted]] \
                     mentions [AsBool [xsearch $chatNode -get @mentions]] \
                     until $until]
+                # quiet (since 1.3.0): only on a chat that is not muted. A
+                # device older than it leaves the attribute off when it
+                # republishes the list: a chat it did not change keeps the
+                # quiet this device has.
+                set quiet [xsearch $chatNode -get @quiet]
+                if {$quiet eq "" && [dict exists $Mutes $jid]} {
+                    set mine [dict get $Mutes $jid]
+                    if {[dict get $mine muted] == [dict get $remote $jid muted]
+                            && [dict get $mine mentions] == [dict get $remote $jid mentions]} {
+                        set quiet [dict getdef $mine quiet 0]
+                    }
+                }
+                if {[AsBool $quiet] && ![dict get $remote $jid muted]} {
+                    dict set remote $jid quiet 1
+                }
                 set back [xsearch $chatNode -get @back]
-                if {$back in {all mentions none} && [string is entier -strict $until]
+                if {$back in {all quiet mentions none} && [string is entier -strict $until]
                         && [string match {*\?join} $jid]} {
                     dict set remote $jid back $back
                 } elseif {$back eq "" && [dict exists $Mutes $jid]} {
@@ -1241,12 +1268,13 @@ tacky::type tacky_chatsync {
         dict for {jid pol} $remote {
             $client notify SetBack $jid [dict getdef $pol back ""]
             $client notify set -chat $jid -muted [dict get $pol muted] \
-                -mentions [dict get $pol mentions] -until [dict get $pol until]
+                -mentions [dict get $pol mentions] -quiet [dict getdef $pol quiet 0] \
+                -until [dict get $pol until]
         }
         foreach jid [dict keys $Mutes] {
             if {[dict exists $remote $jid]} continue
             set room [string match {*\?join} $jid]
-            $client notify set -chat $jid -muted $room -mentions 1 -until ""
+            $client notify set -chat $jid -muted $room -mentions 1 -quiet 0 -until ""
             dict unset Mutes $jid
         }
         set Applying 0

@@ -146,16 +146,49 @@ test mentions-a-reference-with-a-uri-query-still-mentions-us \
     } -result {1 1 0}
 
 test mentions-nick-with-punctuation-at-its-ends-is-found \
-    {a nick that starts or ends with punctuation is named as a whole word; inside a longer word it is not} \
+    {a nick that starts or ends with punctuation is addressed as a whole word; inside a longer word it is not} \
     -body {
-        list [nick_named_in {[bot]} {hi [bot], go}] \
-             [nick_named_in {a.} "ask a. now"] \
-             [nick_named_in {-x-} "-x-"] \
-             [nick_named_in {bob} "Bob!"] \
-             [nick_named_in {bob} "bobby"] \
-             [nick_named_in {a.} "ba.c"] \
-             [nick_named_in {[bot]} {x[bot]y}]
-    } -result {1 1 1 1 0 0 0}
+        list [nick_addressed_in {[bot]} {hi @[bot], go}] \
+             [nick_addressed_in {a.} "@a. now"] \
+             [nick_addressed_in {-x-} "-x-: yes"] \
+             [nick_addressed_in {bob} "Bob!"] \
+             [nick_addressed_in {bob} "@bobby"] \
+             [nick_addressed_in {a.} "@ba.c"] \
+             [nick_addressed_in {[bot]} {x@[bot]y}]
+    } -result {1 1 1 0 0 0 0}
+
+# libtacky#55 (since 1.3.0): with no mention marked, our nick counts only
+# where it addresses us -- "@nick", or opening the message before a colon
+# or comma -- and never inside a link.
+test mentions-nick-in-text-counts-only-where-it-addresses-us \
+    {"@max" and "Max:"/"max," at the start are addressed; "Privet, Max", a link with the nick in it, an address and "Maximum:" are not} \
+    -body {
+        lmap body {
+            "@max look" "  Max: look" "max, look" "hey @Max!"
+            "Privet, Max" "see https://example.com/max-bridge" "see https://social.example/@max"
+            "www.example.com/@max" "mail max@example.com" "Maximum: no" "Max"
+        } { nick_addressed_in Max $body }
+    } -result {1 1 1 1 0 0 0 0 0 0 0}
+
+test mentions-nick-in-text-beside-a-mention-of-another-is-none \
+    {a room message that marks a mention of someone else does not mention us by our nick in its text; one that marks none does} \
+    {*}$common -body {
+        mn_join room@muc.example.com me
+        $::_client conn feed [j message -type groupchat -id nt1 -from room@muc.example.com/alice {
+            j body -body "@me and @bob"
+            j reference -ns urn:xmpp:reference:0 -type mention -begin 8 -end 12 -uri xmpp:room@muc.example.com/bob
+        }]
+        $::_client conn feed [j message -type groupchat -id nt2 -from room@muc.example.com/alice {
+            j body -body "@me and @bob"
+        }]
+        $::_client conn feed [j message -type groupchat -id nt3 -from room@muc.example.com/alice {
+            j body -body "privet, me"
+        }]
+        lmap r [$::_client message messagestore rows room@muc.example.com?join] {
+            if {[dict get $r kind] ne "message"} continue
+            dict get $r mentions_me
+        }
+    } -result {0 1 0}
 
 test mentions-reach-the-wire-as-numbers \
     {a row's mentions cross the JSON wire as objects with integer offsets} \
@@ -713,12 +746,14 @@ test mentions-in-a-room-offsets-after-a-character-beyond-the-bmp \
             [dict get $row mentions_me]
     } -result {{{6 11 xmpp:room@muc.example.com/Alice}} {{start 6 end 11 type urn:xmpp:mentions:0#occupant target occ-alice} {begin 6 end 11 occupantid occ-alice}} Alice me 1}
 
-test mentions-explicit-noping-on-everyone-leaves-our-nick-in-the-text \
-    {a #channel marked <noping/> does not alert by itself, but our nick in the text still does} \
+# Since 1.3.0 (libtacky#55) a message that marks mentions has said whom it
+# names: our nick in its text, even addressed to us, counts no more.
+test mentions-explicit-noping-on-everyone-and-our-nick-in-the-text-is-none \
+    {a #channel marked <noping/> does not alert, nor does our nick in the text beside it} \
     {*}$common -body {
         mn_join_room room@muc.example.com me
         $::_client conn feed [j message -type groupchat -id n1 -from room@muc.example.com/alice {
-            j body -body "all, and me especially"
+            j body -body "all, and @me especially"
             j mention -ns urn:xmpp:mentions:0 -mentions urn:xmpp:mentions:0#channel { j noping -ns urn:xmpp:mentions:0 }
         }]
         $::_client conn feed [j message -type groupchat -id n2 -from room@muc.example.com/alice {
@@ -726,7 +761,7 @@ test mentions-explicit-noping-on-everyone-leaves-our-nick-in-the-text \
             j mention -ns urn:xmpp:mentions:0 -mentions urn:xmpp:mentions:0#channel { j noping -ns urn:xmpp:mentions:0 }
         }]
         lmap r [mn_room_rows room@muc.example.com] { dict get $r mentions_me }
-    } -result {1 0}
+    } -result {0 0}
 
 test mentions-uri-wire-form-is-rfc-5122 \
     {a mention uri goes out with its localpart and resourcepart percent-encoded as UTF-8, a plain JID unchanged, and reads back as the JID it names} \

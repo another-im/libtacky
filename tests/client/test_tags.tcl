@@ -572,6 +572,28 @@ test tags-match-group-edges {groups: any one of the listed, compared exactly (ca
         set out
     } -result {alice@example.com alice@example.com {} {alice@example.com bob@example.org} {} {}}
 
+# libtacky#56 (since 1.3.0): a room's folders, written by a gateway into
+# its bookmark (https://ns.another.im/folders/0), are its row's groups, so
+# a workspace of a folder takes the folder's groups and channels too.
+test tags-match-group-takes-a-room-by-its-folders {groups: a room filed in a folder by its bookmark matches as a contact in that group does; a room in none, and an empty folder, do not} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice groups {Friends}
+        set ext [dict create tag extensions ns urn:xmpp:bookmarks:1 attrs {} body "" tail "" children [list \
+            [dict create tag folders ns https://ns.another.im/folders/0 attrs {} body "" tail "" children [list \
+                [dict create tag folder ns https://ns.another.im/folders/0 attrs {} body Friends tail "" children {}] \
+                [dict create tag folder ns https://ns.another.im/folders/0 attrs {} body " Reading " tail "" children {}] \
+                [dict create tag folder ns https://ns.another.im/folders/0 attrs {} body "" tail "" children {}] \
+                [dict create tag folder ns https://ns.another.im/folders/0 attrs {} body Friends tail "" children {}]]]]]
+        $::_client bookmarks Put [dict create jid club@muc.example.com name Club autojoin 1 \
+            nick "" password "" extensions $ext]
+        tags_bookmark other@muc.example.com
+        set friends [dict get [tacky tags set -name F -filter {groups Friends}] id]
+        set reading [dict get [tacky tags set -name R -filter {groups Reading}] id]
+        set row [lsearch -inline -index 1 [lmap e [$::_client chatlist get] {list [dict get $e groups] [dict get $e jid]}] club@muc.example.com?join]
+        list [tags_match $friends] [tags_match $reading] [lindex $row 0] \
+            [dict get [lsearch -inline -index 1 [$::_client bookmarks get] club@muc.example.com] groups]
+    } -result {{alice@example.com club@muc.example.com?join} club@muc.example.com?join {Friends Reading} {Friends Reading}}
+
 test tags-match-every-criterion-required {criteria are ANDed: one row passing all but one is left out; unread 0 is the chats with none} \
     {*}$tags_env -body {
         tags_roster alice@example.com name Alice groups {Work}

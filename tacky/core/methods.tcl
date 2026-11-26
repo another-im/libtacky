@@ -1113,6 +1113,7 @@ namespace eval ::tacky::core::wire {
         muxvoice/set_deafen {enabled bool}
         muxvoice/set_hand {raised bool}
         nick/set {bookmarks bool}
+        notify/set {mentions bool quiet bool}
         omemo/accept_identity {device int}
         omemo/device_label {device int}
         omemo/set_auto_trust {enabled bool}

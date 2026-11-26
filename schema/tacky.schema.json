@@ -201,6 +201,7 @@
       "open": true,
       "fields": {
         "autojoin": {"type": "bool", "required": true},
+        "groups": {"type": "list<string>", "doc": "Since 1.3.0. The folders the room is filed in, sorted: <folders xmlns='https://ns.another.im/folders/0'> with a <folder/> each in its extensions, as a gateway writes them (tackygram: the Telegram chat folders of a group or channel; docs/protocol/folders-0.md); empty for none. The room's ChatEntry.groups carries them, so a workspace's `groups` takes rooms as it takes contacts."},
         "jid": {"type": "jid", "required": true},
         "listed": {"type": "list<jid>", "doc": "Since 1.3.0-rc2. A MUX room's bookmark (its lobby's): the room's other channels the user shows in the chat list as rows of their own, in the order set with bookmarks set_listed (<channels xmlns='https://ns.another.im/chatlist-channels/0'> in its extensions, docs/protocol/chatlist-channels-0.md); empty for none and for any other room."},
         "name": {"type": "string"},
@@ -320,7 +321,7 @@
         "draft_ts": {"type": "string"},
         "encrypted_possible": {"type": "bool"},
         "groupchat": {"type": "bool", "required": true},
-        "groups": {"type": "list<string>", "required": true},
+        "groups": {"type": "list<string>", "required": true, "doc": "A contact's roster groups; since 1.3.0 a bookmarked room's folders (Bookmark.groups, https://ns.another.im/folders/0). Empty for any other row."},
         "idle_since": {"type": "timestamp_us", "doc": "A 1:1 contact's XEP-0319 idle time across their resources (`presence idle`), 0 for none and always for a room; tacky re-emits the row when it moves."},
         "invited": {"type": "bool", "doc": "A group chat we are not in (no `autojoin`) that holds an invite still `pending`: usually why an unjoined room is listed at all."},
         "jid": {"type": "jid", "required": true},
@@ -355,6 +356,7 @@
         "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin` / `move`). The order is synced across the account's devices, and a place may skip a number while a chat pinned on another device has no row on this one yet."},
         "pm": {"type": "bool", "doc": "Whether the row is a XEP-0045 private message with a room's occupant: its `jid` is `room@muc/nick`, the only chat JID with a resource, and `room`, `nick` and `room_name` say whose and where."},
         "presence": {"type": "string", "doc": "CHATLIST.md §4: a 1:1 contact's best show (`available`, `chat`, `away`, `xa`, `dnd`), `\"\"` offline and always for a room -- the dot on the row's avatar; tacky re-emits the row when it moves."},
+        "quiet": {"type": "bool", "doc": "Since 1.3.0. The chat is on every message (`notify` `all`) but quiet: its alerts make no sound unless they mention us (`notify set -quiet`)."},
         "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1, beside mux_room: the feature vars a client needs to use the MUX channel (mux-0 7.1), as learnt from its disco#info or the room's channel list; https://ns.another.im/mls/1 for an MLS channel (mux_mls). Empty or absent for none."},
         "resource": {"type": "string", "doc": "A `kind secret` row's device: the resource of the peer's full JID the chat is bound to; absent on other rows. Since 1.1.0-beta1."},
         "room": {"type": "jid", "doc": "A MUC PM's (`pm`): the room's chat JID (`room@muc?join`), the chat to open for the room itself; absent on other rows."},
@@ -1207,7 +1209,7 @@
         "hat": {"type": "string", "doc": "Since 1.3.0 (XEP-0513 0.1.1, read only): for kind `hat`, the XEP-0317 hat's uri; it names us when the room shows us wearing that hat."},
         "jid": {"type": "jid", "doc": "Since 1.0.5 (XEP-0513): the bare JID of the person named, where it is known: a contact, or a room member in a room that shows real JIDs and does not vouch for occupant ids. On `message send` the caller's own, else worked out (see `uri`)."},
         "kind": {"type": "MentionKind", "doc": "Since 1.0.5 (XEP-0513): `user` names one person (jid or occupant_id), `everyone` the whole room (#channel), `role` everyone holding `role`; since 1.3.0, read only, `affiliation` everyone with `affiliation` and `hat` everyone wearing `hat`. Unset on a reference that came (or went) without an explicit mention, which means `user`."},
-        "noping": {"type": "bool", "doc": "Since 1.0.5. Read only: the sender marked the mention <noping/>, asking that the person not be alerted; such a mention never sets mentions_me (nor does our nick in the text beside one that names us). Absent otherwise; `message send` does not send it."},
+        "noping": {"type": "bool", "doc": "Since 1.0.5. Read only: the sender marked the mention <noping/>, asking that the person not be alerted; such a mention never sets mentions_me (nor does our nick in the text beside it). Absent otherwise; `message send` does not send it."},
         "occupant_id": {"type": "string", "doc": "Since 1.0.5 (XEP-0513, XEP-0421): the room occupant named, by the stable id a nick change does not move. It names us only in a room that vouches for occupant ids (MucRoomInfo.occupant_id). On `message send` the caller's own, else the occupant id of whoever is in the room under the uri's nick, where the room vouches for ids."},
         "role": {"type": "string", "doc": "Since 1.0.5 (XEP-0513): for kind `role`, the room role named: `moderator`, `participant` or `visitor` (#moderators, #participants, #visitors). Since 1.3.0 affiliations and hats are kinds of their own; space and server groups are not read."},
         "uri": {"type": "string", "required": true, "doc": "Who is mentioned, as an xmpp: URI: a contact's bare JID, or a room occupant's room@service/nick; for a group, the room's xmpp:room@service. On an explicit mention received it is the occupant the occupant id or JID names where that occupant is in the room, else the JID; \"\" when neither is known (an occupant id of someone not in the room). `message send` takes it required for a person, optional for a group. The uri is xmpp: and the JID as it is, a nick's spaces, '#', '%' and letters unencoded; since 1.2.0 a reference goes out percent-encoded as RFC 5122 says and one received is decoded (an undecodable one taken as it is; one decoding to a '?', which a JID here cannot hold, is left out)."}
@@ -1250,7 +1252,7 @@
         "me_text": {"type": "string", "doc": "Since 1.0.0-beta2. On a chat list entry's `last_message` that is a `me` row only: the line a preview shows, `* <name> <rest>`, the name the author module gives the sender (as notify <Notify>'s body reads); since 1.2.17 a 1:1 peer it names by the bare JID (no roster name, no nick) by the JID's local part, our own row as before."},
         "media": {"type": "string"},
         "mentions": {"type": "list<Mention>", "doc": "XEP-0372 and (since 1.0.5) XEP-0513 mentions, their offsets indexing the body as stored (a reply's quote already gone), ordered by where they start, at most 64 (a message with more than 64 explicit mentions has none of them read); absent when there are none."},
-        "mentions_me": {"type": "bool", "required": true, "doc": "Since 1.0.5. Whether the row names this user, as tacky decided when it arrived: a room message mentioning us by reference, explicit mention (our occupant id where the room vouches, our JID, the room or a role we hold when a moderator, admin or owner sends it; never one marked noping) or our nick in the text, or a relayed invite there. 0 on our own rows, on 1:1 rows, on tombstones and on an unreadable run. What unread_mentions counts."},
+        "mentions_me": {"type": "bool", "required": true, "doc": "Since 1.0.5. Whether the row names this user, as tacky decided when it arrived: a room message mentioning us by reference, explicit mention (our occupant id where the room vouches, our JID, the room or a role we hold when a moderator, admin or owner sends it; never one marked noping), a reply to our message, or -- only in a message that marks no mention at all -- our nick where it addresses us (`@nick`, or the nick opening the text before a colon or comma, never in a link; since 1.3.0, before any whole word did: libtacky#55), or a relayed invite there. 0 on our own rows, on 1:1 rows, on tombstones and on an unreadable run. What unread_mentions counts."},
         "moderated_by": {"type": "string", "doc": "Since 1.2.6. On a room message a moderator retracted (XEP-0425), the moderator as the room named them (usually room@service/nick), as <Retracted> -moderated_by told; kept on the tombstone, so it is there after a reload and for a moderation that came through the archive (MAM catch-up or history). Absent on every other row, a sender's own retraction included, when the room named no moderator, and on a tombstone stored before 1.2.6."},
         "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp. Deprecated since 1.2.0, still sent in 1.3, to be removed in 1.4: the row's `id` does not change."},
         "nick": {"type": "string"},
@@ -2068,7 +2070,8 @@
       "open": true,
       "fields": {
         "mentions": {"type": "bool"},
-        "muted": {"type": "bool"}
+        "muted": {"type": "bool"},
+        "quiet": {"type": "bool", "doc": "Since 1.3.0. The chat is on every message but quiet: its alerts make no sound unless they mention us (`notify set -quiet`). Never on a muted chat."}
       }
     },
     "OAuthBegin": {
@@ -11816,7 +11819,7 @@
       "methods": {
         "get": {
           "kind": "request",
-          "doc": "A chat's notification policy: muted and mentions.",
+          "doc": "A chat's notification policy: muted, mentions and (since 1.3.0) quiet.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -11831,7 +11834,9 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "mentions": {"type": "bool", "required": false, "doc": "Whether a mention still alerts in a muted room (mentions only); kept as it was when left out."},
             "muted": {"type": "string", "required": true, "doc": "1 muted, 0 not."},
+            "quiet": {"type": "bool", "required": false, "doc": "Since 1.3.0 (libtacky#57). On a chat that is not muted: every message is told of with no sound, a mention still rings (`<Notify>` -quiet, ChatEntry.quiet, synced over the mute list, pushed marked silent through apushQuiet). Kept as it was when left out; a mute ends it."},
             "until": {"type": "string", "required": false, "doc": "`never`, or seconds from now."}
           },
           "reply": "string"
@@ -11862,6 +11867,7 @@
             "mention": {"type": "bool"},
             "message_id": {"type": "string", "doc": "Since 1.2.0. The stored message's own id (Message.id), for opening it; `id` stays the wire id push summaries are matched by."},
             "nick": {"type": "string", "doc": "Who sent it: the nick in a room, the contact's name in a 1:1; since 1.2.17 a 1:1 peer with no roster name and no nick by the JID's local part (before, the bare JID), and the /me `body` with it."},
+            "quiet": {"type": "bool", "doc": "Since 1.3.0 (libtacky#57). The chat is quiet and the message does not mention us: post it as a silent one (no sound, no vibration, no heads-up), as for `silent`."},
             "server_id": {"type": "string", "doc": "Since 1.1.12. The message's archive id (the <stanza-id/> of our account's archive, or the room's), \"\" for none."},
             "silent": {"type": "bool", "doc": "Since 1.1.4. The message asked to be announced quietly (docs/protocol/silent-0.md): post it with no sound, no vibration and no heads-up or banner where the platform separates those (Android's low-importance channel, iOS's passive level, the desktop's silent notification); it still lands in the tray."},
             "timestamp": {"type": "int"},
@@ -11901,6 +11907,7 @@
             "jid": {"type": "jid"},
             "mentions": {"type": "bool"},
             "muted": {"type": "bool"},
+            "quiet": {"type": "bool", "doc": "Since 1.3.0. The chat is quiet (`notify set -quiet`)."},
             "until": {"type": "string"}
           }
         }

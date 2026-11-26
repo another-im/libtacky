@@ -56,7 +56,7 @@ if 0 {
             Un-declares a target and sends its disable immediately if ready.
         Mute lists (apush only): an enable for a target whose -options
         carry pushModule or apushEncryptionPublicKey (an apush registration;
-        the hosts set them) also carries two list-multi fields this module
+        the hosts set them) also carries list-multi fields this module
         fills from the account's own notification policy (notify ownLevel:
         chats mute/unmute, synced over https://ns.another.im/mute/0, or a room's
         default of mentions only; a bookmark's XEP-0492 setting only ever
@@ -65,10 +65,13 @@ if 0 {
         apushMuted, one "<bare-jid>" or "<bare-jid> <unix-until>" per chat
         muted entirely, and apushMentionsOnly, one "<room-bare-jid> <nick>"
         per room that alerts on mentions only (our nick there, or the
-        bookmark's), each at most 1000 entries, latest mutes first, and
-        either one left out when it is empty. A caller may not set them
+        bookmark's), and (since 1.3.0, libtacky#57) apushQuiet, one
+        "<bare-jid>", or "<room-bare-jid> <nick>" for a room, per chat that
+        is quiet (notify set -quiet 1: pushed, marked silent unless it
+        mentions us), each at most 1000 entries, latest mutes first, and
+        any one left out when it is empty. A caller may not set them
         itself, but may decline them: set_target -muteLists 0 (default 1)
-        keeps the target's enables free of both fields, now, after every
+        keeps the target's enables free of these fields, now, after every
         reconnect (it is stored with the target) and when the lists change
         (that target is not enabled again then), and is never sent to the
         server itself; the host then filters mutes on the device. When the lists change (a mute, an unmute, a bookmark
@@ -150,7 +153,7 @@ tacky::type tacky_push {
     typevariable STORE_KEY_MUTED_AT muted_at
     # The fields the module fills on an apush target's enable, never the
     # caller's.
-    typevariable MUTE_FIELDS {apushMuted apushMentionsOnly}
+    typevariable MUTE_FIELDS {apushMuted apushMentionsOnly apushQuiet}
     # The fields the server writes itself (mod_apush), never the caller's.
     typevariable SERVER_FIELDS {apushAccount apushResource}
     typevariable MUTE_CAP 1000
@@ -431,8 +434,8 @@ tacky::type tacky_push {
         set multi {}
         if {[IsApush $optList]} {
             if {$lists eq ""} { set lists [$self MuteLists] }
-            foreach var_ $MUTE_FIELDS key {muted mentions} {
-                set vals [dict get $lists $key]
+            foreach var_ $MUTE_FIELDS key {muted mentions quiet} {
+                set vals [dict getdef $lists $key {}]
                 if {[llength $vals]} { lappend multi $var_ $vals }
             }
         }
@@ -607,9 +610,10 @@ tacky::type tacky_push {
             catch {set lists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
         }
         if {[catch {dict get $lists muted}] || [catch {dict get $lists mentions}]} {
-            return [dict create muted {} mentions {}]
+            return [dict create muted {} mentions {} quiet {}]
         }
-        return [dict create muted [dict get $lists muted] mentions [dict get $lists mentions]]
+        return [dict create muted [dict get $lists muted] mentions [dict get $lists mentions] \
+            quiet [dict getdef $lists quiet {}]]
     }
 
     # Declares a target this device wants registered, persistently. Sends its
@@ -796,7 +800,7 @@ tacky::type tacky_push {
         } elseif {[IsApush $optList]} {
             # Declined (-muteLists 0) or a public target: empty lists, so
             # neither field goes out.
-            set lists [dict create muted {} mentions {}]
+            set lists [dict create muted {} mentions {} quiet {}]
         }
         $self SendEnable [dict get $target serviceJid] [dict get $target node] \
             $optList [mymethod OnTargetFlushResult $key $lists] $lists
@@ -876,7 +880,8 @@ tacky::type tacky_push {
         if {!$sent} return
         # Counts only: the lists are JIDs, personal data.
         jlog debug "push: mute lists changed ([llength [dict get $lists muted]]\
-            muted, [llength [dict get $lists mentions]] mentions-only),\
+            muted, [llength [dict get $lists mentions]] mentions-only,\
+            [llength [dict get $lists quiet]] quiet),\
             $sent apush targets enabled again"
     }
 
@@ -908,6 +913,7 @@ tacky::type tacky_push {
         set seen [dict create]
         set muted {}
         set mentions {}
+        set quiet {}
         foreach chat $chats {
             set room [string match {*\?join} $chat]
             set bare [regsub {\?join$} $chat {}]
@@ -930,6 +936,18 @@ tacky::type tacky_push {
             if {$future && ($next eq "" || $until < $next)} { set next $until }
             set at [dict getdef $MutedAt $chat 0]
             switch -- [dict get $eff level] {
+                quiet {
+                    # Pushed, marked silent unless it mentions us: a room
+                    # names our nick there for the server to find one.
+                    set nick ""
+                    if {$room} {
+                        catch {set nick [$client muc my_nick -jid $bare]}
+                        if {$nick eq "" && [dict exists $nicks $bare]} {
+                            set nick [dict get $nicks $bare]
+                        }
+                    }
+                    lappend quiet [list $at [expr {$nick ne "" ? "$bare $nick" : $bare}]]
+                }
                 none {
                     lappend muted [list $at [expr {$future ? "$bare $until" : $bare}]]
                 }
@@ -985,7 +1003,7 @@ tacky::type tacky_push {
             }
         }
         $self ArmUntil $next $now
-        set lists [dict create muted [Latest $muted] mentions [Latest $mentions]]
+        set lists [dict create muted [Latest $muted] mentions [Latest $mentions] quiet [Latest $quiet]]
         $self KeepLists $lists
         return $lists
     }
