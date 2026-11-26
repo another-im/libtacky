@@ -128,6 +128,11 @@ package require sha1
 #   symbol        one glyph the host draws the workspace by
 #   color         a palette name: blue green teal purple pink red orange grey
 #   notify        all | mentions | none: the workspace's own notifications
+#   theme, accent, shape, wallpaper (since 1.3.0): its appearance, applied
+#                 by the host while it is in front -- theme auto | light |
+#                 dark, accent #rrggbb, shape round | rounded | square (the
+#                 avatars'), wallpaper pattern | plain | none | `image URL`
+#                 (an aesgcm:// picture on the personal storage)
 #   auto          what made it: `account <acc>` (one per account) or
 #                 `room <acc> <room>` (one per MUX room joined); set by
 #                 `ensure` alone, kept through `set`
@@ -220,13 +225,17 @@ tacky::type tacky_tags {
         unread     {Unread}      {unread 1}
         groupchats {Group chats} {kind muc}
     }
-    typevariable FILTER_KEYS {accounts auto bot channel chat_accounts chats color domains exclude exclude_accounts groups jid kind muted notify pins room_categories skip_accounts skip_domains skip_types symbol types unread}
+    typevariable FILTER_KEYS {accent accounts auto bot channel chat_accounts chats color domains exclude exclude_accounts groups jid kind muted notify pins room_categories shape skip_accounts skip_domains skip_types symbol theme types unread wallpaper}
     # The workspace keys whose lists travel as one element, values between
     # spaces (since 1.3.0-rc1).
     typevariable WORD_KEYS {domains skip_accounts skip_domains skip_types types}
     typevariable TYPES {people bots groups channels rooms secret}
     typevariable COLORS {blue green teal purple pink red orange grey}
     typevariable NOTIFY {all mentions none}
+    # A workspace's appearance (since 1.3.0): its light or dark, its avatars'
+    # shape (absent: people round, rooms a rounded square, the host's).
+    typevariable THEMES {auto light dark}
+    typevariable SHAPES {round rounded square}
     # The per-chat account lists and the chat list each narrows.
     typevariable PICK_ACCOUNT_KEYS {chat_accounts chats exclude_accounts exclude}
     # The list criteria and the element each value is written as.
@@ -720,6 +729,42 @@ tacky::type tacky_tags {
                         error "tags set: $key takes [join $allowed {, }], got \"$value\""
                     }
                     dict set out $key $value
+                }
+                theme - shape {
+                    set value [string tolower [string trim $value]]
+                    if {$value eq ""} continue
+                    set allowed [expr {$key eq "theme" ? $THEMES : $SHAPES}]
+                    if {$value ni $allowed} {
+                        if {!$strict} continue
+                        error "tags set: $key takes [join $allowed {, }], got \"$value\""
+                    }
+                    dict set out $key $value
+                }
+                accent {
+                    set value [string tolower [string trim $value]]
+                    if {$value eq ""} continue
+                    if {![regexp {^#[0-9a-f]{6}$} $value]} {
+                        if {!$strict} continue
+                        error "tags set: accent takes a colour as #rrggbb, got \"$value\""
+                    }
+                    dict set out accent $value
+                }
+                wallpaper {
+                    # pattern, plain or none; or `image` and the picture's
+                    # aesgcm:// URL on the personal storage (the list is
+                    # sealed to our devices, the key with it).
+                    set value [string trim $value]
+                    if {$value eq ""} continue
+                    set ok [expr {$value in {pattern plain none}}]
+                    if {!$ok && [regexp {^image (\S+)$} $value -> url]} {
+                        set ok [expr {[string length $url] <= 1024
+                            && ![catch {aesgcm_parse $url} parsed] && $parsed ne ""}]
+                    }
+                    if {!$ok} {
+                        if {!$strict} continue
+                        error "tags set: wallpaper takes pattern, plain, none or \"image aesgcm://...\", got \"$value\""
+                    }
+                    dict set out wallpaper $value
                 }
                 auto {
                     set value [NormAuto $value]

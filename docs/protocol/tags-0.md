@@ -77,6 +77,9 @@ other devices through each account's node.
   newer list whole; a tag it removes comes back from a device that merges
   (nothing is lost), and a tag it never saw is kept by the merge. A tag
   without `ts` counts as changed at its list's stamp.
+- Since 1.3.0 a workspace's appearance (§3d): new children of `<tag/>`
+  (`theme`, `accent`, `shape`, `wallpaper`); an older version keeps them
+  as unknown criteria (written back as they came) and ignores them.
 - Since 1.3.0-rc4 the category rules (§3b): a new child of `<tag/>`,
   `room_categories`, one element with text. An older version keeps it as
   an unknown criterion (written back as it came) and ignores it when
@@ -324,6 +327,40 @@ Default, a tag of every chat of every account:
   away. `ensure` and `dismiss` refuse `-auto default`; `set` keeps the key.
 - The name is `Default`; a host may draw that name in the user's language
   until the user renames it.
+
+### 3d. Appearance (since 1.3.0)
+
+A workspace may carry its own look, which a host applies while it is in
+front. Each key is one element, its text the value; each absent is the
+host's own.
+
+```xml
+<tag id='t6d02e7c4' name='Work'>
+  <accent>#c9a0dc</accent>
+  <shape>rounded</shape>
+  <theme>dark</theme>
+  <wallpaper>image aesgcm://storage.example.com/f/9c1e/w.jpg#0a0a...abab</wallpaper>
+</tag>
+```
+
+- `theme`: `auto` (the system's light or dark), `light` or `dark`.
+- `accent`: `#rrggbb`, lower-case: the host's accent while the workspace
+  is in front, its outgoing bubbles' with it.
+- `shape`: `round`, `rounded` or `square`, every avatar the workspace
+  shows. Absent, the host's default (another.im: people round, rooms a
+  rounded square).
+- `wallpaper`: `pattern`, `plain`, `none`, or `image`, a space and the
+  picture's `aesgcm://` URL (XEP-0454) on the account's personal storage
+  ([storage-0.md](storage-0.md)), which the host uploads encrypted
+  (`file upload -encrypt 1 -personal 1`) and every device fetches by that
+  URL; the key rides in the URL, and the list is sealed to the account's
+  own devices.
+- None of them is a criterion: matching ignores them.
+- A host draws a chat from the first of: the chat's own style
+  ([chatstyle-0.md](chatstyle-0.md)), the workspace's appearance, its own.
+  An account's colour (chatstyle-0 `color`) is no part of that chain.
+- An older version keeps each as an unknown criterion's text and writes it
+  back as it came.
 
 ## 4. Node and configuration
 

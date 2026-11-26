@@ -1009,6 +1009,35 @@ test tags-ws-keys-refused-when-wrong {strict set refuses a kind, colour, notific
         }
     } -result {{1 {tags set: types takes people, bots, groups, channels, rooms, secret, got "gateways"}} {1 {tags set: color takes blue, green, teal, purple, pink, red, orange, grey, got "mauve"}} {1 {tags set: notify takes all, mentions, none, got "loud"}} {1 {tags set: domains takes domains, got "a@b.example"}} {1 {tags set: symbol must be one glyph, got "two words"}}}
 
+test tags-ws-appearance-kept {a workspace's appearance (since 1.3.0): theme, accent, shape and wallpaper kept canonical, an image wallpaper by its aesgcm:// URL; none of them a criterion} \
+    {*}$tags_env -body {
+        set url aesgcm://storage.example.com/f/1/w.jpg#[string repeat ab 12][string repeat cd 32]
+        set f [dict get [tacky tags set -name W -filter [list theme Dark accent #C9A0DC shape Rounded \
+            wallpaper "image $url" chats {a@x.example}]] filter]
+        list [dict get $f theme] [dict get $f accent] [dict get $f shape] \
+            [expr {[dict get $f wallpaper] eq "image $url"}] \
+            [dict get [tacky tags set -name V -filter {wallpaper plain theme auto}] filter]
+    } -result {dark #c9a0dc rounded 1 {theme auto wallpaper plain}}
+
+test tags-ws-appearance-refused-when-wrong {strict set refuses a theme, accent, shape or wallpaper it does not know, a picture that is no aesgcm:// URL among them} \
+    {*}$tags_env -body {
+        lmap f {{theme sepia} {accent red} {shape hexagon} {wallpaper tiles} {wallpaper {image https://x.example/w.jpg}}} {
+            catch {tacky tags set -name X -filter $f}
+        }
+    } -result {1 1 1 1 1}
+
+test tags-ws-appearance-from-another-device {the appearance comes with another device's newer list; a value out of its set is left out, the rest kept} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        set ts [expr {[clock microseconds] + 5000000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other $ts {{tphone002 Home {theme light accent #80cbc4 shape square wallpaper tiles}}}]
+        dict get [tag_get tphone002] filter
+    } -result {accent #80cbc4 shape square theme light}
+
 test tags-ws-chat-type {ChatType: secret, rooms, channels, groups, bots, people} \
     {*}$tags_env -body {
         lmap e {

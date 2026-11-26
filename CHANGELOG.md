@@ -3,6 +3,11 @@
 ## Unreleased
 
 Host-visible
+- A workspace's appearance (tags-0.md §3d): `workspaces set` takes
+  `theme` (`auto`, `light`, `dark`), `accent` (`#rrggbb`), `shape`
+  (`round`, `rounded`, `square`) and `wallpaper` (`pattern`, `plain`,
+  `none`, or `image` and an aesgcm:// URL on the personal storage) in the
+  filter, kept canonical and synced with the list; none is a criterion.
 - Profile styles (`https://ns.another.im/profile-style/0`,
   docs/protocol/profile-style-0.md): module `profilestyle` with `publish`,
   `clear`, `get`, `wallpaper`, `refresh`, `visible`, `invisible` and
