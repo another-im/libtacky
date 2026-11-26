@@ -18,7 +18,9 @@
 #     room we are not a MUC/Sub subscriber of: the server releases a room's
 #     message from our bare JID, which the room takes only from one),
 #     `matrix` (an encrypted Matrix chat, whose Megolm events this device
-#     makes at the send), `unsupported` (no scheduler), `offline` (signed out, and its
+#     makes at the send), `mls` (a room or MUX channel MLS seals: a
+#     scheduler would send what it holds in the clear there; mls-0 §5),
+#     `unsupported` (no scheduler), `offline` (signed out, and its
 #     scheduler not known yet); max_at the latest `at` (now plus the
 #     scheduler's max-horizon).
 # tacky schedule list -acc $acc ?-chat $chat?        -> list of Message
@@ -45,6 +47,14 @@
 # decrypts anything: the row this device holds becomes the history's with
 # its plaintext, and the copy is never decrypted, so no OMEMO key is used
 # twice.
+#
+# MLS (mls-0 §5, since 1.3.0): a scheduler sends the stanza it was handed,
+# outside the room's group, so nothing is scheduled to a room or MUX
+# channel MLS seals (Refusal `mls`), and what waits for a scheduler there
+# when MLS comes on (mls <Status>, <ChannelStatus>, a list read, a submit
+# about to go) is cancelled -- at its scheduler, or dropped here before it
+# reaches one -- and the chat gets a notice, type `schedule_cancelled`
+# with `count` (SealedSweep). Nothing of it goes out in the clear.
 
 tacky::type tacky_schedule {
     typevariable NS https://ns.another.im/schedule/0
@@ -76,6 +86,12 @@ tacky::type tacky_schedule {
     # {chat oid} -> 1 while a <replace/> of this device's (PutChange) is
     # unanswered: a list read meanwhile shows the item as it was.
     variable PutPending {}
+    # {chat oid} -> 1 while a row is being cancelled because MLS seals its
+    # chat (SealedSweep): counted in a notice once, cancelled once.
+    variable Sealing {}
+    # {chat oid} -> 1 once a notice counted it: a cancel the scheduler
+    # refused and tried again later is not told twice.
+    variable Told {}
     # Whether the account has a row in scheduled_message: 1, 0, or "" not
     # known (read on demand). Put sets it, Delete forgets it; Released asks
     # it first, so the archive's results (a catch-up reads hundreds a page)
@@ -90,6 +106,9 @@ tacky::type tacky_schedule {
         # The account's server's disco#info is caps' (asked once a session):
         # read from its answer, never asked again here.
         $client bus subscribe $self caps:<ServerFeatures> [mymethod OnServerFeatures]
+        # MLS coming on in a room or a MUX channel (SealedSweep).
+        $client bus subscribe $self mls:<Status> [mymethod OnMlsStatus]
+        $client bus subscribe $self mls:<ChannelStatus> [mymethod OnMlsStatus]
     }
 
     destructor {
@@ -223,6 +242,7 @@ tacky::type tacky_schedule {
     # Why a chat cannot be scheduled whatever the schedulers say, or "".
     method Refusal {chatJid} {
         if {![catch {$client message PrivateChat $chatJid} p] && $p ne ""} { return secret }
+        if {[$self MlsSeals $chatJid]} { return mls }
         # An encrypted Matrix chat: a Megolm event is made at its send, by
         # this device, and no scheduler can hold one (it went at once,
         # the Matrix audit of 2026-11-02, B15).
@@ -235,6 +255,16 @@ tacky::type tacky_schedule {
         if {[jid resource $chatJid] ne ""} { return pm }
         return ""
     }
+
+    # Whether what is sent to $chatJid (room?join, channel?join) is sealed
+    # by MLS (mls.tcl seals: a room's group, mls/0, or a MUX channel's,
+    # mls/1), including a room whose group is still on its way.
+    method MlsSeals {chatJid} {
+        expr {[string match {*\?join} $chatJid] && [$client has mls]
+            && ![catch {$client mls seals $chatJid} sealed] && $sealed}
+    }
+
+    typevariable MlsRefused "a message to a room or channel MLS seals cannot be scheduled: the scheduler would send it unencrypted"
 
     # -- the sends (message.tcl) ----------------------------------------------
 
@@ -251,6 +281,9 @@ tacky::type tacky_schedule {
         if {$why eq "not_subscribed"} {
             return -code error -errorcode {SCHEDULE NOT_SUBSCRIBED} \
                 "a message to a room is scheduled only while we are its MUC/Sub subscriber"
+        }
+        if {$why eq "mls"} {
+            return -code error -errorcode {SCHEDULE MLS} $MlsRefused
         }
         if {$why ne ""} {
             return -code error -errorcode {SCHEDULE UNSUPPORTED} \
@@ -383,6 +416,7 @@ tacky::type tacky_schedule {
     # body is its url, as message.tcl OnUploaded makes it; an album keeps
     # its caption), its stanza built, and submitted.
     method Prepared {chatJid oid} {
+        if {[$self MlsSeals $chatJid]} { $self SealedSweep [list $chatJid]; return }
         set r [$self Get $chatJid $oid]
         set row [dict get $r msg]
         dict unset row _paths
@@ -501,6 +535,7 @@ tacky::type tacky_schedule {
         set r [$self Get $chatJid $oid]
         if {$r eq "" || [dict get $r state] ne "submitting"} return
         if {[dict exists $Inflight [list $chatJid $oid]]} return
+        if {[$self MlsSeals $chatJid]} { $self SealedSweep [list $chatJid]; return }
         if {$to eq ""} { set to [dict get $r scheduler] }
         if {$to eq ""} {
             set s [$self SchedulerOf $chatJid]
@@ -545,6 +580,15 @@ tacky::type tacky_schedule {
         set r [$self Get $chatJid $oid]
         if {$r eq "" || [dict get $r state] ne "submitting"} return
         set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set sealing [dict exists $Sealing [list $chatJid $oid]]
+        if {$sealing && [xsearch $stanza -get @type] ne "result"} {
+            # MLS came on while it was out, and the scheduler did not take
+            # it: dropped, as SealedSweep drops one never handed over.
+            dict unset Sealing [list $chatJid $oid]
+            $self Delete $chatJid $oid
+            $self Changed $chatJid
+            return
+        }
         if {[xsearch $stanza -get @type] eq "result"} {
             # A result with no <scheduled/> in it: before 2026-11-02 the
             # id was asked of an empty node, which threw out of the IQ
@@ -565,8 +609,15 @@ tacky::type tacky_schedule {
             $db eval {UPDATE scheduled_message SET state = 'scheduled', schedule_id = $id,
                       scheduler = $to, at_us = $at, error = '', changed = $now
                       WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid}
+            if {$sealing} {
+                # MLS came on while it was out: cancelled at once.
+                $self CancelSealed $chatJid $oid $to $id
+                return
+            }
             if {$edited} { $self PutChange $chatJid $oid }
             $self Changed $chatJid
+            # MLS came on and nobody looked yet (SealedSweep counts it).
+            $self SealedSweep [list $chatJid]
             return
         }
         set err [stanza_error $stanza]
@@ -628,6 +679,7 @@ tacky::type tacky_schedule {
         set Info {}
         set Asking {}
         set Inflight {}
+        set Sealing {}
         # Every scheduler this account has rows at, and its own server.
         set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
         set entities [list [$self OwnDomain]]
@@ -639,6 +691,9 @@ tacky::type tacky_schedule {
         foreach e $entities {
             $self Ask $e [mymethod ListAll $e]
         }
+        # What waits for a scheduler in a chat MLS seals now (SealedSweep).
+        $self SealedSweep [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message
+                WHERE account_id = $acc AND state != 'released' AND chat_jid LIKE '%?join'}]
         # Rows never submitted, with no scheduler yet.
         $self SubmitWaiting ""
         set stale [expr {$now - $WaitUs}]
@@ -856,6 +911,9 @@ tacky::type tacky_schedule {
             }
         }
         foreach k [dict keys $touched] { $self Changed $k }
+        # Another device's item, or one this device lost track of, in a
+        # chat MLS seals by now.
+        $self SealedSweep [dict keys $touched]
     }
 
     method StoredStanza {chatJid oid} {
@@ -1100,6 +1158,11 @@ tacky::type tacky_schedule {
         if {[catch {$self Named {*}$args} r]} { Refuse $onerror $r; return }
         set chat [dict get $r chat_jid]
         set oid [dict get $r origin_id]
+        if {[$self MlsSeals $chat]} {
+            $self SealedSweep [list $chat]
+            Refuse $onerror $MlsRefused
+            return
+        }
         set row [dict get $r msg]
         set at [dict getdef $args -at ""]
         set body [dict getdef $args -body ""]
@@ -1287,6 +1350,12 @@ tacky::type tacky_schedule {
         if {[catch {$self Named {*}$args} r]} { Refuse $onerror $r; return }
         set chat [dict get $r chat_jid]
         set oid [dict get $r origin_id]
+        if {[$self MlsSeals $chat]} {
+            # Its release would go through the scheduler, in the clear.
+            $self SealedSweep [list $chat]
+            Refuse $onerror $MlsRefused
+            return
+        }
         if {[dict get $r schedule_id] eq ""} {
             $self Resubmit $r [dict get $r msg] "" [clock microseconds]
             Answer $cmd ""
@@ -1308,5 +1377,90 @@ tacky::type tacky_schedule {
                   AND state != 'released'}
         $self Changed $chat
         Answer $cmd ""
+    }
+
+    # -- MLS (mls-0 §5) ---------------------------------------------------------
+
+    # mls <Status> -jid ROOM, <ChannelStatus> -jid CHANNEL: what waits for a
+    # scheduler in it, if MLS seals it now.
+    method OnMlsStatus {args} {
+        set jid [dict getdef $args -jid ""]
+        if {$jid eq "" || ![$self AnyRows]} return
+        $self SealedSweep [list "[regsub {\?join$} $jid ""]?join"]
+    }
+
+    # What waits for a scheduler in each of $chats that MLS seals now: a row
+    # at its scheduler cancelled there (<cancel/>), one never handed over
+    # dropped here, one whose submit is out cancelled once it is answered
+    # (OnSubmitted); then one notice in the chat, how many. A row is counted
+    # once (Sealing), however often MLS says its status meanwhile.
+    method SealedSweep {chats} {
+        foreach chat $chats {
+            if {![$self MlsSeals $chat]} continue
+            set n 0
+            set touched 0
+            foreach r [$self RowsOf [list $chat] {preparing submitting scheduled failed}] {
+                set oid [dict get $r origin_id]
+                set k [list $chat $oid]
+                if {[dict exists $Sealing $k]} continue
+                if {![dict exists $Told $k]} { incr n; dict set Told $k 1 }
+                set touched 1
+                if {[dict get $r schedule_id] ne ""} {
+                    dict set Sealing $k 1
+                    $self CancelSealed $chat $oid [dict get $r scheduler] [dict get $r schedule_id]
+                } elseif {[dict exists $Inflight $k]} {
+                    dict set Sealing $k 1
+                } else {
+                    $self Delete $chat $oid
+                }
+            }
+            if {$n} {
+                jlog inform "schedule: MLS seals $chat: $n scheduled message(s) cancelled"
+                $self SealedNotice $chat $n
+            }
+            if {$touched} { $self Changed $chat }
+        }
+    }
+
+    method CancelSealed {chat oid scheduler id} {
+        dict set Sealing [list $chat $oid] 1
+        $client iq request -type set -to $scheduler -payload [j cancel -ns $NS -id $id] \
+            -command [mymethod OnSealedCancel $chat $oid]
+    }
+
+    method OnSealedCancel {chat oid answer} {
+        dict unset Sealing [list $chat $oid]
+        if {[xsearch $answer -get @type] eq "result"} {
+            $self Delete $chat $oid
+        } elseif {[dict get [stanza_error $answer] condition] eq "item-not-found"} {
+            # Gone already (released, or cancelled elsewhere): it waits,
+            # hidden, for a copy, as OnCancelled keeps one.
+            set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+            $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
+                      WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
+        } else {
+            # Still at the scheduler: shown failed, and cancelled again at
+            # the next sweep (a status, a sign-in).
+            set text [ErrorText $answer [stanza_error $answer]]
+            jlog warn "schedule: $chat: a scheduled message MLS seals would not cancel: $text"
+            $self Fail $chat $oid mls "MLS is on here and the scheduler would not cancel it ($text); delete it"
+            return
+        }
+        $self Changed $chat
+    }
+
+    # The chat's notice (Message type schedule_cancelled, `count`): never
+    # unread or notified, as every notice tacky writes.
+    method SealedNotice {chat n} {
+        set notice [dict create type schedule_cancelled count $n reason mls]
+        set msg [dict create timestamp [clock microseconds] chat_jid $chat from_jid "" \
+            body "" server_status "" notice $notice]
+        if {[catch {dict get [$client message messagestore store [list $msg]] inserted} inserted]} {
+            jlog warn "schedule: $chat: a notice could not be filed: $inserted"
+            return
+        }
+        if {![llength $inserted]} return
+        $client emit message <New> -jid $chat \
+            -message [lindex [$client message messagestore get ids $chat $inserted] 0]
     }
 }

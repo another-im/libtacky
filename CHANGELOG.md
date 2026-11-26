@@ -19,7 +19,19 @@ Host-visible
   and `upload_slot`'s `encrypt` say 1 there whatever `file_never_plain`
   says, and our own file's row in a room says `mls` from the start.
 
+- `schedule`: a room or MUX channel MLS seals cannot be scheduled
+  (`schedule supported` reason `mls`, a send with `at` refused
+  {SCHEDULE MLS}, `edit` and `send_now` refused there), and a new
+  notice type, `schedule_cancelled` (`count`, `reason` `mls`).
+
 Fixed
+- A message scheduled into a room or MUX channel MLS seals went out in
+  the clear at its time: the server's scheduler sends what it was handed,
+  outside the group. Such a send is now refused, as in a secret chat;
+  what waits for a scheduler there when MLS comes on (at its status, a
+  sign-in's list, a submit about to go, another device's item) is
+  cancelled at the scheduler or dropped before it reaches one, and the
+  chat says how many in a notice. mls-0 §5's limitation is gone.
 - Files sent into a room or a MUX channel MLS seals went up as the chat's
   other settings said -- in the clear with `file_never_plain` off -- and
   their share as a chat without encryption sends it, with no thumbnail.

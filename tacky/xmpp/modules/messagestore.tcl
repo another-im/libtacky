@@ -5615,6 +5615,13 @@ proc NoticeBody {n} {
             }
             return "$who set disappearing messages to [EphemeralSpan $s]"
         }
+        schedule_cancelled {
+            # schedule.tcl SealedSweep (since 1.3.0): MLS came on in a room
+            # or channel, and what waited for its scheduler was cancelled.
+            set k [dict getdef $n count 1]
+            if {$k == 1} { return "A scheduled message was cancelled: it would have been sent unencrypted" }
+            return "$k scheduled messages were cancelled: they would have been sent unencrypted"
+        }
         muc_membership {
             # A members-only room's change in who belongs (muc.tcl,
             # "membership notices"), named by their name there (the
