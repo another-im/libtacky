@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Fixed
+- MLS beside a room (mls/0): our own correction of a message in a room
+  MLS seals leaves the row marked `encryption` `mls`; it was stamped
+  empty, so a host drew the corrected line as not encrypted (interop #39
+  section 11). A correction that waited for the group and went in the
+  clear after `mls disable` loses the mark, as a message does.
+
 ## 1.3.0-rc5 — 2026-11-26
 
 The 1.3 line's fifth release candidate: one Default workspace named

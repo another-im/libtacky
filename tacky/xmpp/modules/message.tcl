@@ -6629,6 +6629,13 @@ tacky::type tacky_message {
         if {$oid eq ""} return
         if {![IsRoomChatJid $chatJid]} { set chatJid $chatJid?join }
         set row [$messagestore rowByOwnId $chatJid $oid]
+        # A correction of ours (edit) is no row of its own: its id is an
+        # alias of the row it corrected, which took its stamp.
+        if {$row eq ""} {
+            set ts [$messagestore resolveTargetTs $chatJid $oid]
+            if {$ts ne ""} { set row [$messagestore rowAt $chatJid $ts] }
+            if {$row ne "" && [dict get $row own_id] eq ""} { set row "" }
+        }
         if {$row eq "" || [dict get $row encryption] ne "mls"} return
         $messagestore setEncryption $chatJid [dict get $row timestamp] ""
         $client emit message <Status> -jid $chatJid \
@@ -11133,8 +11140,8 @@ tacky::type tacky_message {
         } else {
             set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
                 $newBody $readable $editTs \
-                [dict create encryption $encMode sender_fp "" \
-                    omemo_profiles [StanzaProfiles $stanza] \
+                [dict create encryption [$self StoredEncMode $chatJid $msgType $encMode] \
+                    sender_fp "" omemo_profiles [StanzaProfiles $stanza] \
                     columns [dict getdef $contentOpt columns {}] \
                     norevision [expr {[info exists opts(-content)] && $opts(-content) ne ""}]] local]
         }
