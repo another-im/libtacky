@@ -295,12 +295,12 @@ tacky::type tacky_schedule {
                 "no scheduler serves this chat"
         }
         set horizon [expr {$s eq "?" ? $DefaultHorizon : [$self Limit $s max-horizon $DefaultHorizon]}]
-        if {$at > [clock microseconds] + $horizon * 1000000 + $HorizonSlackUs} {
+        if {$at > [tacky::clock microseconds] + $horizon * 1000000 + $HorizonSlackUs} {
             return -code error -errorcode {SCHEDULE TOO_FAR} \
                 "the time is past what the scheduler takes ($horizon seconds ahead)"
         }
         if {$s ne "?"} {
-            set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+            set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
             set perChat [$self Limit $s max-per-chat]
             if {$perChat ne "" && [$db onecolumn {SELECT COUNT(*) FROM scheduled_message
                     WHERE account_id = $acc AND chat_jid = $chatJid AND state != 'released'}] >= $perChat} {
@@ -438,7 +438,7 @@ tacky::type tacky_schedule {
             $self Fail $chatJid $oid encrypt $emsg
             return
         }
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set xml [Serialize $stanza]
         $db eval {UPDATE scheduled_message SET msg = $row, stanza = $xml, state = 'submitting',
                   error = '' WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid}
@@ -449,9 +449,9 @@ tacky::type tacky_schedule {
     # -- the store --------------------------------------------------------------
 
     method Put {chatJid oid at state row stanza} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set silent [expr {[dict getdef $row silent 0] == 1 ? 1 : 0}]
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         $db eval {INSERT OR REPLACE INTO scheduled_message(account_id, chat_jid, origin_id,
                     at_us, state, silent, msg, stanza, created, changed)
                   VALUES ($acc, $chatJid, $oid, $at, $state, $silent, $row, $stanza, $now, $now)}
@@ -470,7 +470,7 @@ tacky::type tacky_schedule {
 
     # A row as a dict of its columns, or "".
     method Get {chatJid oid} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set out ""
         $db eval {SELECT * FROM scheduled_message WHERE account_id = $acc
                   AND chat_jid = $chatJid AND origin_id = $oid} r {
@@ -481,14 +481,14 @@ tacky::type tacky_schedule {
     }
 
     method SetRow {chatJid oid row} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         $db eval {UPDATE scheduled_message SET msg = $row WHERE account_id = $acc
                   AND chat_jid = $chatJid AND origin_id = $oid}
     }
 
     # Every row of the chats in $chats (a list of chat keys), as dicts.
     method RowsOf {chats {states {preparing submitting scheduled failed released}}} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set out {}
         foreach c $chats {
             $db eval {SELECT * FROM scheduled_message WHERE account_id = $acc AND chat_jid = $c
@@ -502,14 +502,14 @@ tacky::type tacky_schedule {
     }
 
     method Delete {chatJid oid} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         $db eval {DELETE FROM scheduled_message WHERE account_id = $acc
                   AND chat_jid = $chatJid AND origin_id = $oid}
         set HasRows ""
     }
 
     method Fail {chatJid oid reason {text ""}} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set error [if {$text ne ""} {string cat $text} else {string cat $reason}]
         $db eval {UPDATE scheduled_message SET state = 'failed', error = $error,
                   changed = $now
@@ -520,7 +520,7 @@ tacky::type tacky_schedule {
 
     # How many of a chat's messages the list shows.
     method Count {chatJid} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         $db onecolumn {SELECT COUNT(*) FROM scheduled_message WHERE account_id = $acc
                        AND chat_jid = $chatJid AND state != 'released'}
     }
@@ -579,7 +579,7 @@ tacky::type tacky_schedule {
         dict unset Inflight [list $chatJid $oid]
         set r [$self Get $chatJid $oid]
         if {$r eq "" || [dict get $r state] ne "submitting"} return
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set sealing [dict exists $Sealing [list $chatJid $oid]]
         if {$sealing && [xsearch $stanza -get @type] ne "result"} {
             # MLS came on while it was out, and the scheduler did not take
@@ -681,7 +681,7 @@ tacky::type tacky_schedule {
         set Inflight {}
         set Sealing {}
         # Every scheduler this account has rows at, and its own server.
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set entities [list [$self OwnDomain]]
         foreach e [$db eval {SELECT DISTINCT scheduler FROM scheduled_message
                              WHERE account_id = $acc AND scheduler != ''}] {
@@ -713,7 +713,7 @@ tacky::type tacky_schedule {
     # origin-id (ListedBy), so it never goes out twice (the audit of
     # 2026-10-26, #4).
     method SubmitWaiting {entity} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set chats [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message
                 WHERE account_id = $acc AND state = 'submitting' AND scheduler = $entity}]
         foreach chat $chats {
@@ -757,7 +757,7 @@ tacky::type tacky_schedule {
                 if {$to ni $withs} { lappend withs $to }
             }
         }
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         foreach c [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message WHERE account_id = $acc
                              AND scheduler = $entity AND state IN ('scheduled', 'failed')}] {
             set w [WireJid $c]
@@ -800,7 +800,7 @@ tacky::type tacky_schedule {
             return
         }
         set keys [list $with $with?join]
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set seen {}
         set touched {}
         foreach item [xsearch $stanza list -ns $NS item] {
@@ -899,7 +899,7 @@ tacky::type tacky_schedule {
         # whose time was ahead lost a released OMEMO message from this
         # device's history). A cancel told by its headline goes at once
         # (OnChanged).
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         foreach k $keys {
             foreach {oid sid} [$db eval {SELECT origin_id, schedule_id FROM scheduled_message
                     WHERE account_id = $acc AND chat_jid = $k AND scheduler = $entity
@@ -945,7 +945,7 @@ tacky::type tacky_schedule {
         set own [$self OwnBare]
         dict set msg ns jabber:client
         dict set msg attrs from $own
-        set ts [expr {[string is wide -strict $oid] ? $oid : [clock microseconds]}]
+        set ts [expr {[string is wide -strict $oid] ? $oid : [tacky::clock microseconds]}]
         set plain $msg
         if {[catch {$client omemo decryptListed $msg} plain] || $plain eq ""} {
             jlog debug "schedule: a listed message not read: $plain"
@@ -1038,7 +1038,7 @@ tacky::type tacky_schedule {
     # moved into the history: the message dict Classify stores, or "".
     method Released {chatJid msgNode ts serverId ownId originId} {
         if {![$self AnyRows]} { return "" }
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set hit ""
         foreach id [list $originId $ownId] {
             if {$id eq ""} continue
@@ -1089,7 +1089,7 @@ tacky::type tacky_schedule {
         }
         set horizon [$self Limit $s max-horizon $DefaultHorizon]
         Answer $cmd [dict create supported 1 \
-            max_at [expr {[clock microseconds] + $horizon * 1000000}] reason ""]
+            max_at [expr {[tacky::clock microseconds] + $horizon * 1000000}] reason ""]
     }
 
     proc Answer {cmd value} {
@@ -1101,7 +1101,7 @@ tacky::type tacky_schedule {
     }
 
     tackymethod list {args} {
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set chat [dict getdef $args -chat ""]
         set chats [expr {$chat eq "" ? [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message
                 WHERE account_id = $acc}] : [list $chat]}]
@@ -1141,7 +1141,7 @@ tacky::type tacky_schedule {
     method Named {args} {
         set chat [dict get $args -chat]
         set ts [dict get $args -timestamp]
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set out ""
         foreach r [$self RowsOf [list $chat] {preparing submitting scheduled failed}] {
             if {[dict get [dict get $r msg] timestamp] == $ts} { set out $r; break }
@@ -1190,7 +1190,7 @@ tacky::type tacky_schedule {
         if {[dict get $r schedule_id] eq "" || [dict get $r state] in {preparing submitting}} {
             # Nothing at a scheduler yet: changed here and submitted again.
             if {[dict get $r state] eq "preparing" && $stanza eq ""} {
-                set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+                set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
                 $db eval {UPDATE scheduled_message SET at_us = $at WHERE account_id = $acc
                           AND chat_jid = $chat AND origin_id = $oid}
                 $self Changed $chat
@@ -1250,7 +1250,7 @@ tacky::type tacky_schedule {
             Refuse $onerror [ErrorText $answer [stanza_error $answer]]
             return
         }
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         if {$stanza ne ""} {
             set xml [Serialize $stanza]
             dict set row _wirekey [WireKey $stanza]
@@ -1269,7 +1269,7 @@ tacky::type tacky_schedule {
     method Resubmit {r row stanza at} {
         set chat [dict get $r chat_jid]
         set oid [dict get $r origin_id]
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         if {$stanza eq ""} {
             set xml [dict get $r stanza]
         } else {
@@ -1303,7 +1303,7 @@ tacky::type tacky_schedule {
         }
         set s [$self SchedulerOf $chat]
         set horizon [expr {$s in {? ""} ? $DefaultHorizon : [$self Limit $s max-horizon $DefaultHorizon]}]
-        if {$at > [clock microseconds] + $horizon * 1000000 + $HorizonSlackUs} {
+        if {$at > [tacky::clock microseconds] + $horizon * 1000000 + $HorizonSlackUs} {
             return -code error -errorcode {SCHEDULE TOO_FAR} \
                 "the time is past what the scheduler takes ($horizon seconds ahead)"
         }
@@ -1333,7 +1333,7 @@ tacky::type tacky_schedule {
             # Gone already: released (a release racing this cancel, send_now
             # elsewhere) or cancelled elsewhere. It waits, hidden, for its
             # copy, as ListedBy keeps an item gone from the list.
-            set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+            set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
             $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
                       WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
         } else {
@@ -1357,7 +1357,7 @@ tacky::type tacky_schedule {
             return
         }
         if {[dict get $r schedule_id] eq ""} {
-            $self Resubmit $r [dict get $r msg] "" [clock microseconds]
+            $self Resubmit $r [dict get $r msg] "" [tacky::clock microseconds]
             Answer $cmd ""
             return
         }
@@ -1371,7 +1371,7 @@ tacky::type tacky_schedule {
             Refuse $onerror [ErrorText $answer [stanza_error $answer]]
             return
         }
-        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
                   WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid
                   AND state != 'released'}
@@ -1435,7 +1435,7 @@ tacky::type tacky_schedule {
         } elseif {[dict get [stanza_error $answer] condition] eq "item-not-found"} {
             # Gone already (released, or cancelled elsewhere): it waits,
             # hidden, for a copy, as OnCancelled keeps one.
-            set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+            set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
             $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
                       WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
         } else {
@@ -1453,7 +1453,7 @@ tacky::type tacky_schedule {
     # unread or notified, as every notice tacky writes.
     method SealedNotice {chat n} {
         set notice [dict create type schedule_cancelled count $n reason mls]
-        set msg [dict create timestamp [clock microseconds] chat_jid $chat from_jid "" \
+        set msg [dict create timestamp [tacky::clock microseconds] chat_jid $chat from_jid "" \
             body "" server_status "" notice $notice]
         if {[catch {dict get [$client message messagestore store [list $msg]] inserted} inserted]} {
             jlog warn "schedule: $chat: a notice could not be filed: $inserted"

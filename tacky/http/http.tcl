@@ -117,6 +117,7 @@
 # tacky::core::net::http <code> <NAME>} until then.
 
 package require Tcl 9.0
+package require tacky::core::clock
 package provide tacky::http 0.2
 
 namespace eval ::tacky::http {
@@ -242,7 +243,7 @@ proc ::tacky::http::close {handle} {
     variable Hactive
     CheckHandle $handle
     dict for {id t} $Hactive($handle) { Discard $t }
-    if {$Hwake($handle) ne ""} { after cancel $Hwake($handle) }
+    if {$Hwake($handle) ne ""} { tacky::clock after cancel $Hwake($handle) }
     unset Hcmd($handle) Htls($handle) Hqueue($handle) Hwake($handle) Hactive($handle)
     return
 }

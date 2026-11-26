@@ -808,7 +808,7 @@ tacky::type tacky_jinglefile {
             return [list failed "the envelope carries a body"]
         }
         set t [dict get $env time]
-        if {$t eq "" || abs($t - [clock seconds]) > $JET2_TIME_SKEW} {
+        if {$t eq "" || abs($t - [tacky::clock seconds]) > $JET2_TIME_SKEW} {
             return [list failed "the envelope's time is not within [expr {$JET2_TIME_SKEW / 60}] minutes of now"]
         }
         set secrets [lmap c [dict get $kt content] {
@@ -1190,7 +1190,7 @@ tacky::type tacky_jinglefile {
         # (`file accept`). An HTTP file's auto-download is another path.
         dict set Sessions $sid state offered
         dict set Sessions $sid offer_timer \
-            [after [$self OfferTtlMs] [mymethod OnOfferExpired $sid]]
+            [tacky::clock after [$self OfferTtlMs] [mymethod OnOfferExpired $sid]]
     }
 
     # Whether one more incoming session from $from fits under
@@ -1287,7 +1287,7 @@ tacky::type tacky_jinglefile {
 
     method Accept {sid} {
         set s [dict get $Sessions $sid]
-        catch {after cancel [dict get $s offer_timer]}
+        catch {tacky::clock after cancel [dict get $s offer_timer]}
         dict set Sessions $sid offer_timer ""
         dict set Sessions $sid state connecting
         # The transfer is under way from the user's tap on (since 1.2.18):
@@ -1808,7 +1808,7 @@ tacky::type tacky_jinglefile {
     # the server's copy. Another of our devices, which never saw the
     # first, is not protected by this (docs/proposals/jet-omemo-2.md §8).
     method SeenInitiate {sid from {remember 1}} {
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set key "$sid|[jid norm $from]"
         set seen 0
         set kept {}
@@ -2274,7 +2274,7 @@ tacky::type tacky_jinglefile {
         }
         if {[catch {$self SealTransport $sid $transportNode} sealed opts]} {
             if {[dict get $opts -errorcode] eq "TACKY_OMEMO_NOT_READY" && $tries > 0} {
-                after $SEAL_WAIT_STEP_MS \
+                tacky::clock after $SEAL_WAIT_STEP_MS \
                     [mymethod WithSealed $sid $transportNode $cont [expr {$tries - 1}]]
                 return
             }
@@ -2649,7 +2649,7 @@ tacky::type tacky_jinglefile {
         catch {close $Fd($sid)}
         unset -nocomplain Fd($sid)
         dict set Sessions $sid state flushing
-        dict set Sessions $sid done_timer [after $DONE_GRACE_MS [mymethod OnDoneGrace $sid]]
+        dict set Sessions $sid done_timer [tacky::clock after $DONE_GRACE_MS [mymethod OnDoneGrace $sid]]
         if {[dict get $Sessions $sid transport] eq "socks5"
                 && [dict get $Sessions $sid s5b_chan] ne ""} {
             $self S5bHalfClose $sid [dict get $Sessions $sid s5b_chan]
@@ -2765,7 +2765,7 @@ tacky::type tacky_jinglefile {
         if {$verdict eq "unknown" && [dict get $s jet]} { set verdict ok }
         switch -- $verdict {
             ok {
-                catch {after cancel [dict get $s verify_timer]}
+                catch {tacky::clock after cancel [dict get $s verify_timer]}
                 $self Received $sid
             }
             mismatch {
@@ -2776,7 +2776,7 @@ tacky::type tacky_jinglefile {
                     $self Received $sid 0
                 } elseif {[dict get $s verify_timer] eq ""} {
                     dict set Sessions $sid verify_timer \
-                        [after $CHECKSUM_WAIT_MS [mymethod OnChecksumWait $sid]]
+                        [tacky::clock after $CHECKSUM_WAIT_MS [mymethod OnChecksumWait $sid]]
                 }
             }
         }
@@ -2846,7 +2846,7 @@ tacky::type tacky_jinglefile {
         set s [dict get $Sessions $sid]
         dict set Sessions $sid state done
         foreach t {done_timer timer} {
-            catch {after cancel [dict get $s $t]}
+            catch {tacky::clock after cancel [dict get $s $t]}
         }
         set hash [$self WireHash $sid [dict get $s path]]
         set url [p2p_url $hash [dict get $s name]]
@@ -2857,7 +2857,7 @@ tacky::type tacky_jinglefile {
             $self Teardown $sid
         } else {
             dict set Sessions $sid cmd ""
-            dict set Sessions $sid term_timer [after $TERMINATE_WAIT_MS [mymethod OnTerminateWait $sid]]
+            dict set Sessions $sid term_timer [tacky::clock after $TERMINATE_WAIT_MS [mymethod OnTerminateWait $sid]]
         }
         if {$cmd ne ""} { {*}$cmd ok $url $sid [dict get $s peer] }
     }
@@ -3101,7 +3101,7 @@ tacky::type tacky_jinglefile {
         dict set Sessions $sid s5b_dst_ours [::tacky_s5b::dstaddr $ssid $me $peer]
         dict set Sessions $sid s5b_dst_theirs [::tacky_s5b::dstaddr $ssid $peer $me]
         dict set Sessions $sid s5b_gather [dict create addrs 0 proxies 0 action $action \
-            timer [after $S5B_GATHER_MS [mymethod S5bGathered $sid $gen 1]]]
+            timer [tacky::clock after $S5B_GATHER_MS [mymethod S5bGathered $sid $gen 1]]]
         if {$route eq ""} {
             $s5b local_addresses [mymethod S5bOnAddrs $sid $gen]
         } else {
@@ -3181,7 +3181,7 @@ tacky::type tacky_jinglefile {
         set g [dict get $Sessions $sid s5b_gather]
         if {$g eq ""} return
         if {!$force && !([dict get $g addrs] && [dict get $g proxies])} return
-        catch {after cancel [dict get $g timer]}
+        catch {tacky::clock after cancel [dict get $g timer]}
         dict set Sessions $sid s5b_gather ""
         set s [dict get $Sessions $sid]
         set node [$self S5bTransportNode $sid]
@@ -3536,7 +3536,7 @@ tacky::type tacky_jinglefile {
         set s [dict get $Sessions $sid]
         if {[dict get $s s5b_gen] == 0 && [dict get $s s5b_chan] eq ""} return
         set g [dict get $s s5b_gather]
-        if {$g ne ""} { catch {after cancel [dict get $g timer]} }
+        if {$g ne ""} { catch {tacky::clock after cancel [dict get $g timer]} }
         if {$s5b ne ""} {
             if {[dict get $s s5b_dial] ne ""} { $s5b cancel [dict get $s s5b_dial] }
             if {[dict get $s s5b_dst_ours] ne ""} { $s5b unlisten [dict get $s s5b_dst_ours] }
@@ -3810,7 +3810,7 @@ tacky::type tacky_jinglefile {
         if {![dict exists $Sessions $sid]} return
         set s [dict get $Sessions $sid]
         foreach t {timer offer_timer done_timer verify_timer term_timer} {
-            catch {after cancel [dict get $s $t]}
+            catch {tacky::clock after cancel [dict get $s $t]}
         }
         catch {close $Fd($sid)}
         unset -nocomplain Fd($sid)
@@ -3832,7 +3832,7 @@ tacky::type tacky_jinglefile {
         }
         dict unset Sessions $sid
         if {[dict exists $RowBySid $sid]} {
-            after $ROW_MEMORY_MS [mymethod ForgetRow $sid]
+            tacky::clock after $ROW_MEMORY_MS [mymethod ForgetRow $sid]
         }
     }
 
@@ -3982,7 +3982,7 @@ tacky::type tacky_jinglefile {
     # the file goes by upload (OnUnanswered).
     method ArmOfferWait {sid} {
         $self CancelConnectTimer $sid
-        dict set Sessions $sid timer [after [$self OfferWaitMs] [mymethod OnOfferUnanswered $sid]]
+        dict set Sessions $sid timer [tacky::clock after [$self OfferWaitMs] [mymethod OnOfferUnanswered $sid]]
     }
 
     method OfferWaitMs {} {
@@ -4008,12 +4008,12 @@ tacky::type tacky_jinglefile {
 
     method ArmConnectTimer {sid} {
         $self CancelConnectTimer $sid
-        dict set Sessions $sid timer [after $CONNECT_TIMEOUT_MS [mymethod OnConnectTimeout $sid]]
+        dict set Sessions $sid timer [tacky::clock after $CONNECT_TIMEOUT_MS [mymethod OnConnectTimeout $sid]]
     }
 
     method CancelConnectTimer {sid} {
         if {![dict exists $Sessions $sid]} return
-        catch {after cancel [dict get $Sessions $sid timer]}
+        catch {tacky::clock after cancel [dict get $Sessions $sid timer]}
         dict set Sessions $sid timer ""
     }
 
@@ -4021,7 +4021,7 @@ tacky::type tacky_jinglefile {
     # every byte that moves (Progress) re-arms it.
     method ArmStallTimer {sid} {
         $self CancelConnectTimer $sid
-        dict set Sessions $sid timer [after $STALL_TIMEOUT_MS [mymethod OnStall $sid]]
+        dict set Sessions $sid timer [tacky::clock after $STALL_TIMEOUT_MS [mymethod OnStall $sid]]
     }
 
     method OnStall {sid} {

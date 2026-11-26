@@ -353,14 +353,14 @@ tacky::type::macro livekit_engine {ns} {
 
     method ArmTick {jid} {
         set t [dict get $Sess $jid tick]
-        if {$t ne ""} { after cancel $t }
-        dict set Sess $jid tick [after [V TICK_MS] [mymethod Tick $jid [dict get $Sess $jid gen_n]]]
+        if {$t ne ""} { tacky::clock after cancel $t }
+        dict set Sess $jid tick [tacky::clock after [V TICK_MS] [mymethod Tick $jid [dict get $Sess $jid gen_n]]]
     }
 
     method Tick {jid n} {
         if {![$self Current $jid $n]} return
         dict set Sess $jid tick ""
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set s [dict get $Sess $jid]
         if {[dict get $s lk] ne ""} {
             foreach e [$self Lk session tick [dict get $s lk] $now] { $self OnLk $jid $e }
@@ -389,7 +389,7 @@ tacky::type::macro livekit_engine {ns} {
             return
         }
         if {[dict get $s resume] ne ""} return
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set lost [dict get $s lost_at]
         if {$lost eq ""} {
             set lost $now
@@ -406,7 +406,7 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid state resuming
         $self Touch $jid
         jlog inform "[$self LogTag]: $jid's SFU connection lost ($why); resuming in $delay ms"
-        dict set Sess $jid resume [after $delay [mymethod Resume $jid [dict get $s gen_n]]]
+        dict set Sess $jid resume [tacky::clock after $delay [mymethod Resume $jid [dict get $s gen_n]]]
     }
 
     method Resume {jid n} {
@@ -574,7 +574,7 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid state joined
         dict set Sess $jid tries 0
         dict set Sess $jid lost_at ""
-        dict set Sess $jid since [clock microseconds]
+        dict set Sess $jid since [tacky::clock microseconds]
         $self SessJoined $jid
         $self OnParticipants $jid [dict getdef $e participants {}]
         $client emit groupcall <Joined> -jid $jid -chat [$self ChatOf $jid] -kind [$self Kind $jid] \
@@ -699,7 +699,7 @@ tacky::type::macro livekit_engine {ns} {
                 return
             }
             dict set Sess $jid held [linsert [dict get $Sess $jid held] end \
-                [list [expr {[clock milliseconds] + [V HOLD_MS]}] $ev]]
+                [list [expr {[tacky::clock milliseconds] + [V HOLD_MS]}] $ev]]
             return
         }
         $self PlayTrack $jid $ev $identity
@@ -736,7 +736,7 @@ tacky::type::macro livekit_engine {ns} {
                 -mid [dict getdef $ev mid ""]]} return
         if {[dict get $Sess $jid e2ee] eq "transform" && ![dict exists [dict get $Sess $jid got_keys] $identity]
                 && ![dict exists [dict get $Sess $jid key_wait] $identity]} {
-            dict set Sess $jid key_wait $identity [clock milliseconds]
+            dict set Sess $jid key_wait $identity [tacky::clock milliseconds]
         }
         dict set Sess $jid track_ids $track $identity
         if {[dict get $ev kind] eq "audio"} {
@@ -979,7 +979,7 @@ tacky::type::macro livekit_engine {ns} {
         set held [dict get $Sess $jid held]
         if {![llength $held]} return
         dict set Sess $jid held {}
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         foreach h $held {
             lassign $h deadline ev
             if {![dict exists $Sess $jid] || [dict get $Sess $jid pcs] eq ""} return
@@ -1216,7 +1216,7 @@ tacky::type::macro livekit_engine {ns} {
         set s [dict get $Sess $jid]
         set timers [expr {$rejoin ? {resume tick} : {restart refresh resume tick}}]
         foreach t $timers {
-            if {[dict get $s $t] ne ""} { after cancel [dict get $s $t] }
+            if {[dict get $s $t] ne ""} { tacky::clock after cancel [dict get $s $t] }
             dict set Sess $jid $t ""
         }
         if {[dict get $s ws] ne ""} { catch {[dict get $s ws] close} }
@@ -1257,7 +1257,7 @@ tacky::type::macro livekit_engine {ns} {
             dict set Sess $jid $k {}
         }
         if {[dict exists $Sess $jid audio_sids]} { dict set Sess $jid audio_sids {} }
-        if {[dict get $s level_timer] ne ""} { after cancel [dict get $s level_timer] }
+        if {[dict get $s level_timer] ne ""} { tacky::clock after cancel [dict get $s level_timer] }
         dict set Sess $jid level_timer ""
         dict set Sess $jid level_sent ""
         # A full rejoin comes back without our shared screen: said so.
@@ -1574,7 +1574,7 @@ tacky::type::macro livekit_engine {ns} {
             }
         }
         if {[dict get $Sess $jid level_timer] eq ""} {
-            dict set Sess $jid level_timer [after [V LEVEL_MS] [mymethod SayLevels $jid [dict get $Sess $jid gen_n]]]
+            dict set Sess $jid level_timer [tacky::clock after [V LEVEL_MS] [mymethod SayLevels $jid [dict get $Sess $jid gen_n]]]
         }
     }
 
@@ -1743,7 +1743,7 @@ tacky::type::macro livekit_engine {ns} {
 
     method Touch {jid} {
         if {[dict exists $Dirty $jid]} return
-        dict set Dirty $jid [after idle [mymethod FlushState $jid]]
+        dict set Dirty $jid [tacky::clock after idle [mymethod FlushState $jid]]
     }
 
     method FlushState {jid} {

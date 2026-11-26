@@ -59,7 +59,7 @@ tacky::type tacky_chats {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        catch {after cancel $AfterToken}
+        catch {tacky::clock after cancel $AfterToken}
     }
 
     method OnInserted {args} {
@@ -85,8 +85,8 @@ tacky::type tacky_chats {
         dict set MaxTimestamps $chat_jid $timestamp
 
         dict set PendingEmits $chat_jid 1
-        after cancel $AfterToken
-        set AfterToken [after idle [mymethod FlushEmits]]
+        tacky::clock after cancel $AfterToken
+        set AfterToken [tacky::clock after idle [mymethod FlushEmits]]
         return ""
     }
 
@@ -197,12 +197,12 @@ tacky::type tacky_chats {
         $client write $stanza
         $self LoadShared $chat
         set prev [dict getdef [dict getdef $SharedPins $chat {}] $target ""]
-        dict set SharedOut $oid [list $chat $target $prev [jid norm [jid bare $toJid]] [clock microseconds]]
+        dict set SharedOut $oid [list $chat $target $prev [jid norm [jid bare $toJid]] [tacky::clock microseconds]]
         if {[dict size $SharedOut] > 32} {
             set SharedOut [dict remove $SharedOut [lindex [dict keys $SharedOut] 0]]
         }
         $self ApplySharedPin $chat [dict create verdict sharedpin \
-            timestamp [clock microseconds] clock local target_id $target action $action \
+            timestamp [tacky::clock microseconds] clock local target_id $target action $action \
             marker_id $oid by [$self OwnLabel $chat] own 1]
         $self SharedList $chat
     }
@@ -215,7 +215,7 @@ tacky::type tacky_chats {
         lassign [dict get $SharedOut $id] chat target prev to sent
         if {[catch {jid norm [jid bare $from]} f] || $f ne $to} return
         dict unset SharedOut $id
-        if {[clock microseconds] - $sent > $SHARED_BOUNCE_US} return
+        if {[tacky::clock microseconds] - $sent > $SHARED_BOUNCE_US} return
         $self LoadShared $chat
         set pins [dict getdef $SharedPins $chat {}]
         if {![dict exists $pins $target] || [dict get $pins $target marker] ne $id} return

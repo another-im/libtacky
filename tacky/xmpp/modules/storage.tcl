@@ -1323,7 +1323,7 @@ tacky::type tacky_storage {
         set busy [$options(-owner) MainTierBusy]
         if {$busy ne ""} {
             if {$CloseMainTimer eq ""} {
-                set CloseMainTimer [after $CLOSE_MAIN_RETRY_MS [mymethod CloseMainCheck]]
+                set CloseMainTimer [tacky::clock after $CLOSE_MAIN_RETRY_MS [mymethod CloseMainCheck]]
             }
             return [dict create closed 0 pending $busy]
         }
@@ -1342,7 +1342,7 @@ tacky::type tacky_storage {
 
     method CancelCloseMain {} {
         if {$CloseMainTimer ne ""} {
-            after cancel $CloseMainTimer
+            tacky::clock after cancel $CloseMainTimer
             set CloseMainTimer ""
         }
     }

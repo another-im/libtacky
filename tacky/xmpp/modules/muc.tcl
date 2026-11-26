@@ -436,21 +436,21 @@ tacky::type tacky_muc {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
-        foreach r [array names PeopleDue] { after cancel $PeopleDue($r) }
-        foreach r [array names AbsentSaveDue] { after cancel $AbsentSaveDue($r) }
-        foreach r [array names PeopleFetchDue] { after cancel $PeopleFetchDue($r) }
+        foreach t [array names JoinTimers] { tacky::clock after cancel $JoinTimers($t) }
+        foreach r [array names PeopleDue] { tacky::clock after cancel $PeopleDue($r) }
+        foreach r [array names AbsentSaveDue] { tacky::clock after cancel $AbsentSaveDue($r) }
+        foreach r [array names PeopleFetchDue] { tacky::clock after cancel $PeopleFetchDue($r) }
         foreach r [array names Leaving] { $self LeavesDrop $r }
-        foreach r [array names Snapshot] { after cancel [dict get $Snapshot($r) timer] }
-        if {$PingTimer ne ""} { after cancel $PingTimer }
-        after cancel $ResumePings
-        after cancel $StaleTimer
-        after cancel $RejoinTimer
-        after cancel $OwnDue
-        after cancel $OwnIdleDue
-        foreach r [array names InfoRetryTimers] { after cancel $InfoRetryTimers($r) }
-        dict for {- t} $HeldSendTimers { after cancel $t }
-        dict for {- t} $ReflectChecks { after cancel $t }
+        foreach r [array names Snapshot] { tacky::clock after cancel [dict get $Snapshot($r) timer] }
+        if {$PingTimer ne ""} { tacky::clock after cancel $PingTimer }
+        tacky::clock after cancel $ResumePings
+        tacky::clock after cancel $StaleTimer
+        tacky::clock after cancel $RejoinTimer
+        tacky::clock after cancel $OwnDue
+        tacky::clock after cancel $OwnIdleDue
+        foreach r [array names InfoRetryTimers] { tacky::clock after cancel $InfoRetryTimers($r) }
+        dict for {- t} $HeldSendTimers { tacky::clock after cancel $t }
+        dict for {- t} $ReflectChecks { tacky::clock after cancel $t }
     }
 
     method OnDisconnect {args} {
@@ -466,7 +466,7 @@ tacky::type tacky_muc {
             }
         }
         array unset Abandoned *
-        after cancel $RejoinTimer
+        tacky::clock after cancel $RejoinTimer
         set RejoinTimer ""
         $self CancelPingTimer
         foreach room [array names JoinCallbacks] {
@@ -486,9 +486,9 @@ tacky::type tacky_muc {
         array unset ReservedRefused *
         set ServiceFound 0
         set ServiceJid ""
-        dict for {- t} $ReflectChecks { after cancel $t }
+        dict for {- t} $ReflectChecks { tacky::clock after cancel $t }
         set ReflectChecks {}
-        foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
+        foreach t [array names JoinTimers] { tacky::clock after cancel $JoinTimers($t) }
         array unset JoinTimers *
         array unset JoinArmedAt *
         # A subscribed room's subject outlives the stream (the service tells
@@ -548,7 +548,7 @@ tacky::type tacky_muc {
         if {[dict size $GuestRooms]} {
             set again $GuestRooms
             set GuestRooms {}
-            after idle [list apply {{self again} {
+            tacky::clock after idle [list apply {{self again} {
                 dict for {room v} $again { $self GuestRejoin $room {*}$v }
             }} $self $again]
         }
@@ -568,7 +568,7 @@ tacky::type tacky_muc {
         array unset ReservedNick *
         array unset ReservedAsked *
         array unset ReservedRefused *
-        after cancel $RejoinTimer
+        tacky::clock after cancel $RejoinTimer
         set RejoinTimer ""
         set actions {}
         set sends {}
@@ -596,8 +596,8 @@ tacky::type tacky_muc {
             }
             if {$back} {
                 lappend HeldSends($room) $node
-                after cancel [dict getdef $HeldSendTimers $room ""]
-                dict set HeldSendTimers $room [after $HeldSendMs [mymethod FlushHeldSends $room]]
+                tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
+                dict set HeldSendTimers $room [tacky::clock after $HeldSendMs [mymethod FlushHeldSends $room]]
             } else {
                 lappend actions [list send $room $node]
             }
@@ -623,7 +623,7 @@ tacky::type tacky_muc {
             }
         }
         if {[llength $actions]} {
-            set RejoinTimer [after idle [mymethod Rejoin $StreamSerial $actions]]
+            set RejoinTimer [tacky::clock after idle [mymethod Rejoin $StreamSerial $actions]]
         }
         set stale {}
         foreach roomJid [array names Rooms] {
@@ -632,8 +632,8 @@ tacky::type tacky_muc {
             }
         }
         if {$stale eq ""} return
-        after cancel $StaleTimer
-        set StaleTimer [after idle [mymethod LeaveStale $stale]]
+        tacky::clock after cancel $StaleTimer
+        set StaleTimer [tacky::clock after idle [mymethod LeaveStale $stale]]
     }
 
     # What to do with one held join (OnFreshStream): {resend room serial
@@ -713,7 +713,7 @@ tacky::type tacky_muc {
     # self-presence on this session, or when HeldSendMs passed without one
     # (the room refuses then, and the rows fail as they did unheld).
     method FlushHeldSends {room} {
-        after cancel [dict getdef $HeldSendTimers $room ""]
+        tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
         dict unset HeldSendTimers $room
         if {![info exists HeldSends($room)]} return
         set nodes $HeldSends($room)
@@ -789,14 +789,14 @@ tacky::type tacky_muc {
         if {$OwnOwed} { $self OwnChanged }
         # A nick change written while the link was down has only now
         # reached the room: the self-ping's wait for its answer starts now.
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         foreach roomJid [array names Rooms] {
             if {[dict get $Rooms($roomJid) nickTo] ne ""} {
                 dict set Rooms($roomJid) nickSince $now
             }
         }
-        after cancel $ResumePings
-        set ResumePings [after idle [mymethod PingAfterResume]]
+        tacky::clock after cancel $ResumePings
+        set ResumePings [tacky::clock after idle [mymethod PingAfterResume]]
     }
 
     method PingAfterResume {} {
@@ -812,9 +812,9 @@ tacky::type tacky_muc {
     # The room was heard from: the next ping waits a full PingIdleMs.
     method Touch {roomJid} {
         if {![info exists Rooms($roomJid)]} return
-        set Heard($roomJid) [clock microseconds]
+        set Heard($roomJid) [tacky::clock microseconds]
         dict set Rooms($roomJid) nextPing \
-            [expr {[clock milliseconds] + $PingIdleMs}]
+            [expr {[tacky::clock milliseconds] + $PingIdleMs}]
     }
 
     # Since when we may have missed the room's traffic: the last time it
@@ -833,7 +833,7 @@ tacky::type tacky_muc {
                 || [dict get $Rooms($roomJid) pinging]} return
         if {[info exists Hidden($roomJid)]} return
         if {[catch {$client iq IsLive} live] || !$live} return
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {$now - [dict getdef $HintPinged $roomJid -$PingRetryMs] < $PingRetryMs} return
         dict set HintPinged $roomJid $now
         jlog inform "$roomJid: $why; asking the room whether we are in"
@@ -858,8 +858,8 @@ tacky::type tacky_muc {
         if {[catch {jid norm [jid bare $to]} roomJid]} return
         if {![info exists Rooms($roomJid)] || ![dict get $Rooms($roomJid) joined]} return
         if {[dict exists $ReflectChecks $roomJid]} return
-        dict set ReflectChecks $roomJid [after $ReflectWaitMs [mymethod CheckReflected \
-            $roomJid [dict get $Rooms($roomJid) serial] [clock microseconds]]]
+        dict set ReflectChecks $roomJid [tacky::clock after $ReflectWaitMs [mymethod CheckReflected \
+            $roomJid [dict get $Rooms($roomJid) serial] [tacky::clock microseconds]]]
     }
 
     method CheckReflected {roomJid serial since} {
@@ -873,12 +873,12 @@ tacky::type tacky_muc {
 
     method EnsurePingTimer {} {
         if {$PingTimer ne ""} return
-        set PingTimer [after $PingTickMs [mymethod PingTick]]
+        set PingTimer [tacky::clock after $PingTickMs [mymethod PingTick]]
     }
 
     method CancelPingTimer {} {
         if {$PingTimer ne ""} {
-            after cancel $PingTimer
+            tacky::clock after cancel $PingTimer
             set PingTimer ""
         }
     }
@@ -894,7 +894,7 @@ tacky::type tacky_muc {
     # them (OnResumed). The review of 2026-11-07, A-M1.
     method PingTick {} {
         set PingTimer ""
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set any 0
         set live [$client iq IsLive]
         foreach roomJid [array names Rooms] {
@@ -916,7 +916,7 @@ tacky::type tacky_muc {
         if {[dict get $Rooms($roomJid) pinging]} return
         set since [dict get $Rooms($roomJid) nickSince]
         if {[dict get $Rooms($roomJid) nickTo] ne ""
-                && [clock milliseconds] - $since < $PingRetryMs} {
+                && [tacky::clock milliseconds] - $since < $PingRetryMs} {
             jlog debug "$roomJid: self-ping waits for our nick change"
             dict set Rooms($roomJid) pingOwed 1
             set due [expr {$since + $PingRetryMs}]
@@ -991,7 +991,7 @@ tacky::type tacky_muc {
                 # Transient; do not declare the room lost over a network
                 # blip the server itself couldn't resolve. Ask again soon.
                 dict set Rooms($roomJid) nextPing \
-                    [expr {[clock milliseconds] + $PingRetryMs}]
+                    [expr {[tacky::clock milliseconds] + $PingRetryMs}]
                 $self EnsurePingTimer
             }
             default {
@@ -1121,8 +1121,8 @@ tacky::type tacky_muc {
         set tries [dict getdef $Rooms($roomJid) infoTries 0]
         if {$tries >= [llength $InfoRetryMs]} return
         dict set Rooms($roomJid) infoTries [expr {$tries + 1}]
-        after cancel [expr {[info exists InfoRetryTimers($roomJid)] ? $InfoRetryTimers($roomJid) : ""}]
-        set InfoRetryTimers($roomJid) [after [lindex $InfoRetryMs $tries] \
+        tacky::clock after cancel [expr {[info exists InfoRetryTimers($roomJid)] ? $InfoRetryTimers($roomJid) : ""}]
+        set InfoRetryTimers($roomJid) [tacky::clock after [lindex $InfoRetryMs $tries] \
             [mymethod RoomInfoAgain $roomJid [dict get $Rooms($roomJid) serial]]]
     }
 
@@ -1651,9 +1651,9 @@ tacky::type tacky_muc {
             if {$opts(-command) ne ""} {
                 set cmd $opts(-command)
                 if {$opts(-withrefused)} {
-                    after 0 [list {*}$cmd $cached 0]
+                    tacky::clock after 0 [list {*}$cmd $cached 0]
                 } else {
-                    after 0 [list {*}$cmd $cached]
+                    tacky::clock after 0 [list {*}$cmd $cached]
                 }
             }
             return
@@ -1878,7 +1878,7 @@ tacky::type tacky_muc {
             set cur [dict get $Rooms($opts(-jid)) nick]
             if {$opts(-nick) eq $cur} {
                 if {$opts(-command) ne ""} {
-                    after 0 [list {*}$opts(-command) [dict create jid $opts(-jid) nick $cur]]
+                    tacky::clock after 0 [list {*}$opts(-command) [dict create jid $opts(-jid) nick $cur]]
                 }
                 return
             }
@@ -2133,7 +2133,7 @@ tacky::type tacky_muc {
         set newest ""
         catch {set newest [$client message messagestore maxTimestamp $roomJid?join]}
         if {![string is wide -strict $newest]} { return {} }
-        set gone [expr {max(([clock microseconds] - $newest) / 1000000, 0)}]
+        set gone [expr {max(([tacky::clock microseconds] - $newest) / 1000000, 0)}]
         return [list seconds [expr {$gone + $RoomHistoryMarginS}]]
     }
 
@@ -2200,7 +2200,7 @@ tacky::type tacky_muc {
 
     method CancelJoinTimer {roomJid} {
         if {[info exists JoinTimers($roomJid)]} {
-            after cancel $JoinTimers($roomJid)
+            tacky::clock after cancel $JoinTimers($roomJid)
             unset JoinTimers($roomJid)
         }
         unset -nocomplain JoinArmedAt($roomJid)
@@ -2214,7 +2214,7 @@ tacky::type tacky_muc {
     # or queued (OnRoomInfo arms it then), and the disco#info is timed by
     # iq's own clock, whose timeout answer sends the presence.
     method ArmJoinTimer {roomJid {ms ""}} {
-        if {[info exists JoinTimers($roomJid)]} { after cancel $JoinTimers($roomJid) }
+        if {[info exists JoinTimers($roomJid)]} { tacky::clock after cancel $JoinTimers($roomJid) }
         set JoinTimers($roomJid) ""
         unset -nocomplain JoinArmedAt($roomJid)
         if {$JoinClock eq "held"} return
@@ -2227,11 +2227,11 @@ tacky::type tacky_muc {
             }
         }
         set JoinArmedAt($roomJid) [list [$self Mono] $ms]
-        set JoinTimers($roomJid) [after $ms [mymethod JoinTimedOut $roomJid]]
+        set JoinTimers($roomJid) [tacky::clock after $ms [mymethod JoinTimedOut $roomJid]]
     }
 
     method Mono {} {
-        if {[catch {{*}$MonoCmd} now]} { return [clock milliseconds] }
+        if {[catch {{*}$MonoCmd} now]} { return [tacky::clock milliseconds] }
         return $now
     }
 
@@ -2288,7 +2288,7 @@ tacky::type tacky_muc {
                 jlog debug "$roomJid: the join's wait is due on the wall clock\
                     after [expr {$ran / 1000}] s of running time (the machine\
                     slept); [expr {($ms - $ran) / 1000}] s left"
-                set JoinTimers($roomJid) [after [expr {$ms - $ran}] [mymethod JoinTimedOut $roomJid]]
+                set JoinTimers($roomJid) [tacky::clock after [expr {$ms - $ran}] [mymethod JoinTimedOut $roomJid]]
                 return
             }
         }
@@ -2405,7 +2405,7 @@ tacky::type tacky_muc {
         }
         if {$opts(-nick) ne [dict get $Rooms($opts(-jid)) nick]} {
             dict set Rooms($opts(-jid)) nickTo $opts(-nick)
-            dict set Rooms($opts(-jid)) nickSince [clock milliseconds]
+            dict set Rooms($opts(-jid)) nickSince [tacky::clock milliseconds]
         }
         $client write [$self OwnStanza $opts(-jid) $opts(-nick)]
     }
@@ -2512,14 +2512,14 @@ tacky::type tacky_muc {
     variable OwnOwed 0
 
     method OwnChanged {args} {
-        if {$OwnDue eq ""} { set OwnDue [after idle [mymethod OwnToRooms]] }
+        if {$OwnDue eq ""} { set OwnDue [tacky::clock after idle [mymethod OwnToRooms]] }
     }
 
     # The setting `room_presence_status` was written (client.tcl's
     # SettingChanged): the rooms hear our presence as it now reads, at
     # once, the idle time it adds or drops too.
     method OnSetting {key value} {
-        if {$key eq "room_presence_status"} { after idle [mymethod OwnToRooms 1] }
+        if {$key eq "room_presence_status"} { tacky::clock after idle [mymethod OwnToRooms 1] }
     }
 
     method OwnIdleFire {} {
@@ -2575,7 +2575,7 @@ tacky::type tacky_muc {
             $self SendOwn $roomJid
         }
         if {$held && $OwnIdleDue eq ""} {
-            set OwnIdleDue [after $OwnIdleMs [mymethod OwnIdleFire]]
+            set OwnIdleDue [tacky::clock after $OwnIdleMs [mymethod OwnIdleFire]]
         }
     }
 
@@ -2875,11 +2875,11 @@ tacky::type tacky_muc {
         array set opts {-reason ""}
         array set opts $args
 
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         foreach {k v} [array get SentInvites] {
             if {$now - [lindex $v 2] > 600000} { unset SentInvites($k) }
         }
-        set id inv[incr InviteSeq]-[clock microseconds]
+        set id inv[incr InviteSeq]-[tacky::clock microseconds]
         set room [expr {[jid valid $opts(-jid)] ? [jid norm [jid bare $opts(-jid)]] : $opts(-jid)}]
         set SentInvites($id) [list $room $opts(-to) $now]
         $client write [j message -to $opts(-jid) -id $id {
@@ -3716,7 +3716,7 @@ tacky::type tacky_muc {
     method PeopleChanged {roomJid} {
         set roomJid [jid norm $roomJid]
         if {[info exists Hidden($roomJid)] || [info exists PeopleDue($roomJid)]} return
-        set PeopleDue($roomJid) [after idle [mymethod EmitPeopleChanged $roomJid]]
+        set PeopleDue($roomJid) [tacky::clock after idle [mymethod EmitPeopleChanged $roomJid]]
     }
 
     method EmitPeopleChanged {roomJid} {
@@ -4109,7 +4109,7 @@ tacky::type tacky_muc {
                 muc_people $roomJid]}
             if {$text ne "" && ![catch {dict size $text}]} {
                 # One stored before `seen` was kept is seen now.
-                set now [clock seconds]
+                set now [tacky::clock seconds]
                 dict for {k e} $text {
                     if {[catch {
                         set e [dict merge [list jid "" nick "" occupant_id "" affiliation none \
@@ -4131,7 +4131,7 @@ tacky::type tacky_muc {
     typevariable AbsentNickDays 30
     method AbsentExpire {roomJid} {
         if {![info exists Absent($roomJid)]} { return 0 }
-        set cut [expr {[clock seconds] - $AbsentNickDays * 86400}]
+        set cut [expr {[tacky::clock seconds] - $AbsentNickDays * 86400}]
         set out [dict filter $Absent($roomJid) script {k e} {
             expr {[dict get $e jid] ne "" || [dict get $e occupant_id] ne ""
                 || [dict getdef $e seen 0] >= $cut}
@@ -4195,7 +4195,7 @@ tacky::type tacky_muc {
             # Seen now (AbsentExpire); a move of `seen` alone is no change, and
             # is written at most once a day.
             set seenWas [dict getdef $e seen 0]
-            set now [clock seconds]
+            set now [tacky::clock seconds]
             dict set e seen $now
             foreach f {jid nick occupant_id} {
                 if {[dict getdef $fields $f ""] ne ""} { dict set e $f [dict get $fields $f] }
@@ -4223,7 +4223,7 @@ tacky::type tacky_muc {
     # The roster written to the store once the turn is over.
     method AbsentSave {roomJid} {
         if {[info exists AbsentSaveDue($roomJid)]} return
-        set AbsentSaveDue($roomJid) [after idle [mymethod AbsentWrite $roomJid]]
+        set AbsentSaveDue($roomJid) [tacky::clock after idle [mymethod AbsentWrite $roomJid]]
     }
 
     method AbsentWrite {roomJid} {
@@ -4239,7 +4239,7 @@ tacky::type tacky_muc {
     method ForgetPeople {roomJid} {
         set roomJid [jid norm $roomJid]
         if {[info exists AbsentSaveDue($roomJid)]} {
-            after cancel $AbsentSaveDue($roomJid)
+            tacky::clock after cancel $AbsentSaveDue($roomJid)
             unset AbsentSaveDue($roomJid)
         }
         unset -nocomplain Absent($roomJid) AbsentAsked($roomJid) SendersCache($roomJid)
@@ -4433,7 +4433,7 @@ tacky::type tacky_muc {
     # answer is through by then).
     method PeopleFetchSoon {roomJid} {
         if {[info exists AbsentAsked($roomJid)] || [info exists PeopleFetchDue($roomJid)]} return
-        set PeopleFetchDue($roomJid) [after idle [mymethod PeopleFetch $roomJid]]
+        set PeopleFetchDue($roomJid) [tacky::clock after idle [mymethod PeopleFetch $roomJid]]
     }
 
     # Ask the room's lists once a session, where the room lets us read
@@ -4571,7 +4571,7 @@ tacky::type tacky_muc {
         set affil [dict get $gone affiliation]
         if {$affil eq ""} { set affil [dict get $occ affiliation] }
         set fields [dict create jid $real nick $nick occupant_id $occId \
-            hats [dict getdef $shown hats {}] left [clock seconds]]
+            hats [dict getdef $shown hats {}] left [tacky::clock seconds]]
         if {$affil in {owner admin member}} {
             dict set fields affiliation $affil
         } elseif {$affil in {none outcast} && (321 in $codes || 301 in $codes)} {
@@ -4581,7 +4581,7 @@ tacky::type tacky_muc {
         if {[llength $codes] || $LeaveGraceMs <= 0} { return 0 }
         $self LeaveCancel $roomJid $nick
         dict set Leaving($roomJid) $nick [dict create occ $occ \
-            timer [after $LeaveGraceMs [mymethod LeaveDone $roomJid $nick]]]
+            timer [tacky::clock after $LeaveGraceMs [mymethod LeaveDone $roomJid $nick]]]
         return 1
     }
 
@@ -4609,14 +4609,14 @@ tacky::type tacky_muc {
 
     method LeaveCancel {roomJid nick} {
         if {![info exists Leaving($roomJid)] || ![dict exists $Leaving($roomJid) $nick]} return
-        after cancel [dict get $Leaving($roomJid) $nick timer]
+        tacky::clock after cancel [dict get $Leaving($roomJid) $nick timer]
         dict unset Leaving($roomJid) $nick
         if {![dict size $Leaving($roomJid)]} { unset Leaving($roomJid) }
     }
 
     method LeavesDrop {roomJid} {
         if {![info exists Leaving($roomJid)]} return
-        dict for {n l} $Leaving($roomJid) { after cancel [dict get $l timer] }
+        dict for {n l} $Leaving($roomJid) { tacky::clock after cancel [dict get $l timer] }
         unset Leaving($roomJid)
     }
 
@@ -4637,7 +4637,7 @@ tacky::type tacky_muc {
         $self SnapshotDrop $roomJid 0
         if {![dict size $occs]} return
         set Snapshot($roomJid) [dict create occupants $occs \
-            timer [after $StaleMs [mymethod SnapshotDrop $roomJid 1]]]
+            timer [tacky::clock after $StaleMs [mymethod SnapshotDrop $roomJid 1]]]
     }
 
     method SnapshotOf {roomJid} {
@@ -4648,7 +4648,7 @@ tacky::type tacky_muc {
 
     method SnapshotDrop {roomJid tell} {
         if {![info exists Snapshot($roomJid)]} return
-        after cancel [dict get $Snapshot($roomJid) timer]
+        tacky::clock after cancel [dict get $Snapshot($roomJid) timer]
         unset Snapshot($roomJid)
         if {$tell} { $self PeopleChanged $roomJid }
     }
@@ -4873,7 +4873,7 @@ tacky::type tacky_muc {
                 dict set Rooms($roomJid) wantNick ""
                 if {$want ne "" && $want ne $nick} {
                     dict set Rooms($roomJid) nickTo $want
-                    dict set Rooms($roomJid) nickSince [clock milliseconds]
+                    dict set Rooms($roomJid) nickSince [tacky::clock milliseconds]
                     $client write [$self OwnStanza $roomJid $want]
                 } elseif {[$self OwnChildren $roomJid] ne [dict getdef $Rooms($roomJid) sent {}]} {
                     $client write [$self OwnStanza $roomJid]
@@ -4940,7 +4940,7 @@ tacky::type tacky_muc {
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
         if {!$known} {
-            dict set HereSince($roomJid) $nick [clock microseconds]
+            dict set HereSince($roomJid) $nick [tacky::clock microseconds]
         } elseif {[dict get $Rooms($roomJid) joined]
                 && [dict get $Rooms($roomJid) occupants $nick affiliation] ne ""} {
             # An occupant's affiliation changed while we are in (a join's
@@ -5768,7 +5768,7 @@ tacky::type tacky_muc {
         if {$real ne "" && [$self IsOwn $real]} return
         if {$real eq "" && $nick eq ""} return
         set who [expr {$real ne "" ? $real : "nick:$nick"}]
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set ts $now
         if {$opts(-stanza) ne ""} {
             set st [ParseTimestamp [xsearch $opts(-stanza) delay -ns urn:xmpp:delay -get @stamp]]
@@ -6860,7 +6860,7 @@ tacky::type tacky_muc {
     method CleanupRoom {roomJid} {
         $self FailJoin $roomJid "The join was given up"
         $self Abandon $roomJid
-        after cancel [dict getdef $ReflectChecks $roomJid ""]
+        tacky::clock after cancel [dict getdef $ReflectChecks $roomJid ""]
         dict unset ReflectChecks $roomJid
         unset -nocomplain Rooms($roomJid)
         unset -nocomplain HereSince($roomJid)
@@ -7016,7 +7016,7 @@ tacky::type tacky_muc {
         if {$key in $MentionsTold} return
         lappend MentionsTold $key
         if {[llength $MentionsTold] > 256} { set MentionsTold [lrange $MentionsTold end-127 end] }
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set ts [ParseTimestamp [dict get $n stamp]]
         # The room's stamp on our clock (message.tcl "One clock").
         catch {set ts [$client message FromServerClock $ts]}

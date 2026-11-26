@@ -1431,8 +1431,8 @@ test otr-a-key-exchange-that-finishes-in-time-is-not-given-up \
         # machine, and the wait timers it left are then fired by hand.
         ::otrt::ake
         set fired 0
-        foreach id [after info] {
-            set script [lindex [after info $id] 0]
+        foreach id [tacky::clock after info] {
+            set script [lindex [tacky::clock after info $id] 0]
             if {[string match *AwaitExpired* $script]} {
                 after cancel $id
                 uplevel #0 $script

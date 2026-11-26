@@ -74,7 +74,7 @@ proc ::tacky::xmpp::chatmail::ox::Fail {name text} {
 }
 
 proc ::tacky::xmpp::chatmail::ox::stamp {{t ""}} {
-    if {$t eq ""} { set t [clock seconds] }
+    if {$t eq ""} { set t [tacky::clock seconds] }
     clock format $t -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC
 }
 
@@ -159,7 +159,7 @@ proc ::tacky::xmpp::chatmail::ox::opencrypt {el secret verify {at ""}} {
     if {![llength $tos]} { Fail MALFORMED "no <to/>" }
     set time [scantime [xsearch $sc time -get @stamp]]
     if {$time eq ""} { Fail MALFORMED "no <time/>" }
-    if {$at eq ""} { set at [clock seconds] }
+    if {$at eq ""} { set at [tacky::clock seconds] }
     if {abs($time - $at) > $TIME_WINDOW} {
         Fail STALE "the message's time is not its stanza's"
     }

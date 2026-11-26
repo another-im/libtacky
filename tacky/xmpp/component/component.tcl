@@ -298,9 +298,9 @@ proc ::tacky::xmpp::component::api::Destroy {H} {
     } else {
         catch {tacky::xmpp::session::destroy $S}
     }
-    dict for {tid t} [Get $H timers] { after cancel [lindex $t 0] }
+    dict for {tid t} [Get $H timers] { tacky::clock after cancel [lindex $t 0] }
     set d [Get $H deliver]
-    if {$d ne ""} { after cancel $d }
+    if {$d ne ""} { tacky::clock after cancel $d }
     unset State($H)
     return
 }
@@ -605,7 +605,7 @@ proc ::tacky::xmpp::component::WaitPresence {H node} {
 proc ::tacky::xmpp::component::After {H ms cmd} {
     set n [dict get [dict incr ::tacky::xmpp::component::State($H) tseq] tseq]
     set tid $H.t$n
-    set aid [after $ms [list ::tacky::xmpp::component::Fire $H $tid]]
+    set aid [tacky::clock after $ms [list ::tacky::xmpp::component::Fire $H $tid]]
     Dset $H timers $tid [list $aid $cmd]
     return $tid
 }
@@ -614,7 +614,7 @@ proc ::tacky::xmpp::component::Cancel {H tid} {
     if {![Exists $H]} return
     set t [Dget $H timers $tid]
     if {$t eq ""} return
-    after cancel [lindex $t 0]
+    tacky::clock after cancel [lindex $t 0]
     Dunset $H timers $tid
 }
 
@@ -649,7 +649,7 @@ proc ::tacky::xmpp::component::Redial {H} {
 proc ::tacky::xmpp::component::RetryIn {H session} {
     set at [Get $H redial_at]
     if {$at eq ""} { return $session }
-    return [expr {max(0, $at - [clock milliseconds])}]
+    return [expr {max(0, $at - [tacky::clock milliseconds])}]
 }
 
 proc ::tacky::xmpp::component::Retire {S} {
@@ -658,7 +658,7 @@ proc ::tacky::xmpp::component::Retire {S} {
     if {[info exists ::tacky::xmpp::session::stream::DYING_MS]} {
         set grace $::tacky::xmpp::session::stream::DYING_MS
     }
-    set Retired($S) [after $grace [list ::tacky::xmpp::component::Reap $S]]
+    set Retired($S) [tacky::clock after $grace [list ::tacky::xmpp::component::Reap $S]]
 }
 
 proc ::tacky::xmpp::component::Reap {S} {
@@ -681,7 +681,7 @@ proc ::tacky::xmpp::component::Call {H cmd result} {
 proc ::tacky::xmpp::component::Queue {H item} {
     dict lappend ::tacky::xmpp::component::State($H) events $item
     if {[Get $H deliver] eq ""} {
-        Set $H deliver [after 0 [list ::tacky::xmpp::component::Deliver $H]]
+        Set $H deliver [tacky::clock after 0 [list ::tacky::xmpp::component::Deliver $H]]
     }
 }
 
@@ -795,7 +795,7 @@ proc ::tacky::xmpp::component::Ended {H ev} {
         FailPending $H $reason
         CancelRedial $H
         Set $H redial [After $H $delay [list ::tacky::xmpp::component::Redial $H]]
-        Set $H redial_at [expr {[clock milliseconds] + $delay}]
+        Set $H redial_at [expr {[tacky::clock milliseconds] + $delay}]
         Emit $H [dict create type error reason $reason condition $cond retry_in_ms $delay fatal 0]
         return
     }

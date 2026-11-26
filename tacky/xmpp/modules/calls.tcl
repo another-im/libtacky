@@ -641,7 +641,7 @@ tacky::type tacky_calls {
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
             dtls_local "" dtls_remote "" dtls_local_all {} dtls_remote_all {} sas {} \
             gateway "" \
-            started_ts [clock microseconds] answered_ts "" ring_timer ""]
+            started_ts [tacky::clock microseconds] answered_ts "" ring_timer ""]
     }
 
     # One leg of a group call, from us to a participant's real full JID. No
@@ -706,7 +706,7 @@ tacky::type tacky_calls {
     method Finish {sid outcome {reason ""} {event Ended}} {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set answered [dict get $call answered_ts]
         set durationMs [expr {$answered eq "" ? 0 : ($now - $answered) / 1000}]
         set direction [expr {[dict get $call initiator] ? "out" : "in"}]
@@ -754,7 +754,7 @@ tacky::type tacky_calls {
 
     # A finished call's sid, and the old ones forgotten (Settled).
     method NoteSettled {sid} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set keep [expr {2 * [$self RingMs] * 1000}]
         dict for {s at} $Settled {
             if {$now - $at > $keep} { dict unset Settled $s }
@@ -795,7 +795,7 @@ tacky::type tacky_calls {
     # and the chat's row say the rest.
     method NoteMissed {sid from video reason} {
         $client bus publish calls:<Missed> -sid $sid -from [jid bare $from] \
-            -video $video -reason $reason -timestamp [clock microseconds]
+            -video $video -reason $reason -timestamp [tacky::clock microseconds]
     }
 
     # Nobody answers forever. Incoming, the caller usually retracts; if it
@@ -806,9 +806,9 @@ tacky::type tacky_calls {
     method ArmRingTimer {sid {ms ""}} {
         if {$ms eq ""} { set ms [$self RingMs] }
         set t [dict getdef $Calls $sid ring_timer ""]
-        if {$t ne ""} { after cancel $t }
+        if {$t ne ""} { tacky::clock after cancel $t }
         dict set Calls $sid ring_timer \
-            [after $ms [mymethod OnRingTimeout $sid]]
+            [tacky::clock after $ms [mymethod OnRingTimeout $sid]]
     }
 
     method RingMs {} {
@@ -820,9 +820,9 @@ tacky::type tacky_calls {
     # answered, the ring is over and the setup is what is timed.
     method ArmSetupTimer {sid} {
         set t [dict get $Calls $sid ring_timer]
-        if {$t ne ""} { after cancel $t }
+        if {$t ne ""} { tacky::clock after cancel $t }
         dict set Calls $sid ring_timer \
-            [after $SETUP_TIMEOUT_MS [mymethod OnSetupTimeout $sid]]
+            [tacky::clock after $SETUP_TIMEOUT_MS [mymethod OnSetupTimeout $sid]]
     }
 
     method OnSetupTimeout {sid} {
@@ -1822,7 +1822,7 @@ tacky::type tacky_calls {
             set anyMode [expr {[dict get $call group] ne ""}]
             if {[catch {$self SealFingerprints $jingle $peer $anyMode} sealed err]} {
                 if {[dict get $err -errorcode] eq "TACKY_OMEMO_NOT_READY" && $tries > 0} {
-                    after $KEY_WAIT_STEP_MS \
+                    tacky::clock after $KEY_WAIT_STEP_MS \
                         [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}] $cb]
                     return
                 }
@@ -1846,7 +1846,7 @@ tacky::type tacky_calls {
             if {$dev ni [jingle_sealed_rids $sealed]} {
                 set trust [$client omemo trustOf $peer $dev]
                 if {$trust eq "" && $tries > 0} {
-                    after $KEY_WAIT_STEP_MS \
+                    tacky::clock after $KEY_WAIT_STEP_MS \
                         [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}] $cb]
                     return
                 }
@@ -2322,7 +2322,7 @@ tacky::type tacky_calls {
         if {$state eq "disconnected"} {
             if {![dict exists $Calls $sid disconnect_timer]} {
                 dict set Calls $sid disconnect_timer \
-                    [after $DISCONNECT_GRACE_MS [mymethod WarnInterrupted $sid]]
+                    [tacky::clock after $DISCONNECT_GRACE_MS [mymethod WarnInterrupted $sid]]
             }
             return
         }
@@ -2346,7 +2346,7 @@ tacky::type tacky_calls {
                 # The first time only: a reconnect after an ICE restart
                 # keeps the stamp, so the host's timer runs from the start.
                 if {[dict get $Calls $sid answered_ts] eq ""} {
-                    dict set Calls $sid answered_ts [clock microseconds]
+                    dict set Calls $sid answered_ts [tacky::clock microseconds]
                 }
                 $client emit calls <Active> -sid $sid \
                     -since [dict get $Calls $sid answered_ts]
@@ -2413,7 +2413,7 @@ tacky::type tacky_calls {
     method ArmRestartWait {sid} {
         if {[dict exists $Calls $sid restart_timer]} return
         dict set Calls $sid restart_timer \
-            [after $RESTART_WAIT_MS [mymethod RestartTimedOut $sid]]
+            [tacky::clock after $RESTART_WAIT_MS [mymethod RestartTimedOut $sid]]
     }
 
     # The restart did not bring the path back in time. A path that came back
@@ -2432,13 +2432,13 @@ tacky::type tacky_calls {
 
     method CancelRestartWait {sid} {
         if {![dict exists $Calls $sid restart_timer]} return
-        after cancel [dict get $Calls $sid restart_timer]
+        tacky::clock after cancel [dict get $Calls $sid restart_timer]
         dict unset Calls $sid restart_timer
     }
 
     method CancelInterrupted {sid} {
         if {![dict exists $Calls $sid disconnect_timer]} return
-        after cancel [dict get $Calls $sid disconnect_timer]
+        tacky::clock after cancel [dict get $Calls $sid disconnect_timer]
         dict unset Calls $sid disconnect_timer
     }
 
@@ -2708,7 +2708,7 @@ tacky::type tacky_calls {
                     && [jid norm $to] ne [jid norm $myJid]} {
                 # Not ours to act on, but the call is the account's: its
                 # row here (ObserveSibling).
-                $self ObserveSibling $action $child $from $to [clock microseconds]
+                $self ObserveSibling $action $child $from $to [tacky::clock microseconds]
                 return 1
             }
             # A sibling's own word on a call this device does not hold: its
@@ -2716,7 +2716,7 @@ tacky::type tacky_calls {
             # a call that never rang here (ObserveSibling).
             if {[jid valid $from] && [jid matches-bare $from $myJid]
                     && [jid norm $from] ne [jid norm $myJid] && ![dict exists $Calls $sid]} {
-                $self ObserveSibling $action $child $from $to [clock microseconds]
+                $self ObserveSibling $action $child $from $to [tacky::clock microseconds]
             }
             switch -- $action {
                 propose { $self HandleJmiPropose $stanza $sid $from }
@@ -2811,7 +2811,7 @@ tacky::type tacky_calls {
             jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
             dict set Calls $sid video_remote $hasVideo
-            dict set Calls $sid started_ts [expr {[clock microseconds] - $age}]
+            dict set Calls $sid started_ts [expr {[tacky::clock microseconds] - $age}]
             $self Finish $sid missed stale
             return
         }
@@ -3114,7 +3114,7 @@ tacky::type tacky_calls {
         set myJid [$client cget -jid]
         if {$myJid eq ""} return
         set myBare [jid bare $myJid]
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set ringMs [$self RingMs]
         set horizon [expr {$ringMs * 1000}]
         set reach [$self StaleLimitUs]
@@ -3208,7 +3208,7 @@ tacky::type tacky_calls {
         # The proposes an earlier page held (L1) are judged now, with
         # this page's ends in ArchivedEnds, aged by the wait.
         if {$HeldTimer ne ""} {
-            after cancel $HeldTimer
+            tacky::clock after cancel $HeldTimer
             set HeldTimer ""
         }
         set held {}
@@ -3272,7 +3272,7 @@ tacky::type tacky_calls {
             }
         }
         if {[dict size $HeldProposes]} {
-            set HeldTimer [after $HELD_PROPOSE_MS [mymethod ObserveArchive {} 0]]
+            set HeldTimer [tacky::clock after $HELD_PROPOSE_MS [mymethod ObserveArchive {} 0]]
         }
         foreach h $history {
             lassign $h action child from to at msg
@@ -3516,12 +3516,12 @@ tacky::type tacky_calls {
             set verdict [$self KnownOffset]
             if {![string is wide -strict $applied]} { set applied 0 }
             if {![string is wide -strict $verdict]} { set verdict 0 }
-            set ts [expr {min($ts + $applied - $verdict, [clock microseconds])}]
+            set ts [expr {min($ts + $applied - $verdict, [tacky::clock microseconds])}]
         } else {
             set ts [$self CallTierStamp $chat $stanza]
         }
         if {$ts eq ""} { return "" }
-        return [expr {max(0, [clock microseconds] - $ts)}]
+        return [expr {max(0, [tacky::clock microseconds] - $ts)}]
     }
 
     # The age past which a propose is missed without a ring: a ring, plus
@@ -3667,7 +3667,7 @@ tacky::type tacky_calls {
     # <Ready> (offline) or <Resumed> (resume).
     method OpenStampWindow {kind args} {
         $self CloseStampWindow
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         if {$kind eq "resume"} {
             set StampWindow [dict create resume 1 \
                 session_start_us $StampSessionUs resume_floor_us $StampDropUs]
@@ -3677,14 +3677,14 @@ tacky::type tacky_calls {
                 [expr {$now - $::tacky_message::OfflineFloorBoundUs}]]
         }
         set StampDropUs ""
-        set StampOpenMs [clock milliseconds]
+        set StampOpenMs [tacky::clock milliseconds]
         set StampLastMs $StampOpenMs
-        set StampTimer [after $::tacky_message::OfflineWindowMs [mymethod StampWindowTick]]
+        set StampTimer [tacky::clock after $::tacky_message::OfflineWindowMs [mymethod StampWindowTick]]
     }
 
     method StampWindowTick {} {
         set StampTimer ""
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set quiet [expr {$now - $StampLastMs}]
         set wait [expr {min($::tacky_message::OfflineWindowMs - $quiet,
             $StampOpenMs + $::tacky_message::OfflineWindowCapMs - $now)}]
@@ -3692,25 +3692,25 @@ tacky::type tacky_calls {
             $self CloseStampWindow
             return
         }
-        set StampTimer [after $wait [mymethod StampWindowTick]]
+        set StampTimer [tacky::clock after $wait [mymethod StampWindowTick]]
     }
 
     method CloseStampWindow {} {
         set StampWindow {}
         if {$StampTimer ne ""} {
-            after cancel $StampTimer
+            tacky::clock after cancel $StampTimer
             set StampTimer ""
         }
     }
 
     method NoteStampInbound {args} {
-        set StampLastMs [clock milliseconds]
+        set StampLastMs [tacky::clock milliseconds]
     }
 
     # The first drop since the last <Ready> or <Resumed>: what a resume
     # resends was queued after it.
     method OnStampDrop {args} {
-        if {$StampDropUs eq ""} { set StampDropUs [clock microseconds] }
+        if {$StampDropUs eq ""} { set StampDropUs [tacky::clock microseconds] }
         $self CloseStampWindow
     }
 
@@ -5066,9 +5066,9 @@ tacky::type tacky_calls {
         dict unset SdpErrors $sid
         if {![dict exists $Calls $sid]} return
         set timer [dict get $Calls $sid ring_timer]
-        if {$timer ne ""} { after cancel $timer }
+        if {$timer ne ""} { tacky::clock after cancel $timer }
         set reneg [dict get $Calls $sid reneg]
-        if {$reneg ne "" && [dict exists $reneg timer]} { after cancel [dict get $reneg timer] }
+        if {$reneg ne "" && [dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }
         $self CancelInterrupted $sid
         $self CancelRestartWait $sid
         dict unset Calls $sid
@@ -5261,7 +5261,7 @@ tacky::type tacky_calls {
         $self NoteContents $sid $jingle
         dict set jingle attrs action content-add
         dict set jingle attrs sid $sid
-        set timer [after $RENEG_TIMEOUT_MS [mymethod OnRenegTimeout $sid]]
+        set timer [tacky::clock after $RENEG_TIMEOUT_MS [mymethod OnRenegTimeout $sid]]
         dict set Calls $sid reneg [dict create by us names $added offer $sdp timer $timer]
         $self ShipDescription $sid $jingle content $KEY_WAIT_STEPS \
             [mymethod OnContentAddAck $sid]
@@ -5309,7 +5309,7 @@ tacky::type tacky_calls {
     # content-remove for them (it never answered, so may yet hold them).
     method RefuseOwnAdd {sid reason {withdraw 0}} {
         set reneg [dict get $Calls $sid reneg]
-        if {[dict exists $reneg timer]} { after cancel [dict get $reneg timer] }
+        if {[dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }
         dict set Calls $sid reneg ""
         set names [dict get $reneg names]
         if {$withdraw} {
@@ -5356,7 +5356,7 @@ tacky::type tacky_calls {
             return
         }
         $self AckIq $stanza
-        if {[dict exists $reneg timer]} { after cancel [dict get $reneg timer] }
+        if {[dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }
         dict set Calls $sid reneg ""
         set rejected [calls_lsubtract [dict get $reneg names] $names]
         foreach name $rejected { dict unset Calls $sid contents $name }
@@ -6093,10 +6093,10 @@ proc jingle_seal_transport {client transport peer {encrypt ""}} {
 # leaves the instance command gone and any timer still pointing at it a
 # background error in waiting.
 proc cancel_instance_timers {selfns} {
-    foreach id [after info] {
-        if {[catch {lindex [after info $id] 0} script]} continue
+    foreach id [tacky::clock after info] {
+        if {[catch {lindex [tacky::clock after info $id] 0} script]} continue
         if {[catch {lindex $script 0} head] || $head ne "${selfns}::my"} continue
-        after cancel $id
+        tacky::clock after cancel $id
     }
 }
 

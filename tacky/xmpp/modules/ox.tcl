@@ -186,7 +186,7 @@ tacky::type tacky_ox {
         binary decode base64 [dict get $Key secret]
     }
 
-    proc Now {} { clock format [clock seconds] -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC }
+    proc Now {} { clock format [tacky::clock seconds] -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC }
 
     proc Fail {name text} {
         return -code error -errorcode [list OX $name] $text
@@ -312,7 +312,7 @@ tacky::type tacky_ox {
             return
         }
         if {[dict size $Key] && [dict getdef $Key published 0]} {
-            after idle [list {*}$cmd [dict get $Key fpr]]
+            tacky::clock after idle [list {*}$cmd [dict get $Key fpr]]
             return
         }
         lappend Waiting [list $cmd $onerror]
@@ -335,7 +335,7 @@ tacky::type tacky_ox {
     }
 
     method Refused {onerror text} {
-        if {$onerror ne ""} { after idle [list {*}$onerror $text] } else { jlog inform "ox: $text" }
+        if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $text] } else { jlog inform "ox: $text" }
     }
 
     method MakeOrRefuse {fpr} {
@@ -368,7 +368,7 @@ tacky::type tacky_ox {
         $self Save [dict create fpr [string toupper [dict get $k fpr]] created [Now] \
             public [binary encode base64 [dict get $k public]] \
             secret [binary encode base64 [dict get $k secret]] published 0 \
-            stamp [clock microseconds]]
+            stamp [tacky::clock microseconds]]
         jlog inform "ox: made the account's OpenPGP key [dict get $Key fpr]"
         catch {$client pte_seal publish openpgp-secret}
         $self Publish
@@ -432,7 +432,7 @@ tacky::type tacky_ox {
     method Done {} {
         set w $Waiting
         set Waiting {}
-        foreach p $w { after idle [list {*}[lindex $p 0] [dict get $Key fpr]] }
+        foreach p $w { tacky::clock after idle [list {*}[lindex $p 0] [dict get $Key fpr]] }
     }
 
     method FailWaiting {text} {
@@ -505,12 +505,12 @@ tacky::type tacky_ox {
         set onerror [tacky_onerror $client ox backup $cmd [dict getdef $args -onerror ""]]
         if {![$self Usable]} {
             set e "there is no OpenPGP key on this device"
-            if {$onerror ne ""} { after idle [list {*}$onerror $e]; return }
+            if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $e]; return }
             Fail NO_KEY $e
         }
         set code [Code]
         if {[catch {::tacky::crypto::openpgp secret_encrypt [$self secret] $code} blob]} {
-            if {$onerror ne ""} { after idle [list {*}$onerror $blob]; return }
+            if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $blob]; return }
             error $blob
         }
         set item [j item -id current {
@@ -593,7 +593,7 @@ tacky::type tacky_ox {
         }
         $self Save [dict create fpr $fpr created [expr {$date eq "" ? [Now] : $date}] \
             public [binary encode base64 $pub] secret [binary encode base64 $sec] published 1 \
-            backup 1 stamp [clock microseconds]]
+            backup 1 stamp [tacky::clock microseconds]]
         jlog inform "ox: restored the account's OpenPGP key $fpr from the backup"
         $self Emit
         catch {$client pte_seal publish openpgp-secret}
@@ -662,7 +662,7 @@ tacky::type tacky_ox {
     # A peer's cached signing key ({} when not known or stale).
     method CachedKey {bare} {
         set e [dict getdef $PeerKeys $bare ""]
-        if {$e eq "" || [dict get $e at] + $::tacky::xmpp::client::ox::PEER_TTL < [clock seconds]} { return {} }
+        if {$e eq "" || [dict get $e at] + $::tacky::xmpp::client::ox::PEER_TTL < [tacky::clock seconds]} { return {} }
         if {[dict get $e key] eq ""} { return {} }
         list [dict get $e key]
     }
@@ -697,7 +697,7 @@ tacky::type tacky_ox {
     }
 
     method OnSignerKey {bare k} {
-        dict set PeerKeys $bare [dict create at [clock seconds] fpr [dict getdef $k fpr ""] key [dict getdef $k key ""]]
+        dict set PeerKeys $bare [dict create at [tacky::clock seconds] fpr [dict getdef $k fpr ""] key [dict getdef $k key ""]]
         set waiting [dict getdef $PeerWait $bare {}]
         dict unset PeerWait $bare
         foreach s $waiting { $self Deliver $s [$self CachedKey $bare] }

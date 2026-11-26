@@ -302,7 +302,7 @@ tacky::type tacky_matrixrtc {
             $self E2ee set_key $jid $identity $index $key
         }
         dict set Sess $jid pending_keys {}
-        dict set Sess $jid policy [$self Lk policy new [clock milliseconds]]
+        dict set Sess $jid policy [$self Lk policy new [tacky::clock milliseconds]]
         return 1
     }
 
@@ -340,7 +340,7 @@ tacky::type tacky_matrixrtc {
         if {($since > 0 || $declined) && [$client has message]} {
             set call [dict create state [expr {$declined ? "declined" : "ended"}] \
                 direction [expr {[dict get $s ours] ? "out" : "in"}] \
-                duration_ms [expr {$declined || $since <= 0 ? 0 : ([clock microseconds] - $since) / 1000}] \
+                duration_ms [expr {$declined || $since <= 0 ? 0 : ([tacky::clock microseconds] - $since) / 1000}] \
                 video [dict get $s video] sid [$self InviteId $jid] reason ""]
             catch {$client message log_call -chat [$self ChatOf $jid] -call $call}
         }
@@ -549,7 +549,7 @@ tacky::type tacky_matrixrtc {
     # Every member of the chat's call from its events: user|device ->
     # member, the newer event winning.
     method MembersOf {jid {now ""}} {
-        if {$now eq ""} { set now [clock milliseconds] }
+        if {$now eq ""} { set now [tacky::clock milliseconds] }
         set encrypted [$self RoomEncrypted $jid]
         set open 0
         dict for {k ev} [dict getdef $Slots $jid {}] {
@@ -948,9 +948,9 @@ tacky::type tacky_matrixrtc {
         set ev [dict create type [xsearch $st -get @type] id [xsearch $st -get @id] \
             room [xsearch $st -get @room] sender [xsearch $st -get @sender] \
             ts [xsearch $st -get @ts] state_key [xsearch $st -get @state_key] \
-            sticky_ms [xsearch $st -get @sticky_ms] recv [clock milliseconds] content ""]
+            sticky_ms [xsearch $st -get @sticky_ms] recv [tacky::clock milliseconds] content ""]
         if {[dict get $ev room] eq ""} { dict set ev room [xsearch $stanza x -ns p1:matrix -get @room_id] }
-        if {![string is wide -strict [dict get $ev ts]]} { dict set ev ts [clock milliseconds] }
+        if {![string is wide -strict [dict get $ev ts]]} { dict set ev ts [tacky::clock milliseconds] }
         set text [string trim [xsearch $st -get body]]
         if {$text ne "" && [catch {J jparse $text} c]} {
             jlog inform "matrixrtc: a call state with no JSON dropped"
@@ -977,7 +977,7 @@ tacky::type tacky_matrixrtc {
             # The token waited for the room (WaitRoom): on with it now.
             if {[dict getdef [dict get $Sess $jid] awaiting_room 0]} {
                 dict set Sess $jid awaiting_room 0
-                after 0 [mymethod FetchToken $jid]
+                tacky::clock after 0 [mymethod FetchToken $jid]
             }
         }
         if {$type eq [V T_MEMBER_A] || $type in [V T_MEMBER_B]} {
@@ -1008,8 +1008,8 @@ tacky::type tacky_matrixrtc {
         if {$ctx in {archive inplace} || ![$self Enabled]} return
         set jid [Bare $chat]
         set ev [dict create type $etype id [dict get $f id] room $room \
-            sender [dict get $f sender] ts [clock milliseconds] state_key "" sticky_ms "" \
-            recv [clock milliseconds] content $content]
+            sender [dict get $f sender] ts [tacky::clock milliseconds] state_key "" sticky_ms "" \
+            recv [tacky::clock milliseconds] content $content]
         $self TakeEvent $jid $ev live
     }
 
@@ -1043,7 +1043,7 @@ tacky::type tacky_matrixrtc {
 
     # Members came or went: keys, peers, rows, the host's state.
     method MembersMoved {jid before} {
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set live [$self Live $jid $now]
         set after [dict keys [dict create {*}$live]]
         lassign [$self Me] me dev
@@ -1099,7 +1099,7 @@ tacky::type tacky_matrixrtc {
         }
         lappend Rung $evid
         if {[llength $Rung] > 256} { set Rung [lrange $Rung end-255 end] }
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set late [expr {$now > [dict get $r deadline] + [V RING_SLACK_MS]}]
         set sender [dict get $ev sender]
         # A legacy call (m.call.*) in the same DM: the first one rings
@@ -1111,7 +1111,7 @@ tacky::type tacky_matrixrtc {
             -chat [$self ChatOf $jid] -timestamp $ts -video [dict get $r video] -kind matrixrtc
         set wait [expr {max(0, [dict get $r deadline] + [V RING_SLACK_MS] - $now)}]
         dict set Ringing $jid [expr {$now + $wait}]
-        after $wait [mymethod RingOver $jid $ts]
+        tacky::clock after $wait [mymethod RingOver $jid $ts]
     }
 
     # A legacy call and a MatrixRTC call in one DM (the peer's m.call.invite
@@ -1177,7 +1177,7 @@ tacky::type tacky_matrixrtc {
     method Busy {chat} {
         if {$chat eq "" || [catch {Bare $chat} jid]} { return 0 }
         if {[dict exists $Sess $jid]} { return 1 }
-        expr {[dict exists $Ringing $jid] && [clock milliseconds] < [dict get $Ringing $jid]}
+        expr {[dict exists $Ringing $jid] && [tacky::clock milliseconds] < [dict get $Ringing $jid]}
     }
 
     # The ring's lifetime is over: a row still pending was missed.
@@ -1222,7 +1222,7 @@ tacky::type tacky_matrixrtc {
             inviter $inviter matrixrtc 1]
         # The ring's event id, what our decline relates to (MSC4310).
         if {$evid ne ""} { dict set invite ring $evid }
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set msg [dict create timestamp $ts chat_jid $chat from_jid $from \
             body [expr {$video ? "Group video call" : "Group call"}] server_status "" \
             invite $invite invite_state $state]
@@ -1330,7 +1330,7 @@ tacky::type tacky_matrixrtc {
         if {$me eq "" || $dev eq ""} { $self Refuse $verb "this device is not registered with the gateway yet" }
         dict set Sess $jid [dict create jid $jid chat [$self ChatOf $jid] room [$self RoomId $jid] \
             state joining gen A video $video ours $ours focus "" jwt "" sfu "" \
-            member_id [NewId] delay_id "" event_id "" created [clock milliseconds] \
+            member_id [NewId] delay_id "" event_id "" created [tacky::clock milliseconds] \
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
@@ -1355,7 +1355,7 @@ tacky::type tacky_matrixrtc {
         if {![$self Current $jid $n]} return
         if {$verdict eq "ok"} {
             set rs [xsearch $answer room-state -ns $::tacky::xmpp::client::matrixrtc::NS -get node]
-            set now [clock milliseconds]
+            set now [tacky::clock milliseconds]
             xsearch $rs state -script st {
                 set ev [dict create type [xsearch $st -get @type] id [xsearch $st -get @id] \
                     room [xsearch $st -get @room] sender [xsearch $st -get @sender] \
@@ -1518,7 +1518,7 @@ tacky::type tacky_matrixrtc {
             dict set Sess $jid rang 1
             set peer [expr {[RoomShaped $jid] ? "" : [[$self Matrix] PeerMxid $jid]}]
             $self Send $jid [V W_NOTIFY] [RingContent $peer [dict get $Sess $jid event_id] \
-                [dict get $Sess $jid video] [clock milliseconds]] {} [mymethod OnRingSent $jid $n]
+                [dict get $Sess $jid video] [tacky::clock milliseconds]] {} [mymethod OnRingSent $jid $n]
         }
         $self WaitRoom $jid $n 0
     }
@@ -1548,7 +1548,7 @@ tacky::type tacky_matrixrtc {
             $self Fail $jid "" "the gateway never told the call's room"
             return
         }
-        after 100 [mymethod WaitRoom $jid $n [expr {$waited + 100}]]
+        tacky::clock after 100 [mymethod WaitRoom $jid $n [expr {$waited + 100}]]
     }
 
     # The delayed leave pushed back every RESTART_MS; a generation A
@@ -1557,20 +1557,20 @@ tacky::type tacky_matrixrtc {
     method ArmRestart {jid} {
         set s [dict get $Sess $jid]
         foreach t {restart refresh} {
-            if {[dict get $s $t] ne ""} { after cancel [dict get $s $t]; dict set Sess $jid $t "" }
+            if {[dict get $s $t] ne ""} { tacky::clock after cancel [dict get $s $t]; dict set Sess $jid $t "" }
         }
         if {[dict get $s delay_id] ne ""} {
-            dict set Sess $jid restart [after [V RESTART_MS] [mymethod Restart $jid [dict get $s gen_n]]]
+            dict set Sess $jid restart [tacky::clock after [V RESTART_MS] [mymethod Restart $jid [dict get $s gen_n]]]
         }
         if {[dict get $s gen] eq "A"} {
-            dict set Sess $jid refresh [after [expr {[V EXPIRES_MS] - [V REFRESH_HEADROOM_MS]}] \
+            dict set Sess $jid refresh [tacky::clock after [expr {[V EXPIRES_MS] - [V REFRESH_HEADROOM_MS]}] \
                 [mymethod Refresh $jid [dict get $s gen_n]]]
         }
     }
 
     method Restart {jid n} {
         if {![$self Current $jid $n]} return
-        dict set Sess $jid restart [after [V RESTART_MS] [mymethod Restart $jid $n]]
+        dict set Sess $jid restart [tacky::clock after [V RESTART_MS] [mymethod Restart $jid $n]]
         $self Iq set [$self Gateway $jid] [j delayed -ns $::tacky::xmpp::client::matrixrtc::NS \
             -id [dict get $Sess $jid delay_id] -action restart] [mymethod OnRestarted $jid $n]
     }
@@ -1582,14 +1582,14 @@ tacky::type tacky_matrixrtc {
         if {[lindex $answer 0] ne "item-not-found"} return
         if {[dict get $Sess $jid state] ni {connecting joined resuming}} return
         set t [dict get $Sess $jid restart]
-        if {$t ne ""} { after cancel $t; dict set Sess $jid restart "" }
+        if {$t ne ""} { tacky::clock after cancel $t; dict set Sess $jid restart "" }
         dict set Sess $jid delay_id ""
         $self SendDelayedLeave $jid
     }
 
     method Refresh {jid n} {
         if {![$self Current $jid $n]} return
-        dict set Sess $jid created [clock milliseconds]
+        dict set Sess $jid created [tacky::clock milliseconds]
         $self SendMembership $jid
     }
 
@@ -1696,7 +1696,7 @@ tacky::type tacky_matrixrtc {
         if {![dict exists $Sess $jid] || $state eq "ok"} return
         set index [dict get $Sess $jid key_index]
         if {$index < 0} return
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {$now - [dict getdef [dict get $Sess $jid resent] $participant 0] < [V RESEND_MS]} return
         dict set Sess $jid resent $participant $now
         lassign [$self Me] me dev
@@ -1732,7 +1732,7 @@ tacky::type tacky_matrixrtc {
         foreach {k m} [$self Live $jid] {
             if {$k ne "$me|$dev"} { lappend who $k }
         }
-        $self RunKeyActions $jid [$self Lk policy membership [dict get $s policy] [clock milliseconds] $who]
+        $self RunKeyActions $jid [$self Lk policy membership [dict get $s policy] [tacky::clock milliseconds] $who]
     }
 
     # The policy's actions: a new key drawn and set, a key sent to a
@@ -1784,7 +1784,7 @@ tacky::type tacky_matrixrtc {
         lassign [$self Me] me mydev
         set member [expr {[dict get $s gen] eq "A" ? "$me:$mydev" : [dict get $s member_id]}]
         set c [KeyContent [dict get $s room] $mydev $member [dict get $s gen] $index \
-            [dict get $s keys $index] [clock milliseconds]]
+            [dict get $s keys $index] [tacky::clock milliseconds]]
         $m SendOlm [list $user $dev] [V W_KEY] $c [mymethod KeySent $jid $to]
     }
 
@@ -1968,7 +1968,7 @@ proc ::tacky::xmpp::client::matrixrtc::HttpPostReal {url body private net cmd} {
     if {[llength [dict getdef $net overrides {}]]} { dict set spec tls_overrides [dict get $net overrides] }
     if {[catch {::tacky::http::start $HttpHandle $spec} err]} {
         unset HttpCmds($id)
-        after idle [list {*}$cmd [dict create status 0 error $err body ""]]
+        tacky::clock after idle [list {*}$cmd [dict create status 0 error $err body ""]]
     }
 }
 
@@ -1989,7 +1989,7 @@ proc ::tacky::xmpp::client::matrixrtc::HttpPostHost {owner acc url body private 
             -max-bytes $::tacky::xmpp::client::matrixrtc::HTTP_MAX -acc $acc \
             -command [list ::tacky::xmpp::client::matrixrtc::HttpHostDone $url $cmd]
     } err]} {
-        after idle [list {*}$cmd [dict create status 0 error $err body ""]]
+        tacky::clock after idle [list {*}$cmd [dict create status 0 error $err body ""]]
     }
 }
 

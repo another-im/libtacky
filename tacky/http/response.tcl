@@ -78,7 +78,7 @@ proc ::tacky::http::Header {headers name} {
 proc ::tacky::http::RetryAfter {value {now ""}} {
     set value [string trim $value]
     if {$value eq ""} { return "" }
-    if {$now eq ""} { set now [clock seconds] }
+    if {$now eq ""} { set now [tacky::clock seconds] }
     if {[regexp {^[0-9]{1,10}$} $value]} {
         return [expr {min([scan $value %d], 86400)}]
     }

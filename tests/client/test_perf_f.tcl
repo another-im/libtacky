@@ -316,8 +316,8 @@ test perf-f02-a-walk-restarted-by-a-seal-keeps-one-step-chain \
         # step when it queued one beside the new walk's.
         set count {apply {{args} {
             set n 0
-            foreach id [after info] {
-                if {[string match *SweepStep* [lindex [after info $id] 0]]} { incr n }
+            foreach id [tacky::clock after info] {
+                if {[string match *SweepStep* [lindex [tacky::clock after info $id] 0]]} { incr n }
             }
             if {$n > $::pf_chains} { set ::pf_chains $n }
         }}}

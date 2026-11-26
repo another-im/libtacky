@@ -232,8 +232,8 @@ tacky::type tacky_pte_seal {
     }
 
     destructor {
-        after cancel $CheckToken
-        after cancel $ResealToken
+        tacky::clock after cancel $CheckToken
+        tacky::clock after cancel $ResealToken
         dict for {name list} $Lists { catch {$list destroy} }
         catch {$client pubsub unhandler $NS_KEYS}
         catch {$client bus unsubscribe $self}
@@ -648,8 +648,8 @@ tacky::type tacky_pte_seal {
 
     method OnDown {args} {
         set Up 0
-        after cancel $CheckToken
-        after cancel $ResealToken
+        tacky::clock after cancel $CheckToken
+        tacky::clock after cancel $ResealToken
         set CheckToken ""
         set ResealToken ""
         set Pass ""
@@ -665,7 +665,7 @@ tacky::type tacky_pte_seal {
 
     # Several triggers in one turn are one check.
     method ScheduleCheck {args} {
-        if {$CheckToken eq ""} { set CheckToken [after idle [mymethod CheckRecipients]] }
+        if {$CheckToken eq ""} { set CheckToken [tacky::clock after idle [mymethod CheckRecipients]] }
     }
 
     # Whether a device items are sealed to now was not one when the items
@@ -697,7 +697,7 @@ tacky::type tacky_pte_seal {
             return
         }
         lassign $::xmpp::client::pte_seal::RESEAL_JITTER_MS lo hi
-        set ResealToken [after [expr {$lo + int(rand() * ($hi - $lo + 1))}] [mymethod Reseal]]
+        set ResealToken [tacky::clock after [expr {$lo + int(rand() * ($hi - $lo + 1))}] [mymethod Reseal]]
     }
 
     method RecipientIds {{rule usable}} {
@@ -933,7 +933,7 @@ tacky::type tacky_pte_list {
     }
 
     destructor {
-        after cancel $RereadToken
+        tacky::clock after cancel $RereadToken
         catch {$client pubsub unhandler $node}
         catch {$client bus unsubscribe $self}
     }
@@ -992,7 +992,7 @@ tacky::type tacky_pte_list {
     method OnTrustList {args} {
         if {!$Ready || !$Unread || $RereadToken ne "" || ![dict exists $args -jid]} return
         if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
-        set RereadToken [after idle [mymethod Reread]]
+        set RereadToken [tacky::clock after idle [mymethod Reread]]
     }
 
     # The kept item opened again; a read when there is none to open.

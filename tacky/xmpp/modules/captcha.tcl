@@ -290,7 +290,7 @@ tacky::type tacky_captcha {
             return 1
         }
         set Pending($id) [dict create from $from known $known form [$self HostForm $form] \
-            at [clock milliseconds] seq [incr Seq]]
+            at [tacky::clock milliseconds] seq [incr Seq]]
         # A room asking on our join holds the join while the user answers.
         if {$known} { catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS} }
 
@@ -509,7 +509,7 @@ tacky::type tacky_captcha {
         $self Prune
         if {[info exists Pending($id)]} return
         if {![$self MakeRoom $from [dict get $challenge known]]} return
-        set Pending($id) [dict merge $challenge [dict create at [clock milliseconds] seq [incr Seq]]]
+        set Pending($id) [dict merge $challenge [dict create at [tacky::clock milliseconds] seq [incr Seq]]]
         # PowSolved let the join wait the usual time again; the user now
         # answers the fallback, so it is held as on the challenge's arrival
         # (audit 2026-10-30 A1 L4).
@@ -559,7 +559,7 @@ tacky::type tacky_captcha {
 
     # Expired challenges go.
     method Prune {} {
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         foreach id [array names Pending] {
             if {$now - [dict get $Pending($id) at] > $EXPIRE_MS} { $self Forget $id }
         }

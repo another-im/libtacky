@@ -240,8 +240,8 @@ test file-upload-timeout-cancels-the-put \
         upf_serve_slot
         set tok [dict get [lindex [upf_events <Transfer>] 0] -id]
         set fired 0
-        foreach a [after info] {
-            set script [lindex [after info $a] 0]
+        foreach a [tacky::clock after info] {
+            set script [lindex [tacky::clock after info $a] 0]
             if {[string match "* 7700 failed timeout" $script]} {
                 after cancel $a
                 uplevel #0 $script

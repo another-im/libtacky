@@ -90,7 +90,7 @@ proc ::tacky::xmpp::component::lease::S {L key value} {
 
 proc ::tacky::xmpp::component::lease::Now {L} {
     set c [G $L clock]
-    if {$c eq ""} { return [clock milliseconds] }
+    if {$c eq ""} { return [tacky::clock milliseconds] }
     return [{*}$c]
 }
 
@@ -182,7 +182,7 @@ proc ::tacky::xmpp::component::lease::destroy {L} {
         Close $L
     }
     Unschedule $L
-    if {[G $L deliver] ne ""} { after cancel [G $L deliver] }
+    if {[G $L deliver] ne ""} { tacky::clock after cancel [G $L deliver] }
     catch {{*}[G $L backend] close}
     unset Leases($L)
     return
@@ -192,12 +192,12 @@ proc ::tacky::xmpp::component::lease::destroy {L} {
 
 proc ::tacky::xmpp::component::lease::Schedule {L ms} {
     Unschedule $L
-    S $L timer [after $ms [list ::tacky::xmpp::component::lease::Fire $L]]
+    S $L timer [tacky::clock after $ms [list ::tacky::xmpp::component::lease::Fire $L]]
 }
 
 proc ::tacky::xmpp::component::lease::Unschedule {L} {
     set t [G $L timer]
-    if {$t ne ""} { after cancel $t }
+    if {$t ne ""} { tacky::clock after cancel $t }
     S $L timer ""
 }
 
@@ -290,7 +290,7 @@ proc ::tacky::xmpp::component::lease::Emit {L event info} {
     variable Leases
     dict lappend Leases($L) events [list $event $info]
     if {[G $L deliver] eq ""} {
-        S $L deliver [after 0 [list ::tacky::xmpp::component::lease::Deliver $L]]
+        S $L deliver [tacky::clock after 0 [list ::tacky::xmpp::component::lease::Deliver $L]]
     }
 }
 
@@ -337,7 +337,7 @@ proc ::tacky::xmpp::component::lease::file {path args} {
 }
 
 proc ::tacky::xmpp::component::lease::Clock {clk} {
-    if {$clk eq ""} { return [clock milliseconds] }
+    if {$clk eq ""} { return [tacky::clock milliseconds] }
     return [{*}$clk]
 }
 
@@ -351,11 +351,11 @@ proc ::tacky::xmpp::component::lease::Lock {path} {
             return $lock
         }
         if {![::file exists $lock]} continue
-        if {![catch {::file mtime $lock} m] && [clock seconds] - $m > 10} {
+        if {![catch {::file mtime $lock} m] && [tacky::clock seconds] - $m > 10} {
             catch {::file delete $lock}
             continue
         }
-        after 2
+        tacky::clock after 2
     }
     error "the lease file $path is locked"
 }

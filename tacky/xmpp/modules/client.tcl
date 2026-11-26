@@ -724,18 +724,18 @@ tacky::type tacky_client {
     method kind {} { return client }
 
     # A timer the client owns: SCRIPT runs once at global level after MS ms
-    # (an error in it is logged), unless cancelled; destroy cancels every
-    # one left.
+    # on the process's clock (tacky::clock), an error in it logged, unless
+    # cancelled; destroy cancels every one left.
     method after {ms script} {
         set n [incr TimerSeq]
-        set Timers($n) [after $ms [mymethod FireTimer $n $script]]
+        set Timers($n) [tacky::clock after $ms [mymethod FireTimer $n $script]]
         return clientafter$n
     }
 
     method cancel {token} {
         if {![regexp {^clientafter([0-9]+)$} $token -> n]} return
         if {![info exists Timers($n)]} return
-        after cancel $Timers($n)
+        tacky::clock after cancel $Timers($n)
         unset Timers($n)
     }
 
@@ -1607,7 +1607,7 @@ tacky::type tacky_client {
             -oncertificate [mymethod PwFailed $done certificate] \
             -onstanza [mymethod PwStanza $done]]
         catch {$PwStream configure -sm 0}
-        set PwTimer [after $PwStreamMs [mymethod PwFailed $done timeout]]
+        set PwTimer [tacky::clock after $PwStreamMs [mymethod PwFailed $done timeout]]
         $PwStream connect
     }
 
@@ -1655,14 +1655,14 @@ tacky::type tacky_client {
     }
 
     method PasswordStreamEnd {} {
-        if {$PwTimer ne ""} { after cancel $PwTimer; set PwTimer "" }
+        if {$PwTimer ne ""} { tacky::clock after cancel $PwTimer; set PwTimer "" }
         if {$PwStream eq ""} return
         set c $PwStream
         set PwStream ""
         catch {$c configure -onready "" -onautherror "" -ondisconnect "" -oncertificate "" \
             -onstanza "" -onclosed ""}
         catch {$c close}
-        after idle [list catch [list $c destroy]]
+        tacky::clock after idle [list catch [list $c destroy]]
     }
 
     # XEP-0077 §3.2 account removal: the server forgets the account. Only
@@ -2088,7 +2088,7 @@ tacky::type tacky_client {
         set cs $options(-call-store)
         if {$cs eq ""} { return nostore }
         set original [expr {$ChainOriginal ne "" ? $ChainOriginal : $stanza}]
-        set at [clock microseconds]
+        set at [tacky::clock microseconds]
         if {[catch {::tacky::callinbox::seal $cs $options(-jid) $original $at} why]} {
             jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
                 -obj $self
@@ -2170,7 +2170,7 @@ tacky::type tacky_client {
             if {$moved && $chat ni $read} { lappend read $chat }
         }
         set CallReadPointsWhole 1
-        set at [clock microseconds]
+        set at [tacky::clock microseconds]
         foreach chat $read {
             $self emit notify <SealedRead> -chat $chat -timestamp $at
         }
@@ -2253,7 +2253,7 @@ tacky::type tacky_client {
             if {$stamp eq ""} { set stamp $ts }
             set op [::tacky::callinbox::cursor_op $cs $jid $id $stamp]
             if {[catch {::tacky::callinbox::seal $cs $jid \
-                    [::tacky::callinbox::page_stanza $results] [clock microseconds] \
+                    [::tacky::callinbox::page_stanza $results] [tacky::clock microseconds] \
                     [expr {$op eq "" ? {} : [list $op]}]} why]} {
                 jlog error "call tier: an archive page was not kept: $why" -obj $self
                 $self CallInboxWalkDone $run "not kept"
@@ -2418,16 +2418,16 @@ tacky::type tacky_client {
         # acks them (tacky_store hold).
         $store hold
         if {$DurableAfter eq ""} {
-            set DurableAfter [after idle [mymethod Durable]]
+            set DurableAfter [tacky::clock after idle [mymethod Durable]]
         }
         if {$DurableTimer eq ""} {
-            set DurableTimer [after $DURABLE_MS [mymethod Durable]]
+            set DurableTimer [tacky::clock after $DURABLE_MS [mymethod Durable]]
         }
     }
 
     method Durable {} {
-        if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
-        if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
+        if {$DurableAfter ne ""} { tacky::clock after cancel $DurableAfter; set DurableAfter "" }
+        if {$DurableTimer ne ""} { tacky::clock after cancel $DurableTimer; set DurableTimer "" }
         set DurableCount 0
         # Every module's writes are committed (see DurableAfter) once the
         # burst's one commit is made; a commit that failed rolled them back,
@@ -2461,8 +2461,8 @@ tacky::type tacky_client {
                 for the main tier" -obj $self}
         }
         catch {$self PasswordStreamEnd}
-        if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
-        if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
+        if {$DurableAfter ne ""} { tacky::clock after cancel $DurableAfter; set DurableAfter "" }
+        if {$DurableTimer ne ""} { tacky::clock after cancel $DurableTimer; set DurableTimer "" }
         # What the account had going ends while its modules and link are
         # still here to end it, and any request still out is answered
         # before its modules go (a client closed with the backend; account
@@ -2475,7 +2475,7 @@ tacky::type tacky_client {
         }
         # The entity's timers, after the modules that may have cancelled
         # theirs in their destructors.
-        foreach n [array names Timers] { after cancel $Timers($n) }
+        foreach n [array names Timers] { tacky::clock after cancel $Timers($n) }
         array unset Timers
         catch {$bus destroy}
         catch {$conn destroy}

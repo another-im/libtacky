@@ -128,8 +128,6 @@ tacky::type tacky_historyrelay {
     # How long one whose answer did not come in time is let be: a late
     # answer is no refusal, and the question is put to it again.
     typevariable LATE_MS 60000
-    # Added to the clock the deafness is read with (the tests move it).
-    typevariable Skew 0
 
     variable client
     # The asker: the request that is out, "" for none: {rid R jid J device D
@@ -179,7 +177,7 @@ tacky::type tacky_historyrelay {
         catch {$client iq unhandler set $NS}
         catch {$client iq unhandler get $NS}
         catch {$client bus unsubscribe $self}
-        catch {after cancel $Timer}
+        catch {tacky::clock after cancel $Timer}
     }
 
     # -- what both sides need ------------------------------------------------
@@ -214,7 +212,7 @@ tacky::type tacky_historyrelay {
     method Seal {h dev rid text {pub ""}} {
         if {$pub eq ""} { set pub [$client pte_seal VerifiedKey $h $dev] }
         if {$pub eq ""} { return "" }
-        ::xmpp::client::pte_seal::seal [list $NS $rid] [clock microseconds] $text \
+        ::xmpp::client::pte_seal::seal [list $NS $rid] [tacky::clock microseconds] $text \
             [list [list $dev $pub]] $h $NS_SEALED1
     }
 
@@ -272,7 +270,7 @@ tacky::type tacky_historyrelay {
 
     # Whether device $dev may be answered $n more messages now; counted when so.
     method Allow {dev n} {
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set since [expr {$now - $WINDOW_MS}]
         set s [dict getdef $Served $dev {requests {} messages {}}]
         set requests [lmap at [dict get $s requests] { if {$at <= $since} continue; set at }]
@@ -307,7 +305,7 @@ tacky::type tacky_historyrelay {
         if {$h eq "" || ![$self On] || [dict exists $Seen $rid]
                 || [catch {$self Unseal $h $rid $sealed} opened]} { ::tacky::xmpp::fail forbidden }
         lassign $opened dev text ts
-        if {![$self Verified $h $dev] || abs([clock microseconds] - $ts) > $FRESH_MS * 1000
+        if {![$self Verified $h $dev] || abs([tacky::clock microseconds] - $ts) > $FRESH_MS * 1000
                 || [catch {::tacky::core::xml::parse $text} doc]
                 || [dict get $doc tag] ne "ask" || [dict get $doc ns] ne $NS
                 || [xsearch $doc -get @id] ne $rid
@@ -406,7 +404,7 @@ tacky::type tacky_historyrelay {
         }
         if {!$member} { ::tacky::xmpp::fail forbidden }
         lassign [tacky::crypto::generate_keypair] secret pub
-        dict set MemberKeys $full [dict create channel $c secret $secret until [expr {[clock milliseconds] + $FRESH_MS}]]
+        dict set MemberKeys $full [dict create channel $c secret $secret until [expr {[tacky::clock milliseconds] + $FRESH_MS}]]
         if {[dict size $MemberKeys] > 64} { set MemberKeys [dict remove $MemberKeys [lindex [dict keys $MemberKeys] 0]] }
         $client iq respond -for $stanza -payload [j info -ns $NS -device [$h device_id] -key [binary encode base64 $pub]]
     }
@@ -425,14 +423,14 @@ tacky::type tacky_historyrelay {
         set jid [jid bare $full]
         # One answer for whatever is wrong, as for our own devices.
         if {$h eq "" || ![$self On] || $c eq "" || $k eq "" || [dict get $k channel] ne $c
-                || [dict get $k until] < [clock milliseconds] || [dict exists $Seen $rid]
+                || [dict get $k until] < [tacky::clock milliseconds] || [dict exists $Seen $rid]
                 || [catch {$self Unseal $h $rid $sealed [dict get $k secret] $jid} opened]} {
             ::tacky::xmpp::fail forbidden
         }
         lassign $opened dev text ts
         if {![::tacky_pte_seal::OwnDeviceVerified $h $jid $dev]
                 || ![$client mls ChannelHasMember $c $jid $dev]
-                || abs([clock microseconds] - $ts) > $FRESH_MS * 1000
+                || abs([tacky::clock microseconds] - $ts) > $FRESH_MS * 1000
                 || [catch {::tacky::core::xml::parse $text} doc]
                 || [dict get $doc tag] ne "ask" || [dict get $doc ns] ne $NS
                 || [xsearch $doc -get @id] ne $rid
@@ -455,7 +453,9 @@ tacky::type tacky_historyrelay {
 
     # -- the asker -------------------------------------------------------------
 
-    method Now {} { expr {[clock milliseconds] + $Skew} }
+    # Now, in ms, on the process's clock (tacky::clock, which a suite
+    # moves; until 2026-11-26 this type's own Skew).
+    method Now {} { tacky::clock milliseconds }
 
     # A catch-up that stored something: asked START_MS after the last one,
     # when the walk has settled (a catch-up of many chats tells many).
@@ -464,8 +464,8 @@ tacky::type tacky_historyrelay {
         if {![string is entier -strict [dict getdef $args -count 0]]
                 || [dict getdef $args -count 0] <= 0} return
         set Idle 0
-        after cancel $Timer
-        set Timer [after $START_MS [mymethod Pump]]
+        tacky::clock after cancel $Timer
+        set Timer [tacky::clock after $START_MS [mymethod Pump]]
     }
 
     # A session started: asked START_MS later, as after a catch-up. Runs
@@ -476,8 +476,8 @@ tacky::type tacky_historyrelay {
             foreach chat $moved { catch {$client chatlist EmitEntry $chat} }
         }
         set Idle 0
-        after cancel $Timer
-        set Timer [after $START_MS [mymethod Pump]]
+        tacky::clock after cancel $Timer
+        set Timer [tacky::clock after $START_MS [mymethod Pump]]
     }
 
     # A device of ours that speaks this coming online is asked.
@@ -500,7 +500,7 @@ tacky::type tacky_historyrelay {
 
     method Soon {ms} {
         if {$Timer ne ""} return
-        set Timer [after $ms [mymethod Pump]]
+        set Timer [tacky::clock after $ms [mymethod Pump]]
     }
 
     # What a history transfer did not bring is asked of the others.
@@ -517,7 +517,7 @@ tacky::type tacky_historyrelay {
         if {$h eq ""} { error "This device has no OMEMO identity yet" }
         if {![$self On]} { error "Asking other devices for messages is turned off" }
         set n [llength [$self Wanted "" $ASK_MAX]]
-        after cancel $Timer
+        tacky::clock after cancel $Timer
         set Timer ""
         set Idle 0
         $self Pump

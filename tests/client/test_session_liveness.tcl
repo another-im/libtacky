@@ -579,7 +579,7 @@ test live-r18-a-stall-is-no-sleep {an event loop that stalled for 20 s (both clo
     rig::advance 1000
     rig::wire
     # The timer comes 20 s late: a long page, a GC, a loaded machine.
-    incr ::mockstream::Clock 20000
+    mockstream::jump 20000
     ::tacky::xmpp::session::liveness::TickAll
     set out [list [string match *<r* [rig::wire]] [rig::st slept]]
     drop
@@ -588,7 +588,7 @@ test live-r18-a-stall-is-no-sleep {an event loop that stalled for 20 s (both clo
     mockstream::closed [rig::h] eof refused
     rig::drain
     lappend out [rig::st state] [rig::st attempt]
-    incr ::mockstream::Clock 20000
+    mockstream::jump 20000
     ::tacky::xmpp::session::liveness::TickAll
     lappend out [rig::st state] [rig::st attempt]
 } -result {0 0 waiting 2 waiting 2}
@@ -598,16 +598,16 @@ test live-r18-where-the-monotonic-clock-counts-sleep {on Windows the monotonic c
     set S [ready -ping-interval 0 -autoreconnect 1 -backoff {60000}]
     rig::advance 1000
     rig::wire
-    incr ::mockstream::Clock 15000
+    mockstream::jump 15000
     ::tacky::xmpp::session::liveness::TickAll
     set out [list [string match *<r* [rig::wire]]]
-    incr ::mockstream::Clock 15001
+    mockstream::jump 15001
     ::tacky::xmpp::session::liveness::TickAll
     lappend out [string match *<r* [rig::wire]]
     rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
     drop
     rig::advance 1000
-    incr ::mockstream::Clock 20000
+    mockstream::jump 20000
     ::tacky::xmpp::session::liveness::TickAll
     lappend out [rig::st state] [rig::st attempt]
 } -cleanup {

@@ -226,6 +226,7 @@ proc tacky_test {name desc args} {
 # end, as one error, once the stack is unwound.
 #
 # Layer order (bottom to top):
+#   0. clock          tacky::clock at real time, its timers dropped after (always)
 #   1. tacky          <mode's type> create ::tacky                       (always)
 #   2. emit override  stub or capture tacky.emit             (-stub-emit/-capture-emit)
 #   3. mock factory   swap mock_conn into place                          (-mock)
@@ -284,6 +285,11 @@ proc tacky_env {args} {
 
     # Each layer is {do undo}. Empty undo = no separate teardown.
     set layers {}
+
+    # The process's clock (tacky::clock) is real time at every test's
+    # start, and a test that froze it leaves no timer of it behind: undone
+    # last, after the client its timers belong to has gone.
+    lappend layers [list {tacky::clock thaw -drop} {tacky::clock thaw -drop}]
 
     # Qualify with :: so the instance is always created at global scope.
     # Without this, when tcltest runs the setup body in a test's

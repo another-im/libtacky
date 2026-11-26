@@ -1089,7 +1089,7 @@ tacky::type conn {
                 if {$connState eq "waiting" && $retryAt ne ""} {
                     set attempt 0
                     catch {set attempt [dict get [tacky::xmpp::session::status $Handle] attempt]}
-                    set extra [list -retry_in [expr {max($retryAt - [clock milliseconds], 0)}] \
+                    set extra [list -retry_in [expr {max($retryAt - [tacky::clock milliseconds], 0)}] \
                         -attempt $attempt]
                 }
                 {*}$options(-emit) conn <State> -state $connState {*}$extra
@@ -1166,7 +1166,7 @@ tacky::type conn {
                         set idx [expr {min(max($attempt - 1, 0), [llength $options(-backoff)] - 1)}]
                         set retryIn [lindex $options(-backoff) $idx]
                     }
-                    set retryAt [expr {[clock milliseconds] + $retryIn}]
+                    set retryAt [expr {[tacky::clock milliseconds] + $retryIn}]
                     # At the level of the error it answers: a "connection
                     # closed" warning with nothing after it reads as a loss,
                     # when the session is kept and the reconnect is scheduled.
@@ -1189,7 +1189,7 @@ tacky::type conn {
             }
             ready {
                 set resumed [dict get $ev resumed]
-                set ReadyAt [clock milliseconds]
+                set ReadyAt [tacky::clock milliseconds]
                 set options(-bound-jid) [dict get $ev jid]
                 $self SetBound [dict get $ev jid] 1
                 # An older extension has no features key; {} then, as before.

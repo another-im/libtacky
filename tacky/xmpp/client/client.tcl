@@ -20,6 +20,9 @@ unset -nocomplain _pkg
 
 package require base64
 package require tacky::core::type
+# The process's clock (clock.tcl): the modules read the time and set their
+# timers through `tacky::clock`, which a suite can stop.
+package require tacky::core::clock
 package require control
 package require tacky::xmpp
 # The redaction of every log and trace (redact.tcl): jlog and tacky_bg use it.
@@ -156,7 +159,7 @@ namespace eval ::tacky_bg {
     # cannot push one per tick. The log still keeps every occurrence.
     proc Fresh {message} {
         variable lastEmit
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         if {[dict exists $lastEmit $message]
                 && $now - [dict get $lastEmit $message] < 5000} {
             return 0
@@ -881,7 +884,7 @@ tacky::type tacky_type {
     method NoteCallRecord {acc chat call} {
         set acc [jid norm [jid bare $acc]]
         set rows [expr {[dict exists $CallLedger $acc] ? [dict get $CallLedger $acc] : {}}]
-        lappend rows [list $chat $call [clock microseconds]]
+        lappend rows [list $chat $call [tacky::clock microseconds]]
         if {[llength $rows] > $CALL_LEDGER_MAX} {
             set rows [lrange $rows end-[expr {$CALL_LEDGER_MAX - 1}] end]
         }
@@ -950,7 +953,7 @@ tacky::type tacky_type {
     method OnCallTierCallOver {jid args} {
         if {![dict exists $PromotePending $jid]} return
         if {[dict get $PromotePending $jid] ne ""} return
-        dict set PromotePending $jid [after idle [mymethod PromoteIfOver $jid]]
+        dict set PromotePending $jid [tacky::clock after idle [mymethod PromoteIfOver $jid]]
     }
 
     method PromoteIfOver {jid} {
@@ -1088,7 +1091,7 @@ tacky::type tacky_type {
     # going (DisconnectAllAccounts, the destructor).
     method DropPromotions {} {
         dict for {jid timer} $PromotePending {
-            if {$timer ne ""} { after cancel $timer }
+            if {$timer ne ""} { tacky::clock after cancel $timer }
             catch {$self.client($jid) bus unsubscribe $self}
         }
         set PromotePending {}

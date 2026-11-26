@@ -62,6 +62,7 @@
 # headers (the merged header dict, lower-cased names).
 
 package require tacky::crypto
+package require tacky::core::clock
 namespace eval ::tacky::xmpp::chatmail {
     variable dir [file dirname [info script]]
     # The headers a cleartext mail carries outside (mail-0.md "Device ->
@@ -172,7 +173,7 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     set M ::tacky::xmpp::chatmail::mime
     set from [dict get $o from]
     set fromAddr [string tolower [dict get $from addr]]
-    set date [expr {[dict get $o date] eq "" ? [clock seconds] : [dict get $o date]}]
+    set date [expr {[dict get $o date] eq "" ? [tacky::clock seconds] : [dict get $o date]}]
     set group [dict get $o group]
     set gid [dict getdef $group id ""]
     set gname [dict getdef $group name ""]

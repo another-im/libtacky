@@ -132,6 +132,33 @@ Performance
   memory, rather than running the schema again: same contents, a
   fraction of the work.
 
+Tcl
+- `tacky::clock` (package `tacky::core::clock`): the process's clock,
+  with Tcl's words (`milliseconds`, `microseconds`, `seconds`, `after`
+  with `idle` and `cancel`), which a suite can stop (`freeze`), move on
+  with its timers run in order (`advance`), set wrong (`shift`) and give
+  back (`thaw`). The message module, its store, and the client's and a
+  component entity's `after` and `cancel` read the time and set their
+  timers through it; on real time it maps straight onto `clock` and
+  `after`. The message suite's offline and resume window tests now run a
+  replay on a frozen clock instead of editing the module's variables.
+- `mls` and `historyrelay` read the time and set their timers through
+  `tacky::clock` as well; `mls SetClock` and the `historyrelay` type's
+  `Skew`, each module's own test clock, are gone (the suites freeze and
+  shift `tacky::clock` instead).
+- The rest of the library reads the time and sets its timers through
+  `tacky::clock` too (the session, `tacky::http`, the component,
+  `mucservice`, `directory`, the stores and every client module), and
+  `make check-api` refuses a `clock milliseconds`, `microseconds`,
+  `seconds` or a timer of Tcl's `after` under `tacky/` outside
+  `tacky/core/clock.tcl`. `tacky::clock after info` and `after cancel`
+  of a script know the timers of a frozen clock as Tcl's do.
+- The suites keep virtual time by `tacky::clock` alone: mock_stream's
+  virtual mode freezes it and reads the session's monotonic and wall
+  clocks from it (`mockstream::jump` moves it without running anything),
+  and sm_fuzz, muc_fuzz and test_omemo_devices no longer rename Tcl's
+  `after` and `clock`.
+
 ## 1.3.0-rc4 — 2026-11-24
 
 The 1.3 line's fourth release candidate: MUX default subscriptions and

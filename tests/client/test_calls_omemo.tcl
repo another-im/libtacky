@@ -81,7 +81,7 @@ proc ::test::callsomemo::settle {} {
     for {set i 0} {$i < 40} {incr i} {
         after 2
         update
-        if {[srv answer probe $JBARE] == 0 && ![llength [after info]]} return
+        if {[srv answer probe $JBARE] == 0 && ![llength [tacky::clock after info]]} return
     }
 }
 

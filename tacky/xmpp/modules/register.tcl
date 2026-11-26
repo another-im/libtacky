@@ -187,7 +187,7 @@ tacky::type tacky_register {
             set username [dict get $Preauth($domain) username]
             set UsesHeld($opts(-token)) $domain
         }
-        set Sessions($opts(-token)) [tacky_register_session $self.session-[clock microseconds] \
+        set Sessions($opts(-token)) [tacky_register_session $self.session-[tacky::clock microseconds] \
             -host $opts(-domain) {*}$endpoint \
             -preauth $opts(-preauth) -username $username -challenge $opts(-challenge) \
             -conn-options [$self ConnOptions] \

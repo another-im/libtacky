@@ -545,9 +545,9 @@ test stream-destroy-cancels-the-wait-for-a-dropped-stream {a stream given up pol
     set S [rig::new]
     rig::connect
     tacky::xmpp::session::close $S
-    set waiting [llength [lsearch -all -glob [lmap a [after info] {after info $a}] *Bury*$S*]]
+    set waiting [llength [lsearch -all -glob [lmap a [tacky::clock after info] {tacky::clock after info $a}] *Bury*$S*]]
     tacky::xmpp::session::destroy $S
-    set left [lsearch -all -inline -glob [lmap a [after info] {lindex [after info $a] 0}] "*$S *"]
+    set left [lsearch -all -inline -glob [lmap a [tacky::clock after info] {lindex [tacky::clock after info $a] 0}] "*$S *"]
     list [expr {$waiting > 0}] $left
 } -result {1 {}}
 
@@ -558,7 +558,7 @@ test stream-a-handle-buried-on-closed-takes-its-timer {a dying handle buried by 
     set h [lindex [tacky::xmpp::session::Get $S dying] 0]
     # What OnStream does on the handle's `closed`.
     tacky::xmpp::session::stream::Bury $S $h
-    set left [llength [lsearch -all -glob [lmap a [after info] {after info $a}] *Bury*$S*]]
+    set left [llength [lsearch -all -glob [lmap a [tacky::clock after info] {tacky::clock after info $a}] *Bury*$S*]]
     tacky::xmpp::session::destroy $S
     list [expr {$h ne ""}] $left
 } -result {1 0}

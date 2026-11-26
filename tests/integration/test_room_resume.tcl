@@ -169,7 +169,7 @@ namespace eval ::test::room_resume {
             }
         }
         set Made {}
-        set ::tacky::xmpp::session::liveness::WallCmd {clock milliseconds}
+        set ::tacky::xmpp::session::liveness::WallCmd {tacky::clock milliseconds}
         server_tacky_destroy
         catch {$proxy destroy}
         set proxy ""

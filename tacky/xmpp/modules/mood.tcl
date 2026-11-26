@@ -91,11 +91,11 @@ tacky::type tacky_mood {
         install expiry using tacky_pep_expiry ${selfns}::expiry -client $client \
             -ns $NS -name mood -onexpire [mymethod OnExpired] \
             -parse [myproc ItemExpiry] -clearitem [myproc ItemFor ""]
-        set Idle [after idle [list catch [mymethod WatchKept]]]
+        set Idle [tacky::clock after idle [list catch [mymethod WatchKept]]]
     }
 
     destructor {
-        catch {after cancel $Idle}
+        catch {tacky::clock after cancel $Idle}
         catch {$client pubsub unhandler $NS}
     }
 
@@ -258,7 +258,7 @@ tacky::type tacky_mood {
         if {$old ne "" && $st ne "" && [dict get $old st] eq $st} return
         set store [$client store]
         set acc [$client account_id]
-        set at [clock milliseconds]
+        set at [tacky::clock milliseconds]
         if {$st eq ""} {
             $store commit [list [::tacky::core::storage::op_pep_remove $acc $jid $NS current]]
         } else {
@@ -277,7 +277,7 @@ tacky::type tacky_mood {
 
     proc Expired {st} {
         set e [dict get $st expires]
-        expr {$e > 0 && $e <= [clock microseconds]}
+        expr {$e > 0 && $e <= [tacky::clock microseconds]}
     }
 
     # A timer of tacky_pep_expiry: the mood JID published to end at US is

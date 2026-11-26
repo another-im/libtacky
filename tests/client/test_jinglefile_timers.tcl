@@ -183,7 +183,7 @@ proc ::fjt::last_update {who} {
 # The method the session's clock (its `timer` slot) will call.
 proc ::fjt::clock_of {who sid} {
     set t [dict get [::fjt::session $who $sid] timer]
-    if {$t eq "" || [catch {after info $t} info]} { return "" }
+    if {$t eq "" || [catch {tacky::clock after info $t} info]} { return "" }
     set script [lindex $info 0]
     foreach m {OnOfferUnanswered OnConnectTimeout OnStall} {
         if {[string first $m $script] >= 0} { return $m }

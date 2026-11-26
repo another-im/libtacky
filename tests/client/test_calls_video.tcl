@@ -594,7 +594,7 @@ test video-hangup-mid-renegotiation {hanging up with a content-add pending leave
         c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
         set timer [dict get [calls_state] $sid reneg timer]
         c.calls hangup -sid $sid
-        list [dict exists [calls_state] $sid] [expr {$timer in [after info]}]
+        list [dict exists [calls_state] $sid] [expr {$timer in [tacky::clock after info]}]
     } -result {0 0}
 
 # -- The native backends (since 1.2.0-beta4) -------------------------------

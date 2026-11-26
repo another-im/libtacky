@@ -1502,18 +1502,18 @@ tacky::type tacky_omemo {
         foreach p $::xmpp::client::omemo::PROFILES {
             catch {$client pubsub unhandler [devicesNode $p]}
         }
-        after cancel $RepublishToken
-        after cancel $SpkForgetToken
-        after cancel $NewDeviceRetry
-        after cancel $DecisionRetryToken
-        after cancel $DecisionCompactToken
-        after cancel $PullHoldToken
-        after cancel $RoomsFlushToken
+        tacky::clock after cancel $RepublishToken
+        tacky::clock after cancel $SpkForgetToken
+        tacky::clock after cancel $NewDeviceRetry
+        tacky::clock after cancel $DecisionRetryToken
+        tacky::clock after cancel $DecisionCompactToken
+        tacky::clock after cancel $PullHoldToken
+        tacky::clock after cancel $RoomsFlushToken
         if {$UnheardToken ne ""} {
-            after cancel $UnheardToken
+            tacky::clock after cancel $UnheardToken
             $self StoreUnheard
         }
-        foreach t $AtmTimers { after cancel $t }
+        foreach t $AtmTimers { tacky::clock after cancel $t }
         $self DropRetries ListRetries
         $self CancelOwnGone
         $self CancelBundleTimers
@@ -1533,7 +1533,7 @@ tacky::type tacky_omemo {
     }
 
     method CancelBundleTimers {} {
-        dict for {key tok} $BundleTimers { after cancel $tok }
+        dict for {key tok} $BundleTimers { tacky::clock after cancel $tok }
         set BundleTimers [dict create]
         $self DropRetries PeerGone
         $self DropRetries OwnNew
@@ -1551,7 +1551,7 @@ tacky::type tacky_omemo {
         }
         set delay [expr {$base << min($tries, 16)}]
         if {$cap ne ""} { set delay [expr {min($delay, $cap)}] }
-        dict set retries $key [dict create token [after $delay $command] tries [incr tries]]
+        dict set retries $key [dict create token [tacky::clock after $delay $command] tries [incr tries]]
         return 1
     }
     # A retry's timer fired: whether it is still wanted.
@@ -1565,12 +1565,12 @@ tacky::type tacky_omemo {
     method RetryDone {var key} {
         upvar 0 $var retries
         if {![dict exists $retries $key]} return
-        after cancel [dict get $retries $key token]
+        tacky::clock after cancel [dict get $retries $key token]
         dict unset retries $key
     }
     method DropRetries {var} {
         upvar 0 $var retries
-        dict for {key retry} $retries { after cancel [dict get $retry token] }
+        dict for {key retry} $retries { tacky::clock after cancel [dict get $retry token] }
         set retries [dict create]
     }
 
@@ -1833,7 +1833,7 @@ tacky::type tacky_omemo {
         set Unheard {}
         set Keys [tacky::omemo::ratchet store new]
         set Device $dev
-        set Rotated [clock seconds]
+        set Rotated [tacky::clock seconds]
         $self Save ratchet own
         $self LoadDevices
         # device_id answered 0 until now, and a new account's lists can answer
@@ -1846,7 +1846,7 @@ tacky::type tacky_omemo {
     # one-time pre-keys. A stamp ahead of the clock counts from now, or a
     # clock set back would hold rotation for as long as the step.
     method Maintain {} {
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set changed 0
         if {$Rotated > $now} {
             jlog inform "OMEMO signed pre-key stamp is ahead of the clock; its age counts from now"
@@ -1858,8 +1858,8 @@ tacky::type tacky_omemo {
             set Rotated $now
             set changed 1
         } elseif {$now - $Rotated >= $::xmpp::client::omemo::SPK_FORGET_SECONDS} {
-            after cancel $SpkForgetToken
-            set SpkForgetToken [after $::xmpp::client::omemo::SPK_FORGET_DELAY_MS \
+            tacky::clock after cancel $SpkForgetToken
+            set SpkForgetToken [tacky::clock after $::xmpp::client::omemo::SPK_FORGET_DELAY_MS \
                 [mymethod ForgetPreviousSpk $Generation]]
         }
         if {[tacky::omemo::ratchet store refill_prekeys $Keys]} { set changed 1 }
@@ -1959,7 +1959,7 @@ tacky::type tacky_omemo {
                 # time.
                 jlog warn "OMEMO own $p device list unavailable; the new device waits for it"
                 if {$NewDeviceRetry eq ""} {
-                    set NewDeviceRetry [after [expr {$::xmpp::client::omemo::NEW_DEVICE_RETRY_MS
+                    set NewDeviceRetry [tacky::clock after [expr {$::xmpp::client::omemo::NEW_DEVICE_RETRY_MS
                         << $NewDeviceTries}] [mymethod RetryOwnListsForNewDevice]]
                     incr NewDeviceTries
                 }
@@ -2009,7 +2009,7 @@ tacky::type tacky_omemo {
         set NewDeviceLists {}
         set NewDeviceUnread {}
         set NewDeviceTries 0
-        after cancel $NewDeviceRetry
+        tacky::clock after cancel $NewDeviceRetry
         set NewDeviceRetry ""
     }
 
@@ -2032,9 +2032,9 @@ tacky::type tacky_omemo {
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
         $self CancelBundleTimers
-        after cancel $RepublishToken
+        tacky::clock after cancel $RepublishToken
         set RepublishToken ""
-        after cancel $SpkForgetToken
+        tacky::clock after cancel $SpkForgetToken
         set SpkForgetToken ""
         $self StopAwaitingNewDevice
         $self DropRetries ListRetries
@@ -2197,7 +2197,7 @@ tacky::type tacky_omemo {
         }
         # A retry waiting for this list is this fetch.
         if {[dict exists $ListRetries $key]} {
-            after cancel [dict get $ListRetries $key token]
+            tacky::clock after cancel [dict get $ListRetries $key token]
             dict set ListRetries $key token ""
         }
         if {[$self DomainDown $jid]} {
@@ -2217,7 +2217,7 @@ tacky::type tacky_omemo {
         if {$jid eq $accountJid || [catch {jid domain $jid} domain]} { return 0 }
         if {[$self OwnDomain $domain]} { return 0 }
         if {![dict exists $DownDomains $domain]} { return 0 }
-        if {[dict get $DownDomains $domain] > [clock milliseconds]} { return 1 }
+        if {[dict get $DownDomains $domain] > [tacky::clock milliseconds]} { return 1 }
         dict unset DownDomains $domain
         return 0
     }
@@ -2233,7 +2233,7 @@ tacky::type tacky_omemo {
     # DOMAIN_VOTE_BURST_MS of its first failure; two live votes naming two
     # JIDs or more mark the domain. DownVotes: domain -> {{firstMs jids} ...}.
     method DownVote {domain jid cond} {
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set votes [lmap v [dict getdef $DownVotes $domain {}] {
             if {$now - [lindex $v 0] > $::xmpp::client::omemo::DOMAIN_DOWN_MS} continue
             set v
@@ -2313,7 +2313,7 @@ tacky::type tacky_omemo {
                 dict unset ListRetries $key
                 $self ApplyDevicelist $jid $p {}
                 if {!$noNode && $jid ne $accountJid} {
-                    dict set ListRefused $key [clock milliseconds]
+                    dict set ListRefused $key [tacky::clock milliseconds]
                 }
             } elseif {[$self DomainDown $jid]} {
                 dict unset ListRetries $key
@@ -2440,7 +2440,7 @@ tacky::type tacky_omemo {
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
         dict set Lists $key $devices
-        dict set ListAt $key [clock seconds]
+        dict set ListAt $key [tacky::clock seconds]
         dict unset ListRefused $key
         if {$jid eq $accountJid} {
             # The +notify of a publish of ours still in flight is that
@@ -2563,7 +2563,7 @@ tacky::type tacky_omemo {
         set k [list $jid $dev $p]
         if {[dict exists $RefusedKept $k]
                 && [dict get $RefusedKept $k reason] eq $reason} return
-        set v [dict create reason $reason at [clock seconds]]
+        set v [dict create reason $reason at [tacky::clock seconds]]
         dict set RefusedKept $k $v
         dict set RefusedOf $jid $k 1
         $self PutText $::xmpp::client::omemo::MODULE refused/$p/$jid/$dev $v
@@ -2583,7 +2583,7 @@ tacky::type tacky_omemo {
     method RefusedRecently {jid dev p} {
         set k [list $jid $dev $p]
         if {![dict exists $RefusedKept $k]} { return 0 }
-        expr {[clock seconds] - [dict get $RefusedKept $k at]
+        expr {[tacky::clock seconds] - [dict get $RefusedKept $k at]
             < $::xmpp::client::omemo::REFUSED_RECHECK_S}
     }
 
@@ -2873,7 +2873,7 @@ tacky::type tacky_omemo {
     # One republish per burst of pre-key messages, not one per message.
     method SchedulePublishBundle {} {
         if {$RepublishToken ne ""} return
-        set RepublishToken [after idle [mymethod FlushPublishBundle]]
+        set RepublishToken [tacky::clock after idle [mymethod FlushPublishBundle]]
     }
 
     method FlushPublishBundle {} {
@@ -2960,7 +2960,7 @@ tacky::type tacky_omemo {
 
     method SendBundleFetch {jid dev p} {
         set key [list $jid $dev $p]
-        dict set BundleTimers $key [after $::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS \
+        dict set BundleTimers $key [tacky::clock after $::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS \
             [mymethod OnBundleFetchTimeout $jid $dev $p]]
         $self PepGet $jid [bundleQuery $p $dev] [mymethod OnFetchedBundle $Generation $jid $dev $p]
     }
@@ -2969,7 +2969,7 @@ tacky::type tacky_omemo {
     # in its place; empty when the deadline answered them already.
     method TakeBundleWaiters {key} {
         if {[dict exists $BundleTimers $key]} {
-            after cancel [dict get $BundleTimers $key]
+            tacky::clock after cancel [dict get $BundleTimers $key]
             dict unset BundleTimers $key
         }
         $self UnqueueBundle $key
@@ -3159,7 +3159,7 @@ tacky::type tacky_omemo {
         $self Retry OwnNew $key $::xmpp::client::omemo::NEW_OWN_RECHECK_MS \
             $::xmpp::client::omemo::NEW_OWN_RECHECKS "" [mymethod RecheckNewOwn $dev $p]
         if {![dict exists $OwnGone $key]} {
-            dict set OwnGone $key [after $::xmpp::client::omemo::STALE_OWN_RECHECK_MS \
+            dict set OwnGone $key [tacky::clock after $::xmpp::client::omemo::STALE_OWN_RECHECK_MS \
                 [mymethod RecheckOwnBundle $dev $p]]
             return
         }
@@ -3192,7 +3192,7 @@ tacky::type tacky_omemo {
         jlog inform "OMEMO our device $dev $why; taking it off our $p device list"
         dict lappend OwnPruned $p $dev
         if {$OwnPruneToken eq ""} {
-            set OwnPruneToken [after idle [mymethod FlushOwnPrunes]]
+            set OwnPruneToken [tacky::clock after idle [mymethod FlushOwnPrunes]]
         }
     }
 
@@ -3247,7 +3247,7 @@ tacky::type tacky_omemo {
         set key [list $dev $p]
         if {$kex == [dict exists $open $key]} return
         if {$kex} {
-            dict set open $key [clock seconds]
+            dict set open $key [tacky::clock seconds]
         } else {
             dict unset open $key
         }
@@ -3280,7 +3280,7 @@ tacky::type tacky_omemo {
         set key [list $dev $p]
         if {![dict exists $open $key]} { return 0 }
         set since [dict get $open $key]
-        if {[clock seconds] - $since < $::xmpp::client::omemo::OWN_KEX_SILENT_DAYS * 86400} {
+        if {[tacky::clock seconds] - $since < $::xmpp::client::omemo::OWN_KEX_SILENT_DAYS * 86400} {
             return 0
         }
         set row [$self Row $accountJid $dev]
@@ -3315,7 +3315,7 @@ tacky::type tacky_omemo {
 
     method StoreUnheardSoon {} {
         if {$UnheardToken ne ""} return
-        set UnheardToken [after idle [mymethod StoreUnheard]]
+        set UnheardToken [tacky::clock after idle [mymethod StoreUnheard]]
     }
 
     method StoreUnheard {} {
@@ -3334,7 +3334,7 @@ tacky::type tacky_omemo {
         if {[dict exists $Unheard $k]} {
             dict set Unheard $k n [expr {[dict get $Unheard $k n] + 1}]
         } else {
-            dict set Unheard $k [dict create n 1 since [clock seconds]]
+            dict set Unheard $k [dict create n 1 since [tacky::clock seconds]]
         }
         $self StoreUnheardSoon
     }
@@ -3358,7 +3358,7 @@ tacky::type tacky_omemo {
         if {![dict exists $u $k]} { return 0 }
         set e [dict get $u $k]
         expr {[dict get $e n] >= $::xmpp::client::omemo::UNHEARD_MESSAGES
-            && [clock seconds] - [dict get $e since] >= $::xmpp::client::omemo::UNHEARD_DAYS * 86400}
+            && [tacky::clock seconds] - [dict get $e since] >= $::xmpp::client::omemo::UNHEARD_DAYS * 86400}
     }
 
     # The devices of $jid among $devs that a send leaves out as unheard
@@ -3422,7 +3422,7 @@ tacky::type tacky_omemo {
     # Never this device, nor one without a row. A device that only reads is
     # caught, and puts itself back at its next connect.
     method PruneIdleOwn {p devices} {
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         $self NoteSeen $accountJid $now
         # The window counts time this device watched, not time it was away
         # (NoteWatching): back after a long absence it would otherwise prune
@@ -3467,7 +3467,7 @@ tacky::type tacky_omemo {
     # that was never stored. What our other devices did meanwhile was not seen
     # here.
     method NoteWatching {} {
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE watched} at]
                 || ![string is wide -strict $at] || $at <= 0} {
             set AwayFor -1
@@ -3478,7 +3478,7 @@ tacky::type tacky_omemo {
     }
 
     method StoreWatched {} {
-        catch {$self PutText $::xmpp::client::omemo::OWN_MODULE watched [clock seconds]}
+        catch {$self PutText $::xmpp::client::omemo::OWN_MODULE watched [tacky::clock seconds]}
     }
 
     # device -> when PruneIdleOwn last took it off our lists.
@@ -3495,16 +3495,16 @@ tacky::type tacky_omemo {
     # An own device's gone-bundle recheck no longer wanted ({device profile}).
     method OwnGoneDone {key} {
         if {![dict exists $OwnGone $key]} return
-        after cancel [dict get $OwnGone $key]
+        tacky::clock after cancel [dict get $OwnGone $key]
         dict unset OwnGone $key
     }
 
     method CancelOwnGone {} {
-        dict for {key tok} $OwnGone { after cancel $tok }
+        dict for {key tok} $OwnGone { tacky::clock after cancel $tok }
         set OwnGone [dict create]
         set OwnPruned [dict create]
         set OwnIdle [dict create]
-        after cancel $OwnPruneToken
+        tacky::clock after cancel $OwnPruneToken
         set OwnPruneToken ""
     }
 
@@ -3694,13 +3694,13 @@ tacky::type tacky_omemo {
         }
         if {$only ni $PullsHeld} { lappend PullsHeld $only }
         if {$PullHoldToken eq ""} {
-            set PullHoldToken [after $::xmpp::client::omemo::PULL_HOLD_MS [mymethod ReleasePulls]]
+            set PullHoldToken [tacky::clock after $::xmpp::client::omemo::PULL_HOLD_MS [mymethod ReleasePulls]]
         }
     }
 
     # The held pulls told, the trust list's read being in (or the bound up).
     method ReleasePulls {args} {
-        after cancel $PullHoldToken
+        tacky::clock after cancel $PullHoldToken
         set PullHoldToken ""
         set held $PullsHeld
         set PullsHeld {}
@@ -4565,7 +4565,7 @@ tacky::type tacky_omemo {
     # is now): last_active moves forward only, by ACTIVE_STEP at least; a row
     # with no first sighting has it now.
     method Active {row when} {
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         if {$when <= 0 || $when > $now} { set when $now }
         if {![dict get $row first_seen]} { dict set row first_seen $now }
         set last [dict get $row last_active]
@@ -4615,7 +4615,7 @@ tacky::type tacky_omemo {
             if {$sid in [dict getdef $Lists [list $accountJid $p] {}]} { set listed 1 }
         }
         if {!$listed} return
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         if {$when <= 0 || $when > $now} { set when $now }
         set old [dict getdef $OwnResources $sid {}]
         if {$old ne ""} {
@@ -4637,7 +4637,7 @@ tacky::type tacky_omemo {
         if {$Keys ne "" && $dev == $Device} {
             set res ""
             catch {set res [jid resource [$client cget -jid]]}
-            return [list resource $res resource_seen [expr {$res eq "" ? 0 : [clock seconds]}]]
+            return [list resource $res resource_seen [expr {$res eq "" ? 0 : [tacky::clock seconds]}]]
         }
         set v [dict getdef $OwnResources $dev {}]
         if {$v eq ""} { return [list resource "" resource_seen 0] }
@@ -4783,7 +4783,7 @@ tacky::type tacky_omemo {
     method RoomChanged {room {warm 0}} {
         dict set RoomsDirty $room [expr {$warm || [dict getdef $RoomsDirty $room 0]}]
         if {$RoomsFlushToken eq ""} {
-            set RoomsFlushToken [after idle [mymethod FlushRooms]]
+            set RoomsFlushToken [tacky::clock after idle [mymethod FlushRooms]]
         }
     }
 
@@ -5330,7 +5330,7 @@ tacky::type tacky_omemo {
         }
         if {!$any} {
             set again [list]
-            set now [clock milliseconds]
+            set now [tacky::clock milliseconds]
             foreach p $ps {
                 set key [list $chatJid $p]
                 if {[dict exists $ListWaiters $key]} {
@@ -5950,7 +5950,7 @@ tacky::type tacky_omemo {
         if {[string is wide -strict $when] && $when > 0} {
             set timeCheck [list -stamp $when -skew $SCE_AHEAD -behind $SCE_BEHIND]
         } else {
-            set timeCheck [list -stamp [clock seconds] -skew $SCE_AHEAD -behind -1]
+            set timeCheck [list -stamp [tacky::clock seconds] -skew $SCE_AHEAD -behind -1]
         }
         if {[catch {::tacky::xmpp::sce::unwrap [dict get $d plaintext] \
                 -from $peerJid -to $sceTo -groupchat $group {*}$timeCheck} env opts]} {
@@ -6227,7 +6227,7 @@ tacky::type tacky_omemo {
         if {![llength $keys]} { set keys $o }
         if {![llength $keys]} return
         $self LoadSignals
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set ops {}
         foreach k $keys {
             dict set SignalsSeen $k $now
@@ -7113,7 +7113,7 @@ tacky::type tacky_omemo {
             return
         }
         set key [list $jid $dev $p]
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set window $::xmpp::client::omemo::HEAL_WINDOW_MS
         set HealAt [dict filter $HealAt script {k at} {
             expr {$at > $now && $at - $now <= $window}
@@ -8488,7 +8488,7 @@ tacky::type tacky_omemo {
 
     method ChatChoiceChanged {} {
         set old [$self chatsTs]
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         $client setting set -key omemo.chats_ts -value [expr {$now > $old ? $now : $old + 1}]
         catch {$client pte_seal publish omemo-chats}
     }
@@ -8700,7 +8700,7 @@ tacky::type tacky_omemo {
                 && [dict getdef $kept blind 0] == $blind && [dict get $kept done]} return
         # Past the clock, the last decision about the device and the last list
         # (TrustSyncTs), so the sync tells a decision not yet up by its stamp.
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set last [$self Setting omemo.trust_sync_ts]
         if {![string is entier -strict $last]} { set last 0 }
         foreach floor [list [dict getdef $kept ts 0] $last] {
@@ -8825,8 +8825,8 @@ tacky::type tacky_omemo {
             if {[$self DecisionDroppable $j $v [dict get $Decisions $k]]} { lappend gone $k }
         }
         if {![$self DropDecisions $gone]} return
-        after cancel $DecisionCompactToken
-        set DecisionCompactToken [after $::xmpp::client::omemo::DECISION_COMPACT_MS \
+        tacky::clock after cancel $DecisionCompactToken
+        set DecisionCompactToken [tacky::clock after $::xmpp::client::omemo::DECISION_COMPACT_MS \
             [mymethod PublishCompacted]]
     }
 
@@ -8853,7 +8853,7 @@ tacky::type tacky_omemo {
             if {[$self DecisionPeer $j]} continue
             lappend gone $k
         }
-        $client setting set -key omemo.trust_compacted -value [clock microseconds]
+        $client setting set -key omemo.trust_compacted -value [tacky::clock microseconds]
         $self DropDecisions $gone
     }
 
@@ -8910,7 +8910,7 @@ tacky::type tacky_omemo {
         set entries [$self decisionsSnapshot]
         # A compaction that left none still puts the empty list up.
         if {![llength $entries] && [$self Setting omemo.trust_compact_pending] eq ""} { return {0 ""} }
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         foreach floor [list [$self TrustSyncTs] [$client pte_seal nodeTs omemo-trust] [NewestDecision $entries]] {
             if {$ts <= $floor} { set ts [expr {$floor + 1}] }
         }
@@ -8993,7 +8993,7 @@ tacky::type tacky_omemo {
             dict set DecisionRetry $k 1
         }
         if {[dict size $DecisionRetry] && $DecisionRetryToken eq ""} {
-            set DecisionRetryToken [after idle [mymethod RunDecisionRetry]]
+            set DecisionRetryToken [tacky::clock after idle [mymethod RunDecisionRetry]]
         }
     }
 
@@ -9318,7 +9318,7 @@ tacky::type tacky_omemo {
             set ec [dict getdef $opts -errorcode ""]
             if {[lindex $ec 0] eq "TACKY_OMEMO_NOT_READY" && $tries < $::xmpp::client::omemo::ATM_TRIES} {
                 set t ""
-                set t [after $::xmpp::client::omemo::ATM_RETRY_MS [list catch [list $self AtmResend $to $owners [expr {$tries + 1}]]]]
+                set t [tacky::clock after $::xmpp::client::omemo::ATM_RETRY_MS [list catch [list $self AtmResend $to $owners [expr {$tries + 1}]]]]
                 lappend AtmTimers $t
                 return
             }
@@ -9369,13 +9369,13 @@ tacky::type tacky_omemo {
         set env [dict getdef $r envelope {}]
         set us [dict getdef $env time_us ""]
         if {[string is wide -strict $us]} {
-            set now [clock microseconds]
+            set now [tacky::clock microseconds]
             if {$us > $now + $::xmpp::client::omemo::ATM_AHEAD * 1000000} { return [list $now 1] }
             return [list $us [dict getdef $env time_exact 0]]
         }
         set sent [$self SentAt $peerJid $stanza]
         if {$sent > 0} { return [list [expr {$sent * 1000000}] 0] }
-        return [list [clock microseconds] 1]
+        return [list [tacky::clock microseconds] 1]
     }
 
     # When an archived trust message was sent, as AtmWhen: its envelope's
@@ -9384,7 +9384,7 @@ tacky::type tacky_omemo {
     method AtmWhenArchived {r ts} {
         set env [dict getdef $r envelope {}]
         set us [dict getdef $env time_us ""]
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         if {[string is wide -strict $us]} {
             if {$us > $now + $::xmpp::client::omemo::ATM_AHEAD * 1000000} { return [list $now 1] }
             return [list $us [dict getdef $env time_exact 0]]
@@ -9410,7 +9410,7 @@ tacky::type tacky_omemo {
         foreach k $keys {
             if {[dict exists $seen $k]} { set first 0 }
         }
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         foreach k $keys {
             dict unset seen $k
             dict set seen $k $now
@@ -9472,7 +9472,7 @@ tacky::type tacky_omemo {
     # A trust message from $from's device $dev (a parsed one), sent at $at
     # (AtmWhen).
     method AtmReceived {from dev parsed {at ""}} {
-        if {$at eq ""} { set at [list [clock microseconds] 1] }
+        if {$at eq ""} { set at [list [tacky::clock microseconds] 1] }
         if {![$self AtmOn] || ![::tacky::atm::is_atm $parsed]} return
         if {[dict get $parsed encryption] ne [ns v2]} return
         set from [jid bare $from]

@@ -166,7 +166,7 @@ proc ::tacky::xmpp::mucservice::Sender {H k from} {
     if {$s ne ""} {
         set mid [dict get $s mid]
         set e [RGet $k [list occ $mid]]
-        RSet $k [list occ $mid last] [clock milliseconds]
+        RSet $k [list occ $mid last] [tacky::clock milliseconds]
         return [dict create mid $mid nick [dict get $e nick] role [dict get $e role] \
             affiliation [dict get $e affiliation] joined 1]
     }
@@ -546,7 +546,7 @@ proc ::tacky::xmpp::mucservice::Invited {H room invitee inviter} {
     variable Svc
     variable INVITED_MAX
     if {$invitee eq "" || $inviter eq ""} return
-    dict set Svc($H) invited $room [list $invitee $inviter] [clock seconds]
+    dict set Svc($H) invited $room [list $invitee $inviter] [tacky::clock seconds]
     set d [dict get $Svc($H) invited $room]
     if {[dict size $d] > $INVITED_MAX} {
         dict set Svc($H) invited $room [dict remove $d {*}[lrange [dict keys $d] 0 [expr {[dict size $d] - $INVITED_MAX - 1}]]]
@@ -565,7 +565,7 @@ proc ::tacky::xmpp::mucservice::Decline {H k from node} {
     set to [Bare [Attr $d to]]
     if {$to eq ""} { Fail jid-malformed -text "Decline to someone." }
     set key [list invited $room [list [Bare $from] $to]]
-    if {![dict exists $Svc($H) {*}$key] || [clock seconds] - [dict get $Svc($H) {*}$key] > $INVITE_TTL} {
+    if {![dict exists $Svc($H) {*}$key] || [tacky::clock seconds] - [dict get $Svc($H) {*}$key] > $INVITE_TTL} {
         Log $H debug "$room: a decline from [Bare $from] to $to, who invited nobody of that JID: dropped"
         return
     }
@@ -688,7 +688,7 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
         set sid [Getd $opts -id]
         if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
         set stamp [Getd $opts -stamp]
-        if {[string is entier -strict $stamp] && [clock seconds] - $stamp > 30} {
+        if {[string is entier -strict $stamp] && [tacky::clock seconds] - $stamp > 30} {
             dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
         }
         foreach to [Sessions $k] {
@@ -723,7 +723,7 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
     set sid [Getd $opts -id]
     if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
     set stamp [Getd $opts -stamp]
-    if {[string is entier -strict $stamp] && [clock seconds] - $stamp > 30} {
+    if {[string is entier -strict $stamp] && [tacky::clock seconds] - $stamp > 30} {
         dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
     }
     Recent $k c [Attr $stanza id] $mid $oid

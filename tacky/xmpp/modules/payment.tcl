@@ -280,7 +280,7 @@ tacky::type tacky_payment {
     }
 
     destructor {
-        dict for {s id} $Retries { after cancel $id }
+        dict for {s id} $Retries { tacky::clock after cancel $id }
         catch {$client bus unsubscribe $self}
     }
 
@@ -301,7 +301,7 @@ tacky::type tacky_payment {
             return
         }
         set Loaded 1
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         foreach {key bytes} $rows {
             set session [string range $key 4 end]
             if {[catch {
@@ -393,9 +393,9 @@ tacky::type tacky_payment {
         $self Forget $session
         set caller [dict getdef $inv caller ""]
         if {$answer && [IsHeld $caller]} {
-            after idle [list catch [list $client iq answerHeld [lindex $caller 1]]]
+            tacky::clock after idle [list catch [list $client iq answerHeld [lindex $caller 1]]]
         } elseif {$answer && $caller ne "" && [dict getdef $inv refusal ""] ne ""} {
-            after idle [list {*}$caller [dict get $inv refusal]]
+            tacky::clock after idle [list {*}$caller [dict get $inv refusal]]
         }
     }
 
@@ -575,7 +575,7 @@ tacky::type tacky_payment {
                     && [dict getdef $inv pending 0] < $PENDING_MAX} {
                 set after [dict get $req retry_after]
                 dict set inv pending [expr {[dict getdef $inv pending 0] + 1}]
-                dict set inv retry_at [expr {[clock seconds] + [Delay $after]}]
+                dict set inv retry_at [expr {[tacky::clock seconds] + [Delay $after]}]
                 $self Put $paid $inv
                 $client emit payment <PaymentPending> -session $paid -retry_after $after
                 $self ScheduleRetry $paid $after
@@ -621,7 +621,7 @@ tacky::type tacky_payment {
         }
         set held [dict merge $inv [dict create from [jid norm [jid bare $from]] kind $kind \
             target $target reason [dict get $req reason] retry_after [dict get $req retry_after] \
-            stanza $stanza state held at [clock seconds] challenge $challenge \
+            stanza $stanza state held at [tacky::clock seconds] challenge $challenge \
             pending 0 payment "" retry_at 0 caller $caller refusal $refusal]]
         if {[dict get $held reason] eq ""} { dict set held reason payment-required }
         $self Put $session $held
@@ -637,7 +637,7 @@ tacky::type tacky_payment {
     # oldest past MAX_INVOICES. One just held stays even when lapsed, for
     # `pay` to say so.
     method Trim {{lapsed 1}} {
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         dict for {s inv} $Invoices {
             set exp [dict get $inv expires]
             if {($lapsed && $exp > 0 && $exp < $now && [dict get $inv state] eq "held")
@@ -676,12 +676,12 @@ tacky::type tacky_payment {
     method ScheduleRetry {session after} {
         set after [Delay $after]
         $self CancelRetry $session
-        dict set Retries $session [after [expr {$after * 1000}] [mymethod Retry $session]]
+        dict set Retries $session [tacky::clock after [expr {$after * 1000}] [mymethod Retry $session]]
     }
 
     method CancelRetry {session} {
         if {[dict exists $Retries $session]} {
-            after cancel [dict get $Retries $session]
+            tacky::clock after cancel [dict get $Retries $session]
             dict unset Retries $session
         }
     }
@@ -868,7 +868,7 @@ tacky::type tacky_payment {
         $self Load
         set held [dict merge $inv [dict create from [jid norm [jid bare $from]] kind "" \
             target [expr {$target ne "" ? $target : $jid}] reason "" retry_after 0 \
-            stanza "" state held at [clock seconds] challenge "" pending 0 payment "" \
+            stanza "" state held at [tacky::clock seconds] challenge "" pending 0 payment "" \
             retry_at 0 caller "" refusal ""]]
         $self Put [dict get $inv session] $held
         $self Trim 0
@@ -883,7 +883,7 @@ tacky::type tacky_payment {
             error "payment pay: no invoice held under $session"
         }
         set inv [dict get $Invoices $session]
-        if {[dict get $inv expires] > 0 && [dict get $inv expires] < [clock seconds]} {
+        if {[dict get $inv expires] > 0 && [dict get $inv expires] < [tacky::clock seconds]} {
             $self Drop $session
             error "payment pay: the invoice $session has expired; ask for a fresh one"
         }
@@ -899,7 +899,7 @@ tacky::type tacky_payment {
             }
         }
         dict set inv state paid
-        dict set inv at [clock seconds]
+        dict set inv at [tacky::clock seconds]
         dict set inv payment $node
         $self Put $session $inv
         if {[dict get $inv kind] eq "captcha"} { return "" }

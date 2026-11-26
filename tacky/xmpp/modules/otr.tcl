@@ -298,21 +298,21 @@ tacky::type tacky_otr {
         set store [$client store]
         set accountId [$client account_id]
         set Chats [dict create]
-        set Started [clock microseconds]
+        set Started [tacky::clock microseconds]
         set Tagged [dict create]
         $self LoadChats
         # The rows a 0.8.1 store filed in a secret chat that are not OTR's
         # leave it once the store is up (SweepForeign).
-        if {[dict size $Chats]} { set SweepTimer [after idle [mymethod SweepForeign]] }
+        if {[dict size $Chats]} { set SweepTimer [tacky::clock after idle [mymethod SweepForeign]] }
         if {[$self Enabled]} {
             $client caps addFeature $::tacky::xmpp::client::otr::NS_CAPS
         }
     }
 
     destructor {
-        if {$ExpireTimer ne ""} { after cancel $ExpireTimer }
-        foreach t [array names AwaitTimers] { after cancel $AwaitTimers($t) }
-        if {$SweepTimer ne ""} { after cancel $SweepTimer }
+        if {$ExpireTimer ne ""} { tacky::clock after cancel $ExpireTimer }
+        foreach t [array names AwaitTimers] { tacky::clock after cancel $AwaitTimers($t) }
+        if {$SweepTimer ne ""} { tacky::clock after cancel $SweepTimer }
         dict for {jid c} $Chats {
             if {[dict get $c s] ne ""} { catch {::tacky::xmpp::otr::close [dict get $c s]} }
         }
@@ -482,7 +482,7 @@ tacky::type tacky_otr {
         } else {
             set Key [::tacky::otr::dsa_generate]
             $store commit [list [::tacky::core::storage::op_otr_key_put $accountId \
-                [::tacky::otr::dsa_export $Key] [clock seconds]]]
+                [::tacky::otr::dsa_export $Key] [tacky::clock seconds]]]
             jlog debug "OTR: made this device's long-term key"
         }
         set tag ""
@@ -539,7 +539,7 @@ tacky::type tacky_otr {
     method RecordFingerprint {jid fp {trust ""}} {
         if {$fp eq ""} return
         set bare [jid bare $jid]
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set first $now
         set row [$self FingerprintRow $bare $fp]
         if {$row ne ""} {
@@ -658,7 +658,7 @@ tacky::type tacky_otr {
     # =====================================================================
 
     method Wire {jid body {id ""} {silent 0}} {
-        if {$id eq ""} { set id otr[incr Seq]-[clock microseconds] }
+        if {$id eq ""} { set id otr[incr Seq]-[tacky::clock microseconds] }
         $client write [j message -to $jid -type chat -id $id {
             # Sent quietly (silent-0.md): the marker beside the OTR body,
             # which no server can read.
@@ -800,10 +800,10 @@ tacky::type tacky_otr {
             set all [lrange $all 1 end]
         }
         dict set Chats $jid pending 1
-        dict set Chats $jid asked [clock milliseconds]
-        dict set Chats $jid since [clock microseconds]
+        dict set Chats $jid asked [tacky::clock milliseconds]
+        dict set Chats $jid since [tacky::clock microseconds]
         if {$ExpireTimer eq ""} {
-            set ExpireTimer [after $::tacky::xmpp::client::otr::REQUEST_TTL_MS [mymethod ExpireRequests]]
+            set ExpireTimer [tacky::clock after $::tacky::xmpp::client::otr::REQUEST_TTL_MS [mymethod ExpireRequests]]
         }
         set name ""
         catch {set name [$client author ResolveBareName [jid bare $jid]]}
@@ -815,8 +815,8 @@ tacky::type tacky_otr {
     # drops one; the timer set again for the next one due. NOW (clock
     # milliseconds) for the tests.
     method ExpireRequests {{now ""}} {
-        if {$now eq ""} { set now [clock milliseconds] }
-        if {$ExpireTimer ne ""} { after cancel $ExpireTimer }
+        if {$now eq ""} { set now [tacky::clock milliseconds] }
+        if {$ExpireTimer ne ""} { tacky::clock after cancel $ExpireTimer }
         set ExpireTimer ""
         set ttl $::tacky::xmpp::client::otr::REQUEST_TTL_MS
         set due {}
@@ -834,7 +834,7 @@ tacky::type tacky_otr {
             if {[dict exists $Chats $j] && [dict get $Chats $j pending]} { $self DropRequest $j }
         }
         if {$next ne ""} {
-            set ExpireTimer [after [expr {max(1, $next - $now)}] [mymethod ExpireRequests]]
+            set ExpireTimer [tacky::clock after [expr {max(1, $next - $now)}] [mymethod ExpireRequests]]
         }
     }
 
@@ -986,7 +986,7 @@ tacky::type tacky_otr {
     # later <replace/> or <retract/> names.
     method StoreInbound {jid text {id ""} {silent 0}} {
         set msg [dict create \
-            timestamp [clock microseconds] \
+            timestamp [tacky::clock microseconds] \
             chat_jid $jid \
             from_jid [jid norm [jid bare $jid]] \
             from_resource [jid resource $jid] \
@@ -1019,7 +1019,7 @@ tacky::type tacky_otr {
         set row [$self PeerRow $jid $targetId]
         if {$row eq "" || $text eq ""} { return 0 }
         set ts [$client message messagestore applyEdit $jid $targetId $text "" \
-            [clock microseconds] [dict create encryption otr sender_fp [$self PeerFp $jid]]]
+            [tacky::clock microseconds] [dict create encryption otr sender_fp [$self PeerFp $jid]]]
         if {$ts ne ""} { $client message EmitMessagePatch $jid $ts }
         return 1
     }
@@ -1078,7 +1078,7 @@ tacky::type tacky_otr {
         set jid $opts(-chat)
         $self RefuseOutside $jid
         set body $opts(-body)
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set oid $ts
         set state [$self StateOf $jid]
         set bodies {}
@@ -1190,9 +1190,9 @@ tacky::type tacky_otr {
         $self RequireSame $jid
         set bodies [::tacky::xmpp::otr::send $s $opts(-body) \
             [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_REPLACE $targetId]]]
-        $self WireBodies $jid [clock microseconds] $bodies 0
+        $self WireBodies $jid [tacky::clock microseconds] $bodies 0
         set ts [$client message messagestore applyEdit $jid $targetId $opts(-body) "" \
-            [clock microseconds] [dict create encryption otr sender_fp [$self PeerFp $jid]]]
+            [tacky::clock microseconds] [dict create encryption otr sender_fp [$self PeerFp $jid]]]
         if {$ts ne ""} { $client message EmitMessagePatch $jid $ts }
     }
 
@@ -1208,7 +1208,7 @@ tacky::type tacky_otr {
         $self RequireSame $jid
         set bodies [::tacky::xmpp::otr::send $s "This message was retracted." \
             [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_RETRACT $targetId]]]
-        $self WireBodies $jid [clock microseconds] $bodies 0
+        $self WireBodies $jid [tacky::clock microseconds] $bodies 0
         set ts [$client message messagestore applyRetract $jid $targetId]
         if {$ts ne ""} { $client message EmitRetracted $jid $ts }
     }
@@ -1305,7 +1305,7 @@ tacky::type tacky_otr {
         dict set Chats $jid awaiting 1
         dict set Chats $jid known 1
         dict set Chats $jid armed 1
-        dict set Chats $jid since [clock microseconds]
+        dict set Chats $jid since [tacky::clock microseconds]
         $self SaveChats
         $self Wire $jid [::tacky::xmpp::otr::query [$self Session $jid]]
         $self AwaitAnswer $jid
@@ -1324,7 +1324,7 @@ tacky::type tacky_otr {
         dict set Chats $jid ended ""
         dict set Chats $jid known 1
         dict set Chats $jid armed 1
-        dict set Chats $jid since [clock microseconds]
+        dict set Chats $jid since [tacky::clock microseconds]
         $self SaveChats
         $self WireAll $jid [::tacky::xmpp::otr::accept [$self Session $jid]]
         $self AwaitAnswer $jid
@@ -1335,10 +1335,10 @@ tacky::type tacky_otr {
     # The key exchange `start` or `accept` began is given AWAIT_TTL_MS to
     # finish (AwaitExpired); a later start or accept waits afresh.
     method AwaitAnswer {jid} {
-        if {[info exists AwaitTimers($jid)]} { after cancel $AwaitTimers($jid) }
+        if {[info exists AwaitTimers($jid)]} { tacky::clock after cancel $AwaitTimers($jid) }
         set gen [expr {[dict get $Chats $jid waitgen] + 1}]
         dict set Chats $jid waitgen $gen
-        set AwaitTimers($jid) [after $::tacky::xmpp::client::otr::AWAIT_TTL_MS \
+        set AwaitTimers($jid) [tacky::clock after $::tacky::xmpp::client::otr::AWAIT_TTL_MS \
             [mymethod AwaitExpired $jid $gen]]
     }
 
@@ -1355,7 +1355,7 @@ tacky::type tacky_otr {
     # session, and otr <Error> says why before the <State>.
     method Unanswered {jid text} {
         if {[info exists AwaitTimers($jid)]} {
-            after cancel $AwaitTimers($jid)
+            tacky::clock after cancel $AwaitTimers($jid)
             unset AwaitTimers($jid)
         }
         $self DropSession $jid

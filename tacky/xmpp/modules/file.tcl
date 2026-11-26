@@ -282,7 +282,7 @@ tacky::type tacky_file {
         catch {$self SweepCancel}
         catch {$client bus unsubscribe $self}
         foreach id [array names Transfers] {
-            catch {after cancel [dict get $Transfers($id) timer]}
+            catch {tacky::clock after cancel [dict get $Transfers($id) timer]}
             catch {$self Transfer forget [dict get $Transfers($id) httptoken]}
         }
         if {$ScratchDir ne ""} {
@@ -326,7 +326,7 @@ tacky::type tacky_file {
     method OnInterrupted {args} {
         foreach id [array names Transfers] {
             if {[dict getdef $Transfers($id) phase ""] eq "xmpp"} {
-                catch {after cancel [dict get $Transfers($id) timer]}
+                catch {tacky::clock after cancel [dict get $Transfers($id) timer]}
                 dict set Transfers($id) timer ""
             }
         }
@@ -453,13 +453,13 @@ tacky::type tacky_file {
     # progress ends it failed/timeout through Abort, which also stops the
     # exchange still running.
     method Watch {id} {
-        catch {after cancel [dict get $Transfers($id) timer]}
+        catch {tacky::clock after cancel [dict get $Transfers($id) timer]}
         dict set Transfers($id) timer ""
         # Waiting on an IQ with no stream to answer it: the IQ's offline
         # deadline bounds it, and the watch starts when the stream is back.
         if {[dict get $Transfers($id) phase] eq "xmpp" && ![$self StreamLive]} return
         dict set Transfers($id) timer \
-            [after $TIMEOUT_MS [mymethod Abort $id failed timeout]]
+            [tacky::clock after $TIMEOUT_MS [mymethod Abort $id failed timeout]]
     }
 
     # total is Content-Length; current catches a server that understated it.
@@ -530,7 +530,7 @@ tacky::type tacky_file {
         dict set Transfers($id) state $state
         dict set Transfers($id) error [expr {$state eq "failed" ? $reason : ""}]
         set t $Transfers($id)
-        catch {after cancel [dict get $t timer]}
+        catch {tacky::clock after cancel [dict get $t timer]}
         if {[dict get $t tmpfile] ne ""} {
             catch {file delete -- [dict get $t tmpfile]}
         }
@@ -1003,7 +1003,7 @@ tacky::type tacky_file {
     # A change made here: stamped past the clock and the list's stamp,
     # kept, told and published.
     method SendersChangedHere {list} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set ts [$self sendersTs]
         $self SetSenders $list [expr {$now > $ts ? $now : $ts + 1}]
         catch {$client pte_seal publish autofetch-senders}
@@ -1445,8 +1445,8 @@ tacky::type tacky_file {
         jlog inform "download of [log_url [dict get $Transfers($id) url]]: HTTP [dict get $result code], again in $ms ms ($tries of $RETRY_TRIES)"
         catch {file delete -- $full.part}
         dict set Transfers($id) httptoken ""
-        catch {after cancel [dict get $Transfers($id) timer]}
-        dict set Transfers($id) timer [after $ms [mymethod Refetch $id [dict get $Transfers($id) serial] $full]]
+        catch {tacky::clock after cancel [dict get $Transfers($id) timer]}
+        dict set Transfers($id) timer [tacky::clock after $ms [mymethod Refetch $id [dict get $Transfers($id) serial] $full]]
         return 1
     }
 
@@ -2171,7 +2171,7 @@ tacky::type tacky_file {
         set SweepCount 0
         set SweepTotal [expr {[llength $queue] / 2}]
         set SweepDone 0
-        set SweepJob [after idle [mymethod SweepStep]]
+        set SweepJob [tacky::clock after idle [mymethod SweepStep]]
     }
 
     # Where the walk stands, for a host that shows it (file <Sweep>, since
@@ -2182,7 +2182,7 @@ tacky::type tacky_file {
     }
 
     method SweepCancel {} {
-        if {$SweepJob ne ""} { after cancel $SweepJob }
+        if {$SweepJob ne ""} { tacky::clock after cancel $SweepJob }
         set SweepJob ""
         set SweepMode ""
         set SweepQueue {}
@@ -2258,7 +2258,7 @@ tacky::type tacky_file {
         if {$SweepMode eq "" || $SweepJob ne ""} return
         $self EmitSweep
         if {$SweepAt < [llength $SweepQueue]} {
-            set SweepJob [after idle [mymethod SweepStep]]
+            set SweepJob [tacky::clock after idle [mymethod SweepStep]]
             return
         }
         set mode $SweepMode
@@ -2871,7 +2871,7 @@ tacky::type tacky_file {
         set key [::tacky::omemo::random 32]
         set iv [::tacky::omemo::random 12]
         set tmp [file join [$self Root -cache-dir] attachments upload \
-            "[clock microseconds].enc"]
+            "[tacky::clock microseconds].enc"]
         ::tacky::omemo::media_encrypt_file $key $iv $path $tmp
         return [list $tmp $key $iv]
     }
@@ -3616,7 +3616,7 @@ tacky::type tacky_file {
                 lappend ops {*}[$self ThumbForget [lindex $entry 0]]
             }
         }
-        set stamp [clock seconds]
+        set stamp [tacky::clock seconds]
         set acc [$client account_id]
         set head [encoding convertto utf-8 "$mime [dict get $opts -width] [dict get $opts -height]"]
         lappend ops [::tacky::core::storage::op_module_put $acc thumbnail $hash $head\n$data] \
@@ -3638,7 +3638,7 @@ tacky::type tacky_file {
         $self ThumbIndex
         if {[info exists ThumbMeta($hash)]} {
             lassign $ThumbMeta($hash) size stamp
-            set now [clock seconds]
+            set now [tacky::clock seconds]
             if {$now - $stamp > $FILE_THUMB_REFRESH} {
                 [$client store] commit [list [::tacky::core::storage::op_module_put_text \
                     [$client account_id] thumbnail_meta $hash "$size $now"]]
@@ -3708,7 +3708,7 @@ proc user_file_mode {path} {
     if {$::tcl_platform(platform) ne "unix"} return
     set dir [file dirname $path]
     for {set i 0} {$i < 100} {incr i} {
-        set probe [file join $dir .[file tail $path].[pid]-[clock microseconds]-$i.mode]
+        set probe [file join $dir .[file tail $path].[pid]-[tacky::clock microseconds]-$i.mode]
         if {![catch {open $probe {WRONLY CREAT EXCL}} fh opts]} break
         if {[lindex [dict getdef $opts -errorcode {}] 1] ne "EEXIST"} { return -options $opts $fh }
     }

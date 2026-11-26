@@ -9,12 +9,17 @@
 #       put the mock in place of ::tacky::core::stream (the real one, when loaded,
 #       is renamed aside and comes back on uninstall)
 #   mockstream::clock virtual|real
-#       virtual (the default): `tacky::core::stream now` is a counter the test moves
-#       with mockstream::advance; real: milliseconds since install
+#       virtual (the default): the process's clock (tacky::clock) is frozen
+#       and `tacky::core::stream now` and the wall clock the session reads
+#       are read from it, so the test moves both, and every timer of the
+#       library, with mockstream::advance; real: `now` is milliseconds since
+#       install and tacky::clock is thawed
 #   mockstream::advance MS
-#       move the virtual clock (and the wall clock the session reads, unless
-#       mockstream::wall says otherwise) and let every session look at its
-#       deadlines, as a timer firing would, at each one on the way
+#       move the virtual clock (tacky::clock advance: the library's timers
+#       due on the way run) and let every session look at its deadlines, as
+#       a timer firing would, at each one on the way
+#   mockstream::jump MS
+#       move the virtual clock by MS and run nothing (tacky::clock shift)
 #   mockstream::wall MS
 #       move only the session's wall clock, by MS (a process that slept)
 #   mockstream::last                 the most recently made handle
@@ -76,6 +81,7 @@
 #   mockstream::closed H ?REASON? ?TEXT?   the end (eof by default)
 package provide tacky::mockstream 0.1
 package require tacky::core
+package require tacky::core::clock
 
 namespace eval mockstream {
     variable Installed 0
@@ -86,7 +92,9 @@ namespace eval mockstream {
     variable H
     array set H {}
     variable Virtual 1
-    variable Clock 1000
+    # The virtual clock: `now` is tacky::clock's milliseconds less Epoch, so
+    # it starts at 1000 and the wall clock at Epoch + 1000.
+    variable Epoch 1700000000000
     variable Base 0
     # How far the wall clock the session reads is ahead of the real one.
     variable WallOffset 0
@@ -110,6 +118,8 @@ proc mockstream::install {} {
     }
     proc ::tacky::core::stream {sub args} { tailcall ::mockstream::Cmd $sub {*}$args }
     set Base [::clock milliseconds]
+    variable Virtual
+    if {$Virtual} { Freeze }
     set Last ""
     set WallOffset 0
     # The session reads the wall clock through this command, so a test can
@@ -131,8 +141,11 @@ proc mockstream::uninstall {} {
     if {[info commands ::tacky::stream__real] ne ""} {
         rename ::tacky::stream__real ::tacky::core::stream
     }
-    set ::tacky::xmpp::session::liveness::WallCmd {clock milliseconds}
+    set ::tacky::xmpp::session::liveness::WallCmd {tacky::clock milliseconds}
     set ::tacky::xmpp::session::liveness::DrawCmd {}
+    # Real time again: no mock, no virtual clock (a timer still waiting is
+    # handed to the real loop).
+    tacky::clock thaw
     array unset H
     set Installed 0
 }
@@ -140,44 +153,54 @@ proc mockstream::uninstall {} {
 proc mockstream::clock {mode} {
     variable Virtual
     set Virtual [expr {$mode eq "virtual"}]
+    if {$Virtual} { Freeze } else { tacky::clock thaw }
+}
+
+# The process's clock frozen, at the virtual clock's start unless it is
+# frozen already (a suite's tests run on one clock, as they always did).
+proc mockstream::Freeze {} {
+    variable Epoch
+    if {![tacky::clock frozen]} { tacky::clock freeze [expr {($Epoch + 1000) * 1000}] }
 }
 
 proc mockstream::Now {} {
     variable Virtual
-    variable Clock
+    variable Epoch
     variable Base
-    if {$Virtual} { return $Clock }
+    if {$Virtual} { return [expr {[tacky::clock milliseconds] - $Epoch}] }
     return [expr {[::clock milliseconds] - $Base}]
 }
 
 proc mockstream::Wall {} {
     variable WallOffset
     variable Virtual
-    variable Clock
-    if {$Virtual} { return [expr {1700000000000 + $Clock + $WallOffset}] }
+    if {$Virtual} { return [expr {[tacky::clock milliseconds] + $WallOffset}] }
     return [expr {[::clock milliseconds] + $WallOffset}]
 }
 
 proc mockstream::advance {ms} {
-    variable Clock
-    set end [expr {$Clock + $ms}]
+    set end [expr {[Now] + $ms}]
     set live ::tacky::xmpp::session::liveness
     if {[info commands ${live}::TickAll] eq ""} {
-        set Clock $end
+        tacky::clock advance $ms
         return
     }
     # One long step would read as a process that slept.
-    for {set n 0} {$Clock < $end && $n < 100000} {incr n} {
+    for {set n 0} {[Now] < $end && $n < 100000} {incr n} {
         set next $end
         foreach S [array names ::tacky::xmpp::session::State] {
             if {[catch {${live}::Soonest $S} at] || $at eq ""} continue
             if {$at < $next} { set next $at }
         }
-        set Clock [expr {max($next, $Clock + 1)}]
-        if {$Clock < $end} { ${live}::TickAll }
+        tacky::clock advance [expr {max($next, [Now] + 1) - [Now]}]
+        if {[Now] < $end} { ${live}::TickAll }
     }
-    set Clock $end
+    if {[Now] < $end} { tacky::clock advance [expr {$end - [Now]}] }
     ${live}::TickAll
+}
+
+proc mockstream::jump {ms} {
+    tacky::clock shift $ms
 }
 
 proc mockstream::wall {ms} {
@@ -318,8 +341,7 @@ proc mockstream::Cmd {sub args} {
             if {[dict get $H($h) stalled]} {
                 # The bound passes as it would have, blocked.
                 variable Virtual
-                variable Clock
-                if {$Virtual} { incr Clock $ms }
+                if {$Virtual} { tacky::clock shift $ms }
                 return 0
             }
             set f [dict get $H($h) flush]

@@ -733,7 +733,7 @@ proc ::tacky::xmpp::session::sasl::PowBegin {S pick} {
     liveness::P $S dial_deadline ""
     set gen [Get $S generation]
     set n [string length $suffix]
-    set started [clock milliseconds]
+    set started [tacky::clock milliseconds]
     Put $S pow_started $started
     set token [::tacky::hashcash::solve $prefix $suffix $POW_DEADLINE_MS \
         [list ::tacky::xmpp::session::sasl::PowSolved $S $gen $prefix $suffix $n] \
@@ -753,7 +753,7 @@ proc ::tacky::xmpp::session::sasl::PowLive {S gen} {
 proc ::tacky::xmpp::session::sasl::PowProgress {S gen n started tries} {
     if {![PowLive $S $gen]} return
     session::Emit $S [dict create type pow state progress difficulty $n tries $tries \
-        elapsed_ms [expr {[clock milliseconds] - $started}]]
+        elapsed_ms [expr {[tacky::clock milliseconds] - $started}]]
 }
 
 proc ::tacky::xmpp::session::sasl::PowSolved {S gen prefix suffix n solution} {
@@ -761,7 +761,7 @@ proc ::tacky::xmpp::session::sasl::PowSolved {S gen prefix suffix n solution} {
     if {![PowLive $S $gen]} return
     Put $S pow_token ""
     set counter [string range $solution [string length $prefix] end]
-    set elapsed [expr {[clock milliseconds] - [Take $S pow_started 0]}]
+    set elapsed [expr {[tacky::clock milliseconds] - [Take $S pow_started 0]}]
     Log $S "proof of work solved in ${elapsed}ms"
     set tries [expr {[string is entier -strict $counter] ? $counter + 1 : 0}]
     session::Emit $S [dict create type pow state solved difficulty $n tries $tries elapsed_ms $elapsed]
@@ -785,7 +785,7 @@ proc ::tacky::xmpp::session::sasl::PowFailed {S gen n why} {
         ? "the server's proof of work was not solved within $detail seconds"
         : "the server's proof of work is malformed: $detail"}]
     session::Emit $S [dict create type pow state failed difficulty $n tries 0 \
-        elapsed_ms [expr {[clock milliseconds] - [Take $S pow_started 0]}]]
+        elapsed_ms [expr {[tacky::clock milliseconds] - [Take $S pow_started 0]}]]
     Fail $S "authentication failed: $text" pow-required
 }
 

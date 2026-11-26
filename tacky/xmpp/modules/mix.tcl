@@ -887,7 +887,7 @@ tacky::type tacky_mix {
         set channel [ChannelArg retract $opts(-channel)]
         if {$opts(-id) eq ""} { error "mix retract: -id names the message" }
         if {![$self IsChannel $channel]} { error "mix retract: not in $channel" }
-        set rid [clock microseconds]
+        set rid [tacky::clock microseconds]
         $client write [j message -to $channel -type groupchat -id $rid {
             j #as-is [::tacky::mix::retract $opts(-id)]
             j store -ns urn:xmpp:hints

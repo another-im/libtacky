@@ -196,7 +196,7 @@ tacky::type tacky_stickers {
     destructor {
         # A page waiting to be asked again would call into a module that is
         # gone (the TG5B review of 1.2.14, L5).
-        dict for {k aid} $RetryTimers { after cancel $aid }
+        dict for {k aid} $RetryTimers { tacky::clock after cancel $aid }
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $NS}
     }
@@ -420,7 +420,7 @@ tacky::type tacky_stickers {
                     dict set walk retried 1
                     jlog inform "stickers: the catalogue $service's page after $after: [stanza_error_text $stanza]; asked again in $CatalogueRetryMs ms"
                     set k [incr RetrySeq]
-                    dict set RetryTimers $k [after $CatalogueRetryMs \
+                    dict set RetryTimers $k [tacky::clock after $CatalogueRetryMs \
                         [mymethod CatalogueRetry $k $walk $command $onerror]]
                     return
                 }

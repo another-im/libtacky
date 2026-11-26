@@ -113,7 +113,7 @@ tacky::type tacky_omemolink {
     # The offers kept and not expired, {key K secret S created T} each,
     # oldest first; the expired ones are dropped on the way.
     method Offers {} {
-        set now [clock microseconds]
+        set now [tacky::clock microseconds]
         set out {}
         set rows {}
         catch {set rows [[$client store] module_prefix [$client account_id] $MODULE offer/]}
@@ -144,7 +144,7 @@ tacky::type tacky_omemolink {
         }
         set secret [tacky::crypto::random 32]
         set key offer/[binary encode hex [string range $secret 0 7]]
-        $self Put $key [dict create secret [binary encode base64 $secret] created [clock microseconds]]
+        $self Put $key [dict create secret [binary encode base64 $secret] created [tacky::clock microseconds]]
         return [dict create device [$h device_id] fingerprint [$h own_fingerprint] secret $secret]
     }
 
@@ -288,7 +288,7 @@ tacky::type tacky_omemolink {
             error "omemolink: a malformed device link"
         }
         $self Put expect [dict create device $dev fingerprint $fp \
-            secret [binary encode base64 $secret] created [clock seconds]]
+            secret [binary encode base64 $secret] created [tacky::clock seconds]]
         $self Settle
     }
 
@@ -303,7 +303,7 @@ tacky::type tacky_omemolink {
             dict get $v device
             dict get $v fingerprint
         }] || [string length $secret] != 32 || ![string is entier -strict $created]
-                || [clock seconds] - $created > $OFFER_TTL} {
+                || [tacky::clock seconds] - $created > $OFFER_TTL} {
             $self Drop expect
             return ""
         }

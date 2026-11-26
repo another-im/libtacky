@@ -155,7 +155,7 @@ proc ::tacky::xmpp::mucservice::MamAnswer {H k req to qid msgs page flip bounded
         dict set inner ns jabber:client
         set rattrs [list -id [Getd $m id]]
         if {$qid ne ""} { lappend rattrs -queryid $qid }
-        set stamp [Stamp [Getd $m stamp [clock seconds]]]
+        set stamp [Stamp [Getd $m stamp [tacky::clock seconds]]]
         Send $H [j message -to $to -from $room {
             j result -ns $NS_MAM {*}$rattrs {
                 j forwarded -ns $NS_FORWARD {

@@ -135,7 +135,7 @@ tacky::type tacky_extdisco {
     destructor {
         catch {$client bus unsubscribe $self}
         foreach id [array names Pending] {
-            catch {after cancel [dict get $Pending($id) timer]}
+            catch {tacky::clock after cancel [dict get $Pending($id) timer]}
         }
         array unset Walks
     }
@@ -160,12 +160,12 @@ tacky::type tacky_extdisco {
         if {$opts(-command) eq ""} {
             error "extdisco fetch: -command required"
         }
-        if {$Cache ne "" && [clock microseconds] < [lindex $Cache 0]} {
+        if {$Cache ne "" && [tacky::clock microseconds] < [lindex $Cache 0]} {
             {*}$opts(-command) [lindex $Cache 1]
             return
         }
         set id [incr Counter]
-        set timer [after $TIMEOUT_MS [mymethod OnTimeout $id]]
+        set timer [tacky::clock after $TIMEOUT_MS [mymethod OnTimeout $id]]
         set Pending($id) [dict create cb $opts(-command) timer $timer \
             services {} waiting 0 to [jid domain [$client cget -jid]] fallback 0]
         $self Ask $id
@@ -399,8 +399,8 @@ tacky::type tacky_extdisco {
     method Resolve {id} {
         set p $Pending($id)
         unset Pending($id)
-        catch {after cancel [dict get $p timer]}
-        set now [clock microseconds]
+        catch {tacky::clock after cancel [dict get $p timer]}
+        set now [tacky::clock microseconds]
         set until [expr {$now + $CACHE_PLAIN_MS * 1000}]
         set cacheable [expr {![dict exists $p cacheable] || [dict get $p cacheable]}]
         set servers {}

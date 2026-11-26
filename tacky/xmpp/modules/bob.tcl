@@ -144,7 +144,7 @@ tacky::type tacky_bob {
             return {}
         }
         lassign $text mime b64 expires
-        if {![string is entier -strict $expires] || $expires <= [clock seconds]} {
+        if {![string is entier -strict $expires] || $expires <= [tacky::clock seconds]} {
             catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
                 [$client account_id] bob $cid]]}
             return {}
@@ -177,7 +177,7 @@ tacky::type tacky_bob {
         if {$age > 0 && [::tacky::bob::store get $Store $cid] eq {} && [$self HasStore]} {
             $self Sweep
             catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-                [$client account_id] bob $cid [list $mime $b64 [expr {[clock seconds] + $age}]]]]}
+                [$client account_id] bob $cid [list $mime $b64 [expr {[tacky::clock seconds] + $age}]]]]}
         }
         return [list $mime $b64]
     }
@@ -185,7 +185,7 @@ tacky::type tacky_bob {
     # Delete the kept blobs whose time has passed, once per
     # BOB_SWEEP_SECONDS.
     method Sweep {} {
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         if {$now - $LastSweep < $BOB_SWEEP_SECONDS} return
         set LastSweep $now
         set ops {}
@@ -202,7 +202,7 @@ tacky::type tacky_bob {
     method fetch {from cid cmd} {
         set have [$self get $cid]
         if {$have ne {} || $from eq "" || ![jid valid $from] || ![::tacky::bob::valid $cid]} {
-            if {$cmd ne ""} { after idle [list {*}$cmd $have] }
+            if {$cmd ne ""} { tacky::clock after idle [list {*}$cmd $have] }
             return
         }
         set key $from|$cid
@@ -213,7 +213,7 @@ tacky::type tacky_bob {
         set peer [jid norm [jid bare $from]]
         if {[info exists InFlight($peer)] && $InFlight($peer) >= $BOB_FETCH_MAX_PER_PEER} {
             catch {jlog inform "bob: $BOB_FETCH_MAX_PER_PEER fetches already in flight to $peer; not asking for $cid"}
-            if {$cmd ne ""} { after idle [list {*}$cmd {}] }
+            if {$cmd ne ""} { tacky::clock after idle [list {*}$cmd {}] }
             return
         }
         incr InFlight($peer)

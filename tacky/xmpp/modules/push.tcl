@@ -264,9 +264,9 @@ tacky::type tacky_push {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        catch {after cancel $MuteTimer}
-        catch {after cancel $UntilTimer}
-        dict for {tok u} $Unregistering { catch {after cancel [dict get $u timer]} }
+        catch {tacky::clock after cancel $MuteTimer}
+        catch {tacky::clock after cancel $UntilTimer}
+        dict for {tok u} $Unregistering { catch {tacky::clock after cancel [dict get $u timer]} }
     }
 
     method OnDisconnect {args} {
@@ -487,7 +487,7 @@ tacky::type tacky_push {
             return
         }
         set tok [incr UnregisterSeq]
-        set timer [after $timeout_ms [mymethod UnregisterDone $tok]]
+        set timer [tacky::clock after $timeout_ms [mymethod UnregisterDone $tok]]
         dict set Unregistering $tok [dict create left [dict size $Targets] done $done timer $timer]
         dict for {key target} $Targets {
             $self SendDisable [dict get $target serviceJid] [dict get $target node] \
@@ -507,7 +507,7 @@ tacky::type tacky_push {
         if {![dict exists $Unregistering $tok]} return
         set u [dict get $Unregistering $tok]
         dict unset Unregistering $tok
-        after cancel [dict get $u timer]
+        tacky::clock after cancel [dict get $u timer]
         # What the mute lists last went with is no longer on the server.
         set Sent [dict create]
         set Pending [dict create]
@@ -833,7 +833,7 @@ tacky::type tacky_push {
             set muted [expr {$opts(-muted) in {1 true yes on}}]
             set had [dict exists $MutedAt $chat]
             if {$muted && !$had} {
-                dict set MutedAt $chat [clock milliseconds]
+                dict set MutedAt $chat [tacky::clock milliseconds]
             } elseif {!$muted && $had} {
                 dict unset MutedAt $chat
             }
@@ -855,10 +855,10 @@ tacky::type tacky_push {
     # Anything that may move the lists: one re-check after a quiet spell,
     # however many changes came in it.
     method MuteChanged {args} {
-        if {$MuteTimer ne ""} { after cancel $MuteTimer }
+        if {$MuteTimer ne ""} { tacky::clock after cancel $MuteTimer }
         set ms [tacky_setting_get $client push_mute_debounce_ms]
         if {![string is entier -strict $ms] || $ms < 0} { set ms $DefaultMuteDebounceMs }
-        set MuteTimer [after $ms [mymethod MuteFire]]
+        set MuteTimer [tacky::clock after $ms [mymethod MuteFire]]
     }
 
     # The lists moved: every declared apush target is enabled again, in the
@@ -908,7 +908,7 @@ tacky::type tacky_push {
         if {![catch {$client muc rooms} rooms]} {
             foreach room $rooms { lappend chats $room?join }
         }
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set next ""
         set seen [dict create]
         set muted {}
@@ -1019,10 +1019,10 @@ tacky::type tacky_push {
     # A mute ending changes the lists with no event to say so: look again
     # just after it (at most a day ahead, then look again).
     method ArmUntil {next now} {
-        if {$UntilTimer ne ""} { after cancel $UntilTimer; set UntilTimer "" }
+        if {$UntilTimer ne ""} { tacky::clock after cancel $UntilTimer; set UntilTimer "" }
         if {$next eq ""} return
         set ms [expr {min(($next - $now) * 1000 + 1000, 86400000)}]
-        set UntilTimer [after $ms [mymethod UntilFire]]
+        set UntilTimer [tacky::clock after $ms [mymethod UntilFire]]
     }
 
     method UntilFire {} {

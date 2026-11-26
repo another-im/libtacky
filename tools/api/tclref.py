@@ -92,6 +92,7 @@ PACKAGES = [
     ('tacky::core::storage', 'tacky/core', ['tacky/core/storage.tcl'], None),
     ('tacky::core::keyring', 'tacky/core', ['tacky/core/keyring.tcl'], None),
     ('tacky::core::build', 'tacky/core', ['tacky/core/build.tcl'], None),
+    ('tacky::core::clock', 'tacky/core', ['tacky/core/clock.tcl'], None),
     ('tacky::media', 'tacky/media', ['tacky/media/media.tcl'], None),
     ('tacky::media::native', 'tacky/media', ['tacky/media/media_native.tcl'], None),
     ('tacky::media::host', 'tacky/media', ['tacky/media/media_host.tcl'], None),

@@ -135,7 +135,7 @@ proc ::tacky::bob::StorePut {s type bytes args} {
     set c [cid $bytes]
     StoreDrop $s $c
     set st [Store $s]
-    set expires [expr {$age > 0 ? [clock seconds] + $age : 0}]
+    set expires [expr {$age > 0 ? [tacky::clock seconds] + $age : 0}]
     dict set st entries $c [dict create type $type bytes $bytes max-age $age expires $expires]
     dict incr st bytes [string length $bytes]
     # The oldest go first, past either cap; the one just put always stays.
@@ -155,7 +155,7 @@ proc ::tacky::bob::StoreGet {s cid} {
     set st [Store $s]
     if {![dict exists $st entries $cid]} { return {} }
     set e [dict get $st entries $cid]
-    if {[dict get $e expires] && [dict get $e expires] <= [clock seconds]} {
+    if {[dict get $e expires] && [dict get $e expires] <= [tacky::clock seconds]} {
         StoreDrop $s $cid
         return {}
     }

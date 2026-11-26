@@ -28,6 +28,9 @@
 # although they are pure protocol helpers with no client and no backend in
 # them; moved here so a component host can use them without backend.
 package provide tacky::xmpp 0.1
+# The process's clock: every package over this one reads the time and
+# sets its timers through `tacky::clock` (tacky/core/clock.tcl).
+package require tacky::core::clock
 
 source [file join [file dirname [info script]] jid.tcl]
 source [file join [file dirname [info script]] node.tcl]

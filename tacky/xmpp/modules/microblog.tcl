@@ -596,7 +596,7 @@ tacky::type tacky_microblog {
         }
     }
 
-    proc Now {} { clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1 }
+    proc Now {} { clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1 }
 
     proc NewId {} { binary encode hex [::tacky::crypto::random 12] }
 

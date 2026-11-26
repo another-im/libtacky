@@ -134,7 +134,7 @@ tacky::type tacky_geoloc {
     method publish {args} {
         set loc [CheckLocation $args]
         if {![dict exists $args -timestamp] || [dict get $args -timestamp] in {"" 0}} {
-            dict set loc timestamp [clock microseconds]
+            dict set loc timestamp [tacky::clock microseconds]
         } else {
             set ts [dict get $args -timestamp]
             if {![string is entier -strict $ts] || $ts < 0} {
@@ -520,7 +520,7 @@ tacky::type tacky_geoloc {
         if {$old eq "" && $loc eq ""} return
         if {$old ne "" && $loc ne "" && [Canon [dict get $old loc]] eq [Canon $loc]} return
         set acc [$client account_id]
-        set at [clock milliseconds]
+        set at [tacky::clock milliseconds]
         if {$loc eq ""} {
             [$client store] commit [list [::tacky::core::storage::op_pep_remove $acc $jid $NS current]]
         } else {

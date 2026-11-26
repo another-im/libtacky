@@ -365,7 +365,7 @@ tacky::type tacky_s5b {
         }
         fconfigure $chan -blocking 0 -translation binary -buffering none
         set Hands($chan) [dict create buf "" state greet addr $addr seq [incr HandSeq] \
-            timer [after $HANDSHAKE_MS [mymethod DropHand $chan]]]
+            timer [tacky::clock after $HANDSHAKE_MS [mymethod DropHand $chan]]]
         fileevent $chan readable [mymethod OnHandReadable $chan]
     }
 
@@ -380,7 +380,7 @@ tacky::type tacky_s5b {
 
     method DropHand {chan} {
         if {[info exists Hands($chan)]} {
-            catch {after cancel [dict get $Hands($chan) timer]}
+            catch {tacky::clock after cancel [dict get $Hands($chan) timer]}
             unset Hands($chan)
         }
         catch {close $chan}
@@ -432,7 +432,7 @@ tacky::type tacky_s5b {
         set cb $Expect($dst)
         unset Expect($dst)
         set reply [binary format ccccc 5 0 0 3 40]$dst[binary format S 0]
-        catch {after cancel [dict get $Hands($chan) timer]}
+        catch {tacky::clock after cancel [dict get $Hands($chan) timer]}
         unset Hands($chan)
         fileevent $chan readable {}
         if {[catch {puts -nonewline $chan $reply; flush $chan} err]} {
@@ -459,7 +459,7 @@ tacky::type tacky_s5b {
         array set opts $args
         set token s5b[incr DialCount]
         set Dials($token) [dict create cb $cb dstaddr $dstaddr chan "" buf "" state connect \
-            conn "" timer [after $opts(-timeout) [mymethod DialFailed $token "no answer within [expr {$opts(-timeout) / 1000}] s"]]]
+            conn "" timer [tacky::clock after $opts(-timeout) [mymethod DialFailed $token "no answer within [expr {$opts(-timeout) / 1000}] s"]]]
         set h [string trim $host {[]}]
         # Through a proxy the proxy resolves HOST, and what it reaches is its
         # own host's: -remote is the direct connect's alone.
@@ -467,7 +467,7 @@ tacky::type tacky_s5b {
             : [list -remote [expr {$opts(-remote) ? 1 : 0}]]}]
         if {[catch {::tacky::core::net::socket::connect $h $port -timeout $opts(-timeout) \
                 {*}$how -command [mymethod OnDialed $token]} conn]} {
-            after 0 [mymethod DialFailed $token $conn]
+            tacky::clock after 0 [mymethod DialFailed $token $conn]
             return $token
         }
         dict set Dials($token) conn $conn
@@ -478,7 +478,7 @@ tacky::type tacky_s5b {
         if {![info exists Dials($token)]} return
         set d $Dials($token)
         unset Dials($token)
-        catch {after cancel [dict get $d timer]}
+        catch {tacky::clock after cancel [dict get $d timer]}
         if {[dict get $d chan] ne ""} { catch {close [dict get $d chan]} }
         if {[dict get $d conn] ne ""} { catch {::tacky::core::net::socket::cancel [dict get $d conn]} }
     }
@@ -550,7 +550,7 @@ tacky::type tacky_s5b {
         # side sends before the transport is chosen.
         set d $Dials($token)
         unset Dials($token)
-        catch {after cancel [dict get $d timer]}
+        catch {tacky::clock after cancel [dict get $d timer]}
         fileevent $chan readable {}
         if {[catch {{*}[dict get $d cb] ok $chan} err]} {
             jlog warn "SOCKS5 dial: $err"

@@ -141,7 +141,7 @@ tacky::type tacky_gwhistory {
         # the room's, read by the room's own walk into room?join.
         if {![catch {$message KnownRoom [jid norm $chat]} room] && $room} { return 0 }
         set st [$self State $chat]
-        if {[dict getdef $st off_until 0] > [clock seconds]} { return 0 }
+        if {[dict getdef $st off_until 0] > [tacky::clock seconds]} { return 0 }
         if {[$message StrangerBlocked $chat [j message -type chat -from $chat]]} { return 0 }
         # Only a user of a transport we are subscribed to (XEP-0100): its
         # archive is the gateway's, which relays the chat anyway. Any other
@@ -163,7 +163,7 @@ tacky::type tacky_gwhistory {
         set floor $before
         if {$floor eq ""} {
             set floor [$message messagestore minTimestamp $chat]
-            if {$floor eq ""} { set floor [clock microseconds] }
+            if {$floor eq ""} { set floor [tacky::clock microseconds] }
         }
         set st [$self State $chat]
         if {[dict getdef $st floor ""] eq "" || $floor > [dict get $st floor]} {
@@ -389,7 +389,7 @@ tacky::type tacky_gwhistory {
         set cond [dict getdef $res error_condition ""]
         if {$cond in $REFUSALS} {
             jlog inform "gateway history: $chat refused its archive ($cond); not asked again for a day"
-            $self Put $chat off_until [expr {[clock seconds] + $OffSeconds}] has 0
+            $self Put $chat off_until [expr {[tacky::clock seconds] + $OffSeconds}] has 0
         } else {
             jlog debug "gateway history: $chat's archive answered $cond; using what is stored"
         }

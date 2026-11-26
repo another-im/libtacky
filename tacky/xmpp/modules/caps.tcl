@@ -223,7 +223,7 @@ tacky::type tacky_caps {
     }
 
     destructor {
-        after cancel $ResendDue
+        tacky::clock after cancel $ResendDue
         catch {$client bus unsubscribe $self}
         if {$Alias ne ""} { catch {$client disco unalias $Alias} }
         foreach a $Aliases2 { catch {$client disco unalias $a} }
@@ -325,7 +325,7 @@ tacky::type tacky_caps {
         foreach a $Aliases2 { catch {$client disco unalias $a} }
         set Aliases2 {}
         if {$Identity ne "" && $ResendDue eq ""} {
-            set ResendDue [after idle [mymethod ResendPresence]]
+            set ResendDue [tacky::clock after idle [mymethod ResendPresence]]
         }
     }
 
@@ -570,7 +570,7 @@ tacky::type tacky_caps {
             set out [dict create name [dict get $form software] \
                 version [dict getdef $form software_version ""] os $os source softwareinfo]
             if {[dict get $opts -command] ne ""} {
-                after 0 [list {*}[dict get $opts -command] $out]
+                tacky::clock after 0 [list {*}[dict get $opts -command] $out]
             }
             return
         }
@@ -665,7 +665,7 @@ tacky::type tacky_caps {
                 [dict get $opts -command] [dict get $opts -onerror]]
         set iqArgs [list -type get -payload [j time -ns urn:xmpp:time] \
             -command [mymethod OnTime [dict get $opts -command] \
-                [dict get $opts -onerror] [clock milliseconds]]]
+                [dict get $opts -onerror] [tacky::clock milliseconds]]]
         # Our server is asked by its domain (XEP-0202 §4 example 1): an iq
         # with no `to` is the account's own, which the server hands to the
         # account's sessions, not to its time module (ejabberd mod_time
@@ -677,7 +677,7 @@ tacky::type tacky_caps {
     }
 
     method OnTime {callback onerror sent stanza} {
-        set received [clock milliseconds]
+        set received [tacky::clock milliseconds]
         if {[xsearch $stanza -get @type] eq "error"} {
             set err [stanza_error $stanza]
             set text [dict get $err text]
@@ -1331,7 +1331,7 @@ tacky::type tacky_caps {
 
         set row [dict create node $node \
             identities $theirIdentities features $featuresStr \
-            stored [clock milliseconds]]
+            stored [tacky::clock milliseconds]]
         set software [SoftwareInfoOf $queryNode]
         if {[dict size $software]} { dict set row software $software }
         $self Store $expectedVer $row

@@ -218,7 +218,7 @@ tacky::type tacky_transfer {
         set grace [expr {$options(-backend) eq "builtin" ? $BUILTIN_GRACE_MS : 0}]
         if {$o(-timeout) > 0} {
             dict set Transfers($tok) timer \
-                [after [expr {$o(-timeout) + $grace}] [mymethod OnTimeout $tok]]
+                [tacky::clock after [expr {$o(-timeout) + $grace}] [mymethod OnTimeout $tok]]
         }
         switch -- $options(-backend) {
             builtin {
@@ -235,7 +235,7 @@ tacky::type tacky_transfer {
                     dict set spec redirect_allowed $o(-redirect-allowed)
                 }
                 if {[catch {tacky::http::start [$self HttpClient] $spec} err]} {
-                    after 0 [mymethod done -id $tok -status 0 -error $err]
+                    tacky::clock after 0 [mymethod done -id $tok -status 0 -error $err]
                 }
             }
             default {
@@ -254,7 +254,7 @@ tacky::type tacky_transfer {
     method forget {tok} {
         if {![info exists Transfers($tok)]} return
         $self Withdraw $tok
-        catch {after cancel [dict get $Transfers($tok) timer]}
+        catch {tacky::clock after cancel [dict get $Transfers($tok) timer]}
         unset Transfers($tok)
     }
 
@@ -374,7 +374,7 @@ tacky::type tacky_transfer {
     method Finish {tok result} {
         if {![info exists Transfers($tok)]} return
         set t $Transfers($tok)
-        catch {after cancel [dict get $t timer]}
+        catch {tacky::clock after cancel [dict get $t timer]}
         unset Transfers($tok)
         {*}[dict get $t command] $tok $result
     }

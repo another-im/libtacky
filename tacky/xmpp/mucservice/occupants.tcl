@@ -30,7 +30,7 @@ proc ::tacky::xmpp::mucservice::Entry {m info virtual} {
     set role [Getd $m role]
     if {$role eq ""} { set role [DefaultRole $aff $info] }
     dict create nick [Getd $m nick] jid [Getd $m jid] affiliation $aff role $role \
-        hats [Getd $m hats] last [clock milliseconds] virtual $virtual show "" status "" \
+        hats [Getd $m hats] last [tacky::clock milliseconds] virtual $virtual show "" status "" \
         protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}] \
         seesjids [SeesKey $m]
 }
@@ -389,7 +389,7 @@ proc ::tacky::xmpp::mucservice::History {H k to h info} {
         set since [Attr $h since]
         set chars [Attr $h maxchars]
         if {$chars eq "0"} { return }
-        if {[string is entier -strict $secs] && $secs >= 0} { set start [expr {[clock seconds] - $secs}] }
+        if {[string is entier -strict $secs] && $secs >= 0} { set start [expr {[tacky::clock seconds] - $secs}] }
         if {$since ne "" && ![catch {Seconds $since up} s] && $s ne ""} { set start $s }
         # seconds or since alone bound the history by time: up to the most
         # the room gives (XEP-0045 7.2.15), not the default count
@@ -413,7 +413,7 @@ proc ::tacky::xmpp::mucservice::History {H k to h info} {
     foreach m [Getd [dict get $r value] messages] {
         set s [Archived $H $k $m $to]
         if {$s eq ""} continue
-        dict lappend s children [j delay -ns $NS_DELAY -from [RoomOf $k] -stamp [Stamp [Getd $m stamp [clock seconds]]]]
+        dict lappend s children [j delay -ns $NS_DELAY -from [RoomOf $k] -stamp [Stamp [Getd $m stamp [tacky::clock seconds]]]]
         Send $H $s
     }
 }
@@ -462,7 +462,7 @@ proc ::tacky::xmpp::mucservice::Update {H k from node} {
     set mid [MidOf $k $from]
     RSet $k [list occ $mid show] [xsearch $node show -get body]
     RSet $k [list occ $mid status] [xsearch $node status -get body]
-    RSet $k [list occ $mid last] [clock milliseconds]
+    RSet $k [list occ $mid last] [tacky::clock milliseconds]
     Broadcast $H $k $mid
 }
 
@@ -575,7 +575,7 @@ proc ::tacky::xmpp::mucservice::Renamed {H k mid new {asker ""} {id ""}} {
 # was not. Returns 1 when it is an occupant now.
 proc ::tacky::xmpp::mucservice::Ensure {H k mid {m ""}} {
     if {[RGet $k [list occ $mid]] ne ""} {
-        RSet $k [list occ $mid last] [clock milliseconds]
+        RSet $k [list occ $mid last] [tacky::clock milliseconds]
         return 1
     }
     if {$m eq ""} {

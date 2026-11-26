@@ -83,7 +83,7 @@ tacky::type tacky_author {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        after cancel $FlushTimer
+        tacky::clock after cancel $FlushTimer
     }
 
     tackymethod get {args} {
@@ -342,7 +342,7 @@ tacky::type tacky_author {
     method Tell {chatJid fromJid name} {
         dict set Pending $chatJid $fromJid $name
         if {$FlushTimer eq ""} {
-            set FlushTimer [after idle [mymethod FlushPending]]
+            set FlushTimer [tacky::clock after idle [mymethod FlushPending]]
         }
     }
 

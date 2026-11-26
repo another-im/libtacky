@@ -216,7 +216,7 @@ tacky::type tacky_roster {
     }
 
     destructor {
-        catch {after cancel $FeaturesWait}
+        catch {tacky::clock after cancel $FeaturesWait}
         catch {$client bus unsubscribe $self}
     }
 
@@ -240,7 +240,7 @@ tacky::type tacky_roster {
             $self request
             return
         }
-        set FeaturesWait [after $FEATURES_WAIT_MS [mymethod FeaturesCame]]
+        set FeaturesWait [tacky::clock after $FEATURES_WAIT_MS [mymethod FeaturesCame]]
     }
 
     method OnFeatures {args} {
@@ -270,7 +270,7 @@ tacky::type tacky_roster {
 
     method StopWaiting {args} {
         if {$FeaturesWait ne ""} {
-            after cancel $FeaturesWait
+            tacky::clock after cancel $FeaturesWait
             set FeaturesWait ""
         }
     }
@@ -721,7 +721,7 @@ tacky::type tacky_roster {
     method Notice {jid kind args} {
         if {[string first @ $jid] < 0 || [$self transportUser $jid]} return
         set notice [dict create type $kind {*}$args]
-        set msg [dict create timestamp [clock microseconds] chat_jid $jid \
+        set msg [dict create timestamp [tacky::clock microseconds] chat_jid $jid \
             from_jid "" body "" server_status "" notice $notice]
         if {[catch {
             set inserted [dict get [$client message messagestore store [list $msg]] inserted]
@@ -940,7 +940,7 @@ tacky::type tacky_roster {
         # its contacts' pending requests on every login, is the same
         # question: said once per SubscribeRepeatMs.
         if {$type_ eq "subscribe" && $preauth eq ""} {
-            set now [clock milliseconds]
+            set now [tacky::clock milliseconds]
             set sig [list $nick $status]
             if {[info exists AskedAt($bare)]
                     && [lindex $AskedAt($bare) 0] eq $sig
@@ -1008,7 +1008,7 @@ tacky::type tacky_roster {
     method Invites {} {
         set text [[$self S] module_get_text [$self A] roster preauth]
         if {$text eq ""} { return {} }
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set out {}
         set dropped 0
         dict for {token v} $text {
@@ -1049,7 +1049,7 @@ tacky::type tacky_roster {
         set bytes [tacky::omemo::random 20]
         set token [string map {+ - / _ = ""} [binary encode base64 $bytes]]
         set invites [$self Invites]
-        set expires [expr {$opts(-ttl) == 0 ? 0 : [clock seconds] + $opts(-ttl)}]
+        set expires [expr {$opts(-ttl) == 0 ? 0 : [tacky::clock seconds] + $opts(-ttl)}]
         dict set invites $token [dict create reusable [expr {$opts(-reusable) ? 1 : 0}] expires $expires]
         $self SaveInvites $invites
         return "xmpp:[jid bare [$client cget -jid]]?roster;preauth=$token"
@@ -1094,7 +1094,7 @@ tacky::type tacky_roster {
 
     method Expected {} {
         set text [[$self S] module_get_text [$self A] roster expect]
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set out {}
         dict for {j until} $text {
             if {$until > $now} { dict set out $j $until }
@@ -1143,7 +1143,7 @@ tacky::type tacky_roster {
     method Expect {args} {
         set jid [jid norm [dict get $args -jid]]
         set expected [$self Expected]
-        dict set expected $jid [expr {[clock seconds] + $EXPECT_TTL}]
+        dict set expected $jid [expr {[tacky::clock seconds] + $EXPECT_TTL}]
         $self SaveExpected $expected
     }
 

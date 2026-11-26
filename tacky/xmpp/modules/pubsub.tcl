@@ -215,7 +215,7 @@ tacky::type tacky_pubsub {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        catch {after cancel $RecheckTimer}
+        catch {tacky::clock after cancel $RecheckTimer}
     }
 
     method OnMessage {stanza} {
@@ -399,12 +399,12 @@ tacky::type tacky_pubsub {
         $self StopRecheck
         if {[$client kind] eq "client" && [llength $Kept]
                 && !([catch {$client readyAdopted} adopted] == 0 && $adopted)} {
-            set RecheckTimer [after $RecheckDelayMs [mymethod Recheck]]
+            set RecheckTimer [tacky::clock after $RecheckDelayMs [mymethod Recheck]]
         }
     }
 
     method StopRecheck {} {
-        catch {after cancel $RecheckTimer}
+        catch {tacky::clock after cancel $RecheckTimer}
         set RecheckTimer ""
         array unset Seen
     }
@@ -508,7 +508,7 @@ tacky::type tacky_pubsub {
         switch -- $mech {
             https://ns.another.im/sealed/1 {
                 set enc [$client pte_seal sealFor "$node items" $node $itemId \
-                    [clock microseconds] [::tacky::core::xml::write $payload]]
+                    [tacky::clock microseconds] [::tacky::core::xml::write $payload]]
                 if {$enc eq ""} {
                     return -code error -errorcode {TACKY_PTE NO_IDENTITY} \
                         "no OMEMO identity to seal the item with"
@@ -635,7 +635,7 @@ tacky::type tacky_pubsub {
     # answer would.
     method Refuse {command condition text} {
         if {$command eq ""} return
-        after idle [list {*}$command [ErrorStanza $condition $text]]
+        tacky::clock after idle [list {*}$command [ErrorStanza $condition $text]]
     }
 
     proc ErrorStanza {condition text} {

@@ -199,8 +199,6 @@ tacky::type tacky_mls {
     variable Published 0
     # Whether this session's key packages were held against the node.
     variable Reconciled 0
-    # The clock, in ms: "" for the wall clock (SetClock, for the suites).
-    variable Clock ""
     # Messages this device sealed: sha256 hex -> what they held, for the
     # room's reflection (its row takes the stanza-id from it).
     variable Sent {}
@@ -301,15 +299,15 @@ tacky::type tacky_mls {
     destructor {
         catch {$Ds destroy}
         catch {$client bus unsubscribe $self}
-        if {$TickId ne ""} { catch {after cancel $TickId} }
-        dict for {t p} $Pins { catch {after cancel [dict get $p timer]} }
-        dict for {k p} $LeafPins { catch {after cancel [dict get $p timer]} }
-        dict for {room t} $PreTimers { catch {after cancel $t} }
+        if {$TickId ne ""} { catch {tacky::clock after cancel $TickId} }
+        dict for {t p} $Pins { catch {tacky::clock after cancel [dict get $p timer]} }
+        dict for {k p} $LeafPins { catch {tacky::clock after cancel [dict get $p timer]} }
+        dict for {room t} $PreTimers { catch {tacky::clock after cancel $t} }
         foreach room [dict keys $Rooms] {
-            catch {after cancel [dict get $Rooms $room hello_timer]}
-            catch {after cancel [dict get $Rooms $room contest_timer]}
-            catch {after cancel [dict get $Rooms $room await_timer]}
-            catch {after cancel [dict get $Rooms $room commit_timer]}
+            catch {tacky::clock after cancel [dict get $Rooms $room hello_timer]}
+            catch {tacky::clock after cancel [dict get $Rooms $room contest_timer]}
+            catch {tacky::clock after cancel [dict get $Rooms $room await_timer]}
+            catch {tacky::clock after cancel [dict get $Rooms $room commit_timer]}
         }
         if {$Dev ne ""} { catch {tacky::mls::call free $Dev} }
     }
@@ -323,10 +321,9 @@ tacky::type tacky_mls {
             commit_timer "" welcome_due 0
     }
 
-    method Now {} { expr {$Clock eq "" ? [clock milliseconds] : $Clock} }
-
-    # For the suites: the clock stands at $ms ("" for the wall clock).
-    method SetClock {ms} { set Clock $ms }
+    # Now, in ms, on the process's clock (tacky::clock, which a suite
+    # stops and moves; until 2026-11-26 this module's own SetClock).
+    method Now {} { tacky::clock milliseconds }
 
     # For the suites: the device and the rooms read back from the store, as
     # after a restart (what this run sealed is forgotten with it).
@@ -336,7 +333,7 @@ tacky::type tacky_mls {
         set Sent {}
         dict for {room r} $Rooms {
             foreach t {hello_timer contest_timer await_timer commit_timer} {
-                catch {after cancel [dict get $r $t]}
+                catch {tacky::clock after cancel [dict get $r $t]}
             }
         }
         $self Restore
@@ -484,12 +481,12 @@ tacky::type tacky_mls {
         set tries 0
         if {[dict exists $LeafPins $k]} {
             set p [dict get $LeafPins $k]
-            if {[dict get $p state] ne "done" || [clock milliseconds] < [dict getdef $p retry_at 0]} return
-            catch {after cancel [dict getdef $p timer ""]}
+            if {[dict get $p state] ne "done" || [tacky::clock milliseconds] < [dict getdef $p retry_at 0]} return
+            catch {tacky::clock after cancel [dict getdef $p timer ""]}
             set tries [dict getdef $p tries 0]
         }
         dict set LeafPins $k [dict create state pending room $room tries $tries \
-            timer [after $PIN_WAIT_MS [list catch [mymethod LeafPinned $jid $dev]]]]
+            timer [tacky::clock after $PIN_WAIT_MS [list catch [mymethod LeafPinned $jid $dev]]]]
         $self PinLeafBy $jid $dev $::xmpp::client::omemo::PROFILES
     }
 
@@ -522,7 +519,7 @@ tacky::type tacky_mls {
     method LeafPinned {jid dev} {
         set k $jid/$dev
         if {![dict exists $LeafPins $k] || [dict get $LeafPins $k state] ne "pending"} return
-        catch {after cancel [dict get $LeafPins $k timer]}
+        catch {tacky::clock after cancel [dict get $LeafPins $k timer]}
         if {![catch {$client omemo Fingerprint $jid $dev} fp] && $fp ne ""} {
             dict unset LeafPins $k
         } else {
@@ -532,8 +529,8 @@ tacky::type tacky_mls {
             set wait [expr {min($PIN_RETRY_MS * (1 << min($tries, 10)), $PIN_RETRY_MAX_MS)}]
             set wait [expr {$wait + int(rand() * ($wait / 4 + 1))}]
             dict set LeafPins $k [dict create state done room [dict get $LeafPins $k room] \
-                tries [expr {$tries + 1}] retry_at [expr {[clock milliseconds] + $wait}] \
-                timer [after $wait [list catch [mymethod RetryPin $jid $dev]]]]
+                tries [expr {$tries + 1}] retry_at [expr {[tacky::clock milliseconds] + $wait}] \
+                timer [tacky::clock after $wait [list catch [mymethod RetryPin $jid $dev]]]]
         }
         set rooms {}
         dict for {hash u} $Unpinned {
@@ -622,7 +619,7 @@ tacky::type tacky_mls {
             set step TopUp
         }
         if {[catch {$self $step} err]} { jlog inform "mls: the key packages were not published: $err" }
-        if {$TickId eq ""} { set TickId [after $TICK_MS [mymethod Tick]] }
+        if {$TickId eq ""} { set TickId [tacky::clock after $TICK_MS [mymethod Tick]] }
     }
 
     method OnJoined {args} {
@@ -641,8 +638,8 @@ tacky::type tacky_mls {
 
     # Hourly: each room's daily update, when it is due.
     method Tick {} {
-        if {$TickId ne ""} { catch {after cancel $TickId} }
-        set TickId [after $TICK_MS [mymethod Tick]]
+        if {$TickId ne ""} { catch {tacky::clock after cancel $TickId} }
+        set TickId [tacky::clock after $TICK_MS [mymethod Tick]]
         dict for {room r} $Rooms {
             if {[dict get $r on] && [$self Has $room] && [$self UpdateDue $room]} {
                 catch {$self Sync $room}
@@ -1161,7 +1158,7 @@ tacky::type tacky_mls {
     method Refuse {onerror reason jids} {
         set text [join [list $reason {*}$jids] \n]
         if {$onerror ne ""} {
-            after 0 [list {*}$onerror $text]
+            tacky::clock after 0 [list {*}$onerror $text]
             return
         }
         return -code error $text
@@ -1221,9 +1218,9 @@ tacky::type tacky_mls {
 
     method Await {room} {
         set r [dict get $Rooms $room]
-        catch {after cancel [dict get $r await_timer]}
+        catch {tacky::clock after cancel [dict get $r await_timer]}
         dict set r awaiting 1
-        dict set r await_timer [after $HELLO_RETRY_MS [list catch [mymethod Unawaited $room]]]
+        dict set r await_timer [tacky::clock after $HELLO_RETRY_MS [list catch [mymethod Unawaited $room]]]
         dict set r hello_n 0
         dict set Rooms $room $r
         $self HelloMaybe $room
@@ -1233,11 +1230,11 @@ tacky::type tacky_mls {
     # the room's group, and this device makes it.
     method Unawaited {room} {
         if {![dict exists $Rooms $room] || ![dict get $Rooms $room awaiting]} return
-        catch {after cancel [dict get $Rooms $room await_timer]}
+        catch {tacky::clock after cancel [dict get $Rooms $room await_timer]}
         if {[$self SignerAwaited $room]} {
             # A welcome came and waits for its signer's key: no group of
             # our own beside the room's meanwhile.
-            dict set Rooms $room await_timer [after $HELLO_RETRY_MS [list catch [mymethod Unawaited $room]]]
+            dict set Rooms $room await_timer [tacky::clock after $HELLO_RETRY_MS [list catch [mymethod Unawaited $room]]]
             return
         }
         dict set Rooms $room await_timer ""
@@ -1267,7 +1264,7 @@ tacky::type tacky_mls {
         dict set Rooms $room disabled 1
         dict set Rooms $room creating 0
         dict set Rooms $room held {}
-        catch {after cancel [dict get $Rooms $room await_timer]}
+        catch {tacky::clock after cancel [dict get $Rooms $room await_timer]}
         dict set Rooms $room awaiting 0
         dict set Rooms $room await_timer ""
         $self SaveRooms
@@ -1332,7 +1329,7 @@ tacky::type tacky_mls {
         }
         set token [incr PinSerial]
         dict set Pins $token [dict create room $room roster $roster items $items \
-            left [dict size $missing] timer [after $PIN_WAIT_MS [mymethod Pinned $token "" "" "" 1]]]
+            left [dict size $missing] timer [tacky::clock after $PIN_WAIT_MS [mymethod Pinned $token "" "" "" 1]]]
         # A device off its JID's list as last read here (Gone) is judged on
         # that list read again (Reread), which may be older than the device:
         # a member that is no contact of ours sends no +notify. Else a
@@ -1374,7 +1371,7 @@ tacky::type tacky_mls {
     method Reread {jid dev command} {
         if {![$self Gone $jid $dev]} { return 0 }
         set k $jid/$dev
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         set commands [list $command]
         if {[dict exists $ListReread $k]} {
             set e [dict get $ListReread $k]
@@ -1417,7 +1414,7 @@ tacky::type tacky_mls {
         set commands [dict get $e commands]
         dict set e commands {}
         dict set ListReread $k $e
-        foreach command $commands { after idle [list catch $command] }
+        foreach command $commands { tacky::clock after idle [list catch $command] }
     }
 
     method PinOne {token jid dev profiles} {
@@ -1447,7 +1444,7 @@ tacky::type tacky_mls {
             dict set Pins $token $t
             if {[dict get $t left] > 0} return
         }
-        catch {after cancel [dict get $t timer]}
+        catch {tacky::clock after cancel [dict get $t timer]}
         dict unset Pins $token
         $self Gathered [dict get $t room] [dict get $t roster] [dict get $t items]
     }
@@ -1655,9 +1652,9 @@ tacky::type tacky_mls {
     }
 
     method ArmResend {room n} {
-        catch {after cancel [dict get $Rooms $room commit_timer]}
+        catch {tacky::clock after cancel [dict get $Rooms $room commit_timer]}
         set ms [lindex $RESEND_MS [expr {min($n, [llength $RESEND_MS] - 1)}]]
-        dict set Rooms $room commit_timer [after $ms [list catch [mymethod Resend $room $n]]]
+        dict set Rooms $room commit_timer [tacky::clock after $ms [list catch [mymethod Resend $room $n]]]
     }
 
     # The room has not handed our commit back (lost on the way, or written
@@ -1674,7 +1671,7 @@ tacky::type tacky_mls {
                 $self Save
             }
             $self ClearPending $room
-            after idle [list catch [mymethod Sync $room 1]]
+            tacky::clock after idle [list catch [mymethod Sync $room 1]]
             return
         }
         jlog inform "mls: $room: our commit is not back from the room; sent again"
@@ -1692,12 +1689,12 @@ tacky::type tacky_mls {
             catch {tacky::mls::call discard $d $room}
             $self Save
             $self ClearPending $room
-            after idle [list catch [mymethod Sync $room 1]]
+            tacky::clock after idle [list catch [mymethod Sync $room 1]]
             return
         }
         $self Save
         set r [dict get $Rooms $room]
-        catch {after cancel [dict get $r commit_timer]}
+        catch {tacky::clock after cancel [dict get $r commit_timer]}
         dict set r commit_timer ""
         set kind [dict get $r kind]
         dict set r pending ""
@@ -1742,7 +1739,7 @@ tacky::type tacky_mls {
 
     # Our commit is no longer pending: dropped, or not ours to apply.
     method ClearPending {room} {
-        catch {after cancel [dict get $Rooms $room commit_timer]}
+        catch {tacky::clock after cancel [dict get $Rooms $room commit_timer]}
         foreach {k v} {pending "" kind "" removing {} adding {} welcome "" commit_timer ""} { dict set Rooms $room $k $v }
         $self SaveRooms
     }
@@ -1780,8 +1777,8 @@ tacky::type tacky_mls {
         if {!$Published} { catch {$self TopUp} }
         dict set r hello_n [incr n]
         dict set r hello_at $now
-        catch {after cancel [dict get $r hello_timer]}
-        dict set r hello_timer [after [expr {$n == 1 ? $HELLO_RETRY_MS : $HELLO_HOURLY_MS}] \
+        catch {tacky::clock after cancel [dict get $r hello_timer]}
+        dict set r hello_timer [tacky::clock after [expr {$n == 1 ? $HELLO_RETRY_MS : $HELLO_HOURLY_MS}] \
             [list catch [mymethod HelloMaybe $room]]]
         dict set Rooms $room $r
         $self SendMarker $room hello
@@ -2250,8 +2247,8 @@ tacky::type tacky_mls {
             set old [lindex [dict keys $live] 0]
             dict set PreWelcome $old at 0
             set oroom [dict get $PreWelcome $old room]
-            catch {after cancel [dict get $PreTimers $oroom]}
-            dict set PreTimers $oroom [after idle [list catch [mymethod ExpirePre $oroom]]]
+            catch {tacky::clock after cancel [dict get $PreTimers $oroom]}
+            dict set PreTimers $oroom [tacky::clock after idle [list catch [mymethod ExpirePre $oroom]]]
         }
         # Entries whose time is up and the archive never brought back are
         # dropped past twice the bound.
@@ -2259,7 +2256,7 @@ tacky::type tacky_mls {
             dict unset PreWelcome [lindex [dict keys $PreWelcome] 0]
         }
         if {![dict exists $PreTimers $room]} {
-            dict set PreTimers $room [after [expr {$PREWELCOME_MS + 10}] [list catch [mymethod ExpirePre $room]]]
+            dict set PreTimers $room [tacky::clock after [expr {$PREWELCOME_MS + 10}] [list catch [mymethod ExpirePre $room]]]
         }
         return [expr {$isMam ? [$self PreHeld $msgNode] : ""}]
     }
@@ -2304,7 +2301,7 @@ tacky::type tacky_mls {
     # group it brought (one of an epoch before it is counted unread).
     method PreWelcomed {room} {
         if {[dict exists $PreTimers $room]} {
-            catch {after cancel [dict get $PreTimers $room]}
+            catch {tacky::clock after cancel [dict get $PreTimers $room]}
             dict unset PreTimers $room
         }
         $self ReadPre $room 1
@@ -2315,7 +2312,7 @@ tacky::type tacky_mls {
         dict unset PreTimers $room
         set next [$self ReadPre $room 0]
         if {$next ne ""} {
-            dict set PreTimers $room [after [expr {$next + 10}] [list catch [mymethod ExpirePre $room]]]
+            dict set PreTimers $room [tacky::clock after [expr {$next + 10}] [list catch [mymethod ExpirePre $room]]]
         }
     }
 
@@ -2494,18 +2491,18 @@ tacky::type tacky_mls {
         }
         $self Save
         set r [$self Room $room]
-        catch {after cancel [dict get $r hello_timer]}
+        catch {tacky::clock after cancel [dict get $r hello_timer]}
         dict set r hello_timer ""
         dict set r hello_n 0
         dict set r rejoin_at 0
-        catch {after cancel [dict get $r commit_timer]}
+        catch {tacky::clock after cancel [dict get $r commit_timer]}
         foreach {k v} {pending "" kind "" removing {} adding {} welcome "" commit_timer ""} { dict set r $k $v }
         dict set r creating 0
         dict set r created 0
-        catch {after cancel [dict get $r contest_timer]}
+        catch {tacky::clock after cancel [dict get $r contest_timer]}
         dict set r contest_timer ""
         dict set r contested 0
-        catch {after cancel [dict get $r await_timer]}
+        catch {tacky::clock after cancel [dict get $r await_timer]}
         dict set r await_timer ""
         dict set r awaiting 0
         dict set r joined [lindex [tacky::mls::call epoch $Dev $room] 0]
@@ -2612,7 +2609,7 @@ tacky::type tacky_mls {
         $self Strangers $room $before $committer
         $self Added $room $before
         $self PinLeaves $room
-        if {$redo} { after idle [list catch [mymethod Sync $room 1]] }
+        if {$redo} { tacky::clock after idle [list catch [mymethod Sync $room 1]] }
         $self Flush $room
         $self Tell $room
     }
@@ -2633,10 +2630,10 @@ tacky::type tacky_mls {
             catch {tacky::mls::call discard $Dev $room}
             $self Save
         }
-        catch {after cancel [dict get $r commit_timer]}
+        catch {tacky::clock after cancel [dict get $r commit_timer]}
         foreach {k v} {pending "" kind "" removing {} adding {} welcome "" commit_timer "" contested 1} { dict set r $k $v }
-        catch {after cancel [dict get $r contest_timer]}
-        dict set r contest_timer [after $HELLO_RETRY_MS [list catch [mymethod Uncontested $room]]]
+        catch {tacky::clock after cancel [dict get $r contest_timer]}
+        dict set r contest_timer [tacky::clock after $HELLO_RETRY_MS [list catch [mymethod Uncontested $room]]]
         dict set r hello_n 1
         dict set r hello_at [$self Now]
         dict set Rooms $room $r
@@ -2648,9 +2645,9 @@ tacky::type tacky_mls {
     # No welcome came after Contested: our first commit goes again.
     method Uncontested {room} {
         if {![dict exists $Rooms $room] || ![dict get $Rooms $room contested]} return
-        catch {after cancel [dict get $Rooms $room contest_timer]}
+        catch {tacky::clock after cancel [dict get $Rooms $room contest_timer]}
         if {[$self SignerAwaited $room]} {
-            dict set Rooms $room contest_timer [after $HELLO_RETRY_MS [list catch [mymethod Uncontested $room]]]
+            dict set Rooms $room contest_timer [tacky::clock after $HELLO_RETRY_MS [list catch [mymethod Uncontested $room]]]
             return
         }
         dict set Rooms $room contest_timer ""
@@ -2739,7 +2736,7 @@ tacky::type tacky_mls {
         set body [expr {$jid eq ""
             ? "$who added a device whose key does not check to the encrypted group"
             : "$who added $jid, who is not a member, to the encrypted group"}]
-        set msg [dict create timestamp [clock microseconds] chat_jid $chat from_jid "" \
+        set msg [dict create timestamp [tacky::clock microseconds] chat_jid $chat from_jid "" \
             body $body server_status "" notice $notice]
         if {[catch {dict get [$client message messagestore store [list $msg]] inserted} inserted]} {
             jlog warn "mls: $room: a notice could not be filed: $inserted"

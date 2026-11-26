@@ -21,3 +21,6 @@ package ifneeded tacky::core::build 0.1 [list source [file join $dir build.tcl]]
 # snit's type language over TclOO (type.tcl): what the backend's types are
 # defined with since 2026-11-20.
 package ifneeded tacky::core::type 0.1 [list source [file join $dir type.tcl]]
+# The process's clock (clock.tcl): what the library reads the time and sets
+# its timers through, so that a suite can stop it; since 2026-11-26.
+package ifneeded tacky::core::clock 0.1 [list source [file join $dir clock.tcl]]

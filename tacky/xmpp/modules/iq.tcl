@@ -137,9 +137,9 @@ tacky::type iq {
 
     destructor {
         foreach key [array names Timers] {
-            after cancel $Timers($key)
+            tacky::clock after cancel $Timers($key)
         }
-        foreach id $Refusals { after cancel $id }
+        foreach id $Refusals { tacky::clock after cancel $id }
         # A held caller is answered: nothing else will (FABLE-REVIEW M7).
         foreach key [array names Held] {
             if {[catch {$self answerHeld $key} err]} {
@@ -384,7 +384,7 @@ tacky::type iq {
         if {$flag eq $Live} return
         if {$Live eq "held"} {
             # Held time is no one's: every deadline moves on by it.
-            set held [expr {[clock milliseconds] - $HeldSince}]
+            set held [expr {[tacky::clock milliseconds] - $HeldSince}]
             set HeldSince ""
             foreach key [array names Pending] {
                 lassign $Pending($key) timeout to id deadline
@@ -394,7 +394,7 @@ tacky::type iq {
             }
         }
         set Live $flag
-        if {$flag eq "held"} { set HeldSince [clock milliseconds] }
+        if {$flag eq "held"} { set HeldSince [tacky::clock milliseconds] }
         foreach key [array names Pending] {
             $self ArmTimer $key
         }
@@ -417,14 +417,14 @@ tacky::type iq {
         }
         if {$timeout <= 0} return
         if {$deadline ne ""} {
-            set timeout [expr {max(0, min($timeout, $deadline - [clock milliseconds]))}]
+            set timeout [expr {max(0, min($timeout, $deadline - [tacky::clock milliseconds]))}]
         }
-        set Timers($key) [after $timeout [mymethod OnTimeout $key]]
+        set Timers($key) [tacky::clock after $timeout [mymethod OnTimeout $key]]
     }
 
     method CancelTimer {key} {
         if {[info exists Timers($key)]} {
-            after cancel $Timers($key)
+            tacky::clock after cancel $Timers($key)
             unset Timers($key)
         }
     }
@@ -458,7 +458,7 @@ tacky::type iq {
     # probe), so it goes round until nothing is left -- or, against a
     # handler that always asks again, gives up after a bound.
     method failAll {text} {
-        foreach id $Refusals { after cancel $id }
+        foreach id $Refusals { tacky::clock after cancel $id }
         set Refusals {}
         # A held request (`hold`) hears the refusal it was held on.
         foreach key [array names Held] {
@@ -567,12 +567,12 @@ tacky::type iq {
         if {$opts(-timeout) > 0} {
             # Made while held, it is on the held time's books from the
             # start: the thaw moves it on by all of that time.
-            set made [expr {$Live eq "held" ? $HeldSince : [clock milliseconds]}]
+            set made [expr {$Live eq "held" ? $HeldSince : [tacky::clock milliseconds]}]
             set deadline [expr {$made + $opts(-timeout) + $options(-offline-timeout)}]
         }
         set Pending($key) [list $opts(-timeout) $opts(-to) $opts(-id) $deadline]
         if {$options(-refuse) ne ""} {
-            lappend Refusals [after idle [mymethod Refuse $key $options(-refuse)]]
+            lappend Refusals [tacky::clock after idle [mymethod Refuse $key $options(-refuse)]]
             return $opts(-id)
         }
         $self ArmTimer $key
@@ -618,7 +618,7 @@ tacky::type iq {
                     j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not sent: $err"
                 }
             }]
-            after idle [list {*}$command $answer]
+            tacky::clock after idle [list {*}$command $answer]
             return
         }
     }

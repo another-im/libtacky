@@ -129,7 +129,7 @@ tacky::type tacky_chatmail {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        foreach id $Afters { after cancel $id }
+        foreach id $Afters { tacky::clock after cancel $id }
     }
 
     # ================================================================ store
@@ -165,8 +165,8 @@ tacky::type tacky_chatmail {
     method GroupId {gid} { dict getdef [$self Group $gid] id $gid }
 
     method Later {args} {
-        set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
-        lappend Afters [after idle [list {*}[mymethod {*}$args]]]
+        set Afters [lmap id $Afters { if {$id ni [tacky::clock after info]} continue; set id }]
+        lappend Afters [tacky::clock after idle [list {*}[mymethod {*}$args]]]
     }
 
     # A peer's Autocrypt state, its keys as bytes.
@@ -337,7 +337,7 @@ tacky::type tacky_chatmail {
     }
 
     method Prune {} {
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         foreach k [$self Keys invite/*] {
             if {[dict getdef [$self Get $k] expires 0] < $now} { $self Del $k }
         }
@@ -449,7 +449,7 @@ tacky::type tacky_chatmail {
         # The keydata must be a key, or sends to the contact would fail.
         if {$ac ne "" && $Crypto && [catch {::tacky::crypto::openpgp fingerprint [dict get $ac keydata]}]} { set ac "" }
         set st [$self Peer $from]
-        set st [::tacky::xmpp::chatmail::autocrypt update $st $from $ac $date [clock seconds]]
+        set st [::tacky::xmpp::chatmail::autocrypt update $st $from $ac $date [tacky::clock seconds]]
         $self SavePeer $from $st
     }
 
@@ -475,7 +475,7 @@ tacky::type tacky_chatmail {
         if {[string is entier -strict $size] && $size > 0 && $size < $max} { set max [expr {$size + 1024}] }
         dict lappend Fetching $url [list $stanza $ctx]
         if {[llength [dict get $Fetching $url]] == 1} {
-            set id chatmail-[clock microseconds]
+            set id chatmail-[tacky::clock microseconds]
             # The account's certificate answers apply when the backend knows
             # the account; a bare client (a test's) fetches under the
             # installation's.
@@ -543,7 +543,7 @@ tacky::type tacky_chatmail {
         }
         if {$ids eq ""} { set ids [$client message ExtractEnvelopeIds $node $chat] }
         if {$ts eq ""} {
-            set ts [clock microseconds]
+            set ts [tacky::clock microseconds]
             set clock local
         }
         set own [expr {![string match {*\?join} $chat] && [lindex $ids 1] ne ""}]
@@ -720,7 +720,7 @@ tacky::type tacky_chatmail {
     # cards (H3), the name and the picture.
     method LearnInner {sender r signer signerKey authorized} {
         if {$signer eq ""} return
-        set now [clock seconds]
+        set now [tacky::clock seconds]
         set date [dict get $r date]
         set ac [::tacky::xmpp::chatmail::autocrypt parse [dict get $r autocrypt]]
         set st [$self Peer $sender]
@@ -849,7 +849,7 @@ tacky::type tacky_chatmail {
         set key [::tacky::crypto::random 32]
         set iv [::tacky::crypto::random 12]
         set part [file join [$client cget -cache-dir] attachments chatmail-in \
-            "[clock microseconds]-[string range [binary encode hex [::tacky::crypto::random 4]] 0 7].part"]
+            "[tacky::clock microseconds]-[string range [binary encode hex [::tacky::crypto::random 4]] 0 7].part"]
         if {[catch {
             file mkdir [file dirname $part]
             set fh [open $part wb]
@@ -913,7 +913,7 @@ tacky::type tacky_chatmail {
         set seen [dict getdef $g seen {}]
         if {$msgid ne "" && $msgid in $seen} return
         set date [dict get $r date]
-        if {$date eq ""} { set date [clock seconds] }
+        if {$date eq ""} { set date [tacky::clock seconds] }
         set gr [dict get $r group]
         set h [dict get $r headers]
         set members [dict getdef $g members {}]
@@ -973,7 +973,7 @@ tacky::type tacky_chatmail {
         if {[dict get $step step] ne "request"} return
         set inv [dict get $step inv]
         set i [$self Get invite/$inv]
-        if {$i eq "" || [dict getdef $i expires 0] < [clock seconds]} {
+        if {$i eq "" || [dict getdef $i expires 0] < [tacky::clock seconds]} {
             jlog inform "chatmail: a SecureJoin request for no live invite of ours ignored"
             return
         }
@@ -1038,7 +1038,7 @@ tacky::type tacky_chatmail {
                 # signer's, our own key gossiped to us.
                 set auth [dict get $s auth]
                 set inv ""
-                set now [clock seconds]
+                set now [tacky::clock seconds]
                 foreach k [$self Keys invite/*] {
                     set iv [$self Get $k]
                     if {[dict getdef $iv expires 0] < $now} continue
@@ -1103,7 +1103,7 @@ tacky::type tacky_chatmail {
     method Verify {addr key} {
         set st [$self Peer $addr]
         dict set st verified_key $key
-        dict set st verified_at [clock seconds]
+        dict set st verified_at [tacky::clock seconds]
         $self SavePeer $addr $st
         catch {
             $client emit chatmail <Verified> -jid [$self ContactJid $addr] \
@@ -1154,7 +1154,7 @@ tacky::type tacky_chatmail {
         }
         set inv [::tacky::xmpp::chatmail::securejoin token]
         set auth [::tacky::xmpp::chatmail::securejoin token]
-        set expires [expr {[clock seconds] + $::tacky::xmpp::client::chatmail::INVITE_TTL}]
+        set expires [expr {[tacky::clock seconds] + $::tacky::xmpp::client::chatmail::INVITE_TTL}]
         $self Put invite/$inv [dict create auth $auth gid $gid group $gname expires $expires]
         set me [$self Me]
         set name [jid username $me]
@@ -1192,7 +1192,7 @@ tacky::type tacky_chatmail {
             return -code error -errorcode {CHATMAIL NO_KEY} "no OpenPGP key yet: ox ensure first"
         }
         $self Put join/$addr [dict create fpr [dict get $c fpr] inv [dict get $c inv] auth [dict get $c auth] \
-            gid [dict get $c gid] group [dict get $c group] step requested at [clock seconds]]
+            gid [dict get $c gid] group [dict get $c group] step requested at [tacky::clock seconds]]
         # The first step in the clear: the gateway adds our Autocrypt header.
         set kind [expr {[dict get $c gid] ne "" ? "vg" : "vc"}]
         set body [::tacky::xmpp::chatmail::mime entity -type multipart/mixed -parts [list \
@@ -1250,7 +1250,7 @@ tacky::type tacky_chatmail {
     # Our row for CHAT saying BODY, pending, its own id and origin id the
     # Message-ID MSGID.
     method OwnRow {chat body replyTs msgid} {
-        set ts [clock microseconds]
+        set ts [tacky::clock microseconds]
         set me [$client cget -jid]
         set row [dict create timestamp $ts chat_jid $chat \
             from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body $body \
@@ -1386,7 +1386,7 @@ tacky::type tacky_chatmail {
         $self Later Deliver [dict create kind edit chat $chat msgid [$self NewMsgid $chat] \
             text $opts(-body) edit_of $target reply $target]
         set targetTs [$client message messagestore applyEditAt $chat [dict get $row timestamp] \
-            $opts(-body) "" [clock microseconds] [dict create encryption openpgp sender_fp [dict get $row sender_fp]] local]
+            $opts(-body) "" [tacky::clock microseconds] [dict create encryption openpgp sender_fp [dict get $row sender_fp]] local]
         if {$targetTs ne ""} { $client message EmitMessagePatch $chat $targetTs }
         return
     }
@@ -1621,7 +1621,7 @@ tacky::type tacky_chatmail {
         set f [lindex $files 0]
         set rest [lrange $files 1 end]
         set tmp [file join [$client cget -cache-dir] attachments chatmail-out \
-            "[clock microseconds]-[llength $done]" [file tail [dict get $f name]]]
+            "[tacky::clock microseconds]-[llength $done]" [file tail [dict get $f name]]]
         file mkdir [file dirname $tmp]
         set fh [open $tmp wb]
         try { puts -nonewline $fh [dict get $f data] } finally { close $fh }
@@ -1893,7 +1893,7 @@ tacky::type tacky_chatmail {
         set gw [lindex [$self Gateways] 0]
         if {$gw eq ""} {
             set e "no Delta Chat gateway on this server"
-            if {$onerror ne ""} { after idle [list {*}$onerror $e]; return }
+            if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $e]; return }
             return -code error -errorcode {CHATMAIL NO_GATEWAY} $e
         }
         set a {}

@@ -285,7 +285,7 @@ namespace eval ::bench::obs {
         regexp {VmRSS:\s+(\d+)} $st -> rss
         regexp {VmHWM:\s+(\d+)} $st -> hwm
         regexp {Threads:\s+(\d+)} $st -> thr
-        return "rss=[expr {$rss / 1024}]MB peak=[expr {$hwm / 1024}]MB threads=$thr timers=[llength [after info]] cmds=[llength [info commands ::*]]"
+        return "rss=[expr {$rss / 1024}]MB peak=[expr {$hwm / 1024}]MB threads=$thr timers=[llength [tacky::clock after info]] cmds=[llength [info commands ::*]]"
     }
 
     proc calib {} {

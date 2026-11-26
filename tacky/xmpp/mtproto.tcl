@@ -147,6 +147,7 @@
 
 package require tacky::crypto
 package require tacky::mtproto
+package require tacky::core::clock
 package provide tacky::xmpp::mtproto 0.1
 
 namespace eval ::tacky::xmpp::mtproto {
@@ -759,7 +760,7 @@ proc ::tacky::xmpp::mtproto::Establish {st key now} {
 }
 
 proc ::tacky::xmpp::mtproto::accept {st ga {now ""}} {
-    if {$now eq ""} { set now [clock seconds] }
+    if {$now eq ""} { set now [tacky::clock seconds] }
     if {[dict get $st role] ne "recipient" || [dict get $st state] ne "offered"} {
         Fail STATE "accept needs an offered chat"
     }
@@ -771,7 +772,7 @@ proc ::tacky::xmpp::mtproto::accept {st ga {now ""}} {
 }
 
 proc ::tacky::xmpp::mtproto::established {st gb fp {now ""}} {
-    if {$now eq ""} { set now [clock seconds] }
+    if {$now eq ""} { set now [tacky::clock seconds] }
     if {[dict get $st role] ne "creator" || [dict get $st state] ne "requested"} {
         Fail STATE "established needs a requested chat"
     }
@@ -1133,7 +1134,7 @@ proc ::tacky::xmpp::mtproto::Abort {stVar itemsVar reason} {
 
 proc ::tacky::xmpp::mtproto::receive {st data {now ""}} {
     variable HELD_MAX
-    if {$now eq ""} { set now [clock seconds] }
+    if {$now eq ""} { set now [tacky::clock seconds] }
     set items {}
     if {[dict get $st state] ne "ready"} {
         set why [expr {[dict get $st state] eq "ended" ? "ended" : "state"}]

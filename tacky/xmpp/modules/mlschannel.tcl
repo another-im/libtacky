@@ -205,10 +205,10 @@ tacky::type tacky_mls_channel {
 
     destructor {
         catch {$client bus unsubscribe $self}
-        dict for {c id} $Hints { catch {after cancel $id} }
-        dict for {c id} $CommitTimers { catch {after cancel $id} }
-        dict for {q p} $Pace { catch {after cancel [dict get $p timer]} }
-        dict for {c m} $Members { catch {after cancel [dict get $m timer]} }
+        dict for {c id} $Hints { catch {tacky::clock after cancel $id} }
+        dict for {c id} $CommitTimers { catch {tacky::clock after cancel $id} }
+        dict for {q p} $Pace { catch {tacky::clock after cancel [dict get $p timer]} }
+        dict for {c m} $Members { catch {tacky::clock after cancel [dict get $m timer]} }
     }
 
     # -- the service's rates (mls-1 §10a) ---------------------------------------
@@ -236,10 +236,10 @@ tacky::type tacky_mls_channel {
     method Pump {q} {
         if {[dict exists $Pace $q timer]} return
         while {[llength [dict getdef [dict getdef $Pace $q {}] queue {}]]} {
-            set now [clock milliseconds]
+            set now [tacky::clock milliseconds]
             set wait [$self PaceWait $q $now]
             if {$wait > 0} {
-                dict set Pace $q timer [after $wait [mymethod Pumped $q]]
+                dict set Pace $q timer [tacky::clock after $wait [mymethod Pumped $q]]
                 return
             }
             set queue [lassign [dict get $Pace $q queue] item]
@@ -297,7 +297,7 @@ tacky::type tacky_mls_channel {
                 set back [expr {min(max($RATE_BACKOFF_MS, 2 * [dict getdef [dict get $Pace $q] backoff 0]), $RATE_BACKOFF_MAX_MS)}]
                 dict set Pace $q backoff $back
                 set back [expr {$back + int(rand() * ($back / 4 + 1))}]
-                dict set Pace $q until [expr {[clock milliseconds] + $back}]
+                dict set Pace $q until [expr {[tacky::clock milliseconds] + $back}]
                 dict incr item tries
                 set c [dict get $item c]
                 if {[dict get $item tries] < $RATE_TRIES
@@ -611,7 +611,7 @@ tacky::type tacky_mls_channel {
             return ok
         }
         if {![dict exists $Absent $c,$jid]} {
-            dict set Absent $c,$jid [clock milliseconds]
+            dict set Absent $c,$jid [tacky::clock milliseconds]
             $self ReadMembers $c
             return wait
         }
@@ -628,7 +628,7 @@ tacky::type tacky_mls_channel {
         set m [dict getdef $Members $c {}]
         if {[dict getdef $m asking 0] || [dict exists $m timer]} return
         dict set Members $c asking 1
-        dict set Members $c began [clock milliseconds]
+        dict set Members $c began [tacky::clock milliseconds]
         $self ReadPages $c {} "" [mymethod OnMembers $c $c] [mymethod OnMembersFailed $c]
     }
 
@@ -661,7 +661,7 @@ tacky::type tacky_mls_channel {
     # told by the room, and the suites).
     method ReadMembersAgain {} {
         foreach c [dict keys $Members] {
-            catch {after cancel [dict getdef [dict get $Members $c] timer ""]}
+            catch {tacky::clock after cancel [dict getdef [dict get $Members $c] timer ""]}
             dict unset Members $c timer
             dict set Members $c asking 0
             $self ReadMembers $c
@@ -685,7 +685,7 @@ tacky::type tacky_mls_channel {
         set wait [expr {min($MEMBERS_GAP_MS * (1 << min($fails, 10)), $MEMBERS_GAP_MAX_MS)}]
         dict set Members $c asking 0
         dict set Members $c fails [expr {$fails + 1}]
-        dict set Members $c timer [after $wait [mymethod MembersAgain $c]]
+        dict set Members $c timer [tacky::clock after $wait [mymethod MembersAgain $c]]
     }
 
     method MembersAgain {c} {
@@ -705,7 +705,7 @@ tacky::type tacky_mls_channel {
             if {$occ ne "" && [dict getdef $p nick ""] ne ""} { dict set nicks $occ [dict get $p nick] }
         }
         set began [dict getdef [dict getdef $Members $c {}] began 0]
-        dict set Members $c [dict create jids $jids since $began at [clock milliseconds] asking 0 fails 0]
+        dict set Members $c [dict create jids $jids since $began at [tacky::clock milliseconds] asking 0 fails 0]
         dict set Occupants $c $occs
         set byJid {}
         foreach p [dict getdef $result participants {}] {
@@ -862,7 +862,7 @@ tacky::type tacky_mls_channel {
             refused "The channel's service did what it may not; nothing is sent there"
             locked "The channel's encryption was turned off or replaced; nothing is sent until you confirm"
         } $kind]
-        set msg [dict create timestamp [clock microseconds] chat_jid $chat from_jid "" \
+        set msg [dict create timestamp [tacky::clock microseconds] chat_jid $chat from_jid "" \
             body $body server_status "" notice $notice]
         if {[catch {dict get [$client message messagestore store [list $msg]] inserted} inserted]} {
             jlog warn "mls: $c: a notice could not be filed: $inserted"
@@ -987,7 +987,7 @@ tacky::type tacky_mls_channel {
         }
         if {[llength $unpinned] && $tries >= 0} {
             # Read again once the keys are fetched (or the wait is over).
-            after $PIN_WAIT_MS [list catch [mymethod Rejudge $c $info $tree $epoch $tries]]
+            tacky::clock after $PIN_WAIT_MS [list catch [mymethod Rejudge $c $info $tree $epoch $tries]]
             set ::_mlsds_pinwait($self,$c) [list $info $tree $epoch $tries]
             return
         }
@@ -1066,7 +1066,7 @@ tacky::type tacky_mls_channel {
             dict unset Busy $c
             set ms [expr {$wait ? $BACKOFF_MS * (1 << $tries) : $RETRY_MS + int(rand() * 1000)}]
             $self Set $c state joining
-            after $ms [list catch [mymethod Join $c [expr {$tries + 1}]]]
+            tacky::clock after $ms [list catch [mymethod Join $c [expr {$tries + 1}]]]
             return
         }
         $self Fail $c [$self Refusal $stanza "The channel did not take the join"]
@@ -1103,7 +1103,7 @@ tacky::type tacky_mls_channel {
         if {$cond eq "conflict"} {
             # Another device made it first: joined like anyone else, after
             # the service's rate allows (RETRY_MS).
-            after [expr {$RETRY_MS + int(rand() * 1000)}] [list catch [mymethod Join $c 1]]
+            tacky::clock after [expr {$RETRY_MS + int(rand() * 1000)}] [list catch [mymethod Join $c 1]]
             return
         }
         $self Fail $c [$self Refusal $stanza "The channel did not take its group"]
@@ -1124,7 +1124,7 @@ tacky::type tacky_mls_channel {
         dict unset Members $c
         $self ReadMembers $c
         $mls Save
-        $self Set $c joined_at [clock microseconds]
+        $self Set $c joined_at [tacky::clock microseconds]
         $self Notice $c joined
         dict set Reported $c {}
         $self Recount $c
@@ -1598,7 +1598,7 @@ tacky::type tacky_mls_channel {
         set leaves [expr {[llength [tacky::mls::call leaves [$mls Device] [$self GroupId $c]]] / 3}]
         set span [expr {min($HINT_JITTER_MS * (1 + $leaves / $HINT_PER_LEAVES), $HINT_JITTER_MAX_MS)}]
         set wait [expr {int(rand() * $span)}]
-        dict set Hints $c [after $wait [mymethod CommitHeld $c]]
+        dict set Hints $c [tacky::clock after $wait [mymethod CommitHeld $c]]
     }
 
     method CommitHeld {c} {
@@ -1637,14 +1637,14 @@ tacky::type tacky_mls_channel {
 
     # Our commit went on the wire: its verdict is waited for from now.
     method CommitSent {c epoch} {
-        catch {after cancel [dict getdef $CommitTimers $c ""]}
-        dict set CommitTimers $c [after $COMMIT_WAIT_MS [list catch [mymethod CommitTimedOut $c $epoch]]]
+        catch {tacky::clock after cancel [dict getdef $CommitTimers $c ""]}
+        dict set CommitTimers $c [tacky::clock after $COMMIT_WAIT_MS [list catch [mymethod CommitTimedOut $c $epoch]]]
     }
 
     method OnCommitVerdict {c epoch stanza} {
         if {[dict getdef $Busy $c ""] ne "commit"} return
         dict unset Busy $c
-        catch {after cancel [dict getdef $CommitTimers $c ""]}
+        catch {tacky::clock after cancel [dict getdef $CommitTimers $c ""]}
         dict unset CommitTimers $c
         set d [$mls Device]
         set g [$self GroupId $c]
@@ -1669,7 +1669,7 @@ tacky::type tacky_mls_channel {
         if {$cond eq "conflict"} { $self Walk $c }
         if {$cond eq "resource-constraint"} {
             # Too fast for the service: the held proposals again later.
-            after $BACKOFF_MS [list catch [mymethod CommitHeld $c]]
+            tacky::clock after $BACKOFF_MS [list catch [mymethod CommitHeld $c]]
         }
         $self Release $c
     }
@@ -1773,8 +1773,8 @@ tacky::type tacky_mls_channel {
         if {$state eq "unpinned" && !$final} {
             if {$jid ne ""} { $mls PinLeaf $c $jid $dev }
             dict set HeldMsgs $hash [dict create c $c node $node m $m sender $sender key $key \
-                plain $plain mam $isMam until [expr {[clock milliseconds] + $HOLD_MS}]]
-            after $HOLD_MS [list catch [mymethod SettleHeld]]
+                plain $plain mam $isMam until [expr {[tacky::clock milliseconds] + $HOLD_MS}]]
+            tacky::clock after $HOLD_MS [list catch [mymethod SettleHeld]]
             return ""
         }
         if {$state ne "ok"} {
@@ -1815,7 +1815,7 @@ tacky::type tacky_mls_channel {
     # The held messages whose sender's judgement settled (or whose wait is
     # over): shown, filed in the channel's chat, or dropped.
     method SettleHeld {} {
-        set now [clock milliseconds]
+        set now [tacky::clock milliseconds]
         dict for {hash h} $HeldMsgs {
             dict with h {}
             lassign [$mls Classify $sender $key] state jid dev
@@ -1893,7 +1893,7 @@ tacky::type tacky_mls_channel {
             return
         }
         if {[$self Get $c state] ne "ready" || ![$self Has $c]} { error "the voice channel's group is not ready" }
-        set st [j message -to $c -type groupchat -id fk[clock microseconds] {
+        set st [j message -to $c -type groupchat -id fk[tacky::clock microseconds] {
             j frame-key -ns $NS_VOICE -channel $c -identity $identity -index $index \
                 -body [binary encode base64 $key]
             j store -ns urn:xmpp:hints
@@ -1905,11 +1905,11 @@ tacky::type tacky_mls_channel {
     # not), 0 when it failed or READY_WAIT_MS passed (§12.4).
     method WhenReady {c command} {
         if {[$self Get $c state] eq "ready" && [$self Has $c]} {
-            after 0 [list {*}$command 1]
+            tacky::clock after 0 [list {*}$command 1]
             return
         }
         dict lappend Waiters $c $command
-        after $READY_WAIT_MS [mymethod ReadyTimedOut $c $command]
+        tacky::clock after $READY_WAIT_MS [mymethod ReadyTimedOut $c $command]
         if {[$self Get $c state] ni {joining verifying}} {
             $self Discover $c [list apply {{self c isMls} {
                 if {$isMls} { $self Join $c } else { $self Tell $c }

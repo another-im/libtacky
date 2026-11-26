@@ -124,7 +124,7 @@ tacky::type tacky_http {
     destructor {
         foreach id [array names Running] {
             set r $Running($id)
-            catch {after cancel [dict get $r timer]}
+            catch {tacky::clock after cancel [dict get $r timer]}
             catch {$options(-owner) transfer forget [dict get $r token]}
             $self Discard $r 1
         }
@@ -259,7 +259,7 @@ tacky::type tacky_http {
         if {[dict get $r token] eq ""} {
             # Waiting to be asked again (RetryLater): nothing is on the wire.
             unset Running($o(-id))
-            catch {after cancel [dict get $r timer]}
+            catch {tacky::clock after cancel [dict get $r timer]}
             $self Discard $r 1
             $self Answer $r error cancelled
             return
@@ -376,7 +376,7 @@ tacky::type tacky_http {
         dict set r retries $tries
         dict set r token ""
         dict unset r stalled
-        dict set r timer [after $ms [mymethod Retry $id]]
+        dict set r timer [tacky::clock after $ms [mymethod Retry $id]]
         set Running($id) $r
         jlog inform "http download $id: HTTP $code, again in $ms ms ($tries of $RETRY_TRIES)"
         return 1
@@ -400,8 +400,8 @@ tacky::type tacky_http {
     }
 
     method Watch {id} {
-        catch {after cancel [dict get $Running($id) timer]}
-        dict set Running($id) timer [after $STALL_MS [mymethod Stalled $id]]
+        catch {tacky::clock after cancel [dict get $Running($id) timer]}
+        dict set Running($id) timer [tacky::clock after $STALL_MS [mymethod Stalled $id]]
     }
 
     method Stalled {id} {
@@ -422,7 +422,7 @@ tacky::type tacky_http {
         if {![info exists Running($id)]} return
         set r $Running($id)
         unset Running($id)
-        catch {after cancel [dict get $r timer]}
+        catch {tacky::clock after cancel [dict get $r timer]}
         if {[dict get $result status] ne "ok"} {
             set why [dict get $result error]
             if {[dict exists $r stalled]} { set why stalled }
