@@ -1522,7 +1522,7 @@ test ws-default-auto-is-not-a-host-key {ensure and dismiss refuse `default`; set
         set e1 [catch {tacky workspaces ensure -auto default -name X}]
         set e2 [catch {tacky workspaces dismiss -auto default}]
         set t [tacky workspaces set -id $d -name Home -filter {symbol ★ color purple}]
-        list $e1 $e2 [dict get $t name] [dict get $t filter]
+        list $e1 $e2 [dict get $t name] [lsort -stride 2 [dict get $t filter]]
     } -result {1 1 Home {auto default color purple symbol ★}}
 
 test ws-default-another-devices-rename-wins {a Default renamed on another device wins over the one made here, whatever the lists' order} \
