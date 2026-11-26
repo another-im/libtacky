@@ -200,7 +200,9 @@ welcome brings, or later, open as any other; those of an earlier epoch
 cannot, by design (MLS gives a joiner no key of an epoch before it), and
 are counted as below. A welcome refused or not joined ends the wait for
 what comes after it; what is kept when the wait ends unanswered is the
-sender's line marked unreadable, as below.
+sender's line marked unreadable, as below. Past 256 kept at once, the
+oldest by arrival (in whichever room) gives way first: its wait ends at
+once and it is marked unreadable, the newest kept.
 
 Our own message to a room MLS seals is stored marked `mls` as well, and
 so is the row our correction of it changes; one that waited for the group and goes in the clear after all (`disable`

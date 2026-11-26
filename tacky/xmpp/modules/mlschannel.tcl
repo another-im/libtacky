@@ -2038,6 +2038,11 @@ tacky::type tacky_mls_channel {
     # -- unreadable shapes ---------------------------------------------------------
 
     method Unreadable {msgNode} {
+        # Every path that marks a line unreadable says so here, with the
+        # method that decided it (interop #39 s10).
+        if {[catch {lindex [self caller] 2} why]} { set why "" }
+        jlog debug "mls/1: the line [xsearch $msgNode -get @id] from\
+            [xsearch $msgNode -get @from] is marked unreadable ($why)"
         dict set msgNode children [lmap c [dict get $msgNode children] {
             if {[dict get $c tag] eq "mls"} continue
             set c

@@ -10870,7 +10870,29 @@ tacky::type tacky_message {
         array set opts {-timestamp 0}
         array set opts $args
         set chat $opts(-chat)
-        if {[IsRoomChatJid $chat]} { return [$messagestore readers $chat $opts(-timestamp)] }
+        if {[IsRoomChatJid $chat]} {
+            set out [$messagestore readers $chat $opts(-timestamp)]
+            if {$opts(-timestamp) == 0} { return $out }
+            # A message's readers leave out its author: their marker on a
+            # later line covers their own (interop #40). By occupant id where
+            # the row has one, else by nick for a reader the room named by
+            # nick or real JID.
+            set row [$messagestore rowAt $chat $opts(-timestamp)]
+            if {$row eq ""} { return $out }
+            set occ [dict get $row occupant_id]
+            # A room's row keeps the nick in from_jid (room/nick).
+            set nick [dict get $row from_resource]
+            if {$nick eq "" && [catch {jid resource [dict get $row from_jid]} nick]} {
+                set nick ""
+            }
+            return [lmap r $out {
+                set key [dict get $r reader]
+                if {$occ ne "" ? $key eq "occ:$occ"
+                        : $nick ne "" && ![string match occ:* $key]
+                          && [dict get $r nick] eq $nick} continue
+                set r
+            }]
+        }
         # A 1:1 chat's one reader, its peer (since 1.2.22, PeerRead); a
         # room's private chat has none.
         if {[catch {jid resource $chat} res] || $res ne ""} { return {} }
@@ -14757,7 +14779,19 @@ tacky::type tacky_message {
             dict set corr pending 1
             return $corr
         }
-        if {$row eq ""} { return "" }
+        if {$row eq ""} {
+            # Not its author's to correct. A peer's refused correction stays a
+            # message of its own (its words are theirs), but one from our own
+            # other device naming a message we did not write (a peer's live
+            # share, say) would become an outgoing row of words we never sent
+            # as a message: XEP-0308 lets only the author correct, so it is
+            # dropped (interop #34, M25).
+            if {[dict get $sender is_own]} {
+                jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: our own device naming a message not ours"
+                return [dict create drop 1]
+            }
+            return ""
+        }
         dict set corr target_ts [dict get $row timestamp]
         return $corr
     }

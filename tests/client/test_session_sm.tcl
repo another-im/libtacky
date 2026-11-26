@@ -300,6 +300,43 @@ test sm-r12-ack-timeout-from-the-r {an <r/> behind a send unanswered for the ack
     list $before [dict get $e type] [dict get $e reason]
 } -result {{} disconnected {no ack from the server within 500ms of an ack request}}
 
+test sm-r12-a-stale-ack-is-no-answer {an <a/> whose h is at or below the last one, with a send out and asked about, confirms nothing, is no answer (the ack timeout runs on) and has the request asked again once; the true answer then holds the link (interop #34)} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    set first [acked_ids [rig::events]]
+    rig::wire
+    tacky::xmpp::session::send $S [rig::msg m2]
+    rig::advance 100
+    rig::wire
+    rig::advance 300
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    set w [rig::wire]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
+    set w2 [rig::wire]
+    set stale [list [acked_ids [rig::events]] [rig::st unacked]]
+    rig::advance 199
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='2'/>"
+    set acked [acked_ids [rig::events]]
+    rig::advance 2000
+    list $first $w $w2 {*}$stale $acked [rig::st state] [rig::types]
+} -result {m1 {<r xmlns='urn:xmpp:sm:3'/>} {} {} 1 m2 connected {}}
+
+test sm-r12-a-stale-ack-does-not-hold-the-link {only stale <a/>s after an <r/>: the ack timeout from the <r/> still ends the connection} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    rig::advance 400
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
+    rig::advance 99
+    set before [rig::types]
+    rig::advance 1
+    set e [lindex [rig::notable] 0]
+    list $before [dict get $e type]
+} -result {{} disconnected}
+
 # A 10 GB store's steady round (2026-11-23): store work held the event
 # loop past the ack timeout while the server's <a/> waited, read by the
 # core and not delivered, and a healthy session ended; every room was

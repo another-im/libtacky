@@ -130,6 +130,33 @@ test muc-readers-later-marker-covers-earlier-messages \
             [rd_readers [rd_ts s3]] [rd_status s2]
     } -result {2 1 {{occ:occ-b bob {}}} read}
 
+test muc-readers-leave-out-the-author \
+    {a message's readers leave out its author, whose marker on a later line covers their own: by occupant id, and by nick in a room without ids (interop #40)} \
+    {*}$readers_env -body {
+        rd_join
+        c.conn feed [rd_presence alice occ-a]
+        c.conn feed [rd_presence bob occ-b]
+        rd_incoming alice occ-a "from alice" s1
+        rd_incoming bob occ-b "from bob" s2
+        rd_displayed alice occ-a s2
+        rd_displayed bob occ-b s2
+        list [rd_readers [rd_ts s1]] [rd_readers [rd_ts s2]] [llength [rd_readers]]
+    } -result {{{occ:occ-b bob {}}} {{occ:occ-a alice {}}} 2}
+
+test muc-readers-leave-out-the-author-without-occupant-ids \
+    {in a room without occupant ids the author is left out by nick, whether the room named them by real JID or by nick} \
+    {*}$readers_env -body {
+        rd_join {http://jabber.org/protocol/muc urn:xmpp:sid:0}
+        c.conn feed [rd_presence alice "" alice@example.org/phone]
+        c.conn feed [rd_presence carol ""]
+        rd_incoming alice "" "from alice" s1
+        rd_incoming carol "" "from carol" s2
+        rd_incoming carol "" "again" s3
+        rd_displayed alice "" s3
+        rd_displayed carol "" s3
+        list [rd_readers [rd_ts s1]] [rd_readers [rd_ts s2]]
+    } -result {{{nick:carol carol {}}} {{jid:alice@example.org alice alice@example.org}}}
+
 test muc-readers-move-only-forward \
     {an older marker after a newer one from the same reader changes nothing and tells nothing} \
     {*}$readers_env -body {

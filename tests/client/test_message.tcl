@@ -8283,6 +8283,38 @@ test message-retract-refused-is-no-message \
             [lsort [lmap m $rows {dict get $m content body}]]
     } -result {2 0 {0 0} {mine theirs}}
 
+test message-own-device-correction-of-a-peer-message-is-dropped \
+    {a correction from our own other device naming the peer's message is dropped: no outgoing row, no <New>, the peer's row unchanged; a peer's refused correction of ours stays a message of its own (XEP-0308, interop #34 M25)} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "mine"
+        set own [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id p1 {
+            j origin-id -ns urn:xmpp:sid:0 -id p1
+            j body -body "theirs"
+        }]
+        set ::new 0
+        tacky listen message <New> {apply {{ev} { incr ::new }}}
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from user@test.example.com/other -to alice@example.com -id c2 {
+                        j replace -ns urn:xmpp:message-correct:0 -id p1
+                        j body -body "own rewrite"
+                    }
+                }
+            }
+        }]
+        set dropped [list $::new [llength [msg_store_latest alice@example.com]]]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id c1 {
+            j replace -ns urn:xmpp:message-correct:0 -id $own
+            j body -body "peer rewrite"
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list {*}$dropped $::new [lsort [lmap m $rows {dict get $m content body}]] \
+            [lmap m $rows {dict get $m edited}]
+    } -result {0 2 1 {mine {peer rewrite} theirs} {0 0 0}}
+
 test message-react-refused-reverts \
     {an error answering our reaction puts our reactions on the message back as they were, with <Reactions> (XEP-0444 3.3, interop 2026-11-07)} \
     {*}$msg_common -body {

@@ -384,7 +384,7 @@ test mls-seals-a-message-whose-only-child-it-does-not-know {a groupchat message 
         set out
     } -result {{u1 1 0 geoloc} {u2 1 0 novel} {u3 0 0 {}}}
 
-test mls-opens-what-comes-from-the-room {a member's sealed message is opened into the message it held, the line for other clients gone, marked mls with the sender's OMEMO fingerprint; one that is no MLS message of the group stays the sender's line, marked unreadable} \
+test mls-opens-what-comes-from-the-room {a member's sealed message is opened into the message it held, the line for other clients gone, marked mls with the sender's OMEMO fingerprint; one that is no MLS message of the group stays the sender's line, marked unreadable, and the debug log says so with the deciding method (interop #39 s10)} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]
         set peer [mls_peer [mls_other $acc 777]]
@@ -393,14 +393,21 @@ test mls-opens-what-comes-from-the-room {a member's sealed message is opened int
             [j body -ns jabber:client -body "heard you"] \
             [j replace -ns urn:xmpp:message-correct:0 -id m0]]]]
         set got [$::_client mls decryptForwarded $node]
+        set ::mls_log {}
+        set saved [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+        jlog configure -defaultlevel debug -logproc {apply {{opts} {
+            lappend ::mls_log [dict get $opts -text]
+        }}}
         set garbage [$::_client mls decryptForwarded [mls_node application "not an mls message"]]
+        jlog configure -logproc [lindex $saved 0] -defaultlevel [lindex $saved 1]
         set clear [j message -from $room/peer -type groupchat { j body -body "plain" }]
-        list [xsearch $got body -get body] [xsearch $got replace -get @id] [llength [xsearch $got mls -ns $NS_MLS]] \
+        list [llength [lsearch -all $::mls_log "mls: the line * is marked unreadable (decryptForwarded)"]] \
+            [xsearch $got body -get body] [xsearch $got replace -get @id] [llength [xsearch $got mls -ns $NS_MLS]] \
             [xsearch $got -get @from] [dict exists $got mls_decrypted] \
             [expr {[dict get $got sender_fp] eq [$::_client omemo Fingerprint $acc 777]}] \
             [string match "*encrypted with MLS*" [xsearch $garbage body -get body]] [dict get $garbage unreadable] \
             [expr {[$::_client mls decryptForwarded $clear] eq $clear}]
-    } -result [list "heard you" m0 0 $room/peer 1 1 1 unreadable:$NS_MLS 1]
+    } -result [list 1 "heard you" m0 0 $room/peer 1 1 1 unreadable:$NS_MLS 1]
 
 test mls-holds-what-is-sent-before-the-group-is-there {a message sent while the room's group is being made waits, and goes out sealed once the room handed the commit back} \
     -constraints mls {*}$mls_env -body {
