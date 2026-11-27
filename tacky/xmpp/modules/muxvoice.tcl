@@ -61,6 +61,10 @@ if 0 {
         muxvoice channel -jid C             -> MuxVoiceInfo: its #info form
         muxvoice set_deafen -jid C -enabled B  -> "": nobody's sound reaches
             us (their audio unsubscribed at the SFU), said in <state/>
+        muxvoice set_listen -jid C -occupant_id ID -enabled B  -> "": one
+            participant's sound off (B 0) or on again for us alone (since
+            1.3.0-rc7, "mute for me"): their audio unsubscribed at the SFU,
+            nothing said to anyone; the call's state lists them (listen_off)
         muxvoice set_hand -jid C -raised B  -> "": the hand, said in <state/>
         muxvoice moderate -jid C -occupant_id ID -action A ?-value B?
             ?-media M? ?-until US? ?-to C2?  -> "" (<moderate/>; A one of
@@ -574,6 +578,7 @@ tacky::type tacky_muxvoice {
         set info [dict getdef [dict getdef $Info $jid {}] info {}]
         dict set st voice $voice
         dict set st e2ee [dict getdef $info e2ee none]
+        dict set st listen_off [expr {[dict exists $Sess $jid] ? [dict getdef [dict get $Sess $jid] listen_off {}] : {}}]
         return $st
     }
 
@@ -962,7 +967,7 @@ tacky::type tacky_muxvoice {
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb [dict get $c verb] sid "" \
             camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \
-            screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} \
+            screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} listen_off {} \
             watch {} watch_told {} screen_sids {} gated {} screen_last {}]
         $self Touch $jid
         if {[dict get $c ours]} {
@@ -1160,6 +1165,26 @@ tacky::type tacky_muxvoice {
         dict set Calls $jid deaf $on
         $self SendVoiceState $jid
         $self Touch $jid
+        return
+    }
+
+    # "Mute for me": one participant's sound off for us alone (their
+    # microphone and their screen's sound unsubscribed at the SFU), no
+    # <state/>, nothing on the wire; livekit.tcl's SetListen.
+    tackymethod set_listen {args} {
+        array set opts {-jid "" -occupant_id "" -enabled 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { error "set_listen: -jid required" }
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid]} { error "set_listen: not in the voice channel $jid" }
+        set occ $opts(-occupant_id)
+        if {$occ eq ""} { error "set_listen: -occupant_id required" }
+        set identity ""
+        foreach {k m} [$self Live $jid] {
+            if {$k eq $occ && $k ne [$self SelfKey $jid]} { set identity [IdentityOf $m]; break }
+        }
+        if {$identity eq ""} { error "set_listen: no participant $occ in $jid" }
+        $self SetListen $jid $identity [expr {$opts(-enabled) ? 1 : 0}]
         return
     }
 
