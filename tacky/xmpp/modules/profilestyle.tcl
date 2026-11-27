@@ -164,6 +164,14 @@ tacky::type tacky_profilestyle {
         expr {$v eq "auto" ? "auto" : [Colour $v]}
     }
 
+    # The image types taken for a picture, lower-case, parameters refused:
+    # PNG, JPEG, WebP and GIF, which every host draws as an image. Anything
+    # else (image/svg+xml, which can carry script) is "".
+    proc ImageType {v} {
+        set v [string tolower [string trim $v]]
+        expr {$v in {image/png image/jpeg image/webp image/gif} ? $v : ""}
+    }
+
     # ---- our own style ----
 
     method publish {args} {
@@ -206,10 +214,11 @@ tacky::type tacky_profilestyle {
             if {$data eq ""} {
                 dict set new wallpaper ""
             } else {
-                set mime [dict getdef $args -type image/jpeg]
-                if {![string match image/* $mime]} {
+                set given [dict getdef $args -type image/jpeg]
+                set mime [ImageType $given]
+                if {$mime eq ""} {
                     return -code error -errorcode {TACKY PROFILESTYLE TYPE} \
-                        "profilestyle publish: -type must be an image type, not \"$mime\""
+                        "profilestyle publish: -type must be image/png, image/jpeg, image/webp or image/gif, not \"$given\""
                 }
                 set size [string length $data]
                 if {$size > $PublishMaxBytes} {
@@ -465,7 +474,7 @@ tacky::type tacky_profilestyle {
                 if {![regexp {^[0-9]{1,9}$} [set $v]]} { set $v "" }
             }
             if {$bytes ne "" && $bytes > $MaxBytes} continue
-            if {![string match image/* $mime]} { set mime "" }
+            set mime [ImageType $mime]
             set w [dict create hash $hash type $mime bytes $bytes]
             if {$width ne ""} { dict set w width $width }
             if {$height ne ""} { dict set w height $height }

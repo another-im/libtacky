@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `cover` and `profilestyle` take a picture's type from an allowlist:
+  image/png, image/jpeg, image/webp, image/gif. A contact's other type
+  (image/svg+xml, which can carry script, or `image/x;anything`) reaches
+  the host as "" (it sniffs the bytes), and `publish -type` refuses it
+  (errorcode TYPE). Any `image/*` passed before.
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node

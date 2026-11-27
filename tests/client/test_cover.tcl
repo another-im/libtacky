@@ -136,6 +136,30 @@ test cover-publish-of-what-is-no-image-is-refused \
         list $code [dict get $opts -errorcode] [llength [c.conn get_written]]
     } -result {1 {TACKY COVER TYPE} 0}
 
+test cover-types-are-an-allowlist \
+    {publish takes image/png, image/jpeg, image/webp and image/gif (any case) and refuses image/svg+xml or a type with parameters; a contact's svg, or an image type out of the list, reaches the host as ""} \
+    {*}$cv_common -body {
+        set out {}
+        foreach t {image/png IMAGE/JPEG image/webp image/gif image/svg+xml image/x;anything image/avif} {
+            c.conn clear
+            set code [catch {c cover publish -acc user@test.example.com -data abc -type $t} msg opts]
+            lappend out [expr {$code ? [lindex [dict get $opts -errorcode] 2] : "ok"}]
+        }
+        foreach t {image/svg+xml {image/jpeg; x=1} image/gif} {
+            c.conn feed [j message -from alice@example.com {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node $::cv_META {
+                        j item -id $::cv_h {
+                            j metadata -ns $::cv_META { j info -id $::cv_h -type $t -bytes 9 }
+                        }
+                    }
+                }
+            }]
+            lappend out [dict get [c cover metadata -jid alice@example.com] type]
+        }
+        set out
+    } -result {ok ok ok ok TYPE TYPE TYPE {} {} image/gif}
+
 test cover-publish-refused-by-the-server-publishes-no-metadata \
     {the data item refused: -onerror hears the server's text, no metadata is written and nothing is cached} \
     {*}$cv_common -body {

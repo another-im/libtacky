@@ -15,7 +15,7 @@ A wide picture a person shows behind their avatar, name and address on
 their profile. No XEP has one; it is published the way XEP-0084 publishes
 an avatar, so a client that reads avatars needs little to read covers.
 
-- One cover per account, any image type, sent as the publisher prepared it.
+- One cover per account, a PNG, JPEG, WebP or GIF, sent as the publisher prepared it.
 - Contacts learn of it by `+notify`, as of an avatar.
 - The access model follows the profile's visibility, as the avatar's nodes do.
 - No cover: a reader shows something of its own (the account's XEP-0392 colour).
@@ -61,7 +61,9 @@ Then, once the server has the data, the metadata node,
 ```
 
 - `id` (required): the SHA-1 of the image's bytes, the data item's id.
-- `bytes`, `type`, `width`, `height`: as XEP-0084's `<info/>`; `type` an `image/*`.
+- `bytes`, `type`, `width`, `height`: as XEP-0084's `<info/>`; `type` one of
+  `image/png`, `image/jpeg`, `image/webp`, `image/gif` (any other type,
+  `image/svg+xml` among them, is read as none and the host sniffs the bytes).
 - One `<info/>` is written. A reader takes the first that names an item of
   the data node by a SHA-1 (no `url`) and is at most 1 MiB; later
   versions may list more.
