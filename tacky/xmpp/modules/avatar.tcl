@@ -71,8 +71,8 @@ tacky::type tacky_avatar {
 
     # Hashes parked for JIDs not on screen (OnVCardPresence), most of them
     # room occupants: an entry per room@muc/nick that announced one, which
-    # nick or photo cycling in a big room grew for the whole session (the
-    # audit of 2026-10-08, S25). An occupant's goes when it leaves or
+    # nick or photo cycling in a big room would grow for the whole
+    # session. An occupant's goes when it leaves or
     # changes nick; past this many the oldest goes, and a JID shown later
     # without its parked hash only waits for its next presence. 512 covers
     # the occupants of the rooms a user keeps open.
@@ -88,21 +88,21 @@ tacky::type tacky_avatar {
     # connection (FetchVCardFor): the same hash announced again is not asked
     # again, whatever the answer was. A vCard with no photo, or one whose
     # photo is not the hash, stores nothing, and every presence repeating
-    # the hash asked again (2026-10-30: a room occupant's empty vCard fetched
-    # twice in 11 s). Bounded by MaxPendingVCard like the parked hashes.
+    # the hash would ask again. Bounded by MaxPendingVCard like the
+    # parked hashes.
     variable VCardAsked
     # The JIDs whose vCard is on its way, each with the hash it was asked
     # for ("" when none was named: a join's ensureVCard, a 104's recheck):
     # one get at a time for one wish, however many paths ask meanwhile (a
     # room's join, its x:update, a 104's disco#info), the answer serving
-    # them all (interop issue 1, M15). A hash announced while a get for
+    # them all. A hash announced while a get for
     # another is out is asked once the answer shows another photo.
     variable VCardInFlight {}
     # A vCard fetch that failed for a passing reason (a wait-type error, our
     # IQ layer's timeout, the peer's server unreachable) is asked again after
     # VCardRetryMs, doubling, VCardRetries times, while its hash is still the
-    # one announced (audit 2026-10-30 A1 L3: VCardAsked kept it from being
-    # asked again until the next connection). JID -> {tries N token T}.
+    # one announced (VCardAsked would keep it from being asked again until
+    # the next connection). JID -> {tries N token T}.
     variable VCardRetry
     typevariable VCardRetryMs 30000
     typevariable VCardRetries 3
@@ -148,7 +148,7 @@ tacky::type tacky_avatar {
         $client bus subscribe $self muc:<Unavailable> [mymethod OnOccupantGone]
         $client bus subscribe $self muc:<NickChanged> [mymethod OnOccupantNick]
         $client bus subscribe $self muc:<Left> [mymethod OnRoomLeft]
-        # A destroyed room is left too, told as <Destroyed> alone (since 1.2.7).
+        # A destroyed room is left too, told as <Destroyed> alone.
         $client bus subscribe $self muc:<Destroyed> [mymethod OnRoomLeft]
     }
 
@@ -166,8 +166,8 @@ tacky::type tacky_avatar {
 
     # We left a room: its occupants' metadata goes with it (their
     # room@muc/nick names nobody once we are out), and the bytes no other
-    # JID names. Every occupant marked visible used to leave an avatar_meta
-    # row for ever, and Release walks every row (S25).
+    # JID names. Every occupant marked visible would otherwise leave an
+    # avatar_meta row for ever, and Release walks every row.
     method OnRoomLeft {args} {
         set room [jid norm [dict get $args -jid]]
         set ops {}
@@ -374,8 +374,8 @@ tacky::type tacky_avatar {
     # Data item $i of the renditions in publish order, id = its SHA-1,
     # base64 without breaks. Several renditions ask the node to keep as many
     # items (pubsub#max_items, beside the access model): ejabberd's PEP
-    # nodes keep one by default, and the second item evicted the PNG the
-    # metadata names (PA2 H1 of 2026-11-20). A node already configured
+    # nodes keep one by default, and the second item would evict the PNG
+    # the metadata names. A node already configured
     # otherwise answers precondition-not-met, which pubsub's publishItem
     # recovers by configuring it.
     method PublishData {publishCtx i tag command onerror} {
@@ -568,8 +568,7 @@ tacky::type tacky_avatar {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
         # The metadata node deleted or purged, or its current item retracted,
         # leaves no avatar, as an empty <metadata/> does (XEP-0084 §4.5):
-        # Dino 0.5.1 removes its avatar by deleting the node (interop #9
-        # M30), and until 1.2.8 its picture stayed here.
+        # Dino 0.5.1 removes its avatar by deleting the node.
         if {[llength [xsearch $stanza event delete]] || [llength [xsearch $stanza event purge]]} {
             $self Forget $from
             return
@@ -632,7 +631,7 @@ tacky::type tacky_avatar {
         # The other renditions in the data node, in their order: a fetch of
         # the picked one the node no longer holds (an ejabberd PEP node
         # keeping one item evicts all but the newest) takes the next. At
-        # most MaxAlternates of them: each costs an ask by id (RV26 L10).
+        # most MaxAlternates of them: each costs an ask by id.
         set others {}
         foreach i $infos {
             if {[llength $others] >= $MaxAlternates} break
@@ -1114,9 +1113,8 @@ tacky::type tacky_avatar {
 
     # The data node does not hold rendition $hash of $jid's avatar (item
     # not found, or an answer without it): the next rendition the metadata
-    # lists, by its id, until none is left (PA2 H1 of 2026-11-20: an
-    # ejabberd PEP node keeping one item held the JPEG and not the PNG the
-    # metadata names, and the avatar was never shown).
+    # lists, by its id, until none is left (an ejabberd PEP node keeping
+    # one item may hold the JPEG and not the PNG the metadata names).
     method NextRendition {jid hash} {
         set others [dict getdef $Alternates $jid {}]
         set at [lsearch -exact [lmap a $others { dict get $a hash }] $hash]
@@ -1146,13 +1144,13 @@ tacky::type tacky_avatar {
     # automatic download is, its owner the sender (http.tcl -auto: https, a
     # contact's under the default policy, and the account's domain unless
     # attachment_autofetch_foreign says any host, and then to the public
-    # internet only: no address of this device or the LAN, audit M5), at
+    # internet only: no address of this device or the LAN), at
     # most MaxBytes, and kept only when its SHA-1 is the announced id.
     #
     # At most MaxUrlFetches at once per account, the rest queued in order
-    # (H5 of the gateway review: a first roster of 200 contacts behind
-    # a gateway that publishes its avatars by url asked for all of them at
-    # once, and a limiter in front of the gateway refused the most). A url
+    # (a first roster of 200 contacts behind a gateway that publishes its
+    # avatars by url would ask for all of them at once, and a limiter in
+    # front of the gateway refuse the most). A url
     # that gives no image (an error, a status that is not 2xx, other bytes)
     # is followed by one try of the data node by the info's id
     # (UrlFallback): a publisher may hold the bytes there as well.
@@ -1188,11 +1186,11 @@ tacky::type tacky_avatar {
     }
 
     # Url fetch $id ended: its place goes to the next one waiting. One
-    # drain at a time (A1-L17 of the tackygram 0.5 audit): a fetch refused
-    # at once ends inside FetchUrl and comes back here, which started the
-    # next one inside it, so a queue of a few hundred refusals (a roster of
-    # gateway contacts whose links a host refuses) went as deep as Tcl's
-    # recursion limit and left entries running for ever; a fetch ending
+    # drain at a time: a fetch refused at once ends inside FetchUrl and
+    # comes back here, which would start the next one inside it, so a
+    # queue of a few hundred refusals (a roster of gateway contacts whose
+    # links a host refuses) would go as deep as Tcl's recursion limit and
+    # leave entries running for ever; a fetch ending
     # while the drain runs leaves its place to that loop.
     variable UrlDraining 0
     method UrlDone {id} {

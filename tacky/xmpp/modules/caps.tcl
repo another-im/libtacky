@@ -151,8 +151,7 @@ tacky::type tacky_caps {
     typevariable MaxMissing 4096
 
     option -client -readonly yes
-    # XEP-0115's node: a URI of the software, the library's home (DOAP);
-    # until 1.2.1 a placeholder, https://tacky.example (interop issue 1, M13).
+    # XEP-0115's node: a URI of the software, the library's home (DOAP).
     option -node -default "https://dev.another.im/another-im/libtacky"
 
     # How many disco#info queries for peers' caps may be in flight at once,
@@ -307,9 +306,8 @@ tacky::type tacky_caps {
     # is no longer ours to describe. On a client our presence goes out again
     # with the new ver (XEP-0115 §6.1), once for however many changes the
     # turn makes (a setting that adds a form and a feature, a module
-    # turning on), so peers and the server's PEP (+notify) learn it; before
-    # 1.3.0 only tune did, and every other change waited for an unrelated
-    # presence (the protocol audit of 2026-11-19, L10). The rooms we are in
+    # turning on), so peers and the server's PEP (+notify) learn it. The
+    # rooms we are in
     # hear of it from muc's own <DiscoChanged>.
     variable ResendDue ""
 
@@ -762,7 +760,7 @@ tacky::type tacky_caps {
     # Cached identity and features for a verification hash, or {} if
     # unknown; with $fullJid, what that JID answered of itself for a hash
     # we do not do (JidOnly), when the ver is the one it was asked under.
-    # With the XEP-0232 form the answer carried (since 1.3.0), its fields
+    # With the XEP-0232 form the answer carried, its fields
     # too: software, software_version, os, os_version.
     method discoFor {ver {fullJid ""}} {
         if {$ver eq ""} {
@@ -1028,7 +1026,7 @@ tacky::type tacky_caps {
         lassign [$self peerKey $stanza] node ver
         # A ver of "jid:..." is no hash (base64 has no ':') but the key
         # JidOnly's queries go under: taken, a peer would hold another's
-        # query until it timed out (RV26 L13).
+        # query until it timed out.
         if {[string match jid:* $ver]} return
         # A room occupant's new ver is the occupant's, not the room's: the
         # bare JID is the room, whose answer stays (the TG5B review of

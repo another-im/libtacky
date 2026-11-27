@@ -23,10 +23,9 @@
 # and no more than WINDOW_BYTES written, are out unacknowledged; the rest,
 # the host's sends and a replay alike, waits in the pending queue and goes
 # as the server's acks free room. The window is back-pressure, never an
-# end: a send past it waits, it does not end the stream (until 2026-10-30 a
-# send on a full window ended the connection with "SM queue full", and the
-# resume that followed replayed a full window, so the next send ended that
-# one too: a reconnect every few seconds, #53's bench). And it is counted
+# end: a send past it waits, it does not end the stream (ending it
+# would have the resume replay a full window, so the next send ended
+# that one too: a reconnect every few seconds). And it is counted
 # in bytes as well as stanzas because a server reads a client through its
 # shaper: what the client has written and the server has not read yet
 # stands in front of the client's own <a/>s, and a server that sees no
@@ -145,8 +144,7 @@ proc ::tacky::xmpp::session::sm::Connected {S} {
         # failed and was rolled back, client.tcl AckHeld) comes again from
         # the server: the count handled goes back to the durable one, else
         # the first durable on the resumed stream would ack every stanza up
-        # to the old handled count before it is handled again (the audit of
-        # 2026-10-26 #6).
+        # to the old handled count before it is handled again.
         P $S handled_h [G $S durable_h]
         # The id is a credential: its length says one is held, nothing more.
         session::Log $S verbose "resuming session (id of [string length $id] chars) with inbound h=$h"
@@ -208,8 +206,7 @@ proc ::tacky::xmpp::session::sm::ForgetLocation {S} { P $S location "" }
 # direct TLS stays direct): "" when it names none, or one not followed
 # (any on a WebSocket stream, which has no host:port to name). A cluster
 # names the node that holds the session, where a resume is cheap, and the
-# configured endpoint may land on another, which answers <failed/> (PA2 L6,
-# 2026-11-20).
+# configured endpoint may land on another, which answers <failed/>.
 proc ::tacky::xmpp::session::sm::Where {S text} {
     set text [string trim $text]
     if {$text eq "" || [Get $S framed]} { return "" }
@@ -260,7 +257,7 @@ proc ::tacky::xmpp::session::sm::Skipped {S node} {
 # IQ's answer (result or error) is noted while requests wait in the
 # unacked queue: a fresh session does not replay a request already answered
 # (FreshReplay). Bounded: past MAX_ANSWERED the notes start again, which
-# at worst replays an answered request, as before.
+# at worst replays an answered request.
 variable ::tacky::xmpp::session::sm::MAX_ANSWERED 4096
 proc ::tacky::xmpp::session::sm::Count {S node} {
     variable MAX_ANSWERED
@@ -282,8 +279,7 @@ proc ::tacky::xmpp::session::sm::Count {S node} {
 # it was addressed), or to nobody (our own account or server), which our
 # bare JID, our server or no sender answers. Anyone else's `result` with
 # our id is noise, not an answer: it would make a fresh session skip the
-# request (FreshReplay) and the host wait out the iq timeout for nothing
-# (the audit of 2026-10-26 #23).
+# request (FreshReplay) and the host wait out the iq timeout for nothing.
 proc ::tacky::xmpp::session::sm::AnswersOurs {S id from} {
     set from [string tolower $from]
     set bound [string tolower [Get $S bound_jid]]
@@ -874,8 +870,8 @@ proc ::tacky::xmpp::session::sm::TakeAnswered {S} {
 # out -- and at worst ahead of what the host means to say first: Prosody
 # hands the offline store to a session at its initial presence unless the
 # session has asked the archive before, so a dead stream's presence
-# replayed at the head of the new one had the whole offline store flushed
-# live ahead of the catch-up that was to bring it (2026-10-26). Other
+# replayed at the head of the new one would have the whole offline
+# store flushed live ahead of the catch-up that was to bring it. Other
 # directed presence (to a contact, a room's status, a nick change, a
 # room's leave) is the old session's to repeat.
 #
@@ -885,15 +881,15 @@ proc ::tacky::xmpp::session::sm::TakeAnswered {S} {
 # module to judge. The fresh session joins its rooms itself (bookmarks,
 # with the history rule of muc.tcl's join), so the raw join repeated was a
 # second join, for which the room replayed its history again -- 20 lines
-# of up to 50 KB in a busy room, at every unlock of a phone whose stream
-# closes at each lock (2026-11-06). A leave in the queue after a join to
+# of up to 50 KB in a busy room, at every unlock of a phone whose
+# stream closes at each lock. A leave in the queue after a join to
 # the same room takes the join back: the leave is replayed and the join
 # never handed up.
 #
 # Nor a request (an IQ get or set) the old stream already had answered
 # (Count noted the answer's id, $answered): its answer reached the host,
 # and asking again only makes the server do it twice -- a second MAM page, a
-# second upload slot, a second publish (the coordinator, 2026-10-26).
+# second upload slot, a second publish.
 #
 # Messages are always replayed, all but a room's (type groupchat to the
 # room's bare JID) when $holdJoins: that one is held and handed up with the
@@ -907,8 +903,8 @@ proc ::tacky::xmpp::session::sm::TakeAnswered {S} {
 # message (to room/nick, carrying XEP-0045's muc#user <x/>, as
 # message.tcl writes every one) is held so too: the room checks the
 # sender's role in the room, and ahead of the rejoin the fresh session has
-# none -- ejabberd refused it forbidden, Prosody not-acceptable (interop
-# #52, after 1.3.0-rc5). Returns {replay rejoins}, both lists of {node op}
+# none -- ejabberd refuses it forbidden, Prosody not-acceptable.
+# Returns {replay rejoins}, both lists of {node op}
 # pairs.
 proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}} {
     set out {}
@@ -966,9 +962,9 @@ proc ::tacky::xmpp::session::sm::RoomPm {node} {
 # on a fresh session of a client: its rooms' private messages (RoomPm) are
 # taken out and handed up with the rejoins, as FreshReplay's are, for the
 # room module to write once this session is in the room; the rest stays
-# queued. A message written while the link was down went out first thing
-# on the new stream, ahead of the rejoin, and the room refused it (interop
-# #52: "a PM written while the stream is down"). Returns {pending held}.
+# queued: written while the link was down, it would go out first thing
+# on the new stream, ahead of the rejoin, and the room refuse it.
+# Returns {pending held}.
 proc ::tacky::xmpp::session::sm::HoldRoomPms {pending} {
     set keep {}
     set held {}
@@ -1017,9 +1013,7 @@ proc ::tacky::xmpp::session::sm::RoomPresence {node} {
 # prefix answering 1 for a node that surely drew the error: a 'from' not
 # ours for <invalid-from/>), the unacknowledged stanzas it names go alone
 # and the rest are neither dropped nor struck: a server may end the stream
-# a second after the stanza, with others written behind it (anotherim-server,
-# interop #24 C21.1: the last one written, a MAM query, was dropped, the
-# forged message replayed, and the next error took four more with it).
+# a second after the stanza, with others written behind it.
 proc ::tacky::xmpp::session::sm::StreamError {S {sure {}}} {
     set unacked [G $S unacked]
     set n [llength $unacked]
