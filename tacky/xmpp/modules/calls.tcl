@@ -187,9 +187,9 @@
 # 1:1 chat's OMEMO switch has no say over a leg (WantsOmemo), since our
 # presence announced the device to everyone in the room and a participant
 # who announced theirs fails closed on a fingerprint we left unsealed; nor
-# has its OMEMO mode (since 1.1.5): the draft's seal is OMEMO 0.3 alone, so
-# under "OMEMO 2 alone" every leg with that participant failed as a seal
-# failure and was never dialled again (omemo encryptAnyMode).
+# has its OMEMO mode: the draft's seal is OMEMO 0.3 alone, so
+# under "OMEMO 2 alone" every leg with that participant would fail as a
+# seal failure and never be dialled again (omemo encryptAnyMode).
 #
 #   $client calls StartGroupSession -room $room -peer $fullJid ?-video 0|1? ?-device $dev?  ;# -> sid
 #   $client calls LegState $sid   ;# {initiator accepted state jingle}, "" if gone
@@ -268,7 +268,7 @@
 # in the signalling whether or not OMEMO sealed it -- ZRTP's idea, Jitsi's
 # emoji -- and give an OMEMO-verified call the words the badge stands on.
 #
-# Every content counts (since 1.2.13; interop #29 c1747): each side's
+# Every content counts (since 1.2.13): each side's
 # fingerprints are those of all its contents -- audio, video, data -- the
 # same digits once (calls_fingerprints, calls_sas_from), where only the
 # first content's counted before, so a fingerprint swapped on a second
@@ -297,7 +297,7 @@
 # a peer that is not a gateway it changes nothing, so no ordinary contact
 # can replace the SAS two people compare. No XEP defines this; ours.
 #
-# Since 1.3.0-rc1 the call asks its peer's domain whether it is a gateway
+# The call asks its peer's domain whether it is a gateway
 # as it is made (LearnGateway: disco ask, kept per domain), and a gateway's
 # call carries `gateway` (the identity's type, `telegram`) in <Security> and
 # `list`. Until the gateway's emoji come such a call has no SAS at all
@@ -308,7 +308,7 @@
 # on its audio call is <Renegotiated> -rejected at once, before a camera or
 # the screen picker is opened.
 #
-# The call tier (the two-tier store of 2026-10-20). A client built while
+# The call tier (the two-tier store). A client built while
 # storage is in its `call` state -- accounts.db open, every <jid>.aps shut,
 # the person not there to open them: a call answered on a phone's lock
 # screen, or rung in a desktop's tray before anyone has unlocked -- carries
@@ -347,9 +347,8 @@
 #     accounts.db and measures its own at each fresh <Ready> (caps time,
 #     CallTierOffset); the bound is the ring after the shift, and only
 #     with no offset known at all does the verdict forgive
-#     StaleSkewAllowanceUs of skew (the user's iPhone
-#     of 2026-11-18, two minutes fast: a propose held ten seconds read
-#     as 130 and was missed without a ring).
+#     StaleSkewAllowanceUs of skew (a phone two minutes fast would
+#     read a propose held ten seconds as 130 and miss its ring).
 #   - The call's history row goes to the backend (tacky_type
 #     NoteCallRecord), which keeps it in memory until a full client of the
 #     account is built and writes it there (Finish). `history` is refused:
@@ -975,9 +974,7 @@ tacky::type tacky_calls {
     # session-terminate: closing the pc is a call into the media engine on
     # this thread (webrtc's Close waits on its own threads, the audio
     # device's stop among them), and the terminate written before it is the
-    # stream's I/O thread's to send however long that takes (since 1.2.7;
-    # interop batch 2: an answered XEP-0353 call whose hang-up never reached
-    # the peer).
+    # stream's I/O thread's to send however long that takes.
     method EndSession {sid peer reason} {
         $self SendTerminate $sid $peer $reason
         $self TeardownMedia $sid
@@ -1157,7 +1154,7 @@ tacky::type tacky_calls {
         return
     }
 
-    # The window the screen picker comes up over (since 1.3.0-rc1): the host's
+    # The window the screen picker comes up over: the host's
     # handle for xdg-desktop-portal's ScreenCast.Start (`wayland:<xdg-foreign
     # handle>`, `x11:<XID in hex>`), told to the media backend before the
     # screen is asked for; "" leaves the picker unparented. A backend that
@@ -1309,7 +1306,7 @@ tacky::type tacky_calls {
         if {[llength $payload]} { $self SendSessionInfo $sid $payload }
     }
 
-    # A group-call leg's mute (groupcall set_mute, since 1.3.0): set_mute
+    # A group-call leg's mute (groupcall set_mute): set_mute
     # of one medium, but also on a leg whose session is not on the wire
     # yet, whose media then starts silent (AttachMedia). 1 when the peer
     # could be told, 0 when the caller is to TellMute once it can.
@@ -1536,10 +1533,7 @@ tacky::type tacky_calls {
             # A file transfer's pc reports through these same four methods
             # (the page knows a pc by its sid alone); jinglefile.tcl holds
             # those sids, matrixrtc.tcl a MatrixRTC call's two and
-            # muxvoice.tcl a voice channel's two (since 1.3.0-rc1: until
-            # then the page's reports for a voice channel's pcs, its offer,
-            # answer and candidates, were dropped, and the web client never
-            # got into a voice call). The call tier has none of them.
+            # muxvoice.tcl a voice channel's two. The call tier has none of them.
             set pc ""
             if {[$client has jinglefile]} { set pc [$client jinglefile RemotePc $sid] }
             if {$pc eq "" && [$client has matrixrtc]} { set pc [$client matrixrtc RemotePc $sid] }
@@ -1770,7 +1764,7 @@ tacky::type tacky_calls {
             return
         }
         # Our half of the SAS, read before the fingerprint is sealed:
-        # every content's (since 1.2.13), the first also on its own for
+        # every content's, the first also on its own for
         # <Security>'s -dtls_local.
         set ownFps [calls_fingerprints $jingle]
         if {[llength $ownFps]} {
@@ -1816,9 +1810,8 @@ tacky::type tacky_calls {
         if {[$self WantsOmemo $sid]} {
             set peer [jid bare [dict get $call peer]]
             # A group-call leg is sealed whatever the 1:1 chat's OMEMO mode:
-            # under "OMEMO 2 alone" the 0.3 seal the draft has was refused
-            # TERMINAL, the leg failed closed as a seal failure and was never
-            # dialled again (the audit of 2026-10-26 #20).
+            # under "OMEMO 2 alone" the 0.3 seal the draft has would be refused
+            # TERMINAL, the leg failing closed as a seal failure.
             set anyMode [expr {[dict get $call group] ne ""}]
             if {[catch {$self SealFingerprints $jingle $peer $anyMode} sealed err]} {
                 if {[dict get $err -errorcode] eq "TACKY_OMEMO_NOT_READY" && $tries > 0} {
@@ -1852,7 +1845,7 @@ tacky::type tacky_calls {
                 }
                 # The reason is the host's; the peer, and every server on the
                 # path, gets a bare security-error, not our trust decision
-                # about their device in clear (the audit of 2026-10-26 #45).
+                # about their device in clear.
                 lassign [calls_unsealed_reason $peer $dev $trust] why text
                 # A key still not in after the wait is the same timeout as a
                 # not-ready encrypt for a group-call leg (above); a key
@@ -2236,8 +2229,8 @@ tacky::type tacky_calls {
         # RTCP only where the peer does, rtcp_mux_policy negotiate): the
         # caller holds them until the peer's answer says whether it
         # multiplexes, and sends them only if it does not, so a peer that
-        # does is never handed a component it has no use for (interop #9
-        # C36). ReleaseRtcpCandidates lets them go.
+        # does is never handed a component it has no use for.
+        # ReleaseRtcpCandidates lets them go.
         if {$isInitiator && [xsearch $candNode -get @component] ne "1"} {
             switch -- [dict getdef $call remote_rtcp_mux ""] {
                 "" {
@@ -2422,8 +2415,7 @@ tacky::type tacky_calls {
         if {![dict exists $Calls $sid restart_timer]} return
         dict unset Calls $sid restart_timer
         # Ours (2) as the peer's (3): a restart whose answer never came while
-        # the path recovered on its own must not block the next (the audit
-        # of 2026-10-26 #46).
+        # the path recovered on its own must not block the next.
         if {[dict get $Calls $sid restarting] in {2 3}} { dict set Calls $sid restarting 0 }
         if {[dict get $Calls $sid media_up]} return
         jlog inform "call $sid: the ICE restart did not reconnect"
@@ -2560,8 +2552,8 @@ tacky::type tacky_calls {
                     # call (no media yet, no renegotiation or ICE restart
                     # of ours under way): with it refused the call can
                     # never connect, so it fails now, and the peer hears
-                    # why (interop #9 C36: an answer with no rtcp-mux
-                    # for a backend that requires it rang on forever).
+                    # why (an answer with no rtcp-mux for a backend that requires it
+                    # would ring on forever).
                     # HandleSessionAccept does the same for a backend
                     # that reports while the accept is still on the stack.
                     set call [dict get $Calls $sid]
@@ -3085,9 +3077,7 @@ tacky::type tacky_calls {
     # app killed, a push the only word of it, a session the server could not
     # resume -- never had the propose live: the server routed it to the
     # account's devices online then. The push rang the phone all the same,
-    # and only this tells it what became of the call (the user, 2026-11-18:
-    # "when I accepted the call on the PC, the phone kept ringing for quite
-    # a long time").
+    # and only this tells it what became of the call.
     #
     # Only a propose younger than a ring counts; anything older is history
     # this device never rang for. Such a propose
@@ -3107,9 +3097,9 @@ tacky::type tacky_calls {
     # $more is 1 for a forward walk's page that is not its last: a propose
     # nothing in it ends is held (HeldProposes) until the next page, whose
     # ends are read first, or HELD_PROPOSE_MS, then rings for what is left
-    # of the ring (the r14 review's L1: a propose at a page's foot with our
-    # other device's proceed at the next page's head flashed the call
-    # screen and a <ringing/> to the caller).
+    # of the ring, so a propose at a page's foot with our other device's
+    # proceed at the next page's head does not flash the call screen and a
+    # <ringing/> to the caller.
     method ObserveArchive {results {more 0}} {
         set myJid [$client cget -jid]
         if {$myJid eq ""} return
@@ -3140,7 +3130,7 @@ tacky::type tacky_calls {
             # The archive's stamp, on the server's clock, against now on
             # ours: moved by the offset as known (FromServerClock). Read as
             # written, with none: a propose then skipped for its age has
-            # rung through the flush already when it was live, as before.
+            # rung through the flush already when it was live.
             set stamp [$self FromServerClock \
                 [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]]
             if {$stamp eq ""} continue
@@ -3181,7 +3171,7 @@ tacky::type tacky_calls {
                     # This device's own answer, from before a restart or
                     # a call tier's rebuild (this module never saw it):
                     # the call is ours, not another device's, and its row,
-                    # if any, is written (the r14 review's M2).
+                    # if any, is written.
                     set end [list self ""]
                 } elseif {$own && $action eq "reject"} {
                     # Another device of ours turned it away: declined
@@ -3256,7 +3246,7 @@ tacky::type tacky_calls {
                 continue
             }
             # A forward walk's page with more to come: the end may sit at
-            # the top of the next page (the r14 review's L1). The ring
+            # the top of the next page. The ring
             # waits for that page, or HELD_PROPOSE_MS, whichever first.
             if {$more} {
                 dict set HeldProposes $sid [list $msg $from $age $child $now]
@@ -3280,9 +3270,8 @@ tacky::type tacky_calls {
         }
     }
 
-    # The account's calls on this device's history (the user, 2026-11-24:
-    # "I don't see cancelled calls (and maybe completed ones too) on my
-    # other devices"). A call another device of ours made, took or turned
+    # The account's calls on this device's history. A call another device
+    # of ours made, took or turned
     # away, or one that came while this device was off the stream, never
     # reached Finish here: its row is filed from its JMI messages, which
     # carry the <store/> hint (§5) and so are in the account's archive and
@@ -3497,8 +3486,8 @@ tacky::type tacky_calls {
     # future. The stamp is written on the server's clock and the rule
     # hands it back on ours (trusted_stamp's server_offset_us, the offset
     # XEP-0202 measured): with the device's clock two minutes fast and no
-    # offset, a propose the server held ten seconds read as 130 seconds
-    # old here (the user's iPhone, 2026-11-18). In the call tier the rule
+    # offset, a propose the server held ten seconds would read as 130
+    # seconds old here. In the call tier the rule
     # is the same proc's, over this module's own windows and offset
     # (StampWindow, CallTierOffset).
     method TrustedAge {stanza} {
@@ -3820,7 +3809,7 @@ tacky::type tacky_calls {
     # or <reject/>, a carbon or the archive's copy: message.tcl
     # ApplyCallVerdict): the ring here stops as a XEP-0353 sibling's
     # proceed stops it, other_device, nothing sent and no missed call, so
-    # `accept` here can no longer send a second <accept/> (R13-XEP-2).
+    # `accept` here can no longer send a second <accept/>.
     method OnInviteAnsweredElsewhere {chat id} {
         dict for {sid call} $Calls {
             if {![dict exists $call invite]} continue
@@ -4323,8 +4312,8 @@ tacky::type tacky_calls {
         # The refusal is service-unavailable (XEP-0166 §6.3.2's immediate
         # error for a session we will not take, as jinglefile answers), not
         # unknown-session, which says the sid was a session once (§8): a
-        # plain-Jingle caller (Psi, Pidgin, older Gajim, a gateway) read
-        # "session does not exist" for a fresh sid (PA2 M10 of 2026-11-20).
+        # plain-Jingle caller (Psi, Pidgin, older Gajim, a gateway) would read
+        # "session does not exist" for a fresh sid.
         # A group call's leg (<muji room/>) groupcall refuses stays
         # unknown-session, as its peers expect (the file header). A sender
         # that isn't our peer gets the same answer as a sid we never saw,
@@ -4562,7 +4551,7 @@ tacky::type tacky_calls {
         if {$raised && $err eq ""} { set err $thrown }
         # The accept will not apply: the call cannot connect, so the
         # session ends with the backend's words as the reason the host
-        # shows (interop #9 C36). The stanza itself was well formed, so it
+        # shows. The stanza itself was well formed, so it
         # is acked and the session-terminate alone says no, as on a
         # refusal the backend reports later (OnMediaError): the peer
         # hears one refusal, not an IQ error and a terminate.
@@ -4705,8 +4694,8 @@ tacky::type tacky_calls {
     # and answers it. The caller holds the responder's answer, which a pc
     # takes only against an offer of its own: it sets a new offer first,
     # and the description is applied as the answer to that once it is set
-    # (OnLocalDescription, ApplyRestartAnswer). It used to be applied as an
-    # offer, which made the caller answer its own callee.
+    # (OnLocalDescription, ApplyRestartAnswer), never as an offer, which
+    # would make the caller answer its own callee.
     method FollowIceRestart {sid restart} {
         set call [dict get $Calls $sid]
         set pc [dict get $call pc]
@@ -4828,7 +4817,7 @@ tacky::type tacky_calls {
             $self FailCall $sid "the peer's DTLS fingerprint changed in a transport-info" security-error
             return 0
         }
-        # Another content's (since 1.2.13): counted for the SAS while it
+        # Another content's: counted for the SAS while it
         # is not fixed, a key swapped under it once it is.
         if {$known ne ""} {
             set why [$self NoteRemoteFingerprints $sid [calls_fingerprints $plain]]
@@ -5088,7 +5077,7 @@ tacky::type tacky_calls {
     # peer's offer rolls its own back. Only a 1:1 call on a backend that
     # renegotiates (`renegotiate`) does any of this, once its session
     # stands (the accept sent or taken); a group call's leg, a Matrix call
-    # or a session not yet accepted rejects a content-add as before. The
+    # or a session not yet accepted rejects a content-add. The
     # new contents ride the session's DTLS association (BUNDLE, and one
     # certificate per pc): their fingerprint is the session's, verified --
     # and OMEMO-opened where it came sealed -- when the session was set up,
@@ -5661,8 +5650,8 @@ tacky::type tacky_calls {
     # entity, a user or endpoint state deleted removes it, a document state
     # deleted empties it; an older or equal version is ignored), answered by
     # conference_info and told as <ConferenceInfo>. A user whose entity is
-    # no xmpp:, sip:, sips: or tel: URI is dropped by coin::parse_info
-    # (since 1.3.0); whose a URI is stays the mixer's word, not verified.
+    # no xmpp:, sip:, sips: or tel: URI is dropped by coin::parse_info;
+    # whose a URI is stays the mixer's word, not verified.
     # urn:xmpp:coin:1 is advertised; we mix
     # nothing ourselves (group calls are XEP-0272 Muji).
     method OnFocus {sid from jingleNode} {
@@ -5772,7 +5761,7 @@ tacky::type tacky_calls {
 
 # =========================================================================
 # The short authentication string (the file header, "The SAS") lives in
-# modules/sas.tcl since 2026-09-28: calls_sas, calls_sas_emoji and
+# modules/sas.tcl: calls_sas, calls_sas_emoji and
 # calls_sas_names. Only what reads the Jingle stays here.
 # =========================================================================
 
@@ -5920,7 +5909,7 @@ proc calls_merge_fingerprints {jingle byName} {
 # is read by jinglesdp: the digits alone, or "" when there is none.
 # Every DTLS fingerprint of a jingle node, one per content that carries
 # one, in content order, the same digits twice once (calls_fp_normalise):
-# the SAS's input (since 1.2.13; interop #29 c1747).
+# the SAS's input.
 proc calls_fingerprints {jingle} {
     set out {}
     set seen {}
@@ -6197,7 +6186,7 @@ proc jingle_open_transport {client transport peer} {
         return [list failed \
             "sealed fingerprint could not be opened$who: [dict get $d reason]" $heal]
     }
-    # A device's trust no longer stops its messages being read (omemo.tcl
+    # A device's trust does not stop its messages being read (omemo.tcl
     # Unwrap); a call sealed by a device the user refused is refused still,
     # as a JET transfer from one is (jinglefile.tcl).
     if {[dict getdef $d trust ""] in {untrusted compromised}} {

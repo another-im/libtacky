@@ -134,9 +134,9 @@ tacky::type tacky_messagestore {
     # the user's Retry), microseconds. A copy of it the archive or a carbon
     # hands back stamped before that is of the attempt that failed -- a
     # server keeps the refused one in our archive (ejabberd and Prosody
-    # store a room's refused private message, interop #52) -- and confirms
+    # store a room's refused private message) -- and confirms
     # nothing: the row waits for this attempt's own ack or copy. Memory
-    # only, ResentMax at most (the oldest go). Since 1.3.0.
+    # only, ResentMax at most (the oldest go).
     variable Resent {}
     typevariable ResentMax 256
 
@@ -237,10 +237,9 @@ tacky::type tacky_messagestore {
     # store without that index (one an outside tool rebuilt: every open
     # makes them, storage.tcl SWEEP_INDEX) gets the statement without the
     # hint and the planner's choice rather than an error that took the whole
-    # chat list with it (audit 2026-10-30 A1 L5). Likewise an index of that
+    # chat list with it. Likewise an index of that
     # name the statement cannot use ("no query solution"): one whose
-    # partial WHERE another build wrote otherwise (anotherim-js #162: 1.2
-    # on a store 1.3 had rebuilt chat_message_unread in).
+    # partial WHERE another build wrote otherwise.
     proc Hinted {how db sql args} {
         set rc [catch {uplevel 1 [list $db $how $sql {*}$args]} out opts]
         if {$rc != 1 || !([string match "no such index:*" $out]
@@ -341,8 +340,6 @@ tacky::type tacky_messagestore {
     # or an unreadable one it counted -- in one statement over the holes'
     # own index (message.tcl SettleCatchup's sweep of a complete forward
     # run): the account's holes, each chat's archived row asked by the key.
-    # Before, newestArchived was read again for the list and a delete run
-    # per chat.
     method "hole removeAboveArchived" {loTs} {
         set lo [Int $loTs]
         Hinted eval $db {DELETE FROM chat_message WHERE rowid IN (
@@ -408,11 +405,10 @@ tacky::type tacky_messagestore {
     # (omemo's sessions), whose own transactions nest as savepoints -- is
     # committed once at the end, or not at all if it raises. The store runs
     # WAL with synchronous=FULL, so each commit is an fsync: a catch-up
-    # page committed message by message paid one per row, which on a
+    # page committed message by message would pay one per row, which on a
     # phone's flash is most of the page (CatchupPage). A `return` in
     # $script commits and returns from the caller, as one in a script given
-    # to the sqlite3 command's own `transaction` does; this method used to
-    # end there itself, and the caller went on after the transaction.
+    # to the sqlite3 command's own `transaction` does.
     method transaction {script} {
         set code [catch {$db transaction [list uplevel 1 $script]} r o]
         if {$code == 2} { dict incr o -level }
@@ -426,8 +422,8 @@ tacky::type tacky_messagestore {
     method store {messages} {
         if {[llength $messages] == 0} { return {} }
         set jid [dict get [lindex $messages 0] chat_jid]
-        # An OTR secret chat holds OTR's rows and nothing else (the user,
-        # 2026-11-11): a row of any other encryption for its full JID (an
+        # An OTR secret chat holds OTR's rows and nothing else: a row of any
+        # other encryption for its full JID (an
         # archive page, a carbon, an OMEMO message from that device) is
         # not stored in it.
         if {[$self OtrOnly $jid]} {
@@ -597,8 +593,8 @@ tacky::type tacky_messagestore {
         set expires 0
         if {$own} {
             # Our own words count down at least MIN_TIMER when the chat's
-            # timer is another party's (ephemeral ownCountdown, audit
-            # delta D3); the row keeps the timer it went with.
+            # timer is another party's (ephemeral ownCountdown); the row keeps the
+            # timer it went with.
             set run $ttl
             if {$options(-client) ne ""
                     && ![catch {$options(-client) ephemeral ownCountdown $jid $ttl} r]} {
@@ -617,7 +613,7 @@ tacky::type tacky_messagestore {
         # One whose end passed before it was stored is not stored, unless
         # `preserve_history` is on (the default): then nothing is lost to
         # a timer, and the sweep retracts it at once, what it said kept as
-        # its history (the user's ruling of 2026-10-27).
+        # its history.
         if {$expires > 0 && $expires <= [tacky::clock microseconds] && ![$self preserving]} { return "" }
         dict set m eph_expires $expires
         return $m
@@ -684,26 +680,26 @@ tacky::type tacky_messagestore {
     # "" when the message is new. The ids: the sender's XEP-0359 origin-id
     # (or @id) from the same sender -- another sender may pick the same
     # @id -- then the server's stanza-id, then our own send id. A XEP-0198
-    # replay from a server that adds no stanza-id is caught by the first
-    # (CHAOS-FINDINGS.md §4). In a 1:1 the same id and the same body from
+    # replay from a server that adds no stanza-id is caught by the first.
+    # In a 1:1 the same id and the same body from
     # another resource of the sender is the same message too: a send
     # replayed on a fresh session comes from that session's resource, and a
     # server may bind a new one every time (MongooseIM's Bind 2 does,
-    # <tag>/<random>), so the replay matched nothing by the full JID and
-    # was a second row (test_flaky_send.tcl's fresh-session cases there).
+    # <tag>/<random>), so the replay would match nothing by the full JID
+    # and be a second row (test_flaky_send.tcl's fresh-session cases there).
     # The body keeps two devices' counter ids ("1" and "1") two messages; in
     # a room the resource is the occupant's nick and stays part of the key.
     # So does one device's: an origin-id (or @id) that names a row with
     # another stanza-id by the archive and other words is a second message
     # that reused the id -- a counter-based client after a restart, a bot
-    # numbering its posts from 1 again -- and until 1.2.14 it was dropped as
-    # a copy (the MAM fuzzer's r_repeated_messages). The same words under
+    # numbering its posts from 1 again -- and is no copy (the MAM
+    # fuzzer's r_repeated_messages). The same words under
     # another stanza-id stay a copy: a sender's forged stanza-id on the
     # live one that the archive's then replaced (adoptArchiveId). A stored
     # encrypted row is matched without its words, as adoptArchiveId does:
     # its body is what its decrypt gave and the copy's what the copy's
     # gave, a placeholder when the copy's key was spent live, and the copy
-    # under another archive id was a second, unreadable row (FL-REVIEW M5).
+    # under another archive id would be a second, unreadable row.
     proc IsDuplicate {db account jid m} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
@@ -751,17 +747,14 @@ tacky::type tacky_messagestore {
             # devices' sessions started by one send) are two.
             # A call log has no ids and no body, and two calls with the same
             # peer in one second are two calls -- a decline and the retry
-            # right after it. Until 2026-09-23 the content fallback below took
-            # the second for a duplicate of the first and the history showed
-            # one.
+            # right after it, which the content fallback below would take for one.
             return ""
         }
         # Content fallback for id-less stanzas (bridges), within a second
         # either side of this one's stamp: BumpTs may have shifted the stored
         # stamp by a few microseconds, and two copies 15 ms apart that
-        # straddle a second's edge are one message -- until 1.2.8 the window
-        # was the calendar second, and they were two rows (interop #24
-        # C19.1). Never against a call log, whose empty body would match
+        # straddle a second's edge are one message. Never against a call
+        # log, whose empty body would match
         # any other, and only against a row with the same attachments: two
         # direct-file offers from one sender in one second (JINGLE-FT.md
         # §3.3) have no ids and no body, and are two files, told apart by
@@ -769,7 +762,7 @@ tacky::type tacky_messagestore {
         # ids differ from this one's: two stanzas that each name an id
         # (origin-id or @id, the row's origin_id and wire_id) and share none
         # are two messages, however alike -- two direct MUC invitations
-        # with one body in one second were one row (interop C19). Either
+        # with one body in one second. Either
         # without an id is still matched by content.
         set base [expr {[dict get $m timestamp] - 999999}]
         set end [expr {[dict get $m timestamp] + 999999}]
@@ -807,8 +800,7 @@ tacky::type tacky_messagestore {
     # The captions folded into the row that moved from $ts to $newTs
     # (foldCaption's attached_ts) follow it: a caption names its row by
     # stamp, and one left naming a stamp no row has is hidden from every
-    # page and shown under nothing -- the file without its words on this
-    # device alone, with them on every other (2026-10-29).
+    # page and shown under nothing.
     proc MoveCaptions {db account jid ts newTs} {
         $db eval {UPDATE chat_message SET attached_ts=$newTs WHERE account_id=$account
             AND chat_jid=$jid AND attached_ts=$ts AND attached_ts != 0}
@@ -1121,7 +1113,7 @@ tacky::type tacky_messagestore {
     # the room gave no stanza-id (a room that keeps no archive, whatever
     # its disco#info lists; XEP-0461 §3 then has the reply name the
     # message's own id) and only one from the occupant the reply says it
-    # answers (RoomSenderTargetTs, since 1.2.23). An id no
+    # answers (RoomSenderTargetTs). An id no
     # message carries may be a correction's (message_alias): it resolves as
     # the id of the message corrected, which an author-checked correction
     # named, by any of its ids.
@@ -1362,9 +1354,9 @@ tacky::type tacky_messagestore {
     # A failed row is passed by a read walk: a message that never left
     # (encrypt, upload, too large) is not read because a later one was. The
     # row the receipt or marker names reached the peer whatever failed it
-    # (a bounce our server sent although the peer had it, anotherim-server
-    # #3): its failure is cleared back to acked (server_status ''), and its
-    # dict carries `cleared 1` (libtacky #20).
+    # (a bounce our server sent although the peer had it): its failure is
+    # cleared back to acked (server_status ''), and its dict carries
+    # `cleared 1`.
     method markRemoteStatus {chatJid targetId status} {
         if {$targetId eq ""} { return {} }
         set rows {}
@@ -1462,8 +1454,8 @@ tacky::type tacky_messagestore {
 
     # A chat's reader $reader read up to the message at $ts: kept when it
     # moves the reader forward (a marker only moves forward, XEP-0333 §3),
-    # the nick and real JID refreshed with it, and $readAt (since 1.2.22:
-    # the marker's own time, microseconds; never later than now) as when it
+    # the nick and real JID refreshed with it, and $readAt (the marker's
+    # own time, microseconds; never later than now) as when it
     # moved. Answers the reader's row {reader nick real_jid timestamp
     # read_at} when it moved, else "".
     method noteReader {chatJid reader nick realJid ts {readAt 0}} {
@@ -1484,7 +1476,7 @@ tacky::type tacky_messagestore {
     # The readers of a room, newest read first, as {reader nick real_jid
     # timestamp read_at}: every one with $sinceTs 0, else those whose read
     # point is at or past it (who read the message at $sinceTs). read_at is
-    # 0 for a reader kept before 1.2.22.
+    # 0 for an older reader row.
     method readers {chatJid {sinceTs 0}} {
         if {![string is entier -strict $sinceTs]} { set sinceTs 0 }
         set out {}
@@ -1609,8 +1601,7 @@ tacky::type tacky_messagestore {
     # With `preserve_history` on an ended row is retracted, not deleted
     # (expireRow), so a retracted row's end is no longer waited for: the
     # statement says `retracted = 0` itself then, which chat_message_eph_live
-    # serves (storage.tcl EPHEMERAL_INDEX), where `$keep = 0 OR ...` read
-    # every row that ever expired.
+    # serves (storage.tcl EPHEMERAL_INDEX).
     method ephemeralNext {} {
         if {[$self preserving]} {
             return [Hinted onecolumn $db {SELECT MIN(eph_expires)
@@ -1647,8 +1638,8 @@ tacky::type tacky_messagestore {
         return $out
     }
 
-    # The end of the row at $ts (XEP-0466). It obeys `preserve_history`
-    # (the user's ruling of 2026-10-27): on (the default) no message is
+    # The end of the row at $ts (XEP-0466). It obeys `preserve_history`:
+    # on (the default) no message is
     # deleted by a timer, the row is retracted as a retraction is (what it
     # said kept as its history, the retraction last, stamped with its end)
     # and keeps its ttl and expires_at, by which a host words it as
@@ -1676,8 +1667,7 @@ tacky::type tacky_messagestore {
             # The ids it went by, kept a while (the newest MaxGoneIds of the
             # chat): a correction, retraction, reaction or vote that names
             # it after its end is dropped, not held as a pending patch for
-            # good with the content the end was to take (addPendingPatch;
-            # the final audit of 2026-10-27, L8).
+            # good with the content the end was to take (addPendingPatch).
             if {[llength $ids]} {
                 set key gone:$chatJid
                 set gone [$db onecolumn {SELECT value FROM module_state
@@ -1763,8 +1753,8 @@ tacky::type tacky_messagestore {
     # longer one too); more -- a large delete's, or any purgeKept's, which
     # passes 0 -- in one pass over the account's rows with files, each
     # attachment's values looked up among them (a value equal to the url),
-    # where a query per url read the whole account each time (the review
-    # of 2026-11-07, M2: seconds for 1,500 files).
+    # attachment's values looked up among them (a value equal to the url),
+    # rather than a query per url over the whole account.
     method UnshownUrls {urls {few 8}} {
         set cand {}
         foreach u $urls { if {$u ne ""} { dict set cand $u 1 } }
@@ -1816,7 +1806,7 @@ tacky::type tacky_messagestore {
     }
 
     # A handed-over row is not counted, as unreadTail does not alert for
-    # it: the badge and the alerts agree (review13 R13-E2E-2).
+    # it: the badge and the alerts agree.
     method unreadTally {chatJid} {
         lassign [$db eval {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
@@ -2055,9 +2045,8 @@ tacky::type tacky_messagestore {
     # pending correction is (addPendingPatch), and capped the same way: at
     # most MaxOrphanReactionsPerSender of one reactor's in a chat and
     # MaxOrphanReactions in all, the oldest going first. A contact, or an
-    # occupant with an occupant-id, naming fresh ids added a row each that
-    # only clearChat removed, and backups carried them (the audit of
-    # 2026-10-08, S21). Run only when an orphan is filed.
+    # occupant with an occupant-id, naming fresh ids would otherwise add a
+    # row each that only clearChat removes. Run only when an orphan is filed.
     typevariable MaxOrphanReactions 500
     typevariable MaxOrphanReactionsPerSender 100
     proc OrphanReactions {db account chatJid {senderId ""}} {
@@ -2188,8 +2177,7 @@ tacky::type tacky_messagestore {
     # spelling its partial index's condition (`server_id != ''` and so on):
     # SQLite takes a partial index only for a query that states it, and a
     # statement OR-ing the three ids, or one asking `server_id=$x` alone,
-    # walked every row of the chat (2026-10-12: a catch-up against a chat
-    # of 40,000 rows spent three quarters of its time in such scans). The
+    # walks every row of the chat. The
     # order is `+timestamp`, not `timestamp`: ordered by the column, the
     # planner walks the primary key for the order and the chat again.
     proc DirectTargetTs {db account chatJid targetId} {
@@ -2473,8 +2461,8 @@ tacky::type tacky_messagestore {
     # as IsDuplicate finds a copy without the id: by the sender's origin-id
     # (or @id) from the same author, and the same words $body unless the
     # row is encrypted (the copy's are ciphertext then): another message
-    # that reused the id is no copy, and took its archive id until 1.2.14
-    # (the MAM fuzzer's r_repeated_messages). Only a row with no own id (a message
+    # that reused the id is no copy (the MAM fuzzer's r_repeated_messages).
+    # Only a row with no own id (a message
     # of ours keeps what the ack and reconcile gave it) and only when no
     # row of the chat has the archive's id already (message.tcl asks after
     # knownArchiveId found none). The row's {timestamp old_id}, or "".
@@ -2567,12 +2555,12 @@ tacky::type tacky_messagestore {
             # archive walked backwards brings the newest correction first,
             # and the older ones are still part of what was said. With
             # `preserve_history` off the correction overwrites, keeping none.
-            # A live location's move and a poll's new tally (since 1.1.5)
+            # A live location's move and a poll's new tally
             # are no revision of what was said -- only where the row is that
             # live location or that poll already and the correction moves
             # the place or changes the tally or the close alone
             # (NoRevisionChange); any other correction carrying a <poll/> or
-            # a live <geoloc/> keeps one (the audit of 2026-10-26 #13).
+            # a live <geoloc/> keeps one.
             set norevision [expr {[string is true -strict [dict getdef $stamp norevision 0]]
                 && [NoRevisionChange $heldPoll $heldLocation [dict getdef $stamp columns {}]]}]
             if {$preserve && !$norevision && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
@@ -2742,7 +2730,7 @@ tacky::type tacky_messagestore {
     # Tombstone a message, named by a wire id (applyRetract) or by its
     # row's timestamp (applyRetractAt, as applyEditAt); answers its
     # timestamp, or "" when it is not stored. A room's moderation (XEP-0425)
-    # names its moderator and reason, kept on the tombstone (since 1.2.6);
+    # names its moderator and reason, kept on the tombstone;
     # a row already a tombstone keeps the ones it has, and takes these only
     # when it names no moderator yet.
     method applyRetract {chatJid targetId} {
@@ -2818,7 +2806,7 @@ tacky::type tacky_messagestore {
         $db transaction {
             set cand {}
             # Every revision's files, a live row's earlier forms included
-            # (AUDIT 2026-10-25 #22: an edit that replaced a file left it).
+            # (an edit that replaced a file would leave it).
             $db eval {SELECT attachments AS atts FROM message_revision
                 WHERE account_id=$account AND attachments != ''} {
                 foreach a $atts {
@@ -2999,8 +2987,7 @@ tacky::type tacky_messagestore {
                 # ack confirmed the row, so this copy is a duplicate) brings
                 # the room's stanza-id all the same: what a reply, a
                 # reaction, a retraction and an album's sources and caption
-                # name the message by (1.1.5; before, such a row never had
-                # one).
+                # name the message by.
                 set filled 0
                 if {($archivedOwn || $fromRoom) && $status eq "" && $rowSid eq ""
                         && $serverId ne "" && $ownId ne ""} {
@@ -3037,7 +3024,7 @@ tacky::type tacky_messagestore {
     # message it counts (bumped to a free one), so it moves as newer ones
     # join it; its counts are the Tcl dict in unreadable_run, {first_ts F
     # last_ts L not_for_us N crypto C unknown_sender U last_from J}, J the
-    # newest one's from_jid (a run stored before 1.0.0-alpha12 has no U,
+    # newest one's from_jid (an older run has no U,
     # read as 0). It has no ids, no body and no sender: never a citizen, never
     # a chat's preview, never unread (lastMessage, unreadTally). Days are
     # this device's local calendar days.
@@ -3084,7 +3071,7 @@ tacky::type tacky_messagestore {
     # by its stanza-id, or without one by its origin-id from the same
     # sender; and "" when the chat holds it readable already by the same ids
     # (one another device of ours handed over, historytransfer.tcl, that the
-    # archive brings again, since 1.3.0). Else {day LO timestamp T before B}: the day's start, the run's
+    # archive brings again). Else {day LO timestamp T before B}: the day's start, the run's
     # stamp now, and its stamp before this message ("" when this one made
     # it).
     method absorbUnreadable {chatJid m reason} {
@@ -3245,8 +3232,8 @@ tacky::type tacky_messagestore {
         return $rowTs
     }
 
-    # Every run row settled (SettleRun): for runs a build before 1.3.0's
-    # last fixes left at their old stamps. Answers the chats whose run moved
+    # Every run row settled (SettleRun): for runs older builds left at
+    # their old stamps. Answers the chats whose run moved
     # or went. Run on every <Ready>: the runs found by the unreadable rows'
     # index (the statement states its `unreadable != ''`, as sealedRows
     # does; `unreadable='run'` alone read every row of the account), each
@@ -3371,7 +3358,7 @@ tacky::type tacky_messagestore {
     # names $serverId; else (none asked, or none here by it) the row of
     # $originId from $from -- after a stanza-id that found nothing, only a
     # row that has no stanza-id itself, as our own send keeps until a
-    # catch-up fills it (review13 R13-INTEROP-4); "" when this device has
+    # catch-up fills it; "" when this device has
     # no such row it may hand over. TransferSql's WHERE, so a row handed
     # over to this device is handed on.
     method transferLookup {chatJid serverId originId from} {
@@ -3638,7 +3625,7 @@ tacky::type tacky_messagestore {
     # when it is none.
     method matrixOpened {chatJid ts body senderFp rawXml replyId {columns {}}} {
         set ts [Int $ts]
-        # What the event opened to beside its words (since 1.3.0): a place,
+        # What the event opened to beside its words: a place,
         # a sticker.
         set location [dict getdef $columns location ""]
         set sticker [expr {[dict getdef $columns sticker 0] ? 1 : 0}]
@@ -3695,7 +3682,7 @@ tacky::type tacky_messagestore {
     # event or a relation naming it still finds it (rowByTarget, get ids).
     # Answers its timestamp the first time, "" when it is no such row or
     # hidden already; the caller then emits `message <Removed>` once
-    # (matrix.tcl DecryptInPlace). Since 1.2.0.
+    # (matrix.tcl DecryptInPlace).
     method matrixHide {chatJid ts} {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET attached_ts=-1, unreadable=''
@@ -3867,7 +3854,7 @@ tacky::type tacky_messagestore {
     # The caption of the row at $ts. By the partial index of folded rows
     # (chat_message_attached), named: for a bound stamp the planner took
     # the chat's whole key range instead, a read of every row of the chat
-    # per call (the review of 2026-11-07, M2; a page asks it per row).
+    # per call.
     method captionOf {chatJid ts} {
         set ts [Int $ts]
         if {$ts == 0} { return "" }
@@ -3989,14 +3976,14 @@ tacky::type tacky_messagestore {
     # row count that left the chat. The full-text index follows through
     # the delete trigger, so an archived row is not found by search.
     # $keep 1 archives whatever `preserve_history` says: a chat tacky
-    # itself takes back (message.tcl RecoverRoomChat, since 1.2.20), not
+    # itself takes back (message.tcl RecoverRoomChat), not
     # one the user cleared.
     method clearChat {{chatJid ""} {keep 0}} {
         if {!$keep && ![$self preserving]} { return [$self ClearDelete $chatJid] }
         set n 0
         # Every chat: one chat at a time, each in a transaction of its own,
         # so neither the rows nor the write lock of a whole account's
-        # history are held at once (AUDIT 2026-10-25 #24); what is left of
+        # history are held at once; what is left of
         # the bookkeeping of chats with no rows goes after.
         if {$chatJid eq ""} {
             foreach c [$db eval {SELECT DISTINCT chat_jid FROM chat_message
@@ -4017,9 +4004,7 @@ tacky::type tacky_messagestore {
             $db eval {SELECT * FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND kind='message'} r {
                 # An ephemeral message (XEP-0466) is archived like any
-                # other: `preserve_history` on keeps every message (the
-                # user's ruling of 2026-10-27, which reversed "ephemeral
-                # wins").
+                # other: `preserve_history` on keeps every message.
                 set row {}
                 foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
                 set rowTs $r(timestamp)
@@ -4207,11 +4192,11 @@ tacky::type tacky_messagestore {
     # here (deleteRows): its stanza-id or our own id, or its origin-id from
     # the same author (from_jid and from_resource as the row had them; ""
     # for $fromJid skips that test), as IsDuplicate matches a row -- and,
-    # as IsDuplicate since 86addf95, in a 1:1 chat from another resource of
+    # as IsDuplicate does, in a 1:1 chat from another resource of
     # the same sender when the body is the deleted one's (its hash kept):
-    # a fresh session replays a send from a new resource, and the copy had
-    # slipped past this check and was stored again (the 1.2.0 merge review,
-    # 2026-11-07). In a room the resource is the occupant and stays part of
+    # a fresh session replays a send from a new resource, which would
+    # else slip past this check and be stored again. In a room the
+    # resource is the occupant and stays part of
     # the key.
     method isDeleted {chatJid serverId ownId originId {fromJid ""} {fromResource ""} {body ""}} {
         IsDeleted $db $account $chatJid $serverId $ownId $originId $fromJid $fromResource $body
@@ -4416,10 +4401,9 @@ tacky::type tacky_messagestore {
     }
 
     # The plain chats (no `?join`, no resource) holding an invite to the
-    # chat's own JID: a room taken for a contact (interop vm/batch-2, issue
-    # 28).
+    # chat's own JID: a room taken for a contact.
     # The invite rows by chat_message_invite_room (`invite_room != ''`
-    # stated; else the planner walked the account), in chat order as before.
+    # stated; else the planner walks the account), in chat order.
     method selfInviteChats {} {
         Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_invite_room
             WHERE account_id=$account AND kind='message' AND invite != ''
@@ -4442,21 +4426,20 @@ tacky::type tacky_messagestore {
     }
 
     # Whether $chatJid, a plain chat with a room's own JID, holds nothing
-    # but what a host that took the room for a contact leaves there (since
-    # 1.2.8, message.tcl TidyRoomChats): the room's own invites to itself,
+    # but what a host that took the room for a contact leaves there
+    # (message.tcl TidyRoomChats): the room's own invites to itself,
     # our own sends (each went to the room as a 1:1 message, which a room
-    # refuses), the room's own XEP-0158 challenges (since 1.2.15: its
+    # refuses), the room's own XEP-0158 challenges (its
     # captcha on our join or MUC/Sub subscribe, a <captcha/> in the row's
     # stanza), holes; and at least one message. An incoming row of any
     # other kind is someone's word, and keeps it.
     #
-    # $known 1 (since 1.2.20): the JID is a room on record (a bookmark, a
+    # $known 1: the JID is a room on record (a bookmark, a
     # room known or subscribed to, rows in its room?join chat), and every
     # message from the chat's own JID is the room's traffic too -- what an
     # older build filed there from the room's archive or the MUC/Sub copies
-    # in ours, once a host had opened the room's bare JID as a contact's
-    # (the user, 2026-11-18: a room's notice opened such a chat, the room's
-    # words of June and August in it): no person writes from a room's JID.
+    # in ours, once a host had opened the room's bare JID as a contact's:
+    # no person writes from a room's JID.
     method onlyRoomChatRows {chatJid {known 0}} {
         set known [expr {$known ? 1 : 0}]
         expr {[Exists $db {SELECT 1 FROM chat_message
@@ -4471,10 +4454,10 @@ tacky::type tacky_messagestore {
 
     # The plain chats holding a XEP-0158 challenge from their own JID (a
     # room's, filed as a contact's message): TidyRoomChats' candidates
-    # beside the self-invite chats (since 1.2.15).
+    # beside the self-invite chats.
     # Off chat_message_self_challenge, whose condition the statement
-    # states word for word (storage.tcl SWEEP_INDEX): every incoming row's
-    # stanza was read for it before, once a client run.
+    # states word for word (storage.tcl SWEEP_INDEX), so no incoming
+    # row's stanza is read for it.
     method selfChallengeChats {} {
         Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_self_challenge
             WHERE account_id=$account AND kind = 'message' AND own_id = ''
@@ -4485,10 +4468,10 @@ tacky::type tacky_messagestore {
 
     # The plain chats whose JID is also a room's with rows here (a
     # room?join chat of the same bare JID): TidyRoomChats' candidates
-    # beside the bookmarked rooms (since 1.2.20). Chat by chat down the
+    # beside the bookmarked rooms. Chat by chat down the
     # primary key (newestArchived says how), each plain one asked for its
     # room's chat and a message of its own by the key: the DISTINCT over
-    # the account read every row of it once a client run.
+    # the account would read every row of it once a client run.
     method plainChatsOfRooms {} {
         $db eval {WITH RECURSIVE chats(jid) AS (
                 SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
@@ -4524,11 +4507,11 @@ tacky::type tacky_messagestore {
     # Whether $chatJid holds a call row for the call $sid, among its newest
     # CALL_SID_REACH call rows (calls.tcl ObserveArchive asks it of an
     # archived propose: a call the call tier's ledger or a run before a
-    # restart logged is not logged again; the r14 review's M2). The sid is
+    # restart logged is not logged again). The sid is
     # in the row's `call` dict, not a column of its own: the chat's last
     # call rows are read and their dicts asked. Down the account's call rows
     # (chat_message_call, `+chat_jid` keeps the planner off the chat's key):
-    # down the chat's key it read every message of a chat with fewer calls.
+    # down the chat's key it would read every message of a chat with fewer calls.
     method callLogged {chatJid sid} {
         if {$sid eq ""} { return 0 }
         set limit $CALL_SID_REACH
@@ -4624,7 +4607,7 @@ tacky::type tacky_messagestore {
     # none. A hole is not a message and is never the answer, nor is an OMEMO
     # message this device cannot read (a placeholder, a run): the newest
     # message it can read is what a chat previews. Notices are not, but for
-    # the subscription notices (roster.tcl Notice, since 1.2.22: a contact
+    # the subscription notices (roster.tcl Notice: a contact
     # request and its answer), which date and preview a chat that has
     # nothing else, so a request's chat stays in the list once answered;
     # their dict is stored with `type` first, which the test reads.
@@ -4735,7 +4718,7 @@ tacky::type tacky_messagestore {
     # are not ours (no own_id, and in a 1:1 chat not from $ownBare, our
     # bare JID), newest first, as {timestamp raw_xml} dicts: what a send
     # of ours or a read of this device passed (message.tcl ReadBySend,
-    # mark_displayed's look back). Since 1.3.0.
+    # mark_displayed's look back).
     method inboundRowsBetween {chatJid fromTs toTs ownBare limit} {
         set fromTs [Int $fromTs]
         set toTs [Int $toTs]
@@ -4756,10 +4739,10 @@ tacky::type tacky_messagestore {
     # own_id), newest first, as {id timestamp raw_xml} triples: the
     # candidates a room's displayed marker may name (message.tcl
     # RoomDisplayed, which takes the first that asked for markers). The id
-    # is the room's stanza-id; since 1.3.0, for a message the room gave
+    # is the room's stanza-id; for a message the room gave
     # none (a room keeping no archive), the id its sender gave it: its
     # origin-id, as a reply names it (reply::pick_id), else its id
-    # attribute. Since 1.2.20.
+    # attribute.
     method inboundMarkIds {chatJid ts limit} {
         set ts [Int $ts]
         set limit [Int $limit]
@@ -4779,7 +4762,7 @@ tacky::type tacky_messagestore {
     # The stamp of the oldest message of $chatJid the room gave no stanza-id
     # that carries $id as the id its sender gave it (origin-id or id
     # attribute), or "": what a room's marker names in a room keeping no
-    # archive (message.tcl ApplyRoomMarker, since 1.3.0). A message with a
+    # archive (message.tcl ApplyRoomMarker). A message with a
     # stanza-id is named by that alone.
     method unstampedIdTs {chatJid id} {
         if {$id eq ""} { return "" }
@@ -5066,7 +5049,7 @@ tacky::type tacky_messagestore {
     }
 
     # A failed row's words (fail_text, the row's `error`) set or replaced:
-    # what a refused resend said (message.tcl resend). Since 1.3.0-rc1.
+    # what a refused resend said (message.tcl resend).
     method setFailText {chatJid ts text} {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET fail_text=$text
@@ -5081,7 +5064,7 @@ tacky::type tacky_messagestore {
     # peer's side comes after our server's ack.
     # The chats holding a send of ours under $ownId that a bounce may still
     # fail: pending, or acked ('') and stamped at $since or later
-    # (message.tcl OwnBounceChat). Since 1.3.0. By chat_message_pending,
+    # (message.tcl OwnBounceChat). By chat_message_pending,
     # as pendingChatsOf.
     method ownIdChats {ownId since} {
         set since [Int $since]
@@ -5144,15 +5127,15 @@ tacky::type tacky_messagestore {
     # messages are enriched too.
     #
     # A row that cannot be read in full is a bug in the reading, not in the
-    # row (2f4d273b: one reply with no to= failed every history page and
-    # chat-list update it was on, the whole chat unreadable): it is read as
+    # row (one reply with no to= would fail every history page and
+    # chat-list update it is on): it is read as
     # FaultRow has it, in its place, and logged (Fault). The row is kept as
     # stored, so the version that fixes the bug reads it in full.
     #
     # Not an error of the storage's own (StorageError): a busy or full
     # file, a disk error, a closed store say nothing of the row, and a row
     # read as a fault then would be drawn and cached by the host as one.
-    # They raise, as they did before 1.2.14, and the host reads the page
+    # They raise, and the host reads the page
     # again.
     method RowToDict {row} {
         # The row an archive result that could not be filed left in its
@@ -5277,12 +5260,12 @@ tacky::type tacky_messagestore {
         }
         dict set d edited [expr {[dict get $d edited_ts] != 0}]
         dict set d retracted [expr {[dict get $d retracted] != 0}]
-        # A room's moderation (XEP-0425, since 1.2.6): who and why, named
+        # A room's moderation (XEP-0425): who and why, named
         # only on a tombstone that has them.
         foreach k {moderated_by retract_reason} {
             if {![dict get $d retracted] || [dict getdef $d $k ""] eq ""} { dict unset d $k }
         }
-        # A row another device of ours handed over (since 1.3.0): which one.
+        # A row another device of ours handed over: which one.
         if {[dict getdef $d transferred_from 0] == 0} { dict unset d transferred_from }
         # An MTProto secret chat's self-destruct timer (mtproto.tcl
         # RowTimer): `ttl`, and `expires_at` once the countdown runs.
@@ -5447,7 +5430,7 @@ tacky::type tacky_messagestore {
                     dict set content accuracy [dict get $loc accuracy]
                 }
                 # A venue's name, address and page; a live location's end,
-                # heading and stop (content-spec.md §1.2, since 1.1.5).
+                # heading and stop (content-spec.md §1.2).
                 dict set content name [dict getdef $loc description ""]
                 set parts [lsearch -all -inline -not -exact [lmap k {street locality postalcode country} {
                     dict getdef $loc $k ""
@@ -5545,7 +5528,7 @@ tacky::type tacky_messagestore {
             dict unset d link_metadata
         } else {
             # A preview whose url the body no longer has is stale: a
-            # correction changed the link (final audit L5). The text it
+            # correction changed the link. The text it
             # is checked against is the row's as shown now, its caption's
             # too.
             set text "[dict getdef $d body ""]\n[dict getdef $d caption ""]"
@@ -5650,7 +5633,7 @@ proc NoticeBody {n} {
             return "The peer took a screenshot"
         }
         subscription_request {
-            # roster.tcl Notice (since 1.2.22): their contact request, with
+            # roster.tcl Notice: their contact request, with
             # the line it carried.
             set text [dict getdef $n status ""]
             if {$text eq ""} { return "Subscription request" }
@@ -5673,7 +5656,7 @@ proc NoticeBody {n} {
             return "$who set disappearing messages to [EphemeralSpan $s]"
         }
         schedule_cancelled {
-            # schedule.tcl SealedSweep (since 1.3.0): MLS came on in a room
+            # schedule.tcl SealedSweep: MLS came on in a room
             # or channel, and what waited for its scheduler was cancelled.
             set k [dict getdef $n count 1]
             if {$k == 1} { return "A scheduled message was cancelled: it would have been sent unencrypted" }
@@ -5692,7 +5675,7 @@ proc NoticeBody {n} {
                 removed { return "$who was removed" }
                 banned { return "$who was banned" }
                 renamed {
-                    # A nick change is told by the nicks (since 1.3.0-rc4).
+                    # A nick change is told by the nicks.
                     set old [dict getdef $n nick ""]
                     if {$old eq ""} { set old $who }
                     return "$old is now [dict getdef $n new_nick ""]"
@@ -5837,7 +5820,7 @@ proc poll_view {row sets} {
 # words to show beside it, or {"" ""} for a message of words. $caption, when
 # not "", is the target's attached caption (messagestore captionText). The
 # kind is `sticker` for a XEP-0449 sticker, `album` for two attachments or
-# more that are all pictures or clips (since 1.1.5), else the first
+# more that are all pictures or clips, else the first
 # attachment's: `voice`
 # and `video_note` for a recorded note, `image`, `video` or `audio` by its
 # mime or type, `file` for anything else. The words are the caption, else
