@@ -38,6 +38,8 @@ proc ::mm::reset {} {
     set ::mm::Presences {}
     set ::mm::Asked {}
     set ::mm::RoomId ""
+    # Our affiliation in the room, as its <permissions/> say it.
+    set ::mm::Affiliation member
 }
 
 proc ::mm::up {} {
@@ -98,6 +100,15 @@ proc ::mm::mux {s} {
             }]
         }
         https://ns.another.im/mux/0/leave { answer $s }
+        https://ns.another.im/mux/0/create {
+            answer $s [j created -ns $::mm::NS -room $::mm::ROOM {
+                j channel -jid $::mm::ROOM -kind text -name Lobby
+            }]
+        }
+        https://ns.another.im/mux/perm/0/permissions {
+            answer $s [j permissions -ns https://ns.another.im/mux/perm/0 -version v1 \
+                -affiliation $::mm::Affiliation -allow "send invite"]
+        }
         urn:xmpp:mam:2/query { ::mm::mam $s $q }
         https://ns.another.im/mux-megolm/0/members {
             answer $s [j members -ns $::mm::MM {
@@ -490,3 +501,33 @@ test mux-megolm-a-host-join-of-the-channel-joins-its-room \
     } -result {1 1}
 
 cleanupTests
+
+# ---- the creator, and a member the service names (MG-DV) ------------------------------
+
+test mux-megolm-the-creator-joins-her-channel-and-the-early-invite-row-goes \
+    {the room's mirror invites us before we are a member (the invite is muc's row); our own mux create of the room then makes us its member from the answer on: its channels are read, the Megolm channel's room joined, and the invite row in its chat goes} \
+    {*}$::mm::common -body {
+        ::mm::up
+        set ::_emitted {}
+        ::mm::invite
+        set before [list [::mm::joinedM] [llength [::mxg::events muc <Invite>]] \
+            [llength [c message messagestore rows ${::mm::M}?join]]]
+        c mux create -service $::mm::SVC -name Proj -command {set ::mm::got} -onerror {set ::mm::err}
+        ::mxg::pump
+        list $before [::mm::joinedM] [c mux MegolmMember $::mm::ROOM] \
+            [llength [c message messagestore rows ${::mm::M}?join]] $::mm::err
+    } -result {{0 1 1} 1 1 0 {}}
+
+test mux-megolm-a-member-by-the-rooms-permissions-joins-its-channels \
+    {the room's <permissions/> name us a member (no native join this session, none kept): its Megolm channels' rooms are joined; permissions naming us none leave them} \
+    {*}$::mm::common -body {
+        ::mm::up
+        lappend ::mm::Invited $::mm::M
+        c mux permissions -jid $::mm::ROOM -command {set ::mm::got}
+        ::mxg::pump
+        set out [list [::mm::joinedM] [c mux MegolmMember $::mm::ROOM]]
+        set ::mm::Affiliation none
+        c mux permissions -jid $::mm::ROOM -command {set ::mm::got}
+        ::mxg::pump
+        lappend out [::mm::joinedM] [c mux MegolmMember $::mm::ROOM] [c mux MegolmOf $::mm::M]
+    } -result {1 1 0 0 {}}

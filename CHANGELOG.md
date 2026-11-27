@@ -11,6 +11,12 @@
   read even when its PEP event is missed: a second device linked to the
   first stayed without the Matrix cross-signing seeds and was never
   cross-signed.
+- MUX Megolm channels: the creator of a MUX room is its member from the
+  create's answer on, and so is a device the room's `<permissions/>` name
+  with an affiliation: their Megolm channels' rooms are joined (the
+  creator's device kept the mirror's invite as a row and never joined),
+  and an invite to the room kept as a row before goes once it is joined
+  (lane MG-DV).
 - MUX Megolm channels (`https://ns.another.im/mux-megolm/0`, the MUX
   component's mux-megolm-0.md): a channel whose `requires` names it is a
   Matrix room on the account's own gateway. `MuxChannel` gains `megolm`,

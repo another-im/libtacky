@@ -572,12 +572,15 @@ the Matrix guests' iqs and an archive of `M`'s ciphertext.
   channel is unsupported and its `requires` names the feature as missing
   (`mux.tcl:MegolmUsable`, `Missing`).
 - `M` is joined (XEP-0045, the nick our user id without its `@`) once a
-  MUX room we are a member of lists the channel: the room's native join
-  or our standing read marks us one. A refusal before the room's mirror
+  MUX room we are a member of lists the channel: the room's native join,
+  our own create of the room (from its answer on), or our standing read
+  (the room's disco#info with our `<permissions/>`, or those alone, naming
+  an affiliation) marks us one. A refusal before the room's mirror
   invited us waits; the gateway's mediated invite from `M` (or from
   `!id%server@G`) is then taken up at once, with no request and no row
   (`TakeMegolmInvite`, `muc.tcl` before its own invitations). An invite
-  from a room no such list names is muc's as ever. A fresh stream joins
+  from a room no such list names is muc's as ever; once `M` is joined,
+  such an invite kept as a row before (it came first) goes. A fresh stream joins
   `M` again; leaving `R`, its end, or the channel's retraction leaves it.
 - After each join the device reads `C`'s archive (XEP-0313 at `C`) after
   the last id it read. A result is kept only when its message is a

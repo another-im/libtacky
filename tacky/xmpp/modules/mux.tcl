@@ -1115,8 +1115,14 @@ tacky::type tacky_mux {
         }
         if {$room eq ""} {
             # The creator is the room's first member: its channel list
-            # moves by notifications from now on, as after a join.
-            if {$c ne ""} { catch {$client pubsub Remember $r $NS_SPACES mux} }
+            # moves by notifications from now on, as after a join; and its
+            # Megolm channels' rooms are hers to join from the answer on,
+            # as after a native join (MG-DV: the creator's device kept the
+            # mirror's invite as a row and never joined her own channel).
+            if {$c ne ""} {
+                catch {$client pubsub Remember $r $NS_SPACES mux}
+                if {![catch {jid valid $r} ok] && $ok} { $self MegolmStanding $r 1 }
+            }
             $client emit mux <RoomChanged> -acc [$self Me] -room $r -gone 0
         } else {
             $self ChannelsChanged $room [lmap ch $chans { dict get $ch jid }] {}
@@ -1601,6 +1607,11 @@ tacky::type tacky_mux {
 
     method OnPermissions {jid command stanza} {
         set p [::tacky::mux::permissions $stanza]
+        # The room's own permissions name our affiliation there: its
+        # Megolm channels follow our standing, as OnRoomStanding's.
+        if {$p ne "" && [$self RoomOf $jid] eq $jid} {
+            $self MegolmStanding $jid [expr {[dict get $p affiliation] ni {"" none outcast}}]
+        }
         if {$p eq ""} { set p [dict create version "" allow {} until 0 affiliation "" hats {}] }
         $self TellPermissions [$self RoomOf $jid] $jid $p 0
         $self Reply $command $p
@@ -2160,7 +2171,35 @@ tacky::type tacky_mux {
         $self MegolmLoad
         if {![dict exists $Megolm $m]} return
         dict set MegolmState $m joined
+        $self MegolmDropInvites $m
         $self MegolmCatchUp $m
+    }
+
+    # The gateway's invites to M kept as rows before the channel was ours
+    # to join (it came before the listing, or before we were the room's
+    # member): M joined, they are no request any more and go, as one taken
+    # up at once never was a row (TakeMegolmInvite). Under the room's JID
+    # or its id JID, in M's own chat.
+    method MegolmDropInvites {m} {
+        set rooms [list $m]
+        set mr [dict getdef [$self ChannelOf [dict get $Megolm $m channel]] matrix_room ""]
+        if {[regexp {^(![^:]+):(.+)$} $mr -> id server]
+                && ![catch {jid norm $id%$server@[jid domain $m]} rj]} { lappend rooms $rj }
+        set store [list $client message messagestore]
+        foreach r $rooms {
+            if {[catch {{*}$store invitesToRoom $r room} invs]} continue
+            set by [dict create]
+            foreach inv $invs {
+                lassign $inv chat ts
+                if {[catch {{*}$store rowAt $chat $ts} row] || $row eq ""} continue
+                dict lappend by $chat [dict get $row id]
+            }
+            dict for {chat ids} $by {
+                if {[catch {$client message delete -chat $chat -ids $ids} err]} {
+                    jlog inform "mux: the invite rows to $m in $chat stay: $err"
+                }
+            }
+        }
     }
 
     # Refused (not invited yet, the race with the room's mirror): the
