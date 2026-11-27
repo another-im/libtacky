@@ -217,7 +217,7 @@ floor-test: test-rust test-sqlite3 test-libressl test-core test-crypto \
             $(addprefix test-,$(PROTO_EXTS)) test-tclemnotify test-tclemnotify-native test-wasm-random \
             $(if $(MEDIA_DATACHANNEL),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
-            test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers check-native-neutral \
+            test-tacky test-tackyd-json test-lib test-tk-example check-api test-api-rust check-headers check-native-neutral \
             test-build
 
 ## floor-clean: remove what the floor builds, keep what it fetched
@@ -1881,19 +1881,29 @@ test-lib:
 # generated sections), doap (schema/tacky.doap) and handbook
 # (HANDBOOK.md), with docs the one goal that runs all of them and doc.
 
-.PHONY: check-api gen-api
+.PHONY: check-api gen-api test-api-rust
 
 ## check-api: schema/tacky.schema.json against the Tcl modules, tacky::core::wire's
 ##   reply table and tacky/core/methods.tcl, the file generated from it
 ##   (tools/api/api.py check)
 ## gen-api: rewrite tacky/core/methods.tcl from the schema. A program
 ##   embedding libtacky writes its own bindings with
-##   `tools/api/api.py gen --ts FILE` or `--swift FILE`.
+##   `tools/api/api.py gen --ts FILE`, `--swift FILE` or `--rust FILE`.
 check-api:
 	@python3 $(TACKY_DIR)/tools/api/api.py check
 
 gen-api:
 	@python3 $(TACKY_DIR)/tools/api/api.py gen
+
+## test-api-rust: the Rust bindings (`api.py gen --rust FILE`) written to
+##   _build/api-rust/api.rs, compiled with warnings as errors and driven by
+##   tools/api/rust's tests (every method in the table with its kind, every
+##   event its own variant, lenient reading, arguments as hosts send them)
+API_RUST_OUT := $(abspath $(or $(BUILDDIR),$(TACKY_DIR)/_build))/api-rust/api.rs
+test-api-rust:
+	@python3 $(TACKY_DIR)/tools/api/api.py gen --rust $(API_RUST_OUT)
+	TACKY_API_RS=$(API_RUST_OUT) TACKY_SCHEMA=$(abspath $(TACKY_DIR))/schema/tacky.schema.json \
+	    $(CARGO) test $(call cargo-in,$(TACKY_DIR)/tools/api/rust) -q
 
 ## audit: every Cargo.lock of the crates (tacky-*/ and their fuzz/
 ##   workspaces) against the RustSec advisory database, fetched afresh into
@@ -1905,7 +1915,7 @@ gen-api:
 .PHONY: audit
 audit:
 	@cd $(TACKY_DIR) && tools/cargo-audit.sh \
-	    $$(find tacky-* -name Cargo.lock -not -path '*/third_party/*' -not -path '*/target/*' | sort)
+	    $$(find tacky-* tools/api/rust -name Cargo.lock -not -path '*/third_party/*' -not -path '*/target/*' | sort)
 
 ## stats: README.md's generated sections (tools/stats.py --readme): the
 ##   lines of code by part and the test cases the tree defines, always; the

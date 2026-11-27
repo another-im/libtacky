@@ -197,7 +197,7 @@ install: release-build
 ## fetch: every download the build makes, ahead of it (into DEPSDIR, the
 ##   LibreSSL and SQLCipher trees, CARGO_HOME and WEBRTC_DIR); then
 ##   OFFLINE=1 builds with no network
-FETCH_CRATES := $(sort $(dir $(wildcard $(TACKY_DIR)/tacky-*/Cargo.lock)))
+FETCH_CRATES := $(sort $(dir $(wildcard $(TACKY_DIR)/tacky-*/Cargo.lock)) $(TACKY_DIR)/tools/api/rust/)
 fetch:
 	$(MAKE) -f $(TACKY_DIR)/tcl.mk download
 	$(MAKE) $(LIBRESSL_TAR) $(SQLCIPHER_TAR)

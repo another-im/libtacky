@@ -1849,3 +1849,60 @@ test ws-sweep-not-without-workspaces {an installation that never had a host of w
         set kept [tacky tags Sweep]
         list $kept [expr {$t in [tag_ids]}] [catch {tacky workspaces sweep -now 1}]
     } -result {{} 1 1}
+
+# -- workspaces that vanished (lane WD, the user, 2026-11-27: "in beta12
+# workspaces are disappearing too") ------------------------------------------
+
+test ws-sweep-keeps-a-room-only-another-device-is-in {a chat named by hand whose row here never was one of the list's (a room bookmarked but never joined here, joined on another device) is not taken for gone: its workspace, a room's own too, stays until this session sees the chat go} \
+    {*}$tags_env -body {
+        tacky workspaces auto -rooms 1
+        ws_room_left $DESK
+        $::_client chatlist get
+        set solo [dict get [tacky workspaces set -name Solo -filter [list chats [list $DESK]]] id]
+        set r [tacky workspaces ensure -auto "room $acc $DESK" -name Desk -filter [list accounts [list $acc] chats [list $DESK]]]
+        set first [tacky workspaces sweep]
+        tacky::clock shift 90000000
+        set later [tacky workspaces sweep]
+        tacky::clock shift -90000000
+        set kept [expr {$solo in [tag_ids] && $r in [tag_ids]}]
+        ws_room_in $DESK
+        ws_room_left $DESK
+        set went [lmap w [tacky workspaces sweep] {dict get $w name}]
+        list $first $later $kept $went
+    } -result {{} {} 1 {Solo Desk}}
+
+test ws-auto-off-removal-stays-away-from-an-older-device {with a kind switched off, an auto workspace removed (a host's sweep of untouched ones, -gone 0, or the sweep of an empty one) is recorded as gone, stamped: a version before 1.3.0-rc7 (no switch) that made it again does not bring it back, and turning the kind on lets it back} \
+    {*}$tags_env -body {
+        set k "room $acc $DESK"
+        set id t[string range [::sha1::sha1 -hex $k] 0 7]
+        set tag "<tag id='$id' name='desk' ts='TS'><auto>$k</auto><account>$acc</account><chat>$DESK</chat></tag>"
+        set ts [expr {[clock microseconds] + 10}]
+        tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'>[string map [list TS $ts] $tag]</tags>" ""
+        set came [expr {$id in [tag_ids]}]
+        tacky workspaces remove -id $id -gone 0
+        set xml [lindex [tacky tags snapshot] 1]
+        set gone [regexp "<gone ts=.\[0-9\]+.>$k</gone>" $xml]
+        # The older device's start: ensure made it again, its list newer.
+        set ts2 [expr {[clock microseconds] + 1000}]
+        tacky tags applyRemote $ts2 "<tags xmlns='https://ns.another.im/tags/0'>[string map [list TS $ts2] $tag]</tags>" ""
+        set flap [expr {$id in [tag_ids]}]
+        tacky workspaces auto -rooms 1
+        set back [expr {[tacky workspaces ensure -auto $k -name desk] eq $id}]
+        list $came $gone $flap $back
+    } -result {1 1 0 1}
+
+test ws-sweep-off-kind-is-gone {the sweep of an empty auto workspace of a kind switched off records it as gone, stamped; of a kind on, not} \
+    {*}$tags_env -body {
+        ws_room_in $DESK
+        ws_room_in r2@mux.example.com
+        tacky workspaces auto -rooms 1
+        set a [tacky workspaces ensure -auto "room $acc $DESK" -name Desk -filter [list accounts [list $acc] chats [list $DESK]]]
+        set b [tacky workspaces ensure -auto "room $acc r2@mux.example.com" -name R2 -filter [list accounts [list $acc] chats [list r2@mux.example.com]]]
+        ws_room_left r2@mux.example.com
+        tacky workspaces sweep
+        set onGone [regexp {<gone} [lindex [tacky tags snapshot] 1]]
+        tacky workspaces auto -rooms 0
+        ws_room_left $DESK
+        set out [lmap w [tacky workspaces sweep] {dict get $w name}]
+        list $onGone $out [regexp "<gone ts=.\[0-9\]+.>room $acc $DESK</gone>" [lindex [tacky tags snapshot] 1]]
+    } -result {0 Desk 1}
