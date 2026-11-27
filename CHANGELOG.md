@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 1.3.0-rc6 — 2026-11-27
+
+The 1.3 line's sixth release candidate: an encrypted file's upload slot
+no longer names the file, no WebP thumbnails on the wire, the account's
+own label in its chat style, MLS rooms after interop #39 (a device added
+back at its next hello, corrections stay sealed), a MUX MLS channel
+joined by its group instead of a nick refusal, a room's private
+message after rc5 (interop #52), and the interop leftovers of #34 and
+#40.
+
 Host-visible
 - The upload slot of an encrypted file for an OMEMO chat or an MLS room
   no longer names the file (since 1.2.14 it named it on purpose; interop
@@ -89,6 +99,14 @@ Fixed
   room's refused private message in the sender's archive, so after a
   fresh session the catch-up "confirmed" a retried PM that was never
   written again.
+- Interop leftovers (#34, #40): our other device's correction of a
+  message not ours is dropped instead of stored as our own line; a room
+  message's `readers` leave out its author; an SM `<a/>` at or below the
+  last count is no answer and does not keep the link alive (the `<r/>`
+  is asked again once); the `log` component works before the store's
+  unlock; in a room keeping no archive our read marker names the message
+  by its origin-id and occupants' markers are matched by it; every MLS
+  unreadable path writes a debug line.
 
 ## 1.3.0-rc5 — 2026-11-26
 
