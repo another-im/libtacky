@@ -80,6 +80,44 @@ test ox-ensure-makes-and-publishes-the-key \
             [llength [::mf::hints c key]] [dict get [c ox status] state] [expr {$::again eq $fpr}]
     } -result {1 1 1 1 ready 1}
 
+# Another XEP-0373 client of the account (Gajim's, Profanity) adds its key
+# to the list: ours stays beside it, and the list is not written again.
+proc ::mf::otherKeyEvent {entries} {
+    set item [j item -id current { j public-keys-list -ns urn:xmpp:openpgp:0 {
+        foreach {f d} $entries { j pubkey-metadata -v4-fingerprint $f -date $d } } }]
+    dict set ::mf::Pep ann@example.net urn:xmpp:openpgp:0:public-keys [list current $item]
+    c ox OnListEvent [j message -from ann@example.net {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:openpgp:0:public-keys { j #as-is $item } } }]
+    ::mf::pump
+}
+proc ::mf::listedFprs {} {
+    set list [lindex [dict get $::mf::Pep ann@example.net urn:xmpp:openpgp:0:public-keys] 1]
+    lsort [lmap m [xsearch $list public-keys-list pubkey-metadata -gather node] { xsearch $m -get @v4-fingerprint }]
+}
+
+test ox-another-clients-key-beside-ours-is-kept {
+    the list names ours and another client's newer key: nothing is published, both stay listed, status ready
+} {*}$::mf::common -body {
+    ::mf::up c
+    ::mf::keys
+    set ours [c ox fingerprint]
+    set x [string repeat CD 20]
+    ::mf::otherKeyEvent [list $ours 2000-01-01T00:00:00Z $x 2099-01-01T00:00:00Z]
+    list [expr {[::mf::listedFprs] eq [lsort [list $ours $x]]}] [dict get [c ox status] state]
+} -result {1 ready}
+
+test ox-our-key-off-the-list-goes-back-beside-the-others {
+    the list names only another client's key: ours is published again beside it, that key kept
+} {*}$::mf::common -body {
+    ::mf::up c
+    ::mf::keys
+    set ours [c ox fingerprint]
+    set x [string repeat CD 20]
+    ::mf::otherKeyEvent [list $x 2099-01-01T00:00:00Z]
+    list [expr {[::mf::listedFprs] eq [lsort [list $ours $x]]}] [dict get [c ox status] state]
+} -result {1 ready}
+
 test ox-ensure-refuses-a-second-key {
     a device without the secret whose PEP lists a key makes none: ensure is refused, status elsewhere
 } {*}$::mf::common -body {

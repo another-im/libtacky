@@ -178,6 +178,13 @@
   seated under the occupant's nick with 210; it took the new nick unseen
   by the others, sent under two nicks, and left the old one bound after
   both sessions were gone (lane FR-PLT).
+- OpenPGP (XEP-0373/0374): our public-keys list keeps the keys other
+  clients of the account put there (Gajim's, Profanity's) and is written
+  again only when ours is missing from it, beside theirs; a list whose
+  newest key was another client's was replaced with ours alone, and two
+  clients could republish against each other. A peer's every announced
+  key is read (at most 8): a message signed by any of them is signed by
+  that peer, and `ox send` encrypts to all of them (lane FR-PLT).
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
