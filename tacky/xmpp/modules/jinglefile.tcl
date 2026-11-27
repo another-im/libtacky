@@ -10,7 +10,7 @@
 # goes direct (message.tcl, DirectTarget: a one-to-one chat with a contact,
 # to the device `target` names -- XEP-0234 and a transport we share, and in
 # an OMEMO chat JET too (CanJet); never a room, an occupant, oneself or a
-# stranger; off from 2026-09-28 until 1.1.0) and calls `send` here; an offer that
+# stranger) and calls `send` here; an offer that
 # arrives becomes a message row (message.tcl, insert_p2p_offer) and a transfer
 # of the file module, whose `file <Update>` events, `file accept` and `file
 # decline` are the host's whole view of it. `-transport p2p|socks5|ibb`, `-peer`
@@ -174,8 +174,8 @@ tacky::type tacky_jinglefile {
     # clients that speak it -- Dino (AES_128_GCM_URI in its jet_omemo
     # plugin) and Conversations (Content.setSecurity, getSecurity) --
     # write and accept only this spelling: Dino answers ":0"
-    # feature-not-implemented, Conversations does not see the key at all
-    # (interop #9 P4). So a XEP-0396 offer is sent with it; on receipt
+    # feature-not-implemented, Conversations does not see the key at all.
+    # So a XEP-0396 offer is sent with it; on receipt
     # either spelling is taken (CipherKeyLen). JET-OMEMO 2 keeps ":0".
     typevariable JET_CIPHER_LEGACY urn:xmpp:ciphers:aes-128-gcm-nopadding
     typevariable JET_KEY_LEN 16
@@ -243,9 +243,8 @@ tacky::type tacky_jinglefile {
     # Kept for asking again and resuming (Request, MaybeKeepPartial).
     typevariable SENT_MAX     64
     # Offers received, kept so their file can be asked for again (Request).
-    # Each peer's offer added one and only a successful receive removed it,
-    # so declined, expired and failed ones stayed for ever, after their rows
-    # too (the audit of 2026-10-08, S30). The oldest rows' go first past
+    # Only a successful receive removes one, and declined, expired and
+    # failed ones stay after their rows, so the oldest rows' go first past
     # this; an offer that old is asked for again by an upload, not a
     # request. 128 is twice the sent side's, since a declined one is kept.
     typevariable OFFER_MAX    128
@@ -485,12 +484,11 @@ tacky::type tacky_jinglefile {
     # transport we can use -- and, with $encrypt (an OMEMO chat), JET with
     # a profile we both speak (CanJet) for a file no larger than JET_MAX,
     # since an encrypted chat never sends a file in the clear. Among those of
-    # one priority (since 1.2.21, lane DF of r14), the device someone is
+    # one priority, the device someone is
     # likeliest to be at, whose Accept is seen (TargetRank): available or
     # free for chat before away, dnd and xa; not idle before idle (XEP-0319),
     # and the more lately idle first; then the one that came online last
     # (presence order: a session left running somewhere came first).
-    # Before, a tie went to the first in presence order.
     method target {bare size {encrypt 0}} {
         set best ""
         set bestRank ""
@@ -996,7 +994,7 @@ tacky::type tacky_jinglefile {
         }
         # Taken past the cap: remembered now, so one refused with
         # resource-constraint (type wait) and sent again with its sid is no
-        # replay (the audit of 2026-10-26 #47).
+        # replay.
         $self SeenInitiate $sid $from
         # XEP-0234 §5: senders=responder asks us for a file we hold.
         if {[xsearch $content -get @senders] eq "responder"} {
@@ -1183,7 +1181,7 @@ tacky::type tacky_jinglefile {
             -transport [$self TransportName [dict get $s transport]] \
             -peer $from -total $size -sid $sid -message $ts -chat [dict get $s chat]]
         dict set Sessions $sid transfer_id $id
-        # Since 1.2.13 no offer is accepted by itself, whoever sent it and
+        # No offer is accepted by itself, whoever sent it and
         # whatever the autofetch policy says: the accept stands a transport
         # up (a data channel's ICE, SOCKS5 candidates and dials), which
         # tells the sender this device's addresses, so it is the user's tap
@@ -1252,8 +1250,8 @@ tacky::type tacky_jinglefile {
     # ours plus the slack): the session ends `timeout`, as the sender's
     # own clock would end it, never `decline`, so the sender sends the
     # file through the server (HandleSessionTerminate: `timeout` in state
-    # `offering` falls back) and our row says `expired` (r14 review M1:
-    # since 1.2.21 a decline here lost the file).
+    # `offering` falls back) and our row says `expired`: a decline here
+    # would lose the file.
     method OnOfferExpired {sid} {
         if {![dict exists $Sessions $sid]} return
         if {[dict get $Sessions $sid state] ne "offered"} return
@@ -1290,7 +1288,7 @@ tacky::type tacky_jinglefile {
         catch {tacky::clock after cancel [dict get $s offer_timer]}
         dict set Sessions $sid offer_timer ""
         dict set Sessions $sid state connecting
-        # The transfer is under way from the user's tap on (since 1.2.18):
+        # The transfer is under way from the user's tap on:
         # its <Update>s say `active`, not `offered`, so a host stops asking
         # for an accept. Every transport goes through here.
         $client file p2pState [dict get $s transfer_id] active
@@ -2643,7 +2641,7 @@ tacky::type tacky_jinglefile {
     # already named (DescriptionNode) or the request asked for
     # (HandleRequest), so the receiver has it in hand, verifies at its
     # last byte and may end the session before a checksum got there --
-    # which then drew an unknown-session error (interop, 2026-11-09). A
+    # which would then draw an unknown-session error. A
     # file we could not hash has none to send either.
     method SentEverything {sid} {
         catch {close $Fd($sid)}
@@ -2658,10 +2656,8 @@ tacky::type tacky_jinglefile {
 
     # The file is all written on the SOCKS5 stream: once the channel's
     # buffer is on the wire, our end of it is shut for writing, the end of
-    # the bytestream a proxy relays on (since 1.2.10). Prosody's
-    # mod_proxy65 kept the last bytes it read in its relay until the
-    # sender's side closed, and we closed only after DONE_GRACE_MS without
-    # the receiver's word, which never came (interop #29 wave 3, 0065-1).
+    # the bytestream a proxy relays on: Prosody's mod_proxy65 keeps the
+    # last bytes it read in its relay until the sender's side closes.
     # The receiver reads the bytes ahead of the end, and an end after the
     # last byte is no failure on either side (S5bReadable); the session
     # still waits for the receiver's word.
@@ -2682,9 +2678,8 @@ tacky::type tacky_jinglefile {
     # No word from the receiver within the grace: the transfer fails
     # `unconfirmed`, with no fallback to HTTP. The receiver takes a file
     # only once it verifies and then says so (<received/>, a success
-    # terminate), so silence is not a delivery -- it used to be reported
-    # `done`, a file the peer may never have kept (the audit of
-    # 2026-09-30). No upload follows, since the peer may hold the file
+    # terminate), so silence is not a delivery. No upload follows, since
+    # the peer may hold the file
     # after all; the user may send it again.
     method OnDoneGrace {sid} {
         if {![dict exists $Sessions $sid]} return
@@ -2733,9 +2728,7 @@ tacky::type tacky_jinglefile {
     }
 
     # The receiver has every byte. The file is taken only once it verifies
-    # (XEP-0234 §8, the audit of 2026-09-30: the checksum used to follow
-    # the last byte, so a mismatch was found after the file had been
-    # accepted and only logged): `verifying` until Verify says.
+    # (XEP-0234 §8): `verifying` until Verify says.
     method Complete {sid} {
         catch {close $Fd($sid)}
         unset -nocomplain Fd($sid)
@@ -2754,7 +2747,7 @@ tacky::type tacky_jinglefile {
     # and we hold, is checked when it lands (p2p_land), which is stronger.
     # A plain file with no hash we can compute -- none at all, or only in
     # functions we lack, which vouch for nothing more -- is kept, marked
-    # unverified (the user's call of 2026-10-01: some clients send none).
+    # unverified (some clients send none).
     method Verify {sid {final 0}} {
         set s [dict get $Sessions $sid]
         set hashes [concat [dict get $s offered_hashes] [dict get $s remote_hashes]]
@@ -2839,9 +2832,9 @@ tacky::type tacky_jinglefile {
     # success terminate ($peerEnded). The host hears `done` now either way;
     # after a <received/> the session waits in state `done` for the
     # receiver's terminate, which HandleSessionTerminate acks and tears
-    # down (XEP-0166 §6.7: tearing it down here had that terminate refused
-    # unknown-session -- interop 2026-11-07, XEP-0166 on all three
-    # servers), and OnTerminateWait ends it with ours when none comes.
+    # down (XEP-0166 §6.7: tearing it down here would have that terminate
+    # refused unknown-session), and OnTerminateWait ends it with ours when
+    # none comes.
     method Done {sid peerEnded} {
         set s [dict get $Sessions $sid]
         dict set Sessions $sid state done
@@ -3038,8 +3031,8 @@ tacky::type tacky_jinglefile {
     # server's proxy, which would learn ours. Our proxy candidate is
     # offered as ever, so a peer that dials it carries the file. With
     # `file_transfer_p2p` "0" the address is still learnt (for that rule)
-    # but no listener is opened and no direct candidate offered. "0" no
-    # longer keeps a file from going direct at all: since 1.1.0-rc3 it and
+    # but no listener is opened and no direct candidate offered. "0"
+    # does not keep a file from going direct at all: it and
     # unset both send direct only where the server takes no upload of the
     # file (message.tcl DirectTarget), and then without our listener --
     # the data channel and the peer's or the server's proxy candidates.
@@ -3469,10 +3462,8 @@ tacky::type tacky_jinglefile {
 
     # One chunk per writable event, with no more than S5B_BUFFERED waiting
     # in the channel's own buffer, which hands the socket S5B_WRITE bytes a
-    # write (since 1.2.10; the whole chunk before): Prosody's mod_proxy65
-    # reads a relayed stream 4096 bytes at a time (interop #29 wave 3,
-    # 0065-1 on Prosody, run 20261111-041442: one 7000-byte write stalled
-    # in its relay, 1000-byte ones crossed). What fixed the stall is the
+    # write: Prosody's mod_proxy65 reads a relayed stream 4096 bytes at
+    # a time. What ends a stall is the
     # end of the stream after the last byte (S5bHalfClose); the smaller
     # writes are the relay's own size.
     typevariable S5B_CHUNK 65536
@@ -3959,7 +3950,7 @@ tacky::type tacky_jinglefile {
 
     # A JET send's ciphertext, staged under the cache dir.
     # A piece at a time (media_encrypt_file): a 720 MB file is never held
-    # whole (the r12 round, forge #113).
+    # whole.
     method EncryptToCache {sid path key iv} {
         set dir [file join [$client file Root -cache-dir] attachments p2p]
         file mkdir $dir
@@ -3975,9 +3966,9 @@ tacky::type tacky_jinglefile {
     }
 
     # An offer of ours waiting for the receiver's answer: the offer
-    # timeout (since 1.2.21, libtacky #41: the connect timer's minute ran
-    # from the offer, and went on into the transport's retries while the
-    # receiver still showed Accept). Unanswered by then, the session is
+    # timeout, not the connect timer's minute, which would run on into
+    # the transport's retries while the receiver still shows Accept.
+    # Unanswered by then, the session is
     # ended `timeout`, which ends the receiver's offer (`expired`), and
     # the file goes by upload (OnUnanswered).
     method ArmOfferWait {sid} {
