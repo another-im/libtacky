@@ -944,9 +944,20 @@ test mlsc-mc-a-room-join-of-an-mls-channel-joins-its-group {a XEP-0045 join of a
         foreach w [$::_client conn get_written] {
             if {[dict get $w tag] eq "presence" && [string match $::CH/* [xsearch $w -get @to]]} { incr presences }
         }
+        # Joined: a room join again (the bookmark's autojoin at the next
+        # connect) commits nothing; nor after a leave.
+        set n [llength [mlsc_written commit $NS1]]
+        $::_client muc join -jid $CH -nick me
+        mlsc_settle
+        set again [expr {[llength [mlsc_written commit $NS1]] - $n}]
+        $::_client mls channel_leave -jid $CH
+        mlsc_settle
+        $::_client muc join -jid $CH -nick me
+        mlsc_settle
         catch {$::_client bus unsubscribe ::mc_probe}
-        list $presences $::mc_errors [expr {[$::_client bookmarks RoomState $CH] ne "error"}]
-    } -result {0 {} 1}
+        list $presences $::mc_errors [expr {[$::_client bookmarks RoomState $CH] ne "error"}] $again \
+            [dict get [mlsc_status] state] [expr {[llength [mlsc_written commit $NS1]] - $n}]
+    } -result {0 {} 1 0 left 0}
 
 test mlsc-mc-a-join-refused-with-mls-requires-joins-the-group {a channel not known as MLS yet (a fresh device) joined as a room: the service's not-acceptable with <requires/> naming only MLS, which we have, joins the group instead, and no muc <Error> reaches the host (lane MC)} \
     -constraints mls {*}$mlsc_env -body {

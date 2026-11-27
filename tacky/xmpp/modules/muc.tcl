@@ -1871,7 +1871,7 @@ tacky::type tacky_muc {
             if {![llength $missing] && [$client has mls]} {
                 jlog inform "muc join: $opts(-jid) is an MLS channel: its group is joined (mls channel_join), not the room"
                 catch {$client bookmarks ForgetRoomState $opts(-jid)}
-                if {[catch {$client mls channel_join -jid $opts(-jid)} err]} {
+                if {[catch {$self JoinMlsGroup $opts(-jid)} err]} {
                     jlog warn "muc join: $opts(-jid): its MLS group was not joined: $err"
                     if {$opts(-onerror) ne ""} { {*}$opts(-onerror) [join [list no_muc_face $err] \n] }
                     $self emit muc <Error> -jid $opts(-jid) -error feature-not-implemented -stanza ""
@@ -4933,7 +4933,7 @@ tacky::type tacky_muc {
             unset Rooms($roomJid)
             $self ForgetHidden $roomJid
             catch {$client bookmarks ForgetRoomState $roomJid}
-            if {[catch {$client mls channel_join -jid $roomJid} e]} {
+            if {[catch {$self JoinMlsGroup $roomJid} e]} {
                 jlog warn "muc: $roomJid: its MLS group was not joined: $e"
                 $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
             }
@@ -4994,6 +4994,21 @@ tacky::type tacky_muc {
 
         $self emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza
         $self ForgetHidden $roomJid
+    }
+
+    # The MLS channel C's group joined for a room join of it, unless this
+    # device is in it, on its way, or out by its own leave or the
+    # service's removal (a bookmark's autojoin at every connect must not
+    # commit again, nor undo a leave): only a channel not joined yet
+    # (off, none) or whose join failed.
+    method JoinMlsGroup {c} {
+        set st ""
+        catch {set st [dict get [$client mls channel_status -jid $c] state]}
+        if {$st ni {"" off none failed}} {
+            jlog debug "muc join: $c: its MLS group is $st here; left as it is"
+            return
+        }
+        $client mls channel_join -jid $c
     }
 
     # 1 when STANZA, a join's refusal, is a MUX channel's <requires/>
