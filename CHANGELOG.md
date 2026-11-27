@@ -106,6 +106,11 @@
 - A correction or a caption in the clear no longer rewrites an MLS row
   (`mls` joins omemo, matrix and openpgp there): one whose row named no
   sender fingerprint was applied, the padlock kept (lane FR-PLT).
+- A room message that marks no mention and says "@ann.bee", "@Ann-Marie"
+  or "@Ann Bee" with that occupant present no longer mentions "ann": the
+  longest present nick at an "@" is the one addressed ("@ann, hi" still
+  mentions ann). It alerted (and pushed, mentions-only rooms) for a message
+  to someone else (lane FR-PLT).
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its

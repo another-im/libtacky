@@ -170,6 +170,36 @@ test mentions-nick-in-text-counts-only-where-it-addresses-us \
         } { nick_addressed_in Max $body }
     } -result {1 1 1 1 0 0 0 0 0 0 0}
 
+# An "@nick" that is the start of a longer present nick written whole
+# names that occupant: the longest nick at the spot wins.
+test mentions-at-nick-is-the-longest-present-nick-at-its-spot \
+    {"@ann.bee", "@Ann-Marie", "@Ann Bee" with those occupants present name them, not ann; "@ann, hi", "@ann.bee" with no ann.bee present and "@ann @ann.bee" still name ann} \
+    -body {
+        set others {ann ann.bee Ann-Marie {Ann Bee} carol}
+        list [nick_addressed_in ann "@ann.bee can you look?" $others] \
+             [nick_addressed_in ann "@Ann-Marie ..." $others] \
+             [nick_addressed_in ann "@Ann Bee can you look?" $others] \
+             [nick_addressed_in ann "@ann, hi" $others] \
+             [nick_addressed_in ann "@ann.bee can you look?" {ann carol}] \
+             [nick_addressed_in ann "@ann.bee and @ann" $others] \
+             [nick_addressed_in ann "@ann.beetle" {ann ann.bee}]
+    } -result {0 0 0 1 1 1 1}
+
+test mentions-at-a-longer-occupant-nick-is-no-mention-of-us \
+    {in a room where ann.bee is present, a message that marks no mention and says "@ann.bee" does not mention us (ann); "@ann, hi" does} \
+    {*}$common -body {
+        mn_join room@muc.example.com ann
+        $::_client conn feed [j presence -from room@muc.example.com/ann.bee {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+        }]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice { j body -body "@ann.bee can you look?" }]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice { j body -body "@ann, hi" }]
+        lmap r [$::_client message messagestore rows room@muc.example.com?join] {
+            if {[dict get $r kind] ne "message"} continue
+            dict get $r mentions_me
+        }
+    } -result {0 1}
+
 test mentions-nick-in-text-beside-a-mention-of-another-is-none \
     {a room message that marks a mention of someone else does not mention us by our nick in its text; one that marks none does} \
     {*}$common -body {
