@@ -1509,8 +1509,7 @@ tacky::type tacky_tags {
             if {$has != [AsBool [dict get $filter unread]]} { return 0 }
         }
         if {[dict exists $filter muted]} {
-            set muted [expr {[dict exists $entry muted] && [AsBool [dict get $entry muted]]}]
-            if {$muted != [AsBool [dict get $filter muted]]} { return 0 }
+            if {[MutedNow $entry] != [AsBool [dict get $filter muted]]} { return 0 }
         }
         set listed [expr {[dict exists $filter chats] ? [dict get $filter chats] : {}}]
         if {$bare in $listed && [PickedOn $filter chat_accounts $bare $me]} { return 1 }
@@ -1608,6 +1607,17 @@ tacky::type tacky_tags {
         set accs [dict get $picks $bare]
         if {![llength $accs]} { return 1 }
         return [expr {$me in $accs}]
+    }
+
+    # Whether a row is muted now: its `muted`, unless its `muted_until`
+    # (chatlist, RFC 3339) has passed since the row was built -- the hosts
+    # read a row the same way.
+    proc MutedNow {entry} {
+        if {![dict exists $entry muted] || ![AsBool [dict get $entry muted]]} { return 0 }
+        set until [expr {[dict exists $entry muted_until] ? [dict get $entry muted_until] : ""}]
+        if {$until in {"" never}} { return 1 }
+        if {[catch {clock scan $until -format %Y-%m-%dT%H:%M:%SZ -gmt 1} at]} { return 1 }
+        expr {$at > [tacky::clock seconds]}
     }
 
     proc AsBool {value} {

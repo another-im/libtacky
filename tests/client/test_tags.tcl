@@ -1961,3 +1961,17 @@ test tags-notify-filters-carry-the-room {notifyFilters hands each workspace's ro
         tacky tags set -name Mixed -filter [list chats [list $DESK alice@example.com] notify mentions color teal]
         lmap {f n r} [tacky tags notifyFilters] { list $n $r }
     } -result [list [list none [list $acc $DESK]] {mentions {}}]
+
+test tags-muted-rule-reads-the-expiry {the muted rule takes a row muted for good or until a time still ahead, not one whose muted_until has passed since the row was built (as the hosts read it), nor an unmuted one} \
+    {*}$tags_env -body {
+        set past [clock format [expr {[clock seconds] - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set ahead [clock format [expr {[clock seconds] + 3600}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set rows [list \
+            {jid a@x kind chat unread 0 muted 1 muted_until never} \
+            {jid b@x kind chat unread 0 muted 1 muted_until {}} \
+            [list jid c@x kind chat unread 0 muted 1 muted_until $ahead] \
+            [list jid d@x kind chat unread 0 muted 1 muted_until $past] \
+            {jid e@x kind chat unread 0 muted 0 muted_until {}}]
+        list [lmap r $rows {::tacky_tags::Matches {muted 1} $acc $r}] \
+            [lmap r $rows {::tacky_tags::Matches {muted 0} $acc $r}]
+    } -result {{1 1 1 0 0} {0 0 0 1 1}}

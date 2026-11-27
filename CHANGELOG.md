@@ -7,6 +7,9 @@
   now applies that setting to every channel of the room in the push
   mute lists, as the app's own notices already did; channels the
   workspace held only through the room kept ringing by push.
+- A workspace's Muted rule no longer takes a chat whose timed mute has
+  run out while its row was not built again yet; the app already read
+  the row that way.
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node
