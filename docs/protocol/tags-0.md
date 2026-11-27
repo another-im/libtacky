@@ -231,7 +231,11 @@ and its rules:
 
 - `symbol` one glyph (at most 4 characters, no space); `color` one of
   `blue green teal purple pink red orange grey`; `notify` one of `all
-  mentions none` (applied by the host).
+  mentions none` (applied by the host). A workspace whose rules take
+  only the lobby or channels of one MUX room on one account, with no
+  `room_categories`, holds every channel of that room
+  (`tags.tcl:SingleMux`): its `notify` reaches each of them, in the host
+  and in the push mute lists.
 - `auto`: `account <acc>` or `room <acc> <room>`, bare lowercased JIDs:
   the workspace one per account or per MUX room joined that versions
   1.3.0-rc1..rc6 made by themselves (`tags ensure`), its id `t` and the
