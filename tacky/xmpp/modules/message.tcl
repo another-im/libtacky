@@ -10698,15 +10698,13 @@ tacky::type tacky_message {
     # The answer to OnReady's fetch of the whole node.
     method OnMdsItems {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            # No node yet (none of our devices ever published one), or no
-            # PEP to hold one: the node names no chat. A timeout says
-            # nothing.
-            foreach cond {item-not-found feature-not-implemented service-unavailable} {
-                if {[xsearch $stanza error $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""} {
-                    set MdsAnswered 1
-                    $self SeedReadPoints
-                    break
-                }
+            # No node yet (none of our devices ever published one), no PEP
+            # to hold one, or a node the server will not show us (forbidden,
+            # a fault of its own): the node names no chat we can know of.
+            # A timeout (the iq module's remote-server-timeout) says nothing.
+            if {[xsearch $stanza error remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas] eq ""} {
+                set MdsAnswered 1
+                $self SeedReadPoints
             }
             return
         }
