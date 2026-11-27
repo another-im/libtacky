@@ -500,14 +500,6 @@ tacky::type tacky_chatsync {
         return $ids
     }
 
-    method PinId {jid ts} {
-        set ids [$self RowIds $jid $ts]
-        if {![llength $ids]} {
-            return -code error -errorcode {CHATSYNC NO_ID} "the message at $ts in $jid has no id to pin it by"
-        }
-        lindex $ids 0
-    }
-
     # Every id pin $p of chat $jid names its message by: in a room its
     # `id` alone (RowIds).
     proc PinIds {jid p} {

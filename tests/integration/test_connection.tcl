@@ -11,9 +11,8 @@
 #     explicitly.
 #   - bareconn has no `write` method and there is no `::jab::header`: in bare
 #     mode Rust sends the stream header itself and hands the server's
-#     <features/> over as the first -onstanza stanza, right after -onready.
-#     -header-command is accepted but inert, so the onHeader callback and its
-#     variables are gone. barebones-int-002 therefore checks that the first
+#     <features/> over as the first -onstanza stanza, right after -onready;
+#     nothing in Tcl sees the header. barebones-int-002 therefore checks that the first
 #     stanza after ready is `features` (the stream is open and the server has
 #     answered our header), and -003 looks for the SASL mechanisms in that
 #     same stanza instead of waiting for a header first.

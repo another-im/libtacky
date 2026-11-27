@@ -1764,6 +1764,7 @@ dependencies = [
  "openmls_traits",
  "serde",
  "serde_json",
+ "tacky-mls",
  "tls_codec 0.4.2",
 ]
 

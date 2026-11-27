@@ -130,15 +130,8 @@ proc ::tacky::xmpp::otr::Fail {code msg} {
     return -code error -errorcode [list OTR $code] $msg
 }
 
-proc ::tacky::xmpp::otr::U16 {n} { binary format S $n }
 proc ::tacky::xmpp::otr::U32 {n} { binary format I $n }
 proc ::tacky::xmpp::otr::Data {bytes} { return [binary format I [string length $bytes]]$bytes }
-
-# An MPI of a big-endian magnitude.
-proc ::tacky::xmpp::otr::Mpi {magnitude} {
-    set m [string trimleft $magnitude \x00]
-    return [binary format I [string length $m]]$m
-}
 
 # A reader over bytes: a dict {b BYTES at N}. Each Read* returns the value
 # and advances, or raises {OTR PARSE} which the receive path catches.
@@ -189,15 +182,6 @@ proc ::tacky::xmpp::otr::Done {rd} {
 }
 proc ::tacky::xmpp::otr::Reader {bytes} {
     dict create b $bytes at 0
-}
-
-# Numeric comparison of two MPIs (length included, minimum-length), as the
-# spec compares public values: the longer is the greater.
-proc ::tacky::xmpp::otr::MpiCompare {a b} {
-    set la [string length $a]
-    set lb [string length $b]
-    if {$la != $lb} { return [expr {$la < $lb ? -1 : 1}] }
-    return [string compare $a $b]
 }
 
 # ---------------------------------------------------------------------------

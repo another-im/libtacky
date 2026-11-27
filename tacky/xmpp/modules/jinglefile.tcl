@@ -4091,9 +4091,6 @@ tacky::type tacky_jinglefile {
 
     # The live sessions, for the suites: sid -> dict.
     method sessions {} { return $Sessions }
-
-    # The XEP-0065 object (s5b.tcl), for the suites; "" without sockets.
-    method S5bObject {} { return $s5b }
 }
 
 # The url a directly transferred file is filed under: the sha-256 of its

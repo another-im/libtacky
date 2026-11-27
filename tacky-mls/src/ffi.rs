@@ -371,12 +371,6 @@ fn dispatch(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, Error> {
             let (commit, welcome, info) = device.commit_ds(arg(args, 1)?, &packages, &leaves)?;
             vec![commit, welcome.unwrap_or_default(), info]
         }
-        "commit_hostile" => {
-            // commit_hostile H GROUP gce|psk|swap:IDENTITY -> COMMIT GROUPINFO (tests only)
-            let what = std::str::from_utf8(arg(args, 2)?).map_err(|_| Error("not UTF-8".into()))?;
-            let (commit, info) = device.commit_hostile(arg(args, 1)?, what)?;
-            vec![commit, info]
-        }
         "discard_keeping" => {
             device.discard_keeping(arg(args, 1)?, args.get(2).is_some_and(|a| *a == b"1"))?;
             vec![]
