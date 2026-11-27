@@ -4312,6 +4312,18 @@ tacky::type tacky_message {
             set idArgs [list -own_id $ownId]
         }
         set ids [$self ExtractEnvelopeIds $stanza $chatJid {*}$idArgs]
+        # Ours with no id (a carbon of another client of the account that
+        # sends none): ours all the same, by its origin-id or its archive id
+        # as the archive's copy is (ExtractEnvelopeIds), else by an id minted
+        # here, so it is never filed as come to us -- an incoming row of our
+        # own words, and a notification for what we just sent elsewhere (the
+        # user, 2026-11-27).
+        if {$isOwn && [lindex $ids 1] eq ""} {
+            set own [lindex $ids 2]
+            if {$own eq "" && [lindex $ids 0] ne ""} { set own archive:[lindex $ids 0] }
+            if {$own eq ""} { set own own:[new_wire_id] }
+            lset ids 1 $own
+        }
         # Realtime data of a WebXDC app and a meeting invitation are told
         # only as they arrive, never from a stanza the server held (any
         # <delay/>).

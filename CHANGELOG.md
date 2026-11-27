@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Our own message from another device of ours that came with no id -- a
+  sent carbon with an origin-id alone, an archive id alone, or none -- is
+  ours (`is_outgoing` 1, never unread), as the archive's copy of one is
+  since lane MJ: it was filed as come to us, counted unread and alerted as
+  `notify <Notify>` with our own words the moment it was sent (lane PN).
 - A direct invitation of ours (`muc direct_invite`) that bounces -- from the
   invitee, or from the invitee's server when it cannot be reached over s2s
   (remote-server-timeout) -- is `muc <InviteFailed>` as a room's refusal of

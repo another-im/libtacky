@@ -221,6 +221,9 @@ USERS=(
   "stated:statedpass"
   "carba:carbapass"
   "carbb:carbbpass"
+  # test_own_notify.tcl: two devices of owna, owna writing to ownb.
+  "owna:ownapass"
+  "ownb:ownbpass"
   "delaya:delayapass"
   "delayb:delaybpass"
   # test_clock_skew.tcl: the device two minutes fast, on no other

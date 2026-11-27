@@ -585,6 +585,36 @@ test notify-grace-after-sent-carbon {a reply written on another device silences 
         list [notify_jids] [$::_client message messagestore unreadCount alice@example.com]
     } -result {{} 2}
 
+# Our own message from another device of ours, live as its sent carbon,
+# never alerts here and is filed as ours: with no id at all, or an
+# origin-id alone, too (the user, 2026-11-27: the connected phone rang for
+# what was just sent on another device). The grace period is off, so only
+# the row's direction keeps it quiet.
+foreach {name extra} {
+    no-id {}
+    origin-id-only {j origin-id -ns urn:xmpp:sid:0 -id o-1}
+    archive-id-only {j stanza-id -ns urn:xmpp:sid:0 -by user@test.example.com -id arch-1}
+} {
+    test notify-own-carbon-$name-is-ours-and-silent "a sent carbon of ours ($name) is an outgoing row and alerts nothing" \
+        {*}$notify_common -body [string map [list @EXTRA@ $extra] {
+            [$::_client cget -owner] setting set -key notify_grace_ms -value 0
+            $::_client conn feed [j message -type chat -from $::acc {
+                j sent -ns urn:xmpp:carbons:2 {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j message -type chat -from $::acc/desktop -to alice@example.com {
+                            j body -body "sent on the desktop"
+                            @EXTRA@
+                        }
+                    }
+                }
+            }]
+            list [notify_jids] \
+                [lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
+                    dict get $m is_outgoing
+                }] [$::_client message messagestore unreadCount alice@example.com]
+        }] -result {{} 1 0}
+}
+
 test notify-grace-any-chat {the grace period covers every chat of the account} \
     {*}$notify_common -body {
         notify_sent_elsewhere alice@example.com "busy here"
