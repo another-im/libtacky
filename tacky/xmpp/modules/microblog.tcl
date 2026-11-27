@@ -567,13 +567,11 @@ tacky::type tacky_microblog {
 
     # -- helpers ---------------------------------------------------------------
 
-    method Own {} { jid norm [jid bare [$client cget -jid]] }
-
     # The feed a call names: {service node}, our own microblog by default.
     method FeedOf {who args} {
         set service [string trim [dict getdef $args -jid ""]]
         if {$service eq ""} {
-            set service [$self Own]
+            set service [$client bare]
         } elseif {![jid valid $service] || [jid resource $service] ne ""} {
             error "microblog $who: not a bare JID: \"$service\""
         } else {
@@ -610,7 +608,7 @@ tacky::type tacky_microblog {
     }
 
     # The comments service of our posts: pubsub.<our domain> (XEP-0277 §6).
-    method CommentsService {} { return pubsub.[jid domain [$self Own]] }
+    method CommentsService {} { return pubsub.[jid domain [$client bare]] }
 
     # XEP-0470 §5.1: the attachments node of an item.
     proc AttachmentsNode {service node id} {
@@ -741,7 +739,7 @@ tacky::type tacky_microblog {
     # Whether $service's $node is a feed whose posts the store keeps: our
     # own, a contact's microblog, or one we follow.
     method StoreOk {service node} {
-        if {$service eq [$self Own]} { return 1 }
+        if {$service eq [$client bare]} { return 1 }
         if {$node eq $NS && [$self MayPublish $service]} { return 1 }
         expr {[$client pubsub subscribed $service $node] ne "-"}
     }
@@ -756,7 +754,7 @@ tacky::type tacky_microblog {
     method Keep {service node items} {
         set store [$client store]
         set acc [$client account_id]
-        set own [expr {$service eq [$self Own]}]
+        set own [expr {$service eq [$client bare]}]
         set ops {}
         set out {}
         foreach item $items {
@@ -965,7 +963,7 @@ tacky::type tacky_microblog {
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set go [mymethod PublishChecked $service $node $args $command $onerror]
         set pics [lmap u [dict getdef $args -enclosures {}] { if {$u eq ""} continue; set u }]
-        if {[llength $pics] || ($service eq [$self Own] && $node eq $NS)} {
+        if {[llength $pics] || ($service eq [$client bare] && $node eq $NS)} {
             {*}$go
             return
         }
@@ -1098,7 +1096,7 @@ tacky::type tacky_microblog {
     }
 
     method PublishEntry {service node id opts published comments command onerror} {
-        set me [$self Own]
+        set me [$client bare]
         set now [Now]
         if {$published eq ""} { set published $now }
         set links [list [dict create rel alternate href [microblog::item_uri $service $node $id]]]
@@ -1152,7 +1150,7 @@ tacky::type tacky_microblog {
     # conflict (the node is there) as made.
     method OnPostPublished {service node id access askFeed edit command given} {
         if {$given ne ""} { set id $given }
-        if {!$edit && $service eq [$self Own] && $node eq $NS} { $self FeedMeta $access }
+        if {!$edit && $service eq [$client bare] && $node eq $NS} { $self FeedMeta $access }
         set anode [AttachmentsNode $service $node $id]
         set uri [microblog::item_uri $service $node $id]
         if {$edit && [$client pubsub subscribed $service $anode] ne "-"} {
@@ -1200,7 +1198,7 @@ tacky::type tacky_microblog {
         set store [$client store]
         set acc [$client account_id]
         if {![catch {$store module_get_text $acc microblog feed_meta} done] && $done eq "1"} return
-        set me [$self Own]
+        set me [$client bare]
         $client pubsub Items $me $NS {} [list 0] \
             [mymethod OnFeedMetaRead $access] \
             [list apply {{self access msg} {
@@ -1215,7 +1213,7 @@ tacky::type tacky_microblog {
                 return
             }
         }
-        set me [$self Own]
+        set me [$client bare]
         set now [Now]
         set name [jid username $me]
         set feed [microblog::feed_node [dict create title "$name's microblog" \
@@ -1411,7 +1409,7 @@ tacky::type tacky_microblog {
     }
 
     method CommentOn {text command onerror post cservice cnode} {
-        set me [$self Own]
+        set me [$client bare]
         set now [Now]
         set cid [NewId]
         set entry [dict create atom_id "tag:[jid domain $me],[string range $now 0 9]:comments-$cid" \
@@ -1445,7 +1443,7 @@ tacky::type tacky_microblog {
 
     method subscribe {args} {
         lassign [$self FeedOf subscribe {*}$args] service node
-        if {$service eq [$self Own] && $node eq $NS} {
+        if {$service eq [$client bare] && $node eq $NS} {
             error "microblog subscribe: the account's own microblog comes unasked"
         }
         set command [dict getdef $args -command ""]
@@ -1510,7 +1508,7 @@ tacky::type tacky_microblog {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client microblog react \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
-        set me [$self Own]
+        set me [$client bare]
         set change [dict create]
         if {[dict exists $args -reactions]} { dict set change reactions $reactions }
         if {[dict exists $args -noticed]} { dict set change noticed [expr {[dict get $args -noticed] ? 1 : 0}] }
@@ -1524,7 +1522,7 @@ tacky::type tacky_microblog {
     # Our attachments item rebuilt: what we change set, every other child
     # (one this library does not know) kept as it was (§5.1).
     method OnOwnAttachments {service anode change command onerror page} {
-        set me [$self Own]
+        set me [$client bare]
         set old {}
         foreach i [dict get $page items] {
             if {[dict get $i id] ne $me || [dict get $i payload] eq ""} continue

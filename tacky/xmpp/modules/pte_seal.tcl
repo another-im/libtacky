@@ -326,7 +326,7 @@ tacky::type tacky_pte_seal {
         if {[catch {::xmpp::client::pte::unwrap $encNode} w]} {
             Refused "malformed PTE element: $w"
         }
-        set me [jid norm [jid bare [$client cget -jid]]]
+        set me [$client bare]
         if {[catch {jid norm [dict get $w by]} by] || $by ne $me} {
             Refused "published by another account"
         }
@@ -991,7 +991,7 @@ tacky::type tacky_pte_list {
     # desktop's 2.6 MB (2026-11-06), the trust list alone 47 KB each time.
     method OnTrustList {args} {
         if {!$Ready || !$Unread || $RereadToken ne "" || ![dict exists $args -jid]} return
-        if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
+        if {[jid norm [dict get $args -jid]] ne [$client bare]} return
         set RereadToken [tacky::clock after idle [mymethod Reread]]
     }
 

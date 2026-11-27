@@ -117,7 +117,6 @@ tacky::type tacky_schedule {
 
     method Db {} { [$client store] db }
     method Acc {} { $client account_id }
-    method OwnBare {} { jid norm [jid bare [$client cget -jid]] }
     method OwnDomain {} { jid domain [$client cget -jid] }
 
     # -- discovery -----------------------------------------------------------
@@ -943,7 +942,7 @@ tacky::type tacky_schedule {
     # saved), never as a message from one of our devices would be (the audit
     # of 2026-10-26, #1).
     method RowFromWire {chatJid oid msg} {
-        set own [$self OwnBare]
+        set own [$client bare]
         dict set msg ns jabber:client
         dict set msg attrs from $own
         set ts [expr {[string is wide -strict $oid] ? $oid : [tacky::clock microseconds]}]
@@ -980,7 +979,7 @@ tacky::type tacky_schedule {
         set to [xsearch $stanza -get @to]
         if {![jid valid $from] || ![jid valid $with] || [jid username $from] ne ""
                 || [jid resource $from] ne ""
-                || ($to ne "" && [jid norm [jid bare $to]] ne [$self OwnBare])} {
+                || ($to ne "" && [jid norm [jid bare $to]] ne [$client bare])} {
             jlog warn "schedule: a <changed/> from $from refused"
             return 1
         }

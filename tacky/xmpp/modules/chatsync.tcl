@@ -432,7 +432,7 @@ tacky::type tacky_chatsync {
     # its signer's key came in), so it is read again, once per turn.
     method OnTrustList {args} {
         if {$RereadToken ne "" || ![dict exists $args -jid]} return
-        if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
+        if {[jid norm [dict get $args -jid]] ne [$client bare]} return
         set RereadToken [tacky::clock after idle [mymethod Reread]]
     }
 

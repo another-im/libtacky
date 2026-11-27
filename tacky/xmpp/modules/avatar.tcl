@@ -506,7 +506,7 @@ tacky::type tacky_avatar {
                 [$self ErrorText $stanza "Avatar disable failed"]
             return
         }
-        $self Forget [jid norm [jid bare [$client cget -jid]]]
+        $self Forget [$client bare]
         if {!$ServerConvertsVCard} {
             $client vcard clear_photo
         } else {
@@ -1185,7 +1185,7 @@ tacky::type tacky_avatar {
         }
         set id avatar-[incr UrlSeq]-$hash
         dict set UrlRunning $id 1
-        set acc [jid norm [jid bare [$client cget -jid]]]
+        set acc [$client bare]
         if {[catch {
             [$client cget -owner] http download -id $id \
                 -url $url -acc $acc -auto 1 -from [jid bare $jid] -max_bytes $MaxBytes \

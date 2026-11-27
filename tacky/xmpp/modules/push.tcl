@@ -531,22 +531,10 @@ tacky::type tacky_push {
         $self WriteCallCopy
     }
 
-    # accounts.db and the account's id in it, or {} where there is none (a
-    # one-tier host, a test's client, a component).
-    method CallStore {} {
-        set cs ""
-        catch {set cs [$client cget -call-store]}
-        if {$cs eq ""} { return {} }
-        set acc ""
-        catch {set acc [::tacky::callinbox::call_account $cs [$client cget -jid]]}
-        if {$acc eq ""} { return {} }
-        list $cs $acc
-    }
-
     # The construction's read of accounts.db's copy (the constructor says
     # why): taken where it is, written out from the .aps where it is not.
     method AdoptCallCopy {} {
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         if {$Tier ne "call"} {
             catch {set KeptLists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
@@ -570,7 +558,7 @@ tacky::type tacky_push {
     }
 
     method WriteCallCopy {} {
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         if {[catch {
             $cs commit [list [::tacky::core::storage::op_module_put_text \
@@ -590,7 +578,7 @@ tacky::type tacky_push {
             if {[WantsLists $target]} { set want $lists; break }
         }
         if {$want eq $KeptLists} return
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         if {[catch {
             $cs commit [list [::tacky::core::storage::op_module_put_text \
@@ -605,7 +593,7 @@ tacky::type tacky_push {
     # The call tier's mute lists: those the full tier kept, else none.
     method CallTierLists {} {
         set lists ""
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs ne ""} {
             catch {set lists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
         }

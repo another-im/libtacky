@@ -404,7 +404,6 @@ tacky::type tacky_spaces {
     }
 
     method Service {} { return pubsub.[jid domain [$client cget -jid]] }
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
 
     method Pubsub {service iqtype payload command onerror fallback} {
         $client iq request -type $iqtype -to $service \
@@ -428,7 +427,7 @@ tacky::type tacky_spaces {
         if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "spaces: $text" }
     }
 
-    method Changed {} { $client emit spaces <Changed> -acc [$self Me] }
+    method Changed {} { $client emit spaces <Changed> -acc [$client bare] }
 
     # Notifications missed while away: the next list asks again, and each
     # room's claim is checked again.
@@ -854,7 +853,7 @@ tacky::type tacky_spaces {
     }
 
     method Subscribe {service node command onerror} {
-        set me [$self Me]
+        set me [$client bare]
         $self Pubsub $service set [j pubsub -ns $NS_PUBSUB {
             j subscribe -node $node -jid $me
         }] [mymethod OnSubscribed $command] $onerror "The space did not take us in"
@@ -898,7 +897,7 @@ tacky::type tacky_spaces {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client spaces leave $opts(-command) $opts(-onerror)]
         set r [::tacky::spaces::ref $opts(-jid)]
-        set me [$self Me]
+        set me [$client bare]
         set node [dict get $r node]
         set jid [::tacky::spaces::wire_jid [dict get $r service] $node]
         $self Pubsub [dict get $r service] set [j pubsub -ns $NS_PUBSUB {

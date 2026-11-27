@@ -97,6 +97,18 @@ proc ::tacky::callinbox::call_account {callStore jid} {
     $callStore account_find [jid norm [jid bare $jid]]
 }
 
+# {callStore accountId} of CLIENT: accounts.db and the account's id in it,
+# or {} where there is none (a one-tier host, a test's client, a component).
+proc ::tacky::callinbox::client_store {client} {
+    set cs ""
+    catch {set cs [$client cget -call-store]}
+    if {$cs eq ""} { return {} }
+    set acc ""
+    catch {set acc [call_account $cs [$client cget -jid]]}
+    if {$acc eq ""} { return {} }
+    list $cs $acc
+}
+
 # Make the account's pair if it has none, and write the public half to
 # accounts.db where it differs. CLIENT is a full client (its store the
 # account's .aps). Returns the public key, or "" when there is no accounts.db

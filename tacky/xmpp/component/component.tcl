@@ -43,22 +43,6 @@ namespace eval ::tacky::xmpp::component {
     variable State
     array set State {}
     variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
-    # RFC 6120 8.3.3: every defined stanza error condition and the type its
-    # section gives it, the default of `error` and `fail`.
-    variable Conditions {
-        bad-request modify          conflict cancel
-        feature-not-implemented cancel forbidden auth
-        gone cancel                 internal-server-error cancel
-        item-not-found cancel       jid-malformed modify
-        not-acceptable modify       not-allowed cancel
-        not-authorized auth         policy-violation modify
-        recipient-unavailable wait  redirect modify
-        registration-required auth  remote-server-not-found cancel
-        remote-server-timeout wait  resource-constraint wait
-        service-unavailable cancel  subscription-required auth
-        undefined-condition cancel  unexpected-request wait
-    }
-    variable ErrorTypes {auth cancel continue modify wait}
     # The stream errors that refuse the component while its stream is not
     # ready (the handshake): no redial fixes them.
     variable FATAL {not-authorized host-unknown}
@@ -1085,8 +1069,9 @@ proc ::tacky::xmpp::component::Respond {H request type payload} {
 }
 
 proc ::tacky::xmpp::component::ErrorArgs {condition args} {
-    variable ::tacky::xmpp::component::Conditions
-    variable ::tacky::xmpp::component::ErrorTypes
+    # RFC 6120 8.3.3's conditions and their types (fail.tcl).
+    variable ::tacky::xmpp::fail::Conditions
+    variable ::tacky::xmpp::fail::Types
     if {![dict exists $Conditions $condition]} {
         Arg "\"$condition\" is not a stanza error condition (RFC 6120 8.3.3)"
     }
@@ -1103,7 +1088,7 @@ proc ::tacky::xmpp::component::ErrorArgs {condition args} {
         }
     }
     if {$type eq ""} { set type [dict get $Conditions $condition] }
-    if {$type ni $ErrorTypes} { Arg "-type must be one of [join $ErrorTypes {, }], not \"$type\"" }
+    if {$type ni $Types} { Arg "-type must be one of [join $Types {, }], not \"$type\"" }
     if {$app ne "" && ([catch {dict size $app}] || ![dict exists $app tag])} {
         Arg "-app must be a node dict"
     }

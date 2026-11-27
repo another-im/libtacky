@@ -140,7 +140,7 @@ tacky::type tacky_nick {
             }
             return
         }
-        set jid [jid norm [jid bare [$client cget -jid]]]
+        set jid [$client bare]
         if {$nick eq ""} {
             $self Forget $jid
         } else {
@@ -230,7 +230,7 @@ tacky::type tacky_nick {
         set nick [CleanCarried $nick]
         set nick [string range $nick 0 [expr {$CarriedMax - 1}]]
         if {$nick eq ""} return
-        if {$jid eq [jid norm [jid bare [$client cget -jid]]]} return
+        if {$jid eq [$client bare]} return
         if {[$client roster nameOf $jid] ne ""} return
         if {$ts eq ""} { set ts [tacky::clock microseconds] }
         set at [expr {entier($ts) / 1000}]

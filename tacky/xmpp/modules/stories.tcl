@@ -324,8 +324,6 @@ tacky::type tacky_stories {
         if {$command ne ""} { {*}$command $value }
     }
 
-    method Own {} { jid norm [jid bare [$client cget -jid]] }
-
     method MayPublish {bare} {
         if {![catch {$client roster itemOf $bare} item] && $item ne ""} { return 1 }
         expr {[$client pubsub subscribed $bare $NS] ne "-"}
@@ -348,7 +346,7 @@ tacky::type tacky_stories {
         set published [expr {$published eq "" ? [Now] : min($published / 1000000, [Now])}]
         if {$lifetime eq ""} { set lifetime $::stories::DefaultExpire }
         set expires [expr {$published + $lifetime}]
-        if {[dict exists $Own $id] && $jid eq [$self Own]} { set expires [dict get $Own $id] }
+        if {[dict exists $Own $id] && $jid eq [$client bare]} { set expires [dict get $Own $id] }
         dict create id $id jid $jid url [dict get $s url] mime [dict get $s mime] \
             caption [string range [dict get $s caption] 0 $MaxCaption-1] \
             published $published expires $expires \
@@ -456,7 +454,7 @@ tacky::type tacky_stories {
         $self Load
         set id [binary encode hex [::tacky::crypto::random 12]]
         set now [Now]
-        set me [$self Own]
+        set me [$client bare]
         set entry [stories::entry_node [dict create url $url \
             mime [attachment_mime [file tail $path]] caption $caption \
             atom_id "tag:[jid domain $me],[clock format $now -format %Y-%m-%d -gmt 1]:stories-$id" \
@@ -505,7 +503,7 @@ tacky::type tacky_stories {
     }
 
     method Retract {id command onerror} {
-        $client pubsub Retract [$self Own] $NS $id true \
+        $client pubsub Retract [$client bare] $NS $id true \
             [mymethod OnRetracted $id $command] \
             [list apply {{self id command onerror msg} {
                 # Gone already (another device, the server's item_expire).
@@ -599,8 +597,8 @@ tacky::type tacky_stories {
             $self Prune
             set out [dict values $Seen]
             # Our own, as we published them, read from our node.
-            $client pubsub Items [$self Own] $NS {} {} \
-                [mymethod Lifetime OnListed [$self Own] $out $command] \
+            $client pubsub Items [$client bare] $NS {} {} \
+                [mymethod Lifetime OnListed [$client bare] $out $command] \
                 [list apply {{self out command msg} { $self OnListed "" $out $command {items {}} }} \
                     $self $out $command]
             return
@@ -637,7 +635,7 @@ tacky::type tacky_stories {
             set s [$self StoryOf $who $item $lifetime]
             if {$s eq "" || [dict get $s expires] <= $now} continue
             lappend out $s
-            if {$who ne [$self Own]} {
+            if {$who ne [$client bare]} {
                 set key [list $who [dict get $s id]]
                 if {![dict exists $Seen $key]} { dict set fresh $key 1 }
                 dict set Seen $key $s
@@ -660,7 +658,7 @@ tacky::type tacky_stories {
         set at [expr {[Now] + $MaxExpire}]
         if {[dict exists $Seen $key]} {
             set at [dict get $Seen $key expires]
-        } elseif {[lindex $key 0] eq [$self Own] && [dict exists $Own $id]} {
+        } elseif {[lindex $key 0] eq [$client bare] && [dict exists $Own $id]} {
             set at [dict get $Own $id]
         }
         set had [dict exists $Viewed $key]
@@ -718,7 +716,7 @@ tacky::type tacky_stories {
     method OnItems {from items lifetime} {
         catch {$client pte_seal want stories-viewed}
         set now [Now]
-        set own [expr {$from eq [$self Own]}]
+        set own [expr {$from eq [$client bare]}]
         set told {}
         set fresh {}
         set dirty 0
