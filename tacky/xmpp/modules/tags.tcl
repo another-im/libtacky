@@ -169,7 +169,9 @@ package require sha1
 # shows one list, every chat, and no workspace UI; the workspaces stay in
 # the list and come back when it is turned on. Until a device sets it, it
 # reads on while the list has a workspace the user made (not Default, not
-# an older version's own), off otherwise; the user's removal of the last
+# an older version's own, kept by `migrate` or not) with a colour or a
+# symbol, which a 1.3 host's editor gives and an older version's tag
+# (0.8's) lacks; off otherwise; the user's removal of the last
 # such workspace while it reads on sets it on, so the rail stays. A
 # version before 1.3.0-rc7 drops the element when it saves the list; the
 # devices of this version keep it through the merge.
@@ -520,6 +522,11 @@ tacky::type tacky_tags {
         return t[string range [::sha1::sha1 -hex default] 0 7]
     }
 
+    # The id an older version gave its own workspace of auto key $key.
+    proc AutoId {key} {
+        return t[string range [::sha1::sha1 -hex $key] 0 7]
+    }
+
     # A host of workspaces is here (every `workspaces` verb, before it
     # runs): the first time on this installation Default is made and kept
     # from then on (the module header).
@@ -539,11 +546,21 @@ tacky::type tacky_tags {
 
     # -- the Workspaces switch (since 1.3.0-rc7) ------------------------
 
-    # Whether the list has a workspace the user made: not Default, not one
-    # an older version made by itself (`auto`).
+    # Whether the list has a workspace the user made as a workspace: not
+    # Default, not one an older version made by itself (`auto`, or `migrate`
+    # made it ordinary: its id is a gone key's), and with a colour or a
+    # symbol (since 1.3.0-rc7; the user, 2026-11-28: a 0.8 upgrade starts
+    # off). A workspace editor gives every workspace a colour; a tag of a
+    # version before 1.3.0-rc1 (0.8's tags) can carry neither, and
+    # nothing gives it one but the user's own edit.
     method UserMade {} {
+        set older [lmap k $Gone { AutoId $k }]
         foreach t $Custom {
-            if {![dict exists $t filter auto]} { return 1 }
+            set f [dict get $t filter]
+            if {[dict exists $f auto] || [dict get $t id] in $older} continue
+            foreach key {color symbol} {
+                if {[dict exists $f $key] && [dict get $f $key] ne ""} { return 1 }
+            }
         }
         return 0
     }

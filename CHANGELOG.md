@@ -77,7 +77,9 @@
   (and the unreleased `auto` switch with `<auto_workspaces/>` and
   `<back/>`). New `workspaces enabled ?-on B?`: the one Workspaces switch,
   synced beside the tags as `<switch/>`, newest choice winning; never set,
-  it reads on while the list has a workspace the user made, else off; off,
+  it reads on while the list has a workspace the user made with a colour
+  or a symbol (an older version's own, kept by `migrate` or not, and 0.8's
+  tags do not count: an upgrade from 0.8 starts off), else off; off,
   no workspace's notification setting goes into the push mute lists. New
   `workspaces migrate -remove L -keep L`: the workspaces an older version
   made by itself (`auto` room or account) that the host judged untouched

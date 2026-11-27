@@ -373,8 +373,8 @@ test push-mute-a-workspace-set-to-off-mutes-its-chats-by-push \
         mute_contact carol@example.com
         $::_client notify set -chat bob@example.com -muted 0
         $::_client bookmarks item -jid quiet@conf.example.com -nick me
-        tacky tags set -name Quiet -filter {chats {alice@example.com bob@example.com quiet@conf.example.com} notify none}
-        tacky tags set -name Loud -filter {chats {carol@example.com} notify all}
+        tacky tags set -name Quiet -filter {chats {alice@example.com bob@example.com quiet@conf.example.com} notify none color teal}
+        tacky tags set -name Loud -filter {chats {carol@example.com} notify all color teal}
         $::_client conn clear
         apush_target tok
         lassign [lindex [mute_enables] end] node fields
@@ -385,7 +385,7 @@ test push-mute-workspaces-off-mutes-nothing-by-workspace \
     {with the Workspaces switch off (since 1.3.0-rc7) no workspace's notification setting goes into the push lists} \
     {*}$mute_common -body {
         mute_contact alice@example.com
-        tacky tags set -name Quiet -filter {chats {alice@example.com} notify none}
+        tacky tags set -name Quiet -filter {chats {alice@example.com} notify none color teal}
         tacky workspaces enabled -on 0
         $::_client conn clear
         apush_target tok
@@ -397,19 +397,19 @@ test push-mute-a-workspace-setting-changed-enables-the-target-again \
     {a workspace's notification setting changed (here, or from another device) has the apush target enabled again with the new lists, once} \
     {*}$mute_common -body {
         mute_contact alice@example.com
-        set id [dict get [tacky tags set -name W -filter {chats {alice@example.com}}] id]
+        set id [dict get [tacky tags set -name W -filter {chats {alice@example.com} color teal}] id]
         apush_target tok
         $::_client conn clear
-        tacky tags set -id $id -name W -filter {chats {alice@example.com} notify none}
+        tacky tags set -id $id -name W -filter {chats {alice@example.com} notify none color teal}
         mute_await 1 "the Off setting"
         mute_quiet
         set first [mute_enables]
         $::_client conn clear
-        tacky tags set -id $id -name W -filter {chats {alice@example.com} notify mentions}
+        tacky tags set -id $id -name W -filter {chats {alice@example.com} notify mentions color teal}
         mute_quiet
         set second [mute_enables]
         $::_client conn clear
-        tacky tags set -id $id -name W -filter {chats {alice@example.com}}
+        tacky tags set -id $id -name W -filter {chats {alice@example.com} color teal}
         mute_await 1 "the setting gone"
         lassign [lindex [mute_enables] end] node fields
         list [llength $first] [mute_field [lindex $first 0 1] apushMuted] [llength $second] [mute_field $fields apushMuted]
