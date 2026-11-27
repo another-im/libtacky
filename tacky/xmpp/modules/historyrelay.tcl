@@ -233,6 +233,21 @@ tacky::type tacky_historyrelay {
 
     proc Key {chat id origin} { list $chat $id $origin }
 
+    # 1 when $row's sender is the one a message was asked by ($sender:
+    # {from_jid from_resource occupant_id} as it came here): the same JID
+    # and, in a room, the same occupant id when both have one, else the
+    # same nick. A room message whose occupant was not kept here matches
+    # nothing.
+    proc SameSender {sender row} {
+        lassign $sender from resource occupant
+        if {[catch {expr {[jid norm [jid bare $from]] eq [jid norm [jid bare [dict get $row from_jid]]]}} same]
+                || !$same} { return 0 }
+        set theirs [dict getdef $row occupant_id ""]
+        if {$occupant ne "" && $theirs ne ""} { return [expr {$occupant eq $theirs}] }
+        if {$resource eq ""} { return 0 }
+        expr {$resource eq [dict getdef $row from_resource ""]}
+    }
+
     # 1 for the answer the iq module gives a request nobody answered in
     # time (remote-server-timeout), as a server also says of a resource
     # that did not answer.
@@ -730,10 +745,12 @@ tacky::type tacky_historyrelay {
             $self Drop $jid
             return
         }
+        # Each key names the sender its message came from: {from_jid
+        # from_resource occupant_id}.
         set asked {}
         foreach m $wanted {
             lassign $m chat id origin
-            dict set asked [Key $chat $id $origin] 1
+            dict set asked [Key $chat $id $origin] [lrange $m 3 5]
         }
         set Out [dict create rid $rid jid $jid device $dev asked $asked secret $secret channel $channel]
         # Asked now, whatever comes of it: the same question is not put to
@@ -817,6 +834,12 @@ tacky::type tacky_historyrelay {
             }
             if {$hit eq ""} continue
             dict set answered $hit 1
+            # Another account's device fills a message only under the
+            # sender it came from here: one naming another is dropped.
+            if {$channel ne "" && ![SameSender [dict get $asked $hit] $row]} {
+                jlog warn "historyrelay: $jid answered $chat [dict get $row server_id] under another sender; not kept"
+                continue
+            }
             lappend rows $row
         }
         xsearch $doc missing -script m {

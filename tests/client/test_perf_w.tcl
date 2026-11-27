@@ -135,7 +135,7 @@ test perf-w-unreadable-list-reads-the-placeholders-not-the-account \
         set got x
         set cost [pw_flat {pw_fill other$n@example.com $n} { set got [store unreadableList 10] }]
         list $cost $got
-    } -result {flat {{bob@example.com bob@example.com-s2 bob@example.com-o2 bob@example.com} {bob@example.com bob@example.com-s1 bob@example.com-o1 bob@example.com} {bob@example.com bob@example.com-s0 bob@example.com-o0 bob@example.com}}}
+    } -result {flat {{bob@example.com bob@example.com-s2 bob@example.com-o2 bob@example.com {} {}} {bob@example.com bob@example.com-s1 bob@example.com-o1 bob@example.com {} {}} {bob@example.com bob@example.com-s0 bob@example.com-o0 bob@example.com {} {}}}}
 
 # W03 TidyRoomChats' candidates
 
