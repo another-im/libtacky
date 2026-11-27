@@ -532,12 +532,16 @@ tacky::type tacky_muxvoice {
         if {$now} {
             $self UseKey $jid $index
         } else {
-            tacky::clock after [V USE_DELAY_MS] [list catch [mymethod UseKey $jid $index]]
+            tacky::clock after [V USE_DELAY_MS] [list catch [mymethod UseKey $jid $index $key]]
         }
     }
 
-    method UseKey {jid index} {
+    # KEY (a delayed use's): taken only while it is still our key at INDEX,
+    # so a rotation's timer outliving a rejoin, whose keys start again, is
+    # nothing.
+    method UseKey {jid index {key ""}} {
         if {![dict exists $Sess $jid]} return
+        if {$key ne "" && [dict getdef [dict get $Sess $jid keys] $index ""] ne $key} return
         dict set Sess $jid key_index $index
         $self E2ee use_key $jid [$self SelfId $jid] $index
     }
@@ -553,7 +557,18 @@ tacky::type tacky_muxvoice {
             return
         }
         if {[catch {$client mls SendFrameKey $jid [$self SelfId $jid] $index $key} err]} {
-            jlog warn "muxvoice: $jid: our frame key $index was not sent: $err"
+            # The group not ready (rejoining after a reconnect): sent once
+            # it is, while it is still our newest key.
+            jlog warn "muxvoice: $jid: our frame key $index was not sent: $err; again once the group is ready"
+            catch {$client mls VoiceGroup $jid [mymethod ResendKey $jid $index $key]}
+        }
+    }
+
+    method ResendKey {jid index key ok} {
+        if {!$ok || ![dict exists $Sess $jid] || [dict getdef [dict get $Sess $jid] key_last -1] != $index
+                || [dict getdef [dict get $Sess $jid keys] $index ""] ne $key} return
+        if {[catch {$client mls SendFrameKey $jid [$self SelfId $jid] $index $key} err]} {
+            jlog warn "muxvoice: $jid: our frame key $index was not sent again: $err"
         }
     }
 
@@ -576,7 +591,9 @@ tacky::type tacky_muxvoice {
     }
 
     # The voice channel's group changed (mls-1 §12.2): someone added, our
-    # current key again; someone removed, a new key at index + 1.
+    # newest key again (a rotation's, while it waits to be taken: the one
+    # we encrypt under a moment later); someone removed, a new key at
+    # index + 1.
     method OnGroupChange {jid added removed} {
         if {![dict exists $Sess $jid] || [dict get $Sess $jid e2ee] in {"" none}} return
         set index [dict get $Sess $jid key_index]
@@ -584,7 +601,7 @@ tacky::type tacky_muxvoice {
         if {$removed > 0} {
             $self NewKey $jid [expr {$index + 1}]
         } elseif {$added > 0} {
-            $self SendKey $jid $index
+            $self SendKey $jid [dict getdef [dict get $Sess $jid] key_last $index]
         }
     }
 
@@ -664,10 +681,18 @@ tacky::type tacky_muxvoice {
                 jlog warn "muxvoice: $jid: our frame key $index not sealed to $k: $w"
                 continue
             }
-            lappend out $k $w
-            dict set Sess $jid sent_to $k [list $theirs $index]
+            lappend out [list $k $theirs] $w
         }
+        # With the stream down nothing goes, and nothing is marked sent:
+        # the next PairwiseSync (OnReady's Fetch) seals it again.
         if {![llength $out] || ![$client iq IsLive]} return
+        set sealed {}
+        foreach {kt w} $out {
+            lassign $kt k theirs
+            dict set Sess $jid sent_to $k [list $theirs $index]
+            lappend sealed $k $w
+        }
+        set out $sealed
         set n [V KEYS_PER_IQ]
         for {set i 0} {$i < [llength $out]} {incr i [expr {2 * $n}]} {
             set part [lrange $out $i [expr {$i + 2 * $n - 1}]]

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- MUX voice frame keys: a member added to an MLS voice channel while our
+  new key after a removal waits its second gets that new key, not only
+  the one we were about to drop, so it hears us after the switch; a
+  pairwise key made while the XMPP stream is down is no longer counted as
+  sent, and goes out at the next sync once the stream is back; a key the
+  voice channel's MLS group could not take (not ready, rejoining) is sent
+  once the group is ready again; a rotation's delayed switch that outlives
+  a full rejoin no longer moves the new session to a key it never made.
+  Each left the others unable to decrypt us until the next membership
+  change.
+
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node

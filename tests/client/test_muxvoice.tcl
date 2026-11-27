@@ -1143,7 +1143,10 @@ tacky::type::method tacky_mls VoiceGroup {c command} {
     if {![info exists ::vk(ready)]} { after 0 [list {*}$command 0]; return }
     after 0 [list {*}$command $::vk(ready)]
 }
-tacky::type::method tacky_mls SendFrameKey {c identity index key} { lappend ::vk(sent) [list $c $identity $index [string length $key]] }
+tacky::type::method tacky_mls SendFrameKey {c identity index key} {
+    if {[info exists ::vk(down)]} { error "the voice channel's group is not ready" }
+    lappend ::vk(sent) [list $c $identity $index [string length $key]]
+}
 tacky::type::method tacky_mls channel_leave {args} { lappend ::vk(left) [dict get $args -jid]; return "" }
 tacky::type::method tacky_muxvoice FrameCapable {} { expr {[info exists ::vk(ready)]} }
 namespace eval ::tacky::media::e2ee {}
@@ -1414,5 +1417,84 @@ test muxvoice-a-pairwise-answer-saying-none-is-a-downgrade-and-refused \
         vk_cleanup
         set r
     } -result {no-e2ee 0 0 no-e2ee 0}
+
+# A leaf removed (NewKey index+1 pending USE_DELAY_MS) and, within
+# that second, one added: the newcomer must get the key we are about to
+# use (key_last), not only the one we use now, which we drop a second later.
+test muxvoice-a-leaf-added-while-a-rotation-is-pending-gets-the-new-key \
+    {removal (new key 1 sent, taken in 1 s), then an add before it is taken: the key sent for the add is 1} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        c muxvoice OnGroupChange $VC 0 1
+        c muxvoice OnGroupChange $VC 1 0
+        set r [lmap e $::vk(sent) { lindex $e 2 }]
+        after 1100 {set ::vk(t) 1}
+        vwait ::vk(t)
+        lappend r [dict get [c mls voice_keys -jid $VC] index]
+        vk_cleanup
+        set r
+    } -result {0 1 1 1}
+
+# A pairwise rotation while the XMPP stream is down: no <keys/> can
+# go, yet sent_to is marked; once the stream is back (PairwiseSync, as
+# OnReady -> Fetch -> Moved runs it) bob must get our key 1.
+test muxvoice-a-pairwise-key-made-while-the-stream-is-down-is-sent-once-it-is-up \
+    {NewKey 1 while iq IsLive is 0 sends nothing; the next PairwiseSync with the stream up seals key 1 to bob} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        set before [lmap g [pk_got occ-bob] { lindex $g 0 }]
+        set ::iq_live [info class definition ::iq IsLive]
+        oo::define ::iq method IsLive -export {} { return 0 }
+        try {
+            c muxvoice NewKey $VC 1
+            pump
+        } finally {
+            oo::define ::iq method IsLive -export {*}$::iq_live
+        }
+        set down [lmap g [pk_got occ-bob] { lindex $g 0 }]
+        c muxvoice PairwiseSync $VC
+        pump
+        set up [lmap g [pk_got occ-bob] { lindex $g 0 }]
+        vk_cleanup
+        list $before $down $up
+    } -result {0 0 {0 1}}
+
+# A rotation while the voice channel's group is not ready (rejoining
+# after a reconnect): the key is sent once the group is.
+test muxvoice-a-key-the-group-could-not-take-is-sent-once-it-is-ready \
+    {NewKey 1 while SendFrameKey fails (the group not ready): nothing sent then; the group ready again (VoiceGroup's answer), key 1 goes out once} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        set ::vk(down) 1
+        c muxvoice OnGroupChange $VC 0 1
+        set r [list [lmap e $::vk(sent) { lindex $e 2 }]]
+        unset ::vk(down)
+        pump
+        lappend r [lmap e $::vk(sent) { lindex $e 2 }]
+        vk_cleanup
+        set r
+    } -result {0 {0 1}}
+
+# A rotation's delayed use outliving a full rejoin (the SFU's RECONNECT
+# within USE_DELAY_MS): the new session's key 0 stays in use.
+test muxvoice-a-rotation-timer-outliving-a-rejoin-changes-nothing \
+    {NewKey 3 (taken in 1 s), then a RECONNECT and the new JoinResponse (key 0 at once): a second later our key is still 0} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        c muxvoice NewKey $VC 3
+        ::vc::sfu [dict create type Leave action RECONNECT]
+        pump
+        ::vc::sfu [dict create type Joined sid PA-me identity $ME ice_servers {} participants {}]
+        set r [list [dict get [c mls voice_keys -jid $VC] index]]
+        after 1100 {set ::vk(t) 1}
+        vwait ::vk(t)
+        lappend r [dict get [c mls voice_keys -jid $VC] index]
+        vk_cleanup
+        set r
+    } -result {0 0}
 
 cleanupTests
