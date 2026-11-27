@@ -73,7 +73,7 @@ proc cs_opened {o} {
 proc cs_chats {node} {
     lmap c [dict get $node children] {
         set out [list [xsearch $c -get @jid]]
-        foreach k {wallpaper accent dim blur color label} {
+        foreach k {wallpaper accent dim blur color label publish look} {
             set v [xsearch $c -get @$k]
             if {$v ne ""} { lappend out $k=$v }
         }
@@ -472,6 +472,92 @@ test chatstyle-account-label-synced {the label goes to the node on the default e
         ::drafts_h::settle $acc
         list $sent $got [$::_client chats styles]
     } -result {{{{} label=Home}} {{jid {} accent #000 label Office} {jid bob@example.com wallpaper plain}} {}}
+
+test chatstyle-account-publish {the account's default keeps the publish flag beside its accent and background: 1 sets it, 0 or empty drops it, refused on a chat and when no boolean; only the flag goes to the node (no profile style is published)} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        cs_roster alice@example.com
+        $::_client chats set_style -color #f5a9d0 -wallpaper plain -publish 1
+        ::drafts_h::settle $acc
+        set one [$::_client chats style]
+        set sent [cs_chats [cs_opened $other]]
+        set profile [cs_on_wire https://ns.another.im/profile-style/0]
+        $::_client chats set_style -publish 0
+        set two [$::_client chats style]
+        $::_client chats set_style -publish 1
+        $::_client chats set_style -publish ""
+        set three [$::_client chats style]
+        set errs {}
+        foreach call {{-jid alice@example.com -publish 1} {-publish maybe}} {
+            catch {$::_client chats set_style {*}$call} e
+            lappend errs $e
+        }
+        list $one $sent $profile $two $three $errs [$::_client chats style -jid alice@example.com]
+    } -result {{wallpaper plain color #f5a9d0 publish 1} {{{} wallpaper=plain color=#f5a9d0 publish=1}} 0 {wallpaper plain color #f5a9d0} {wallpaper plain color #f5a9d0} {{publish is the account's, not a chat's: give no -jid} {publish is 0 or 1, not "maybe"}} {}}
+
+test chatstyle-account-background-picture {the account's default takes a picture as a chat does: its background, up encrypted to the personal storage, the url in the default entry} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        cs_services
+        cs_set -image [cs_picture bg.png]
+        cs_pump
+        ::drafts_h::settle $acc
+        set st [$::_client chats style]
+        list $::cs_err [dict get $st wallpaper] [dict get $st image type] [cs_chats [cs_opened $other]]
+    } -result {NONE image image/png {{{} wallpaper=image image=image/png}}}
+
+test chatstyle-chat-look {a chat keeps its look (theirs, default or own): set, changed, dropped by empty; refused on the account's default, out of its set, and theirs on a room or a room's private chat (default and own taken there)} \
+    {*}$cs_env -body {
+        cs_roster alice@example.com
+        $::_client chats set_style -jid alice@example.com -look own -accent #80CBC4
+        set one [$::_client chats style -jid alice@example.com]
+        $::_client chats set_style -jid alice@example.com -look default
+        set two [$::_client chats style -jid alice@example.com]
+        $::_client chats set_style -jid alice@example.com -look ""
+        set three [$::_client chats style -jid alice@example.com]
+        $::_client chats set_style -jid room@conf.example.com?join -look own
+        $::_client chats set_style -jid room@conf.example.com/nick -look default
+        set errs {}
+        foreach call {{-look own} {-jid alice@example.com -look mine} {-jid room@conf.example.com?join -look theirs} {-jid room@conf.example.com/nick -look theirs}} {
+            catch {$::_client chats set_style {*}$call} e
+            lappend errs $e
+        }
+        list $one $two $three [$::_client chats style] [$::_client chats style -jid room@conf.example.com?join] \
+            [$::_client chats style -jid room@conf.example.com/nick] $errs
+    } -result {{accent #80cbc4 look own} {accent #80cbc4 look default} {accent #80cbc4} {} {look own} {look default} {{look is a chat's, not the account's: give -jid} {the look is theirs, default or own, not "mine"} {a room has no look of its own to take: theirs is for a one-to-one chat} {a room has no look of its own to take: theirs is for a one-to-one chat}}}
+
+test chatstyle-look-only-entry {an entry holding only a look is an entry: kept, on the row, counted in the 500, sealed to the node and read back from another device's list; a look on the default, theirs on a room and a look out of its set are left out on read} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        cs_roster bob@example.com
+        $::_client chats set_style -jid bob@example.com -look theirs
+        ::drafts_h::settle $acc
+        set sent [cs_chats [cs_opened $other]]
+        set row [cs_row_style bob@example.com]
+        set listed [$::_client chats styles]
+        $::_client conn clear
+        set ts [expr {[cs_ts] + 5000000}]
+        set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE {
+            j chat -jid bob@example.com -look default
+            j chat -jid cy@example.com -look own -publish 1
+            j chat -jid dee@example.com -look sideways
+            j chat -jid room@conf.example.com?join -look theirs
+            j chat -jid room2@conf.example.com?join -look own
+            j chat -look own -color #123 -publish 1
+        }]]
+        cs_event [cs_from_other $other $ts $xml]
+        ::drafts_h::settle $acc
+        list $sent $row $listed [$::_client chats styles] [cs_publishes] [llength [cs_told]]
+    } -result {{{bob@example.com look=theirs}} {look theirs} {{jid bob@example.com look theirs}} {{jid {} color #123 publish 1} {jid bob@example.com look default} {jid cy@example.com look own} {jid room2@conf.example.com?join look own}} 0 1}
+
+test chatstyle-look-only-counted {an entry holding only a look counts among the 500 chats with a style of their own} \
+    {*}$cs_env -body {
+        for {set i 0} {$i < 500} {incr i} {
+            $::_client chats set_style -jid c$i@example.com -look default
+        }
+        list [catch {$::_client chats set_style -jid c500@example.com -look own} e] $e \
+            [llength [$::_client chats styles]]
+    } -result {1 {at most 500 chats have a style of their own: clear one first} 500}
 
 test chatstyle-older-list-ignored {a list stamped no newer than the one here changes nothing and is not told} \
     {*}$cs_env -body {

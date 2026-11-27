@@ -228,6 +228,90 @@ test profilestyle-clear-publishes-an-empty-style \
         list [ps_publishes] [c profilestyle get -jid $::ps_me] $::ps_updates [expr {$::got eq ""}]
     } -result [list [list [list $ps_NODE whitelist {}]] {} [list $ps_me] 1]
 
+test profilestyle-publish-background \
+    {-background goes on the style as given and get says it; image needs a wallpaper (refused without, errorcode BACKGROUND); a removed wallpaper takes an image background with it; empty drops it; a word out of its set is refused} \
+    {*}$ps_common -body {
+        c.conn clear
+        c profilestyle publish -acc $::ps_me -background plain -accent #f5a9d0
+        ps_ok
+        set one [list [ps_publishes] [c profilestyle get -jid $::ps_me]]
+        set codes {}
+        foreach a {{-background image} {-background tiles}} {
+            catch {c profilestyle publish -acc $::ps_me {*}$a} msg opts
+            lappend codes [lindex [dict get $opts -errorcode] 2]
+        }
+        c.conn clear
+        c profilestyle publish -acc $::ps_me -background image -wallpaper $::ps_img
+        ps_ok; ps_ok
+        set two [list [ps_publishes] [dict get [c profilestyle get -jid $::ps_me] background]]
+        c.conn clear
+        c profilestyle publish -acc $::ps_me -wallpaper ""
+        ps_ok
+        set three [list [ps_publishes] [c profilestyle get -jid $::ps_me]]
+        c profilestyle publish -acc $::ps_me -background none
+        ps_ok
+        c profilestyle publish -acc $::ps_me -background ""
+        ps_ok
+        list $one $codes $two $three [c profilestyle get -jid $::ps_me]
+    } -result [list [list [list [list $ps_NODE open {accent #f5a9d0 access public background plain}]] \
+            {accent #f5a9d0 access public background plain}] {BACKGROUND BACKGROUND} \
+        [list [list [list $ps_DATA open h] [list $ps_NODE open {accent #f5a9d0 access public background image wallpaper}]] image] \
+        [list [list [list $ps_NODE open {accent #f5a9d0 access public}]] {accent #f5a9d0 access public}] \
+        {accent #f5a9d0 access public}]
+
+test profilestyle-background-read \
+    {a contact's background is taken in its set; a wallpaper without one (an older publisher's) reads as image; image without a wallpaper and a word out of the set are left out; a background alone is a style} \
+    {*}$ps_common -body {
+        c.conn feed [ps_push alice@example.com {-accent #abc} $::ps_img]
+        c.conn feed [ps_push bob@example.com {-background pattern}]
+        set one [list [dict get [c profilestyle get -jid alice@example.com] background] \
+            [c profilestyle get -jid bob@example.com]]
+        c.conn feed [ps_push alice@example.com {-accent #abc -background image}]
+        c.conn feed [ps_push bob@example.com {-accent #def -background tiles}]
+        lappend one [c profilestyle get -jid alice@example.com] [c profilestyle get -jid bob@example.com]
+    } -result {image {background pattern} {accent #abc} {accent #def}}
+
+test profilestyle-withdraw-empties-then-deletes \
+    {withdraw writes an empty style at access open, then deletes the wallpaper's data node and the style node (owner deletes, item-not-found taken as done); ours is forgotten, <Update> says so, -command hears ""} \
+    {*}$ps_common -body {
+        c profilestyle publish -acc $::ps_me -accent #abc -background image -wallpaper $::ps_img
+        ps_ok; ps_ok
+        set ::ps_updates {}
+        c.conn clear
+        set ::got NONE
+        c profilestyle withdraw -acc $::ps_me -command {apply {{r} { set ::got $r }}}
+        set empty [ps_publishes]
+        ps_ok
+        set del1 [xsearch [ps_last] pubsub delete -get @node]
+        ps_ok
+        set del2 [ps_last]
+        c.conn feed [j iq -type error -id [xsearch $del2 -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        list $empty $del1 [xsearch $del2 pubsub delete -get @node] \
+            [llength [c.conn get_written]] [c profilestyle get -jid $::ps_me] \
+            [c profilestyle wallpaper -hash $::ps_h] $::ps_updates [expr {$::got eq ""}]
+    } -result [list [list [list $ps_NODE open {}]] $ps_DATA $ps_NODE 3 {} {} [list $ps_me] 1]
+
+test profilestyle-withdraw-refused \
+    {a delete refused otherwise than item-not-found reaches -onerror with the server's words; the empty publish refused stops the chain} \
+    {*}$ps_common -body {
+        set out {}
+        foreach at {0 1} {
+            c.conn clear
+            set ::err ""
+            c profilestyle withdraw -acc $::ps_me -onerror {apply {{m} { set ::err $m }}}
+            if {$at} { ps_ok }
+            c.conn feed [j iq -type error -id [xsearch [ps_last] -get @id] {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update idletasks
+            lappend out [llength [c.conn get_written]] [string match "*withdrawal failed*" $::err]
+        }
+        set out
+    } -result {1 1 2 1}
+
 test profilestyle-the-caps-carry-notify \
     {the caps features ask for the style by +notify} \
     {*}$ps_common -body {
