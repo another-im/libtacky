@@ -578,7 +578,7 @@ test matrixrtc-joining-bobs-call-in-generation-a \
     } -result {2 bob%matrix.org@mx.example 1 8000 {{}} 1 {} m.call 1 14400000 oldest_membership https://rtc.matrix.org/livekit/jwt https://rtc.matrix.org/livekit/jwt/sfu/get 1 OPENID-1 capulet.lit 1 0 wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17 {{-jid bob%matrix.org@mx.example -chat bob%matrix.org@mx.example -kind matrixrtc -focus {type livekit url wss://sfu.example.org}}} @bob:matrix.org joined 1 1}
 
 test matrixrtc-in-the-call-the-pcs-carry-the-frame-function-and-the-sfus-signalling \
-    {at the JoinResponse two pcs are made and the publisher given the cryptor's frame function with our first track (the subscriber gets it with the first track it plays); our audio goes on the publisher (sendonly) and to the session's add_track, its offer to the session; the SFU's subscriber offer is answered through the session; the SFU's trickle reaches the pc it names; a local candidate goes to the session with its target} \
+    {at the JoinResponse two pcs are made and the publisher given the cryptor's frame function with our first track (and the subscriber, before its first track: a page attaches its receivers' transforms as they come); our audio goes on the publisher (sendonly) and to the session's add_track, its offer to the session; the SFU's subscriber offer is answered through the session; the SFU's trickle reaches the pc it names; a local candidate goes to the session with its target} \
     {*}$::mxr::env -body {
         ::mxr::joined
         set pcs [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }]
@@ -600,7 +600,7 @@ test matrixrtc-in-the-call-the-pcs-carry-the-frame-function-and-the-sfus-signall
         ::mxg::pump
         lappend out [lrange [lindex [::mxr::lk::calls session trickle] end] 1 end]
         string map [list $sub SUB $pub PUB] $out
-    } -result {2 1 4096 8192 {audio -kind audio -direction sendonly} {{-cid audio -kind audio -source microphone}} {{v=0 pub}} {{v=0 answer}} SUB {SUB -candidate {candidate:1 1 udp 1 192.0.2.1 5000 typ host} -mid 0} {0 {{"candidate":"candidate:9 1 udp 1 192.0.2.9 9 typ host","sdpMid":"audio"}}}}
+    } -result {2 2 4096 8192 {audio -kind audio -direction sendonly} {{-cid audio -kind audio -source microphone}} {{v=0 pub}} {{v=0 answer}} SUB {SUB -candidate {candidate:1 1 udp 1 192.0.2.1 5000 typ host} -mid 0} {0 {{"candidate":"candidate:9 1 udp 1 192.0.2.9 9 typ host","sdpMid":"audio"}}}}
 
 test matrixrtc-the-delayed-leave-is-pushed-back-and-made-again-when-gone \
     {the delayed leave is restarted every RESTART_MS; when the gateway no longer has it (it fired), a new one is made and our membership sent again} \
@@ -892,7 +892,7 @@ test matrixrtc-leaving-releases-the-frame-contexts-after-the-hooks \
         list $order [lindex [mockmedia::calls SetFrameTransform] 0 2] \
             [lmap c [::mxr::lk::calls cryptor release] { lindex $c 0 }] \
             [llength [::mxr::lk::calls cryptor free]]
-    } -result {{SetFrameTransform ClosePeer ClosePeer} 0 8192 1}
+    } -result {{SetFrameTransform SetFrameTransform ClosePeer ClosePeer} 0 {8192 8192} 1}
 
 test matrixrtc-a-key-before-the-joinresponse-waits-for-it \
     {bob's call key arriving over Olm while we connect (no JoinResponse yet) is set in the cryptor for his identity once the call's frame encryption opens} \
