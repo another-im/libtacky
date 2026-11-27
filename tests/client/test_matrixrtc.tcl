@@ -877,7 +877,7 @@ test matrixrtc-leaving-ends-our-membership-and-cancels-the-switch \
     } -result {1 {{}} {} cancel 1 1 2 {cryptor policy session} ended left ended idle 0 0}
 
 test matrixrtc-leaving-releases-the-frame-contexts-after-the-hooks \
-    {leaving clears the frame hook of every pc that got one before the pcs close, then releases each context the cryptor gave and frees it} \
+    {leaving closes the pcs before it clears their frame hooks (a hook cleared first would let the frames still on their way out leave in the clear), then releases each context the cryptor gave and frees it} \
     {*}$::mxr::env -body {
         ::mxr::joined
         set ::mxr::lk::Log {}
@@ -892,7 +892,7 @@ test matrixrtc-leaving-releases-the-frame-contexts-after-the-hooks \
         list $order [lindex [mockmedia::calls SetFrameTransform] 0 2] \
             [lmap c [::mxr::lk::calls cryptor release] { lindex $c 0 }] \
             [llength [::mxr::lk::calls cryptor free]]
-    } -result {{SetFrameTransform SetFrameTransform ClosePeer ClosePeer} 0 {8192 8192} 1}
+    } -result {{ClosePeer ClosePeer SetFrameTransform SetFrameTransform} 0 {8192 8192} 1}
 
 test matrixrtc-a-key-before-the-joinresponse-waits-for-it \
     {bob's call key arriving over Olm while we connect (no JoinResponse yet) is set in the cryptor for his identity once the call's frame encryption opens} \

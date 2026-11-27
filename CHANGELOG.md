@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Encrypted SFU calls (MUX voice `pairwise`/`mls`, MatrixRTC) on the native
+  webrtc backend: our audio was never sent (each frame was dropped as an
+  unknown codec: LiveKit's RED, or a frame naming no MIME type; an audio
+  frame the cryptor does not name is now Opus, a video one is still
+  dropped), and the track goes without RED (`disable_red`), which an
+  encrypted payload does not survive at the SFU. The subscriber pc goes
+  through the frame transform before its first track (`e2ee attach`), so a
+  page's receivers decrypt from the first frame. Leaving closes the pcs
+  before their frame hooks are cleared, so no frame on its way out leaves
+  in the clear. `TACKY_MEDIA_WEBRTC_TONE_AUDIO=HZ` (a test rig's: a tone
+  instead of the microphone, logged as a warning) (lanes CE, FX-A).
+
 - `muc direct_invite` to a MUX room or channel with no password carries a
   single-use token of the room (`mux invite`, scoped to the channel when it
   is one): an invitation made nobody a member, and a private room's channel

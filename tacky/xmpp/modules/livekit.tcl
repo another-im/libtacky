@@ -1240,14 +1240,18 @@ tacky::type::macro livekit_engine {ns} {
             dict set Sess $jid $t ""
         }
         if {[dict get $s ws] ne ""} { catch {[dict get $s ws] close} }
-        # The frame hooks off before the pcs close; the adapter's close
-        # releases the hooks' contexts and frees our cryptor.
+        # The pcs close before their frame hooks go: a hook cleared first
+        # (setFrameTransform -fn 0, a cryptor disabled) lets the frames
+        # still on their way out leave in the clear until the close
+        # (FX-A, 2026-11-27). A closed pc calls its hook no more
+        # (tacky_media_close_peer), so the adapter's close may then release
+        # the hooks' contexts and free our cryptor.
+        dict for {which pc} [dict get $s pcs] { catch {$self Media closePeer $pc} }
         if {[dict getdef $s e2ee ""] ne ""} {
             catch {::tacky::media::e2ee::close [$self E2eeId $jid]}
         } elseif {[dict get $s cryptor] ne ""} {
             catch {$self Lk cryptor free [dict get $s cryptor]}
         }
-        dict for {which pc} [dict get $s pcs] { catch {$self Media closePeer $pc} }
         foreach {kind h} [list session [dict get $s lk] policy [dict get $s policy]] {
             if {$h ne ""} { catch {$self Lk $kind free $h} }
         }

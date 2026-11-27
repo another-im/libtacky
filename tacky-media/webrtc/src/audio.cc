@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "api/audio/create_audio_device_module.h"
+#include "rtc_base/logging.h"
 
 namespace tackywebrtc {
 using namespace webrtc;
@@ -165,6 +166,13 @@ scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env) {
     E()->no_audio_device = false;
     const char* tone = getenv("TACKY_MEDIA_WEBRTC_TONE_AUDIO");
     if (getenv("TACKY_MEDIA_WEBRTC_DUMMY_AUDIO") != nullptr || tone != nullptr) {
+        // A test rig's switches: the microphone is never opened. Nothing in
+        // libtacky or an app sets either; said in the log, so one left in a
+        // user's environment by hand is seen there.
+        RTC_LOG(LS_WARNING) << "tacky-media: no microphone, "
+                            << (tone != nullptr ? "a test tone" : "silence")
+                            << " recorded (TACKY_MEDIA_WEBRTC_"
+                            << (tone != nullptr ? "TONE" : "DUMMY") << "_AUDIO)";
         auto null = CreateNullAdm(tone != nullptr ? atoi(tone) : 0);
         null->Init();
         return null;
