@@ -463,7 +463,8 @@ tacky::type tacky_tags {
         # cause went from (a room left: -gone 0) may be. Default is kept
         # away by its removal's stamp alone.
         set f [dict get [lindex $Custom $at] filter]
-        if {[dict exists $f auto] && $gone && [dict get $f auto] ne "default"} {
+        if {[dict exists $f auto] && [dict get $f auto] ne "default"
+                && ($gone || [$self KindOff [dict get $f auto]])} {
             $self MarkGone [dict get $f auto]
         }
         set Custom [lreplace $Custom $at $at]
@@ -605,6 +606,17 @@ tacky::type tacky_tags {
         dict unset Back $auto
     }
 
+    # Whether auto key $auto is of a kind switched off. One removed then
+    # is recorded as gone, stamped (since 1.3.0-rc7): `ensure` makes none
+    # of that kind here anyway, and a version before 1.3.0-rc7, which knows
+    # no switch, would make it again at its next start and a device of
+    # this version take it away again, over and over (lane WD). Turning
+    # the kind on lets it back (`auto`).
+    method KindOff {auto} {
+        if {[lindex $auto 0] ni {room account}} { return 0 }
+        expr {![dict get $Kinds [KindOf $auto]]}
+    }
+
     # The kind word of the list's switch for auto key $auto.
     proc KindOf {auto} {
         return [expr {[lindex $auto 0] eq "room" ? "rooms" : "accounts"}]
@@ -691,16 +703,17 @@ tacky::type tacky_tags {
     }
 
     # Remove every workspace that shows no chat (tags-0.md §3f), not as
-    # deleted: what made one (an auto key) may make it again. Kept:
+    # deleted while its kind is on: what made one (an auto key) may make
+    # it again (a kind off: KindOff). Kept:
     # Default; one that shows a chat of the list, or may on an account
     # this device cannot read now; one of rules that may take a future
     # chat while their subject is there (a selector, a roster group,
     # a room's headings, "every chat" of accounts still here); one changed
     # in the last 24 hours that never had a chat as far as this session
     # knows (HadChat: the user may be about to fill it). A chat named by
-    # hand that this device has no row for counts as there unless this
-    # session saw it go (chatGone): a list from another device names chats
-    # of accounts this one may not have. The one in front, removed, gives
+    # hand counts as there unless this session saw it go (chatGone): a
+    # list from another device names chats of accounts this one may not
+    # have, or of rooms only that device is in. The one in front, removed, gives
     # way to Default. Tells workspaces <Swept> with the removed ones;
     # answers them, each {id I name N}.
     method Sweep {} {
@@ -741,6 +754,12 @@ tacky::type tacky_tags {
         }
         if {![llength $going]} { return {} }
         set ids [lmap t $going {dict get $t id}]
+        foreach t $going {
+            set f [dict get $t filter]
+            if {[dict exists $f auto] && [$self KindOff [dict get $f auto]]} {
+                $self MarkGone [dict get $f auto]
+            }
+        }
         set kept {}
         foreach t $Custom {
             if {[dict get $t id] ni $ids} { lappend kept $t }
@@ -760,27 +779,27 @@ tacky::type tacky_tags {
 
     # Whether a workspace of $filter shows a chat of the list (chatlist
     # Live) on a readable account, may show one on an account not readable
-    # now, or names by hand a chat no readable account has a row for and
-    # that this session did not see go.
+    # now, or names by hand a chat this session did not see go.
     method Occupied {f rows unknown} {
         foreach a $unknown {
             if {[Covers $f $a]} { return 1 }
         }
-        set known {}
         dict for {a pair} $rows {
             lassign $pair entries live
             foreach entry $entries l $live {
-                regsub {\?join$} [dict get $entry jid] {} bare
-                dict set known "$a [string tolower $bare]" 1
                 if {$l && [Covers $f $a] && [Matches $f $a $entry]} { return 1 }
             }
         }
+        # A chat named by hand is absent only once this session saw it go
+        # (chatGone): a row here that never was one of the list's (a room
+        # another device is in and this one never joined, a chat closed
+        # before this session) says nothing of the other devices (since 1.3.0-rc7).
         foreach c [Picked $f] {
-            set seen 0
+            set went 0
             dict for {a pair} $rows {
-                if {[dict exists $known "$a $c"] || [dict exists $Went "$a $c"]} { set seen 1; break }
+                if {[dict exists $Went "$a $c"]} { set went 1; break }
             }
-            if {!$seen} { return 1 }
+            if {!$went} { return 1 }
         }
         return 0
     }
