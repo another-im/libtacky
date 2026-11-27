@@ -11,10 +11,8 @@
 //! length), bytes in as a pointer and a length (or a pointer to the fixed
 //! length a key has), plain structs and caller-sized arrays out, and the
 //! variable-length results (a sealed or an opened message) in a buffer the
-//! library allocates and [`tacky_keyring_free`] wipes and frees. Until
-//! 2026-10-08 this was one call, `tacky_keyring_call(method, json) ->
-//! json`, its bytes base64 inside the JSON (the user's ruling: "keyring C
-//! ABI -- plain C structs needed").
+//! library allocates and [`tacky_keyring_free`] wipes and frees: plain
+//! C structs, not one JSON call with its bytes base64 inside.
 //!
 //! # Calls
 //!
@@ -811,8 +809,8 @@ mod tests {
 
     /// This test binary's allocator looks at every block freed on a thread
     /// that has armed it for the patterns that thread named, and counts the
-    /// blocks that still hold one (review of tacky-crypto and tacky-keyring,
-    /// 2026-10-07, S3; the same scanner as tacky-crypto's tests/wipe.rs).
+    /// blocks that still hold one (the same scanner as tacky-crypto's
+    /// tests/wipe.rs).
     /// Per thread, so the other tests of the binary, on threads of their
     /// own, are neither scanned nor counted.
     mod scan {
@@ -901,7 +899,7 @@ mod tests {
     #[global_allocator]
     static ALLOCATOR: scan::Scanning = scan::Scanning;
 
-    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S3: a call
+    /// A call
     /// leaves no copy of the passphrase, the DEK or an opened plaintext in
     /// the memory it frees, the buffer handed out and freed again included.
     #[test]
@@ -942,7 +940,7 @@ mod tests {
         let _ = std::fs::remove_file(&p);
     }
 
-    /// Audit 2026-10-12, crypto L1: Argon2's working memory, whose last block
+    /// Argon2's working memory, whose last block
     /// is one hash from the KEK, is wiped before it is freed. At 64 KiB, so
     /// the scan is quick; the scanner first sees a dirty block as dirty.
     #[test]
@@ -1015,7 +1013,7 @@ mod tests {
         assert!(!exists(&path));
     }
 
-    /// Audit of 2026-10-08, S3, through the ABI: clearing the pin slot with
+    /// Through the ABI: clearing the pin slot with
     /// the key keeps the delay vouched for, without it it is not.
     #[test]
     fn clearing_the_pin_slot_with_the_key_keeps_the_delay_vouched_for() {
@@ -1142,13 +1140,13 @@ mod tests {
         let (code, msg) = rc(unsafe { tacky_keyring_argon2id(s("password"), b"somesalt".as_ptr(), 8, 256, 0, 1, k.as_mut_ptr()) });
         assert_eq!(code, TACKY_KEYRING_E_ARG, "{msg}");
         assert!(msg.contains("below what argon2 derives"), "{msg}");
-        // Audit of 2026-10-08, N2: 1 GiB and 32 passes are refused before deriving.
+        // 1 GiB and 32 passes are refused before deriving.
         let (code, msg) = rc(unsafe { tacky_keyring_argon2id(s("password"), b"somesalt".as_ptr(), 8, 1024 * 1024, 32, 1, k.as_mut_ptr()) });
         assert_eq!(code, TACKY_KEYRING_E_ARG, "{msg}");
         assert!(msg.contains("beyond what this build derives"), "{msg}");
     }
 
-    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S4: what a
+    /// What a
     /// library writes new slots with is asked of it, so a smoke test of the
     /// library that ships can see it is not `fast-kdf`'s (this test binary
     /// is built with that feature, so it sees the crate's constant).
