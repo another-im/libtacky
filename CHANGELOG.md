@@ -7,6 +7,12 @@
   ours (`is_outgoing` 1, never unread), as the archive's copy of one is
   since lane MJ: it was filed as come to us, counted unread and alerted as
   `notify <Notify>` with our own words the moment it was sent (lane PN).
+- The browser build's frame transform (`tacky_wasm_frame_transform`) runs
+  a frame only under a transform context still held (`cryptor transform`
+  gave it, `cryptor release` has not taken it back) and only the cryptor's
+  own transform function; anything else is dropped. A frame the page
+  queued before a call left could reach it after the context was released
+  and read the cryptor's freed memory (lane FX-D).
 - A direct invitation of ours (`muc direct_invite`) that bounces -- from the
   invitee, or from the invitee's server when it cannot be reached over s2s
   (remote-server-timeout) -- is `muc <InviteFailed>` as a room's refusal of
