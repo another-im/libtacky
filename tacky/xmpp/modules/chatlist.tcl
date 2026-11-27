@@ -843,7 +843,14 @@ tacky::type tacky_chatlist {
             set base [$self RosterEntry $bare]
         }
         if {$base eq ""} {
-            if {$tail eq "" && $dark eq "" && !($isRoom && [$client muc Subscribed $bare])} {
+            # An MLS channel we are a member of is a row with no bookmark and
+            # no history, as `get` (List) lists it: without it here, any
+            # event on the channel (a ChannelStatus's <Changed> answered,
+            # a presence, the bookmarks' sync) said <Remove> for the row its
+            # maker had just been given, and the app had no way in until a
+            # restart read the whole list again (lane FX-B, 2026-11-27).
+            if {$tail eq "" && $dark eq "" && !($isRoom && ([$client muc Subscribed $bare]
+                    || [$self IsMlsChannel $bare]))} {
                 return ""
             }
             set source free
@@ -1462,6 +1469,13 @@ tacky::type tacky_chatlist {
         if {[string first @ $bare] < 0} { return {0 0} }
         list [expr {![catch {$client otr capable $bare} c] && $c}] \
             [expr {![catch {$client mtproto DirectCapable $bare} c] && $c}]
+    }
+
+    # Whether $bare is an MLS channel this device is a member of (mls
+    # Channels: its group known, not off), as List takes them.
+    method IsMlsChannel {bare} {
+        if {![$client has mls] || [catch {$client mls Channels} cs]} { return 0 }
+        expr {[jid norm $bare] in $cs}
     }
 
     method EmitIfChat {chatJid} {

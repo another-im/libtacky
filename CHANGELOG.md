@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An MLS channel this device is a member of keeps its chat-list row when
+  any event re-says that one row (`chatlist <Item>`, never `<Remove>`):
+  the single-row path missed the MLS channels `chatlist get` lists, so the
+  maker of a new channel (no bookmark, no history yet) lost its row at once
+  and the app could not open it until a restart read the whole list again
+  (lane FX-B).
 - `muc direct_invite` to a MUX room or channel with no password carries a
   single-use token of the room (`mux invite`, scoped to the channel when it
   is one): an invitation made nobody a member, and a private room's channel
