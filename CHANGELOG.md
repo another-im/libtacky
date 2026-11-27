@@ -45,31 +45,36 @@
   roster <Subscribe> says `preauth` 1, `reason` `room`; a MUX one is approved
   unasked, which ends the server's pending request repeated at every sign-in
   (lane SR).
-- `workspaces auto ?-rooms B? ?-accounts B?` (and `tags auto`): which
-  auto workspaces `ensure` makes, one for each MUX room joined, one for
-  each account. Both are OFF until a device turns one on, so `ensure`
-  now answers "" for a kind switched off (a host that made them before
-  turns the kind on to keep doing so). The switch is synced beside the
-  tags as `<auto_workspaces/>`, newest choice winning. Turning a kind on
-  lets that kind's deleted workspaces be made again (`<back/>`, and a
-  stamp on `<gone/>`); tags-0.md §3e.
+- Workspaces are the user's alone (lane WE; the user, 2026-11-27: "a
+  workspace exists only because the user created it"): nothing makes one
+  by itself any more. `tags`/`workspaces` `ensure` and `dismiss` are gone
+  (and the unreleased `auto` switch with `<auto_workspaces/>` and
+  `<back/>`). New `workspaces enabled ?-on B?`: the one Workspaces switch,
+  synced beside the tags as `<switch/>`, newest choice winning; never set,
+  it reads on while the list has a workspace the user made, else off; off,
+  no workspace's notification setting goes into the push mute lists. New
+  `workspaces migrate -remove L -keep L`: the workspaces an older version
+  made by itself (`auto` room or account) that the host judged untouched
+  go, the others become ordinary workspaces; both keys are written
+  `<gone/>` (stamped), so an older device neither makes them again nor
+  takes a kept one away. Removing such a workspace in any way (`-gone 0`
+  too, the sweep) writes its key gone. tags-0.md §3e.
 - Workspaces no longer vanish between devices (lane WD; the user,
   2026-11-27: "in beta12 workspaces are disappearing too"). The sweep of
   empty workspaces takes a chat named by hand for gone only once this
   session saw it go: a room bookmarked here but joined on another device
   alone (a row here never one of the list's) kept its workspace less than
-  a day. With a kind of auto workspace switched off, one of that kind
-  removed (a host's sweep of the untouched ones, the empty sweep) is
-  written as gone, stamped, so a version before 1.3.0-rc7 does not make
-  it again at each start for this one to take away again; turning the
-  kind on lets it back.
+  a day. An auto workspace removed (a host's sweep of the untouched ones,
+  the empty sweep) is written as gone, stamped, so a version before
+  1.3.0-rc7 does not make it again at each start for this one to take
+  away again.
 - TagFilter `description`: a workspace's one-line description, kept
   through the wire, at most 200 characters.
 - Empty workspaces go (tags-0.md §3f): soon after a chat stops being
   one of the list's (its row gone, closed, a room or a MUX room left,
   destroyed, a ban) or an account is removed here, every workspace that
-  shows no chat is removed, synced as any removal (not as deleted: an
-  auto workspace may come back). Kept: Default; one of rules that may take
+  shows no chat is removed, synced as any removal (an older version's
+  own one as deleted, so it does not come back). Kept: Default; one of rules that may take
   a chat yet (a selector, a roster group still there, a room's headings,
   every chat of accounts still here); one that may show chats of an
   account this device cannot read or names chats it has no row for; one

@@ -1077,47 +1077,48 @@ test tags-ws-match-domains-and-types {a domain takes its subdomains with *.; sev
             [lmap e {{jid alice@x.example kind chat} {jid g@x kind muc} {jid bob@x kind chat}} {::tacky_tags::Matches $beside $acc $e}]
     } -result {{1 1 1 0} {1 1 0} {1 1 0}}
 
-test tags-ws-ensure-makes-one {ensure makes the auto workspace once, its id from the key, and answers the same tag again; set keeps its auto and ignores one from the host} \
+# An older version's own workspace (`auto` room or account, made by its
+# `ensure` before 1.3.0-rc7) arriving with that device's newer list: the
+# list here with the tag added. Answers its id.
+proc ws_plant_auto {key name {children ""}} {
+    set id t[string range [::sha1::sha1 -hex $key] 0 7]
+    set ts [expr {[tacky tags ts] + 10}]
+    set xml [lindex [tacky tags snapshot] 1]
+    set tag "<tag id='$id' name='$name' ts='$ts'><auto>$key</auto>$children</tag>"
+    if {[string match */> $xml] && ![string match *</tags> $xml]} {
+        set xml "[string range $xml 0 end-2]>$tag</tags>"
+    } else {
+        set xml "[string range $xml 0 end-7]$tag</tags>"
+    }
+    tacky tags applyRemote $ts $xml ""
+    return $id
+}
+
+test tags-ws-set-keeps-auto {an older version's auto workspace keeps its auto through set, which ignores one from the host; no verb makes or dismisses one any more} \
     {*}$tags_env -body {
-        tacky tags auto -rooms 1 -accounts 1
-        set id [tacky tags ensure -auto "account User@Example.com" -name user -filter [list accounts [list $acc]]]
-        set t [tag_get $id]
-        set again [tacky tags ensure -auto "account user@example.com" -name other -filter {}]
+        set id [ws_plant_auto "account $acc" user "<account>$acc</account>"]
         set edited [tacky tags set -id $id -name Mine -filter {symbol ★ auto {account forged@x.example}}]
         list [expr {$id eq "t[string range [::sha1::sha1 -hex {account user@example.com}] 0 7]"}] \
-            [dict get $t filter] [expr {$again eq $id}] [dict get $edited filter] \
-            [catch {tacky tags ensure -auto "bogus x" -name n} e] $e
-    } -result {1 {accounts user@example.com auto {account user@example.com}} 1 {symbol ★ auto {account user@example.com}} 1 {tags ensure: -auto must be `account <acc>` or `room <acc> <room>`}}
+            [dict get $edited filter] \
+            [catch {tacky tags ensure -auto "account $acc" -name n}] [catch {tacky workspaces ensure -auto "account $acc" -name n}] \
+            [catch {tacky tags dismiss -auto "account $acc"}] [catch {tacky workspaces dismiss -auto "account $acc"}] \
+            [catch {tacky workspaces auto -rooms 1}]
+    } -result {1 {symbol ★ auto {account user@example.com}} 1 1 1 1 1}
 
-test tags-ws-removed-auto-not-made-again {an auto workspace removed is gone: ensure makes it no more; one removed with -gone 0 (a room left) is made again} \
+test tags-ws-removed-auto-is-gone {an older version's auto workspace removed is gone, stamped, with -gone 0 too: an older device does not make it again} \
     {*}$tags_env -body {
-        tacky tags auto -rooms 1 -accounts 1
-        set a [tacky tags ensure -auto "account $acc" -name a]
-        set r [tacky tags ensure -auto "room $acc room@mux.example" -name R -filter {chats {room@mux.example}}]
+        set a [ws_plant_auto "account $acc" a "<account>$acc</account>"]
+        set r [ws_plant_auto "room $acc room@mux.example" R "<account>$acc</account><chat>room@mux.example</chat>"]
         tacky tags remove -id $a
         tacky tags remove -id $r -gone 0
-        list [tacky tags ensure -auto "account $acc" -name a] \
-            [expr {[tacky tags ensure -auto "room $acc room@mux.example" -name R] ne ""}]
-    } -result {{} 1}
-
-test tags-ws-dismiss-and-adopt {dismiss removes the auto workspace and keeps it from coming back; ensure -id gives a tag with no auto the key (a host's room tag moved here)} \
-    {*}$tags_env -body {
-        tacky tags auto -rooms 1 -accounts 1
-        tacky tags ensure -auto "room $acc a@mux.example" -name A
-        tacky tags dismiss -auto "room $acc a@mux.example"
-        tacky tags dismiss -auto "room $acc never@mux.example"
-        set old [dict get [tacky tags set -name Old -filter {chats {b@mux.example}}] id]
-        set adopted [tag_get [tacky tags ensure -auto "room $acc b@mux.example" -id $old]]
-        list [lmap t [tacky tags list] {dict get $t name}] \
-            [tacky tags ensure -auto "room $acc a@mux.example" -name A] \
-            [tacky tags ensure -auto "room $acc never@mux.example" -name N] \
-            [dict get $adopted id] [expr {[dict get $adopted id] eq $old}] [dict get $adopted filter auto]
-    } -match glob -result {{{All chats} Unread {Group chats} Old} {} {} t* 1 {room user@example.com b@mux.example}}
+        set xml [lindex [tacky tags snapshot] 1]
+        list [regexp "<gone ts=.\[0-9\]+.>account $acc</gone>" $xml] [regexp "<gone ts=.\[0-9\]+.>room $acc room@mux.example</gone>" $xml]
+    } -result {1 1}
 
 test tags-ws-on-the-wire {the workspace lists go as one element each, values between spaces, the deleted auto keys as <gone/> beside the tags; a fresh module reads both back} \
     {*}$tags_env -body {
         tacky tags set -name W -filter {types {people bots} skip_accounts {a@x.example b@x.example} symbol ⚙ color orange}
-        tacky tags dismiss -auto "account $acc"
+        tacky tags remove -id [ws_plant_auto "account $acc" a]
         set xml [tacky setting get -key tags_custom]
         tacky_tags fresh -owner tacky
         set filter [dict get [lindex [fresh list] end] filter]
@@ -1129,7 +1130,7 @@ test tags-ws-on-the-wire {the workspace lists go as one element each, values bet
 
 test tags-ws-remote-gone-kept-from-both {a newer list from another device replaces the tags but the deleted auto keys of both sides are kept (an older device drops them)} \
     {*}$tags_env -body {
-        tacky tags dismiss -auto "account $acc"
+        tacky tags remove -id [ws_plant_auto "account $acc" a]
         tacky_tags fresh -owner tacky
         set ts [expr {[fresh ts] + 10}]
         fresh applyRemote $ts {<tags xmlns='https://ns.another.im/tags/0'><gone>room user@example.com r@m.example</gone><tag id='t00000001' name='T'/></tags>} ""
@@ -1154,18 +1155,16 @@ test tags-ws-notify-and-rules-from-another-device {a workspace's notification se
         list $first [dict get [tag_get tphone001] filter notify]
     } -result {{color orange notify mentions skip_domains gw.example symbol ⚙ types {people groups}} none}
 
-test tags-ws-workspaces-module-is-the-same-list {module workspaces (since 1.3.0-rc1, the successor of the deprecated tags) answers on the same list: made there, listed by tags; ensured there, the same id; told as workspaces <Changed>} \
+test tags-ws-workspaces-module-is-the-same-list {module workspaces (since 1.3.0-rc1, the successor of the deprecated tags) answers on the same list: made there, listed by tags; told as workspaces <Changed>} \
     {*}$tags_env -body {
-        tacky tags auto -rooms 1 -accounts 1
         set ::ws_events 0
         tacky listen workspaces <Changed> {apply {{ev} {incr ::ws_events}}}
         set id [dict get [tacky workspaces set -name Work -filter {notify none}] id]
-        set auto [tacky workspaces ensure -auto "account $acc" -name me]
+        tacky workspaces set -id $id -name Work2 -filter {notify none}
         list [expr {[dict get [tag_get $id] filter notify] eq "none"}] \
-            [expr {$auto eq [tacky tags ensure -auto "account $acc" -name x]}] \
             [expr {[lmap t [tacky workspaces list] {dict get $t id}] eq [tag_ids]}] \
             [expr {$::ws_events >= 2}]
-    } -result {1 1 1 1}
+    } -result {1 1 1}
 
 # -- a workspace's pins (since 1.3.0-rc1) -------------------------------------
 
@@ -1210,13 +1209,12 @@ test tags-ws-pins-from-the-account-list {a workspace with no pins of its own tak
             [tags_pin_jids [dict get [tag_get $com] filter pins]] [$::_client chatlist Pins]
     } -result {{carol@example.org alice@example.com bob@example.com} 0 alice@example.com alice@example.com {carol@example.org alice@example.com bob@example.com}}
 
-test tags-ws-pins-kept-through-set {set ignores pins from the host and keeps the workspace's own; ensure takes none from the host} \
+test tags-ws-pins-kept-through-set {set ignores pins from the host and keeps the workspace's own; a new one takes none from the host} \
     {*}$tags_env -body {
-        tacky tags auto -rooms 1 -accounts 1
         set a [dict get [tacky workspaces set -name A -filter {}] id]
         tacky workspaces pin -id $a -acc $acc -jid alice@example.com
         set edited [tacky workspaces set -id $a -name A2 -filter [list symbol ★ pins [list [list acc $acc jid forged@example.com]]]]
-        set e [tacky workspaces ensure -auto "account $acc" -name me -filter [list pins [list [list acc $acc jid forged@example.com]]]]
+        set e [dict get [tacky workspaces set -name B -filter [list pins [list [list acc $acc jid forged@example.com]]]] id]
         list [tags_pin_jids [dict get $edited filter pins]] [dict exists [tag_get $e] filter pins]
     } -result {alice@example.com 0}
 
@@ -1450,9 +1448,9 @@ test tags-stamps-are-kept-across-a-restart {each tag's stamp and the removals ar
         list [expr {$before eq $after}] [regexp "<tag id=.$b. name=.B. ts=.\[0-9\]+." $before] [regexp "<removed id=.$a." $before]
     } -result {1 1 1}
 
-test tags-merge-keeps-a-gone-auto-workspace-gone {an auto workspace deleted for good here and made again on another device before it heard of that (its list newer) stays deleted; the merge drops it and is sent up} \
+test tags-merge-keeps-a-gone-auto-workspace-gone {an auto workspace deleted for good here and made again on an older device before it heard of that (its list newer) stays deleted; the merge drops it and is sent up} \
     {*}$tags_env -body {
-        tacky tags dismiss -auto "account $acc"
+        tacky tags remove -id [ws_plant_auto "account $acc" a]
         tacky_tags fresh -owner tacky
         set ts [expr {[fresh ts] + 10}]
         set behind [fresh applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><tag id='t00000001' name='T' ts='$ts'/><tag id='t00000002' name='A' ts='$ts'><auto>account $acc</auto></tag></tags>" ""]
@@ -1562,32 +1560,30 @@ test ws-default-removed-is-not-gone {a removed Default is kept away by its remov
         list [regexp {<gone>} $xml] [regexp "<removed id=.[ws_default_id]. ts=.\[0-9\]+./>" $xml]
     } -result {0 1}
 
-test ws-default-back-when-a-room-goes {the last workspace taken away by its cause (a room left, a dismiss) leaves Default in its place, stamped as a change} \
+test ws-default-back-when-a-room-goes {the last workspace taken away by its cause (a room left, migrate) leaves Default in its place, stamped as a change} \
     {*}$tags_env -body {
         tacky workspaces list
-        tacky tags auto -rooms 1 -accounts 1
-        set r [tacky workspaces ensure -auto "room $acc desk@mux.example" -name Desk]
+        set r [ws_plant_auto "room $acc desk@mux.example" Desk "<account>$acc</account><chat>desk@mux.example</chat>"]
         tacky workspaces remove -id [ws_default_id]
         tacky workspaces remove -id $r -gone 0
         set left [tag_ids]
         set stamp [regexp "<tag id=.[ws_default_id]. name=.Chats. ts=.1.>" [lindex [tacky tags snapshot] 1]]
-        tacky workspaces ensure -auto "room $acc desk@mux.example" -name Desk
+        set r2 [ws_plant_auto "room $acc desk2@mux.example" Desk2 "<account>$acc</account><chat>desk2@mux.example</chat>"]
         tacky workspaces remove -id [ws_default_id]
-        tacky workspaces dismiss -auto "room $acc desk@mux.example"
+        tacky workspaces migrate -remove [list $r2]
         list [expr {$left eq [list all unread groupchats [ws_default_id]]}] $stamp \
             [expr {[tag_ids] eq [list all unread groupchats [ws_default_id]]}] \
             [expr {[tacky workspaces active] eq [ws_default_id]}]
     } -result {1 0 1 1}
 
-test ws-default-auto-is-not-a-host-key {ensure and dismiss refuse `default`; set keeps Default's own key} \
+test ws-default-auto-is-not-a-host-key {set keeps Default's own key; migrate passes Default over} \
     {*}$tags_env -body {
         tacky workspaces list
         set d [ws_default_id]
-        set e1 [catch {tacky workspaces ensure -auto default -name X}]
-        set e2 [catch {tacky workspaces dismiss -auto default}]
+        set m [tacky workspaces migrate -remove [list $d] -keep [list $d]]
         set t [tacky workspaces set -id $d -name Home -filter {symbol ★ color purple}]
-        list $e1 $e2 [dict get $t name] [lsort -stride 2 [dict get $t filter]]
-    } -result {1 1 Home {auto default color purple symbol ★}}
+        list $m [dict get $t name] [lsort -stride 2 [dict get $t filter]]
+    } -result {{removed {} kept {}} Home {auto default color purple symbol ★}}
 
 test ws-default-another-devices-rename-wins {a Default renamed on another device wins over the one made here, whatever the lists' order} \
     {*}$tags_env -body {
@@ -1649,71 +1645,82 @@ test ws-default-first-name-reads-as-chats {Default under its first name, Default
         list $names $stored $restarted $home [ws_name $d]
     } -result {{{All chats} Unread {Group chats} Chats Default} 1 {{All chats} Unread {Group chats} Chats} Home Default}
 
-# -- which auto workspaces are made (since 1.3.0-rc7) --------------------
+# -- the Workspaces switch, and an older version's own workspaces (since 1.3.0-rc7) --
 
-test ws-auto-off-by-default {both kinds are off until a device turns one on: ensure makes nothing; turned on, it makes them; the switch is refused a bad value} \
+test ws-switch-reads-from-the-list {never set, the switch reads on while the user has a workspace of their own (not Default, not an older version's own), off otherwise; set, it is the choice; a bad value or option is refused} \
     {*}$tags_env -body {
-        set kinds [tacky workspaces auto]
-        set off [list [tacky workspaces ensure -auto "room $acc r@mux.example" -name R] \
-            [tacky workspaces ensure -auto "account $acc" -name me]]
-        set on [tacky workspaces auto -rooms 1]
-        set made [expr {[tacky workspaces ensure -auto "room $acc r@mux.example" -name R] ne ""}]
-        set still [tacky workspaces ensure -auto "account $acc" -name me]
-        list $kinds $off $on $made $still [catch {tacky workspaces auto -rooms maybe}] [catch {tacky workspaces auto -bogus 1}]
-    } -result {{rooms 0 accounts 0} {{} {}} {rooms 1 accounts 0} 1 {} 1 1}
+        set fresh [tacky workspaces enabled]
+        set auto [ws_plant_auto "room $acc r@mux.example" R "<account>$acc</account><chat>r@mux.example</chat>"]
+        set onlyAuto [tacky workspaces enabled]
+        set w [dict get [tacky workspaces set -name W -filter {}] id]
+        set mine [tacky workspaces enabled]
+        set off [tacky workspaces enabled -on 0]
+        set offNow [tacky workspaces enabled]
+        set kept [expr {$w in [tag_ids] && $auto in [tag_ids]}]
+        set on [tacky workspaces enabled -on yes]
+        list $fresh $onlyAuto $mine $off $offNow $kept $on \
+            [catch {tacky workspaces enabled -on maybe}] [catch {tacky workspaces enabled -bogus 1}]
+    } -result {0 0 1 0 0 1 1 1 1}
 
-test ws-auto-on-lets-deleted-back {turning a kind on lets its deleted workspaces be made again; one deleted after that stays deleted; the other kind's stay gone} \
+test ws-switch-stays-on-when-the-last-goes {never set and on, the user's removal of the last workspace of their own sets it on (the rail stays); written beside the tags} \
     {*}$tags_env -body {
-        tacky workspaces auto -rooms 1 -accounts 1
-        set r [tacky workspaces ensure -auto "room $acc r@mux.example" -name R]
-        set a [tacky workspaces ensure -auto "account $acc" -name me]
-        tacky workspaces remove -id $r
-        tacky workspaces remove -id $a
-        tacky workspaces auto -rooms 0 -accounts 0
-        tacky workspaces auto -rooms 1
-        set back [expr {[tacky workspaces ensure -auto "room $acc r@mux.example" -name R] ne ""}]
-        tacky workspaces auto -accounts 1
-        set acct [expr {[tacky workspaces ensure -auto "account $acc" -name me] ne ""}]
-        tacky workspaces remove -id [tacky workspaces ensure -auto "room $acc r@mux.example" -name R]
-        set again [tacky workspaces ensure -auto "room $acc r@mux.example" -name R]
-        set xml [lindex [tacky tags snapshot] 1]
-        list $back $acct $again [regexp {<gone ts=.[0-9]+.>room user@example.com r@mux.example</gone>} $xml] \
-            [regexp {<back ts=.[0-9]+.>account user@example.com</back>} $xml] \
-            [expr {[regexp {<auto_workspaces [^>]*rooms=.1.} $xml] && [regexp {<auto_workspaces [^>]*accounts=.1.} $xml] && [regexp {<auto_workspaces [^>]*ts=.[0-9]+.} $xml]}]
-    } -result {1 1 {} 1 1 1}
+        set w [dict get [tacky workspaces set -name W -filter {}] id]
+        set before [regexp {<switch} [lindex [tacky tags snapshot] 1]]
+        tacky workspaces remove -id $w
+        list $before [tacky workspaces enabled] [regexp {<switch on=.1. ts=.[0-9]+./>} [lindex [tacky tags snapshot] 1]]
+    } -result {0 1 1}
 
-test ws-auto-switch-synced {the newer switch wins from another device; an older one does not; a list without one (an older version) keeps ours} \
+test ws-switch-synced {the newer switch wins from another device; an older one does not; a list without one (an older version) keeps ours; a fresh module reads it back} \
     {*}$tags_env -body {
-        tacky workspaces auto -rooms 1
-        set ts [expr {[clock microseconds] + 10}]
-        tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><auto_workspaces rooms='0' accounts='1' ts='$ts'/><tag id='t00000001' name='W' ts='$ts'/></tags>" ""
-        set newer [tacky workspaces auto]
+        tacky workspaces enabled -on 1
+        set ts [expr {[tacky tags ts] + 10}]
+        tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><switch on='0' ts='$ts'/><tag id='t00000001' name='W' ts='$ts'/></tags>" ""
+        set newer [tacky workspaces enabled]
         set ts2 [expr {$ts + 10}]
-        tacky tags applyRemote $ts2 "<tags xmlns='https://ns.another.im/tags/0'><auto_workspaces rooms='1' accounts='1' ts='5'/><tag id='t00000001' name='W' ts='$ts'/></tags>" ""
-        set older [tacky workspaces auto]
+        tacky tags applyRemote $ts2 "<tags xmlns='https://ns.another.im/tags/0'><switch on='1' ts='5'/><tag id='t00000001' name='W' ts='$ts'/></tags>" ""
+        set older [tacky workspaces enabled]
         set ts3 [expr {$ts2 + 10}]
-        tacky tags applyRemote $ts3 "<tags xmlns='https://ns.another.im/tags/0'><tag id='t00000001' name='W2' ts='$ts3'/></tags>" ""
-        set none [tacky workspaces auto]
+        set lacks [tacky tags applyRemote $ts3 "<tags xmlns='https://ns.another.im/tags/0'><tag id='t00000001' name='W2' ts='$ts3'/></tags>" ""]
+        set none [tacky workspaces enabled]
         tacky_tags fresh -owner tacky
-        set reread [fresh auto]
+        set reread [fresh Switched]
         fresh destroy
-        list $newer $older $none $reread
-    } -result {{rooms 0 accounts 1} {rooms 0 accounts 1} {rooms 0 accounts 1} {rooms 0 accounts 1}}
+        list $newer $older $none $lacks $reread
+    } -result {0 0 0 1 0}
 
-test ws-auto-back-beats-old-gone {a return wins over a deletion an older version wrote without a stamp, and over an older stamped one; a newer deletion wins over the return} \
+test ws-migrate {migrate: an older version's own workspace the host judged untouched goes as deleted; one it keeps, or one to remove that the user changed, becomes an ordinary workspace showing what it showed; one named in neither stays; both kinds' keys are gone; the one in front gives way to Default} \
     {*}$tags_env -body {
-        set k "room $acc r@mux.example"
-        set ts [expr {[clock microseconds] + 10}]
-        tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><gone>$k</gone><tag id='t00000001' name='W' ts='$ts'/></tags>" ""
-        tacky workspaces auto -rooms 1
-        set ts2 [expr {[clock microseconds] + 10}]
-        tacky tags applyRemote $ts2 "<tags xmlns='https://ns.another.im/tags/0'><gone>$k</gone><tag id='t00000001' name='W' ts='$ts'/></tags>" ""
-        set made [expr {[tacky workspaces ensure -auto $k -name R] ne ""}]
-        set later [expr {[clock microseconds] + 1000000}]
-        set ts3 [expr {$later + 10}]
-        tacky tags applyRemote $ts3 "<tags xmlns='https://ns.another.im/tags/0'><gone ts='$later'>$k</gone><tag id='t00000001' name='W' ts='$ts'/></tags>" ""
-        list $made [lmap t [tacky workspaces list] {dict get $t name}] [tacky workspaces ensure -auto $k -name R]
-    } -result {1 {{All chats} Unread {Group chats} Chats W} {}}
+        tacky workspaces list
+        set lobby desk@mux.example
+        set r [ws_plant_auto "room $acc $lobby" desk "<account>$acc</account><chat>$lobby</chat><chat>ch1@mux.example</chat>"]
+        set r2 [ws_plant_auto "room $acc r2@mux.example" R2 "<account>$acc</account><chat>ch2@mux.example</chat><symbol>★</symbol>"]
+        set a [ws_plant_auto "account $acc" user "<account>$acc</account>"]
+        set a2 [ws_plant_auto "account other@example.org" Other ""]
+        set n [ws_plant_auto "room other@example.org x@mux.example" X "<account>other@example.org</account>"]
+        tacky workspaces select -id $r
+        set got [tacky workspaces migrate -remove [list $r $r2 $a] -keep [list $a2 nosuch]]
+        set xml [lindex [tacky tags snapshot] 1]
+        set gone [lmap k [list "room $acc $lobby" "room $acc r2@mux.example" "account $acc" "account other@example.org"] {
+            regexp "<gone ts=.\[0-9\]+.>$k</gone>" $xml
+        }]
+        list [expr {$got eq [list removed [list $r $a] kept [list $r2 $a2]]}] [lmap t [tacky workspaces list] {dict get $t name}] \
+            [dict get [tag_get $r2] filter] [dict get [tag_get $a2] filter] \
+            [dict get [tag_get $n] filter auto] $gone [regexp "<gone\[^>\]*>room other" $xml] \
+            [expr {[tacky workspaces active] eq [ws_default_id]}] [tacky workspaces enabled]
+    } -result {1 {{All chats} Unread {Group chats} Chats R2 Other X} {accounts user@example.com chats {r2@mux.example ch2@mux.example} symbol ★} {accounts other@example.org} {room other@example.org x@mux.example} {1 1 1 1} 0 1 1}
+
+test ws-migrate-holds-against-an-older-device {after migrate an older device's newer list with the untouched one again (its ensure) does not bring it back, and its stale copy of a kept one (still auto) does not take the kept one away} \
+    {*}$tags_env -body {
+        tacky workspaces list
+        set r [ws_plant_auto "room $acc desk@mux.example" desk "<account>$acc</account><chat>desk@mux.example</chat>"]
+        set a [ws_plant_auto "account $acc" Me "<account>$acc</account><color>red</color>"]
+        tacky workspaces migrate -remove [list $r] -keep [list $a]
+        set ts [expr {[tacky tags ts] + 1000}]
+        set lacks [tacky tags applyRemote $ts "<tags xmlns='https://ns.another.im/tags/0'><tag id='$r' name='desk' ts='$ts'><auto>room $acc desk@mux.example</auto><account>$acc</account></tag><tag id='$a' name='Me' ts='$ts'><auto>account $acc</auto><account>$acc</account><color>red</color></tag></tags>" ""]
+        set t [tag_get $a]
+        list $lacks [expr {$r in [tag_ids]}] [dict get $t name] [dict exists $t filter auto] \
+            [regexp "<tag id=.$a. name=.Me. ts=.[expr {$ts + 1}]." [lindex [tacky tags snapshot] 1]]
+    } -result {1 0 Me 0 1}
 
 test ws-description {a workspace's description: one line, blanks folded, kept through the wire; more than 200 characters refused from a host} \
     {*}$tags_env -body {
@@ -1745,13 +1752,12 @@ proc ws_swept_listen {} {
     }}}
 }
 
-test ws-sweep-room-left {leaving a MUX room: its workspace and one of that room alone go, not as deleted; one that shows another chat, one of rules, Default stay; the one in front gives way to Default; <Swept> names them} \
+test ws-sweep-room-left {leaving a MUX room: its workspace (an older version's own, as deleted) and one of that room alone go; one that shows another chat, one of rules, Default stay; the one in front gives way to Default; <Swept> names them} \
     {*}$tags_env -body {
         ws_swept_listen
         tags_message alice@example.com
         ws_room_in $DESK
-        tacky workspaces auto -rooms 1
-        set r [tacky workspaces ensure -auto "room $acc $DESK" -name Desk -filter [list accounts [list $acc] chats [list $DESK]]]
+        set r [ws_plant_auto "room $acc $DESK" Desk "<account>$acc</account><chat>$DESK</chat>"]
         set solo [dict get [tacky workspaces set -name Solo -filter [list chats [list $DESK] symbol ★]] id]
         set mix [dict get [tacky workspaces set -name Mix -filter [list chats [list $DESK alice@example.com]]] id]
         set rules [dict get [tacky workspaces set -name Groups -filter {types groups}] id]
@@ -1761,9 +1767,8 @@ test ws-sweep-room-left {leaving a MUX room: its workspace and one of that room 
         set removed [tacky workspaces sweep]
         list $before [lmap w $removed {dict get $w name}] [lmap t [tacky workspaces list] {dict get $t name}] \
             [expr {[tacky workspaces active] eq [ws_default_id]}] $::ws_swept \
-            [expr {[tacky workspaces ensure -auto "room $acc $DESK" -name Desk] eq $r}] \
-            [regexp "<gone" [lindex [tacky tags snapshot] 1]]
-    } -result {{} {Desk Solo} {{All chats} Unread {Group chats} Chats Mix Groups} 1 {{Desk Solo}} 1 0}
+            [regexp "<gone ts=.\[0-9\]+.>room $acc $DESK</gone>" [lindex [tacky tags snapshot] 1]]
+    } -result {{} {Desk Solo} {{All chats} Unread {Group chats} Chats Mix Groups} 1 {{Desk Solo}} 1}
 
 test ws-sweep-by-itself {a chat that stops being one of the list's (closed, a room left) sweeps the list by itself soon after, once for a burst} \
     {*}$tags_env -body {
@@ -1855,11 +1860,10 @@ test ws-sweep-not-without-workspaces {an installation that never had a host of w
 
 test ws-sweep-keeps-a-room-only-another-device-is-in {a chat named by hand whose row here never was one of the list's (a room bookmarked but never joined here, joined on another device) is not taken for gone: its workspace, a room's own too, stays until this session sees the chat go} \
     {*}$tags_env -body {
-        tacky workspaces auto -rooms 1
         ws_room_left $DESK
         $::_client chatlist get
         set solo [dict get [tacky workspaces set -name Solo -filter [list chats [list $DESK]]] id]
-        set r [tacky workspaces ensure -auto "room $acc $DESK" -name Desk -filter [list accounts [list $acc] chats [list $DESK]]]
+        set r [ws_plant_auto "room $acc $DESK" Desk "<account>$acc</account><chat>$DESK</chat>"]
         set first [tacky workspaces sweep]
         tacky::clock shift 90000000
         set later [tacky workspaces sweep]
@@ -1871,7 +1875,7 @@ test ws-sweep-keeps-a-room-only-another-device-is-in {a chat named by hand whose
         list $first $later $kept $went
     } -result {{} {} 1 {Solo Desk}}
 
-test ws-auto-off-removal-stays-away-from-an-older-device {with a kind switched off, an auto workspace removed (a host's sweep of untouched ones, -gone 0, or the sweep of an empty one) is recorded as gone, stamped: a version before 1.3.0-rc7 (no switch) that made it again does not bring it back, and turning the kind on lets it back} \
+test ws-auto-removal-stays-away-from-an-older-device {an older version's auto workspace removed (-gone 0, a host's or the sweep's) is recorded as gone, stamped: a version before 1.3.0-rc7 that made it again does not bring it back} \
     {*}$tags_env -body {
         set k "room $acc $DESK"
         set id t[string range [::sha1::sha1 -hex $k] 0 7]
@@ -1885,24 +1889,14 @@ test ws-auto-off-removal-stays-away-from-an-older-device {with a kind switched o
         # The older device's start: ensure made it again, its list newer.
         set ts2 [expr {[clock microseconds] + 1000}]
         tacky tags applyRemote $ts2 "<tags xmlns='https://ns.another.im/tags/0'>[string map [list TS $ts2] $tag]</tags>" ""
-        set flap [expr {$id in [tag_ids]}]
-        tacky workspaces auto -rooms 1
-        set back [expr {[tacky workspaces ensure -auto $k -name desk] eq $id}]
-        list $came $gone $flap $back
-    } -result {1 1 0 1}
+        list $came $gone [expr {$id in [tag_ids]}]
+    } -result {1 1 0}
 
-test ws-sweep-off-kind-is-gone {the sweep of an empty auto workspace of a kind switched off records it as gone, stamped; of a kind on, not} \
+test ws-sweep-older-auto-is-gone {the sweep of an empty workspace an older version made by itself records it as gone, stamped} \
     {*}$tags_env -body {
         ws_room_in $DESK
-        ws_room_in r2@mux.example.com
-        tacky workspaces auto -rooms 1
-        set a [tacky workspaces ensure -auto "room $acc $DESK" -name Desk -filter [list accounts [list $acc] chats [list $DESK]]]
-        set b [tacky workspaces ensure -auto "room $acc r2@mux.example.com" -name R2 -filter [list accounts [list $acc] chats [list r2@mux.example.com]]]
-        ws_room_left r2@mux.example.com
-        tacky workspaces sweep
-        set onGone [regexp {<gone} [lindex [tacky tags snapshot] 1]]
-        tacky workspaces auto -rooms 0
+        set a [ws_plant_auto "room $acc $DESK" Desk "<account>$acc</account><chat>$DESK</chat>"]
         ws_room_left $DESK
         set out [lmap w [tacky workspaces sweep] {dict get $w name}]
-        list $onGone $out [regexp "<gone ts=.\[0-9\]+.>room $acc $DESK</gone>" [lindex [tacky tags snapshot] 1]]
-    } -result {0 Desk 1}
+        list $out [regexp "<gone ts=.\[0-9\]+.>room $acc $DESK</gone>" [lindex [tacky tags snapshot] 1]]
+    } -result {Desk 1}

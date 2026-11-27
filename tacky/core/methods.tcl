@@ -291,7 +291,7 @@ namespace eval ::tacky::core::wire {
             delete list mark_viewed publish
         }
         tags {
-            active auto dismiss ensure list match order remove select set
+            active list match order remove select set
         }
         tune {
             clear get list set
@@ -307,8 +307,8 @@ namespace eval ::tacky::core::wire {
             send_app send_realtime send_update updates
         }
         workspaces {
-            active auto dismiss ensure list match move order pin remove select
-            set sweep unpin
+            active enabled list match migrate move order pin remove select set
+            sweep unpin
         }
     }
     variable required {
@@ -948,8 +948,6 @@ namespace eval ::tacky::core::wire {
         stories/list {acc}
         stories/mark_viewed {acc id jid}
         stories/publish {acc path}
-        tags/dismiss {auto}
-        tags/ensure {auto}
         tags/match {id}
         tags/order {ids}
         tags/remove {id}
@@ -975,8 +973,6 @@ namespace eval ::tacky::core::wire {
         webxdc/send_realtime {acc app_id data jid}
         webxdc/send_update {acc app_id jid}
         webxdc/updates {acc app_id jid}
-        workspaces/dismiss {auto}
-        workspaces/ensure {auto}
         workspaces/match {id}
         workspaces/move {acc id jid place}
         workspaces/order {ids}
@@ -1164,8 +1160,6 @@ namespace eval ::tacky::core::wire {
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
         stories/publish {expires int}
-        tags/auto {accounts bool rooms bool}
-        tags/ensure {filter dict}
         tags/order {ids list}
         tags/remove {gone bool}
         tags/set {filter dict}
@@ -1174,8 +1168,8 @@ namespace eval ::tacky::core::wire {
         vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
-        workspaces/auto {accounts bool rooms bool}
-        workspaces/ensure {filter dict}
+        workspaces/enabled {on bool}
+        workspaces/migrate {keep list remove list}
         workspaces/move {place int}
         workspaces/order {ids list}
         workspaces/remove {gone bool}

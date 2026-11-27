@@ -91,13 +91,17 @@ other devices through each account's node.
   Default as a workspace of its own, named `Chats`; when it saves the
   list again the tag goes without `auto`, and a newer device then takes
   it as any other workspace (only the id says it was Default).
-- Since 1.3.0-rc7 which auto workspaces are made, and a workspace's
-  description (§3e): `<auto_workspaces/>`, `<back/>` and a `ts` on
-  `<gone/>` beside the tags, `<description/>` in a tag. An older version
-  keeps `<description/>` as an unknown criterion and writes it back; it
-  drops the other two when it saves the list, reads a `<gone/>` by its
-  text alone, and makes auto workspaces whatever the switch says. A newer
-  device keeps the switch and the returns through the merge.
+- Since 1.3.0-rc7 workspaces are the user's alone, with one switch, and a
+  workspace's description (§3e): `<switch/>` and a `ts` on `<gone/>`
+  beside the tags, `<description/>` in a tag. No workspace is made by
+  itself any more; the ones an older version made are taken away or made
+  ordinary (`workspaces migrate`) and their keys written `<gone/>`, which
+  an older version's `ensure` refuses. An older version keeps
+  `<description/>` as an unknown criterion and writes it back; it drops
+  `<switch/>` when it saves the list and reads a `<gone/>` by its text
+  alone. A newer device keeps the switch through the merge. (The
+  development builds' `<auto_workspaces/>` and `<back/>` were never
+  released and are not read.)
 - Since 1.3.0-rc7 empty workspaces go (§3f): no wire change; a removal
   as any other. An older version keeps a workspace it would have shown
   empty, and takes the removal through its newer-list-wins read.
@@ -229,9 +233,12 @@ and its rules:
   `blue green teal purple pink red orange grey`; `notify` one of `all
   mentions none` (applied by the host).
 - `auto`: `account <acc>` or `room <acc> <room>`, bare lowercased JIDs:
-  the workspace one per account or per MUX room joined, made by `tags
-  ensure`, its id `t` and the first 8 hex digits of SHA-1(key) so two
-  devices make the same tag. `tags set` keeps it and ignores one sent.
+  the workspace one per account or per MUX room joined that versions
+  1.3.0-rc1..rc6 made by themselves (`tags ensure`), its id `t` and the
+  first 8 hex digits of SHA-1(key) so two devices made the same tag.
+  Since 1.3.0-rc7 none is made and `ensure` is gone; such a record is
+  read until `workspaces migrate` takes it (§3e). `tags set` keeps it and
+  ignores one sent.
 - `skip_accounts`, `types`, `skip_types`, `domains`, `skip_domains`:
   one element each, the values between spaces. Kinds (`tags.tcl:ChatType`):
   `secret` (row kind `secret` or `mtproto`), `rooms` (a row with
@@ -244,9 +251,10 @@ and its rules:
   and `skip_domains` leave out, `types` (any of them) and `domains` must
   hold, then the older selectors. `types` and `domains` are selectors: a
   tag of chosen chats with them is not those chats alone.
-- `<gone>K</gone>` beside the tags: an auto key the user removed (`tags
-  remove`, unless `-gone 0`) or dismissed (`tags dismiss`); `ensure`
-  never makes it again.
+- `<gone>K</gone>` beside the tags: an auto key removed (`tags remove`;
+  before 1.3.0-rc7 unless `-gone 0`, or `tags dismiss`); an older
+  version's `ensure` never makes it again, and its merge drops a tag that
+  carries it.
 - `<tag ts='T'>`: the stamp (microseconds) of the tag's last change here,
   set by `tags.tcl:StampChanges` for every tag that differs from the list
   as last stamped. `<removed id='I' ts='T'/>` beside the tags: tag `I`
@@ -330,48 +338,62 @@ Default, a tag of every chat of every account:
   written (a new installation) is not written for it: the first read of
   the node merges it in.
 - From then on `remove` refuses the last tag (`the last workspace cannot
-  be removed: I`); a list left empty otherwise -- a room's workspace taken
-  away (`-gone 0`), a `dismiss`, a list from another device -- gets Default
+  be removed: I`); a list left empty otherwise -- a sweep (§3f), a
+  `migrate`, a list from another device -- gets Default
   back, stamped as a change (newer than the removals that emptied it).
 - A removed Default is not written as `<gone/>`: its `<removed/>` keeps it
-  away. `ensure` and `dismiss` refuse `-auto default`; `set` keeps the key.
+  away. `migrate` passes it over; `set` keeps the key.
 - The name is `Chats`; a host may draw that name in the user's language
   until the user renames it. The 1.3.0-rc5 development builds named it
   `Default`: a tag with `<auto>default</auto>` read under that name and
   stamped `1` (never changed) is taken as `Chats`, and goes up so with
   the list's next change.
 
-### 3e. Which auto workspaces, and a description (since 1.3.0-rc7)
+### 3e. Workspaces are the user's, one switch, and a description (since 1.3.0-rc7)
 
 ```xml
 <tags xmlns='https://ns.another.im/tags/0'>
-  <auto_workspaces rooms='0' accounts='1' ts='1795750000000000'/>
+  <switch on='1' ts='1795750000000000'/>
   <gone ts='1795751000000000'>room me@example.com left@mux.example.com</gone>
-  <back ts='1795750000000000'>account other@example.com</back>
   <tag id='t6d02e7c4' name='Work' ts='1795752000000000'>
     <description>The team and the customers</description>
   </tag>
 </tags>
 ```
 
-- `<auto_workspaces rooms='B' accounts='B' ts='T'/>`: whether `ensure`
-  makes a workspace for each MUX room joined and for each account, set by
-  `workspaces auto` at `T`. Absent: both off (the user, 2026-11-27: every
-  chat in Chats unless asked otherwise). The newest `ts` wins in the
-  merge (§5). With a kind off `ensure` answers `""`; turning a kind off
-  removes nothing (a host takes away the ones the user never changed).
-- With a kind off, an auto workspace of that kind removed in any way (a
-  host's `remove -gone 0` of an untouched one, the sweep of §3f) is
-  written `<gone ts='T'>K</gone>` as a deletion is: an older version
-  knows no switch and would make it again at its next start, and a device
-  of this version take it away again, over and over. Turning the kind on
-  lets it back like any deleted key.
-- Turning a kind on lets that kind's deleted keys back: each leaves the
-  `<gone/>` set and is written `<back ts='T'>K</back>`. A `<gone/>` carries
-  the stamp of its deletion; a key is gone while its deletion is no older
-  than its return, and a `<gone/>` without `ts` (an older version's) is
-  older than any return. A key deleted again after its return is gone
-  again.
+The user, 2026-11-27: a workspace exists only because the user made it
+(a host's "+", its editor, a chat's "Move to workspace › New
+workspace"), and one switch, Workspaces, says whether they are used at
+all.
+
+- No workspace is made by itself: `tags ensure`, `dismiss` and the
+  development builds' `auto` switch are gone.
+- `<switch on='B' ts='T'/>`: the Workspaces switch, set by `workspaces
+  enabled -on B` at `T`; the newest `ts` wins in the merge (§5). Off, a
+  host shows one list with every chat and no workspace UI; the
+  workspaces stay in the list, and no workspace's `notify` goes into the
+  push mute lists (`tags.tcl:notifyFilters`). Absent (never set), it reads on while the
+  list has a workspace the user made -- not Default, not one with an
+  `auto` room or account key -- and off otherwise (a new installation:
+  off). The user's removal of the last such workspace while it reads on
+  writes it on, so the rail does not go with it.
+- The workspaces an older version made by itself (`auto` room or
+  account): `workspaces migrate -remove L -keep L`, the host's judgement
+  (it knows the names they were made with): those the user never changed
+  go, the others become ordinary workspaces -- `auto` dropped, the
+  account written as `<account/>`, a room's own JID among its `<chat/>`s
+  -- showing what they showed. One to remove that carries anything
+  beyond its auto key, its one account and a room's chats is kept
+  instead. Both keys are written `<gone ts='T'>K</gone>`: an older
+  version's `ensure` refuses a gone key and its merge drops a tag that
+  carries one, so it neither makes them again nor (for a kept one) holds
+  a second copy; a newer device that meets an older device's stale copy
+  of a kept one (the same id, still `auto`) keeps its own, stamped past
+  the copy. A host calls it whenever the list has such workspaces it can
+  judge (an older device may make more); the ones it cannot judge (an
+  account not on that device) stay as they are.
+- Any removal of such a workspace (`remove`, `-gone 0` too, the sweep of
+  §3f) writes its key as `<gone ts='T'/>` the same way.
 - `<description>`: one line the host draws under the workspace's name,
   blanks folded, at most 200 characters (`set` refuses more). Not a
   criterion: matching ignores it.
@@ -379,8 +401,8 @@ Default, a tag of every chat of every account:
 ### 3f. Empty workspaces go (since 1.3.0-rc7)
 
 No new element: a workspace that shows no chat is taken out of the list
-as any removal is (`<removed id ts/>`, no `<gone/>` while its kind is on,
-so an auto workspace may be made again; §3e for a kind off), and the other devices take the removal
+as any removal is (`<removed id ts/>`; one an older version made by
+itself also `<gone/>`, §3e), and the other devices take the removal
 through the merge (§5). The user, 2026-11-27: "when you leave a MUX,
 clean up the workspaces where it was the only thing; and cleaning up
 empty workspaces in general is a good idea".
