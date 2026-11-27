@@ -3195,12 +3195,12 @@
         "name": {"type": "string", "required": true, "doc": "Its name, as the list kept it (Default's untouched name is never one: Default is never swept)."}
       }
     },
-    "WorkspaceKinds": {
-      "doc": "Which kinds of auto workspace are made (`workspaces auto`, since 1.3.0-rc7).",
+    "WorkspacesMigrated": {
+      "doc": "What `workspaces migrate` did (since 1.3.0-rc7).",
       "kind": "object",
       "fields": {
-        "accounts": {"type": "bool", "required": true, "doc": "A workspace for each account."},
-        "rooms": {"type": "bool", "required": true, "doc": "A workspace for each MUX room joined."}
+        "kept": {"type": "list<string>", "required": true, "doc": "The ids now ordinary workspaces."},
+        "removed": {"type": "list<string>", "required": true, "doc": "The ids removed."}
       }
     },
     "XepSupport": {
@@ -14752,38 +14752,6 @@
           "args": {},
           "reply": "string"
         },
-        "auto": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Which kinds of auto workspace `ensure` makes: one for each MUX room joined (`rooms`), one for each account (`accounts`); both off until a device turns one on. The list's switch, synced beside the tags (newest choice wins), so every device makes the same ones; told as `<Changed>`. Turning a kind on lets each workspace of that kind the user deleted before be made again; turning it off removes nothing (the host takes away the ones the user never changed). Without arguments it only answers.",
-          "since": "1.3.0-rc7",
-          "args": {
-            "accounts": {"type": "bool", "required": false, "doc": "A workspace for each account."},
-            "rooms": {"type": "bool", "required": false, "doc": "A workspace for each MUX room joined."}
-          },
-          "reply": "WorkspaceKinds"
-        },
-        "dismiss": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Never make the auto workspace `auto` again (`ensure` answers '' for it from now on, on every device: synced as `<gone/>` beside the tags), and remove the tag that has it if there is one. Refused for a key that is no `account <acc>` or `room <acc> <room>`.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "auto": {"type": "string", "required": true, "doc": "The auto key, as TagFilter.auto."}
-          },
-          "reply": "string"
-        },
-        "ensure": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, or its kind is switched off (`auto`, since 1.3.0-rc7: both kinds off until a device turns one on), then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "auto": {"type": "string", "required": true, "doc": "`account <acc>` or `room <acc> <room>`."},
-            "filter": {"type": "dict", "required": false, "doc": "The new tag's TagFilter; `auto` in it is ignored."},
-            "id": {"type": "string", "required": false, "doc": "A custom tag with no `auto` to give the key to."},
-            "name": {"type": "string", "required": false, "doc": "The new tag's name; required when one is made."}
-          },
-          "reply": "string",
-          "notes": "Answers the tag's id; '' for a key the user removed (`remove`) or dismissed. The tag itself comes with `<Changed>` and `list`."
-        },
         "list": {
           "kind": "request",
           "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made or as `order` put them.",
@@ -14813,10 +14781,10 @@
         },
         "remove": {
           "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. An auto workspace removed is not made again by `ensure` (since 1.3.0-rc1) unless `gone` is false.",
+          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. A workspace an older version made by itself (TagFilter.auto `account` or `room`) removed is remembered as deleted (synced as `<gone/>` beside the tags), `gone` false too since 1.3.0-rc7, so an older device does not make it again.",
           "since": "1.0.0-beta2",
           "args": {
-            "gone": {"type": "bool", "required": false, "doc": "For an auto workspace: false when its cause went (a room left), so a later `ensure` makes it again; true (the default) when the user removed it. Since 1.3.0-rc1."},
+            "gone": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc1; since 1.3.0-rc7 it changes nothing (no workspace is made by itself any more) and is kept for older hosts."},
             "id": {"type": "string", "required": true, "doc": "The tag's id."}
           },
           "reply": "string"
@@ -15289,37 +15257,14 @@
           "args": {},
           "reply": "string"
         },
-        "auto": {
+        "enabled": {
           "kind": "request",
-          "doc": "Which kinds of auto workspace `ensure` makes: one for each MUX room joined (`rooms`), one for each account (`accounts`); both off until a device turns one on. The list's switch, synced beside the tags (newest choice wins), so every device makes the same ones; told as `<Changed>`. Turning a kind on lets each workspace of that kind the user deleted before be made again; turning it off removes nothing (the host takes away the ones the user never changed). Without arguments it only answers.",
+          "doc": "The Workspaces switch, the user's one choice whether workspaces are used at all: off, a host shows one list with every chat and no workspace UI (no rail, no workspace in its menus, no editor); the workspaces stay in the list and come back when it is turned on. With `on`, set for every device: synced beside the tags as `<switch/>` (newest choice wins), told as `<Changed>`. Until a device sets it, it reads on while the list has a workspace the user made (not Default, not one an older version made by itself), off otherwise (a new installation: off); the user's removal of the last such workspace while it reads on sets it on. Answers the switch as it reads.",
           "since": "1.3.0-rc7",
           "args": {
-            "accounts": {"type": "bool", "required": false, "doc": "A workspace for each account."},
-            "rooms": {"type": "bool", "required": false, "doc": "A workspace for each MUX room joined."}
+            "on": {"type": "bool", "required": false, "doc": "Turn workspaces on or off, on every device."}
           },
-          "reply": "WorkspaceKinds"
-        },
-        "dismiss": {
-          "kind": "request",
-          "doc": "Never make the auto workspace `auto` again (`ensure` answers '' for it from now on, on every device: synced as `<gone/>` beside the tags), and remove the tag that has it if there is one. Refused for a key that is no `account <acc>` or `room <acc> <room>`.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "auto": {"type": "string", "required": true, "doc": "The auto key, as TagFilter.auto."}
-          },
-          "reply": "string"
-        },
-        "ensure": {
-          "kind": "request",
-          "doc": "The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, or its kind is switched off (`auto`, since 1.3.0-rc7: both kinds off until a device turns one on), then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "auto": {"type": "string", "required": true, "doc": "`account <acc>` or `room <acc> <room>`."},
-            "filter": {"type": "dict", "required": false, "doc": "The new tag's TagFilter; `auto` in it is ignored."},
-            "id": {"type": "string", "required": false, "doc": "A custom tag with no `auto` to give the key to."},
-            "name": {"type": "string", "required": false, "doc": "The new tag's name; required when one is made."}
-          },
-          "reply": "string",
-          "notes": "Answers the tag's id; '' for a key the user removed (`remove`) or dismissed. The tag itself comes with `<Changed>` and `list`."
+          "reply": "bool"
         },
         "list": {
           "kind": "request",
@@ -15338,6 +15283,16 @@
           },
           "reply": "list<TagMatch>",
           "notes": "Fails on an id that is no tag."
+        },
+        "migrate": {
+          "kind": "request",
+          "doc": "The workspaces a version before 1.3.0-rc7 made by itself (TagFilter.auto `account <acc>` or `room <acc> <room>`; this version makes none), as the host judged them: those in `remove`, which the user never changed, go; those in `keep` become ordinary workspaces (`auto` dropped, the account and a room's own chat written out, so each shows what it showed). One in `remove` that carries anything beyond its auto key, its one account and a room's chats is kept instead. Both are remembered as deleted (synced as `<gone/>`), so an older device does not make them again; an older device's stale copy of a kept one does not take it away. Ids that are no such workspace are passed over; one named in neither stays as it is. The one in front, removed, gives way to Default. Idempotent: a host calls it whenever the list has such workspaces it can judge.",
+          "since": "1.3.0-rc7",
+          "args": {
+            "keep": {"type": "list<string>", "required": false, "doc": "Ids of those the user changed (or the host keeps)."},
+            "remove": {"type": "list<string>", "required": false, "doc": "Ids of those the user never changed."}
+          },
+          "reply": "WorkspacesMigrated"
         },
         "move": {
           "kind": "request",
@@ -15375,10 +15330,10 @@
         },
         "remove": {
           "kind": "request",
-          "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. An auto workspace removed is not made again by `ensure` (since 1.3.0-rc1) unless `gone` is false.",
+          "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. A workspace an older version made by itself (TagFilter.auto `account` or `room`) removed is remembered as deleted (synced as `<gone/>` beside the tags), `gone` false too since 1.3.0-rc7, so an older device does not make it again.",
           "since": "1.3.0-rc1",
           "args": {
-            "gone": {"type": "bool", "required": false, "doc": "For an auto workspace: false when its cause went (a room left), so a later `ensure` makes it again; true (the default) when the user removed it. Since 1.3.0-rc1."},
+            "gone": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc1; since 1.3.0-rc7 it changes nothing (no workspace is made by itself any more) and is kept for older hosts."},
             "id": {"type": "string", "required": true, "doc": "The tag's id."}
           },
           "reply": "string"
@@ -15405,7 +15360,7 @@
         },
         "sweep": {
           "kind": "request",
-          "doc": "Remove every workspace that shows no chat, as libtacky does by itself soon after a chat stops being one of the list's (its row gone, the chat closed, a room left, destroyed or a ban, its every channel for a MUX room) and after an account is removed here; a host calls it once at its start, after the first chat list. A room counts while we are in it, on our way in, set to join, invited, a member or subscribed; any other row unless closed. Kept: Default; a workspace that may show a chat of an account this device cannot read now, or names by hand a chat this device has no row for (another device's account) unless this session saw it go; one whose rules may take a chat yet (a selector, a roster group one of its accounts still has, a MUX room's headings while the room is one of the list's, every chat of accounts still here); one changed in the last 24 hours that never had a chat as far as this device knows. Removed not as deleted (an auto workspace may be made again), synced like any removal; the one in front gives way to Default. Tells `<Swept>` when it removed one.",
+          "doc": "Remove every workspace that shows no chat, as libtacky does by itself soon after a chat stops being one of the list's (its row gone, the chat closed, a room left, destroyed or a ban, its every channel for a MUX room) and after an account is removed here; a host calls it once at its start, after the first chat list. A room counts while we are in it, on our way in, set to join, invited, a member or subscribed; any other row unless closed. Kept: Default; a workspace that may show a chat of an account this device cannot read now, or names by hand a chat this device has no row for (another device's account) unless this session saw it go; one whose rules may take a chat yet (a selector, a roster group one of its accounts still has, a MUX room's headings while the room is one of the list's, every chat of accounts still here); one changed in the last 24 hours that never had a chat as far as this device knows. Removed as any removal and synced (a workspace an older version made by itself as deleted, as `remove` does); the one in front gives way to Default. Tells `<Swept>` when it removed one.",
           "since": "1.3.0-rc7",
           "args": {},
           "reply": "list<WorkspaceGone>",

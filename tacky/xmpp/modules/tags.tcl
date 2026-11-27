@@ -115,9 +115,6 @@ package require sha1
 #   tacky tags select -id I                  -> ""
 #   tacky tags set ?-id I? -name N -filter F -> the Tag
 #   tacky tags remove -id I ?-gone B?        -> ""
-#   tacky tags ensure -auto K ?-id I? ?-name N? ?-filter F? -> its id, or ""
-#   tacky tags dismiss -auto K               -> ""
-#   tacky tags auto ?-rooms B? ?-accounts B? -> {rooms B accounts B}
 #   tacky tags order -ids L                  -> list of Tag
 #   tacky tags match -id I ?-acc A?          -> list of {acc A jid J}
 # Event:
@@ -134,9 +131,10 @@ package require sha1
 #                 dark, accent #rrggbb, shape round | rounded | square (the
 #                 avatars'), wallpaper pattern | plain | none | `image URL`
 #                 (an aesgcm:// picture on the personal storage)
-#   auto          what made it: `account <acc>` (one per account) or
-#                 `room <acc> <room>` (one per MUX room joined); set by
-#                 `ensure` alone, kept through `set`
+#   auto          `default` for Default; `account <acc>` or
+#                 `room <acc> <room>` on a record a version before
+#                 1.3.0-rc7 made by itself (`migrate` turns those into
+#                 ordinary workspaces or takes them away); kept through `set`
 #   skip_accounts a list of accounts whose chats it never shows
 #   types         a list of kinds of chat it shows (any of them): people,
 #                 bots, groups, channels, rooms (a MUX room's channels),
@@ -154,24 +152,27 @@ package require sha1
 # 1.3.0-rc1 keeps for a key it does not know and writes back as it came,
 # so an older device that saves the list keeps them (and matches without
 # them: such a workspace looks wider there).
-# Auto workspaces the user deleted are remembered (`Gone`, synced as
-# <gone>K</gone> beside the tags) and never made again by `ensure`; an
-# auto workspace's id is `t` and the first 8 hex digits of the SHA-1 of its
-# key, so two devices making the same one make one tag.
+# Workspaces are the user's alone (since 1.3.0-rc7; the user,
+# 2026-11-27: "a workspace exists only because the user made it"): this
+# version makes none by itself. Versions 1.3.0-rc1..rc6 made one per MUX
+# room joined and one per account (`ensure`, the record's `auto` key);
+# `migrate` takes those the user never changed away and turns the others
+# into ordinary workspaces (the host judges which; tags-0.md §3e). Either
+# way the key is remembered as deleted (`Gone`, synced as
+# <gone ts='T'>K</gone> beside the tags), so an older device, whose
+# `ensure` refuses a gone key and whose merge drops a tag that still
+# carries one, does not make it again. An older record's id is `t` and the
+# first 8 hex digits of the SHA-1 of its key.
 #
-# Which auto workspaces are made (since 1.3.0-rc7; the user, 2026-11-27:
-# "by default put everything into All chats"): `auto` switches the kinds,
-# rooms and accounts, both off until a device turns one on; `ensure`
-# answers "" for a kind switched off. The switch is the list's, synced
-# beside the tags as <auto_workspaces rooms='0' accounts='1' ts='T'/>,
-# the newest choice winning, so every device makes the same ones. Turning
-# a kind on lets that kind's deleted keys be made again: each goes from
-# Gone to <back ts='T'>K</back>, and a deletion carries its stamp
-# (<gone ts='T'>K</gone>), so a key is gone while its deletion is no older
-# than its return -- a <gone/> without a stamp (a version before) is older
-# than any return. A version before 1.3.0-rc7 drops both elements when it
-# saves the list (and makes auto workspaces whatever the switch says); the
-# devices of this version keep them through the merge.
+# The Workspaces switch (since 1.3.0-rc7): `enabled`, synced beside the
+# tags as <switch on='1' ts='T'/>, the newest choice winning. Off, a host
+# shows one list, every chat, and no workspace UI; the workspaces stay in
+# the list and come back when it is turned on. Until a device sets it, it
+# reads on while the list has a workspace the user made (not Default, not
+# an older version's own), off otherwise; the user's removal of the last
+# such workspace while it reads on sets it on, so the rail stays. A
+# version before 1.3.0-rc7 drops the element when it saves the list; the
+# devices of this version keep it through the merge.
 #
 # Empty workspaces go (since 1.3.0-rc7; the user, 2026-11-27: "when you
 # leave a MUX, clean up the workspaces where it was the only thing; and
@@ -216,8 +217,8 @@ package require sha1
 # was (a 0.9 beta's Everything). Its own stamp is 1, older than any
 # change: a rename or a removal made on any device wins over a Default
 # another one makes. From then on (EnsureDefault) the last workspace cannot
-# be removed by the user, and a list left empty otherwise (a room left, a
-# dismiss, a list from another device) gets Default back. A removed
+# be removed by the user, and a list left empty otherwise (a sweep, a
+# migrate, a list from another device) gets Default back. A removed
 # Default is not remembered as gone (Gone): its removal stamp keeps it
 # away. A version before 1.3.0-rc5 drops the `auto` it does not know and
 # shows Default as a workspace of its own like any other. It is named
@@ -286,16 +287,13 @@ tacky::type tacky_tags {
     # The auto keys of the workspaces the user deleted (since 1.3.0-rc1).
     variable Gone {}
     # auto key -> the stamp of its deletion (since 1.3.0-rc7; none for one
-    # an older version wrote), and auto key -> the stamp it was let back
-    # (`auto` turning its kind on): a key is gone while its deletion is not
-    # older than its return.
+    # an older version wrote).
     variable GoneTs {}
-    variable Back {}
-    # Which kinds of auto workspace are made (`auto`, since 1.3.0-rc7):
-    # rooms and accounts, both 0 until a device turns one on, and the
-    # stamp of that choice, synced beside the tags.
-    variable Kinds {rooms 0 accounts 0}
-    variable KindsTs 0
+    # The Workspaces switch (`enabled`, since 1.3.0-rc7): 0 or 1, and the
+    # stamp of that choice, synced beside the tags; 0 for never set (the
+    # switch then reads as Derived says).
+    variable Switch 0
+    variable SwitchTs 0
     # id -> the stamp of the tag's last change, for every custom tag; and
     # id -> the stamp of its removal, for the tags removed (since 1.3.0-rc3).
     variable Stamps {}
@@ -419,8 +417,9 @@ tacky::type tacky_tags {
                 }
             }
         }
-        # `auto` is ensure's and `pins` the pin verbs': what a host sends is
-        # ignored, the tag's own kept.
+        # `auto` is what made the tag (Default, an older version's) and
+        # `pins` the pin verbs': what a host sends is ignored, the tag's own
+        # kept.
         dict unset given auto
         dict unset given pins
         set filter [dict merge [$self Normalize $given 1] $foreign]
@@ -459,15 +458,17 @@ tacky::type tacky_tags {
         if {$Floor && $gone && [llength $Custom] == 1} {
             error "the last workspace cannot be removed: $id"
         }
-        # An auto workspace removed by the user is not made again; one its
-        # cause went from (a room left: -gone 0) may be. Default is kept
-        # away by its removal's stamp alone.
+        # An older version's auto workspace removed is gone, -gone 0 too
+        # (since 1.3.0-rc7): this version makes none again, and an older
+        # device must not either. Default is kept away by its removal's
+        # stamp alone.
         set f [dict get [lindex $Custom $at] filter]
-        if {[dict exists $f auto] && [dict get $f auto] ne "default"
-                && ($gone || [$self KindOff [dict get $f auto]])} {
+        if {[dict exists $f auto] && [dict get $f auto] ne "default"} {
             $self MarkGone [dict get $f auto]
         }
+        set before [$self Enabled]
         set Custom [lreplace $Custom $at $at]
+        $self KeepSwitch $before
         set active [$self Setting $ACTIVE_KEY]
         if {$active eq $id} { $backend setting set -key $ACTIVE_KEY -value [$self Fallback] }
         $self Changed
@@ -530,139 +531,142 @@ tacky::type tacky_tags {
         $self EnsureDefault 1
     }
 
-    # An auto workspace's id (since 1.3.0-rc1): the custom tag whose `auto` is
-    # $auto, made when there is none -- named $name, with $filter and the
-    # id the key gives -- unless the user deleted it before (""). With
-    # -id, a custom tag that has no `auto` yet takes this one instead (a
-    # host's own record of which tag was a room's, moved here).
-    tackymethod ensure {args} {
-        array set opts {-auto "" -id "" -name "" -filter {}}
-        array set opts $args
-        set auto [NormAuto $opts(-auto)]
-        if {$auto in {"" default}} { error "tags ensure: -auto must be `account <acc>` or `room <acc> <room>`" }
-        if {$auto in $Gone} { return "" }
-        # A kind the list's switch keeps off is not made (since 1.3.0-rc7).
-        if {![dict get $Kinds [KindOf $auto]]} { return "" }
-        foreach t $Custom {
-            if {[dict exists $t filter auto] && [dict get $t filter auto] eq $auto} {
-                return [dict get $t id]
-            }
-        }
-        if {$opts(-id) ne "" && [set at [$self CustomIndex $opts(-id)]] >= 0} {
-            set t [lindex $Custom $at]
-            if {![dict exists $t filter auto]} {
-                dict set t filter auto $auto
-                set Custom [lreplace $Custom $at $at $t]
-                $self Changed
-                return $opts(-id)
-            }
-        }
-        set name [string trim $opts(-name)]
-        if {$name eq ""} { error "tags ensure needs -name" }
-        set given $opts(-filter)
-        if {[catch {dict size $given}]} { error "tags ensure: -filter is not a dict" }
-        dict unset given auto
-        dict unset given pins
-        set filter [$self Normalize $given 1]
-        dict set filter auto $auto
-        set id t[string range [::sha1::sha1 -hex $auto] 0 7]
-        if {[$self Find $id] ne ""} { set id [$self NewId] }
-        lappend Custom [dict create id $id name $name filter [dict create {*}[lsort -stride 2 $filter]]]
-        $self Changed
-        return $id
-    }
-
-    # Never make the auto workspace $auto again, and remove it if it is
-    # there (since 1.3.0-rc1).
-    tackymethod dismiss {args} {
-        array set opts {-auto ""}
-        array set opts $args
-        set auto [NormAuto $opts(-auto)]
-        if {$auto in {"" default}} { error "tags dismiss: -auto must be `account <acc>` or `room <acc> <room>`" }
-        set moved 0
-        if {$auto ni $Gone} { set moved 1 }
-        $self MarkGone $auto
-        set kept {}
-        foreach t $Custom {
-            if {[dict exists $t filter auto] && [dict get $t filter auto] eq $auto} {
-                set moved 1
-                if {[$self Setting $ACTIVE_KEY] eq [dict get $t id]} {
-                    $backend setting set -key $ACTIVE_KEY -value all
-                }
-                continue
-            }
-            lappend kept $t
-        }
-        set Custom $kept
-        if {$moved} { $self Changed }
-        $self EnsureDefault 0
-        return ""
-    }
-
-    # $auto deleted for good now: gone, its return (if any) older.
+    # $auto deleted for good now: gone, stamped.
     method MarkGone {auto} {
         if {$auto ni $Gone} { lappend Gone $auto }
         dict set GoneTs $auto [tacky::clock microseconds]
-        dict unset Back $auto
     }
 
-    # Whether auto key $auto is of a kind switched off. One removed then
-    # is recorded as gone, stamped (since 1.3.0-rc7): `ensure` makes none
-    # of that kind here anyway, and a version before 1.3.0-rc7, which knows
-    # no switch, would make it again at its next start and a device of
-    # this version take it away again, over and over (lane WD). Turning
-    # the kind on lets it back (`auto`).
-    method KindOff {auto} {
-        if {[lindex $auto 0] ni {room account}} { return 0 }
-        expr {![dict get $Kinds [KindOf $auto]]}
-    }
+    # -- the Workspaces switch (since 1.3.0-rc7) ------------------------
 
-    # The kind word of the list's switch for auto key $auto.
-    proc KindOf {auto} {
-        return [expr {[lindex $auto 0] eq "room" ? "rooms" : "accounts"}]
-    }
-
-    # Which kinds of auto workspace `ensure` makes (since 1.3.0-rc7): a
-    # workspace for each MUX room joined (-rooms), for each account
-    # (-accounts); both off until a device turns one on. Synced beside the
-    # tags, the newest choice winning. Turning a kind on lets every
-    # workspace of that kind the user deleted before be made again (the
-    # user asked for one of each); turning it off removes nothing here --
-    # the host takes away the ones the user never changed. Answers
-    # {rooms B accounts B}.
-    tackymethod auto {args} {
-        array set opts {}
-        array set opts $args
-        set want $Kinds
-        foreach {opt kind} {-rooms rooms -accounts accounts} {
-            if {![info exists opts($opt)]} continue
-            if {![string is boolean -strict $opts($opt)]} {
-                error "workspaces auto: $opt must be a boolean, got \"$opts($opt)\""
-            }
-            dict set want $kind [expr {$opts($opt) ? 1 : 0}]
+    # Whether the list has a workspace the user made: not Default, not one
+    # an older version made by itself (`auto`).
+    method UserMade {} {
+        foreach t $Custom {
+            if {![dict exists $t filter auto]} { return 1 }
         }
-        foreach opt [array names opts] {
-            if {$opt ni {-rooms -accounts}} { error "workspaces auto: unknown option $opt" }
+        return 0
+    }
+
+    # The switch as it reads: as set on any device, else on while the user
+    # has a workspace of their own.
+    method Enabled {} {
+        if {$SwitchTs > 0} { return $Switch }
+        return [$self UserMade]
+    }
+
+    # A removal while the switch was never set: the switch read on before
+    # ($before) and would read off now, so it is set on -- the user's last
+    # workspace going does not hide the rail. Stamped with the change.
+    method KeepSwitch {before} {
+        if {$SwitchTs > 0 || !$before || [$self UserMade]} return
+        set Switch 1
+        set SwitchTs [tacky::clock microseconds]
+    }
+
+    # The Workspaces switch (the module header): with -on, set for every
+    # device (newest choice wins); answers 0 or 1. Told as <Changed>.
+    method Switched {args} {
+        foreach opt [dict keys $args] {
+            if {$opt ne "-on"} { error "workspaces enabled: unknown option $opt" }
         }
-        if {$want eq $Kinds} { return $Kinds }
+        if {![dict exists $args -on]} { return [$self Enabled] }
+        set on [dict get $args -on]
+        if {![string is boolean -strict $on]} {
+            error "workspaces enabled: -on must be a boolean, got \"$on\""
+        }
+        set on [expr {$on ? 1 : 0}]
+        if {$SwitchTs > 0 && $Switch == $on} { return $on }
         set now [tacky::clock microseconds]
-        foreach kind {rooms accounts} {
-            if {[dict get $Kinds $kind] || ![dict get $want $kind]} continue
-            set kept {}
-            foreach k $Gone {
-                if {$k ne "default" && [KindOf $k] eq $kind} {
-                    dict set Back $k $now
-                    dict unset GoneTs $k
-                } else {
-                    lappend kept $k
-                }
-            }
-            set Gone $kept
-        }
-        set Kinds $want
-        set KindsTs [expr {$now > $KindsTs ? $now : $KindsTs + 1}]
+        set Switch $on
+        set SwitchTs [expr {$now > $SwitchTs ? $now : $SwitchTs + 1}]
         $self Changed
-        return $Kinds
+        return $on
+    }
+
+    # -- what older versions made by themselves (since 1.3.0-rc7) -------
+
+    # The workspaces an older version made by itself (`auto` room or
+    # account), the host's judgement of each passed: -remove those the
+    # user never changed, -keep the others. One to remove that carries
+    # anything the user gives a workspace (a key beyond its account, its
+    # room's chats and its name) is kept instead. A kept one becomes an
+    # ordinary workspace: its `auto` dropped, its account and (a room's)
+    # the room's own chat written out, so it shows what it showed. Both
+    # remember the key as gone (the module header). Ids that are no such
+    # workspace are passed over; one named in neither stays as it is (a
+    # host that cannot judge it now, an account not on this device).
+    # Answers {removed {ids} kept {ids}}.
+    method Migrate {args} {
+        foreach opt [dict keys $args] {
+            if {$opt ni {-remove -keep}} { error "workspaces migrate: unknown option $opt" }
+        }
+        set remove [expr {[dict exists $args -remove] ? [dict get $args -remove] : {}}]
+        set keep [expr {[dict exists $args -keep] ? [dict get $args -keep] : {}}]
+        set removed {}
+        set kept {}
+        set out {}
+        foreach t $Custom {
+            set id [dict get $t id]
+            set f [dict get $t filter]
+            set auto [expr {[dict exists $f auto] ? [NormAuto [dict get $f auto]] : ""}]
+            if {[lindex $auto 0] ni {room account} || ($id ni $remove && $id ni $keep)} {
+                lappend out $t
+                continue
+            }
+            $self MarkGone $auto
+            if {$id in $remove && ![UserTouched $f $auto]} {
+                lappend removed $id
+                continue
+            }
+            lappend kept $id
+            dict set t filter [Ordinary $f $auto]
+            lappend out $t
+        }
+        if {![llength $removed] && ![llength $kept]} {
+            return [dict create removed {} kept {}]
+        }
+        set Custom $out
+        if {[$self Setting $ACTIVE_KEY] in $removed} {
+            set d [DefaultId]
+            set to [expr {[$self CustomIndex $d] >= 0 ? $d : [$self Fallback]}]
+            $backend setting set -key $ACTIVE_KEY -value $to
+        }
+        $self Changed
+        $self EnsureDefault 0
+        return [dict create removed $removed kept $kept]
+    }
+
+    # Whether an older version's workspace of auto key $auto carries
+    # anything the user gave it: a key beyond `auto`, its one account and
+    # (a room's) chats.
+    proc UserTouched {f auto} {
+        set acc [lindex $auto 1]
+        dict for {key value} $f {
+            if {$value eq ""} continue
+            switch -- $key {
+                auto {}
+                accounts { if {$value ne [list $acc]} { return 1 } }
+                chats { if {[lindex $auto 0] ne "room"} { return 1 } }
+                default { return 1 }
+            }
+        }
+        return 0
+    }
+
+    # $f of auto key $auto as an ordinary workspace's: no `auto`, its
+    # account named, a room's own chat among its chats (first).
+    proc Ordinary {f auto} {
+        dict unset f auto
+        lassign $auto kind acc room
+        if {![dict exists $f accounts] || ![llength [dict get $f accounts]]} {
+            dict set f accounts [list $acc]
+        }
+        if {$kind eq "room"} {
+            set chats [expr {[dict exists $f chats] ? [dict get $f chats] : {}}]
+            if {$room ni $chats} { dict set f chats [linsert $chats 0 $room] }
+        }
+        return [dict create {*}[lsort -stride 2 $f]]
     }
 
     # -- empty workspaces (since 1.3.0-rc7) ------------------------------
@@ -702,9 +706,9 @@ tacky::type tacky_tags {
         }
     }
 
-    # Remove every workspace that shows no chat (tags-0.md §3f), not as
-    # deleted while its kind is on: what made one (an auto key) may make
-    # it again (a kind off: KindOff). Kept:
+    # Remove every workspace that shows no chat (tags-0.md §3f); an older
+    # version's own one (an auto key) as deleted, so an older device does
+    # not make it again. Kept:
     # Default; one that shows a chat of the list, or may on an account
     # this device cannot read now; one of rules that may take a future
     # chat while their subject is there (a selector, a roster group,
@@ -756,15 +760,17 @@ tacky::type tacky_tags {
         set ids [lmap t $going {dict get $t id}]
         foreach t $going {
             set f [dict get $t filter]
-            if {[dict exists $f auto] && [$self KindOff [dict get $f auto]]} {
+            if {[dict exists $f auto] && [dict get $f auto] ne "default"} {
                 $self MarkGone [dict get $f auto]
             }
         }
+        set before [$self Enabled]
         set kept {}
         foreach t $Custom {
             if {[dict get $t id] ni $ids} { lappend kept $t }
         }
         set Custom $kept
+        $self KeepSwitch $before
         if {[$self Setting $ACTIVE_KEY] in $ids} {
             set d [DefaultId]
             set to [expr {[$self CustomIndex $d] >= 0 ? $d : [$self Fallback]}]
@@ -1614,15 +1620,14 @@ tacky::type tacky_tags {
         if {[string is entier -strict $ts] && $ts > 0} { set Ts $ts }
         set Gone {}
         set GoneTs {}
-        set Back {}
-        set Kinds {rooms 0 accounts 0}
-        set KindsTs 0
+        set Switch 0
+        set SwitchTs 0
         set xml [$self Setting $CUSTOM_KEY]
         set Stamps {}
         set Removed {}
         if {$xml ne "" && ![catch {$self Parse $xml} list]} {
             set Custom $list
-            lassign [$self ParseExtras $xml] Gone GoneTs Back Kinds KindsTs
+            lassign [$self ParseExtras $xml] Gone GoneTs Switch SwitchTs
             lassign [$self ParseStamps $xml $list $Ts] Stamps Removed
         }
         set Last [ById $Custom]
@@ -1666,8 +1671,11 @@ tacky::type tacky_tags {
     }
 
     # {filter notify ...}: every workspace with a notification setting of
-    # its own (since 1.3.0-rc1), for push.tcl's mute lists.
+    # its own (since 1.3.0-rc1), for push.tcl's mute lists; none while the
+    # Workspaces switch is off (since 1.3.0-rc7: one list, no workspace's
+    # setting holds).
     method notifyFilters {} {
+        if {![$self Enabled]} { return {} }
         set out {}
         foreach t $Custom {
             set f [dict get $t filter]
@@ -1733,7 +1741,7 @@ tacky::type tacky_tags {
         if {![string is entier -strict $ts] || $ts <= 0 || $ts == $Ts} { return 0 }
         set list [$self Parse $xml]
         lassign [$self ParseStamps $xml $list $ts] rStamps rRemoved
-        lassign [$self ParseExtras $xml] rGone rGoneTs rBack rKinds rKindsTs
+        lassign [$self ParseExtras $xml] rGone rGoneTs rSwitch rSwitchTs
         set newer [expr {$ts > $Ts}]
         lassign [Merge $Custom $Stamps $Removed $list $rStamps $rRemoved $newer] mList mStamps mRemoved
         # Deleted auto workspaces are kept from both sides: a version before
@@ -1742,48 +1750,44 @@ tacky::type tacky_tags {
         foreach k $rGone {
             if {$k ni $mGone} { lappend mGone $k }
         }
-        # Each deletion and return at its newest; a key let back after its
-        # deletion is no longer gone (since 1.3.0-rc7).
+        # Each deletion at its newest; the switch as last set (since 1.3.0-rc7).
         set mGoneTs [MaxMerge $GoneTs $rGoneTs]
-        set mBack [MaxMerge $Back $rBack]
-        set kept {}
-        foreach k $mGone {
-            set at [expr {[dict exists $mGoneTs $k] ? [dict get $mGoneTs $k] : 0}]
-            if {[dict exists $mBack $k] && [dict get $mBack $k] > $at} {
-                dict unset mGoneTs $k
-                continue
-            }
-            dict unset mBack $k
-            lappend kept $k
-        }
-        set mGone $kept
-        lassign [expr {$rKindsTs > $KindsTs ? [list $rKinds $rKindsTs] : [list $Kinds $KindsTs]}] mKinds mKindsTs
-        # An auto workspace one side deleted for good (<gone/>) and the other
-        # made again meanwhile (ensure, before its read of the node came
-        # back) stays deleted: ensure never makes a gone key again, so such a
-        # tag can only be that race.
+        lassign [expr {$rSwitchTs > $SwitchTs ? [list $rSwitch $rSwitchTs] : [list $Switch $SwitchTs]}] mSwitch mSwitchTs
+        # An older version's auto workspace one side deleted (<gone/>: the
+        # user, a sweep, `migrate`) and an older device made again
+        # meanwhile (its ensure, before its read of the node came back)
+        # stays deleted. One `migrate` kept here as an ordinary workspace
+        # (the same id, no `auto`) stays as kept, stamped past the stale
+        # copy, so every device ends with it.
+        set mine [ById $Custom]
         set kept {}
         foreach t $mList {
             set f [dict get $t filter]
+            set id [dict get $t id]
             if {[dict exists $f auto] && [dict get $f auto] in $mGone} {
-                dict unset mStamps [dict get $t id]
+                if {[dict exists $mine $id] && ![dict exists $mine $id filter auto]} {
+                    lappend kept [dict get $mine $id]
+                    set at [expr {[dict exists $mStamps $id] ? [dict get $mStamps $id] : 0}]
+                    dict set mStamps $id [expr {$at + 1}]
+                    continue
+                }
+                dict unset mStamps $id
                 continue
             }
             lappend kept $t
         }
         set mList $kept
-        set merged [$self SerializeState $mList $mStamps $mRemoved $mGone [list $mGoneTs $mBack $mKinds $mKindsTs]]
-        set moved [expr {$merged ne [$self SerializeState $Custom $Stamps $Removed $Gone [list $GoneTs $Back $Kinds $KindsTs]]}]
-        set lacks [expr {$merged ne [$self SerializeState $list $rStamps $rRemoved $rGone [list $rGoneTs $rBack $rKinds $rKindsTs]]}]
+        set merged [$self SerializeState $mList $mStamps $mRemoved $mGone [list $mGoneTs $mSwitch $mSwitchTs]]
+        set moved [expr {$merged ne [$self SerializeState $Custom $Stamps $Removed $Gone [list $GoneTs $Switch $SwitchTs]]}]
+        set lacks [expr {$merged ne [$self SerializeState $list $rStamps $rRemoved $rGone [list $rGoneTs $rSwitch $rSwitchTs]]}]
         if {!$moved && !$newer} { return $lacks }
         set Custom $mList
         set Stamps $mStamps
         set Removed $mRemoved
         set Gone $mGone
         set GoneTs $mGoneTs
-        set Back $mBack
-        set Kinds $mKinds
-        set KindsTs $mKindsTs
+        set Switch $mSwitch
+        set SwitchTs $mSwitchTs
         set Last [ById $Custom]
         if {$lacks || !$newer} {
             # Past both lists, for every device to take the merge as newer.
@@ -1925,14 +1929,14 @@ tacky::type tacky_tags {
 
     # The custom list as the item carries it (the module header).
     method Serialize {} {
-        return [$self SerializeState $Custom $Stamps $Removed $Gone [list $GoneTs $Back $Kinds $KindsTs]]
+        return [$self SerializeState $Custom $Stamps $Removed $Gone [list $GoneTs $Switch $SwitchTs]]
     }
 
-    # $extras: {goneTs back kinds kindsTs} (since 1.3.0-rc7) -- a deletion's
-    # stamp on its <gone/>, the keys let back as <back/>, the kinds' switch
-    # as <auto_workspaces/> once a device set it.
+    # $extras: {goneTs switch switchTs} (since 1.3.0-rc7) -- a deletion's
+    # stamp on its <gone/>, the Workspaces switch as <switch/> once a
+    # device set it.
     method SerializeState {custom stamps removed gone {extras {}}} {
-        lassign $extras goneTs back kinds kindsTs
+        lassign $extras goneTs switch switchTs
         return [::tacky::core::xml::write [j tags -ns $NS {
             foreach k $gone {
                 if {[dict exists $goneTs $k]} {
@@ -1941,9 +1945,8 @@ tacky::type tacky_tags {
                     j gone -body $k
                 }
             }
-            foreach k [lsort [dict keys $back]] { j back -ts [dict get $back $k] -body $k }
-            if {$kindsTs ne "" && $kindsTs > 0} {
-                j auto_workspaces -rooms [dict get $kinds rooms] -accounts [dict get $kinds accounts] -ts $kindsTs
+            if {$switchTs ne "" && $switchTs > 0} {
+                j switch -on $switch -ts $switchTs
             }
             dict for {id at} $removed { j removed -id $id -ts $at }
             foreach t $custom {
@@ -1982,51 +1985,35 @@ tacky::type tacky_tags {
         }]]
     }
 
-    # {gone goneTs back kinds kindsTs} of $xml: the deleted auto keys, the
-    # stamps of the deletions that carry one, the keys let back and when,
-    # and the kinds' switch with its stamp ({rooms 0 accounts 0} and 0 when
-    # the list has none; since 1.3.0-rc7).
+    # {gone goneTs switch switchTs} of $xml: the deleted auto keys, the
+    # stamps of the deletions that carry one, and the Workspaces switch
+    # with its stamp (0 0 when the list has none; since 1.3.0-rc7).
     method ParseExtras {xml} {
         set gone [$self ParseGone $xml]
         set node [::tacky::core::xml::parse $xml]
         set goneTs {}
-        set back {}
-        set kinds {rooms 0 accounts 0}
-        set kindsTs 0
+        set switch 0
+        set switchTs 0
         foreach child [dict get $node children] {
             set at [xsearch $child -get @ts]
             if {![string is entier -strict $at] || $at <= 0} continue
             switch -- [dict get $child tag] {
-                gone - back {
+                gone {
                     set k [NormAuto [xsearch $child -get body]]
-                    if {$k in {"" default}} continue
-                    set into [expr {[dict get $child tag] eq "gone" ? "goneTs" : "back"}]
-                    if {![dict exists [set $into] $k] || [dict get [set $into] $k] < $at} {
-                        dict set $into $k $at
+                    if {$k ni $gone} continue
+                    if {![dict exists $goneTs $k] || [dict get $goneTs $k] < $at} {
+                        dict set goneTs $k $at
                     }
                 }
-                auto_workspaces {
-                    if {$at <= $kindsTs} continue
-                    set kindsTs $at
-                    foreach kind {rooms accounts} {
-                        set v [xsearch $child -get @$kind]
-                        dict set kinds $kind [expr {[string is boolean -strict $v] && $v ? 1 : 0}]
-                    }
+                switch {
+                    if {$at <= $switchTs} continue
+                    set switchTs $at
+                    set v [xsearch $child -get @on]
+                    set switch [expr {[string is boolean -strict $v] && $v ? 1 : 0}]
                 }
             }
         }
-        # A key let back after its deletion is not gone.
-        set kept {}
-        foreach k $gone {
-            set at [expr {[dict exists $goneTs $k] ? [dict get $goneTs $k] : 0}]
-            if {[dict exists $back $k] && [dict get $back $k] > $at} {
-                dict unset goneTs $k
-                continue
-            }
-            dict unset back $k
-            lappend kept $k
-        }
-        return [list $kept $goneTs $back $kinds $kindsTs]
+        return [list $gone $goneTs $switch $switchTs]
     }
 
     # The deleted auto workspaces $xml names (<gone/> beside the tags).
@@ -2113,7 +2100,9 @@ tacky::type tacky_tags {
 # a host written now uses this one (`workspaces <Changed>` is told with
 # every `tags <Changed>`).
 #   tacky workspaces list | active | select | set | remove | order | match
-#                    | ensure | dismiss | auto         as `tags` takes them
+#                                                       as `tags` takes them
+#   tacky workspaces enabled ?-on B?                    -> 0 or 1, the Workspaces switch
+#   tacky workspaces migrate ?-remove L? ?-keep L?      -> {removed L kept L}, an older version's own workspaces
 #   tacky workspaces sweep                              -> the empty ones removed (tacky_tags Sweep)
 #   tacky workspaces pin -id I -acc A -jid J            -> the workspace's pins
 #   tacky workspaces unpin -id I -acc A -jid J          -> the workspace's pins
@@ -2135,9 +2124,8 @@ tacky::type tacky_workspaces {
     tackymethod remove {args} { $self Host; return [$options(-owner) tags remove {*}$args] }
     tackymethod order {args} { $self Host; return [$options(-owner) tags order {*}$args] }
     tackymethod match {args} { $self Host; return [$options(-owner) tags match {*}$args] }
-    tackymethod ensure {args} { $self Host; return [$options(-owner) tags ensure {*}$args] }
-    tackymethod dismiss {args} { $self Host; return [$options(-owner) tags dismiss {*}$args] }
-    tackymethod auto {args} { $self Host; return [$options(-owner) tags auto {*}$args] }
+    tackymethod enabled {args} { $self Host; return [$options(-owner) tags Switched {*}$args] }
+    tackymethod migrate {args} { $self Host; return [$options(-owner) tags Migrate {*}$args] }
     tackymethod sweep {args} {
         $self Host
         if {[llength $args]} { error "workspaces sweep takes no arguments" }

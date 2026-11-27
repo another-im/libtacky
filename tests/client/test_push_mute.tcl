@@ -381,6 +381,18 @@ test push-mute-a-workspace-set-to-off-mutes-its-chats-by-push \
         list [lsort [mute_field $fields apushMuted]] [mute_field $fields apushMentionsOnly]
     } -result {{alice@example.com quiet@conf.example.com} -}
 
+test push-mute-workspaces-off-mutes-nothing-by-workspace \
+    {with the Workspaces switch off (since 1.3.0-rc7) no workspace's notification setting goes into the push lists} \
+    {*}$mute_common -body {
+        mute_contact alice@example.com
+        tacky tags set -name Quiet -filter {chats {alice@example.com} notify none}
+        tacky workspaces enabled -on 0
+        $::_client conn clear
+        apush_target tok
+        lassign [lindex [mute_enables] end] node fields
+        list [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
+    } -result {- -}
+
 test push-mute-a-workspace-setting-changed-enables-the-target-again \
     {a workspace's notification setting changed (here, or from another device) has the apush target enabled again with the new lists, once} \
     {*}$mute_common -body {
