@@ -126,7 +126,13 @@ platform's (`src/null_adm.cc`; a container has no sound server): one device
 each way, "null", which takes silence in and plays out on a 10 ms clock, as
 rtc-ma's null backend does, so audio really flows over libwebrtc and the
 stats say it runs (libwebrtc's own dummy moves nothing, and the prebuilt
-carries no TestAudioDeviceModule). And `TACKY_MEDIA_WEBRTC_FAKE_CAMERA=1`, or the camera id
+carries no TestAudioDeviceModule). `TACKY_MEDIA_WEBRTC_TONE_AUDIO=HZ` (since
+1.3.0-rc7) is the same module recording a sine of HZ at a quarter of full
+scale instead of silence, for a rig whose receiver must tell decoded sound
+from nothing (an encrypted SFU call's end to end). Both are test switches:
+nothing in libtacky or an app sets them, the microphone is never opened
+while one is set, and the backend says so in its log (a warning) -- an
+environment left with one by hand is visible there. And `TACKY_MEDIA_WEBRTC_FAKE_CAMERA=1`, or the camera id
 `test`, opens a synthetic 640x480 camera.
 
 ## third_party/

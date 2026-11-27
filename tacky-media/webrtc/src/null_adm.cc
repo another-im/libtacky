@@ -5,10 +5,14 @@
 // libwebrtc 10 ms of silence and takes 10 ms of playout every 10 ms while
 // started, so the RTP flows and Recording()/Playing() are the truth. One
 // device each way, "null". The prebuilt has TestAudioDeviceModule's header
-// but not its code, hence this.
+// but not its code, hence this. With TACKY_MEDIA_WEBRTC_TONE_AUDIO=HZ (a
+// test rig's, since 1.3.0-rc7) what it records is a sine of HZ at a quarter
+// of full scale instead of silence: a native sender whose sound a receiver
+// can tell from nothing (an encrypted call's frames decoded, not concealed).
 #include "backend.h"
 
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <mutex>
@@ -22,6 +26,7 @@ using namespace webrtc;
 
 class NullAdm : public AudioDeviceModule {
  public:
+    explicit NullAdm(int tone_hz) : tone_hz_(tone_hz) {}
     ~NullAdm() override { Terminate(); }
 
     int32_t RegisterAudioCallback(AudioTransport* transport) override {
@@ -131,6 +136,13 @@ class NullAdm : public AudioDeviceModule {
             if (transport_ == nullptr) continue;
             if (recording_) {
                 uint32_t level = 0;
+                if (tone_hz_ > 0) {
+                    for (size_t i = 0; i < kFrame; i++, phase_++) {
+                        silence[i] = static_cast<int16_t>(
+                            8192.0 * std::sin(2.0 * M_PI * tone_hz_ * static_cast<double>(phase_) / kRate));
+                    }
+                    phase_ %= kRate;
+                }
                 transport_->RecordedDataIsAvailable(silence, kFrame, 2, 1, kRate, 0, 0, 0, false,
                                                     level);
             }
@@ -142,6 +154,8 @@ class NullAdm : public AudioDeviceModule {
         }
     }
 
+    const int tone_hz_;
+    uint64_t phase_ = 0;
     std::mutex mu_;  // transport_ against the clock thread
     AudioTransport* transport_ = nullptr;
     std::atomic<bool> recording_{false}, playing_{false}, stop_{false};
@@ -150,6 +164,6 @@ class NullAdm : public AudioDeviceModule {
 
 }  // namespace
 
-scoped_refptr<AudioDeviceModule> CreateNullAdm() { return make_ref_counted<NullAdm>(); }
+scoped_refptr<AudioDeviceModule> CreateNullAdm(int tone_hz) { return make_ref_counted<NullAdm>(tone_hz); }
 
 }  // namespace tackywebrtc

@@ -87,6 +87,14 @@ class FrameTransform : public FrameTransformerInterface {
         const bool video = mime.compare(0, 6, "video/") == 0;
         f.kind = video ? TACKY_MEDIA_VIDEO : TACKY_MEDIA_AUDIO;
         f.codec = CodecOf(mime);
+        // An audio frame whose codec is not one the cryptor knows by name is
+        // Opus's: LiveKit's audio is Opus, wrapped as RED (audio/red) when
+        // the SFU negotiates redundancy, and a frame of this libwebrtc may
+        // name no MIME type at all. Each was dropped as an unknown codec, so
+        // every audio frame we sent in an encrypted SFU call was (lane CE,
+        // 2026-11-27); the page's glue (anotherim-js worker/web/frames.js)
+        // takes them as Opus too, so both ends agree.
+        if (f.codec == TACKY_MEDIA_CODEC_UNKNOWN && !video) f.codec = TACKY_MEDIA_CODEC_OPUS;
         f.keyframe = video && static_cast<TransformableVideoFrameInterface*>(frame)->IsKeyFrame() ? 1 : 0;
         f.ssrc = frame->GetSsrc();
         f.rtp_timestamp = std::visit([](auto t) { return t.value; }, frame->GetRtpTimestampInfo());
