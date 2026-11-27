@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A subscription request from a room or channel of ours (a MUX room's or
+  channel's JID the account learnt, a room we are in, joining or subscribed
+  to) is never a contact request: no `subscription_request` notice, and
+  roster <Subscribe> says `preauth` 1, `reason` `room`; a MUX one is approved
+  unasked, which ends the server's pending request repeated at every sign-in
+  (lane SR).
+
 ## 1.3.0-rc6 — 2026-11-27
 
 The 1.3 line's sixth release candidate: an encrypted file's upload slot

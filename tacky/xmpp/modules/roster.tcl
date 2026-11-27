@@ -62,7 +62,10 @@
 #                    `token` (one of our invitation tokens), `transport` (a
 #                    transport's user), `asked` (since 1.2.22: someone we
 #                    see, asked first or pre-approved, asking back; never
-#                    one the account blocks); "" with -preauth 0
+#                    one the account blocks), `room` (since 1.3.0-rc7: a
+#                    room or channel of ours, never a contact request: a
+#                    MUX one's approved unasked, another room's left
+#                    unanswered); "" with -preauth 0
 #   A subscribe repeated with the same nick and status inside 60 s is the
 #   same question and is said once (a transport repeats its contacts'
 #   pending requests at every login); approve, deny or any other type from
@@ -852,7 +855,18 @@ tacky::type tacky_roster {
         }
         if {$type_ eq "subscribe"} {
             set token [xsearch $stanza preauth -ns urn:xmpp:pars:0 -get @token]
-            if {[$self TakeExpected $bare]} {
+            set room [$self RoomAsks $bare]
+            if {$room ne ""} {
+                # A room or channel we are in is no person (lane SR,
+                # 2026-11-27): never a contact request, nor its notice. A MUX
+                # one is approved unasked (RFC 6121 3.1.3: it ends the
+                # server's pending request, else repeated at every sign-in),
+                # a plain MUC room left unanswered.
+                if {$room eq "mux"} { $self Grant $bare }
+                $client emit roster <Subscribe> -jid $bare -type $type_ \
+                    -nick $nick -status $status -preauth 1 -reason room
+                return
+            } elseif {[$self TakeExpected $bare]} {
                 # An inviter whose invitation we accepted asks back.
                 set preauth expected
                 $self Grant $bare
@@ -887,6 +901,17 @@ tacky::type tacky_roster {
             }
         }
         $self Asked $bare $type_ $nick $status $preauth
+    }
+
+    # Whether $bare is a room or channel of ours rather than a person:
+    # "mux" for a MUX room's or channel's JID this account learnt (mux
+    # ChannelOf, kept across restarts), "muc" for another room we are in,
+    # joining or subscribed to (MUC/Sub), "" otherwise.
+    method RoomAsks {bare} {
+        if {![catch {$client mux ChannelOf $bare} c] && $c ne ""} { return mux }
+        if {![catch {$client muc IsKnown $bare} k] && $k} { return muc }
+        if {![catch {$client muc Subscribed $bare} s] && $s} { return muc }
+        return ""
     }
 
     # A subscribed gateway's user asks (OnSubscription, IfGateway said
