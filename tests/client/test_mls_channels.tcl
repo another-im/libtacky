@@ -1506,3 +1506,57 @@ test mlsc-a-file-goes-up-encrypted-its-key-only-inside {a file sent to a channel
             [expr {$body eq $url}] [llength [xsearch $fs sources encrypted -ns urn:xmpp:esfs:0]] \
             [expr {"data" in $kids}] [expr {"x" in $kids}]
     } -result {1 1 0 1 1 1 0}
+
+# ---- the daily self-update, the module's timers ---------------------------
+
+tacky::type::method tacky_mls TestDs {} { return $Ds }
+
+# The daily empty commit (PCS self-update, mls-1 Order) comes while
+# connected too: a device that stays connected (or resumes by XEP-0198, no
+# <Ready>) refreshes its leaf once a day.
+foreach dcase {connected-a-day control-a-new-session} {
+    test mlsc-a-day-connected-makes-the-daily-update-$dcase "($dcase) 25 h after the channel is ready, with no new session (or, the control, with one), this device has committed once more (its empty self-update)" \
+        -constraints mls {*}$mlsc_env -body [string map [list @CASE@ $dcase] {
+            # Frozen first: the module's hourly timer runs on this clock.
+            if {![tacky::clock frozen]} { tacky::clock freeze }
+            mlsc_up
+            $::_client mls channel_join -jid $CH
+            mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+            mlsc_settle
+            set n0 [llength [mlsc_written commit $NS1]]
+            # An hour at a time, the service answering in between.
+            for {set h 0} {$h < 25} {incr h} {
+                tacky::clock advance 3600000
+                mlsc_settle
+            }
+            if {"@CASE@" eq "control-a-new-session"} { [$::_client mls TestDs] OnReady }
+            mlsc_settle
+            expr {[llength [mlsc_written commit $NS1]] - $n0}
+        }] -result 1
+}
+
+tacky::type::method tacky_mls TestSelf {} { return $self }
+
+# The module's own timers (the hourly tick, a voice call's wait for its
+# channel's group, ...) and its per-room globals go with it.
+test mlsc-a-module-gone-leaves-no-timer-nor-global {an MLS channel module destroyed while a call waits for its channel's group (WhenReady) leaves no timer of its own (the wait, the hourly tick) and none of its per-room entries in ::_mlsds_nicks or ::_mlsds_pinwait; the wait's 20 s passing later runs nothing of it} \
+    -constraints mls {*}$mlsc_env -body {
+        if {![tacky::clock frozen]} { tacky::clock freeze }
+        mlsc_up
+        mlsc_settle
+        set mds [tacky_mls_channel ::mlsc_test_ds -client $::_client -mls [$::_client mls TestSelf]]
+        # Joining already (no disco#info asked, whose answer would come to
+        # a module that is gone).
+        $mds Set $CH state joining
+        $mds WhenReady $CH [list apply {{ok} { lappend ::mlsc_ready $ok }}]
+        $mds OnNicks room@mux.example.com {participants {{occupant_id o1 nick Ann}}}
+        set ::_mlsds_pinwait($mds,$CH) {i t 0 0}
+        set ::mlsc_ready {}
+        set before [llength [dict keys $::tacky::clock::Timers]]
+        $mds destroy
+        set after [llength [dict keys $::tacky::clock::Timers]]
+        set left [llength [concat [array names ::_mlsds_nicks $mds,*] [array names ::_mlsds_pinwait $mds,*]]]
+        tacky::clock advance 25000
+        mlsc_settle
+        list [expr {$before - $after}] $left $::mlsc_ready
+    } -result {2 0 {}}

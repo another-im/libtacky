@@ -90,6 +90,13 @@
   devices (lane FR-PLT).
 - MLS: a message of ours that waited for the room's group and then does
   not seal fails (`encrypt`); it stayed `pending` (lane FR-PLT).
+- MLS channels: the daily self-update (an empty commit, PCS) comes while
+  connected too, looked at hourly; it came only with a new session, so a
+  device kept connected or resumed never rotated its leaf. It waits while
+  the channel's archive is walked or a commit of ours is out, and counts
+  from the join's fresh leaf (a join no longer brings an extra commit at
+  the next session). The module's one-off timers and per-room entries go
+  with it (lane FR-PLT).
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
