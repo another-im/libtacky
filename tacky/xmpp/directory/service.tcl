@@ -13,6 +13,10 @@
 
 namespace eval ::tacky::xmpp::directory {
     variable NS https://ns.another.im/directory/0
+    # The namespace's first name, which libtacky 1.2.x hosts still send:
+    # served beside NS (advertised, its listing and unlist taken) until
+    # those hosts are gone.
+    variable NS_OLD urn:tacky:directory:0
     variable NS_SEARCH jabber:iq:search
     variable NS_DATA jabber:x:data
     variable Served
@@ -24,6 +28,7 @@ namespace eval ::tacky::xmpp::directory {
 proc ::tacky::xmpp::directory::serve {H S args} {
     variable Served
     variable NS
+    variable NS_OLD
     variable NS_SEARCH
     Store $S
     set opts [dict create -rate 30 -domain-rate 90 -global-rate 300 -local-only 1 \
@@ -52,10 +57,11 @@ proc ::tacky::xmpp::directory::serve {H S args} {
         asked {} pruned 0 counts [dict create searches 0 limited 0 listings 0 unlistings 0]]
     set C ::tacky::xmpp::component
     $C disco $H identity directory user -name $name
-    $C disco $H feature $NS_SEARCH jabber:x:data $NS
+    $C disco $H feature $NS_SEARCH jabber:x:data $NS $NS_OLD
     $C handle $H iq get $NS_SEARCH [list ::tacky::xmpp::directory::OnForm]
     $C handle $H iq set $NS_SEARCH [list ::tacky::xmpp::directory::OnSearch]
     $C handle $H iq set $NS [list ::tacky::xmpp::directory::OnListing]
+    $C handle $H iq set $NS_OLD [list ::tacky::xmpp::directory::OnListing]
     $C adhoc $H command list -name "List me in $name" \
         -command ::tacky::xmpp::directory::CmdList -allow ::tacky::xmpp::directory::Allow
     $C adhoc $H command unlist -name "Remove me from $name" \

@@ -20,6 +20,9 @@ package's command contract; this file is the wire and the operations.
 The service is `people.<domain>`. disco#info: identity `directory`/`user`
 named "People" (`-name`), features `jabber:iq:search`, `jabber:x:data`,
 `https://ns.another.im/directory/0` and `http://jabber.org/protocol/commands`.
+The namespace's first name, `urn:tacky:directory:0` (libtacky 1.2.x), is
+advertised too and its `<listing/>` and `<unlist/>` are taken alike, until
+those hosts are gone.
 
 Search (XEP-0055). `<query xmlns='jabber:iq:search'/>` in an iq get
 answers the form: FORM_TYPE `jabber:iq:search`, fields `name`, `phone`
