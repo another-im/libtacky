@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `bookmarks set_groups` takes a room listed with no bookmark (an MLS
+  channel of a MUX room, joined by its group and never bookmarked): its
+  groups go to the account's private list, sealed on our own node
+  `https://ns.another.im/folders/0` as the pins are, so every device of
+  the account has them, and the room's row carries them as `groups` (a
+  workspace's `groups` rule takes it). It was refused "no bookmark"; a
+  room neither bookmarked nor listed still is (folders-0 section 3; lane
+  CG).
 - A private message the old session wrote to an autojoin room, held by a
   fresh session for the rejoin, fails `not-in-room` with the room's words
   when the room refuses that rejoin (members-only meanwhile:

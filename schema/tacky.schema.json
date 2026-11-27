@@ -321,7 +321,7 @@
         "draft_ts": {"type": "string"},
         "encrypted_possible": {"type": "bool"},
         "groupchat": {"type": "bool", "required": true},
-        "groups": {"type": "list<string>", "required": true, "doc": "A contact's roster groups; since 1.3.0-rc5 a room's groups too, from its bookmark (Bookmark.groups, docs/protocol/folders-0.md). Empty for none."},
+        "groups": {"type": "list<string>", "required": true, "doc": "A contact's roster groups; since 1.3.0-rc5 a room's groups too, from its bookmark (Bookmark.groups, docs/protocol/folders-0.md); since 1.3.0 a room with no bookmark's (an MLS channel's) from the account's private list (bookmarks set_groups, folders-0 section 3). Empty for none."},
         "idle_since": {"type": "timestamp_us", "doc": "A 1:1 contact's XEP-0319 idle time across their resources (`presence idle`), 0 for none and always for a room; tacky re-emits the row when it moves."},
         "invited": {"type": "bool", "doc": "A group chat we are not in (no `autojoin`) that holds an invite still `pending`: usually why an unjoined room is listed at all."},
         "jid": {"type": "jid", "required": true},
@@ -4290,7 +4290,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "string",
-          "notes": "Fails on a room with no bookmark (none is made for it). Groups already as asked send nothing."
+          "notes": "A room listed in the chat list with no bookmark (an MLS channel of a MUX room; since 1.3.0) keeps its groups in the account's private list instead: sealed on our own node https://ns.another.im/folders/0, every device of the account reading it (folders-0 section 3); its ChatEntry.groups carries them. Fails on a room neither bookmarked nor listed (none is made for it). Groups already as asked send nothing."
         },
         "set_listed": {
           "kind": "request",
