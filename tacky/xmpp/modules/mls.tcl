@@ -1077,7 +1077,7 @@ tacky::type tacky_mls {
     }
 
     # channel_invite -jid CHANNEL -to JID ?-reason R?: invite someone into an
-    # MLS channel the only way one gets in (mls-1 §4, the user's ruling:
+    # MLS channel the only way one gets in (mls-1 §4:
     # nobody is added without knowing it): a token of the room scoped to the
     # channel (mux invite), sent as a XEP-0249 invitation naming the
     # channel, which their server keeps (and pushes) while they are away.

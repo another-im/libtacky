@@ -1038,7 +1038,7 @@ tacky::type tacky_type {
 
     # -- closing the main tier again ------------------------------------
     #
-    # `storage close_main` (the user's ruling of 2026-10-25: the messages'
+    # `storage close_main` (the messages'
     # key is dropped whenever the device locks, and asked for again at the
     # next show): the reverse of PromoteClients. Every client goes the way
     # `lock` takes it -- its burst committed and acked first, so what the

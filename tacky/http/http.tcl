@@ -109,12 +109,7 @@
 # that is not a dict, a count that is not an integer and headers that are
 # not a dict are plain Tcl errors. Wrong argument counts are {TCL WRONGARGS}.
 #
-# History: this library is the rewrite of the engine
-# tacky/core/net/http.tcl (`tacky::core::net::http::*`, and before that
-# day's renames tacky::core::net::https, tacky::net::https, tacky::https,
-# tacky::https::request and lib/http's tacky::http), with its behaviour
-# pinned by tests/client/test_https.tcl. Its errorcode was {TACKY
-# tacky::core::net::http <code> <NAME>} until then.
+# Its behaviour is pinned by tests/client/test_https.tcl.
 
 package require Tcl 9.0
 package require tacky::core::clock

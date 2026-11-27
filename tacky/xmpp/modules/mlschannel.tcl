@@ -1416,7 +1416,7 @@ tacky::type tacky_mls_channel {
         if {[jid resource $from] ne ""} { return 1 }
         set kind [xsearch $node -get @type]
         if {$kind eq "welcome"} {
-            # mls/1 has no Welcomes (mls-1 §4, the user's ruling: nobody is
+            # mls/1 has no Welcomes (mls-1 §4: nobody is
             # added without knowing it; a device joins by its own external
             # commit): one that comes is nobody's business here.
             jlog inform "mls: $c sent a welcome; mls/1 has none: dropped"
