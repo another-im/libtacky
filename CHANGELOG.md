@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A direct invitation of ours (`muc direct_invite`) that bounces -- from the
+  invitee, or from the invitee's server when it cannot be reached over s2s
+  (remote-server-timeout) -- is `muc <InviteFailed>` as a room's refusal of
+  a mediated one is; it was dropped unseen, and the inviter never learnt
+  that a friend on another server got nothing (lane FX-C, the MUX s2s
+  suite's outage case).
 - `muc direct_invite` to a MUX room or channel with no password carries a
   single-use token of the room (`mux invite`, scoped to the channel when it
   is one): an invitation made nobody a member, and a private room's channel

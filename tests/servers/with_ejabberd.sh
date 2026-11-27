@@ -137,6 +137,15 @@ if [ -n "${XMPP_S2S_PEERS-}" ]; then
   OUTGOING_S2S_LINE="outgoing_s2s_port: ${XMPP_S2S_PEER_PORT}"
   S2S_STARTTLS=false
 fi
+# After a failed outgoing s2s connection ejabberd bounces every stanza to
+# that domain (remote-server-timeout) for a random part of
+# s2s_max_retry_delay seconds (300 by default, production's): a suite that
+# takes the peer down and wants it back within its own time names a
+# shorter one, XMPP_S2S_MAX_RETRY_DELAY (MUX's test_s2s_mls.tcl).
+S2S_RETRY_LINE="# s2s_max_retry_delay: ejabberd's default (XMPP_S2S_MAX_RETRY_DELAY)"
+if [ -n "${XMPP_S2S_MAX_RETRY_DELAY-}" ]; then
+  S2S_RETRY_LINE="s2s_max_retry_delay: ${XMPP_S2S_MAX_RETRY_DELAY}"
+fi
 
 export XMPP_SERVER="ejabberd"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
@@ -455,6 +464,7 @@ listen:
 
 s2s_use_starttls: ${S2S_STARTTLS}
 ${OUTGOING_S2S_LINE}
+${S2S_RETRY_LINE}
 
 # XEP-0158 on registration (see the header): the proof of work, one hex
 # digit, and the CAPTCHA stand-in; both in every form.

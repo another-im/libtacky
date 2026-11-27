@@ -780,6 +780,36 @@ test muc-invite-refusal-only-from-its-room {an error bearing our invitation's id
         set ::got
     } -result {}
 
+test muc-direct-invite-bounce-is-told {a direct invitation of ours bounced by its addressee or the addressee's unreachable server (s2s, remote-server-timeout) is <InviteFailed>, once} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <InviteFailed> {apply {{ev} { lappend ::got [dict get $ev -jid] [dict get $ev -to] [dict get $ev -error] }}}
+        c muc direct_invite -jid room@muc.example.com -to remy@remote.example
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        # ejabberd's bounce: from the addressee, the s2s link down.
+        c.conn feed [muc_invite_refusal remy@remote.example $id remote-server-timeout]
+        c.conn feed [muc_invite_refusal remy@remote.example $id remote-server-timeout]
+        c muc direct_invite -jid room@muc.example.com -to rosa@far.example
+        set id2 [xsearch [lindex [c.conn get_written] end] -get @id]
+        # From the addressee's server itself.
+        c.conn feed [muc_invite_refusal far.example $id2 remote-server-not-found]
+        list [expr {$id ne $id2 && $id ne ""}] $::got
+    } -result {1 {room@muc.example.com remy@remote.example remote-server-timeout room@muc.example.com rosa@far.example remote-server-not-found}}
+
+test muc-direct-invite-bounce-only-from-its-addressee {an error bearing our direct invitation's id from anyone but its addressee or the addressee's server is no refusal} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <InviteFailed> {apply {{ev} { lappend ::got [dict get $ev -jid] }}}
+        c muc direct_invite -jid room@muc.example.com -to remy@remote.example
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [muc_invite_refusal mallory@example.com $id remote-server-timeout]
+        c.conn feed [muc_invite_refusal room@muc.example.com $id not-allowed]
+        c.conn feed [muc_invite_refusal other.example $id remote-server-timeout]
+        set ::got
+    } -result {}
+
 test muc-invite-event {<Invite> event fires on incoming invitation} \
     {*}$muc_common \
     -body {
