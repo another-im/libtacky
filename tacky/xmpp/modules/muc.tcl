@@ -1936,10 +1936,10 @@ tacky::type tacky_muc {
         set historyAttrs [$self HistoryAttrs $opts(-history)]
         # Not thrown: bookmarks joins every autojoin room in one loop, and
         # one bad row must not keep the others out.
-        # Our nick is ours to write: held to PRECIS (jid why), as what we
-        # receive is not.
+        # Our nick is ours to write: held to PRECIS (::jid::NickWhy: after
+        # resourceprep's mapping to nothing), as what we receive is not.
         if {$opts(-nick) eq "" || ![jid valid $opts(-jid)/$opts(-nick)]
-                || [jid why $opts(-jid)/$opts(-nick)] ne ""} {
+                || [::jid::NickWhy $opts(-jid) $opts(-nick)] ne ""} {
             jlog warn "muc join: \"$opts(-nick)\" is no nick for $opts(-jid)"
             if {$opts(-onerror) ne ""} {
                 {*}$opts(-onerror) "Invalid nickname"
@@ -5146,9 +5146,11 @@ tacky::type tacky_muc {
 
         # A refusal of an earlier nick, whose join a join under another
         # nick superseded (and answered), is not the pending join's: that
-        # one stands, and its self-presence finds the room tracked.
+        # one stands, and its self-presence finds the room tracked. The
+        # room answers from the nick as its resourceprep wrote it (an
+        # emoji's VS16 or ZWJ taken out): that is the same nick.
         if {$nick ne "" && [info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
-                && $nick ne [dict get $Rooms($roomJid) nick]} {
+                && [::jid::NickMapped $nick] ne [::jid::NickMapped [dict get $Rooms($roomJid) nick]]} {
             jlog debug "$roomJid: a refusal of the superseded nick $nick dropped"
             return
         }

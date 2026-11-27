@@ -586,4 +586,43 @@ test mucservice-serve-checks-its-arguments {serve refuses an unknown option, a b
     lappend out [catch {tacky::xmpp::mucservice serve $::H b} e] [string match "* already serves rooms" $e]
 } -result {1 1 1 1 1}
 
+# ---- emoji nicks (VS16, ZWJ) ------------------------------------------------
+
+# The service's NickOk runs the same PRECIS test (jid why) on a joining
+# client's nick: "Anna \u2764\uFE0F" (VS16, what phone keyboards add) and a ZWJ
+# emoji, which resourceprep servers and 1.2 clients take, are refused here.
+foreach {ncase nnick} [list heart-vs16 "Anna \u2764\uFE0F" zwj-technologist "Dev \U0001F469\u200D\U0001F4BB" \
+        control-plain-emoji "Anna \U0001F600"] {
+    test mucservice-takes-an-emoji-nick-$ncase "($ncase) a join under an emoji nick with VS16 or ZWJ gets its self-presence (110), not an error" \
+        {*}$common -body [string map [list @NICK@ [list $nnick]] {
+            up
+            set out [enter $ROMEO @NICK@]
+            set e [lindex $out 0]
+            list [attr $e type] [expr {[attr $e type] eq "error" ? [condition $e] : ""}]
+        }] -result {{} {}}
+}
+
+# The same check drops an occupant the backend shows (a gateway's member
+# whose name has VS16): never in the room's occupants nor presences.
+test mucservice-shows-a-backend-occupant-with-an-emoji-nick \
+    {an occupant the backend shows as "Anna \u2764\uFE0F" is presented to a joining client like "Bob" is} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:7 {nick Bob jid 7@remote.example affiliation member}
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:8 [list nick "Anna \u2764\uFE0F" jid 8@remote.example affiliation member]
+    set out [to [enter $ROMEO Romeo] $ROMEO]
+    lsort [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]
+} -result [lsort [list Bob Romeo "Anna \u2764\uFE0F"]]
+
 cleanupTests
+
+# Only resourceprep's mapping to nothing is let through: a nick with an
+# unassigned code point, or of selectors alone, is still refused.
+foreach {ncase nnick} [list unassigned "Anna ͸" selectors-alone "️‍"] {
+    test mucservice-still-refuses-a-nick-$ncase "($ncase) a join under a nick PRECIS refuses after the mapping is refused jid-malformed" \
+        {*}$common -body [string map [list @NICK@ [list $nnick]] {
+            up
+            set out [enter $ROMEO @NICK@]
+            set e [lindex $out 0]
+            list [attr $e type] [condition $e]
+        }] -result {error {modify jid-malformed}}
+}

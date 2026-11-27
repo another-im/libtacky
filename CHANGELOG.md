@@ -71,6 +71,18 @@
   (image/svg+xml, which can carry script, or `image/x;anything`) reaches
   the host as "" (it sniffs the bytes), and `publish -type` refuses it
   (errorcode TYPE). Any `image/*` passed before.
+- Our own nick in `muc join`, and a nick at the MUC service (a joiner's,
+  a nick change, an occupant the backend names), is held to PRECIS once
+  what stringprep maps to nothing (RFC 3454 B.1: U+FE0F, U+200D, U+200C,
+  U+00AD, U+FE00-FE0F, ...) is taken out, as the servers' resourceprep
+  does: "Anna ❤️" and ZWJ emoji nicks join again as in 1.2 (they answered
+  "Invalid nickname" / jid-malformed); the nick goes and is kept as typed.
+  Anything else PRECIS refuses still is. A room's refusal of our join
+  sent from the nick as the server prepared it (VS16/ZWJ taken out: Prosody
+  and ejabberd refuse emoji newer than Unicode 3.2, "Nickname must pass
+  strict validation") fails the join; it was dropped as another nick's and
+  the join waited out its timeout (lane FR-PLT).
+
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node
