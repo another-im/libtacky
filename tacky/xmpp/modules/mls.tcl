@@ -153,7 +153,7 @@ tacky::type tacky_mls {
     # A leaf's key fetch that ended with no key (its server slow or away,
     # its bundle not published yet) is made again after this long, doubled
     # each time up to PIN_RETRY_MAX_MS, a little jitter on top: a fetch
-    # that failed is no fact about the device (the REVIEW-01 J2-N2).
+    # that failed is no fact about the device.
     typevariable PIN_RETRY_MS 30000
     typevariable PIN_RETRY_MAX_MS 600000
     # A device off its JID's device list as held here has that list read
@@ -554,7 +554,7 @@ tacky::type tacky_mls {
         if {![catch {$client omemo Fingerprint $jid $dev} fp] && $fp ne ""} {
             dict unset LeafPins $k
         } else {
-            # No key came: no fact about the device (the review's J2-N2);
+            # No key came: no fact about the device;
             # asked again later, doubling up to PIN_RETRY_MAX_MS.
             set tries [dict getdef [dict get $LeafPins $k] tries 0]
             set wait [expr {min($PIN_RETRY_MS * (1 << min($tries, 10)), $PIN_RETRY_MAX_MS)}]

@@ -3142,7 +3142,7 @@ tacky::type tacky_messagestore {
     # cursor {chat_jid timestamp} ("" from the start), at most $limit of
     # them read, in the table's primary-key order (chat by chat, oldest
     # first), so each page is one range of the key's index and not a scan
-    # and sort of the whole table (the review's M3). Answers {rows R
+    # and sort of the whole table. Answers {rows R
     # cursor C more 0|1}: R row dicts (::tacky_backup::RowColumns), C the
     # cursor of the last row read, more whether a page was full (the rows
     # of a secret chat are read and left out, so R may be shorter). Only
@@ -3267,7 +3267,7 @@ tacky::type tacky_messagestore {
     # $args: the secret chats' JIDs (::tacky_backup::SecretChats), when the
     # caller read them once for many rows.
     # The row is kept as the other device's word, not as this device's own
-    # reading (the review's M2): its sender_fp is cleared (no trust is
+    # reading: its sender_fp is cleared (no trust is
     # read from it, no untrusted_sender), and transferred_from names
     # $device.
     method adoptTransferred {row device args} {

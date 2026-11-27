@@ -71,7 +71,7 @@ tacky::type tacky_mls_channel {
     typevariable RETRY_MS 2000
     typevariable BACKOFF_MS 5000
     # The service's rates (mls-1 §10a), kept here so that no burst of ours
-    # is refused (the REVIEW-01 J2-N7): per service (a channel's domain),
+    # is refused: per service (a channel's domain),
     # handshakes (a commit, a proposal, a <remove/>) at most one per
     # RATE_GAP_MS and RATE_PER_MIN in RATE_WINDOW_MS, group-info reads
     # RATE_INFO_PER_MIN in it; a refusal for the rate (resource-constraint,
@@ -111,7 +111,7 @@ tacky::type tacky_mls_channel {
     typevariable MEMBERS_GAP_MS 5000
     typevariable MEMBERS_GAP_MAX_MS 600000
     # The participant list is read page by page (RSM; the service caps a
-    # page at 250 rows, the REVIEW-01 J2-N1): the page asked for, and how
+    # page at 250 rows): the page asked for, and how
     # many pages at most (a list longer than that is read as far as this).
     typevariable MEMBERS_PAGE 250
     typevariable MEMBERS_PAGES_MAX 400
@@ -190,7 +190,7 @@ tacky::type tacky_mls_channel {
     # read so far does not name, looked at again once it is read anew.
     variable KeysWaiting {}
     # channel -> {JID nick ...}: the participant list's nick for each JID
-    # (a row's nick comes from its vouched JID, the A7 review's M3).
+    # (a row's nick comes from its vouched JID).
     variable JidNicks {}
     # channel -> the epoch its disco#info said last.
     variable LastInfo {}
@@ -430,7 +430,7 @@ tacky::type tacky_mls_channel {
             dict set InfoWhy $c "its info names no MLS group (https://ns.another.im/mls/1 not required, or its mls# fields missing or not usable)"
 
             if {[dict exists $Channels $c] && [dict get $Channels $c state] ne "off"} {
-                # Never a silent downgrade (the A7 review's H3, mls-1 §9): a
+                # Never a silent downgrade (mls-1 §9): a
                 # channel this device was in is locked until the user says.
                 if {[dict get $Channels $c pinned]} {
                     $self Lock $c off ""
@@ -523,7 +523,7 @@ tacky::type tacky_mls_channel {
     # disco#info without the requirement) or its group replaced (WHY
     # regroup, INFO the new fields), on a channel this device was in: the
     # group kept, nothing sent or joined, the host told; channel_unlock is
-    # the user's confirmation (the A7 review's H3, mls-1 §9).
+    # the user's confirmation (mls-1 §9).
     method Lock {c why info} {
         if {[$self Get $c state] eq "locked"} return
         $self Unqueue $c
@@ -590,7 +590,7 @@ tacky::type tacky_mls_channel {
     # A leaf's verdict: {VERDICT JID DEV}, VERDICT ok, unpinned (being
     # judged: its key fetched, or a fetch that found none made again later,
     # or its JID not read in the whole participant list yet; never
-    # reported, the REVIEW-01 J2-N1 and J2-N2), untrusted (its credential
+    # reported), untrusted (its credential
     # checks but this device's own trust policy declines it: our sends
     # hold, the rows are marked, nobody is asked to remove it; the A7
     # review's H2), gone (off its JID's device list, read again for it:
@@ -626,7 +626,7 @@ tacky::type tacky_mls_channel {
     # of it here): a JID missing from one is asked again, and it is no
     # member only when a whole read begun after it was first missed lacks
     # it; a list that cannot be read leaves it unknown (wait), never
-    # unvouched (the REVIEW-01 J2-N1). Our own JID always is.
+    # unvouched. Our own JID always is.
     method Member {c jid} {
         if {$jid eq [$self Me]} { return ok }
         set m [dict getdef $Members $c {}]
@@ -781,7 +781,7 @@ tacky::type tacky_mls_channel {
                 if {$verdict eq "untrusted"} { incr untrusted }
             }
             set epoch [lindex [tacky::mls::call epoch [$mls Device] [$self GroupId $c]] 0]
-            # For a comparison out of band (a fork, the A7 review's L9).
+            # For a comparison out of band (a fork).
             catch {set auth [binary encode hex [lindex [tacky::mls::call epoch_authenticator [$mls Device] [$self GroupId $c]] 0]]}
         }
         dict create jid $c state $state epoch $epoch devices $devices people [dict size $people] \
@@ -1265,7 +1265,7 @@ tacky::type tacky_mls_channel {
         }
         # Ready before and after: said when the group itself changed (a
         # member's join or leave moved the epoch), so the host's devices
-        # and epoch follow without a restart (lane FX-B).
+        # and epoch follow without a restart.
         if {$state ne $was || $state ne "ready"
                 || [dict getdef $Told $c {}] ne [list $epoch [expr {[llength [tacky::mls::call leaves $d $g]] / 3}]]} { $self Tell $c }
     }
@@ -1301,7 +1301,7 @@ tacky::type tacky_mls_channel {
         if {[dict exists $result error] && [dict get $result error] ne ""} {
             jlog warn "mls: $c: the archive answered [dict getdef $result error_condition [dict get $result error]]"
             # The id we walk after is gone (retention, a reset floor): we
-            # cannot catch up; joined again (the A7 review's M4).
+            # cannot catch up; joined again.
             if {[dict getdef $result error_condition ""] eq "item-not-found"} {
                 dict unset Walks $c
                 $self Set $c after ""
@@ -1554,7 +1554,7 @@ tacky::type tacky_mls_channel {
             return later
         }
         # The service stamps every handshake row: one without its stamp is
-        # its fault, refused as a wrong one (the A7 review's M1).
+        # its fault, refused as a wrong one.
         set stamped [xsearch $m -get @from]
         if {$stamped eq "" || [catch {jid norm $stamped} stamped]} { set stamped "-" }
         set before [lmap {i id k} [tacky::mls::call leaves $d $g] { set id }]
@@ -1757,7 +1757,7 @@ tacky::type tacky_mls_channel {
         if {[dict exists $OpenedMsgs $hash]} {
             lassign [dict get $OpenedMsgs $hash] content jid dev osid
             # The same ciphertext under another archive id: the service
-            # replayed it; not a second row (the A7 review's L4).
+            # replayed it; not a second row.
             set sid [$self StanzaId $c $node]
             if {$osid ne "" && $sid ne "" && $sid ne $osid} {
                 jlog warn "mls: $c: a message replayed under another id ($sid, first $osid): dropped"
@@ -1987,7 +1987,7 @@ tacky::type tacky_mls_channel {
     # The sender's nick: the room's participant list by occupant id where
     # it is known, else the local part of the JID.
     # The sender's nick from its vouched JID through the participant list,
-    # never from the occupant id the service stamps (the A7 review's M3):
+    # never from the occupant id the service stamps:
     # an occupant id the list gives another JID is ignored and said.
     method NickOf {c node jid} {
         set occ [xsearch $node occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
@@ -2049,7 +2049,7 @@ tacky::type tacky_mls_channel {
         set d [$mls Device]
         set g [$self GroupId $c]
         # A subject is content here (mls/0's rule keeps it outside for a
-        # room; the A7 review's L11): inside the envelope.
+        # room): inside the envelope.
         lassign [$mls Envelope $c $stanza {subject}] plain inside outside
         set ct [lindex [tacky::mls::call encrypt $d $g $plain] 0]
         $mls Save

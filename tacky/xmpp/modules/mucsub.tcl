@@ -252,7 +252,7 @@ tacky::type tacky_mucsub {
     # keeps one held stanza per full JID, the last: a subscribe sent beside
     # the join displaced it, and whichever challenge was answered the room
     # took the subscription and dropped the join, which then never
-    # completed (2026-11-16: "can't join" on Android, where the app
+    # completed ("can't join" on Android, where the app
     # follows every room it joins at each connect).
     method Deferred {room callArgs} {
         if {[catch {$client muc IsJoining $room} joining] || !$joining} { return 0 }

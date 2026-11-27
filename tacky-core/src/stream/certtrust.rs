@@ -4,7 +4,7 @@
 //! certificate lapsed last night, is refused by the normal verification, and
 //! rightly: nothing tells such a certificate from an attacker's. What the
 //! user can tell is that it is *their* server, and this module is how the
-//! two choices they are offered (CERTPIN, 2026-09-29) are honoured:
+//! two choices they are offered are honoured:
 //!
 //! - **a pin**: the SHA-256 of one exact leaf certificate, for one host,
 //!   permanent until removed. That certificate is accepted however the
@@ -428,8 +428,8 @@ impl TrustingVerifier {
     /// or `_xmpps-client.<domain>`, RFC 4985) or as an XmppAddr (otherName
     /// id-on-xmppAddr = the domain), a hosting provider's certificate above
     /// all, whose DNS-IDs are its own hosts. rustls checks DNS-IDs only, so
-    /// such a certificate failed with hostname_mismatch and had to be
-    /// pinned (PA2 L3). On a name mismatch, a certificate whose SAN names
+    /// such a certificate would fail with hostname_mismatch and have to be
+    /// pinned. On a name mismatch, a certificate whose SAN names
     /// the domain so is verified for one of its own DNS-IDs instead: the
     /// chain, the validity, the usage and the revocation answer exactly as
     /// for the domain, only the name is the other identity's. A certificate
@@ -437,7 +437,7 @@ impl TrustingVerifier {
     /// still accepts it), and so is one under an intermediate carrying
     /// nameConstraints: webpki applies those to the DNS-IDs alone, so a
     /// sub-CA constrained to its own names could otherwise vouch for any
-    /// domain in an otherName (RV26 L8).
+    /// domain in an otherName.
     fn xmpp_identity(
         &self,
         end_entity: &CertificateDer<'_>,
@@ -975,7 +975,7 @@ mod tests {
         rcgen::CustomExtension::from_oid_content(&[2, 5, 29, 17], der(0x30, &names))
     }
 
-    /// RFC 6120 §13.7.2.1 / RFC 6125 §6 (PA2 L3): a CA-verified leaf whose
+    /// RFC 6120 §13.7.2.1 / RFC 6125 §6: a CA-verified leaf whose
     /// DNS-IDs are the provider's own and which names the account's domain
     /// as an SRV-ID (IA5String) or an XmppAddr (UTF8String) is the domain's
     /// on an XMPP stream; not on an HTTPS or WebSocket connection, not for
@@ -1026,7 +1026,7 @@ mod tests {
         assert!(subject_alt_names(b"\x30\x00").is_none());
     }
 
-    /// RV26 L8: webpki applies an intermediate's nameConstraints to the
+    /// webpki applies an intermediate's nameConstraints to the
     /// DNS-IDs, never to an otherName, so a sub-CA constrained to its own
     /// names could issue a leaf naming another domain as an SRV-ID beside a
     /// DNS-ID it may issue. A chain with a name-constrained intermediate is
@@ -1358,7 +1358,7 @@ mod tests {
         assert_eq!(end_point_hash(&signed_with(RSA_PSS, &[])), Some(EndPointHash::Sha256));
     }
 
-    /// RFC 5929 §4.1 (audit 2026-10-12, crypto L3): the certificate's own
+    /// RFC 5929 §4.1: the certificate's own
     /// hash, SHA-256 only for MD5 and SHA-1, and no binding for an algorithm
     /// this does not know rather than a SHA-256 the server would not compute.
     #[test]
