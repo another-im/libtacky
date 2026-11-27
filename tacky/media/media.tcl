@@ -440,9 +440,8 @@ proc ::tacky::media::backends {} {
 # opened; throws with the reason it will not open. There is no fallback: one
 # native backend per build, and a backend that will not open is the
 # embedder's error to see (tacky/xmpp/modules/media.tcl). What happened is
-# `status`: the backend open, the one asked for, `fallback` (always 0, kept
-# in the API since webrtc and datachannel were each other's fallback until
-# 2026-10-05) and why it would not open.
+# `status`: the backend open, the one asked for, `fallback` (always 0,
+# kept in the API: there is no fallback) and why it would not open.
 proc ::tacky::media::init {args} {
     variable Status
     set opts [dict merge {-backend "" -requested "" -options {}} $args]

@@ -6,8 +6,8 @@
 # subscription to or both, as roster transportUser has it) whose disco#info
 # says it is one (identity category gateway) and lists the feature (it hands
 # the message to its network's own scheduled messages), else the account's
-# server. Never any other domain, whatever it advertises (the audit of
-# 2026-10-26, #1): a <changed/> or a list from anyone else is ignored before
+# server. Never any other domain, whatever it advertises: a <changed/>
+# or a list from anyone else is ignored before
 # anything is asked or read. libtacky names neither: "the entity that serves
 # the chat", found by disco.
 #
@@ -243,8 +243,7 @@ tacky::type tacky_schedule {
         if {![catch {$client message PrivateChat $chatJid} p] && $p ne ""} { return secret }
         if {[$self MlsSeals $chatJid]} { return mls }
         # An encrypted Matrix chat: a Megolm event is made at its send, by
-        # this device, and no scheduler can hold one (it went at once,
-        # the Matrix audit of 2026-11-02, B15).
+        # this device, and no scheduler can hold one (it would go at once).
         if {[$client has matrix] && ![catch {$client matrix Routes $chatJid} m] && $m} { return matrix }
         if {[string match {*\?join} $chatJid]} {
             set room [WireJid $chatJid]
@@ -573,8 +572,7 @@ tacky::type tacky_schedule {
     # time). An edit made while the iq was in flight (Resubmit keeps the
     # row `submitting`) changed the row under it: the item the scheduler
     # made holds the old text or time, so the row's is put to it at once
-    # (PutChange), as ListedBy does for a submit whose answer was lost
-    # (the audit of 2026-10-27 N4, after 2026-10-26 #4).
+    # (PutChange), as ListedBy does for a submit whose answer was lost.
     method OnSubmitted {chatJid oid to sentKey sentAt stanza} {
         dict unset Inflight [list $chatJid $oid]
         set r [$self Get $chatJid $oid]
@@ -590,10 +588,8 @@ tacky::type tacky_schedule {
             return
         }
         if {[xsearch $stanza -get @type] eq "result"} {
-            # A result with no <scheduled/> in it: before 2026-11-02 the
-            # id was asked of an empty node, which threw out of the IQ
-            # dispatcher (a bgerror) and left the row `submitting` for
-            # good; it is the scheduler's bad answer, as an id-less one is.
+            # A result with no <scheduled/> in it is the scheduler's bad answer,
+            # as an id-less one is.
             set el [lindex [xsearch $stanza scheduled -ns $NS] 0]
             set id [expr {$el eq "" ? "" : [xsearch $el -get @id]}]
             if {$id eq "" || [string length $id] > 256} {
@@ -710,8 +706,7 @@ tacky::type tacky_schedule {
     # Such a row may have reached its scheduler already, its answer lost (the
     # link dropped, the iq timed out): it is submitted again only once its
     # chat's list has answered, which takes an item of ours back by its
-    # origin-id (ListedBy), so it never goes out twice (the audit of
-    # 2026-10-26, #4).
+    # origin-id (ListedBy), so it never goes out twice.
     method SubmitWaiting {entity} {
         set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set chats [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message
@@ -895,10 +890,9 @@ tacky::type tacky_schedule {
         # another device, a release racing a cancel, a clock behind the
         # scheduler's) or cancelled elsewhere, which the list cannot tell
         # apart: each waits, hidden, for its copy, and is dropped after
-        # WaitUs if none comes (the audit of 2026-10-26, #5: deleting one
-        # whose time was ahead lost a released OMEMO message from this
-        # device's history). A cancel told by its headline goes at once
-        # (OnChanged).
+        # WaitUs if none comes: deleting one whose time was ahead would lose a
+        # released OMEMO message from this device's history. A cancel told by
+        # its headline goes at once
         set now [tacky::clock microseconds]
         foreach k $keys {
             foreach {oid sid} [$db eval {SELECT origin_id, schedule_id FROM scheduled_message
@@ -939,8 +933,7 @@ tacky::type tacky_schedule {
     # message is. "" when it is nothing to show. No server delivered it, so
     # its OMEMO is read with no side effect at all (omemo decryptListed: only
     # a device on our own list, under the key we pin, nothing moved or
-    # saved), never as a message from one of our devices would be (the audit
-    # of 2026-10-26, #1).
+    # saved), never as a message from one of our devices would be.
     method RowFromWire {chatJid oid msg} {
         set own [$client bare]
         dict set msg ns jabber:client
@@ -987,7 +980,7 @@ tacky::type tacky_schedule {
         set from [jid norm $from]
         # Before anything is asked or read: only the account's own server, or
         # a gateway the account is registered with about a chat at itself,
-        # may tell (the stranger rule; the audit of 2026-10-26, #1 and S5).
+        # may tell (the stranger rule).
         if {$from ne [$self OwnDomain]
                 && (![$self Registered $from] || [jid domain $with] ne $from)} {
             jlog warn "schedule: a <changed/> from $from, neither our server nor a gateway we are registered with, ignored"
@@ -1005,7 +998,7 @@ tacky::type tacky_schedule {
             return
         }
         # A cancel the scheduler tells is the one sure "gone, never sent":
-        # the row goes (the audit of 2026-10-26, #5). Any other item gone
+        # the row goes. Any other item gone
         # from the list waits, hidden, for its copy (ListedBy).
         if {$what eq "cancelled" && $id ne "" && [string length $id] <= 256} {
             set db [$self Db]; set acc [$self Acc]

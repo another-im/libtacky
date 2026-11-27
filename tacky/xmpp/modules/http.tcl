@@ -60,8 +60,8 @@
 #   `attachment_autofetch_foreign` allows any host (MEDIA.md §5.4, the gate
 #   file.tcl applies to its own downloads), and a refused hop is never
 #   dialed.
-# - `-auto 1 -sticker 1` is an automatic sticker fetch (the user,
-#   2026-10-27: stickers get an auto-download choice of their own): judged
+# - `-auto 1 -sticker 1` is an automatic sticker fetch (stickers get
+#   an auto-download choice of their own): judged
 #   by `attachment_autofetch_stickers` (contacts, the default since 1.2.2:
 #   a sender who is a contact or ourselves, wherever the URL is; never;
 #   anyone: any sender) in place of attachment_autofetch and
@@ -77,9 +77,8 @@
 # - A download answered 429 or 503 (a gateway's or a limiter's "busy") is
 #   asked again after the answer's Retry-After (1 to RETRY_AFTER_MAX_S
 #   seconds), or RETRY_BASE_MS doubling when it names none, RETRY_TRIES
-#   times, as file.tcl's own downloads are (since 1.2.14; M-11 of the
-#   tackygram 0.5 audit: a host's attachment came here, where nothing was
-#   asked again); the last answer is the host's. A cancel while it waits
+#   times, as file.tcl's own downloads are (since 1.2.14); the last
+#   answer is the host's. A cancel while it waits
 #   ends it "cancelled".
 # - A Content-Type among an upload's or a request's -headers is its -type
 #   (when -type is empty); the header itself is the client's to write.
@@ -219,9 +218,9 @@ tacky::type tacky_http {
             if {$why ne ""} { error "autofetch refused: $why" }
             set rule [list -redirect-allowed [mymethod AutofetchHop $o(-acc)]]
             # Beyond the account's own server, public-only (file.tcl
-            # StartFetch has the rule; audit M5, 2026-10-27): an avatar by
-            # url and a host's -auto download alike. A redirect beyond it
-            # makes the rest public-only too (AutofetchHop, audit delta D1).
+            # StartFetch has the rule): an avatar by url and a host's -auto
+            # download alike. A redirect beyond it makes the rest public-only too
+            # (AutofetchHop).
             if {![host_within [attachment_url_host $o(-url)] [jid domain $o(-acc)]]} {
                 lappend rule -public 1
             }
@@ -493,8 +492,8 @@ tacky::type tacky_http {
     # "" when it is: the gate file.tcl's AutofetchRefusal keeps for `file
     # download -auto`. `attachment_autofetch` never refuses all; otherwise
     # the sender must be one the policy admits -- under `contacts` (the
-    # default) a mutual contact (subscription both, since 1.2.5),
-    # ourselves, or a trusted sender (since 1.3.0-beta6; in a room the
+    # default) a mutual contact (subscription both),
+    # ourselves, or a trusted sender (in a room the
     # occupant judged by the real JID the room shows, file.tcl
     # AdmitsSender), which only the account's client can tell, so without a
     # client built or a sender named it is refused -- wherever the url is,
@@ -522,8 +521,8 @@ tacky::type tacky_http {
 
     # Why an automatic sticker fetch of $url for $acc, sent by $from, is not
     # made, "" when it is: `attachment_autofetch_stickers` contacts (unset,
-    # the default since 1.2.2; the older `everyone` and any unknown value
-    # too) a mutual contact (subscription both, since 1.2.5) or ourselves
+    # the default; the older `everyone` and any unknown value too) a mutual
+    # contact (subscription both) or ourselves
     # wherever the URL is, anyone any sender, never none; https only (an
     # aesgcm:// share is fetched by its https form). The dial to the public internet only is the transfer's.
     method StickerRefusal {acc url from {occId ""}} {
@@ -533,9 +532,9 @@ tacky::type tacky_http {
         if {$policy eq "never"} { return "attachment_autofetch_stickers is never" }
         if {![regexp -nocase {^https://} $url]} { return "a sticker is fetched over https only" }
         if {$policy eq "anyone"} { return "" }
-        # The sender is judged wherever the url is (audit L1, 2026-10-27, as
-        # AutofetchRefusal since 42afa22f): a stranger's sticker on our own
-        # server is not fetched under `contacts` either.
+        # The sender is judged wherever the url is, as in AutofetchRefusal: a
+        # stranger's sticker on our own server is not fetched under `contacts`
+        # either.
         set client ""
         catch {set client [$options(-owner) account live_client -acc $acc]}
         if {$from eq "" || $client eq ""

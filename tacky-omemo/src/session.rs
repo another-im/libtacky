@@ -78,8 +78,8 @@ pub const MAX_SKIPPED_KEYS: usize = 1000;
 pub const MAX_ACCEPTED_BASES: usize = 40;
 
 /// The version of [`Session::to_bytes`]'s record: 2 since the previous
-/// state and the accepted base keys were added (2026-10-07). A record
-/// without a version is version 1, read and upgraded in place.
+/// state and the accepted base keys were added. A record without a
+/// version is version 1, read and upgraded in place.
 pub const SESSION_FORMAT: u32 = 2;
 
 /// The counter at which a heartbeat is due (an empty key message, so the
@@ -88,8 +88,7 @@ pub const SESSION_FORMAT: u32 = 2;
 /// counted as picomemo and Conversations count it, the 53rd message of a
 /// chain. Once per ratchet key: a peer that has not read our answer yet
 /// (an archive of its messages, read in one go) keeps its key, and gets
-/// one heartbeat for it, not one per 53 messages more (2026-10-30: one per
-/// catch-up page).
+/// one heartbeat for it, not one per 53 messages more.
 pub const HEARTBEAT_AFTER: u32 = 53;
 
 /// The peer's bundle as the host read it: the identity, the signed pre-key
@@ -453,7 +452,7 @@ impl<P: Profile> Session<P> {
     /// of fields 1 to 13; 17 an accepted base key, repeated oldest first.
     /// The keys are 32 raw bytes, the counts varints.
     ///
-    /// A record without field 14 is version 1, written before 2026-10-07:
+    /// A record without field 14 is version 1, an older one:
     /// fields 1 to 13 alone, of OMEMO 0.3. [`Session::from_bytes`] reads it
     /// as a session with no previous state whose one accepted base key is
     /// field 12, and `to_bytes` writes it back as version 2.
@@ -1215,8 +1214,8 @@ mod tests {
 
     // XEP-0384 §6: two senders that fetched one bundle and picked the same
     // one-time pre-key, read in the archive's catch-up. Without the hold
-    // the second is lost (2026-11-22, the catch-up rig: a second OMEMO
-    // contact's whole backlog unreadable, crypto); held, both open, a
+    // the second is lost (a second OMEMO contact's whole backlog
+    // unreadable, crypto); held, both open, a
     // repeat of either key exchange is still refused, and once the hold
     // ends the pre-key is gone for good.
     #[test]
@@ -1250,9 +1249,9 @@ mod tests {
         }
     }
 
-    // Upstream tacky's zippy read pre-key ids as a signed byte (fixed
-    // there 2026-10-12): a peer's key exchange naming one past 127 found no
-    // key. Here the id crosses the wire and the store as a u32 varint.
+    // A pre-key id past 127 (an implementation reading ids as a signed byte
+    // finds no key for it): the id crosses the wire and the store as a u32
+    // varint.
     #[test]
     fn a_prekey_id_past_a_byte_is_found_and_consumed() {
         for first in [128, 255, 256, 70_000, (1 << 24) + 5, (1 << 31) + 7, u32::MAX - 200] {
@@ -1270,7 +1269,7 @@ mod tests {
         }
     }
 
-    /// [`Session::to_bytes`] as it was written until 2026-11-22: each
+    /// [`Session::to_bytes`] as the nested writer wrote it: each
     /// nested message (a skipped key, the pending exchange, the previous
     /// state) into a writer of its own, then copied in. The one-pass
     /// writing must give these bytes exactly.
@@ -1324,7 +1323,7 @@ mod tests {
     /// for byte, and its length is known before it is written: with
     /// skipped keys up to the cap (message numbers past one and two varint
     /// bytes), a pending key exchange, a previous state and accepted base
-    /// keys (2026-11-22, N01).
+    /// keys.
     #[test]
     fn the_record_written_in_one_pass_is_the_record_written_before() {
         let check = |s: &Omemo| {
@@ -1742,8 +1741,7 @@ mod tests {
         // XEP-0384 §6: the first message of a ratchet key at the counter,
         // not every 53 since we last sent. A peer that has not read our
         // heartbeat (its archived messages, read in one go) keeps writing on
-        // the same key: no second heartbeat for it (2026-10-30: one per
-        // catch-up page).
+        // the same key: no second heartbeat for it.
         let (mut alice, mut a, mut bob, mut b) = established();
         let held: Vec<_> = (0..3 * HEARTBEAT_AFTER).map(|_| a.encrypt_key(&alice, b"old").unwrap().0).collect();
         let mut beats = 0;
@@ -2072,7 +2070,7 @@ mod tests {
         assert_eq!(b2, b);
     }
 
-    /// A record written before 2026-10-07 (version 1, no format field),
+    /// A version 1 record (no format field),
     /// kept in tests/fixtures: Alice pending after three messages, Bob
     /// having accepted the first and read the third, the second held back.
     #[test]
