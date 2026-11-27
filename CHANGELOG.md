@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The people directory (`tackyd directory`) advertises and takes the
+  listing namespace's first name `urn:tacky:directory:0` beside
+  `https://ns.another.im/directory/0`, so libtacky 1.2.x hosts (the 0.8
+  apps) can still list and unlist themselves by iq; since 1.3.0-beta4 it
+  refused them. A server's directory built from a libtacky before 1.3
+  takes the old name only: rebuild it from this release, as for
+  mod_schedule, mod_apush, mod_client_access and apushd.
 - A workspace of one MUX room alone (its lobby or channels, an address
   pattern hitting that room, no category rules) set to Off or Mentions
   now applies that setting to every channel of the room in the push

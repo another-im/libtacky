@@ -6,7 +6,7 @@
 | **Status** | Implemented (service: `tacky::xmpp::directory`; client: `search listing`, `search unlist`). features.md: 🔵 MOSTLY, under XEP-0055 |
 | **Since** | libtacky v1.1.0-beta1 |
 | **Code** | `tacky/xmpp/directory/service.tcl`, `tacky/xmpp/directory/store.tcl`, `tacky/xmpp/directory/directory.tcl`, `tacky/xmpp/modules/search.tcl` |
-| **Disco feature** | `https://ns.another.im/directory/0`, advertised by the directory service (`service.tcl:serve`), not by clients |
+| **Disco feature** | `https://ns.another.im/directory/0`, advertised by the directory service (`service.tcl:serve`), not by clients; the service also advertises and takes the first name `urn:tacky:directory:0` (libtacky 1.2.x hosts) while those hosts last |
 | **Depends on** | XEP-0030, XEP-0004, XEP-0050 (the same operations as commands), XEP-0055 (the search), XEP-0114 (the service runs as a component) |
 
 The service's operations, options and store are described in

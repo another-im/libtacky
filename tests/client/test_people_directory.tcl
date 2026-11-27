@@ -423,6 +423,21 @@ test people-wire-listing-and-unlist {a local user lists, is found, and unlists} 
     list [attr $a type] [dict get $a children] $found [attr $b type] $gone
 } -result {result {} {{jid name} {{jid riho@example.test name {Riho Moisaar}}}} result {{jid name} {}}}
 
+test people-wire-listing-under-the-first-name \
+    {urn:tacky:directory:0, the namespace's first name (libtacky 1.2.x): advertised beside the new one, and its listing and unlist are taken} \
+    {*}$wire -body {
+    set old urn:tacky:directory:0
+    set r [ask "<iq type='get' id='d2' from='u@example.test/r' to='$::D'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"]
+    set feats [lmap c [xsearch [lindex [dict get $r children] 0] feature] {attr $c var}]
+    set a [ask "<iq type='set' id='lo1' from='riho@example.test/phone' to='$::D'><listing xmlns='$old'><name>Riho Moisaar</name><code>38001011234</code></listing></iq>"]
+    set found [rows [ask [searchXml so1 u@example.test/r {code 38001011234}]]]
+    set held [condition [ask "<iq type='set' id='lo2' from='mallory@example.test/r' to='$::D'><listing xmlns='$old'><name>M</name><code>38001011234</code></listing></iq>"]]
+    set b [ask "<iq type='set' id='uo1' from='riho@example.test/phone' to='$::D'><unlist xmlns='$old'/></iq>"]
+    set gone [rows [ask [searchXml so2 u@example.test/r {code 38001011234}]]]
+    list [expr {$old in $feats}] [expr {$::NS in $feats}] [attr $a type] $found $held [attr $b type] $gone \
+        [tacky::xmpp::directory::status $::H]
+} -result {1 1 result {{jid name} {{jid riho@example.test name {Riho Moisaar}}}} conflict result {{jid name} {}} {searches 2 limited 0 listings 1 unlistings 1}}
+
 test people-wire-listing-refusals \
     {a foreign user, a listing naming someone else, a held code: forbidden, forbidden, conflict} {*}$wire -body {
     lst riho@example.test name Riho code 38001011234
