@@ -1486,6 +1486,8 @@ test muxvoice-a-clear-calls-pcs-say-not-encrypted \
         joined
         pump
         lmap c [mockmedia::calls CreatePeer] { dict get [lrange $c 1 end] -e2ee }
+    } -result {0 0}
+
 # A leaf removed (NewKey index+1 pending USE_DELAY_MS) and, within
 # that second, one added: the newcomer must get the key we are about to
 # use (key_last), not only the one we use now, which we drop a second later.
