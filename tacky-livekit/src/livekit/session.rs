@@ -688,6 +688,10 @@ impl Session {
                 Vec::new()
             },
             stereo: !video && stereo,
+            // An encrypted track's audio goes without RED: the SFU reads a
+            // RED payload, which a frame cipher hides (lane CE, 2026-11-27:
+            // a native sender's encrypted RED never decoded at a browser).
+            disable_red: !video && encrypted,
             encryption: if encrypted { encryption::GCM } else { encryption::NONE },
         }));
         Ok(())

@@ -572,6 +572,11 @@ message! {
         layers: rep[VideoLayer] = 9,
         /// Stereo (deprecated by audio_features, still read).
         stereo: bool = 12,
+        /// No RED (redundant audio): the SFU would parse a RED payload to
+        /// forward its primary to subscribers without RED, which an
+        /// encrypted payload does not survive (livekit-client disables it
+        /// with E2EE too).
+        disable_red: bool = 13,
         /// [`encryption`].
         encryption: int32 = 14,
     }
@@ -1050,6 +1055,7 @@ mod tests {
                 source: track_source::CAMERA,
                 layers: vec![VideoLayer { quality: video_quality::HIGH, width: 640, height: 480, ..Default::default() }],
                 stereo: true,
+                disable_red: true,
                 encryption: encryption::GCM,
             }),
             SignalRequest::Mute(MuteTrackRequest { sid: "TR_x".into(), muted: true }),

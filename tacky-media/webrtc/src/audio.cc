@@ -2,6 +2,7 @@
 #include "backend.h"
 #include "mic_gain.h"
 
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -162,8 +163,9 @@ void MuteLocalAudio(Peer* peer, bool muted) {
 // call still connects; it moves no audio, and AudioAttach says so.
 scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env) {
     E()->no_audio_device = false;
-    if (getenv("TACKY_MEDIA_WEBRTC_DUMMY_AUDIO") != nullptr) {
-        auto null = CreateNullAdm();
+    const char* tone = getenv("TACKY_MEDIA_WEBRTC_TONE_AUDIO");
+    if (getenv("TACKY_MEDIA_WEBRTC_DUMMY_AUDIO") != nullptr || tone != nullptr) {
+        auto null = CreateNullAdm(tone != nullptr ? atoi(tone) : 0);
         null->Init();
         return null;
     }

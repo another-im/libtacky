@@ -221,7 +221,7 @@ struct AudioDevice {
 };
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateAdm(const webrtc::Environment& env);
 // null_adm.cc: the module of TACKY_MEDIA_WEBRTC_DUMMY_AUDIO, silence on a 10 ms clock.
-webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateNullAdm();
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateNullAdm(int tone_hz = 0);
 void AudioAttach(Peer* peer, const tacky_media_audio_options& o);
 void AudioSetDevice(Peer* peer, bool capture, const std::string& id);
 void AudioSetVolume(Peer* peer, bool capture, float volume);
