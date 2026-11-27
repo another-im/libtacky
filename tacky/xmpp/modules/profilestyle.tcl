@@ -35,19 +35,25 @@ if 0 {
                 ?-access public|private? ?-background pattern|plain|image|none|""?
                 ?-wallpaper $bytes|""? ?-type $mime? ?-width $w? ?-height $h?
                 ?-command $cb? ?-onerror $ecb?
-            Publish our style; what is not given stays as it was
+            Publish our style; what is not given stays as it was. A
+            wallpaper taken away takes its data node with it
         tacky profilestyle clear -acc $acc ?-command $cb? ?-onerror $ecb?
             Publish an empty style (the defaults) and drop our local copy
         tacky profilestyle withdraw -acc $acc ?-command $cb? ?-onerror $ecb?
-            Publish an empty open style (contacts drop theirs), then delete
-            the wallpaper's data node and the style node; nothing is left
+            Empty a public style (contacts drop theirs) by a publish
+            without publish-options, so the node keeps its access model; a
+            private one is not emptied. Then delete the wallpaper's data
+            node and the style node; nothing is left
         tacky profilestyle refresh -acc $acc -jid $jid ?-command $cb? ?-onerror $ecb?
-            Read a JID's style node again
+            Read a JID's style node again; for our own JID, whether our
+            style is still on the server (`get` answers {} when it is not)
         tacky profilestyle visible -acc $acc -jid $jid
         tacky profilestyle invisible -acc $acc -jid $jid
 
     Events:
         tacky listen profilestyle <Update> -acc ... -jid <bare-jid>
+        tacky listen profilestyle <Failed> -acc ... -jid <our-bare-jid>
+                -op publish|withdraw -condition <cond> -error <text>
 }
 
 tacky::type tacky_profilestyle {
@@ -255,13 +261,16 @@ tacky::type tacky_profilestyle {
         }
         if {$bytes ne ""} { lappend steps [list data $w $bytes $access] }
         lappend steps [list style $new $access]
+        # A wallpaper taken away: its bytes go from the data node too, once
+        # the style no longer names them.
+        if {$w eq "" && [dict get $old wallpaper] ne ""} { lappend steps [list drop] }
         $self Step $steps [list $new $bytes] $command $onerror
         return
     }
 
     method Step {steps done command onerror {stanza ""}} {
         if {$stanza ne "" && [xsearch $stanza -get @type] eq "error"} {
-            Answer $onerror [ErrorText $stanza "Profile style publish failed"]
+            $self Failed publish $stanza "Profile style publish failed" $onerror
             return
         }
         if {![llength $steps]} {
@@ -295,7 +304,30 @@ tacky::type tacky_profilestyle {
                 $self Send $NODE [j item -id $ITEM { j #as-is [::tacky_profilestyle::StyleXml $style] }] \
                     $access $next
             }
+            drop {
+                $client iq request -type set -payload \
+                    [j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                        j delete -node $::tacky_profilestyle::DATA_NODE
+                    }] -command [list apply {{next stanza} {
+                        # item-not-found: no node, as wanted.
+                        if {[xsearch $stanza -get @type] eq "error"
+                                && [dict get [stanza_error $stanza] condition] eq "item-not-found"} {
+                            set stanza ""
+                        }
+                        {*}$next $stanza
+                    }} $next]
+            }
         }
+    }
+
+    # A publish or withdraw refused (or cut off): -onerror hears it in
+    # words, and <Failed> tells it to whoever listens.
+    method Failed {op stanza fallback onerror} {
+        set text [ErrorText $stanza $fallback]
+        set cond [dict get [stanza_error $stanza] condition]
+        jlog warn "profilestyle $op: $text"
+        $client emit profilestyle <Failed> -jid [$self Own] -op $op -condition $cond -error $text
+        Answer $onerror $text
     }
 
     method Send {node item access next} {
@@ -344,26 +376,48 @@ tacky::type tacky_profilestyle {
         Answer $command ""
     }
 
-    # withdraw: the public copy gone from the server. An empty style at
-    # access open first (whoever was told of the old one drops it), then
-    # the wallpaper's data node and the style node deleted (XEP-0060 owner
-    # delete on our own PEP service; item-not-found is no node, fine).
-    # Our local copy is forgotten; <Update> for our own JID.
+    # withdraw: the copy gone from the server, the node's access model
+    # never widened for it. A public style (or one not known here) is
+    # first emptied, so whoever was told of the old one drops it, by a
+    # publish without publish-options: the node keeps the access model it
+    # has (a whitelist one stays whitelist; no precondition, so no
+    # reconfigure), and one that is not there is made at the server's
+    # default and deleted next. A private style only our own devices read:
+    # nothing to empty. Then the wallpaper's data node and the style node
+    # go (XEP-0060 owner delete on our own PEP service, which a whitelist
+    # node takes as it is; item-not-found is no node, fine). Our local copy
+    # is forgotten; <Update> for our own JID.
     method withdraw {args} {
         $client RefuseAnonymous "withdraw a profile style"
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client profilestyle withdraw $command [dict getdef $args -onerror ""]]
+        set nodes [list $DATA_NODE $NODE]
+        set cur [$self Meta [$self Own]]
+        if {$cur ne "" && [dict getdef $cur access ""] eq "private"} {
+            $self Withdrawn deleted $nodes $command $onerror
+            return
+        }
         set empty [dict create accent "" access "" background "" wallpaper ""]
-        $self Send $NODE [j item -id $ITEM { j #as-is [::tacky_profilestyle::StyleXml $empty] }] \
-            public [mymethod Withdrawn emptied [list $DATA_NODE $NODE] $command $onerror]
+        $client pubsub publishItem $NODE \
+            [j item -id $ITEM { j #as-is [::tacky_profilestyle::StyleXml $empty] }] {} \
+            [mymethod Withdrawn emptied $nodes $command $onerror]
         return
     }
 
-    method Withdrawn {what nodes command onerror stanza} {
-        if {[xsearch $stanza -get @type] eq "error"} {
+    method Withdrawn {what nodes command onerror {stanza ""}} {
+        if {$stanza ne "" && [xsearch $stanza -get @type] eq "error"} {
             set cond [dict get [stanza_error $stanza] condition]
-            if {$what eq "emptied" || $cond ne "item-not-found"} {
-                Answer $onerror [ErrorText $stanza "Profile style withdrawal failed"]
+            # precondition-not-met to the empty publish: a node configured
+            # otherwise than the server's default, never reconfigured for
+            # this; the deletes take it all the same.
+            if {$what eq "emptied"} {
+                set fine [llength [xsearch $stanza error precondition-not-met \
+                    -ns http://jabber.org/protocol/pubsub#errors]]
+            } else {
+                set fine [expr {$cond eq "item-not-found"}]
+            }
+            if {!$fine} {
+                $self Failed withdraw $stanza "Profile style withdrawal failed" $onerror
                 return
             }
         }

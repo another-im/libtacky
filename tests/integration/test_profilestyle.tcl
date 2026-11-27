@@ -22,6 +22,9 @@ namespace eval ::test::pstyle {
     # decoded anywhere.
     variable BIG "\xff\xd8\xff\xe0[string repeat \x00\x11\x22\x33\x44\x55\x66\x77 16380]"
     variable BIG_HASH [::sha1::sha1 -hex $BIG]
+    # A small one, for the cases about where the bytes go: the rig's c2s
+    # shaper (16 KiB/s) makes every large write seconds long.
+    variable SMALL "\xff\xd8\xff\xe0small[string repeat \x01\x02 200]"
 
     variable _n 0
 
@@ -146,6 +149,79 @@ namespace eval ::test::pstyle {
             call { tacky profilestyle refresh -acc $JULIET -jid $ROMEO {*}$::test::pstyle::cb }
             list $hidden [dict get $own access] [dict get $own accent] [dict getdef [seen] accent ""]
         } -result {{} private #445566 #445566}
+
+    # Romeo's wire from now on: the console ring emptied and kept.
+    proc ring {} {
+        set c [tacky client $::test::pstyle::ROMEO]
+        $c conn console_backlog 0
+        $c conn console_backlog 4000
+    }
+
+    # What Romeo wrote since `ring`, each stanza's XML.
+    proc written {} {
+        set c [tacky client $::test::pstyle::ROMEO]
+        set out {}
+        foreach e [$c conn console 1] {
+            if {[string match out* [dict get $e dir]]} { lappend out [dict get $e xml] }
+        }
+        $c conn console 0
+        return $out
+    }
+
+    # {publish|configure|delete node} for each write naming a profile-style
+    # node, and every access_model value written anywhere.
+    proc profile_wire {xmls} {
+        set ops {}
+        set models {}
+        foreach xml $xmls {
+            foreach {- v} [regexp -all -inline {var=['"]pubsub#access_model['"][^>]*>\s*<value>([^<]*)</value>} $xml] {
+                lappend models $v
+            }
+            foreach op {publish configure delete} {
+                foreach {- node} [regexp -all -inline "<$op\\s+node=\['\"\](\[^'\"\]+)\['\"\]" $xml] {
+                    if {[string match https://ns.another.im/profile-style/0* $node]} { lappend ops [list $op $node] }
+                }
+            }
+        }
+        list $ops $models
+    }
+
+    test profilestyle-withdraw-over-a-whitelist-node \
+        {a private style (whitelist nodes) withdrawn: no publish, no configure, no access model on the wire, the two owner deletes alone; afterwards neither node can be read, by Romeo or Juliet} \
+        {*}$common -body {
+            variable ROMEO; variable JULIET; variable SMALL
+            call { tacky profilestyle publish -acc $ROMEO -access private -accent #445566 \
+                -wallpaper $SMALL -type image/jpeg {*}$::test::pstyle::cb }
+            set before [dict get [tacky profilestyle get -acc $ROMEO -jid $ROMEO] access]
+            ring
+            call { tacky profilestyle withdraw -acc $ROMEO {*}$::test::pstyle::cb }
+            set wire [profile_wire [written]]
+            set gone {}
+            foreach who [list $ROMEO $JULIET] {
+                foreach node {https://ns.another.im/profile-style/0 https://ns.another.im/profile-style/0#wallpaper} {
+                    lappend gone [expr {[wait_call_error tacky pubsub items -acc $who -jid $ROMEO -node $node] ne ""}]
+                }
+            }
+            list $before $wire $gone [tacky profilestyle get -acc $ROMEO -jid $ROMEO]
+        } -result [list private [list [list [list delete https://ns.another.im/profile-style/0#wallpaper] \
+            [list delete https://ns.another.im/profile-style/0]] {}] {1 1 1 1} {}]
+
+    test profilestyle-a-wallpaper-taken-away-leaves-the-data-node \
+        {Romeo publishes a wallpaper at open (Juliet reads its data node), then a plain background without it: the style, then an owner delete of the data node; Juliet's read of the data node is refused afterwards} \
+        {*}$common -body {
+            variable ROMEO; variable JULIET; variable SMALL
+            call { tacky profilestyle publish -acc $ROMEO -accent #c9a0dc -background image \
+                -wallpaper $SMALL -type image/jpeg {*}$::test::pstyle::cb }
+            set node https://ns.another.im/profile-style/0#wallpaper
+            set had [expr {[llength [wait_call tacky pubsub items -acc $JULIET -jid $ROMEO -node $node]] > 0}]
+            ring
+            call { tacky profilestyle publish -acc $ROMEO -background plain -wallpaper "" \
+                {*}$::test::pstyle::cb }
+            set wire [lindex [profile_wire [written]] 0]
+            set err [wait_call_error tacky pubsub items -acc $JULIET -jid $ROMEO -node $node]
+            list $had $wire [expr {$err ne ""}] [dict get [tacky profilestyle get -acc $ROMEO -jid $ROMEO] background]
+        } -result [list 1 [list [list publish https://ns.another.im/profile-style/0] \
+            [list delete https://ns.another.im/profile-style/0#wallpaper]] 1 plain]
 }
 
 cleanupTests

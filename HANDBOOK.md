@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 787 methods, 257 events, 256 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 787 methods, 258 events, 256 types.
 
 ## Contents
 
@@ -1976,11 +1976,11 @@ Profile styles: the look a person gives their profile beside the avatar and the 
 - `clear`: Remove our style: publish an empty one (the defaults) and drop our local copy. Answers "" once the server has it.
 - `get`: The stored style of a JID; empty when it has none, or none is known yet.
 - `invisible`: The host no longer shows this JID's profile.
-- `publish`: Publish our style; what is not given stays as it was. A new wallpaper is sent as given (cropping, scaling and encoding are the host's), at most 128 KiB (131,072 bytes), else refused before anything is sent (errorcode {TACKY PROFILESTYLE TOO_LARGE}). private keeps the style and wallpaper to the account's own devices (access model whitelist; a server without publish-options refuses it); going private from public first publishes an empty style so contacts drop theirs. Answers "" once the server has it all; \<Update\> follows for our own JID.
-- `refresh`: Read a JID's style node again, past the cache (a node we may not read -- item-not-found, forbidden, not-authorized, not-allowed -- is no style). Answers "" once it is read.
+- `publish`: Publish our style; what is not given stays as it was. A new wallpaper is sent as given (cropping, scaling and encoding are the host's), at most 128 KiB (131,072 bytes), else refused before anything is sent (errorcode {TACKY PROFILESTYLE TOO_LARGE}). private keeps the style and wallpaper to the account's own devices (access model whitelist; a server without publish-options refuses it); going private from public first publishes an empty style so contacts drop theirs. Answers "" once the server has it all; \<Update\> follows for our own JID. Since 1.3.0-rc7 a wallpaper taken away (`wallpaper` empty) takes its bytes off the server too: after the style, an owner delete of the data node (https://ns.another.im/profile-style/0#wallpaper; item-not-found counts as done). A refusal is told as \<Failed\> as well.
+- `refresh`: Read a JID's style node again, past the cache (a node we may not read -- item-not-found, forbidden, not-authorized, not-allowed -- is no style). Answers "" once it is read. With our own JID it says whether our style is still on the server, and at which access (`get`; {} when none is there).
 - `visible`: The host shows this JID's profile: fetch its wallpaper when it changed and emit \<Update\>. Our own account's is always fetched.
 - `wallpaper`: The wallpaper bytes stored under a hash; empty when none is.
-- `withdraw`: Take our public style off the server (the host's "Publish appearance" switch turned off): publish an empty style at access open, so contacts told of the old one drop it, then delete the wallpaper's data node (https://ns.another.im/profile-style/0#wallpaper) and the style node with XEP-0060 owner deletes on our own PEP service (item-not-found counts as done). Our local copy is forgotten. Answers "" once both are gone; \<Update\> follows for our own JID.
+- `withdraw`: Take our public style off the server (the host's "Publish appearance" switch turned off): empty a public style (or one not known) with a publish without publish-options, so contacts told of the old one drop it while the node keeps its access model (a private style is not emptied, and its node is never opened for this), then delete the wallpaper's data node (https://ns.another.im/profile-style/0#wallpaper) and the style node with XEP-0060 owner deletes on our own PEP service (item-not-found counts as done). Our local copy is forgotten. Answers "" once both are gone; \<Update\> follows for our own JID. A refusal is told as \<Failed\> as well.
 
 `ProfileStyle`: A profile's style (https://ns.another.im/profile-style/0): an accent and a wallpaper, published for contacts or for our own devices. `accent`: The accent: #rgb or #rrggbb, or auto (from the wallpaper); absent for the reader's own. `access`: Our own style only: public (everyone reads it) or private (only our devices; deprecated since 1.3.0-rc7, a host withdraws it). `background`: Since 1.3.0-rc7. What the profile is drawn over: `pattern`, `plain`, `image` (the wallpaper) or `none`; `image` whenever a wallpaper comes without a word (an older publisher's), absent when neither is said. `wallpaper`: The wallpaper, when there is one: its bytes come from `wallpaper` by hash.
 
@@ -1988,8 +1988,10 @@ Profile styles: the look a person gives their profile beside the avatar and the 
 
 Events:
 
+    profilestyle <Failed> {acc: jid, condition: string, error: string, op: string, jid?: jid}
     profilestyle <Update> {acc: jid, jid?: jid}
 
+- `<Failed>`: Since 1.3.0-rc7: a `publish` or `withdraw` of ours was refused by the server, or cut off (no answer, the stream gone); its -onerror hears the same words. Nothing is sent again by libtacky: what is on the server is what the last answered call left, and `refresh` with our own JID reads it back (`get` for our own JID is then {} when no style is there).
 - `<Update>`: A JID's style changed, or its wallpaper came in: `get` says what it is now.
 
 ## nick

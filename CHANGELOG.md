@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `profilestyle withdraw` never widens a node: a private style is withdrawn
+  by the two owner deletes alone, and a public (or unknown) one is emptied
+  by a publish without publish-options, so the node keeps its access
+  model. It published the empty style asking `open`, and on a whitelist
+  node the precondition recovery reconfigured the node to open first,
+  showing the old private item to anyone (and leaving the node open when
+  the stream dropped in between).
+- `profilestyle publish` taking the wallpaper away (`-wallpaper ""`, the
+  background set to pattern, plain or none) deletes the wallpaper's data
+  node after the style; the last picture stayed readable there at access
+  open until the switch went off.
+- New `profilestyle <Failed>` (`op` publish or withdraw, `condition`,
+  `error`): a refusal of either, beside its `-onerror`; `refresh` with our
+  own JID reads back what our node holds (profile-style-0.md §4).
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node
