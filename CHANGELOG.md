@@ -8,6 +8,16 @@
   a mediated one is; it was dropped unseen, and the inviter never learnt
   that a friend on another server got nothing (lane FX-C, the MUX s2s
   suite's outage case).
+- An MLS channel this device is a member of keeps its chat-list row when
+  any event re-says that one row (`chatlist <Item>`, never `<Remove>`):
+  the single-row path missed the MLS channels `chatlist get` lists, so the
+  maker of a new channel (no bookmark, no history yet) lost its row at once
+  and the app could not open it until a restart read the whole list again
+  (lane FX-B).
+- `mls <ChannelStatus>` is said when a commit moves an MLS channel's epoch
+  or devices while it stays `ready` (another device joined or left): a
+  host kept the old epoch and devices count, its sheet one device short,
+  until it asked again or restarted (lane FX-B).
 - `muc direct_invite` to a MUX room or channel with no password carries a
   single-use token of the room (`mux invite`, scoped to the channel when it
   is one): an invitation made nobody a member, and a private room's channel

@@ -959,6 +959,41 @@ test mlsc-mc-a-room-join-of-an-mls-channel-joins-its-group {a XEP-0045 join of a
             [dict get [mlsc_status] state] [expr {[llength [mlsc_written commit $NS1]] - $n}]
     } -result {0 {} 1 0 left 0}
 
+test mlsc-fxb-a-joined-channel-keeps-its-row {an MLS channel this device made and joined (no bookmark, no history) is a row whatever event re-says it: chatlist's single-row path (EmitEntry, which a ChannelStatus, a presence or the bookmarks' sync runs) says <Item>, never <Remove> -- the maker of a new channel lost its row at once and could not get in until a restart (lane FX-B, 2026-11-27)} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        $::_client mux KeepChannel $CH [dict create room $ROOM kind text requires [list $NS1] mls 1]
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        set ::fxb_said {}
+        $::_client bus subscribe ::fxb_probe chatlist:<Remove> [list apply {{args} { lappend ::fxb_said remove [dict get $args -jid] }}]
+        $::_client bus subscribe ::fxb_probe chatlist:<Item> [list apply {{args} { lappend ::fxb_said item [dict get $args -jid] }}]
+        $::_client chatlist EmitEntry $CH?join
+        catch {$::_client bus unsubscribe ::fxb_probe}
+        set entry [$::_client chatlist EntryFor $CH?join]
+        set listed [expr {"$CH?join" in [lmap e [$::_client chatlist get] { dict get $e jid }]}]
+        list $::fxb_said [dict getdef $entry mux_mls ""] $listed
+    } -result [list [list item $CH?join] 1 1]
+
+test mlsc-fxb-a-join-that-leaves-us-ready-is-said {another device's join moves the group's epoch and devices while this device stays ready: a <ChannelStatus> says the new epoch and devices (a host kept the old ones, its sheet one device short, until a restart; lane FX-B)} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set o777 [mlsc_other 777]
+        set peer [mlsc_peer $o777]
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_settle
+        set ::fxb_st {}
+        $::_client bus subscribe ::fxb_probe mls:<ChannelStatus> [list apply {{args} {
+            lappend ::fxb_st [list [dict get $args -state] [dict get $args -epoch] [dict get $args -devices]]
+        }}]
+        mlsc_peer_joins $peer
+        mlsc_until {[dict get [mlsc_status] devices] == 2}
+        mlsc_settle
+        catch {$::_client bus unsubscribe ::fxb_probe}
+        lindex $::fxb_st end
+    } -result {ready 1 2}
+
 test mlsc-mc-a-join-refused-with-mls-requires-joins-the-group {a channel not known as MLS yet (a fresh device) joined as a room: the service's not-acceptable with <requires/> naming only MLS, which we have, joins the group instead, and no muc <Error> reaches the host (lane MC)} \
     -constraints mls {*}$mlsc_env -body {
         mlsc_up
