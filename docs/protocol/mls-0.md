@@ -333,9 +333,10 @@ them, `device` its OMEMO device id:
   welcome never opened). A hello said less than 2 minutes after a commit
   added its device is its seeing that commit before its welcome, and is
   not acted on; it says hello again if the welcome does not open. The
-  time is the hello's own (the archive's stamp for the archive's copy),
-  so a copy the archive hands over later (a page of history read back)
-  is weighed as it was then. The first hello such a device says after the
+  time is the hello's own (the archive's stamp for the archive's copy,
+  put on the device's clock by the server's offset from it, XEP-0202,
+  where the device knows it), so a copy the archive hands over later (a
+  page of history read back) is weighed as it was then. The first hello such a device says after the
   add is taken so too however late it arrives (a server that held it
   back, a stream resumed late): a device whose welcome did not open says
   hello again, and that one is acted on. A device taken out since that

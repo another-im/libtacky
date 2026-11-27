@@ -14504,7 +14504,7 @@ tacky::type tacky_message {
         # as it is when this device cannot open it (its body says what it
         # is), or "" for a commit or a welcome, which are no row.
         if {[$client has mls] && ![dict exists $msgNode openpgp_decrypted]} {
-            set msgNode [$client mls decryptForwarded $msgNode $ts]
+            set msgNode [$client mls decryptForwarded $msgNode $ts $clock]
             if {$msgNode eq ""} {
                 return [dict create verdict drop timestamp $ts]
             }

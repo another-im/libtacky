@@ -341,6 +341,17 @@ tacky::type tacky_mls {
     # stops and moves; until 2026-11-26 this module's own SetClock).
     method Now {} { tacky::clock milliseconds }
 
+    # $us, a stamp on $clock (`server`: our server's, `local`: ours), on
+    # this device's clock: less the server's offset from ours as the
+    # message module last measured it (VerdictOffset, the freshest; none
+    # learnt, as it is).
+    method OurClock {us {clock server}} {
+        if {$clock ne "server" || ![$client has message]
+                || [catch {$client message VerdictOffset} off]
+                || ![string is wide -strict $off]} { return $us }
+        expr {$us - $off}
+    }
+
     # For the suites: the device and the rooms read back from the store, as
     # after a restart (what this run sealed is forgotten with it).
     method Reload {} {
@@ -2011,8 +2022,10 @@ tacky::type tacky_mls {
     # is no row (a commit, a welcome, a marker, a replay, one whose sender
     # does not check); for one it cannot open, the node marked
     # `unreadable:NS` (not in the group) or `not_for_us` (in it, but an
-    # epoch it was not there for), whose body is the sender's line.
-    method decryptForwarded {msgNode {ts 0}} {
+    # epoch it was not there for), whose body is the sender's line. $clock
+    # is the clock $ts is on (message.tcl Classify's): `server`, the
+    # archive's stamp, or `local`.
+    method decryptForwarded {msgNode {ts 0} {clock server}} {
         set mls [lindex [xsearch $msgNode mls -ns $NS] 0]
         if {$mls eq ""} {
             # A MUX channel's (https://ns.another.im/mls/1): its archive's
@@ -2029,8 +2042,14 @@ tacky::type tacky_mls {
         set isMam [expr {$ts ne "" && $ts != 0}]
         # When it was said: the archive's stamp (microseconds) for the
         # archive's copy, else now. A marker is weighed by it (OnMarker), a
-        # commit applied marks it (applied_at).
-        set when [expr {$isMam && [string is wide -strict $ts] ? $ts / 1000 : [$self Now]}]
+        # commit applied marks it (applied_at). On this device's clock, as
+        # the add and every other time here are: the server's stamp less
+        # its offset from ours (XEP-0202), so a device clock minutes off
+        # the server's neither puts the archive's copy of a hello said just
+        # after its add past HELLO_RETRY_MS (re-added), nor before a commit
+        # it follows (interop #39 section 14).
+        set when [expr {$isMam && [string is wide -strict $ts]
+            ? [$self OurClock $ts $clock] / 1000 : [$self Now]}]
         if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} { return "" }
         if {$type ne "welcome" && [xsearch $msgNode -get @type] eq "groupchat"} { $self Seen $from }
         if {$type in {hello rejoin leave}} {
