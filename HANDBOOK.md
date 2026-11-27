@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 789 methods, 256 events, 255 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 790 methods, 257 events, 256 types.
 
 ## Contents
 
@@ -4627,7 +4627,10 @@ The workspaces (since 1.3.0-rc1; the successor of the deprecated `tags`, the sam
     workspaces remove {id: string, gone?: bool}                 -> string
     workspaces select {id: string}                              -> string
     workspaces set {filter: dict, name: string, id?: string}    -> Tag
+    workspaces sweep {}                                         -> [WorkspaceGone]
     workspaces unpin {acc: jid, id: string, jid: jid}           -> [TagMatch]
+
+    WorkspaceGone = {id: string, name: string}
 
 - `active`: The active tag's id (`all` until one is chosen). This device's choice, kept in the installation's settings, not synced.
 - `auto`: Which kinds of auto workspace `ensure` makes: one for each MUX room joined (`rooms`), one for each account (`accounts`); both off until a device turns one on. The list's switch, synced beside the tags (newest choice wins), so every device makes the same ones; told as `<Changed>`. Turning a kind on lets each workspace of that kind the user deleted before be made again; turning it off removes nothing (the host takes away the ones the user never changed). Without arguments it only answers.
@@ -4641,13 +4644,18 @@ The workspaces (since 1.3.0-rc1; the successor of the deprecated `tags`, the sam
 - `remove`: Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. An auto workspace removed is not made again by `ensure` (since 1.3.0-rc1) unless `gone` is false.
 - `select`: Make a tag the active one on this device; `<Changed>` says so. Fails on an id that is no tag.
 - `set`: Make a custom tag (no id) or change one (its id): its name and its filters, whole. A built-in id is refused, as is an empty name, a `kind` other than `chat` or `muc`, a non-boolean `unread` or `muted`, and a filter key this version does not know.
+- `sweep`: Remove every workspace that shows no chat, as libtacky does by itself soon after a chat stops being one of the list's (its row gone, the chat closed, a room left, destroyed or a ban, its every channel for a MUX room) and after an account is removed here; a host calls it once at its start, after the first chat list. A room counts while we are in it, on our way in, set to join, invited, a member or subscribed; any other row unless closed. Kept: Default; a workspace that may show a chat of an account this device cannot read now, or names by hand a chat this device has no row for (another device's account) unless this session saw it go; one whose rules may take a chat yet (a selector, a roster group one of its accounts still has, a MUX room's headings while the room is one of the list's, every chat of accounts still here); one changed in the last 24 hours that never had a chat as far as this device knows. Removed not as deleted (an auto workspace may be made again), synced like any removal; the one in front gives way to Default. Tells `<Swept>` when it removed one. Answers the workspaces removed, \[\] for none.
 - `unpin`: Take a chat's pin off in one workspace, as `pin` puts it there; a chat not pinned there is no change. Answers the workspace's pins after the change.
+
+`WorkspaceGone`: A workspace an empty-workspace sweep removed (`workspaces sweep`, `<Swept>`, since 1.3.0-rc7). `id`: Its id. `name`: Its name, as the list kept it (Default's untouched name is never one: Default is never swept).
 
 Events:
 
     workspaces <Changed> {active: string, tags: [Tag]}
+    workspaces <Swept> {removed: [WorkspaceGone]}
 
 - `<Changed>`: The tags or the active one changed, here or on another device: the whole list and the active id, so a host redraws its tabs from the event alone.
+- `<Swept>`: Empty workspaces were removed by this device's sweep (`sweep`, or one libtacky ran by itself after a chat or an account went), told on this device alone: another device sees the removal as `<Changed>`. A host may say so once, naming them.
 
 # Guides
 

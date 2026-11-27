@@ -27,6 +27,18 @@
   stamp on `<gone/>`); tags-0.md §3e.
 - TagFilter `description`: a workspace's one-line description, kept
   through the wire, at most 200 characters.
+- Empty workspaces go (tags-0.md §3f): soon after a chat stops being
+  one of the list's (its row gone, closed, a room or a MUX room left,
+  destroyed, a ban) or an account is removed here, every workspace that
+  shows no chat is removed, synced as any removal (not as deleted: an
+  auto workspace may come back). Kept: Default; one of rules that may take
+  a chat yet (a selector, a roster group still there, a room's headings,
+  every chat of accounts still here); one that may show chats of an
+  account this device cannot read or names chats it has no row for; one
+  changed in the last 24 hours that never had a chat. The one in front
+  gives way to Default. New `workspaces sweep` (a host's sweep at start)
+  and `workspaces <Swept> -removed` (told on the device that removed them
+  alone), type WorkspaceGone (lane WC).
 - `muxvoice set_listen -jid C -occupant_id ID -enabled B` (new): "mute
   for me" in a MUX voice channel's call. One participant's sound
   (microphone and their screen's sound) unsubscribed at the SFU for us

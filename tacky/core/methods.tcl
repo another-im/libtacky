@@ -308,7 +308,7 @@ namespace eval ::tacky::core::wire {
         }
         workspaces {
             active auto dismiss ensure list match move order pin remove select
-            set unpin
+            set sweep unpin
         }
     }
     variable required {

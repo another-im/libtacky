@@ -461,6 +461,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         workspaces/order        {list tag}
         workspaces/match        {list tag_match}
         workspaces/auto         {dict {rooms bool accounts bool}}
+        workspaces/sweep        {list {dict {}}}
         workspaces/pin          {list tag_match}
         workspaces/unpin        {list tag_match}
         workspaces/move         {list tag_match}
@@ -858,6 +859,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/<StreamWatch> {dict {watching bool}}
         tags/<Changed>          {dict {tags {list tag}}}
         workspaces/<Changed>    {dict {tags {list tag}}}
+        workspaces/<Swept>      {dict {removed {list {dict {}}}}}
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
     } \

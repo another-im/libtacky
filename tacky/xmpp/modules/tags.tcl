@@ -173,7 +173,18 @@ package require sha1
 # saves the list (and makes auto workspaces whatever the switch says); the
 # devices of this version keep them through the merge.
 #
-# A workspace's description (since 1.3.0-rc7): `description`, one line the
+# Empty workspaces go (since 1.3.0-rc7; the user, 2026-11-27: "when you
+# leave a MUX, clean up the workspaces where it was the only thing; and
+# cleaning up empty workspaces in general is a good idea"): a chat that
+# stops being one of the list's (a row gone, a chat closed, a room left:
+# chatlist.tcl Live) sweeps the list soon after, and a host sweeps it at
+# its start (`workspaces sweep`). A workspace showing no chat is removed,
+# not as deleted (an auto key may come back), unless it is Default, has
+# rules that may take a chat yet, or was changed in the last 24 hours and
+# never had a chat this device knows of (Sweep). The removal is synced like any other; only the
+# device that made it tells workspaces <Swept>.
+#
+# A workspace's description (since 1.3.0-rc7):`description`, one line the
 # host draws under its name, blanks folded, at most 200 characters.
 #
 # A workspace's pins (since 1.3.0-rc1): `pins`, the chats pinned in that
@@ -296,11 +307,26 @@ tacky::type tacky_tags {
     variable Agents {}
     # 1 while the installation keeps a workspace at least (DEFAULT_KEY).
     variable Floor 0
+    # Empty workspaces (Sweep, since 1.3.0-rc7): "acc chat" -> 1 for the
+    # chats seen go this session, the accounts removed here this session,
+    # and the sweep waiting for a burst of them to end.
+    variable Went {}
+    # id -> 1 for the workspaces a sweep found showing a chat this session.
+    variable Had {}
+    variable AccsGone {}
+    variable SweepTimer ""
+    # A workspace changed this recently that names no chat is kept empty.
+    typevariable YOUNG_US 86400000000
+    typevariable SWEEP_MS 1500
 
     constructor args {
         $self configurelist $args
         set backend $options(-owner)
         $self Load
+    }
+
+    destructor {
+        if {$SweepTimer ne ""} { tacky::clock after cancel $SweepTimer }
     }
 
     # -- the list -------------------------------------------------------
@@ -625,6 +651,248 @@ tacky::type tacky_tags {
         set KindsTs [expr {$now > $KindsTs ? $now : $KindsTs + 1}]
         $self Changed
         return $Kinds
+    }
+
+    # -- empty workspaces (since 1.3.0-rc7) ------------------------------
+
+    # A chat of account $acc stopped being one of the list's (chatlist.tcl
+    # Lived: its row gone, closed, its room left): remembered for this
+    # session (a row gone leaves no trace to tell it by) and a sweep soon,
+    # one for a burst (a MUX room's every channel left at once).
+    method chatGone {acc chat} {
+        set a [NormJid $acc]
+        set c [NormChat $chat]
+        if {$a eq "" || $c eq ""} return
+        dict set Went "$a $c" 1
+        $self SweepSoon
+    }
+
+    # Account $acc was removed from this device: a workspace of its chats
+    # alone (`accounts` naming it, or only accounts no longer here) goes
+    # at the sweep.
+    method accountGone {acc} {
+        set a [NormJid $acc]
+        if {$a eq ""} return
+        if {$a ni $AccsGone} { lappend AccsGone $a }
+        $self SweepSoon
+    }
+
+    method SweepSoon {} {
+        if {!$Floor} return
+        if {$SweepTimer ne ""} { tacky::clock after cancel $SweepTimer }
+        set SweepTimer [tacky::clock after $SWEEP_MS [mymethod SweepTimed]]
+    }
+
+    method SweepTimed {} {
+        set SweepTimer ""
+        if {[catch {$self Sweep} err]} {
+            jlog warn "workspaces: the sweep of empty workspaces failed: $err"
+        }
+    }
+
+    # Remove every workspace that shows no chat (tags-0.md §3f), not as
+    # deleted: what made one (an auto key) may make it again. Kept:
+    # Default; one that shows a chat of the list, or may on an account
+    # this device cannot read now; one of rules that may take a future
+    # chat while their subject is there (a selector, a roster group,
+    # a room's headings, "every chat" of accounts still here); one changed
+    # in the last 24 hours that never had a chat as far as this session
+    # knows (HadChat: the user may be about to fill it). A chat named by
+    # hand that this device has no row for counts as there unless this
+    # session saw it go (chatGone): a list from another device names chats
+    # of accounts this one may not have. The one in front, removed, gives
+    # way to Default. Tells workspaces <Swept> with the removed ones;
+    # answers them, each {id I name N}.
+    method Sweep {} {
+        if {!$Floor} { return {} }
+        set here {}
+        foreach acc [$backend account list] { lappend here [NormJid $acc] }
+        # acc -> {client entries}, for each account whose list is readable.
+        set rows {}
+        set unknown {}
+        foreach acc [$backend account list] {
+            set a [NormJid $acc]
+            if {[catch {$backend account live_client -acc $acc} client] || $client eq ""
+                    || [catch {$client chatlist get} entries]} {
+                lappend unknown $a
+                continue
+            }
+            set live {}
+            if {[catch {$client chatlist LiveCtx} ctx]} { set ctx "" }
+            foreach entry $entries {
+                lappend live [expr {![catch {$client chatlist Live $entry $ctx} l] && $l == 1}]
+            }
+            dict set rows $a [list $entries $live]
+        }
+        set now [tacky::clock microseconds]
+        set going {}
+        foreach t $Custom {
+            set f [dict get $t filter]
+            set id [dict get $t id]
+            if {[dict exists $f auto] && [dict get $f auto] eq "default"} continue
+            if {[$self Occupied $f $rows $unknown]} {
+                dict set Had $id 1
+                continue
+            }
+            if {[$self RuleStands $f $rows $here $unknown]} continue
+            set at [expr {[dict exists $Stamps $id] ? [dict get $Stamps $id] : 0}]
+            if {$at > $now - $YOUNG_US && ![$self HadChat $id $f]} continue
+            lappend going $t
+        }
+        if {![llength $going]} { return {} }
+        set ids [lmap t $going {dict get $t id}]
+        set kept {}
+        foreach t $Custom {
+            if {[dict get $t id] ni $ids} { lappend kept $t }
+        }
+        set Custom $kept
+        if {[$self Setting $ACTIVE_KEY] in $ids} {
+            set d [DefaultId]
+            set to [expr {[$self CustomIndex $d] >= 0 ? $d : [$self Fallback]}]
+            $backend setting set -key $ACTIVE_KEY -value $to
+        }
+        $self Changed
+        $self EnsureDefault 0
+        set out [lmap t $going {dict create id [dict get $t id] name [dict get $t name]}]
+        $backend emit workspaces <Swept> -removed $out
+        return $out
+    }
+
+    # Whether a workspace of $filter shows a chat of the list (chatlist
+    # Live) on a readable account, may show one on an account not readable
+    # now, or names by hand a chat no readable account has a row for and
+    # that this session did not see go.
+    method Occupied {f rows unknown} {
+        foreach a $unknown {
+            if {[Covers $f $a]} { return 1 }
+        }
+        set known {}
+        dict for {a pair} $rows {
+            lassign $pair entries live
+            foreach entry $entries l $live {
+                regsub {\?join$} [dict get $entry jid] {} bare
+                dict set known "$a [string tolower $bare]" 1
+                if {$l && [Covers $f $a] && [Matches $f $a $entry]} { return 1 }
+            }
+        }
+        foreach c [Picked $f] {
+            set seen 0
+            dict for {a pair} $rows {
+                if {[dict exists $known "$a $c"] || [dict exists $Went "$a $c"]} { set seen 1; break }
+            }
+            if {!$seen} { return 1 }
+        }
+        return 0
+    }
+
+    # Whether workspace $id of $f had a chat, as far as this session
+    # knows: a sweep found it showing one, a chat it names went, or the
+    # accounts it names were removed here.
+    method HadChat {id f} {
+        if {[dict exists $Had $id]} { return 1 }
+        foreach c [Picked $f] {
+            foreach k [dict keys $Went] {
+                if {[lindex $k 1] eq $c} { return 1 }
+            }
+        }
+        if {[dict exists $f accounts]} {
+            foreach a [dict get $f accounts] {
+                if {$a in $AccsGone} { return 1 }
+            }
+        }
+        if {[dict exists $f auto] && [lindex [dict get $f auto] 0] eq "account"
+                && [lindex [dict get $f auto] 1] in $AccsGone} {
+            return 1
+        }
+        return 0
+    }
+
+    # The chats a workspace names by hand: those added, a room's own.
+    proc Picked {f} {
+        set picked [expr {[dict exists $f chats] ? [dict get $f chats] : {}}]
+        if {[dict exists $f auto] && [lindex [dict get $f auto] 0] eq "room"} {
+            lappend picked [lindex [dict get $f auto] 2]
+        }
+        return $picked
+    }
+
+    # Whether a workspace of $filter may show chats of account $a.
+    proc Covers {f a} {
+        if {[dict exists $f skip_accounts] && $a in [dict get $f skip_accounts]} { return 0 }
+        if {[dict exists $f accounts] && [llength [dict get $f accounts]] && $a ni [dict get $f accounts]} { return 0 }
+        if {[dict exists $f auto] && [lindex [dict get $f auto] 0] in {room account}
+                && [lindex [dict get $f auto] 1] ne $a} {
+            return 0
+        }
+        return 1
+    }
+
+    # Whether the workspace names its chats by hand: chats added, a room's
+    # (auto `room`), a room's headings.
+    proc HandPicked {f} {
+        expr {([dict exists $f chats] && [llength [dict get $f chats]])
+            || [dict exists $f room_categories]
+            || ([dict exists $f auto] && [lindex [dict get $f auto] 0] eq "room")}
+    }
+
+    # Whether an empty workspace's rules may take a chat yet: a selector
+    # (kinds, domains, a JID pattern, bots, channels), or a roster group
+    # that any of its accounts still has (one it names that this device
+    # cannot read counts as having it); a room's headings while the room
+    # is one of the list's; "every chat" (no selector, nothing by hand) of
+    # the accounts it names while one of them is here or was not removed
+    # here this session -- of every account, always.
+    method RuleStands {f rows here unknown} {
+        set others 0
+        set groups 0
+        foreach key $SELECTOR_KEYS {
+            if {![dict exists $f $key] || [dict get $f $key] eq ""} continue
+            if {$key eq "groups"} { set groups 1 } else { set others 1 }
+        }
+        if {$others} { return 1 }
+        if {$groups} {
+            set named [expr {[dict exists $f accounts] ? [dict get $f accounts] : {}}]
+            if {![llength $named]} { return 1 }
+            foreach a $named {
+                if {![dict exists $rows $a]} { return 1 }
+                foreach entry [lindex [dict get $rows $a] 0] {
+                    set mine [expr {[dict exists $entry groups] ? [dict get $entry groups] : {}}]
+                    foreach g [dict get $f groups] {
+                        if {$g in $mine} { return 1 }
+                    }
+                }
+            }
+            return 0
+        }
+        if {[dict exists $f room_categories]} {
+            foreach rule [dict get $f room_categories] {
+                set a [dict get $rule acc]
+                set r [dict get $rule room]
+                if {$a in $unknown} { return 1 }
+                if {![dict exists $rows $a]} continue
+                lassign [dict get $rows $a] entries live
+                foreach entry $entries l $live {
+                    if {!$l} continue
+                    regsub {\?join$} [dict get $entry jid] {} bare
+                    if {[string tolower $bare] eq $r
+                            || ([dict exists $entry mux_room] && [string tolower [dict get $entry mux_room]] eq $r)} {
+                        return 1
+                    }
+                }
+            }
+        }
+        if {[HandPicked $f]} { return 0 }
+        set named [expr {[dict exists $f accounts] ? [dict get $f accounts] : {}}]
+        if {[dict exists $f auto] && [lindex [dict get $f auto] 0] eq "account"} {
+            lappend named [lindex [dict get $f auto] 1]
+        }
+        if {![llength $named]} { return 1 }
+        set removed 0
+        foreach a $named {
+            if {$a in $here} { return 1 }
+            if {$a in $AccsGone} { set removed 1 }
+        }
+        return [expr {!$removed}]
     }
 
     # `account <acc>`, `room <acc> <room>` (the JIDs bare and lowercased)
@@ -1827,6 +2095,7 @@ tacky::type tacky_tags {
 # every `tags <Changed>`).
 #   tacky workspaces list | active | select | set | remove | order | match
 #                    | ensure | dismiss | auto         as `tags` takes them
+#   tacky workspaces sweep                              -> the empty ones removed (tacky_tags Sweep)
 #   tacky workspaces pin -id I -acc A -jid J            -> the workspace's pins
 #   tacky workspaces unpin -id I -acc A -jid J          -> the workspace's pins
 #   tacky workspaces move -id I -acc A -jid J -place N  -> the workspace's pins
@@ -1850,6 +2119,11 @@ tacky::type tacky_workspaces {
     tackymethod ensure {args} { $self Host; return [$options(-owner) tags ensure {*}$args] }
     tackymethod dismiss {args} { $self Host; return [$options(-owner) tags dismiss {*}$args] }
     tackymethod auto {args} { $self Host; return [$options(-owner) tags auto {*}$args] }
+    tackymethod sweep {args} {
+        $self Host
+        if {[llength $args]} { error "workspaces sweep takes no arguments" }
+        return [$options(-owner) tags Sweep]
+    }
     tackymethod pin {args} { $self Host; return [$options(-owner) tags pinChange pin $args] }
     tackymethod unpin {args} { $self Host; return [$options(-owner) tags pinChange unpin $args] }
     tackymethod move {args} { $self Host; return [$options(-owner) tags pinChange move $args] }
