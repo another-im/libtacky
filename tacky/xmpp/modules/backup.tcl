@@ -1,8 +1,7 @@
 # The portable backup: the whole installation as one XEP-0227 document,
-# plain or sealed under a passphrase. Tcl since 2026-09-29 (LOCALSTORE.md §8);
-# until then tacky-storage's `pie` module, whose formats this file writes and
-# reads unchanged, so a file made on either side of the move opens on the
-# other.
+# plain or sealed under a passphrase (LOCALSTORE.md §8), in the formats
+# tacky-storage's `pie` module wrote, so a file made by either opens with
+# the other.
 #
 # XEP-0227 (Portable Import/Export Format for XMPP-IM Servers) is the format
 # the ModernXMPP portability project settled on for moving an account between
@@ -61,9 +60,9 @@
 # the peers' identities and the trust decisions the user made about them.
 # The password goes into the <user> element's `password` attribute, as the
 # specification provides, unless the caller asks for a document without
-# credentials. An <otr-key/> or <otr-fingerprint/> a document from before
-# OTR's removal (2026-10-01) carries is ignored on import, as any element
-# this reader does not know is.
+# credentials. An <otr-key/> or <otr-fingerprint/> an older document
+# carries is ignored on import, as any element this reader does not
+# know is.
 #
 # The two files. A plain export (.xml) is the document as above, mode 0600.
 # A sealed export (.aimbak) is the same document under a passphrase:
@@ -92,9 +91,8 @@
 # `import` restores either onto a fresh installation: nothing of the target
 # is touched until every table has been written into a staging directory
 # beside the accounts database, and a failure leaves the target as it was.
-# The v1 `.aimbak` (the 0.3.x SQLCipher-page backup, magic AIMBAK1) is no
-# longer read: the portable format replaced it on 2026-09-23 and nothing
-# shipped since exports it; the file is named for what it is and refused.
+# The v1 `.aimbak` (the 0.3.x SQLCipher-page backup, magic AIMBAK1) is
+# not read: the file is named for what it is and refused.
 #
 # How the document is parsed. The XML boundary is tacky::core::xml::parse, the
 # same minidom the wire uses, under the wire's caps: one element of at most
@@ -492,7 +490,7 @@ proc ::tacky_backup::RowExtension {row} {
     if {[dict get $row edited_ts] != 0} { dict set attrs edited-ts [dict get $row edited_ts] }
     if {[dict get $row retracted] != 0} {
         dict set attrs retracted 1
-        # A room's moderation of it (XEP-0425, since 1.2.6): who and why.
+        # A room's moderation of it (XEP-0425): who and why.
         foreach {col attr} {moderated_by moderated-by retract_reason retract-reason} {
             if {[dict get $row $col] ne ""} { dict set attrs $attr [dict get $row $col] }
         }
@@ -522,16 +520,16 @@ proc ::tacky_backup::RowExtension {row} {
     if {[dict get $row invite] ne ""} {
         lappend children [Node invite $NS_AIM {} [dict get $row invite]]
     }
-    # Since 1.1.5: an attached caption's id and the row it is folded into,
+    # An attached caption's id and the row it is folded into,
     # and a poll, a card and spans, Tcl values as the store keeps them.
     if {[dict get $row attach_to] ne ""} { dict set attrs attach-to [dict get $row attach_to] }
     if {[dict get $row attached_ts] ne "" && [dict get $row attached_ts] != 0} {
         dict set attrs attached-ts [dict get $row attached_ts]
     }
     # And a notice (an OMEMO session's, a gateway's service message), a
-    # shared place, and the silent mark (since 1.1.5 in the document).
+    # shared place, and the silent mark.
     if {[dict get $row silent] ne "" && [dict get $row silent] != 0} { dict set attrs silent 1 }
-    # A reply whose quote is not in the body (since 1.3.0).
+    # A reply whose quote is not in the body.
     if {[dict get $row reply_fallback] ne "" && [dict get $row reply_fallback] != 0} {
         dict set attrs reply-fallback 1
     }
@@ -540,7 +538,7 @@ proc ::tacky_backup::RowExtension {row} {
             lappend children [Node $col $NS_AIM {} [dict get $row $col]]
         }
     }
-    # Since 1.1.9 (audit M2/L12, 2026-10-27): the quick responses and link
+    # The quick responses and link
     # previews the sender attached, Tcl values as the store keeps them, and
     # a XEP-0466 row's timer and end, so a restore deletes it on time.
     foreach {col el} {quick quick link_metadata link-metadata} {
@@ -761,14 +759,14 @@ proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
     # chat's run of OMEMO messages this device cannot read is a count of
     # this device's, not a message (messagestore absorbUnreadable); a
     # notice is about this device's own sessions, which a restored install,
-    # a new device, does not have -- except a gateway's service message
-    # (since 1.1.5), which is the chat's own history.
+    # a new device, does not have -- except a gateway's service
+    # message, which is the chat's own history.
     #
     # The order is the rows' keys alone, sorted off the primary key's index
     # (the subquery), each row then read by its rowid in that order (CROSS
     # JOIN keeps the sorted keys the outer loop; LIMIT -1 keeps the
     # subquery's ORDER BY, which the planner may drop from a joined one
-    # without a limit): sorted whole, every row with its stanza went
+    # without a limit): sorted whole, every row with its stanza would go
     # through a sorter held in memory (SQLITE_TEMP_STORE=2), the archive's
     # size again.
     set opened 0
@@ -788,10 +786,9 @@ proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
         set row [dict create]
         foreach c $RowColumns { dict set row $c $r($c) }
         # An ephemeral row whose end has passed and the sweep has not taken
-        # yet is gone already (audit M2). One the sweep retracted (with
-        # preserve_history on, the user's ruling of 2026-10-27) is history
-        # like any retraction and goes, a tombstone with nothing of what it
-        # said.
+        # yet is gone already. One the sweep retracted (with preserve_history
+        # on) is history like any retraction and goes, a tombstone with nothing
+        # of what it said.
         if {$r(eph_expires) != 0 && $r(eph_expires) <= $now && !$r(retracted)} continue
         if {$r(kind) eq "hole"} {
             set el [Node hole $NS_AIM [dict create chat $r(chat_jid) ts $r(timestamp)]]
@@ -931,7 +928,7 @@ proc ::tacky_backup::ModuleStateKept {module key} {
 # method gives from now (rule 6's
 # bound; a document is anyone's text, and an exception years ahead would
 # accept any certificate on the host until then). A record that is no record
-# is left out (""). The audit of 2026-10-08, S8.
+# is left out ("").
 proc ::tacky_backup::CertOnImport {value} {
     if {[catch {encoding convertfrom utf-8 $value} text]
             || [catch {dict size $text}]} {
@@ -1052,7 +1049,7 @@ proc ::tacky_backup::CreatePrivate {path} {
 # for a plaintext one); they are read through connections of their own and
 # never written to. -accounts-rawkey, when given, opens accounts.db instead
 # of -rawkey, which then opens the per-account files alone: a store split
-# into two tiers (storage.tcl, 2026-10-20) has accounts.db under one DEK and
+# into two tiers (storage.tcl) has accounts.db under one DEK and
 # the per-account files under another. The document is the same either way. The passphrase is required for a sealed export and
 # ignored for a plain one. Returns {entries {{name N size N sha256 {}} …}
 # bytes N accounts {jid …}}, the entry sizes being each part's bytes in the
@@ -1078,9 +1075,7 @@ proc ::tacky_backup::export {out passphrase files args} {
     set fh [CreatePrivate $out]
     # The document goes to the file as it is written (ExportPut): plain, or
     # gzipped through a stream into the sealed chunks, so neither the
-    # document nor its gzip is ever held whole -- before, each account's
-    # text, the document, its bytes and the gzip were all in memory at the
-    # end, several times an archive's size. The export's state is the
+    # document nor its gzip is ever held whole. The export's state is the
     # namespace's Export while it runs.
     variable Export
     set Export [dict create fh $fh format $format entries {} gz "" buf "" counter 0 \
@@ -1688,7 +1683,7 @@ proc ::tacky_backup::SurveyNode {path event {node ""}} {
                 # (jid norm), the form the file is named after: the width
                 # mapping turns a fullwidth ／ into `/`, so `..／..／x` as
                 # written was one file name and, prepared, a path out of
-                # the data directory (the review of 2026-11-07, M10).
+                # the data directory.
                 if {[catch {jid norm $full} normed] || ![jid valid-account $normed]
                         || [StoreName $normed] eq ""} {
                     Format "`$full` is not a JID"
@@ -1975,8 +1970,8 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
     # The swap: the keyring first, then accounts.db, then the per-account
     # stores; a sidecar left at a destination would be replayed against the
     # new file's pages. A failure part way undoes what was moved, so the
-    # target is as it was (the header's promise; the audit of 2026-10-08,
-    # S29): CheckFresh found nothing at any destination but, at most, the
+    # target is as it was (the header's promise): CheckFresh found nothing
+    # at any destination but, at most, the
     # welcome screen's empty accounts.db, which is set aside in the staging
     # directory and put back.
     set keyringPath [KeyringPath $accounts]
@@ -2166,7 +2161,7 @@ proc ::tacky_backup::ImportClientChild {el} {
             set summary [dict get $info summary]
             set restricted [expr {[Attr $el restricted] eq "1" || [dict get $info restricted] ? 1 : 0}]
             set position [IntAttr $el position 0]
-            # A document from before 1.1.0-beta1 says nothing of the node: the pack
+            # A document from an older build says nothing of the node: the pack
             # counts as not published, so the next login publishes it again
             # rather than forgetting it when the node lacks it.
             set published [expr {[Attr $el published] eq "1" ? 1 : 0}]
@@ -2226,8 +2221,8 @@ proc ::tacky_backup::ImportClientChild {el} {
                 VALUES ($acc, $chat, $target, $sender, $label, $own, $emojis, $ts)}
         }
         vote {
-            # A https://ns.another.im/poll/0 vote of a 1.1.x backup: since 1.2.0 a vote
-            # is a reaction (urn:fluux:poll:0), and these are not kept.
+            # A https://ns.another.im/poll/0 vote of an older backup: these are not
+            # kept, a vote being a reaction (urn:fluux:poll:0).
         }
     }
 }
@@ -2297,7 +2292,7 @@ proc ::tacky_backup::InsertRow {row} {
     variable RowColumns
     set acc $st(acc)
     set db $st(db)
-    # An ephemeral row whose end has passed is not restored (audit M2),
+    # An ephemeral row whose end has passed is not restored,
     # unless it is the tombstone the end left (preserve_history on).
     set expires [dict getdef $row eph_expires 0]
     if {[string is entier -strict $expires] && $expires != 0 && $expires <= [tacky::clock microseconds]
@@ -2309,8 +2304,8 @@ proc ::tacky_backup::InsertRow {row} {
         # A taken (chat, timestamp) moves the row to the next free
         # microsecond. The walk starts past the last row moved off the same
         # stamp, not at the stamp: N rows at one stamp would otherwise cost
-        # N²/2 queries, and a crafted document fits about a million (the
-        # audit of 2026-10-08, S28). Rows are only added during an import,
+        # N²/2 queries, and a crafted document fits about a million. Rows are
+        # only added during an import,
         # so every stamp below that one is still taken.
         set bumpKey [list bump $acc $chat_jid $timestamp]
         set base $timestamp
@@ -2381,8 +2376,8 @@ proc ::tacky_backup::RowFromResult {result me} {
     set ext [Child $result $NS_AIM row]
     if {$ext ne ""} {
         # A ts our export wrote, 0 included: a row an older build stored at
-        # the epoch (an own <delay stamp='0000-...'/> before 1.2.9, interop
-        # #29 B7-13) is written so and restored where it was. A ts missing
+        # the epoch (an own <delay stamp='0000-...'/>) is written so and
+        # restored where it was.
         # or not a count is no stamp, and refuses the restore.
         set ts [IntAttr $ext ts -1]
         if {$ts < 0} { Format "a <row/> without a stamp" }
@@ -2478,7 +2473,7 @@ proc ::tacky_backup::RowFromResult {result me} {
     dict set row thread_parent $stanzaParent
     # A XEP-0466 timer on a foreign export's message: its end counted from
     # the stamp (the sooner of the two countdowns), so one long gone is not
-    # restored (InsertRow) and a live one is deleted on time (audit M2).
+    # restored (InsertRow) and a live one is deleted on time.
     set eph [Child $message urn:xmpp:ephemeral:0 ephemeral]
     if {$eph ne ""} {
         set t [Attr $eph timer]
