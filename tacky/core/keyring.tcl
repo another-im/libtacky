@@ -37,7 +37,7 @@
 # to `clear_slot` keeps a vouched delay vouched for when removing the pin
 # slot changes it; without one, either reads as unvouched at the next
 # unlock. Until 2026-10-08 `unwrap` answered the DEK alone, and neither took
-# a DEK (audit of 2026-10-08, S1).
+# a DEK.
 #
 # Every argument named as bytes above is a Tcl byte array. Text -- a path,
 # a secret's passphrase or pin, argon2id's TEXT -- is a Tcl string and

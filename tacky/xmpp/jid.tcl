@@ -16,7 +16,7 @@
 #               domain myserver.org with a query `x@evil.com`: a remote
 #               user with a `?` in their name passed as our own server or
 #               a gateway wherever a module compared `jid bare` with a
-#               domain (the review of 2026-11-07, H1). Nothing of ours
+#               domain. Nothing of ours
 #               puts a query on the wire, so a stanza whose from or to
 #               carries one is refused where stanzas come in
 #               (client.tcl ingressAddresses, component.tcl).
@@ -105,7 +105,7 @@ namespace eval ::jid {
     # every plane), which PRECIS disallows in every class (RFC 8264 9.14),
     # so in every part of a JID; as a regexp class. Servers refuse them
     # (nodeprep too); a hostile one's stanza from such an address was filed
-    # as a chat (interop #29 batch 7c, repro-fuzz-3, libtacky 1.2.8).
+    # as a chat.
     variable NONCHAR {\uFDD0-\uFDEF}
     for {set p 0} {$p <= 16} {incr p} {
         append NONCHAR [format {\U%08X\U%08X} [expr {$p * 0x10000 + 0xFFFE}] [expr {$p * 0x10000 + 0xFFFF}]]

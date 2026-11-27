@@ -105,7 +105,7 @@ puts "     difficulty 4 in [expr {[clock milliseconds] - $t0}] ms (counter $c4)"
 
 # N08
 # The prefix is hashed once and each try finishes a copy of its state with
-# the counter's digits (2026-11-22, N08): prefixes about SHA-256's 64-byte
+# the counter's digits (N08): prefixes about SHA-256's 64-byte
 # block and its 55-byte padding edge, and a JID's longest, and counters
 # whose digit count changes, give what tcllib computes over the whole.
 foreach plen {0 1 55 56 63 64 65 119 3071} {

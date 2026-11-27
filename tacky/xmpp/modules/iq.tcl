@@ -39,7 +39,7 @@ tacky::type iq {
     # with that module's count (`seed`), so an answer to a request the
     # earlier module made, still on its way, meets no request of this one
     # with the same id and is dropped as unrequested rather than handed to
-    # the wrong handler (the review of 2026-11-07, A-H1).
+    # the wrong handler.
     variable idCounter 0
 
     # Command prefix to be invoke for sending stanzas (be that
@@ -604,7 +604,7 @@ tacky::type iq {
             # The session names one over the limit ARG TOO_LARGE (since
             # 1.2.13 that is answered too: it was raised past the
             # caller's error branch, so a bookmarks write it refused stayed
-            # pending and went out on a later stream, interop #29 c1753).
+            # pending and went out on a later stream).
             $self Forget $key
             set ec [dict get $opts_ -errorcode]
             if {[lindex $ec end] ne "ARG" && [lrange $ec end-1 end] ne {ARG TOO_LARGE}} {

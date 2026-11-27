@@ -608,7 +608,7 @@ proc ::tacky::xmpp::session::stream::StreamError {S node} {
     Set $S serr $condition
     # Replaced: the server dropped this session for the stream that took
     # its place, so its resume id is dead and the next dial binds afresh
-    # rather than spend a round trip on <failed/> (RV26 L1).
+    # rather than spend a round trip on <failed/>.
     if {$condition eq "conflict"} { sm::Drop $S }
     # <conflict/> is the server closing this stream because another took its
     # place (the same resource bound elsewhere, or a server's cap on
@@ -617,9 +617,9 @@ proc ::tacky::xmpp::session::stream::StreamError {S node} {
     # end (liveness.tcl Ended, CONFLICT_MAX). Until 2026-11-20 it was an
     # auth end the host answered with a new resource and an instant redial,
     # which against a cap on sessions kicked another device each time, for
-    # ever (PA2 M3). A bind refused with <conflict/> (bind.tcl) asks the
+    # ever. A bind refused with <conflict/> (bind.tcl) asks the
     # host for another resource, and so does the first such end within the
-    # window (liveness.tcl Ended, session.tcl's resource_replaced, RV26 H1):
+    # window (liveness.tcl Ended, session.tcl's resource_replaced):
     # the servers that kick the old stream never refuse the bind, so two
     # devices on one resource would otherwise replace each other until the
     # third strike. A component's conflict (the
@@ -645,7 +645,7 @@ proc ::tacky::xmpp::session::stream::OnFooter {S node} {
 proc ::tacky::xmpp::session::stream::OnCert {S report} {
     # A cluster node the <enabled location/> named, its certificate refused:
     # no question for the user, the usual endpoint is dialled next (session.tcl
-    # End), as for any failed dial there (RV26 L2).
+    # End), as for any failed dial there.
     if {[Get $S at_location 0]} {
         session::Log $S info "the certificate of the <enabled location/> [dict getdef $report host ""] is not trusted ([dict getdef $report reason ""]): not asking, dialling the usual endpoint"
         return

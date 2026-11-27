@@ -35,16 +35,14 @@
 # once per process, for one release. There is no stored preference (an old `media_backend` setting
 # is ignored).
 #
-# One native backend per build (the user, 2026-10-05: "make selectable
-# webrtc/nanortc mode, not both", the stack since named datachannel again): a build
-# carries webrtc or datachannel, never both, and the one named is the one that
-# runs. Nothing switches to the other in-process backend (until 2026-10-05
-# webrtc and datachannel were each other's fallback). `media status` keeps
+# One native backend per build: a build carries webrtc or datachannel,
+# never both, and the one named is the one that runs. Nothing switches
+# to the other in-process backend. `media status` keeps
 # its `fallback` field, always 0.
 #
 # A backend that will not open -- the library missing, its init failing,
 # the natives absent, auto finding neither -- leaves media unavailable and
-# tacky_type constructs all the same (2026-10-10: the call engine must never
+# tacky_type constructs all the same (the call engine must never
 # lock the user out of their messages): the reason is logged as an error,
 # `media status` says backend "" with it, `media backend` names none and
 # `calls status` carries the same, the calls features are not advertised,

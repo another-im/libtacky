@@ -93,7 +93,7 @@ namespace eval ::tacky::core::storage {
     # 1.2.27), 13 for this one. A store marked by a later line is refused
     # (NEWER), as one at a later user_version is: a line may change the
     # schema in place at one user_version, as 1.3 did at 5, and an older
-    # build reads such a store half (anotherim-js #162: 1.2's chat list
+    # build reads such a store half (1.2's chat list
     # names an index 1.3 shaped otherwise, and every `chatlist get` failed).
     # A later line that adds columns names them in its own NEWER_COLUMNS for
     # the builds of its own before the mark; this line has none such.

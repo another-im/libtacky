@@ -1072,7 +1072,7 @@ tacky::type tacky_chatmail {
                 # mimefactory.rs writes for SystemMessage::MemberAddedToGroup
                 # with DC_FROM_HANDSHAKE `Secure-Join: vg-member-added` beside
                 # Chat-Group-Member-Added (and Chat-Group-Member-Added-Fpr)
-                # on the group's member-added mail (core main, 2026-11-17).
+                # on the group's member-added mail (core main).
                 set j [$self Get join/$sender]
                 set gid [dict getdef [dict get $r group] id ""]
                 if {$j eq "" || [dict get $j step] ne "auth-sent" || [dict getdef $j gid ""] eq ""

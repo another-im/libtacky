@@ -72,7 +72,7 @@ proc pep_expiry_check {what us} {
         error "$what set: -expires is in the past"
     }
     # XEP-0082's DateTime has four digits of year: a later stamp is written
-    # as one the reader takes for none (interop issue 1, M25).
+    # as one the reader takes for none.
     if {$us > 253402300799999999} {
         error "$what set: -expires is past the year 9999"
     }
@@ -117,7 +117,7 @@ tacky::type tacky_pep_expiry {
     method watch {jid us} {
         # Our item replaced by another expiring otherwise, or not at all
         # (another device's publish): what we published is no longer
-        # there to clear (interop issue 1, M25: it stayed pending until
+        # there to clear (M25: it stayed pending until
         # the next sign-in).
         if {$jid eq [$client bare]} {
             set pending [$self Pending]

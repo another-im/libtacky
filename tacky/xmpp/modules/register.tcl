@@ -413,11 +413,11 @@ tacky::type tacky_register {
     # connection's `status`) is no stream for one, or "" when it is: not
     # encrypted (-allow-plain on a server without STARTTLS), or a
     # certificate accepted only by the user's time-limited exception, whose
-    # holder may be anyone on the path; a pinned certificate is verified
-    # (PA2 M2, 2026-11-20). The SASL layer keeps the same rule for the
+    # holder may be anyone on the path; a pinned certificate is verified.
+    # The SASL layer keeps the same rule for the
     # sign-in (sasl.tcl R3).
     proc PasswordRefusal {status} {
-        # No connection at all reads as encrypted 0: say what it is (RV26 L4).
+        # No connection at all reads as encrypted 0: say what it is.
         if {[dict exists $status connected] && ![dict get $status connected]} {
             return "the account is not connected"
         }
@@ -772,7 +772,7 @@ tacky::type tacky_register_session {
 
     method Submit {values} {
         # Before any proof of work: one solved for a submit the stream
-        # cannot carry is wasted (RV26 L5).
+        # cannot carry is wasted.
         if {[dict exists $values password] && [dict get $values password] ne ""} {
             set why [::tacky_register::PasswordRefusal [$conn status]]
             if {$why ne ""} {

@@ -13,7 +13,7 @@
 #
 # One subscriber's failure (a store error in message:<OwnRead>, an early
 # module throwing in <Ready>) must not cost the subscribers after it their
-# event (the audit of 2026-10-08, S16). Each failure goes to -onerror,
+# event. Each failure goes to -onerror,
 # {*}CMD EVENT MSG OPTIONS, and publish returns normally: the client's bus
 # logs there, so its publisher goes on too (`emit` hands the event to the
 # host after the bus). With no -onerror (a component's, whose entity logs

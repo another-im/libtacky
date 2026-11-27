@@ -2575,7 +2575,7 @@ tacky::type tacky_messagestore {
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
             # A reply's words as corrected: whether they hold a quote left
             # for the host to strip (Message.reply_fallback) is the
-            # correction's, not the first form's (anotherim-js #131: a
+            # correction's, not the first form's (a
             # quote line the author put first in an edit hid on both
             # sides). Unless the stamp says otherwise (a correction with an
             # unmarked quote, message.tcl ParseCorrection), a correction's
@@ -4550,7 +4550,7 @@ tacky::type tacky_messagestore {
     # any, `media` for image or video, else one kind; $before "" for the
     # newest page, else the stamp to page back from. A sticker (sticker 1,
     # whose media is `image` from its mime) is no media the chat shared:
-    # neither here nor in mediaCounts (anotherim-js #37).
+    # neither here nor in mediaCounts.
     # The chat and the bound are stated only when given: an optional
     # `($chatJid IS NULL OR chat_jid=$chatJid)` kept the planner to the
     # account's range of chat_message_media, so one chat's page read and
@@ -4661,7 +4661,7 @@ tacky::type tacky_messagestore {
     # The stamp of a chat's newest row this device cannot read (a run, a
     # placeholder), or "" when it has none: what dates a chat that has
     # nothing readable for lastMessage, so it is in the chat list all the
-    # same (anotherim-js #26).
+    # same.
     method lastUnreadable {chatJid} {
         Hinted onecolumn $db {SELECT MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}

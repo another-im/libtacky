@@ -209,7 +209,7 @@ tacky::type tacky_mls {
     # Welcomes to a room this client is not in yet (offline storage comes
     # before the joins): {room sender} -> {msgNode mls bytes}, the latest
     # of each sender for each room; WAIT_PER_SENDER rooms a sender (its
-    # oldest out first) and WAIT_MAX in all (R13-MLS-13: the room unknown,
+    # oldest out first) and WAIT_MAX in all (the room unknown,
     # nobody's membership can be checked yet, so one sender naming many
     # rooms evicts only its own).
     variable Waiting {}
@@ -246,7 +246,7 @@ tacky::type tacky_mls {
     # once the welcome is taken (PreWelcomed): ciphertext hash -> {room
     # node mam at}. The committer sends the welcome and the message it held
     # in one go (§3.7), so the message that caused the add reaches the new
-    # device while it looks the welcome over (interop #39 section 8); and a
+    # device while it looks the welcome over; and a
     # device added while away finds the commit and the messages after it in
     # the room's archive before it takes the welcome from its own. A live
     # one is not shown meanwhile, the archive's is a sealed placeholder row
@@ -302,8 +302,7 @@ tacky::type tacky_mls {
             }
             # A welcome due when the process stopped (a commit of the room
             # seen, a welcome looked at) may still come: what the room's
-            # archive hands over again meanwhile is kept for it afresh
-            # (interop #39 section 10, "Held messages over a restart").
+            # archive hands over again meanwhile is kept for it afresh.
             set due [dict get $r welcome_due]
             if {$due > 0 && [$self Now] - $due < $WELCOME_DUE_RESTART_MS && [dict get $r joined] < 0} {
                 dict set r welcome_due [$self Now]
@@ -581,7 +580,7 @@ tacky::type tacky_mls {
             }
             dict unset Unpinned $hash
         }
-        # The archive's messages held for this key (interop #39, section 5,
+        # The archive's messages held for this key (section 5,
         # bug 4: a device added while offline found a new member's messages
         # in the archive before that member's key, and left them unread).
         # A room whose walk is running is left to the walk's own settle.
@@ -699,7 +698,7 @@ tacky::type tacky_mls {
     # KP_COUNT one-time packages published and a last-resort one under a
     # week old; a replaced last-resort package is forgotten a day later, so
     # a welcome made with it in flight still opens. A one-time package
-    # older than KP_REFRESH_MS (R13-MLS-6) is retracted from the node and
+    # older than KP_REFRESH_MS is retracted from the node and
     # replaced, and forgotten a day later alike. TopUp runs once a session
     # (Reconcile) and after a welcome spent one.
     method TopUp {} {
@@ -800,7 +799,7 @@ tacky::type tacky_mls {
     }
 
     # omemo wipe_own_device (or wipe_own_devices) took these devices of
-    # ours off every OMEMO list (R13-INTEROP-8): every key-package item of
+    # ours off every OMEMO list: every key-package item of
     # theirs on the account's node is retracted, `kp-last-D` by name and
     # the one-time ones by their <device id/>, so a member whose copy of
     # our device list is older adds no dead device to a new group.
@@ -1721,7 +1720,7 @@ tacky::type tacky_mls {
             # Not in the room (yet): it would bounce our commit ("only
             # occupants may send"), and the next copy would go a whole wait
             # later, past the minute its welcome's new device holds what
-            # comes with it (interop #39 section 10, the leftover). Written
+            # comes with it. Written
             # at the join (OnJoined), the waits from then on.
             jlog inform "mls: $room: our commit waits for the room's join before it is sent again"
             $self ArmResend $room $n
@@ -1766,7 +1765,7 @@ tacky::type tacky_mls {
         dict set r created 0
         dict set r last_commit [$self Now]
         # A device taken out is no longer one a commit added: its hello
-        # asks to be added anew (interop #39 mls-11).
+        # asks to be added anew.
         foreach key [dict get $r removing] {
             dict unset r rejoins $key
             dict unset r added $key
@@ -2058,7 +2057,7 @@ tacky::type tacky_mls {
         # its offset from ours (XEP-0202), so a device clock minutes off
         # the server's neither puts the archive's copy of a hello said just
         # after its add past HELLO_RETRY_MS (re-added), nor before a commit
-        # it follows (interop #39 section 14).
+        # it follows.
         set when [expr {$isMam && [string is wide -strict $ts]
             ? [$self OurClock $ts $clock] / 1000 : [$self Now]}]
         if {[catch {jid norm [jid bare [xsearch $msgNode -get @from]]} from]} { return "" }
@@ -2250,7 +2249,7 @@ tacky::type tacky_mls {
     # the sender's line, as `unreadable:NS` (XEP-0380).
     method Unreadable {msgNode} {
         # Every path that marks a line unreadable says so here, with the
-        # method that decided it (interop #39 s10).
+        # method that decided it.
         if {[catch {lindex [self caller] 2} why]} { set why "" }
         jlog debug "mls: the line [xsearch $msgNode -get @id] from\
             [xsearch $msgNode -get @from] is marked unreadable ($why)"
@@ -2492,7 +2491,7 @@ tacky::type tacky_mls {
         # answered by it (its committer saw it first, in the room's order):
         # only the archive's copy can be that old -- a page of history read
         # back, a catch-up over what came live -- and acting on it again
-        # would take a working member out (interop #39 section 11, the
+        # would take a working member out (the
         # app's re-add after the idle minutes), or out for a leave it took
         # back with a hello since.
         if {$at < [dict get $r applied_at]} {
@@ -2581,7 +2580,7 @@ tacky::type tacky_mls {
         set who [$self Bound $identity $key]
         if {$who eq ""} {
             # The signer's OMEMO key may just not be here yet (a device
-            # added after this one last looked, interop mls-6): fetched,
+            # added after this one last looked): fetched,
             # and the welcome looked at again when the fetch ends.
             lassign [$self Classify $identity $key] state jid dev
             if {$state in {unpinned unknown} && $jid eq $from && $tries < $WELCOME_PIN_TRIES} {
@@ -2638,7 +2637,7 @@ tacky::type tacky_mls {
             if {[list $jid $dev] eq $who} { return 1 }
         }
         # Made by a device added after this one fell behind (a member's new
-        # device, interop mls-6): taken when the group it would join holds
+        # device): taken when the group it would join holds
         # a leaf of the group this device holds besides its own, at the
         # same index (a group carried on keeps its members' leaves where
         # they were), i.e. it carries that group on. A fresh group of the
@@ -2700,7 +2699,7 @@ tacky::type tacky_mls {
         # The hellos and rejoins seen while this device held no group (or
         # an old one) are not its to answer: the group it joined is what
         # their answer made, and taking a leaf out for one of them would
-        # remove a working member (interop mls-5..8's stale hellos). One
+        # remove a working member. One
         # still unanswered is said again.
         dict set r hellos {}
         dict set r rejoins {}
@@ -2787,7 +2786,7 @@ tacky::type tacky_mls {
         # Its committer reconciled after the hellos and rejoins the room
         # relayed before it, as this device saw them (one order): they are
         # answered, and acting on them again would take the leaves it just
-        # added out again, commit after commit (interop mls-5..8). A device
+        # added out again, commit after commit. A device
         # whose welcome did not open says hello again.
         dict set Rooms $room hellos {}
         dict set Rooms $room rejoins {}
@@ -2898,7 +2897,7 @@ tacky::type tacky_mls {
 
     # The devices another member's commit took out ($before: the raw leaves
     # before it): no longer ones a commit added, so a hello of theirs asks
-    # to be added anew at once (interop #39 mls-11: a device taken out for
+    # to be added anew at once (a device taken out for
     # its leave, its hello within two minutes of its first add dropped).
     method Removed {room before} {
         set now {}

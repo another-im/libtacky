@@ -987,7 +987,7 @@ tacky::type tacky_chatlist {
     # `get` reads each once for the list. dark is the stamp of the chat's
     # newest message this device cannot read (messagestore lastUnreadable),
     # which dates a chat with no readable tail: such a chat has history, and
-    # a front end lists it by its last_activity (anotherim-js #26), though
+    # a front end lists it by its last_activity, though
     # it carries no last_message to preview.
     method MakeEntry {chatJid source base tail tally pins closed {dark ""} {marks {}}} {
         if {[$self Secret $chatJid]} {

@@ -105,7 +105,7 @@ proc ::tacky::http::Append {t key bytes} {
 # so a probe sent while a large upload fills the link is not given the
 # grace of an idle one. A phone's uplink queues the probe behind the
 # upload's bytes for seconds, and a one-second grace dropped the stream,
-# again and again for as long as the upload ran (the user, 2026-10-29).
+# again and again for as long as the upload ran.
 proc ::tacky::http::bulk {} {
     variable State
     set n 0

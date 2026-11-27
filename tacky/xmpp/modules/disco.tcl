@@ -876,7 +876,7 @@ tacky::type tacky_disco {
     # one, else the release this tree is, LibraryVersion (the README's
     # "Version" line, which a release bumps together with it; test_caps
     # holds the two equal). Until 1.2.1 it fell back to the packages'
-    # version, 0.1, which every build answered (interop issue 1, M13).
+    # version, 0.1, which every build answered.
     proc SoftwareVersion {} {
         if {[info exists ::tacky::version] && $::tacky::version ne ""} {
             return $::tacky::version

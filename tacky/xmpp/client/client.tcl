@@ -852,7 +852,7 @@ tacky::type tacky_type {
 
     # -- the call tier ---------------------------------------------------
     #
-    # The two-tier store (2026-10-20): accounts.db is the call tier, under a
+    # The two-tier store: accounts.db is the call tier, under a
     # key the device holds with nobody present, and every <jid>.aps the main
     # tier, under one the person's presence releases. While storage is in its
     # `call` state -- a lock-screen call on a phone, a desktop in its tray

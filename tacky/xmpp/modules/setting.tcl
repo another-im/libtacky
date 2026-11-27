@@ -66,7 +66,7 @@ tacky::type tacky_setting {
 
     # Since 1.2.2 the auto-download policies take `contacts` (unset),
     # `never` and `anyone`; the older `everyone` is not `anyone` but
-    # `contacts` (the user, 2026-11-08: auto-download is from contacts,
+    # `contacts` (auto-download is from contacts,
     # and a permissive value is one nobody chose by default). A stored
     # `everyone` -- the installation's, or an account's copy a host put
     # there -- is rewritten as `contacts` when the store opens, so no later

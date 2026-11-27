@@ -59,7 +59,7 @@ tacky::type tacky_bob {
     # How long a kept blob lives: the default for a <data/> without a
     # max-age, and the most a peer's max-age is taken for. A peer's own
     # max-age was kept as given, so a contact's thumbnails could stay for
-    # years (the audit of 2026-10-08, S31); a thumbnail is fetched again
+    # years; a thumbnail is fetched again
     # after a day at worst.
     typevariable BOB_MAX_AGE 86400
     # Expired blobs are swept from the store at most this often (on a

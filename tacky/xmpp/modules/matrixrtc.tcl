@@ -1854,7 +1854,7 @@ tacky::type tacky_matrixrtc {
     }
 
     # UNREACHED: no Olm session to the device; FAILED: the gateway refused
-    # its <to-device/> (matrix SendOlm, AUDIT-B B6).
+    # its <to-device/> (matrix SendOlm).
     method KeySent {jid to unreached {failed {}}} {
         if {[llength $unreached] || [llength $failed]} { jlog inform "matrixrtc: the call key did not reach $to" }
     }

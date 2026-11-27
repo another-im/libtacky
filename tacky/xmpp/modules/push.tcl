@@ -207,7 +207,7 @@ tacky::type tacky_push {
 
     # The two-tier store (client.tcl, "the call tier"): a call-tier client
     # has push too, so that every fresh session enables the device's
-    # targets, the messages locked or not (the user, 2026-10-28). Its own
+    # targets, the messages locked or not. Its own
     # store is a throwaway, so the declared targets live in accounts.db as
     # well, module_state push/declared of the account's row there, under K1:
     # {1 Targets Removed}, written with every change by either tier. A full

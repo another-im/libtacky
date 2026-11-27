@@ -58,8 +58,8 @@ package require sha1
 # mirror follows it key for key: a key added here is added there in the
 # same release.
 #
-# With `bot` and `channel` a host's tag editor offers four kinds of chat
-# (anotherim-js #84): People {kind chat bot 0}, Bots {kind chat bot 1},
+# With `bot` and `channel` a host's tag editor offers four kinds of chat:
+# People {kind chat bot 0}, Bots {kind chat bot 1},
 # Groups {kind muc channel 0} and Channels {kind muc channel 1}.
 #
 # The active tag is this device's alone (the installation setting

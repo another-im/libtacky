@@ -821,7 +821,7 @@ tacky::type tacky_historyrelay {
             }
             # A row the holder has no stanza-id for (its own send before a
             # catch-up filled it) is matched by its origin-id alone, and
-            # takes the stanza-id we asked by (review13 R13-INTEROP-4).
+            # takes the stanza-id we asked by.
             if {$hit eq "" && [dict get $row server_id] eq "" && $origin ne ""} {
                 dict for {key -} $asked {
                     lassign $key kc ks ko

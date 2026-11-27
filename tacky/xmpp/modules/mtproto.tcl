@@ -426,7 +426,7 @@ tacky::type tacky_mtproto {
     # this module for it, so nothing is ever sent to one in clear, a chat
     # another device owns included.
     #
-    # The shape alone is not enough (AUDIT 2026-10-25 #16): the bare JID
+    # The shape alone is not enough: the bare JID
     # must be a transport's user and no room we know (a room at a gateway's
     # domain whose occupant's nick is e2e-5 is a room's private chat), and
     # its domain must carry the feature: a domain whose disco#info said it

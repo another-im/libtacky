@@ -154,7 +154,7 @@
 # which the decrypt sets healing) is no such failure: we say
 # security-error, and dial the leg again as a dropped one.
 #
-# Sealed invites (since 1.2.1, interop#1 S1). In a chat whose OMEMO is on
+# Sealed invites (since 1.2.1). In a chat whose OMEMO is on
 # (omemo IsEnabled), our XEP-0482 invites and answers (<invite/>,
 # <accept/>, <reject/>, <left/>, <retract/>: start, invite, join, decline,
 # leave) go inside an OMEMO 2 envelope (XEP-0420 <content/>, omemo

@@ -2075,7 +2075,7 @@ tacky::type tacky_mls_channel {
 
     method Unreadable {msgNode} {
         # Every path that marks a line unreadable says so here, with the
-        # method that decided it (interop #39 s10).
+        # method that decided it.
         if {[catch {lindex [self caller] 2} why]} { set why "" }
         jlog debug "mls/1: the line [xsearch $msgNode -get @id] from\
             [xsearch $msgNode -get @from] is marked unreadable ($why)"

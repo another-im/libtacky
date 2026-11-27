@@ -77,14 +77,14 @@ tacky::type tacky_message {
     # oid -> the profiles of the OMEMO wire stanza BuildMessageStanza made
     # for it, this instance's, the newest MaxBuiltProfiles kept: what the
     # message's readable record, built after it, names as the encryption
-    # (XEP-0380), the profile the wire used (interop#9 M27). Keyed by the
+    # (XEP-0380), the profile the wire used. Keyed by the
     # message, so a second wire built before a record names nothing wrong.
     variable BuiltProfiles {}
     typevariable MaxBuiltProfiles 64
     # oid -> the readable record of the OMEMO wire stanza BuildMessageStanza
     # made for it (SealedRecord), the newest MaxBuiltProfiles kept: the wire
     # with its ciphertext opened, what the record of the message stores
-    # rather than a second build in the clear (interop#9 C41: an own file's
+    # rather than a second build in the clear (an own file's
     # record showed the SIMS share of a cleartext build, not the XEP-0448
     # one the envelope carried).
     variable BuiltRecords {}
@@ -213,7 +213,7 @@ tacky::type tacky_message {
     # How many JIDs StrangerDropped keeps, and how many new ones it takes
     # in an hour (StrangerDroppedPerHour): a flood from rotating JIDs past
     # that is not remembered, so it neither pushes out the JIDs held before
-    # it nor writes the store for each of its stanzas (FL-REVIEW M4).
+    # it nor writes the store for each of its stanzas.
     typevariable StrangerDroppedMax 256
     typevariable StrangerDroppedPerHour 32
     # StrangerDropped's list, read from the store once (StrangerRead), the
@@ -2916,7 +2916,7 @@ tacky::type tacky_message {
         $messagestore transaction {
             foreach resultNode [dict get $mamResult messages] {
                 # What the page has gathered before this result: a result
-                # that faults bounds and counts nothing (FL-REVIEW M3), so
+                # that faults bounds and counts nothing, so
                 # the holes around it stay for pagination to ask again.
                 set chatJid ""
                 set gathered [list $seenSids $archiveFloor $archiveTop $perChatMin \
@@ -3197,7 +3197,7 @@ tacky::type tacky_message {
             $self ResolvePendingMds
             # A chat with no read point at all, for which the node holds no
             # item (a fresh device, a chat only older clients read): the
-            # newest message of ours seeds it (SeedReadPoints, RV26 M11).
+            # newest message of ours seeds it (SeedReadPoints).
             dict for {jid _} [expr {$replay ? {} : $perChatMax}] {
                 if {[dict get [$messagestore ownRead $jid] read_ts] != 0} continue
                 set own [$messagestore newestOwnTs $jid]
@@ -3381,7 +3381,7 @@ tacky::type tacky_message {
                 # by our id in the room's private chats, whatever the
                 # room's error names -- Prosody's carries no muc#user <x/>,
                 # so it was filed under the room's bare JID and the row
-                # stayed sent (interop #52, after 1.3.0-rc5).
+                # stayed sent.
                 if {!$isOwn && [$self PmBounced [jid norm [jid bare [xsearch $stanza -get @from]]] \
                         [jid resource [xsearch $stanza -get @from]] $stanza]} return
                 # A XEP-0466 negotiation of ours refused (a gateway's
@@ -4318,7 +4318,7 @@ tacky::type tacky_message {
         # A <delay/> anyone else wrote -- a sender's own, our other
         # device's from our bare JID -- says nothing of the archive: the
         # message came live, and a hole above a row it backdated cut every
-        # row below off the chat's newest page (interop #29 B7-9).
+        # row below off the chat's newest page.
         if {[dict get $verdict verdict] eq "new" && $held
                 && ![IsRoomChatJid $chatJid] && [$self ServerHeld $stanza]} {
             set sid [dict getdef [dict get $verdict msg] server_id ""]
@@ -6115,7 +6115,7 @@ tacky::type tacky_message {
                 # Nothing is encrypted here: the marker names the profile
                 # the wire stanza of this message went out in, built just
                 # before it (BuiltProfiles), OMEMO 2's whenever its element
-                # was there as on the wire (interop#9 M27); 0.3's for a
+                # was there as on the wire; 0.3's for a
                 # record written before any wire stanza (an upload's,
                 # which RetrySend rewrites once the wire is built).
                 if {$omemo} {
@@ -7973,7 +7973,7 @@ tacky::type tacky_message {
                 j url-data -ns http://jabber.org/protocol/url-data -target $url
             }
             # XEP-0447 3.3: the url body is the share's fallback, as
-            # send_file marks it (interop C14).
+            # send_file marks it.
             j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             j no-push -ns https://ns.another.im/push-hint/0 -kind sources
             j store -ns urn:xmpp:hints
@@ -10080,7 +10080,7 @@ tacky::type tacky_message {
     # comes from the room's bare JID. What the room echoes does not
     # matter (Prosody's carries no muc#user <x/>), nor whether muc still
     # has the room (a refusal that came after the old stay's <Left> or
-    # during the new <Joining>, interop #52 after 1.3.0-rc5). An error is
+    # during the new <Joining>). An error is
     # the row's last word: a later ack or archive copy confirms only a
     # pending row (messagestore). Refused as from outside the room
     # (forbidden, not-acceptable) while this client is not in it now: fail
@@ -10655,7 +10655,7 @@ tacky::type tacky_message {
 
     # XEP-0490 §5.1 has a message of ours move no read point; but a chat
     # the node holds no item for, and that has no read point here either,
-    # would then show its whole history unread (RV26 M11: a fresh device,
+    # would then show its whole history unread (a fresh device,
     # a chat only clients without XEP-0490 read). Once the node's answer
     # is in, each such chat a catch-up page brought a message of ours in
     # (SeedOwn) is read up to that message, as through 1.2.25. A chat with
@@ -10952,7 +10952,7 @@ tacky::type tacky_message {
             set out [$messagestore readers $chat $opts(-timestamp)]
             if {$opts(-timestamp) == 0} { return $out }
             # A message's readers leave out its author: their marker on a
-            # later line covers their own (interop #40). By occupant id where
+            # later line covers their own. By occupant id where
             # the row has one, else by nick for a reader the room named by
             # nick or real JID.
             set row [$messagestore rowAt $chat $opts(-timestamp)]
@@ -11131,7 +11131,7 @@ tacky::type tacky_message {
     # idempotently. Build first so an OMEMO failure aborts before we mutate.
     #
     # A correction that cannot go is an error, never a quiet nothing (as
-    # retract's, anotherim-js #99): no message there, another's, none of
+    # retract's): no message there, another's, none of
     # its ids to name it by, or no encryption for it. One that goes and
     # comes back refused (a bounce naming its id) puts the row back as it
     # was before it (RevertEdit).
@@ -13742,7 +13742,7 @@ tacky::type tacky_message {
         # for a room, ours for a 1:1 or a PM), never a MUC/Sub copy in ours
         # nor a contact's (gwhistory).
         set tomb [expr {$roomCopy || $gateway || $serverId eq "" ? "" : [ArchiveTombstone $msgNode]}]
-        # A room's tombstone keeps nothing the message said (RV26 M10): a
+        # A room's tombstone keeps nothing the message said: a
         # copy with a body is an occupant's message, whatever it carries.
         if {$tomb ne "" && [IsRoomChatJid $chatJid] && [xsearch $msgNode body -get body] ne ""} {
             set tomb ""
@@ -13882,7 +13882,7 @@ tacky::type tacky_message {
                 # A 1:1 row of another author took the archive's id from a
                 # live copy that named it (a forged element): the id leaves
                 # it, as the walk takes it off for any other copy, and the
-                # tombstone is the message's whose id it is (RV26 L20).
+                # tombstone is the message's whose id it is.
                 jlog warn "MAM: $chatJid's row from [dict get $known from_jid] had\
                     the archive's id '$serverId' of a tombstone from $fromJid; taken off it"
                 $messagestore demote $chatJid $serverId
@@ -13903,8 +13903,8 @@ tacky::type tacky_message {
     # An archive tombstone of a 1:1 message of ours whose row never got the
     # archive's id (its echo or ack lost): the row is found by our own id
     # (ExtractEnvelopeIds names one only for a stanza from our bare JID),
-    # among our rows alone, and only one holding no other archive id
-    # (RV26 L19). Filed as a row of its own it was the store's duplicate of
+    # among our rows alone, and only one holding no other archive id.
+    # Filed as a row of its own it was the store's duplicate of
     # ours, and the message stood. "" when there is none.
     method TombstoneOnOwnRow {chatJid serverId ts tsClock tomb ids} {
         if {[IsMucChatJid $chatJid]} { return "" }
@@ -14752,7 +14752,7 @@ tacky::type tacky_message {
         set wireBody $body
         lassign [reply::parse $plainNode] replyId replyTo
         # Whether the corrected words hold no quote of the reply's left for
-        # a host to strip (Message.reply_fallback, anotherim-js #131): a
+        # a host to strip (Message.reply_fallback): a
         # correction with no <reply/> carries no reply fallback at all
         # (ours never does: its words are what the composer held), so a
         # quote at its start is the sender's own; one with <reply/> holds
@@ -14853,7 +14853,7 @@ tacky::type tacky_message {
             # other device naming a message we did not write (a peer's live
             # share, say) would become an outgoing row of words we never sent
             # as a message: XEP-0308 lets only the author correct, so it is
-            # dropped (interop #34, M25).
+            # dropped.
             if {[dict get $sender is_own]} {
                 jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: our own device naming a message not ours"
                 return [dict create drop 1]
@@ -14944,7 +14944,7 @@ tacky::type tacky_message {
         } else {
             # The legacy form outside a room: nobody moderates a one-to-one
             # chat, so it is forged, and XEP-0425 has it discarded rather
-            # than shown as the text beside it (interop C20).
+            # than shown as the text beside it.
             set applyTo [lindex [xsearch $msgNode apply-to -ns urn:xmpp:fasten:0] 0]
             if {$applyTo ne "" && [llength [xsearch $applyTo moderated \
                     -ns urn:xmpp:message-moderate:0]]} {
@@ -14997,7 +14997,7 @@ tacky::type tacky_message {
         # only by a mail that came encrypted itself (a decrypted
         # Chat-Delete) and, when the row was signed, signed by the same
         # key: a cleartext <retract/> (the gateway's rendering) or one from
-        # another key does not hide it (REVIEW-libtacky L4). Our own
+        # another key does not hide it. Our own
         # retraction is applied locally, never through here.
         if {[dict get $row encryption] eq "openpgp"} {
             if {[dict getdef $r encryption ""] ne "openpgp"} { return 0 }
@@ -15919,7 +15919,7 @@ tacky::type tacky_message {
     # one sealed or unreadable here): XEP-0231 has no encrypted form, so
     # the IQ would put in clear, for the server to read, a cid only the
     # ciphertext named -- a hash of the picture and the fact that we drew
-    # it (interop #29, batch 7d). The host derives a thumbnail from the
+    # it. The host derives a thumbnail from the
     # bytes once the file is downloaded, as for a share with none.
     method FetchThumbnails {chatJid msgNode parseArgs attachments} {
         set out {}
@@ -16212,7 +16212,7 @@ tacky::type tacky_message {
         if {$quiet} { return 0 }
         if {[$self RepliesToOurs $chatJid $room $replyId]} { return 1 }
         # A sender whose client marks mentions has said whom it names: our
-        # nick in its text is no mention of us (libtacky#55).
+        # nick in its text is no mention of us.
         if {[llength $mentions]} { return 0 }
         set present {}
         catch {set present [dict keys [$client muc OccupantsOf [jid norm $room]]]}
@@ -17693,7 +17693,7 @@ proc ArchiveTombstone {msgNode} {
 # {moderated_by reason} a tombstone leaves on the row: a room's word alone,
 # as a live moderation's (ParseRetraction). A tombstone in a message's place
 # keeps its author's room/nick as its from (Prosody's), which an occupant can
-# send as well, so its moderator and reason are nobody's (RV26 M10): the
+# send as well, so its moderator and reason are nobody's: the
 # room's archived broadcast of the moderation, from the bare room JID, names
 # them on the row (ApplyRetractVerdict fills a retracted row that names
 # none). Only a tombstone from the bare room JID, moderated by one of the

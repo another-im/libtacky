@@ -913,8 +913,8 @@ tacky::type tacky_stickers {
             dict set img path $path
             lappend imgs $img
         }
-        # Progress, so a host can show "Uploading n of m" over a long make
-        # (anotherim-js #39): once now with done 0, then after each upload.
+        # Progress, so a host can show "Uploading n of m" over a long make:
+        # once now with done 0, then after each upload.
         $client emit stickers <CreateProgress> -done 0 -total [llength $imgs] -name $name
         $self CreateNext $name $summary $catalogue $imgs {} $command $onerror
     }
