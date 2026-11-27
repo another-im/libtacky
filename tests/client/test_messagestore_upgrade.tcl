@@ -402,4 +402,27 @@ test messagestore-upgrade-a-1.2.21-store-gains-reader-read-at {a v5 store from b
             [lmap r [up_ms readers $room] { list [dict get $r reader] [dict get $r read_at] }]
     } -result {5 {{occ:new 1000} {occ:old 0}}}
 
+test messagestore-upgrade-a-1.3-store-gains-the-unreadable-sender-columns {a v5 store whose chat_unreadable_msg predates from_resource and occupant_id gains both in place, stays at v5; a kept entry lists them empty and a new one keeps its room sender} \
+    -setup {
+        set path [file join $up_dir unreadable-old.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        set a [up_mk account_id juliet@example.com]
+        [up_mk db] eval {INSERT INTO chat_unreadable_msg (account_id, chat_jid, timestamp, server_id, from_jid, reason)
+                         VALUES ($a, 'room@muc.example.com?join', 5, 's-old', 'room@muc.example.com', 'not_for_us')}
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {ALTER TABLE chat_unreadable_msg DROP COLUMN from_resource;
+                     ALTER TABLE chat_unreadable_msg DROP COLUMN occupant_id}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set room room@muc.example.com?join
+        up_ms absorbUnreadable $room [dict create timestamp 9000000 server_id s-new \
+            from_jid room@muc.example.com from_resource alice occupant_id occ-a] not_for_us
+        list [[up_store db] onecolumn {PRAGMA user_version}] [up_ms unreadableList 10]
+    } -result {5 {{room@muc.example.com?join s-new {} room@muc.example.com alice occ-a} {room@muc.example.com?join s-old {} room@muc.example.com {} {}}}}
+
 file delete -force $up_dir

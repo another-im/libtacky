@@ -881,7 +881,9 @@ set ::tacky::core::storage::UNREADABLE_SQL {
         server_id   TEXT    NOT NULL DEFAULT '',
         origin_id   TEXT    NOT NULL DEFAULT '',
         from_jid    TEXT    NOT NULL DEFAULT '',
-        reason      TEXT    NOT NULL DEFAULT ''
+        reason      TEXT    NOT NULL DEFAULT '',
+        from_resource TEXT  NOT NULL DEFAULT '',
+        occupant_id TEXT    NOT NULL DEFAULT ''
     ) STRICT;
     CREATE INDEX IF NOT EXISTS chat_unreadable_msg_server_id
         ON chat_unreadable_msg (account_id, chat_jid, server_id) WHERE server_id != '';
@@ -2017,6 +2019,13 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             # A table made by a build before body_hash (2026-11-07) gains it in place.
             if {![HasColumn $db message_deleted body_hash]} {
                 $db eval {ALTER TABLE message_deleted ADD COLUMN body_hash TEXT NOT NULL DEFAULT ''}
+            }
+            # A room message's sender as it came (its nick and occupant id),
+            # which a history relay answer must name: gained in place.
+            foreach col {from_resource occupant_id} {
+                if {![HasColumn $db chat_unreadable_msg $col]} {
+                    $db eval "ALTER TABLE chat_unreadable_msg ADD COLUMN $col TEXT NOT NULL DEFAULT ''"
+                }
             }
             $db eval $READER_SQL
             # A table made by a build before read_at (1.2.22) gains it in place.

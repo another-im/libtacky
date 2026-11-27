@@ -7944,6 +7944,23 @@ test message-edit-cleartext-cannot-rewrite-omemo \
              [dict get $m edited] [llength $rows]
     } -result {secret omemo 0 2}
 
+test message-edit-cleartext-cannot-rewrite-mls \
+    {a cleartext correction of an MLS message whose row names no sender_fp is not applied in place} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 { j body -body "sealed words" }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        [[$::_client message messagestore cget -store] db] eval {
+            UPDATE chat_message SET encryption='mls', sender_fp='' WHERE chat_jid='alice@example.com' AND timestamp=$ts
+        }
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m2 {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "attacker text"
+        }]
+        set rows [msg_store_latest alice@example.com]
+        set m [lindex $rows 0]
+        list [dict get $m content body] [dict get $m encryption] [dict get $m edited] [llength $rows]
+    } -result {{sealed words} mls 0 2}
+
 test message-edit-other-identity-cannot-rewrite-omemo \
     {an encrypted correction from a different sender identity is not applied} \
     {*}$msg_common -body {

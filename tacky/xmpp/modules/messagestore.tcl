@@ -3079,7 +3079,7 @@ tacky::type tacky_messagestore {
     }
 
     # Count the message $m (a message dict: timestamp, server_id, origin_id,
-    # from_jid) in the run of its day, for $reason (not_for_us, crypto or
+    # from_jid, and a room's from_resource and occupant_id) in the run of its day, for $reason (not_for_us, crypto or
     # unknown_sender), making the run when the day has none. "" when it is counted already:
     # by its stanza-id, or without one by its origin-id from the same
     # sender; and "" when the chat holds it readable already by the same ids
@@ -3095,6 +3095,8 @@ tacky::type tacky_messagestore {
         set serverId [dict getdef $m server_id ""]
         set originId [dict getdef $m origin_id ""]
         set from [dict getdef $m from_jid ""]
+        set resource [dict getdef $m from_resource ""]
+        set occupant [dict getdef $m occupant_id ""]
         set out ""
         $db transaction {
             if {$serverId ne ""} {
@@ -3112,8 +3114,9 @@ tacky::type tacky_messagestore {
                         AND kind='message' AND unreadable='' LIMIT 1}]} { return "" }
             }
             $db eval {INSERT INTO chat_unreadable_msg(account_id, chat_jid, timestamp,
-                    server_id, origin_id, from_jid, reason)
-                VALUES ($account, $chatJid, $ts, $serverId, $originId, $from, $reason)}
+                    server_id, origin_id, from_jid, reason, from_resource, occupant_id)
+                VALUES ($account, $chatJid, $ts, $serverId, $originId, $from, $reason,
+                    $resource, $occupant)}
             lassign [DayBounds $ts] lo hi
             set run [RunIn $db $account $chatJid $lo $hi]
             if {$run eq ""} {
@@ -3402,7 +3405,8 @@ tacky::type tacky_messagestore {
     }
 
     # The messages this device holds and cannot read, newest first, at most
-    # $limit: {chat server_id origin_id from_jid} each, the ones its runs
+    # $limit: {chat server_id origin_id from_jid from_resource occupant_id}
+    # each (a room's sender as it came: its nick and occupant id), the ones its runs
     # count and then its placeholders (historyrelay.tcl asks for them).
     # Never a secret chat's, nor one from a sender the room did not name
     # (unknown_sender): no device of ours could have read those.
@@ -3413,11 +3417,12 @@ tacky::type tacky_messagestore {
         set skip [dict create]
         set page [expr {max($limit, 1) * 2}]
         foreach sql {
-            {SELECT chat_jid, server_id, origin_id, from_jid FROM chat_unreadable_msg
+            {SELECT chat_jid, server_id, origin_id, from_jid, from_resource, occupant_id
+                FROM chat_unreadable_msg
                 WHERE account_id=$account AND (server_id != '' OR origin_id != '')
                   AND reason != 'unknown_sender'
                 ORDER BY timestamp DESC LIMIT $page OFFSET $at}
-            {SELECT chat_jid, server_id, origin_id, from_jid
+            {SELECT chat_jid, server_id, origin_id, from_jid, from_resource, occupant_id
                 FROM chat_message INDEXED BY chat_message_unreadable
                 WHERE account_id=$account AND kind='message'
                   AND unreadable != '' AND unreadable IN ('not_for_us', 'crypto')
@@ -3430,15 +3435,15 @@ tacky::type tacky_messagestore {
             set at 0
             while {[llength $out] < $limit} {
                 set rows [Hinted eval $db $sql]
-                foreach {chat sid oid from} $rows {
+                foreach {chat sid oid from res occ} $rows {
                     if {![dict exists $skip $chat]} {
                         dict set skip $chat [expr {$chat in $secret || [$self OtrOnly $chat]}]
                     }
                     if {[dict get $skip $chat]} continue
-                    lappend out [list $chat $sid $oid $from]
+                    lappend out [list $chat $sid $oid $from $res $occ]
                     if {[llength $out] >= $limit} break
                 }
-                if {[llength $rows] < $page * 4} break
+                if {[llength $rows] < $page * 6} break
                 incr at $page
             }
         }

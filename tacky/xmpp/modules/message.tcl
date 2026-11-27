@@ -14977,7 +14977,7 @@ tacky::type tacky_message {
                 [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
             return 0
         }
-        if {[dict get $row encryption] in {omemo matrix openpgp}
+        if {[dict get $row encryption] in {omemo matrix openpgp mls}
                 && [dict get $corr encryption] ne [dict get $row encryption]} { return 0 }
         # A Matrix row opened from the key backup (sender_fp `backup`)
         # names no identity.
@@ -15358,7 +15358,7 @@ tacky::type tacky_message {
         }
         # A Matrix target likewise (matrix.tcl): its gateway carries the
         # chat and could write a plaintext attachment as the peer.
-        if {[dict get $target encryption] in {omemo matrix openpgp}
+        if {[dict get $target encryption] in {omemo matrix openpgp mls}
                 && [dict get $cap encryption] ne [dict get $target encryption]} { return 0 }
         set fp [dict get $target sender_fp]
         if {$fp ni {"" backup} && [dict get $cap sender_fp] ne $fp} { return 0 }

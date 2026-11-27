@@ -97,6 +97,15 @@
   from the join's fresh leaf (a join no longer brings an extra commit at
   the next session). The module's one-off timers and per-room entries go
   with it (lane FR-PLT).
+- History relay among MLS channel members: an answer fills only the
+  message it was asked for under the sender that message came from here
+  (its occupant id, else its nick, kept now with an unreadable message:
+  `chat_unreadable_msg` gains `from_resource` and `occupant_id` in place);
+  one naming another sender is dropped. A member's device could put words
+  in another member's mouth (lane FR-PLT).
+- A correction or a caption in the clear no longer rewrites an MLS row
+  (`mls` joins omemo, matrix and openpgp there): one whose row named no
+  sender fingerprint was applied, the padlock kept (lane FR-PLT).
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its

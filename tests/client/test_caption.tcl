@@ -121,6 +121,20 @@ test caption-a-matrix-file-takes-no-plaintext-caption \
         lmap r [cap_rows bob@example.com] { list [dict get $r content type] [dict getdef [dict get $r content] caption ""] }
     } -result {{media {}} {text {}}}
 
+# An MLS media row likewise, whatever its sender_fp says (one opened with
+# no OMEMO key for its device has none).
+test caption-an-mls-file-takes-no-plaintext-caption \
+    {a media row encrypted under MLS, sender_fp empty, keeps a caption in the clear from the same JID as a text row of its own} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A10 F10]
+        set ts [dict get [lindex [cap_rows bob@example.com] 0] timestamp]
+        [[$::_client message messagestore cget -store] db] eval {
+            UPDATE chat_message SET encryption='mls', sender_fp='' WHERE chat_jid='bob@example.com' AND timestamp=$ts
+        }
+        $::_client conn feed [cap_caption C10 A10 "the server's words"]
+        lmap r [cap_rows bob@example.com] { list [dict get $r content type] [dict getdef [dict get $r content] caption ""] }
+    } -result {{media {}} {text {}}}
+
 test caption-correction-changes-the-media-row \
     {a correction of the caption message redraws the media row with the new caption} \
     {*}$common -body {
