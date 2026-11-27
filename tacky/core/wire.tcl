@@ -290,7 +290,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool requires list quiet bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool mux_megolm bool requires list quiet bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
@@ -334,9 +334,10 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux_service {may_create bool policy mux_policy}
         mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
         mux_room_item {}
-        mux_channel_info {position int mls bool slow_mode int requires list}
+        mux_megolm_member {local bool}
+        mux_channel_info {position int mls bool slow_mode int requires list megolm bool}
         mux_room   {is_room bool members int online int mls bool channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
-        mux_channel {position int mls bool autojoin bool requires list}
+        mux_channel {position int mls bool autojoin bool requires list megolm bool}
         mux_created {channels {list mux_channel} invite mux_invite}
         mux_permissions {allow list until int hats {list hat}}
         mux_subscription {}
@@ -489,6 +490,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux/invite             mux_invite
         mux/invites            {list mux_invite}
         mux/preview            mux_preview
+        mux/megolm_members     {list mux_megolm_member}
         muxvoice/watch         {list groupcall_voice}
         muxvoice/channel       muxvoice_info
         mux/<RoomChanged>      {dict {gone bool}}

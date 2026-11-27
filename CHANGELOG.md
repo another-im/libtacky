@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- MUX Megolm channels (`https://ns.another.im/mux-megolm/0`, the MUX
+  component's mux-megolm-0.md): a channel whose `requires` names it is a
+  Matrix room on the account's own gateway. `MuxChannel` gains `megolm`,
+  `matrix_jid`, `matrix_room`, `matrix_alias`; the room's row
+  (`matrix_jid?join`) `mux_room`, `mux_channel`, `mux_megolm`. The device
+  advertises the feature with Matrix's, joins the room once a MUX room we
+  are in lists it (the gateway's invite taken up with no request), leaves
+  it with the MUX room, and reads the channel's archive after each join
+  through the matrix module's archive path (results from anyone but the
+  room's occupants dropped, a replay no second row). A room on another
+  gateway is unsupported (`requires` names the feature). New verbs `mux
+  megolm_invite`, `megolm_remove`, `megolm_members` (lane MG-LT).
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node

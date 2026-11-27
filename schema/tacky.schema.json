@@ -340,7 +340,9 @@
         "mtproto_verified": {"type": "bool", "doc": "Since 1.2.0. A kind `mtproto` row: the user marked the key compared with the peer (`mtproto verify`); a new chat is unverified."},
         "muted_until": {"type": "string"},
         "mux_category": {"type": "string", "doc": "Since 1.3.0-rc4, beside mux_room: the heading the room's channel list puts the channel under (its space node item's, or its disco#info's, `category`), as last learnt: the room's list read, its notifications, the channel's disco#info; empty for none or not known. A workspace's `room_categories` rules match it."},
+        "mux_channel": {"type": "jid", "doc": "Since 1.3.0-rc7, on the row of a MUX Megolm channel's Matrix room (matrix_jid?join, beside mux_room and mux_megolm): the channel's JID, for the channel's verbs (mux megolm_invite, megolm_members, update_channel)."},
         "mux_kind": {"type": "string", "doc": "Since 1.3.0-rc1, beside mux_room: the channel's kind, text, voice or feed."},
+        "mux_megolm": {"type": "bool", "doc": "Since 1.3.0-rc7: the row is a MUX Megolm channel's Matrix room (https://ns.another.im/mux-megolm/0): its chat is the matrix module's, under mux_room, the channel being mux_channel; mux_kind is text and mux_category the channel's heading."},
         "mux_mls": {"type": "bool", "doc": "Since 1.3.0-rc1, beside mux_room: an MLS text channel (https://ns.another.im/mls/1), whose chat mls fills: no XEP-0045 join, messages encryption mls."},
         "mux_room": {"type": "jid", "doc": "Since 1.3.0-rc1. A room row that is a MUX channel (its disco#info carries the https://ns.another.im/mux/0#channel form): the MUX room it belongs to, so a host groups a room's channels under it (the lobby's is its own JID). Learnt from the channel's disco#info and kept in the account's store; absent for every other row."},
         "name": {"type": "string", "doc": "The room's bookmark name, else (since 1.2.1) the name the room's disco#info identity gives, kept across restarts (a bookmark `accept_invite` or `bookmarks join` wrote names none); for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
@@ -357,7 +359,7 @@
         "pm": {"type": "bool", "doc": "Whether the row is a XEP-0045 private message with a room's occupant: its `jid` is `room@muc/nick`, the only chat JID with a resource, and `room`, `nick` and `room_name` say whose and where."},
         "presence": {"type": "string", "doc": "CHATLIST.md §4: a 1:1 contact's best show (`available`, `chat`, `away`, `xa`, `dnd`), `\"\"` offline and always for a room -- the dot on the row's avatar; tacky re-emits the row when it moves."},
         "quiet": {"type": "bool", "doc": "Since 1.3.0-rc5. The chat is on every message (`notify` `all`) but quiet: its alerts make no sound unless they mention us (`notify set -quiet`)."},
-        "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1, beside mux_room: the feature vars a client needs to use the MUX channel (mux-0 7.1), as learnt from its disco#info or the room's channel list; https://ns.another.im/mls/1 for an MLS channel (mux_mls). Empty or absent for none."},
+        "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1, beside mux_room: the feature vars a client needs to use the MUX channel (mux-0 7.1), as learnt from its disco#info or the room's channel list; https://ns.another.im/mls/1 for an MLS channel (mux_mls), https://ns.another.im/mux-megolm/0 for a Megolm channel. Empty or absent for none."},
         "resource": {"type": "string", "doc": "A `kind secret` row's device: the resource of the peer's full JID the chat is bound to; absent on other rows. Since 1.1.0-beta1."},
         "room": {"type": "jid", "doc": "A MUC PM's (`pm`): the room's chat JID (`room@muc?join`), the chat to open for the room itself; absent on other rows."},
         "room_error": {"type": "string", "doc": "Rooms only: the stanza error condition the join failed with (`registration-required`, `forbidden`, `conflict`, `not-authorized`, `service-unavailable`, `item-not-found`, `remote-server-not-found`, `remote-server-timeout` when the room never answered, `jid-malformed`, `gone`, ...), for a host that words the reason itself; \"\" unless room_state is `error` (since 1.0.1)."},
@@ -1808,6 +1810,10 @@
         "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
         "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
         "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
+        "matrix_alias": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the Matrix room's alias (#alias:server) as the room's node names it; empty for none or a value of another shape."},
+        "matrix_jid": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the Matrix room's JID at the gateway (#alias%server@gateway), which this device joins as a room for the channel's live traffic and whose chat (matrix_jid?join) is the channel's; empty when the item names none or one of another shape (the channel is then unsupported: `requires` names https://ns.another.im/mux-megolm/0 among the missing)."},
+        "matrix_room": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the Matrix room's id (!id:server); empty for none."},
+        "megolm": {"type": "bool", "doc": "Since 1.3.0-rc7. A Megolm channel: its requirements name https://ns.another.im/mux-megolm/0 (the MUX component's mux-megolm-0.md), a Matrix room on the account's own gateway, end-to-end encrypted by the matrix module."},
         "mls": {"type": "bool", "doc": "Whether it is an MLS text channel: its requirements name https://ns.another.im/mls/1 (since 1.3.0-rc1; the `mls` flag before)."},
         "name": {"type": "string", "doc": "Its name."},
         "node": {"type": "string", "doc": "A feed channel's pubsub node; empty for others."},
@@ -1821,6 +1827,10 @@
       "fields": {
         "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
         "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
+        "matrix_alias": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the form's megolm#alias."},
+        "matrix_jid": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the form's megolm#jid, the Matrix room's JID at the gateway (see MuxChannel.matrix_jid)."},
+        "matrix_room": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the form's megolm#room."},
+        "megolm": {"type": "bool", "doc": "Since 1.3.0-rc7. A Megolm channel (its requirements name https://ns.another.im/mux-megolm/0)."},
         "mls": {"type": "bool", "doc": "Whether it is an MLS text channel: its requirements name https://ns.another.im/mls/1 (since 1.3.0-rc1; the `mls` flag before)."},
         "position": {"type": "int", "doc": "Its place in the room's channel list."},
         "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
@@ -1906,6 +1916,15 @@
         "permissions": {"type": "MuxPermissions", "doc": "Our permissions in the lobby."},
         "room": {"type": "jid", "required": true, "doc": "The room's JID."},
         "subscriptions": {"type": "list<MuxSubscription>", "doc": "Our subscription levels."}
+      }
+    },
+    "MuxMegolmMember": {
+      "doc": "Since 1.3.0-rc7. A member of a MUX Megolm channel's Matrix room, as the channel's <members/> (https://ns.another.im/mux-megolm/0) lists them.",
+      "kind": "object",
+      "fields": {
+        "local": {"type": "bool", "doc": "A user of the MUX room's own domain (a MUX member, kept by the room's mirror); false for a Matrix guest, invited through megolm_invite and removed through megolm_remove."},
+        "membership": {"type": "string", "required": true, "doc": "join or invite."},
+        "user": {"type": "string", "required": true, "doc": "The Matrix user id (@user:server)."}
       }
     },
     "MuxOverwrite": {
@@ -11265,7 +11284,7 @@
       }
     },
     "mux": {
-      "doc": "MUX (https://ns.another.im/mux/0, the MUX design), since 1.3.0-rc1: multi-channel rooms on a MUX service, a component whose rooms are worlds with members, hats and channels. This module is the native side: services, rooms and channels discovered, created and changed, the room joined as a member, subscriptions, members, the per-channel summary, permissions, overwrites, hats and invites. A text channel is a XEP-0045 room and its chat is module muc's (its row carries mux_room and mux_kind); the room's channel list is its XEP-0503 space node on the room JID. A refusal is the service's text, else words by condition. Nothing is advertised.",
+      "doc": "MUX (https://ns.another.im/mux/0, the MUX design), since 1.3.0-rc1: multi-channel rooms on a MUX service, a component whose rooms are worlds with members, hats and channels. This module is the native side: services, rooms and channels discovered, created and changed, the room joined as a member, subscriptions, members, the per-channel summary, permissions, overwrites, hats and invites. A text channel is a XEP-0045 room and its chat is module muc's (its row carries mux_room and mux_kind); the room's channel list is its XEP-0503 space node on the room JID. A refusal is the service's text, else words by condition. Nothing is advertised. Since 1.3.0-rc7 a Megolm channel (requires https://ns.another.im/mux-megolm/0, the MUX component's mux-megolm-0.md; MuxChannel.megolm) is a Matrix room on the account's own gateway: a device whose matrix module has a device and a gateway advertises that feature; the room (MuxChannel.matrix_jid, named by the MUX room's own channel list, never by the room itself, and only one at our own gateway, of our own Matrix server) is joined as a XEP-0045 room through the gateway as soon as a MUX room we are a member of lists it, the gateway's invite to it is taken up with no request, and leaving the MUX room or the channel's removal leaves it; after each join the channel's archive is read from where it was left and each event in it filed through the archive path of the room's chat, where the matrix module opens it as any archived event (one from anyone but an occupant of that room is dropped, one already shown is the same row). Its chat is matrix_jid?join (ChatEntry mux_megolm, mux_channel). A channel whose room is on another gateway, or with no matrix device here, has the feature among its missing ones (ChatEntry.requires).",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/mux.tcl"],
       "methods": {
@@ -11322,7 +11341,7 @@
             "name": {"type": "string", "doc": "Its name; the slug when empty."},
             "position": {"type": "int", "doc": "Its place; after the last when absent."},
             "privacy": {"type": "string", "doc": "inherit (default), hats or explicit."},
-            "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The feature vars a client needs to join it (mux-0 7.1): https://ns.another.im/mls/1 for an MLS text channel (refused on a public channel). A channel with requirements has no XEP-0045 face."},
+            "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The feature vars a client needs to join it (mux-0 7.1): https://ns.another.im/mls/1 for an MLS text channel (refused on a public channel), https://ns.another.im/mux-megolm/0 for a Megolm channel (since 1.3.0-rc7: a Matrix room on the gateway, made by the service; never public, not with MLS). A channel with requirements has no XEP-0045 face."},
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
             "slug": {"type": "string", "required": true, "doc": "Its address within the room."}
           },
@@ -11440,6 +11459,39 @@
           },
           "reply": "string",
           "notes": "<Left> follows; the space node's notifications are no longer taken."
+        },
+        "megolm_invite": {
+          "kind": "request",
+          "doc": "Invite a Matrix user into a Megolm channel (<invite/> under https://ns.another.im/mux-megolm/0 to the channel; MUX permission invite): a Matrix guest of that channel alone, no MUX member.",
+          "since": "1.3.0-rc7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The Megolm channel's JID."},
+            "user": {"type": "string", "required": true, "doc": "The Matrix user id (@user:server)."}
+          },
+          "reply": "string"
+        },
+        "megolm_members": {
+          "kind": "request",
+          "doc": "The members of a Megolm channel's Matrix room (<members/> under https://ns.another.im/mux-megolm/0 to the channel): the MUX members the room's mirror keeps there and the Matrix guests.",
+          "since": "1.3.0-rc7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The Megolm channel's JID."}
+          },
+          "reply": "list<MuxMegolmMember>"
+        },
+        "megolm_remove": {
+          "kind": "request",
+          "doc": "Remove a Matrix guest from a Megolm channel (<remove/> under https://ns.another.im/mux-megolm/0 to the channel; MUX permission kick).",
+          "since": "1.3.0-rc7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The Megolm channel's JID."},
+            "reason": {"type": "string", "doc": "Why, for the guest."},
+            "user": {"type": "string", "required": true, "doc": "The Matrix user id (@user:server)."}
+          },
+          "reply": "string"
         },
         "overwrites": {
           "kind": "request",

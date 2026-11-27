@@ -1953,6 +1953,16 @@ tacky::type tacky_muc {
         # room. An MLS channel is mls channel_join's.
         if {[$client has mux] && ![catch {$client mux NoMucFace $opts(-jid)} nf] && $nf} {
             set missing [$client mux Missing $opts(-jid)]
+            # A Megolm channel this client can use (since 1.3.0-rc7): its
+            # Matrix room is joined, as its room's listing joins it.
+            if {![llength $missing] && ![catch {$client mux IsMegolm $opts(-jid)} mm] && $mm} {
+                set m [$client mux MegolmJidOf $opts(-jid)]
+                jlog inform "muc join: $opts(-jid) is a Megolm channel: its Matrix room $m is joined"
+                if {[catch {$client mux MegolmJoinChannel $opts(-jid)} err]} {
+                    jlog warn "muc join: $opts(-jid): its Matrix room was not joined: $err"
+                }
+                return
+            }
             # An MLS channel this client can use: its group joined instead
             # (a bookmark with autojoin, a host's Join on the channel's
             # row, another device's bookmark). It was refused here as
@@ -3455,6 +3465,12 @@ tacky::type tacky_muc {
         # Not in the list read (or none read): MLS when the channel is known
         # as one with no XEP-0045 face, else joined as a room.
         if {$mls < 0} { set mls [expr {![catch {$client mux NoMucFace $c} nf] && $nf}] }
+        # A Megolm channel (since 1.3.0-rc7): its Matrix room, which the
+        # room's listing joined already (mux MegolmListed).
+        if {![catch {$client mux IsMegolm $c} mm] && $mm} {
+            catch {$client mux MegolmJoinChannel $c}
+            return
+        }
         if {$mls} {
             if {[$client has mls] && [catch {$client mls channel_join -jid $c} err]} {
                 jlog warn "muc: the invite to $c: its MLS group was not joined: $err"
@@ -5704,6 +5720,13 @@ tacky::type tacky_muc {
             if {$fromRoom && [llength $inviteNodes] > 0} {
                 # The sent carbon of an invitation of ours.
                 if {[$self IsOwn $from]} { return 1 }
+                # A MUX Megolm channel's room inviting us (its room's
+                # mirror, since 1.3.0-rc7): joined at once, no request,
+                # when a MUX room we are in lists it (mux TakeMegolmInvite).
+                if {$type_ ne "error" && [$client has mux]
+                        && ![catch {$client mux TakeMegolmInvite $from} took] && $took} {
+                    return 1
+                }
                 # Only the room vouches: the inner @from is the room's word
                 # when the room sent it, and anyone's when anyone did, so a
                 # contact named there proves nothing by itself.

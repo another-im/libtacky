@@ -129,6 +129,7 @@
 
 namespace eval ::tacky::xmpp::client::matrix {
     variable NS https://ns.another.im/matrix-e2e/0
+    variable NS_MUX_MEGOLM https://ns.another.im/mux-megolm/0
     variable MODULE matrix
     variable NS_EME urn:xmpp:eme:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
@@ -539,13 +540,32 @@ tacky::type tacky_matrix {
     # Advertise).
     method Advertised {} { expr {[$self Enabled] && [$self HasGateway]} }
 
+    # With it, a MUX Megolm channel's feature (since 1.3.0-rc7,
+    # https://ns.another.im/mux-megolm/0: the MUX component's
+    # mux-megolm-0.md): its channels are Matrix rooms on this gateway, which
+    # this device joins (mux.tcl's Megolm channels).
     method Advertise {} {
         if {[$self Advertised]} {
             $client caps addFeature $::tacky::xmpp::client::matrix::NS
+            $client caps addFeature $::tacky::xmpp::client::matrix::NS_MUX_MEGOLM
         } else {
             $client caps removeFeature $::tacky::xmpp::client::matrix::NS
+            $client caps removeFeature $::tacky::xmpp::client::matrix::NS_MUX_MEGOLM
         }
         catch {$client matrixrtc Advertise}
+        catch {$client mux MegolmGatewayKnown}
+    }
+
+    # The account's own gateway: the one registered with, else the one
+    # ChooseGateway would take; "" for none yet (mux.tcl: a Megolm
+    # channel's room must be there).
+    method OwnGateway {} {
+        if {[$self A gw] ne ""} {
+            if {[catch {jid norm [$self A gw]} g]} { return "" }
+            return $g
+        }
+        if {![$self Advertised]} { return "" }
+        $self ChooseGateway
     }
 
     method EncryptDms {} {
