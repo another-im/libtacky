@@ -225,6 +225,11 @@ tacky::type tacky_chatlist {
         $client pte_seal sync chatunread -node $NS_UNREAD -what "chats marked unread" \
             -list "a list of chats marked unread" -signer verified -stamp [mymethod marksTs] \
             -snapshot [mymethod MarksItem] -apply [mymethod ApplyMarksItem]
+        # The groups of rooms with no bookmark (an MLS channel's), since
+        # 1.3.0: docs/protocol/folders-0.md section 3.
+        $client pte_seal sync chatfolders -node $NS_FOLDERS -what "groups of rooms with no bookmark" \
+            -list "a list of rooms' groups" -signer verified -stamp [mymethod foldersTs] \
+            -snapshot [mymethod FoldersItem] -apply [mymethod ApplyFoldersItem]
         set backend [$client cget -owner]
         if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
             set TagsList [$client pte_seal sync tags -node https://ns.another.im/tags/0 \
@@ -238,6 +243,7 @@ tacky::type tacky_chatlist {
 
     typevariable NS_PINS https://ns.another.im/chatpins/0
     typevariable NS_UNREAD https://ns.another.im/chatunread/0
+    typevariable NS_FOLDERS https://ns.another.im/folders/0
     # The backend whose tags this account syncs, and the list doing it; ""
     # without one (a bare test client).
     variable Backend ""
@@ -747,6 +753,121 @@ tacky::type tacky_chatlist {
         return 1
     }
 
+    # -- the groups of rooms with no bookmark ----------------------------
+    #
+    # A room's groups live in its bookmark (bookmarks set_groups). A room
+    # this account has no bookmark for -- an MLS channel of a MUX room,
+    # which is joined by its group and never bookmarked -- keeps them in
+    # the account's settings (chatlist_folders: room bare JID -> its
+    # groups, sorted; chatlist_folders_ts the list's stamp) and on a
+    # private node of ours, https://ns.another.im/folders/0, sealed and
+    # stamped as the pins are, a newer list replacing it whole:
+    #   <chats xmlns='https://ns.another.im/folders/0'>
+    #     <chat jid='R'><folder>G</folder>...</chat>...</chats>
+    # docs/protocol/folders-0.md section 3. The room's row carries them as
+    # `groups`, as a bookmarked room's does.
+
+    # Room bare JID -> its groups; {} for none or a store that cannot be read.
+    method Folders {} {
+        if {[catch {$client setting get -key chatlist_folders} f] || [catch {dict size $f}]} {
+            return {}
+        }
+        return $f
+    }
+
+    method foldersTs {} {
+        if {[catch {$client setting get -key chatlist_folders_ts} ts]
+                || ![string is entier -strict $ts] || $ts < 0} {
+            return 0
+        }
+        return $ts
+    }
+
+    # The groups the private list gives room $bare, {} for none.
+    method LooseGroups {bare} {
+        set f [$self Folders]
+        set k [string tolower $bare]
+        expr {[dict exists $f $k] ? [dict get $f $k] : {}}
+    }
+
+    # setLooseGroups ROOM GROUPS (bookmarks set_groups for a room with no
+    # bookmark): the room's groups replaced, published to our other
+    # devices and its row said again. A room with no row here is refused;
+    # groups already as asked change nothing.
+    method setLooseGroups {bare groups} {
+        set k [string tolower [jid norm [jid bare $bare]]]
+        if {[$self EntryFor $k?join] eq ""} {
+            error "no such chat: $k"
+        }
+        set want [lsort -unique [lmap g $groups { set g [string trim $g]; if {$g eq ""} continue; set g }]]
+        if {[$self LooseGroups $k] eq $want} return
+        set f [$self Folders]
+        if {[llength $want]} { dict set f $k $want } else { dict unset f $k }
+        set now [tacky::clock microseconds]
+        set ts [$self foldersTs]
+        $self SetFolders $f [expr {$now > $ts ? $now : $ts + 1}]
+        catch {$client pte_seal publish chatfolders}
+        return
+    }
+
+    method SetFolders {f ts} {
+        set before [$self Folders]
+        $client setting set -key chatlist_folders -value $f
+        $client setting set -key chatlist_folders_ts -value $ts
+        foreach k [lsort -unique [concat [dict keys $before] [dict keys $f]]] {
+            set was [expr {[dict exists $before $k] ? [dict get $before $k] : {}}]
+            set now [expr {[dict exists $f $k] ? [dict get $f $k] : {}}]
+            if {$was ne $now} { $self EmitIfChat $k?join }
+        }
+    }
+
+    # {ts xml}: the list for the node.
+    method FoldersItem {} {
+        set ts [$self foldersTs]
+        set f [$self Folders]
+        list $ts [::tacky::core::xml::write [j chats -ns $NS_FOLDERS {
+            dict for {room groups} $f {
+                j chat -jid $room { foreach g $groups { j folder -body $g } }
+            }
+        }]]
+    }
+
+    # A newer list from the node: each room's trimmed, non-empty groups,
+    # repeats left out, at most 64 a room (as a bookmark's); an entry that
+    # is no room's bare JID left out, a repeated one kept once. An error
+    # for XML that is no such list.
+    method ApplyFoldersItem {ts xml from} {
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "chats" || [dict get $node ns] ne $NS_FOLDERS} {
+            error "not a list of $NS_FOLDERS"
+        }
+        set f {}
+        xsearch $node chat -script chatNode {
+            set room [xsearch $chatNode -get @jid]
+            if {[catch {jid norm $room} room] || ![jid valid $room] || [jid resource $room] ne ""
+                    || [jid username $room] eq ""} continue
+            set room [string tolower $room]
+            if {[dict exists $f $room]} continue
+            set groups {}
+            foreach g [xsearch $chatNode folder -gather body] {
+                set g [string trim $g]
+                if {$g eq "" || $g in $groups} continue
+                lappend groups $g
+                if {[llength $groups] >= 64} break
+            }
+            if {[llength $groups]} { dict set f $room [lsort $groups] }
+        }
+        $self applyRemoteFolders $ts $f
+    }
+
+    # Another device's list, stamped $ts: it replaces ours whole when it is
+    # newer. Nothing is published back. 1 when applied, 0 for one not newer.
+    method applyRemoteFolders {ts f} {
+        if {![string is entier -strict $ts] || $ts <= [$self foldersTs]} { return 0 }
+        $self SetFolders $f $ts
+        return 1
+    }
+
     # -- closing --------------------------------------------------------
 
     # close -jid J: the chat leaves the list of conversations, its history,
@@ -877,6 +998,11 @@ tacky::type tacky_chatlist {
         set entry $base
         dict set entry jid $chatJid
         dict set entry source $source
+        # A room with no bookmark (an MLS channel's, a MUC/Sub one): its
+        # groups from the account's private list (folders-0 section 3).
+        if {$source eq "free" && [string match {*\?join} $chatJid]} {
+            dict set entry groups [$self LooseGroups [regsub {\?join$} $chatJid {}]]
+        }
         dict set entry groupchat [expr {[string match {*\?join} $chatJid] ? 1 : 0}]
         set isRoomEntry [dict get $entry groupchat]
         # kind: muc for a groupchat, mix for a XEP-0369 channel's, chat

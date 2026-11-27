@@ -89,8 +89,10 @@
 #     an empty list removes it. `get` answers it as each row's `groups`
 #     (the chat list's room row carries them). A gateway's room is told
 #     to its gateway when it announces the namespace (roster TellFolders).
-#     A room with no bookmark is refused; groups already as asked send
-#     nothing.
+#     A room listed with no bookmark (an MLS channel, since 1.3.0) keeps
+#     them in the account's private list instead (chatlist
+#     setLooseGroups, folders-0 section 3); a room not listed at all is
+#     refused; groups already as asked send nothing.
 # tacky bookmarks compat -acc $jid
 #     -> unknown | supported | unsupported: whether the server unifies these
 #     bookmarks with XEP-0048's (urn:xmpp:bookmarks:1#compat on the
@@ -1995,6 +1997,13 @@ tacky::type tacky_bookmarks {
         set groups [lsort $groups]
         set row [$self Row $jid]
         if {$row eq ""} {
+            # A room listed with no bookmark (an MLS channel): the groups go
+            # to the account's private list instead (chatlist
+            # setLooseGroups, folders-0 section 3). Nothing at all: refused.
+            if {[$client has chatlist]
+                    && ![catch {$client chatlist EntryFor $jid?join} e] && $e ne ""} {
+                return [$client chatlist setLooseGroups $jid $groups]
+            }
             error "bookmarks set_groups: no bookmark for $jid"
         }
         set extNode [dict get $row extensions]

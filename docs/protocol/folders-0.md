@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Namespace** | `https://ns.another.im/folders/0` (a XEP-0402 bookmark extension, and an iq payload to a gateway) |
+| **Namespace** | `https://ns.another.im/folders/0` (a XEP-0402 bookmark extension, a private PEP node of the account's for rooms with no bookmark, and an iq payload to a gateway) |
 | **Status** | Implemented |
 | **Since** | libtacky v1.3.0 |
-| **Code** | `tacky/xmpp/modules/bookmarks.tcl` (`set_groups`, `FoldersIn`, `FoldersMerge`; `get`'s `groups`), `tacky/xmpp/modules/chatlist.tcl` (the room row's `groups`), `tacky/xmpp/modules/roster.tcl` (`item`, `TellFolders`, `OnFoldersInfo`) |
-| **Disco feature** | `https://ns.another.im/folders/0` on a gateway that takes the iq (§3). A client announces nothing. |
-| **Depends on** | RFC 6121 roster groups, XEP-0402 (or XEP-0048 in XEP-0049 storage, where a conference's other children are kept the same way), XEP-0100 |
+| **Code** | `tacky/xmpp/modules/bookmarks.tcl` (`set_groups`, `FoldersIn`, `FoldersMerge`; `get`'s `groups`), `tacky/xmpp/modules/chatlist.tcl` (the room row's `groups`; `setLooseGroups`, `FoldersItem`, `ApplyFoldersItem` for a room with no bookmark, §3), `tacky/xmpp/modules/roster.tcl` (`item`, `TellFolders`, `OnFoldersInfo`) |
+| **Disco feature** | `https://ns.another.im/folders/0` on a gateway that takes the iq (§4). A client announces only `https://ns.another.im/folders/0+notify` (XEP-0163, for §3's node). |
+| **Depends on** | RFC 6121 roster groups, XEP-0402 (or XEP-0048 in XEP-0049 storage, where a conference's other children are kept the same way), XEP-0100; for §3 XEP-0060, XEP-0163, XEP-0223 and [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose
 
@@ -22,9 +22,12 @@ So:
 
 - a room's groups are kept in its bookmark (§2), every device of the
   account reading them, as a contact's are kept in its roster item;
+- a room the account has no bookmark for (an MLS channel of a MUX room,
+  which is joined by its group and never bookmarked) keeps them in a
+  private list of the account's (§3);
 - a gateway that carries its network's folders writes them as the
   contacts' roster groups and the rooms' bookmark groups, and takes the
-  user's change of either by an iq (§3).
+  user's change of either by an iq (§4).
 
 ## 2. A room's groups: the bookmark extension
 
@@ -53,7 +56,44 @@ Inside the room's bookmark's `<extensions/>`:
   get` (Bookmark.groups) and the room's chat-list row (ChatEntry.groups),
   which a workspace's `groups` rule then takes as it takes a contact's.
 
-## 3. Telling a gateway
+## 3. A room with no bookmark: the account's private list
+
+A room listed in the chat list with no bookmark -- an MLS channel
+(mux-mls-1), which no XEP-0045 join reaches and which is never
+bookmarked, or a room read by MUC/Sub alone -- has nowhere to put §2's
+extension. Its groups go to one list of the account's instead, on its
+own PEP node `https://ns.another.im/folders/0`:
+
+```xml
+<chats xmlns='https://ns.another.im/folders/0'>
+  <chat jid='myproject.secret@mux.example.org'>
+    <folder>Work</folder>
+  </chat>
+</chats>
+```
+
+- One `<chat/>` per room in at least one group, `jid` the room's bare
+  JID (lower case), one `<folder/>` per group as in §2, sorted. A room in
+  no group is left out.
+- The list is the plaintext of a XEP-0477 item under
+  `https://ns.another.im/sealed/1`, item id `current`, stamped with the
+  list's own stamp, published with the options of
+  [chatpins-0.md](chatpins-0.md) section 3 (whitelist access,
+  persistent, one item, `send_last_published_item` never): the server
+  never reads it. A newer list (by its stamp) replaces the one a device
+  holds whole; one no newer is ignored. A device without an OMEMO
+  identity keeps its list to itself, as the pins.
+- A reader takes each `<chat/>` whose `jid` is a room's bare JID (a
+  local part, no resource), the first of a repeated one, and its groups
+  as §2 does (trimmed, not empty, repeats left out, at most 64).
+- `bookmarks set_groups` writes it for a room with no bookmark that the
+  chat list has a row for (libtacky `chatlist setLooseGroups`); a room
+  neither bookmarked nor listed is refused. The room's row
+  (ChatEntry.groups) carries the groups. Once the room has a bookmark,
+  the bookmark's groups are the row's.
+- Nothing is told to a gateway: such a room is no gateway's.
+
+## 4. Telling a gateway
 
 A gateway that keeps its network's folders as groups announces the
 feature on its domain:
@@ -95,10 +135,11 @@ list names and takes it out of those it leaves out, makes a folder for a
 name that is none yet, and leaves a folder the chat would leave empty
 as it is (Telegram refuses an empty folder).
 
-## 4. Security
+## 5. Security
 
 - The bookmark extension is the account's own (its bookmarks node is
-  private); it names groups only and joins or leaves nothing.
+  private); it names groups only and joins or leaves nothing. §3's list
+  is sealed to the account's own devices and signed by one of them.
 - The iq goes only to a gateway the user registered with, which already
   holds the chats and their folders on the other network; it tells the
   gateway nothing the user did not ask it to do there.
