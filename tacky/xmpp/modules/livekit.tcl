@@ -1,5 +1,5 @@
 # livekit.tcl - the client half of a call on a LiveKit SFU, shared by the
-# modules whose calls run there (since 1.3.0-beta6): matrixrtc.tcl (a Matrix
+# modules whose calls run there: matrixrtc.tcl (a Matrix
 # chat's MatrixRTC call) and muxvoice.tcl (a MUX voice channel). Not a
 # module: the tacky::type macro `livekit_engine NS`, which a module type expands
 # in its own body, so each keeps its own sessions and constants (NS, the
@@ -7,8 +7,8 @@
 # PROTOCOL, HOLD_MS, HOLD_MAX, KEY_WAIT_MS, CODECS, LEVEL_MS, SRC_SCREEN,
 # SRC_SCREEN_AUDIO, SCREEN_OPT_IN)
 # and only the protocol that hands out the token and names the members
-# differs. Split out of matrixrtc.tcl with the native client (tacky-livekit,
-# the user's ruling of 2026-11-22), unchanged.
+# differs. Split out of matrixrtc.tcl with the native client
+# (tacky-livekit).
 #
 # What it does: the SFU's WebSocket (tacky::core::net::ws, through the
 # account's route) and the LiveKit session over it (Connect, OnLk; resumed
@@ -121,8 +121,7 @@ tacky::type::macro livekit_engine {ns} {
 
     # The frame E2EE session of our call in JID (tacky::media::e2ee's S):
     # the account's bare JID beside the call's, so two accounts of one
-    # process in the same call each have their own keys (since 1.3.0-rc7;
-    # the call's JID alone before).
+    # process in the same call each have their own keys.
     method E2eeId {jid} {
         return "[jid norm [jid bare [$client cget -jid]]] $jid"
     }
@@ -579,8 +578,7 @@ tacky::type::macro livekit_engine {ns} {
         # An encrypted call's subscriber through the frame transform before
         # its first track: a page attaches its receivers' transforms as
         # they come, and Chromium runs none attached to an audio receiver
-        # whose frames already flow (the web's received audio went
-        # undecrypted, lane CE 2026-11-27).
+        # whose frames already flow.
         if {$sealed} {
             if {![$self E2eeOrFail attach $jid [dict get $pcs sub]]} return
         }
@@ -844,7 +842,7 @@ tacky::type::macro livekit_engine {ns} {
     # the screen watch's keys): its value, {} for none.
     method SG {jid key} { dict getdef [dict get $Sess $jid] $key {} }
 
-    # Watching a shared screen by choice (since 1.3.0-beta6; a type whose
+    # Watching a shared screen by choice (a type whose
     # SCREEN_OPT_IN is 1, a voice channel's: Discord's "Watch"): the join
     # keeps auto_subscribe=1, so a member's microphone and camera come by
     # themselves as before and the membership and deafening gates stay as
@@ -1256,8 +1254,8 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict get $s ws] ne ""} { catch {[dict get $s ws] close} }
         # The pcs close before their frame hooks go: a hook cleared first
         # (setFrameTransform -fn 0, a cryptor disabled) lets the frames
-        # still on their way out leave in the clear until the close
-        # (FX-A, 2026-11-27). A closed pc calls its hook no more
+        # still on their way out leave in the clear until the close. A
+        # closed pc calls its hook no more
         # (tacky_media_close_peer), so the adapter's close may then release
         # the hooks' contexts and free our cryptor.
         dict for {which pc} [dict get $s pcs] { catch {$self Media closePeer $pc} }
@@ -1340,8 +1338,8 @@ tacky::type::macro livekit_engine {ns} {
     # track on the publisher, our camera on it, its frames through the
     # call's E2EE, and the publisher's new offer. Only on a backend that
     # renegotiates a pc that is up (webrtc, the page: it adds the camera
-    # on <MediaAddVideo>); another warns and stays without. Since 1.3.0
-    # the track is announced to the SFU, and the state's video and camera
+    # on <MediaAddVideo>); another warns and stays without. The track is
+    # announced to the SFU, and the state's video and camera
     # turned on, only once the publisher's offer carries the video
     # (CameraOffered; the session sends that offer once the SFU published
     # the track): until then `adding` holds the camera wanted (set_video
@@ -1420,7 +1418,7 @@ tacky::type::macro livekit_engine {ns} {
         return $n
     }
 
-    # groupcall set_mute (since 1.3.0): our microphone off or on. The
+    # groupcall set_mute: our microphone off or on. The
     # backend's capture gain goes to zero where it owns the microphone
     # (audioVolume; the host's and the page's mute their own track by the
     # state's `muted`), and the others are told through the SFU, as
@@ -1449,7 +1447,7 @@ tacky::type::macro livekit_engine {ns} {
         return
     }
 
-    # Deafened (since 1.3.0, a voice channel's): nobody's sound reaches
+    # Deafened (a voice channel's): nobody's sound reaches
     # us. Every member's audio track is unsubscribed at the SFU (no
     # bandwidth spent on it; LiveKit's UpdateSubscription), and subscribed
     # again, for the members still in, when it is turned off; a member's
@@ -1487,7 +1485,7 @@ tacky::type::macro livekit_engine {ns} {
         expr {[dict getdef $s deaf 0] || $identity in [dict getdef $s listen_off {}]}
     }
 
-    # One member's sound off for us alone (since 1.3.0-rc7, a voice
+    # One member's sound off for us alone (a voice
     # channel's "mute for me"): nobody is told, nothing goes on the XMPP
     # wire. Their audio tracks (their microphone and their screen's sound)
     # are unsubscribed at the SFU as deafening does, and those that come
@@ -1549,7 +1547,7 @@ tacky::type::macro livekit_engine {ns} {
     # video sender, so there only in a call whose camera was never on, and
     # off is the track muted at the SFU and the screen let go (that pc keeps
     # its tracks). The host app's pcs do not renegotiate: refused.
-    # -audio 1 (since 1.3.0-rc1) is the page's screen with its sound
+    # -audio 1 is the page's screen with its sound
     # (getDisplayMedia's audio track: a tab's or the system's): one more
     # send-only audio line on the publisher (<MediaAddScreen> -audio 1, the
     # page's msid track id `screen_audio`), announced with TrackSource

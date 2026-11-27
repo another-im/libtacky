@@ -7,8 +7,8 @@
 # and unpacks under _build/sqlcipher/) holds the reference databases the
 # known-answer section opens. Without it that section fails the suite: those
 # databases are the only proof that a file stock SQLCipher wrote opens here,
-# and a gate that forgot the argument used to pass with one line of output
-# (review of tacky-crypto and tacky-keyring, 2026-10-07, S7). -allow-skip
+# and a gate that forgot the argument would pass with one line of
+# output. -allow-skip
 # makes it a skip instead, counted in the summary line.
 set allowSkip [expr {"-allow-skip" in $argv}]
 set argv [lsearch -all -inline -not -exact $argv -allow-skip]

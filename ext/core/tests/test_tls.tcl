@@ -920,7 +920,7 @@ http::register https 443 tacky::core::net::tls::socket
 # and a timeout shorter than the machine's worst case would test the machine
 # (it fired once under the gate's parallel make on 2026-10-05, and the error
 # named a timeout instead of the certificate). Without one a synchronous
-# geturl that never opens its socket waits forever (2026-10-21: an event
+# geturl that never opens its socket waits forever (an event
 # loop that never idled held the suite an hour).
 check "an untrusted root: a synchronous geturl raises it, named" {[string match {*invalid peer certificate*} [errmsg {http::geturl https://localhost:$port/hello -timeout 60000}]]}
 set ::hdone ""

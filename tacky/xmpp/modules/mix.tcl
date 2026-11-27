@@ -97,9 +97,8 @@ tacky::type tacky_mix {
     # channel -> the <mix/> namespace it stamps its messages in, learnt from
     # a message of it carrying one namespace alone (mix/core.tcl mix_of),
     # for a channel the account is not in; a channel it is in keeps it in
-    # its Channels entry (`stamp`), in the store (since 1.3.0, R13-XEP-8:
-    # relearnt after every restart, a sender's <mix/> in the other
-    # namespace was read first until then).
+    # its Channels entry (`stamp`), in the store, so a sender's <mix/> in
+    # the other namespace is not read first after a restart.
     variable Stamp {}
 
     typevariable MODULE mix

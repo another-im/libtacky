@@ -34,7 +34,7 @@ package require tacky::core::keyring
 # The XML a stanza carries (tacky::core::xml::parse/write): message, omemo, push and
 # jlog use it, so it is loaded once here.
 package require tacky::core
-# What the build carries (since 1.3.0): the modules of an end-to-end
+# What the build carries: the modules of an end-to-end
 # encryption protocol left out answer as a client without it (build.tcl).
 package require tacky::core::build
 
@@ -50,7 +50,7 @@ proc stanza_error {stanza} {
         if {[dict get $child tag] ne "text"} { set condition [dict get $child tag]; break }
     }
     if {$condition eq ""} {
-        # A sender that left the namespace off: the first child, as before.
+        # A sender that left the namespace off: the first child.
         set condition [xsearch $stanza error * -get tag]
     }
     if {$condition eq "" || $condition eq "text"} {
@@ -319,7 +319,7 @@ proc tacky_call {backend module method args} {
 # -command, one that raises error <MethodError> naming the method and the
 # account, as tacky_call does for a synchronous error, so a caller waiting
 # on -command hears of the refusal; else "" (nobody asked, and the module
-# logs or drops it as before). A module takes it at the method's entry and
+# logs or drops it). A module takes it at the method's entry and
 # hands it on where it handed on the caller's -onerror.
 proc tacky_onerror {client module method command onerror} {
     if {$onerror ne "" || $command eq ""} { return $onerror }
@@ -366,8 +366,8 @@ tacky::type tacky_type {
     component log -public log
     # XEP-0392 colours (modules/color.tcl): pure, per process, no account.
     component color -public color
-    # What the library is and what the build carries (modules/library.tcl,
-    # since 1.3.0): pure, per process.
+    # What the library is and what the build carries
+    # (modules/library.tcl): pure, per process.
     component library -public library
     # The chat list's tags (modules/tags.tcl): one list for the installation,
     # synced on every account's node (pte_seal.tcl; chatlist.tcl declares it).
@@ -395,7 +395,7 @@ tacky::type tacky_type {
     # default roots are libtacky's with it as a leaf, ~/.config/libtacky/<name>
     # and so on, so two products on one machine share nothing -- not the account
     # list, not the stores, not the XMPP resource. Empty, libtacky's own roots
-    # (`libtacky` since the user's ruling of 2026-09-29, `tacky` before). An explicit -config-dir, -data-dir or -cache-dir still wins, and
+    # (`libtacky`). An explicit -config-dir, -data-dir or -cache-dir still wins, and
     # -transient 1 never touches the roots at all.
     option -app-name -readonly yes -default ""
     option -config-dir -readonly yes -default ""
@@ -470,14 +470,14 @@ tacky::type tacky_type {
     # -client-name (account oauth_begin); libtacky's own page when empty.
     option -client-uri -readonly yes -default ""
     # Who moves the bytes of an HTTP transfer (ROBOTS.md's HTTP):
-    # `builtin`, the default since 2026-09-27, Tacky itself
+    # `builtin`, the default, Tacky itself
     # (tacky::http::*, the Tcl library tacky/http, dialing over
     # tacky::core::net::socket::connect and, for https, wrapping the
     # channel in tacky::core::net::tls: the rustls and the trust of the
     # XMPP connection); `host`,
     # the embedding program, over `file <Transfer>` and the transfer_progress
     # / transfer_done notifies (kept for a host that insists on its own
-    # stack; no shipped client since 0.17); `memory`, the host moves only
+    # stack); `memory`, the host moves only
     # what is answered in memory and a transfer of a file fails at once
     # (the browser worker: its page fetches OAuth's exchanges and keeps
     # its own seam for files); `none`, every transfer fails at once.
@@ -589,7 +589,7 @@ tacky::type tacky_type {
             -cache-dir $options(-cache-dir)
         set db [$storage store]
         # The log reads nothing of the store: a host sets and reads its
-        # level and file before the unlock too (interop #40).
+        # level and file before the unlock too.
         install log using tacky_log ${selfns}::log \
             -cache-dir $options(-cache-dir)
         # An encrypted accounts.db can't run any query until `storage unlock`
@@ -609,7 +609,7 @@ tacky::type tacky_type {
     }
 
     # The call tier's throwaway stores (`client`) and an anonymous account's
-    # (tacky-guest-*, since 1.3.0-rc1) a crash, a kill or a closed browser
+    # (tacky-guest-*) a crash, a kill or a closed browser
     # tab left in the cache directory: each is deleted with its client, so
     # what is there once this process holds the profile's lock is no live
     # client's. Their key died with them, so nothing in them can be read;
@@ -852,7 +852,7 @@ tacky::type tacky_type {
 
     # -- the call tier ---------------------------------------------------
     #
-    # The two-tier store (2026-10-20): accounts.db is the call tier, under a
+    # The two-tier store: accounts.db is the call tier, under a
     # key the device holds with nobody present, and every <jid>.aps the main
     # tier, under one the person's presence releases. While storage is in its
     # `call` state -- a lock-screen call on a phone, a desktop in its tray
@@ -1038,7 +1038,7 @@ tacky::type tacky_type {
 
     # -- closing the main tier again ------------------------------------
     #
-    # `storage close_main` (the user's ruling of 2026-10-25: the messages'
+    # `storage close_main` (the messages'
     # key is dropped whenever the device locks, and asked for again at the
     # next show): the reverse of PromoteClients. Every client goes the way
     # `lock` takes it -- its burst committed and acked first, so what the

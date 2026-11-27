@@ -260,7 +260,7 @@ tacky::type tacky_chats {
     # read the namespace shows nothing for it, as for a XEP-0444 reaction,
     # where 1.2.3 to 1.2.x sent "pinned a message" as a XEP-0428 fallback
     # that Conversations, Dino or a gateway's network showed as a message of
-    # its own (the user, 2026-11-21: "no visible junk for other clients").
+    # its own.
     # <store/> keeps it in the archive and offline, where a device that was
     # away reads it. In the clear, or under OMEMO 2 inside the envelope
     # (omemo encrypt_bodiless: nothing beside the ciphertext but what the

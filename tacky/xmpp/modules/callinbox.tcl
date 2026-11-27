@@ -1,16 +1,16 @@
 # callinbox.tcl - the call tier's sealed inbox (the two-tier store,
-# modules/storage.tcl's header; the user's ruling of 2026-10-25 that the
-# main tier closes whenever the device locks).
+# modules/storage.tcl's header; the main tier closes whenever the
+# device locks).
 #
 # While storage is in `call` an account's client is a call-tier one
 # (client.tcl, CALL_MODULES): it signs in, rings calls, and has nowhere to
 # file anything else -- the account's <jid>.aps, its history, roster and
-# OMEMO sessions, is shut. Until 2026-10-25 it acked every message calls did
-# not take and dropped it, for MAM to bring back once the person opened the
-# main tier; what the server's archive does not keep (receipts and markers
-# on a server that archives bodies only, everything on one without MAM) was
-# lost. A host that closes the main tier at every screen lock keeps the call
-# tier up for hours, so that is no longer a corner.
+# OMEMO sessions, is shut. Acking and dropping every message calls do
+# not take, for MAM to bring back once the person opens the main tier,
+# would lose what the server's archive does not keep (receipts and
+# markers on a server that archives bodies only, everything on one
+# without MAM), and a host that closes the main tier at every screen
+# lock keeps the call tier up for hours.
 #
 # So the call tier keeps what it cannot read, sealed to a key it cannot
 # open:
@@ -49,9 +49,7 @@
 #
 # - What the server archived while no call-tier client was there to take it
 #   live (the process frozen or killed behind the lock screen, the phone
-#   in Doze, a push being all that came) is fetched too (the user,
-#   2026-10-27: "these call worker, can't it sync messages in
-#   background?" "Or when push received"): at each fresh session a
+#   in Doze, a push being all that came) is fetched too: at each fresh session a
 #   call-tier client walks the account archive forward from a cursor and
 #   seals each page as it came, its <result/>s in a <page/> of PAGE_NS, one
 #   row a page (client.tcl CallInboxWalk). The replay files a page as the
@@ -67,9 +65,9 @@
 #   this came) nothing is walked, and MAM brings it after the unlock as
 #   before.
 #
-# Where nothing is sealed and today's ack-and-drop stays (counted and
-# logged as before, client.tcl): an account with no public key in
-# accounts.db (no full client has run since this code came), and an inbox
+# Where nothing is sealed the message is acked and dropped (counted and
+# logged, client.tcl): an account with no public key in accounts.db (no
+# full client of it has run yet), and an inbox
 # past MAX_ROWS rows or MAX_BYTES bytes, which a call tier left up for weeks
 # on a busy account could reach.
 
@@ -308,7 +306,7 @@ proc ::tacky::callinbox::remove {callStore jid keys} {
 # on an offline or resumed copy). A delay anyone else wrote (a peer's, a
 # bridge's backfill) is no reason to leave ours out: the replay would file
 # that message at "now", as live, and close the offline window under every
-# later row (AUDIT 2026-10-25 #6).
+# later row.
 proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
     set ours [list [string tolower $domain]]
     if {$ownBare ne ""} { lappend ours [jid norm [jid bare $ownBare]] }
@@ -349,9 +347,8 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {$from eq "" || ![jid valid $from]} { return "" }
     if {[jid norm [jid bare $from]] eq [jid norm [jid bare $ownJid]]} { return "" }
     # A XEP-0158 challenge (a room's on our join or MUC/Sub subscribe, a
-    # server's) is no message from anyone (since 1.2.15): its body named
-    # the room as a person's chat on a locked phone, and the notice opened
-    # one (lane PW, 2026-11-16). The full client takes it (captcha.tcl).
+    # server's) is no message from anyone: its body names the room as a
+    # person's chat. The full client takes it (captcha.tcl).
     if {[xsearch $stanza captcha -ns urn:xmpp:captcha -get node] ne ""} { return "" }
     foreach {tag ns} {
         replace   urn:xmpp:message-correct:0
@@ -383,7 +380,7 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
         && [xsearch $stanza x -ns http://jabber.org/protocol/muc#user invite -get node] ne ""}]
     # A XEP-0249 direct invitation (a <x jabber:x:conference/> from the
     # inviter, not a room's traffic), which Conversations and Gajim send
-    # bodyless: since 1.2.8 kind `invite` too, its chat the inviter's, where
+    # bodyless: kind `invite` too, its chat the inviter's, where
     # the full client files it (muc OnDirectInvite).
     set direct [expr {!$invite && $type in {"" normal chat}
         && [xsearch $stanza x -ns jabber:x:conference -get @jid] ne ""}]
@@ -409,11 +406,11 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
         }
     }
     set ids [list id $id server_id $serverId]
-    # Since 1.2.8 a room's relayed invitation is kind `invite`, its chat the
-    # room's own (room?join), where the full client files it: told as a 1:1
-    # from the room's bare JID it opened a chat with the room itself, the
-    # invitation never answered, and what the person wrote there went to the
-    # room as a 1:1 message, refused (an Android QA run of 2026-11-10).
+    # A room's relayed invitation is kind `invite`, its chat the room's
+    # own (room?join), where the full client files it: told as a 1:1 from
+    # the room's bare JID it would open a chat with the room itself, the
+    # invitation never answered, and what the person wrote there would go
+    # to the room as a 1:1 message, refused.
     if {$invite} {
         return [dict create chat $bare?join nick "" kind invite encrypted 0 silent $silent {*}$ids]
     }
@@ -430,7 +427,7 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     # keyed by the sender's full JID as the open tier keys it: kind `secret`,
     # so a host tells of it as the open tier's notice does ("Secret chat",
     # no one named, the contact's ordinary chat not opened) rather than as
-    # a message of the contact's chat (audit 2026-11-02 UI2-2).
+    # a message of the contact's chat.
     if {$otr && $res ne ""} {
         return [dict create chat $bare/$res nick "" kind secret encrypted 1 silent $silent {*}$ids]
     }

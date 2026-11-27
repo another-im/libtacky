@@ -1,7 +1,5 @@
 # storage.tcl - the package `tacky::core::storage`, Tacky's local store:
-# `tacky_store` over the sqlite3 Tcl package. It was `tacky::storage`
-# (tacky/storage/) until 2026-10-07, and the file tackystorage.tcl before
-# that.
+# `tacky_store` over the sqlite3 Tcl package.
 #
 # One SQLite (SQLCipher) file per store, opened, keyed and checked here; the
 # modules hold a `tacky_store` and call typed methods, or run their own SQL
@@ -57,9 +55,8 @@
 # the bytes it is; the tables are STRICT and would refuse text in a BLOB
 # column otherwise.
 #
-# Errors carry -errorcode {TACKY tacky::core::storage <code> <NAME>} ({TACKY
-# tacky::storage ...} and before that {ATCL tackystorage ...} until
-# 2026-10-07), the shape the C extension this replaces used, so
+# Errors carry -errorcode {TACKY tacky::core::storage <code> <NAME>}, the
+# shape the C extension this replaces used, so
 # `[lindex $::errorCode 3] eq "WRONG_KEY"` in the callers keeps working.
 #
 #   ::tacky::core::storage::new_message_id DB   a fresh chat_message.id, made
@@ -83,8 +80,8 @@ package provide tacky::core::storage 0.1
 
 namespace eval ::tacky::core::storage {
     # PRAGMA user_version of a file this code writes. The schema was reset
-    # with the move to the sqlite3 package (LOCALSTORE.md §6, the user's
-    # ruling of 2026-09-29) at v1: a fresh file gets the whole schema, a file
+    # with the move to the sqlite3 package (LOCALSTORE.md §6) at v1: a
+    # fresh file gets the whole schema, a file
     # at a version since the reset is brought up step by step (MIGRATIONS
     # below), and a file at any other version -- a store from an earlier
     # alpha at 12 or below, or something newer -- is refused, to be deleted
@@ -96,7 +93,7 @@ namespace eval ::tacky::core::storage {
     # 1.2.27), 13 for this one. A store marked by a later line is refused
     # (NEWER), as one at a later user_version is: a line may change the
     # schema in place at one user_version, as 1.3 did at 5, and an older
-    # build reads such a store half (anotherim-js #162: 1.2's chat list
+    # build reads such a store half (1.2's chat list
     # names an index 1.3 shaped otherwise, and every `chatlist get` failed).
     # A later line that adds columns names them in its own NEWER_COLUMNS for
     # the builds of its own before the mark; this line has none such.
@@ -105,7 +102,7 @@ namespace eval ::tacky::core::storage {
     variable NEWER_COLUMNS {}
 
     # The error names and their codes, as tackystorage.c numbered them;
-    # NEWER (since 1.2.27 and 1.3.0) after them.
+    # NEWER after them.
     variable Codes {
         ARG 1 OPEN 2 WRONG_KEY 3 CORRUPT 4 SCHEMA 5
         BACKEND 7 NOT_FOUND 8 DUPLICATE_ACCOUNT 9 CLOSED 10 NEWER 11
@@ -608,7 +605,7 @@ set ::tacky::core::storage::INVITE_COLUMNS {
 # step: test builds wrote it in place into v3 files and v4 files exist
 # without it, so it is added after the steps, whatever version a file came
 # up from, when the file does not have it yet.
-# omemo_left_out (since 1.1.19): the room members none of whose devices a
+# omemo_left_out: the room members none of whose devices a
 # room send of ours could be encrypted to, left out of it while the others
 # got it (omemo.tcl PlanRoom), as bare JIDs; '' for no one.
 set ::tacky::core::storage::OMEMO_COLUMNS {
@@ -688,22 +685,21 @@ set ::tacky::core::storage::EPHEMERAL_COLUMNS {
 set ::tacky::core::storage::MESSAGE_ID_COLUMNS {
     id {TEXT NOT NULL DEFAULT ''}
 }
-# chat_message's wire_id (HISTORY_SQL), added in place the same way
-# (1.2.0): the id attribute of a received one-to-one or private message
+# chat_message's wire_id (HISTORY_SQL), added in place the same way:
+# the id attribute of a received one-to-one or private message
 # that differs from its origin-id (message.tcl ParseMessage), which the
 # store's lookups by a wire id try after the stanza-id, our own id and the
 # origin-id (messagestore DirectTargetTs). A sender may give a message an
 # id attribute and an <origin-id/> that differ (slixmpp does); XEP-0424
 # 5.2 has a one-to-one retraction name the id attribute, and a correction
-# or a reaction may too. Before it, only the origin-id was kept, and such
-# a patch named nothing stored (interop 2026-11-07).
+# or a reaction may too; with only the origin-id kept, such a patch
+# would name nothing stored.
 set ::tacky::core::storage::WIRE_ID_COLUMNS {
     wire_id {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's moderated_by and retract_reason (HISTORY_SQL), added in
-# place the same way (1.2.6): who moderated a room message (XEP-0425) and
-# why, written with its tombstone (messagestore applyRetractAt). Before,
-# they rode only on the live <Retracted> event.
+# place the same way: who moderated a room message (XEP-0425) and
+# why, written with its tombstone (messagestore applyRetractAt).
 set ::tacky::core::storage::MODERATION_COLUMNS {
     moderated_by   {TEXT NOT NULL DEFAULT ''}
     retract_reason {TEXT NOT NULL DEFAULT ''}
@@ -733,14 +729,14 @@ set ::tacky::core::storage::MESSAGE_ID_INDEX {
         ON chat_message (account_id) WHERE id = '' AND kind = 'message';
 }
 # The indexes that keep the per-account sweeps and counts off the table's
-# pages (since 1.1.16): what each names is a few rows, or a few bytes a row,
-# where without them every statement below read every row of the account --
-# on an encrypted store each page decrypted and authenticated again, with a
-# 2 MiB page cache in front of a store of hundreds of MB (the 2026-10-30
-# report: "the sync takes long time and took many CPU"). Their readers:
+# pages: what each names is a few rows, or a few bytes a row, where
+# without them every statement below would read every row of the
+# account -- on an encrypted store each page decrypted and
+# authenticated again, with a 2 MiB page cache in front of a store of
+# hundreds of MB. Their readers:
 #   chat_message_attach     messagestore attachWaiting, attachSourcesPending
 #                           (every catch-up's settle, FlushAttachTails):
-#                           keyed by chat too (since 1.3.0-rc1), as each room's
+#                           keyed by chat too, as each room's
 #                           settle asks for its own rows; a file whose index
 #                           is keyed by stamp alone has it made again
 #                           (Migrate)
@@ -785,11 +781,11 @@ set ::tacky::core::storage::SWEEP_INDEX {
         WHERE kind = 'message' AND own_id = '' AND from_jid = chat_jid
           AND instr(raw_xml, 'urn:xmpp:captcha') > 0;
 }
-# chat_message_eph_live (since 1.3.0-rc1): the countdowns still to end with
+# chat_message_eph_live: the countdowns still to end with
 # `preserve_history` on, where an ended row is retracted and keeps its
 # eph_expires (messagestore expireRow): ephemeralNext and ephemeralDue read
-# it there, where chat_message_eph_expires had them walk, row by row, every
-# message that ever expired, at every arm and sweep.
+# it there, rather than walk every message that ever expired at every
+# arm and sweep.
 set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_expires
         ON chat_message (account_id, eph_expires) WHERE eph_expires != 0;
@@ -798,11 +794,10 @@ set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_unstarted
         ON chat_message (account_id, chat_jid, timestamp) WHERE eph_ttl != 0 AND eph_expires = 0;
 }
-# Their indexes (chat_message_poll since 1.2.0: a chat's polls, which a
-# close that came before its poll is looked for among). The votes of https://ns.another.im/poll/0 (1.1.5 to 1.1.21) had a
-# table of their own, poll_vote; since 1.2.0 a poll is urn:fluux:poll:0,
-# whose votes are reactions (message_reaction), and a store that has the
-# table loses it here.
+# Their indexes (chat_message_poll: a chat's polls, which a close that
+# came before its poll is looked for among). An older store's poll_vote
+# table (the votes of https://ns.another.im/poll/0) goes here: a poll is
+# urn:fluux:poll:0, whose votes are reactions (message_reaction).
 set ::tacky::core::storage::CONTENT_SQL {
     CREATE INDEX IF NOT EXISTS chat_message_attached
         ON chat_message (account_id, chat_jid, attached_ts) WHERE attached_ts != 0;
@@ -849,8 +844,8 @@ set ::tacky::core::storage::INVITE_INDEX {
 }
 # The sends still waiting for the server (messagestore pendingSends), asked
 # for whenever an OMEMO session or device list comes ready, which a
-# catch-up's every decrypted message can be: without it each ask walked the
-# account's every row (2026-10-12). Made in place in an older store, as the
+# catch-up's every decrypted message can be: without it each ask would
+# walk the account's every row. Made in place in an older store, as the
 # invite index is (Migrate); an older build reads a store carrying it.
 set ::tacky::core::storage::PENDING_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_server_pending
@@ -1000,21 +995,21 @@ set ::tacky::core::storage::STICKER_SQL {
     ) STRICT;
 }
 # The full-text index's triggers. A secret chat's row (encryption `otr`,
-# modules/otr.tcl, since 1.1.0-beta1; `mtproto`, modules/mtproto.tcl, since
-# 1.1.3) is never indexed: its text is off the record, kept for the chat on
+# modules/otr.tcl; `mtproto`, modules/mtproto.tcl) is never indexed:
+# its text is off the record, kept for the chat on
 # this device and nowhere else. A row's
 # encryption is fixed when it is stored, so the delete and update triggers
 # take the same condition as the insert and never drop an entry that was not
 # made. A file made before has the triggers without it and gets these in
 # place (Migrate): it holds no secret chat's row yet.
-# MTProto secret chats (modules/mtproto.tcl, since 1.1.3), made in place
+# MTProto secret chats (modules/mtproto.tcl), made in place
 # like the sticker tables, with no version step: a store an older build
 # opens keeps them unread. One row per chat of this device (its JID
 # <peer>@D/e2e-<chat_id>), the engine's state and the module's bookkeeping
 # as one blob (a Tcl dict string's UTF-8), replaced whole on every change;
 # one row per file a message brought or we sent, by its chat and the network's
-# file id (since 2026-10-26: by the id alone, one chat's reference could
-# replace another's key, AUDIT 2026-10-25 #13; Migrate rebuilds an older
+# file id (by the id alone, one chat's reference could replace
+# another's key; Migrate rebuilds an older
 # table), with the key and iv the sealed message carried (the ciphertext lives on
 # the gateway's network and is fetched when opened). The key material is here only:
 # never in accounts.db, a backup or the gateway.
@@ -1053,16 +1048,16 @@ set ::tacky::core::storage::MTPROTO_SQL {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS mtproto_file_chat ON mtproto_file (account_id, chat_jid);
 }
-# How far each occupant of a room has read it (since 1.1.14): the newest
+# How far each occupant of a room has read it: the newest
 # XEP-0333 `displayed` marker each reader sent there, as the stamp of the
 # message it names, which covers every message up to it. A reader is keyed
 # by the room's XEP-0421 occupant id where the room vouches for it
 # (`occ:<id>`), else by the real JID the room shows (`jid:<bare>`), else by
 # the nick it held live (`nick:<nick>`); nick and real_jid are what the host
 # shows. A 1:1 chat has none: its one reader is the row's remote_status.
-# read_at (since 1.2.22) is when the reader's read point last moved, in
+# read_at is when the reader's read point last moved, in
 # microseconds: the marker's own time (its XEP-0203 stamp from the archive,
-# else when it came), 0 for a row kept before it.
+# else when it came), 0 for an older row.
 set ::tacky::core::storage::READER_SQL {
     CREATE TABLE IF NOT EXISTS chat_reader (
         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -1092,7 +1087,7 @@ set ::tacky::core::storage::FTS_TRIGGERS {
         INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
     END;
 }
-# sticker_pack's columns since 1.1.0-beta1, added in place to a table an older
+# sticker_pack's columns, added in place to a table an older
 # build made (Migrate). A pack held before them counts as not published:
 # the first read of the node marks every one it holds, and republishes the
 # rest rather than forgetting them (stickers.tcl OnOwnItems).
@@ -1624,7 +1619,7 @@ proc ::tacky::core::storage::TempPath {} {
 # first pages come from memory. A transient file is this process's own,
 # made a moment ago from this process's schema, so it needs nothing of what
 # Migrate does to a file found on disk. Empty when no template could be
-# made: each store then runs Migrate as before.
+# made: each store then runs Migrate.
 proc ::tacky::core::storage::TransientTemplate {} {
     variable Template
     if {[info exists Template]} { return $Template }
@@ -1688,9 +1683,9 @@ proc ::tacky::core::storage::ProbeKey {db} {
 # delete, and the delete half of an update, as a tombstone in a new segment
 # and leaves the old segment with the row's terms, positions and rowid in
 # chat_fts_data until an automerge happens to rewrite it: `secure_delete`
-# zeroes freed pages only, so after a chat was cleared or a message purged
-# its words, lower-cased but in order, stayed readable from the file with
-# the key (audit 2026-10-27 core M1). With it a delete removes the entries
+# zeroes freed pages only, so after a chat was cleared or a message
+# purged its words, lower-cased but in order, would stay readable from
+# the file with the key. With it a delete removes the entries
 # from the segments themselves. A file written before it gets one
 # `optimize`, which merges every segment into one and drops what the
 # tombstones cover; the old pages are freed and zeroed (secure_delete is on
@@ -1855,7 +1850,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
     # then wrote failed at once with "database is locked" when another
     # connection committed in between (SQLITE_BUSY_SNAPSHOT, which no busy
     # handler waits out) -- the live account's, beside an export opening the
-    # same file (interop #34 batch 8).
+    # same file.
     if {$version == 0 && $tables == 0} {
         $db transaction immediate {
             $db eval $SCHEMA_SQL
@@ -1957,7 +1952,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             if {$unreadSql ne "" && [string first transferred_from $unreadSql] < 0} {
                 $db eval {DROP INDEX chat_message_unread}
             }
-            # chat_message_attach keyed by stamp alone (before 1.3.0-rc1): made again.
+            # chat_message_attach keyed by stamp alone (an older file): made again.
             set attachSql [$db onecolumn {SELECT sql FROM sqlite_master
                                           WHERE type = 'index' AND name = 'chat_message_attach'}]
             if {$attachSql ne "" && [string first chat_jid $attachSql] < 0} {
@@ -1977,7 +1972,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL
             $db eval $CONTENT_SQL
-            # message_patch's kinds before 1.1.5 (edit, retract): rebuilt to
+            # message_patch's older kinds (edit, retract): rebuilt to
             # take late XEP-0447 sources too, its rows kept.
             set patchSql [$db onecolumn {SELECT sql FROM sqlite_master
                                          WHERE type = 'table' AND name = 'message_patch'}]
@@ -1990,8 +1985,8 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             }
             # message_alias_target, on a file made before it.
             $db eval $MESSAGE_PATCH_SQL
-            # mtproto_file keyed by the file id alone (before 2026-10-26):
-            # rebuilt under (account, chat, id), its rows kept (#13).
+            # mtproto_file keyed by the file id alone (an older file): rebuilt
+            # under (account, chat, id), its rows kept.
             if {[$db exists {SELECT 1 FROM sqlite_master
                              WHERE type = 'table' AND name = 'mtproto_file'}]
                     && ![$db exists {SELECT 1 FROM pragma_table_info('mtproto_file')
@@ -2016,7 +2011,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             }
             $db eval $ARCHIVE_SQL
             $db eval $DELETED_SQL
-            # A table made by a build before body_hash (2026-11-07) gains it in place.
+            # A table an older build made without body_hash gains it in place.
             if {![HasColumn $db message_deleted body_hash]} {
                 $db eval {ALTER TABLE message_deleted ADD COLUMN body_hash TEXT NOT NULL DEFAULT ''}
             }
@@ -2039,7 +2034,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                 }
             }
             # The full-text triggers that leave a secret chat's rows out
-            # (OTR's since 1.1.0-beta1, MTProto's since 1.1.3).
+            # (OTR's and MTProto's).
             variable FTS_TRIGGERS
             set trig [$db onecolumn {SELECT sql FROM sqlite_master
                                      WHERE type = 'trigger' AND name = 'chat_fts_insert'}]
@@ -2132,8 +2127,8 @@ tacky::type tacky_store {
             # Before anything reads a page (the probe first): a file another
             # connection holds locked for a moment -- the live account's,
             # beside an export opening the same file, or a checkpoint -- is
-            # waited for, not failed as "database is locked" (interop #29,
-            # batch 7's `storage export`). It reads no page, so it may
+            # waited for, not failed as "database is locked". It reads no page, so
+            # it may
             # follow the key.
             $db eval {PRAGMA busy_timeout = 5000}
             ::tacky::core::storage::ProbeKey $db
@@ -2161,9 +2156,9 @@ tacky::type tacky_store {
             # once rather than on every use: a catch-up page runs some forty
             # distinct statements on the connection (the duplicate and
             # target lookups, the insert, the marks, OMEMO's session row),
-            # and with ten cached most were compiled again on every row (the
-            # keyed catch-up bench of 2026-11-02: SQL 552 -> 246 ms on the
-            # rig's account walk, 530 -> 460 us a result in-process).
+            # and with ten cached most would be compiled again on every row (on the
+            # rig's account walk, SQL 552 -> 246 ms, 530 -> 460 us a result
+            # in-process).
             $db cache size 100
             if {!$fromTemplate} {
                 ::tacky::core::storage::Migrate $db $path $options(-onupgrade)
@@ -2208,9 +2203,9 @@ tacky::type tacky_store {
 
     # Checkpoint the write-ahead log into the file and truncate it, after
     # something was purged: the frames before a delete hold the pages as
-    # they were, and until now stayed in the -wal for as long as the store
-    # was open, the truncate at open being the only one (audit 2026-10-27
-    # core L1). Best effort, as at open: inside a transaction or a burst
+    # they were, and would stay in the -wal for as long as the store is
+    # open, the truncate at open being the only one. Best effort, as at
+    # open: inside a transaction or a burst
     # (hold) it cannot run and nothing is done, another connection still
     # reading keeps the log from truncating. 1 when the log was truncated.
     method scrub {} {
@@ -2276,10 +2271,9 @@ tacky::type tacky_store {
     # `submit`, each `$db transaction` of a module, which nest in it as
     # savepoints -- costs a savepoint, not a commit. The store runs WAL with
     # synchronous=FULL, so a commit is an fsync: a server's replay of a
-    # suspended session's backlog (a laptop's sleep) stored a thousand
+    # suspended session's backlog (a laptop's sleep) would store a thousand
     # stanzas one commit each, 1.7 s of a resume's 6 on the rig's disk and
-    # far more on a filesystem whose fsync is slow (the user, 2026-10-21:
-    # the desktop a minute behind the phone after a sleep). The client
+    # far more on a filesystem whose fsync is slow. The client
     # holds for the stanzas of a burst and settles before it acks them
     # (client.tcl DurableSoon, Durable), so nothing is acked before it is
     # on disk.
@@ -2799,7 +2793,7 @@ tacky::type tacky_store {
 
     # {item_id payload at ...} for every item of a node, newest `at`
     # first (ties by id): a module's own bounded cache of a feed
-    # (microblog's posts, since 1.3.0).
+    # (microblog's posts).
     method pep_items_newest {account publisher node} {
         $self db
         $db eval {
@@ -2811,7 +2805,7 @@ tacky::type tacky_store {
 
     # {item_id at ...} of a node, newest `at` first (ties by id) as
     # pep_items_newest orders them, past the first $offset: the ids alone,
-    # no payload read (microblog's bound and reconciliation, since 1.3.0).
+    # no payload read (microblog's bound and reconciliation).
     method pep_item_ids {account publisher node {offset 0}} {
         $self db
         if {![string is entier -strict $offset] || $offset < 0} { set offset 0 }

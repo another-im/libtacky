@@ -59,7 +59,7 @@
 # readers two senders). A missing <to> or <from> in 1:1 is accepted, since
 # XEP-0384 does not require either there (from is a SHOULD) and the
 # ratchet the envelope came out of binds the sender's device to its JID
-# (PA2 L13 of 2026-11-20: a minimal OMEMO 2 sender's every message read as
+# (a minimal OMEMO 2 sender's every message read as
 # undecryptable); in a room the <from/> stays required, as the one thing
 # tying the message to the real JID the room gave us. A longer
 # <rpad> than ours is never refused (XEP-0420). Affixes of other namespaces

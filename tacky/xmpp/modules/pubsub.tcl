@@ -48,7 +48,7 @@
 # A contact's node deleted, purged or emptied while we were signed out
 # sends us no event, and the server's last-item push at our next initial
 # presence has nothing to send for it: what a module kept from it would
-# stay for good (interop #29 wave 3, 0107-1 / 0108-1 on ejabberd: an
+# stay for good (0107-1 / 0108-1 on ejabberd: an
 # activity text from a run before). A module that keeps the `current` item
 # of a node in the store (pep_items) says so,
 #     $client pubsub keeps $node
@@ -1341,7 +1341,7 @@ tacky::type tacky_pubsub {
         }
         set given [xsearch $stanza pubsub publish item -get @id]
         # Not expr's ?:, which answers a number-looking id as a number
-        # (0x10 as 16, 70262E937439 as Inf; interop C11).
+        # (0x10 as 16, 70262E937439 as Inf).
         Done $command [if {$given ne ""} {string cat $given} else {string cat $id}]
     }
 

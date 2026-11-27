@@ -87,7 +87,7 @@ check "the dek is not derived from the passphrase: a second keyring differs" {[t
 puts "-- text crosses in one buffer"
 # The binding converts a passphrase into a buffer sized once from it, not a
 # Tcl_DString that grows and leaves each smaller copy of the passphrase
-# behind (review of the C bindings, 2026-10-07). Text far past any first
+# behind. Text far past any first
 # guess, not ASCII and with a NUL (C0 80 inside Tcl, one byte to the crate),
 # still crosses whole, and a large sealed message comes back whole.
 set long [dict create kind passphrase secret "[string repeat "é\u0000ж" 2000] end"]
@@ -208,7 +208,7 @@ check "1 GiB and 32 passes, which a backup could ask for until 2026-10-08, are r
 check "a negative parameter is ARG at the Tcl layer" {[errname {tacky::core::keyring::argon2id password $salt 64 -1 1}] eq "ARG"}
 # One value as the salt and a count: the count's conversion makes it an
 # integer, freeing the byte array the salt was read from, so the command
-# copies the salt out first (audit 2026-10-12). "00000064" is 8 bytes of
+# copies the salt out first. "00000064" is 8 bytes of
 # salt and 64 KiB.
 set alias 00000064
 check "one value as the salt and m derives what two equal values do" {[tacky::core::keyring::native::argon2id password $alias $alias 2 1] eq [tacky::core::keyring::native::argon2id password [string cat 0000 0064] [string cat 00 000064] 2 1]}

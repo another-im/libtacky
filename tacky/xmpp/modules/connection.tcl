@@ -1,7 +1,6 @@
 # connection.tcl - the Tcl face of the connection layer.
 #
-# The session behind it is tacky/xmpp/session/ (a Rust session from Phase 2,
-# ROBOTS.md §7.3, until 2026-10-07): `tacky::xmpp::session`,
+# The session behind it is tacky/xmpp/session/: `tacky::xmpp::session`,
 # in Tcl over the stream core's tacky::core::stream, owns SASL, binding, XEP-0198
 # (counters, acks gated on storage durability, resumption and replay), the
 # connect watchdog, the reconnect schedule and the unified state machine,
@@ -110,14 +109,13 @@
 #   -onacked cmd           Called with the list of our stanzas the server
 #                          acknowledged (an <a/>, or without SM the answer
 #                          to a ping behind them), as sent: message.tcl
-#                          confirms delivery from it (since 1.3.0; before,
-#                          the host heard sm <Ack> through -emit, redacted)
+#                          confirms delivery from it
 #   -onrefused cmd         Called with stanza too_large error condition for
 #                          one of ours dropped unsent: queued while no
 #                          stream was ready and over the next stream's size
 #                          limit (too_large 1), or one the server ended the
 #                          stream over (its stream error's condition); never
-#                          to be acked (since 1.3.0; before, sm <Refused>)
+#                          to be acked
 #   -onautherror cmd       Called with message on SASL/bind failure
 #   -onresourceconflict cmd  Called instead when the bind fails with <conflict/>
 #   -onreplaced cmd        Called when the server ended the stream with
@@ -145,8 +143,7 @@
 #                          <Ack>): by the server's <a/>, or without SM by the
 #                          answer to a ping behind it (RFC 6120 §10.1).
 #   -happy-eyeballs 0|1    XEP-0495: the targets of one SRV priority raced
-#                          together (session -happy-eyeballs; default 1
-#                          since 1.3.0, 0 before)
+#                          together (session -happy-eyeballs; default 1)
 #   -iap 0|1               XEP-0509: a redial's SASL2 authenticate sent with
 #                          the stream open when the server advertised a config
 #                          version (session -iap; default 0)
@@ -190,7 +187,7 @@
 #                          before the failure it caused: host reason sha256
 #                          subject issuer not_before not_after detail
 #   -core handle           Accepted and ignored since the session left the
-#                          core (2026-10-07); gone after one release.
+#                          core; gone after one release.
 #
 #   $conn durable          The ack contract (docs/LOCALSTORE.md §4): the
 #                          session defers the <a/> for every inbound stanza
@@ -364,10 +361,9 @@ package require tacky::core
 # console, console_ring, console_backlog, status, fast_token_stored,
 # destroy) and the event dicts they read ({type state state S}, {type
 # stanza h N node NODE}, ...) are tacky/xmpp/session/'s, sourced by tacky/xmpp/client/client.tcl
-# before this file; its README is the contract. Until 2026-10-07 they were
-# mapped here onto an account of the Rust session's core, one per backend.
-# `-core` is still taken by `open` and ignored, for one release, and so are
-# these two, which made and ended that core: core_open answers a name that
+# before this file; its README is the contract. `-core` is still
+# taken by `open` and ignored, and so are these two, which made and
+# ended the Rust session's core: core_open answers a name that
 # names nothing (tests/integration/test_groupcall.tcl still passes one
 # as -core), core_close does nothing. Both go with `-core`.
 proc ::tacky::xmpp::session::core_open {} {
@@ -469,8 +465,8 @@ tacky::type bareconn {
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/>; see tacky/xmpp/client/client.tcl's -allow-plain. Off by default.
     option -allow-plain -default 0
-    # Accepted and ignored since the session left the core (2026-10-07);
-    # gone after one release.
+    # Accepted and ignored since the session left the core; gone after one
+    # release.
     option -core -default ""
 
     variable Handle ""
@@ -641,8 +637,7 @@ tacky::type conn {
     option -onbound -default ""
     # Our stanzas the server acknowledged, as sent: {*}$cmd $stanzas. And
     # one dropped unsent: {*}$cmd $stanza $tooLarge $error $condition. The
-    # modules' alone; until 1.3.0 the host heard them (sm <Ack>, <Refused>
-    # through -emit, redacted).
+    # modules' alone; the host does not hear them.
     option -onacked -default ""
     option -onrefused -default ""
     # Called on SASL/bind failure; receives message string
@@ -714,8 +709,8 @@ tacky::type conn {
     # connect: account.tcl restarts a live connection whose route changed.
     option -proxy -default ""
     option -oncertificate -default ""
-    # Accepted and ignored since the session left the core (2026-10-07);
-    # gone after one release.
+    # Accepted and ignored since the session left the core; gone after one
+    # release.
     option -core -default ""
 
     # Event callback: {*}$cmd conn <Event> ...
@@ -1188,7 +1183,7 @@ tacky::type conn {
                 set ReadyAt [tacky::clock milliseconds]
                 set options(-bound-jid) [dict get $ev jid]
                 $self SetBound [dict get $ev jid] 1
-                # An older extension has no features key; {} then, as before.
+                # An older extension has no features key; {} then.
                 set Features {}
                 if {[dict exists $ev features]} {
                     set Features [dict get $ev features]

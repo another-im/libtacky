@@ -57,7 +57,7 @@ package require Tcl 9.0
 package provide tacky::core::type 0.1
 
 # snit loads on first use, not at start: code written on a branch that
-# predates tacky::type (2026-11-20) still says `snit::type` without
+# predates tacky::type still says `snit::type` without
 # requiring snit, as every module did when client.tcl and the component
 # required it for them; snit stays bundled for it. Tcl's `unknown` runs
 # the entry the first time one of these is called, and nothing loads while

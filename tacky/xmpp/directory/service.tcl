@@ -255,7 +255,7 @@ proc ::tacky::xmpp::directory::SelfOpts {H} {
 # A listing counts against the searches' buckets (Allowed): its answer
 # tells a code or a registry phone held by another account (conflict) from
 # a free one, so unthrottled it walked the code space at the server's speed
-# and a search per hit named the holder (the audit of 2026-10-26 #15).
+# and a search per hit named the holder.
 proc ::tacky::xmpp::directory::Throttle {H who} {
     if {![Allowed $H $who]} {
         Count $H limited

@@ -315,7 +315,7 @@ tacky::type tacky_blocking {
         $self unblock -command $opts(-command) -onerror $opts(-onerror)
     }
 
-    # XEP-0377 Spam Reporting (since 1.1.9; reserved at 0.9.9-alpha6): the
+    # XEP-0377 Spam Reporting (since 1.1.9): the
     # block, with the <report/> in its item when the server reads reports.
     # Plain method for the reason block is one.
     method report {args} {
@@ -373,8 +373,8 @@ tacky::type tacky_blocking {
     # registration leaves it; roster transportUser) is asked or told: a
     # domain that merely says it is a gateway is the blocked party's own
     # server as often as not, and would learn of the block (XEP-0191 means
-    # it to be invisible), read the report's text and see the disco probe
-    # (audit M3, 2026-10-27). A registered transport already has our
+    # it to be invisible), read the report's text and see the disco
+    # probe. A registered transport already has our
     # presence, so its probe tells it nothing new.
     method GatewayCopies {op feature items} {
         set own [$client cget -jid]

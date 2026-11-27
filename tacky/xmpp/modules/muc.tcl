@@ -68,7 +68,7 @@
 # tacky listen muc <RoomInfo> $cmd           ;# -jid $room -info $MucRoomInfo, on each disco#info answer
 # tacky listen muc <PeopleChanged> $cmd      ;# -jid $room: what `people` answers changed (once per burst)
 #
-# Our presence in a room (since 1.3.0; XEP-0045 7.7, XEP-0115 8.3,
+# Our presence in a room (XEP-0045 7.7, XEP-0115 8.3,
 # XEP-0153 4.1): the join and every later presence to the room carry what
 # our own presence carries -- show, status, idle (XEP-0319), caps and the
 # XEP-0153 photo hash (presence RoomChildren) -- and a change of it
@@ -212,10 +212,6 @@ tacky::type tacky_muc {
     # still to come; held while the host has suspended the session (conn
     # suspend), when no clock runs. Every move re-arms each pending join
     # from scratch: the room gets its full time once the stream is back.
-    # Through 1.2.1 the join's minute ran on whatever the link did, and a
-    # room joined while the link was down, or just before it went, was
-    # given up as "the room did not answer" when the link came back after
-    # that minute, though the room answered at once (2026-11-08).
     variable JoinClock live
     # The running clock, in milliseconds: the stream core's monotonic one,
     # which stops while the machine sleeps. Tcl's `after` runs on the wall
@@ -241,8 +237,7 @@ tacky::type tacky_muc {
     # missed its traffic (HeardAt, message OnMucLeft).
     variable Heard -array {}
     # Signs that a room we think we are in no longer has us, each answered
-    # with a self-ping rather than the idle wait (r14, the report of
-    # 2026-11-18: a PC out of discuss@ for hours, unheard): a MUC/Sub
+    # with a self-ping rather than the idle wait: a MUC/Sub
     # message from it (HeardAsSubscriber: ejabberd sends none to an account
     # any of whose resources is an occupant), and a message of ours to it that
     # nothing from the room followed within ReflectWaitMs (NoteOwnGroupchat:
@@ -301,7 +296,7 @@ tacky::type tacky_muc {
     # The room's only word on a mediated one is a refusal, an error message
     # with that id (ejabberd's not-allowed where invitations are the owners'
     # and admins'), told as <InviteFailed> rather than dropped with the
-    # room's other errors. A direct one (`direct`, since 1.3.0-rc7) bounced
+    # room's other errors. A direct one (`direct`) bounced
     # by its addressee or the addressee's server (an unreachable server
     # over s2s) is told the same way. Kept ten minutes; pruned as
     # invitations go out.
@@ -348,8 +343,8 @@ tacky::type tacky_muc {
     variable ReservedAsked -array {}
     # A MUC service whose rooms have no x-roomuser-item node (ejabberd
     # answers "Invalid node name", item-not-found, for a room that exists):
-    # service -> 1, and its rooms are not asked again for the client's life
-    # (an Android log of 2026-11-08: four refusals at every join). A room's
+    # service -> 1, and its rooms are not asked again for the client's
+    # life. A room's
     # refusal counts once the room is known to exist -- its disco#info
     # answered -- since a room that is not there refuses the node too:
     # ReservedRefused holds the refusals of this session until then.
@@ -421,7 +416,7 @@ tacky::type tacky_muc {
     # left, were put out, or the client disconnected): a private message
     # to one of its occupants joins it again under that nick (PmGate),
     # though no bookmark or subscription names it. Memory-only, started
-    # again past 1024 rooms. Since 1.3.0.
+    # again past 1024 rooms.
     variable PastStay -array {}
 
     # The link went (conn <State> other than connected) and the stream
@@ -430,9 +425,9 @@ tacky::type tacky_muc {
     # before the modules' <Ready>, so a send the host makes on it would
     # find the rooms as the old session left them, a room marked joined
     # by a stream gone and its private message written ahead of the
-    # rejoin (interop #52, comment 3512). PmGate's asks in that gap wait
+    # rejoin. PmGate's asks in that gap wait
     # in GateLater ({room onOk onFail} each) and are asked again once the
-    # stream has settled the rooms (FlushGateLater). Since 1.3.0.
+    # stream has settled the rooms (FlushGateLater).
     variable LinkGap 0
     variable GateLater {}
     variable GateLaterTimer ""
@@ -481,7 +476,7 @@ tacky::type tacky_muc {
         incr StreamSerial
         # An anonymous account has no bookmarks to come back by: the rooms
         # it is in are kept to join again at the next fresh stream
-        # (GuestRejoin, since 1.3.0-rc1).
+        # (GuestRejoin).
         if {![catch {$client anonymous} a] && $a} {
             foreach room [array names Rooms] {
                 if {![dict get $Rooms($room) joined] || [info exists Hidden($room)]} continue
@@ -567,7 +562,7 @@ tacky::type tacky_muc {
     # does, and refused the replay with not-acceptable) wait in HeldSends
     # for the room's self-presence on this session and are written then; a
     # room this session is not to join again (no autojoin bookmark, no join
-    # of the old session's to redo) gets its messages at once, as before.
+    # of the old session's to redo) gets its messages at once.
     method OnFreshStream {args} {
         incr StreamSerial
         set OwnOwed 0
@@ -585,7 +580,7 @@ tacky::type tacky_muc {
         array unset AbsentAsked *
         # What a pending join heard of the room was the old session's (the
         # occupants shown it, a stay of ours it saw): the join's answer on
-        # this one brings its own (since 1.2.10).
+        # this one brings its own.
         foreach roomJid [array names Rooms] {
             if {[dict get $Rooms($roomJid) joined]} continue
             $self TellFailedJoin $roomJid
@@ -615,8 +610,7 @@ tacky::type tacky_muc {
             # A private message (room@service/nick) is its room's too: held
             # for the room's self-presence as its groupchat is, or, for a
             # room this session is not joining again, sent once we are in
-            # it (PmGate; before 1.3.0 it went at once, keyed by its full
-            # JID, and a room refused it as from outside: interop #52).
+            # it (PmGate), never at once as from outside the room.
             set to [xsearch $node -get @to]
             set room [jid norm [jid bare $to]]
             set pm [expr {[jid resource $to] ne ""}]
@@ -770,7 +764,7 @@ tacky::type tacky_muc {
     # private message goes through the gate either way (ReplayPm): at the
     # self-presence it is written at once, after the lapse it waits for
     # the join or fails with it, never written to a room that does not
-    # have us (interop #52 after 1.3.0-rc6).
+    # have us.
     method FlushHeldSends {room} {
         tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
         dict unset HeldSendTimers $room
@@ -790,10 +784,8 @@ tacky::type tacky_muc {
     # the room gone: not a stay of ours ending, which bookmarks rejoins):
     # the old session's private messages held for its
     # self-presence fail now, not-in-room with the refusal's words (message
-    # PmDropped), and leave the queue. Kept, one stayed pending with no
-    # word, was written beside a retry's own copy at the next 110, or to
-    # the room unjoined when HeldSendMs lapsed (interop #52 after
-    # 1.3.0-rc6). The room's groupchat lines stay held as before.
+    # PmDropped), and leave the queue. The room's groupchat lines stay
+    # held.
     method FailHeldPms {room text} {
         if {![info exists HeldSends($room)]} return
         set keep {}
@@ -902,8 +894,7 @@ tacky::type tacky_muc {
     # The pings wait until what the server replays behind <resumed/> is read
     # (the stanzas of that read are dispatched before the loop is idle): a
     # room that put us out while we were away says so there (Prosody
-    # replays the 307 at once), and a room we are out of is not pinged
-    # (interop issue 1, M10).
+    # replays the 307 at once), and a room we are out of is not pinged.
     method OnResumed {args} {
         $self SetJoinClock live
         $self GapClosed
@@ -1013,7 +1004,7 @@ tacky::type tacky_muc {
     # and go out when the link returned, one per room per retry, ahead of
     # the user's sends, and say nothing of the room -- a fresh session
     # settles the rooms itself (OnFreshStream) and a resumed one pings
-    # them (OnResumed). The review of 2026-11-07, A-M1.
+    # them (OnResumed).
     method PingTick {} {
         set PingTimer ""
         set now [tacky::clock milliseconds]
@@ -1173,7 +1164,7 @@ tacky::type tacky_muc {
         if {[dict getdef $Rooms($roomJid) await 0]} {
             dict set Rooms($roomJid) await 0
             # Left while the answer was awaited: the presence the join held
-            # back does not go out after the leave (since 1.2.10).
+            # back does not go out after the leave.
             if {[dict get $Rooms($roomJid) leaving]} {
                 jlog inform "$roomJid: left before the join went out; not sent"
                 $self EndLeftJoin $roomJid
@@ -1229,9 +1220,8 @@ tacky::type tacky_muc {
     # The room's disco#info answered with an error or timed out: asked
     # again, InfoRetryMs apart, while we stay in the room and it has not
     # answered (what it vouches for waits on it: TrustsOccupantId). The
-    # waits grow to half an hour, about 45 minutes in all (RV26 M6: two
-    # tries, 35 s, left a stay that never trusted ids after a slow
-    # answer). item-not-found and gone are a room the join creates (asked
+    # waits grow to half an hour, about 45 minutes in all. item-not-found
+    # and gone are a room the join creates (asked
     # again once in) or none at all.
     typevariable InfoRetryMs {5000 30000 120000 600000 1800000}
     variable InfoRetryTimers -array {}
@@ -1284,7 +1274,7 @@ tacky::type tacky_muc {
 
     # A join's disco#info said the JID is a user's account: the join is
     # given up and the JID is no room for this session, so its messages
-    # stay in its own chat (since 1.2.10). A join presence that went out
+    # stay in its own chat. A join presence that went out
     # is taken back.
     method NotARoom {roomJid} {
         jlog warn "$roomJid: its disco#info names a user's account, not a room; the join is given up"
@@ -1924,7 +1914,7 @@ tacky::type tacky_muc {
     method join {args} {
         array set opts {-nick "" -password "" -history {} -command "" -onerror ""}
         array set opts $args
-        # An anonymous account's nick (account add -nick, since 1.3.0-rc1)
+        # An anonymous account's nick (account add -nick)
         # is every join's when the host names none.
         if {$opts(-nick) eq "" && ![catch {$client cget -nick} n]} { set opts(-nick) $n }
         set opts(-onerror) [tacky_onerror $client muc join $opts(-command) $opts(-onerror)]
@@ -1948,17 +1938,16 @@ tacky::type tacky_muc {
             return
         }
 
-        # A MUX channel with requirements (mux-0 7.1, since 1.3.0-rc1:
-        # an MLS text channel) has no XEP-0045 face: never joined as a
+        # A MUX channel with requirements (mux-0 7.1: an MLS text channel)
+        # has no XEP-0045 face: never joined as a
         # room. An MLS channel is mls channel_join's.
         if {[$client has mux] && ![catch {$client mux NoMucFace $opts(-jid)} nf] && $nf} {
             set missing [$client mux Missing $opts(-jid)]
             # An MLS channel this client can use: its group joined instead
             # (a bookmark with autojoin, a host's Join on the channel's
-            # row, another device's bookmark). It was refused here as
-            # not-acceptable, which every host reads as a nick the room
-            # would not take: "change your nickname", and a Join that only
-            # wrote the bookmark again (lane MC, 2026-11-27, js and iOS).
+            # row, another device's bookmark), never refused here as
+            # not-acceptable, which every host reads as a nick the room would not
+            # take.
             if {![llength $missing] && [$client has mls]} {
                 jlog inform "muc join: $opts(-jid) is an MLS channel: its group is joined (mls channel_join), not the room"
                 catch {$client bookmarks ForgetRoomState $opts(-jid)}
@@ -1978,12 +1967,11 @@ tacky::type tacky_muc {
             return
         }
 
-        # A roster contact is no room (interop #29 wave 3, 0158/0463: a
-        # `muc join` on a contact's bare JID by mistake made the contact a
-        # room for the session, its messages filed under a full-JID chat):
-        # refused unless it is bookmarked as one, or a room we are in or
-        # joining already. One not in the roster is caught by its
-        # disco#info (OnRoomInfo, NotARoom). Since 1.2.10.
+        # A roster contact is no room (a `muc join` on a contact's bare JID by
+        # mistake would make the contact a room for the session, its messages
+        # filed under a full-JID chat): refused unless it is bookmarked as
+        # one, or a room we are in or joining already. One not in the roster
+        # is caught by its disco#info (OnRoomInfo, NotARoom).
         if {!$JoiningHidden && ![info exists Rooms($opts(-jid))]
                 && [$self IsContactNotRoom $opts(-jid)]} {
             jlog warn "muc join: $opts(-jid) is a contact in the roster, not a room; not joined"
@@ -2002,7 +1990,7 @@ tacky::type tacky_muc {
             error "muc JoinHidden: $opts(-jid) is a room we are in or joining"
         }
 
-        # A room we are in already (since 1.2.8). Under the same nick there
+        # A room we are in already. Under the same nick there
         # is nothing to ask: a second join would make the room resend every
         # occupant (XEP-0045 7.2: a resynchronisation) and the host hear
         # <Joined> twice; the join is answered as done. Under another nick
@@ -2041,7 +2029,7 @@ tacky::type tacky_muc {
 
         # A stay still counted (joined: a leave of ours unanswered, a stream
         # gone) is over now: the host heard <Joined> for it and hears it
-        # end before this join's (since 1.2.8).
+        # end before this join's.
         if {[info exists Rooms($opts(-jid))] && [dict get $Rooms($opts(-jid)) joined]} {
             $self emit muc <Left> -jid $opts(-jid) -nick [dict get $Rooms($opts(-jid)) nick] \
                 -involuntary [expr {![dict get $Rooms($opts(-jid)) leaving]}] -codes {}
@@ -2051,7 +2039,7 @@ tacky::type tacky_muc {
         # replaced has heard of stay: the room sends them only ahead of
         # taking us in, and should it take that join, it reads this one,
         # from an occupant, as a nick change, which brings no roster
-        # (since 1.2.10). A stale stay's end drops them (OnUnavailable).
+        # A stale stay's end drops them (OnUnavailable).
         set kept [dict create]
         set keptTold 0
         if {[info exists Rooms($opts(-jid))] && ![dict get $Rooms($opts(-jid)) joined]} {
@@ -2117,10 +2105,10 @@ tacky::type tacky_muc {
     # item-not-found or gone is not joined: a join presence to a room that
     # does not exist creates it, so a destroyed room with a bookmark left
     # behind would come back, empty and with the server's defaults, on every
-    # sign-in (interop issue 1, comment 1015). The join is answered as
+    # sign-in. The join is answered as
     # failed, <Gone> and <Error> say why, and the bookmark is left as it is.
     # Any other answer (the room there, a timeout, a server that does not
-    # answer disco#info) joins as before. `join` itself, the user's, still
+    # answer disco#info) joins. `join` itself, the user's, still
     # creates a room that is not there: that is how rooms are made.
     method JoinIfExists {args} {
         set JoiningExisting 1
@@ -2163,7 +2151,7 @@ tacky::type tacky_muc {
         set own [$self OwnChildren $roomJid 0]
         dict set Rooms($roomJid) sent $own
         # An anonymous account says it is a guest, for a MUX channel joined
-        # as a MUC room (mux-0.md 8.1, since 1.3.0-rc1); another room
+        # as a MUC room (mux-0.md 8.1); another room
         # ignores the element.
         set guest_ ""
         catch {set guest_ [$client GuestMark]}
@@ -2257,8 +2245,7 @@ tacky::type tacky_muc {
     # id (message.tcl DoMucCatchup), and the history the room replays
     # otherwise -- 20 messages by default, the same ones at every join, up
     # to 50 KB each in a room whose messages carry an OMEMO header for 139
-    # devices -- is what the archive page brings again (the user,
-    # 2026-11-06). A room not read yet keeps the history: its first join's
+    # devices -- is what the archive page brings again. A room not read yet keeps the history: its first join's
     # page stores it, and a room whose messages no archive holds is told
     # only this way.
     # The history a join of a room read from its archive asks for
@@ -2267,8 +2254,8 @@ tacky::type tacky_muc {
     # its newest stored row, less RoomHistoryMarginS for the two clocks
     # (XEP-0045 §7.2.13, `seconds`: counted on the room's own clock from
     # now, so ours only measures the absence). A room whose owner turned
-    # archiving off, or whose archive was never said to be there, kept
-    # nothing of an absence with no history asked (RVL-TCL M3).
+    # archiving off, or whose archive was never said to be there, would
+    # keep nothing of an absence with no history asked.
     method ReadRoomHistory {roomJid} {
         if {[$self ArchivesNow $roomJid]} { return {maxstanzas 0} }
         set newest ""
@@ -2285,10 +2272,9 @@ tacky::type tacky_muc {
     # cannot tell.
     # A room that says so is joined with no history even before its
     # archive was read here: Prosody stamps a join's history to the
-    # second and its archive to the microsecond, so the two together
-    # filed the same rows twice at two precisions and a read point put at
-    # one left the older rows unread (integration/test_tier_keep.tcl on
-    # Prosody, 2026-11-07).
+    # second and its archive to the microsecond, so the two together would
+    # file the same rows twice at two precisions
+    # (integration/test_tier_keep.tcl on Prosody).
     method ArchivesNow {roomJid} {
         set info [$self InfoOf $roomJid]
         if {[dict get $info fetched]} { return [expr {"urn:xmpp:mam:2" in [dict get $info features]}] }
@@ -2449,7 +2435,7 @@ tacky::type tacky_muc {
             $self EndLeftJoin $roomJid
             return
         }
-        # Asked once more before giving up (since 1.2.8): a room may drop a
+        # Asked once more before giving up: a room may drop a
         # join outright -- ejabberd's temporary room, its last occupant just
         # gone, loses one queued for it (the rigs, test_muc_server_joins) --
         # and a join presence repeated is at worst a resynchronisation.
@@ -2528,7 +2514,7 @@ tacky::type tacky_muc {
     # A new nick carries what our presence there carries (show, status,
     # the extensions modules set).
     #
-    # Since 1.2.8 only a room we are in is written to. A presence without
+    # Only a room we are in is written to. A presence without
     # <x/> to a room that has not got us is no nick change: Prosody refuses
     # it item-not-found, which reads as the pending join's refusal; ejabberd
     # takes it for a join behind our back (groupchat 1.0, XEP-0045 7.2.20).
@@ -2555,7 +2541,7 @@ tacky::type tacky_muc {
 
     # Kept, so a module's extension (SetPresenceExtension) sent later
     # carries it too. With neither -show nor -status the room's own is
-    # dropped: it follows our presence again (since 1.3.0).
+    # dropped: it follows our presence again.
     method status {args} {
         set custom [expr {[dict exists $args -show] || [dict exists $args -status]}]
         array set opts {-show "" -status ""}
@@ -2577,7 +2563,7 @@ tacky::type tacky_muc {
     # Our presence to a room we are in, as it stands. One whose nick change
     # the room has not answered yet waits for the answer (NickSettled):
     # sent to the old nick, the room would read it as a change back to it;
-    # to the new one, as that change asked again (since 1.2.10).
+    # to the new one, as that change asked again.
     method SendOwn {roomJid} {
         if {[dict get $Rooms($roomJid) nickTo] ne ""} {
             dict set Rooms($roomJid) owed 1
@@ -2644,7 +2630,7 @@ tacky::type tacky_muc {
     # Our presence changed (presence <Own>), our caps did (<DiscoChanged>
     # of the entity itself) or `room_presence_status` was set: every room
     # hears it once the turn is over. A change of our XEP-0319 idle time
-    # alone waits OwnIdleMs (RV26 M3): every room rebroadcasts our presence
+    # alone waits OwnIdleMs: every room rebroadcasts our presence
     # to all its occupants, and a host marks us idle at each switch to the
     # background and active at the next touch, so an app switch back within
     # it sends the rooms nothing, and a run of them one presence a room.
@@ -2996,9 +2982,7 @@ tacky::type tacky_muc {
     }
 
     # A private message to an occupant, as `message send` to its
-    # room/nick chat (since 1.3.0, after rc5; before, a bare stanza with
-    # no id and no row, so a room's refusal reached the host as nothing,
-    # interop #52): a row, the room's gate (PmGate), a refusal on the
+    # room/nick chat: a row, the room's gate (PmGate), a refusal on the
     # row. A client without the message module writes the stanza as it
     # was.
     method pm {args} {
@@ -3020,7 +3004,7 @@ tacky::type tacky_muc {
     # since a stream that was not resumed -- has role none and is refused
     # forbidden "You are not allowed to send private messages" however the
     # room is set, while another device of the account in the room sends
-    # fine (interop #52). So message.tcl asks here before a PM goes
+    # fine. So message.tcl asks here before a PM goes
     # (WriteOrFail), and is answered:
     #   go      in the room on this stream (a group call's hidden stay
     #           too), or no live stream (the session queues it, and a
@@ -3039,7 +3023,6 @@ tacky::type tacky_muc {
     #           goes ($onOk: the server answers, and message.tcl matches
     #           its refusal to the row by our id)
     #   refuse  we are on our way out of the room
-    # (since 1.3.0; PastStay and PmProbe after 1.3.0-rc5, interop #52).
     method PmGate {roomJid onOk onFail} {
         if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return go }
         if {[catch {$client conn connected_since} since] || $since == 0} { return go }
@@ -3220,8 +3203,7 @@ tacky::type tacky_muc {
         }
         # A MUX room or channel (mux-0 §5.3) lets in whoever brings a
         # token of it and nobody else: a private room's channels answer a
-        # stranger item-not-found ("No such room", the user's friend on
-        # 0.9.0-beta12 invited to an MLS channel with no token). An
+        # stranger item-not-found ("No such room"). An
         # invitation to one without a password carries a single-use token
         # made for it here, scoped to the channel when it is one; the
         # invitee's accept_invite redeems it by the room's native join and
@@ -3257,7 +3239,7 @@ tacky::type tacky_muc {
         if {$opts(-reason) ne ""} { lappend attrs -reason $opts(-reason) }
         if {$opts(-continue)} { lappend attrs -continue true }
         if {$opts(-thread) ne ""} { lappend attrs -thread $opts(-thread) }
-        # Since 1.2.8 with a body for a client that knows no XEP-0249 (and
+        # With a body for a client that knows no XEP-0249 (and
         # so an archive and an offline store keep it; Conversations and
         # Gajim send none), worded as a server words the invitation it
         # relays, never with the password, and marked an XEP-0428 fallback
@@ -3330,8 +3312,7 @@ tacky::type tacky_muc {
             # A MUX room or channel (known, or a channel's shape: room.chan@
             # service) is no XEP-0045 room to bookmark blindly: a private
             # room's channel answers a non-member "No such room", and the
-            # bookmark was dropped again at once (the user's friend on
-            # 0.9.0-beta12, invited with no token). Its room's native join
+            # bookmark would be dropped again at once. Its room's native join
             # first; then the channel.
             if {[$client has mux] && ([$self MuxShaped $room]
                     || (![catch {$client mux ChannelOf $room} ch] && $ch ne ""))} {
@@ -3393,7 +3374,7 @@ tacky::type tacky_muc {
             return
         }
         # An invitation to a MUX channel with requirements (an MLS channel,
-        # since 1.3.0-rc1: no XEP-0045 face): the room's native join with
+        # with no XEP-0045 face): the room's native join with
         # the token and the channel subscribed, then this device's own
         # external commit into its group (mls channel_join). Nobody is
         # added to an MLS channel otherwise.
@@ -3490,7 +3471,7 @@ tacky::type tacky_muc {
     # The join an accepted invite started was refused for good (not a
     # passing condition): its bookmark goes back to what it was, none for
     # a room it made, so the room is not joined again at every connect
-    # and the invite reads pending again (interop issue 1, M22).
+    # and the invite reads pending again.
     method UndoAcceptedInvite {roomJid stanza} {
         if {![info exists AcceptedInvites($roomJid)]} return
         set err [stanza_error $stanza]
@@ -3523,7 +3504,7 @@ tacky::type tacky_muc {
         set invite [dict get $row invite]
         set relayed [string match {*\?join} $chatJid]
         # The inviter as the room named it (ParseInvite's decline_to: an
-        # occupant JID kept whole); a row stored before 1.2.0 has only the
+        # occupant JID kept whole); an older row has only the
         # bare `inviter`, which for an occupant was the room's own JID and
         # names nobody to tell.
         set to [dict getdef $invite decline_to [dict getdef $invite inviter ""]]
@@ -4021,9 +4002,8 @@ tacky::type tacky_muc {
     # has not answered -- an <occupant-id/> is the sender's own word, and
     # taking it would let one occupant pass for another (an edit, a
     # reaction, our own message); XEP-0421 §7 says it MUST be ignored. From
-    # 1.2.9 to 1.2.25 an id on our own self-presence stood in for the
-    # answer while it was out (we never put one there ourselves); the
-    # protocol audit of 2026-11-19 (PA1 #10) holds to the letter instead.
+    # An id on our own self-presence does not stand in for the answer
+    # while it is out.
     # The answer is asked before the join presence (`join`), so it is in
     # before the join's history on every server we know; one lost to an
     # error or a timeout is asked again (RoomInfoRetry), and what came
@@ -4092,7 +4072,7 @@ tacky::type tacky_muc {
     }
 
     # A leave of ours is out for the room: in it or joining it, we are on
-    # our way out (since 1.2.10).
+    # our way out.
     method IsLeaving {jid} {
         set jid [jid norm $jid]
         expr {[info exists Rooms($jid)] && [dict get $Rooms($jid) leaving]}
@@ -4426,7 +4406,7 @@ tacky::type tacky_muc {
     # The real bare JID behind a room message's sender (room/$nick, the
     # message's occupant id $occId as the row keeps it: one the room
     # vouched for), for a judgement about the person -- file.tcl's
-    # auto-download gate, since 1.3.0-beta6. By the occupant id when the
+    # auto-download gate. By the occupant id when the
     # message carried one: the real JID learnt for it (LearnOccupant), else
     # the occupant here now under that id where the room vouches for ids;
     # without an id, the occupant here now under the nick. "" when the room
@@ -4544,9 +4524,9 @@ tacky::type tacky_muc {
 
     # Someone known by nick alone (no real JID, no occupant id: a
     # semi-anonymous room without XEP-0421, seen leaving or named by a
-    # list) and not seen for AbsentNickDays is dropped (RV18 M6): nothing
-    # else ever tells us that nick is no longer anyone's, and each nick a
-    # leaver once used stayed for good. 1 when one went.
+    # list) and not seen for AbsentNickDays is dropped: nothing else ever
+    # tells us that nick is no longer anyone's, and each nick a leaver
+    # once used would stay for good. 1 when one went.
     typevariable AbsentNickDays 30
     method AbsentExpire {roomJid} {
         if {![info exists Absent($roomJid)]} { return 0 }
@@ -4654,7 +4634,7 @@ tacky::type tacky_muc {
 
     # The room is gone for us (destroyed, or its bookmark removed with the
     # room left: bookmarks remove): its people go from memory and the
-    # store (RV26 M5).
+    # store.
     method ForgetPeople {roomJid} {
         set roomJid [jid norm $roomJid]
         if {[info exists AbsentSaveDue($roomJid)]} {
@@ -4681,7 +4661,7 @@ tacky::type tacky_muc {
 
     # In a room that no longer shows us real JIDs (we lost moderator,
     # admin or owner, or it refused us its lists), the real JIDs learnt
-    # while it did go from its people (RV26 M5): each entry keeps its nick
+    # while it did go from its people: each entry keeps its nick
     # and occupant id, and one with neither goes.
     method AbsentHideJids {roomJid} {
         set roster [$self AbsentOf $roomJid]
@@ -4747,9 +4727,8 @@ tacky::type tacky_muc {
         return [$self WithPersonFields $roomJid $real $p]
     }
 
-    # What to call someone absent (since 1.3.0; the user, 2026-11-24, of
-    # an offline member shown by address alone: "I surely know who
-    # bmt@another.im is"): the roster's name for their real JID, else the
+    # What to call someone absent: the roster's name for their real JID,
+    # else the
     # nick the room knows them by (a list, the subscribers, their last stay
     # or their messages), else the nick they publish or carried (XEP-0172,
     # nick Name), else their cached vCard's full name or nickname; "" when
@@ -4797,7 +4776,7 @@ tacky::type tacky_muc {
     # most SendersMax senders; our own rows are not.
     # The rows' {nick occupantId} pairs, kept per room until a row is
     # stored in its chat or it is cleared (OnStoreInserted), so a `people` call in an open
-    # room does not scan SendersRows rows each time (RV26 L14).
+    # room does not scan SendersRows rows each time.
     variable SendersCache -array {}
 
     method OnStoreInserted {args} {
@@ -5173,7 +5152,7 @@ tacky::type tacky_muc {
         # to retry nor a refusal for the host, which reads not-acceptable
         # as a nick the room would not take: the join is dropped and the
         # channel's group joined instead, when every feature named is
-        # ours (lane MC, 2026-11-27).
+        # ours.
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
                 && [$self MlsChannelRefusal $stanza]} {
             jlog inform "muc: $roomJid refused the join as an MLS channel: its group is joined instead"
@@ -5192,7 +5171,7 @@ tacky::type tacky_muc {
         }
 
         # A room we think we are in answering a presence of ours
-        # item-not-found does not have us (since 1.2.8): Prosody 13 says so
+        # item-not-found does not have us: Prosody 13 says so
         # to a non-occupant ("You are not currently connected to this
         # chat"), ejabberd for a room that is not running. Out, as a room
         # that put us out (bookmarks rejoins an autojoin room); a `join`
@@ -5288,7 +5267,7 @@ tacky::type tacky_muc {
 
     method OnSelfPresence {roomJid nick stanza mucX codes} {
         # While a join is pending, a self-presence under another nick than
-        # the join's is no answer to it (since 1.2.8): it belongs to an
+        # the join's is no answer to it: it belongs to an
         # earlier join or stay of ours -- a join given up, one superseded --
         # whose answers come late. A nick the room gave us says 210.
         # Prosody 13 and ejabberd 26.09 put the join presence's id on the
@@ -5483,7 +5462,7 @@ tacky::type tacky_muc {
         # once the room has us under it: while a join is pending, one with
         # no status code is the occupant there before us (Prosody 13's "you
         # are joining pre-existing session", our other device's nick), not
-        # us (since 1.2.10).
+        # us.
         set isSelf [expr {110 in $codes
             || ($nick eq [dict get $Rooms($roomJid) nick]
                 && ([dict get $Rooms($roomJid) joined] || [llength $codes]))}]
@@ -5494,7 +5473,7 @@ tacky::type tacky_muc {
 
         # About us under another nick than a pending join's, or the echo of
         # a leave of ours (its id): an earlier join's or stay's end, come
-        # late (since 1.2.8). The join stands -- also on the room's destruction
+        # late. The join stands -- also on the room's destruction
         # told to that nick: the room ended the stay before it read the join
         # (else the join, from an occupant, renames it), and answers the
         # join on its own: a room made anew, or a refusal.
@@ -5506,8 +5485,7 @@ tacky::type tacky_muc {
         # shutting down (332), which answer no join behind them: a room
         # answers a join with the roster and our presence in one go, and
         # refuses one with an error, so a removal of us before that answer
-        # (a kick, a ban, membership revoked) ends an earlier stay (since
-        # 1.2.10).
+        # (a kick, a ban, membership revoked) ends an earlier stay.
         if {110 in $codes && ![dict get $Rooms($roomJid) joined]
                 && ($nick ne [dict get $Rooms($roomJid) nick]
                     || [string match ml* [xsearch $stanza -get @id]]
@@ -5614,7 +5592,7 @@ tacky::type tacky_muc {
         set QuietPeople [expr {![info exists Hidden($roomJid)]
             && [$self NoteLeave $roomJid $nick $prev $occupant $codes]}]
         # A listener's error must not leave every room's <PeopleChanged>
-        # silenced (RV26 L12).
+        # silenced.
         try {
             $self emit muc <Unavailable> \
                 -jid $roomJid -nick $nick -reason $reason -codes $codes \
@@ -5719,7 +5697,7 @@ tacky::type tacky_muc {
                 # a conference's invitation comes as a request for the host
                 # to accept or decline. Anything else meets the rule.
                 set inviter [xsearch [lindex $inviteNodes 0] -get @from]
-                # Since 1.2.6: one more from a room whose request is still
+                # One more from a room whose request is still
                 # pending (its row neither accepted nor declined) is that
                 # request again, no new row and no new <Invite>.
                 if {([$self IsContact $inviter] || [$self NamesOccupant $from $inviter])
@@ -5731,7 +5709,7 @@ tacky::type tacky_muc {
                     $self VetInvite [jid norm $from] $stanza $mucX
                     return 1
                 }
-                # Since 1.2.6 (interop vm/batch-2 C): an inviter the room
+                # An inviter the room
                 # names by its own occupant JID (room/nick), as a
                 # semi-anonymous room relays a member's invitation (Prosody),
                 # is asked of the room the same way and comes as a request,
@@ -5834,33 +5812,30 @@ tacky::type tacky_muc {
             # the room's own, with nothing to say, is not.
             set hasBody [expr {$bodyText ne ""
                 || ($nick ne "" && [HasBody $stanza])}]
-            # Since 1.1.5, an occupant's bodyless content: a XEP-0447 share
-            # (an album's announcement, anotherim-desktop's), its sources or
-            # anything else attached to an earlier message (XEP-0367); since
-            # 1.1.9 a XEP-0466 timer negotiation (ephemeral.tcl, through
-            # Classify); since 1.2.0 a XEP-0491 app's update or realtime data
-            # (webxdc.tcl, through Classify). (A poll's vote, https://ns.another.im/poll/0
-            # until 1.2.0, is a reaction since.)
+            # An occupant's bodyless content: a XEP-0447 share (an album's
+            # announcement, anotherim-desktop's), its sources or anything else
+            # attached to an earlier message (XEP-0367); a XEP-0466 timer
+            # negotiation (ephemeral.tcl, through Classify); a XEP-0491 app's
+            # update or realtime data (webxdc.tcl, through Classify). (A poll's
+            # vote is a reaction.)
             set hasContent [expr {$nick ne "" && (
                 [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] > 0
                 || [llength [xsearch $stanza attach-to -ns urn:xmpp:message-attaching:1]] > 0
                 || [llength [xsearch $stanza ephemeral -ns urn:xmpp:ephemeral:0]] > 0
                 || [llength [xsearch $stanza x -ns urn:xmpp:webxdc:0]] > 0
                 || [llength [xsearch $stanza data -ns urn:xmpp:webxdc:0]] > 0)}]
-            # Since 1.1.14, an occupant's XEP-0333 `displayed` marker: how
+            # An occupant's XEP-0333 `displayed` marker: how
             # far they read (message.tcl RoomMarker, chat_reader).
             set hasMarker [expr {$nick ne "" && [llength \
                 [xsearch $stanza displayed -ns urn:xmpp:chat-markers:0]] > 0}]
             # An MLS message of the room (mls.tcl): a commit has no body.
             set hasMls [expr {[llength [xsearch $stanza mls -ns https://ns.another.im/mls/0]] > 0}]
-            # Since 1.3.0, an occupant's shared pin marker (https://ns.another.im/pin/0,
-            # chats.tcl), which has no body since then (pin-0.md): Classify
-            # gives it to chats or drops it. Before 1.3.0 it went with its
-            # fallback body, and a reader of 1.2.x drops the bodiless one
-            # live here (it takes it from the room's archive).
+            # An occupant's shared pin marker (https://ns.another.im/pin/0,
+            # chats.tcl), which has no body (pin-0.md): Classify gives it to chats
+            # or drops it.
             set hasPin [expr {$nick ne "" && [llength \
                 [xsearch $stanza pin -ns https://ns.another.im/pin/0]] > 0}]
-            # Since 1.3.0-rc4, a MUX room's membership event, from the
+            # A MUX room's membership event, from the
             # member's occupant JID (MuxMembership says whose it is).
             set hasMux [expr {$nick ne "" && [llength \
                 [xsearch $stanza event -ns https://ns.another.im/mux/0]] > 0}]
@@ -5893,10 +5868,9 @@ tacky::type tacky_muc {
                 # An OMEMO private message is omemo's (its OnMessage reads
                 # it as the occupant's, through the sessions of the 1:1
                 # chat), whatever body stands beside its ciphertext: every
-                # OMEMO message carries XEP-0384's fallback body now, so a
-                # body is no longer the sign of a plaintext PM, and taking
-                # one here filed the fallback text as the message and left
-                # the ciphertext for the archive path.
+                # OMEMO message carries XEP-0384's fallback body, so a body is not the
+                # sign of a plaintext PM, and taking one here would file the fallback
+                # text as the message and leave the ciphertext for the archive path.
                 if {[$client omemo FindEncrypted $stanza] ne ""} { return 0 }
                 set nick [jid resource $from]
                 if {[HasBody $stanza]} {
@@ -5908,7 +5882,7 @@ tacky::type tacky_muc {
 
         # The room's own notice of an affiliation change, sent as a normal
         # message (see the groupchat case above); Prosody 13 marks a ban's
-        # with 301 (since 1.3.0 taken too). 101 is ours, below.
+        # with 301 (taken too). 101 is ours, below.
         if {$fromRoom && $mucX ne ""} {
             set noticeRoom [jid norm $from]
             if {[info exists Rooms($noticeRoom)] && [dict get $Rooms($noticeRoom) joined]
@@ -6052,7 +6026,7 @@ tacky::type tacky_muc {
         }
     }
 
-    # Since 1.2.6: a relayed invitation the account archive kept while we
+    # A relayed invitation the account archive kept while we
     # were away, from a room we neither know nor admit (message.tcl
     # CatchupPage), where live would have asked the room (one naming a
     # contact, or the room's own occupant): 1 when it is taken here -- the
@@ -6804,9 +6778,9 @@ tacky::type tacky_muc {
     # A subscribed room's message that came before the room's disco#info
     # answered waits for it: until then the room vouches for no occupant
     # id (TrustsOccupantId), and the first message after a subscription
-    # was filed with none, so its author's correction, reaction or
-    # retraction under the id the next one carried matched nobody (interop
-    # #29 B7-8). $cmd runs once the answer is in, whatever it says (or the
+    # would be filed with none, so its author's correction, reaction or
+    # retraction under the id the next one carried would match nobody.
+    # $cmd runs once the answer is in, whatever it says (or the
     # stream is gone); 1 when held, 0 when there is nothing to wait for.
     method HoldForSubRoomInfo {room cmd} {
         if {![info exists SubInfoPending($room)]} { return 0 }
@@ -7188,7 +7162,7 @@ tacky::type tacky_muc {
     # write the same notice; so in a room we are in, such a notice is
     # checked with a self-ping (XEP-0410), whose answer the room alone
     # gives, rather than taken at its word. A join not yet echoed has
-    # nothing to ping and gives up as before.
+    # nothing to ping and gives up.
     method OnRoomError {roomJid stanza {fromOccupant 0}} {
         $self FailRoomSend $roomJid $stanza $fromOccupant
         set mucX [lindex [xsearch $stanza x \
@@ -7226,17 +7200,13 @@ tacky::type tacky_muc {
     # room/nick is that occupant's word (a service relaying an occupant's
     # own errors lets any of them write one, and every occupant saw our
     # message's id), and fails only our private message to that nick, the
-    # room/nick chat's row with that id (the audit of 2026-11-02, W2-1).
+    # room/nick chat's row with that id.
     method FailRoomSend {roomJid stanza {fromOccupant 0}} {
         set id [xsearch $stanza -get @id]
         if {$id eq ""} return
         # A private message of ours the room refused is failed whether we
         # are in the room or not (message PmBounced, by our id): it is no
-        # replayed groupchat the room took a first copy of. Before, one
-        # refused while the fresh session was joining again (the old
-        # stay's <Left>, the new <Joining>) was left as it was, and the
-        # server's ack or the archive's copy then had it sent (interop
-        # #52, after 1.3.0-rc5).
+        # replayed groupchat the room took a first copy of.
         set nick [expr {$fromOccupant ? [jid resource [xsearch $stanza -get @from]] : ""}]
         if {[$client has message]
                 && ![catch {$client message PmBounced $roomJid $nick $stanza} took] && $took} return
@@ -7560,7 +7530,7 @@ tacky::type tacky_muc {
     # Nothing is advertised; a room without the feature sees no <mav/>. A
     # room followed through MUC/Sub alone is remembered from its disco#info
     # too, and its kept version moves on from the changes MUC/Sub relays
-    # (MavFollowed, since 1.3.0).
+    # (MavFollowed).
 
     method MavGet {roomJid} {
         set v ""
@@ -7648,7 +7618,7 @@ tacky::type tacky_muc {
         return $answer
     }
 
-    # Since 1.3.0: a room we follow through MUC/Sub without being in it (no
+    # A room we follow through MUC/Sub without being in it (no
     # join under way either) moves the version kept from an earlier join
     # on with each change MUC/Sub relays stamped since our version (§5.2.2,
     # the broadcast to those not in the room), so the next join asks for

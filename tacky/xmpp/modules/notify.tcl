@@ -34,7 +34,7 @@
 #                                         ShouldNotify's precedence applied)
 #   notify set -chat J ?-muted B? ?-mentions B? ?-quiet B? ?-until ""|never|<epoch>?
 #
-# Quiet (since 1.3.0, libtacky#57): a chat that is not muted may be quiet,
+# Quiet (since 1.3.0): a chat that is not muted may be quiet,
 # every message still told of but with no sound: its <Notify> says -quiet
 # 1, unless the message mentions us, which rings as ever. A mute ends it
 # (a muted chat is never quiet); a room's timed mute over a quiet room
@@ -339,7 +339,7 @@ tacky::type tacky_notify {
                 && [dict get $opts(-message) content type] eq "call"} return
         # Nor is a notice tacky wrote into the chat (message.tcl, "Notices"),
         # nor a network's service message (docs/protocol/service-0.md §4:
-        # "never unread, never notified"; interop C5).
+        # "never unread, never notified").
         if {[dict exists $opts(-message) content]
                 && [dict get $opts(-message) content type] in {omemo_session service muc_membership}} return
         # An OMEMO message this device cannot read, alone or a day's run of
@@ -362,7 +362,7 @@ tacky::type tacky_notify {
             && [dict getdef $opts(-message) silent 0]}]
         # The message's ids, for a host that also shows pushes: mod_apush's
         # summary names the same two (`id`, `archive_id`), so the one
-        # message is told of once (the user, 2026-10-28).
+        # message is told of once.
         $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
             from [dict get $opts(-message) from_jid] body $body silent $silent \
             quiet [$self QuietFor $opts(-jid) $mention] \

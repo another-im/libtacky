@@ -1,8 +1,6 @@
 # The redactions every log and trace goes through: jlog's lines and stanza
 # dumps (log_redact), and the traces tacky_bg and tacky_call report. Plain
-# text in, text out; nothing here knows a stanza. Sourced by tacky/xmpp/client/client.tcl; the
-# package tacky::redact (lib/libtacky) until 2026-10-07, when the front
-# end's own bgerror that needed it without backend went.
+# text in, text out; nothing here knows a stanza. Sourced by tacky/xmpp/client/client.tcl.
 namespace eval ::tacky::redact {
     # errorInfo prints the failing commands with their arguments; a method
     # handed a password, a PIN or a secret carries it as
@@ -12,17 +10,15 @@ namespace eval ::tacky::redact {
     # refresh_token, the PKCE secret is code_verifier, a registered
     # client's secret is client_secret (oauth_client_secret on the
     # account), the sign-in a host carries across a reload, verifier and
-    # all, is oauth_pending (oauth_begin's answer, oauth_finish's option,
-    # since 1.2.16), and `account
+    # all, is oauth_pending (oauth_begin's answer, oauth_finish's
+    # option), and `account
     # oauth_finish` gets the authorization code as -code, though not Tcl's
     # own `return -code error`), and `storage
     # unlock` the key and device key -- and, on a store split into two
-    # tiers (2026-10-20), the main tier's presence key K2 as -mainKey and
+    # tiers, the main tier's presence key K2 as -mainKey and
     # -mainDeviceKey, which with data.keys opens the DEK of every archive
     # and is what the split keeps off the device's readable files (`split`,
-    # `set_pin` and `set_device_key` take them too; until the review of
-    # 2026-10-20 they went into a trace in the clear beside a blanked
-    # -key) -- so all of them are
+    # `set_pin` and `set_device_key` take them too) -- so all of them are
     # blanked before a trace is logged or put on the front-end wire -- as
     # options, and as the JSON keys of a frame the embedded backend's
     # Tcl_EvalObjv puts into errorInfo whole. A message's text (`message
@@ -32,13 +28,13 @@ namespace eval ::tacky::redact {
     # braces or backslashes it holds. An account's proxy
     # (`socks5://user:pass@host:port`, account.tcl) and the route dict a
     # connection is handed as -proxy carry its login: blanked whole. So is
-    # `matrix backup_restore`'s -recovery_key (since 1.3.0): it opens every
+    # `matrix backup_restore`'s -recovery_key: it opens every
     # room key in the account's backup.
     variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|key|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc}
 }
 
 # The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6), of
-# an aescbc:// one (file.tcl: a XEP-0448 aes-256-cbc source, since 1.2.5) and
+# an aescbc:// one (file.tcl: a XEP-0448 aes-256-cbc source) and
 # of a Matrix file's mxc:// one (matrix.tcl: the fragment holds its key, iv
 # and hash), for
 # every log line, trace and debug view: the fragment is the file's iv and
@@ -81,7 +77,7 @@ proc ::tacky::redact::refusedRedirects {text} {
 # components, XEP-0401's `?roster;preauth=T;ibr=y` and `?register;preauth=T`,
 # a room's `?join;password=T`, an `ibr-token=`): each value becomes
 # `<redacted>`, up to the next `;`, `#`, `&`, space, quote or angle
-# bracket; the rest of the URI stays (audit 2026-11-02 W2-3).
+# bracket; the rest of the URI stays.
 proc ::tacky::redact::uriParams {text} {
     regsub -all -nocase {([?;](?:preauth|password|ibr-token)=)(?!<redacted>)[^;#&\s'"<>{}\\]+} \
         $text {\1<redacted>}
@@ -94,8 +90,7 @@ proc ::tacky::redact::uriParams {text} {
 # stays. A key word counts only as a whole list word (at the start, or
 # after a space or an opening brace) and only before a value of
 # MIN_KEY_WORD base64 characters or more, so `foreach k $list` or a `k`
-# inside another word is left as it is (audit 2026-11-02, F2's
-# "For other owners").
+# inside another word is left as it is.
 namespace eval ::tacky::redact {
     variable keyWords {session_key|k}
     variable MIN_KEY_WORD 16
@@ -157,9 +152,8 @@ proc ::tacky::redact::trace {text args} {
 # backslashes quoting the characters after them (`smiley\ :\}\ face`, how
 # `list` writes a value whose braces do not balance). Returns {end value}:
 # the index just past the word, and its text with the quoting undone. A
-# regular expression that allowed one level of braces (until 2026-10-02)
-# left the rest of a two-level body, or of a backslash-quoted one, in the
-# trace.
+# A regular expression allowing one level of braces would leave the
+# rest of a two-level body, or of a backslash-quoted one, in the trace.
 proc ::tacky::redact::word {text at} {
     set n [string length $text]
     set c [string index $text $at]

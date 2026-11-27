@@ -8,7 +8,7 @@
 #
 # Where the list is kept is read off the account's disco#info, which
 # pubsub.tcl asks for on every fresh session. An account last seen on PEP
-# fetches from PEP at once, as before; one last seen on private XML, or
+# fetches from PEP at once; one last seen on private XML, or
 # never seen, waits for the answer, so a server that has XEP-0402 now is
 # never asked for private XML. An answer that moves the list elsewhere
 # fetches it again from there, and a fetch from the store left behind is
@@ -66,7 +66,7 @@
 #     one every client applies; -category client -type phone (say) scopes
 #     it to that kind of client. -type needs -category. Republishes the
 #     bookmark like `item`; <advanced/> and every other child of <notify/>
-#     are kept. Since 1.2.4 a scoped value on a bookmark with no
+#     are kept. A scoped value on a bookmark with no
 #     attribute-free setting also writes that one, with the same value
 #     (XEP-0492 §3's fallback for every other client).
 # tacky bookmarks pin -acc $jid -jid $roomJid -pinned 0|1
@@ -89,7 +89,7 @@
 #     an empty list removes it. `get` answers it as each row's `groups`
 #     (the chat list's room row carries them). A gateway's room is told
 #     to its gateway when it announces the namespace (roster TellFolders).
-#     A room listed with no bookmark (an MLS channel, since 1.3.0) keeps
+#     A room listed with no bookmark (an MLS channel) keeps
 #     them in the account's private list instead (chatlist
 #     setLooseGroups, folders-0 section 3); a room not listed at all is
 #     refused; groups already as asked send nothing.
@@ -127,10 +127,10 @@ tacky::type tacky_bookmarks {
     # Rooms re-entered after being put out: room -> when (clock
     # milliseconds). One attempt per RejoinSpacingMs bounds a server that
     # keeps removing us; a removal sooner than that is re-entered once the
-    # spacing is up (RejoinLater: room -> its timer), never dropped. It was
-    # one per stream until 1.2.10, which the fresh stream's own rejoin of
-    # the old session's rooms used up: a room restarted later in that
-    # session (332) was never re-entered.
+    # spacing is up (RejoinLater: room -> its timer), never dropped: one
+    # per stream would be used up by the fresh stream's own rejoin of the
+    # old session's rooms, and a room restarted later in that session
+    # (332) never re-entered.
     variable mucRejoined {}
     variable RejoinLater {}
     typevariable RejoinSpacingMs 60000
@@ -140,14 +140,11 @@ tacky::type tacky_bookmarks {
     # step repeated) until the room takes us: room -> {n N timer T}. A
     # resumed stream keeps the timers (no <Disconnect>, no <Ready>), so a
     # PC whose session lives for days is not left out of a room for them;
-    # a fresh stream's AutojoinAll starts over. Until 1.2.18 a failed join
-    # stayed failed for the session: ejabberd's CAPTCHA limiter (a
-    # resource-constraint "Too many CAPTCHA requests" when an account's
-    # devices and subscribes ask more than captcha_limit a minute), a
-    # CAPTCHA that failed or expired (not-authorized), a room that did not
-    # answer -- and the account, following the room over MUC/Sub, sent to
-    # it and heard it as a subscriber only, while any device of its was not
-    # in it (r14, the report of 2026-11-18). Not retried: what the room
+    # a fresh stream's AutojoinAll starts over. Passing reasons:
+    # ejabberd's CAPTCHA limiter (a resource-constraint "Too many CAPTCHA
+    # requests" when an account's devices and subscribes ask more than
+    # captcha_limit a minute), a CAPTCHA that failed or expired
+    # (not-authorized), a room that did not answer. Not retried: what the room
     # decided (a ban, members only, a nick taken, a password it refused,
     # the room gone) -- JoinRetryFinal, of an error typed cancel or auth.
     variable JoinRetry {}
@@ -160,9 +157,8 @@ tacky::type tacky_bookmarks {
     # gateway, roster IfGateway) is no room on a MUC service: it is the
     # user's group on the other network, and the gateway answers for it by
     # the user's link there. Unlinked, or linked again and its groups not
-    # loaded yet, it said item-not-found of a group the user is in, and the
-    # room read as deleted for good until the app was restarted (libtacky
-    # #51). So an autojoin of a gateway's room refused for good -- any
+    # loaded yet, it says item-not-found of a group the user is in. So an
+    # autojoin of a gateway's room refused for good -- any
     # JoinRetryFinal condition -- is noted (GatewayFailed: room ->
     # condition), and one refused item-not-found or gone is joined again
     # after GatewayRetryMs (30 s, 2 min, 10 min; then no more until the
@@ -219,7 +215,7 @@ tacky::type tacky_bookmarks {
         $self CancelJoinRetries
         set AwaitInfo 1
         set FetchedFrom ""
-        # An anonymous account keeps no bookmarks (since 1.3.0-rc1).
+        # An anonymous account keeps no bookmarks.
         if {![catch {$client anonymous} anon] && $anon} {
             set AwaitInfo 0
             return
@@ -335,8 +331,8 @@ tacky::type tacky_bookmarks {
     # behind it (room -> {op seq command onerror}), the latest asked, a
     # newer one superseding it (its caller hears ""). A publish chain is up
     # to four round trips (pubsub.tcl publishPrivate), and a retract of the
-    # same room sent meanwhile reached the server before the chain's last
-    # publish, which put the item back (MongooseIM, 2026-11-07); a second
+    # same room sent meanwhile could reach the server before the chain's
+    # last publish, which would put the item back; a second
     # publish beside the first could land before the first's last step,
     # and a publish beside a retract before the retract, where the server
     # does not take one account's requests in order. A chain with a write
@@ -393,13 +389,13 @@ tacky::type tacky_bookmarks {
         return 1
     }
 
-    # A publish the server refused for good (since 1.2.13; interop #29
-    # c1753, 0048-2): the row goes back to what it was before the write
+    # A publish the server refused for good: the row goes back to what it
+    # was before the write
     # asked here (`item`'s Prior), none for a room that was new, and the
     # host hears <Changed> beside the refusal its -onerror gets. Left in
-    # place, the row went out again with the next whole-list write of
-    # private XML storage, refused again, or reached a later server that
-    # took it, a write the user had been told failed. Only the write the
+    # place, the row would go out again with the next whole-list write of
+    # private XML storage, refused again, or reach a later server that
+    # takes it, a write the user had been told failed. Only the write the
     # refusal answers, and only when nothing newer of the room waits.
     method Restore {jid seq} {
         if {![dict exists $Prior $jid] || [dict get $Prior $jid seq] ne $seq} return
@@ -580,8 +576,7 @@ tacky::type tacky_bookmarks {
 
         # A new bookmark takes the default nick; one another device
         # published without a nick keeps none (a join falls back to the
-        # default anyway), so republishing it adds nothing it lacked
-        # (interop issue 1, M16).
+        # default anyway), so republishing it adds nothing it lacked.
         if {$bm(nick) eq "" && !$existed} {
             set bm(nick) [$self default_nick]
         }
@@ -671,7 +666,7 @@ tacky::type tacky_bookmarks {
     method OnRetractResult {jid command onerror seq stanza} {
         $self Settled $jid $seq $stanza
         $self Done $jid $seq
-        # item-not-found is the removal done (since 1.2.1): the item is not
+        # item-not-found is the removal done: the item is not
         # there, because a publish chain the remove cut short never put it
         # on the server (Openfire) or another device removed it first.
         if {[xsearch $stanza -get @type] ne "error"
@@ -807,7 +802,7 @@ tacky::type tacky_bookmarks {
         # A join whose CAPTCHA went to the user (an image, no proof of work
         # we solve), unanswered or answered wrong: asked again, it would put
         # a fresh challenge before the user at every step of the wait. The
-        # user's own join is the next (the r14 review's L3).
+        # user's own join is the next.
         if {![catch {$client captcha HostAsked $jid} asked] && $asked} {
             jlog inform "$jid: the join failed ($condition) on a CAPTCHA the user was asked; not joined again"
             return
@@ -938,7 +933,7 @@ tacky::type tacky_bookmarks {
         $self EmitRoomState $opts(-jid)
         # Left by us: no failed join of it is asked again.
         if {!$opts(-involuntary)} { $self ForgetJoinRetry $opts(-jid) }
-        # A join that failed (-failed, since 1.2.8) is no removal.
+        # A join that failed (-failed) is no removal.
         if {$opts(-involuntary) && ![dict getdef [array get opts] -failed 0]} {
             $self RejoinAfterRemoval $opts(-jid) $opts(-codes)
         }
@@ -952,7 +947,7 @@ tacky::type tacky_bookmarks {
         # 307 beside 333 is no kick: the room removed us over a technical
         # error, and XEP-0045 ("Service removes user because of error
         # response") recommends the client "ignore the 307 code if a 333
-        # status code is present" (since 1.2.8).
+        # status code is present".
         if {333 in $codes} { set codes [lsearch -all -inline -not -exact $codes 307] }
         foreach code {301 307 321 322} {
             if {$code in $codes} return
@@ -983,7 +978,7 @@ tacky::type tacky_bookmarks {
 
     # A MUX MLS channel (muc join hands it to mls channel_join): no
     # XEP-0045 state of its own, an earlier refusal's error and its retry
-    # dropped, so the row's state is its membership's again (lane MC).
+    # dropped, so the row's state is its membership's again.
     method ForgetRoomState {jid} {
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
         $self ForgetJoinRetry $jid
@@ -1102,7 +1097,7 @@ tacky::type tacky_bookmarks {
         if {$doLeave && [$self InOrJoining $jid]} {
             $client muc leave -jid $jid
         }
-        # Left and unbookmarked, the room's people go too (RV26 M5).
+        # Left and unbookmarked, the room's people go too.
         if {$doLeave} { catch {$client muc ForgetPeople $jid} }
 
         $self Delete $jid
@@ -1219,10 +1214,10 @@ tacky::type tacky_bookmarks {
         # (Busy) or waiting (Next) keeps its local row: that write is newer
         # than any event of the room that reaches us before its answer,
         # our own earlier writes' coming back included, and puts the server
-        # right. Waiting only on Next (until 1.2.10), the echo of our
-        # earlier publish -- autojoin on -- landing while the next one
-        # (autojoin off, `leave`) was on the wire read as another device
-        # turning autojoin on, and joined the room the user had just left.
+        # right. Waiting only on Next, the echo of our earlier publish --
+        # autojoin on -- landing while the next one (autojoin off, `leave`) is
+        # on the wire would read as another device turning autojoin on, and
+        # join the room the user had just left.
         xsearch $eventNode items item -script itemNode {
             set jid [ItemJid $itemNode]
             if {$jid eq "" || [$self Writing $jid]} continue
@@ -1292,7 +1287,7 @@ tacky::type tacky_bookmarks {
 
     # Every bookmark gone at once: the rows, then the rooms they kept us in.
     # A room with a write of ours on the wire or waiting keeps its row, as
-    # an item event leaves it (since 1.2.10): that write reaches the server
+    # an item event leaves it: that write reaches the server
     # after the purge and puts the bookmark back there.
     method DropAll {} {
         set gone {}
@@ -1332,9 +1327,7 @@ tacky::type tacky_bookmarks {
                     # XEP-0402 4.2: extensions from other clients MUST be
                     # preserved on republish. We never look inside one, so it
                     # is kept as the node it arrived as -- a Tcl value, which
-                    # the row already is. It used to be kept as XML text,
-                    # which meant serialising it to store it and parsing it
-                    # back to send it, for a blob neither step ever read.
+                    # the row already is.
                     j #as-is $bm(extensions)
                 }
             }
@@ -1782,9 +1775,9 @@ tacky::type tacky_bookmarks {
     # Whether we are in $jid or a join of it is in flight: a room joining
     # already (a fresh stream's rejoin after <Left>, a join of the host's)
     # is neither joined a second time nor left behind by a removal. A room
-    # we are leaving is neither (since 1.2.10): autojoin turned on before
-    # the room answered the leave joins it again (muc `join` after a leave
-    # joins for real), where it used to wait for nothing and stay out.
+    # we are leaving is neither: autojoin turned on before the room
+    # answered the leave joins it again (muc `join` after a leave joins
+    # for real).
     method InOrJoining {jid} {
         if {![catch {$client muc IsLeaving $jid} leaving] && $leaving} { return 0 }
         if {[$client muc is_joined -jid $jid]} { return 1 }
@@ -1813,10 +1806,10 @@ tacky::type tacky_bookmarks {
     # owner's, or our destroy_room's answer) is not joined again: its
     # bookmark's autojoin is cleared, so no sign-in's autojoin turns the
     # destroy into a recreate. The bookmark itself is kept for the host to
-    # remove or keep (since 1.2.2). We are out of the room as after a
+    # remove or keep. We are out of the room as after a
     # <Left> (muc tells a destroy as <Destroyed> alone), so its state is
     # left and told as <RoomState>, the chat list's row with it: a room
-    # destroyed in front of us no longer reads as joined (since 1.2.7).
+    # destroyed in front of us does not read as joined.
     method OnMucDestroyed {args} {
         set jid [dict getdef $args -jid ""]
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return

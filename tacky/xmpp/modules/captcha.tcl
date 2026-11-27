@@ -94,7 +94,7 @@ tacky::type tacky_captcha {
     variable Seq 0
     # bare room JID -> 1: a room whose join challenge went to the host (an
     # image to read, no proof of work we could solve): bookmarks retries no
-    # join of it that then failed (HostAsked; the r14 review's L3), as a
+    # join of it that then failed (HostAsked), as a
     # retry would put a fresh challenge before the user every few minutes.
     # Until the room takes us, our own leave, or the stream's end.
     variable AskedHost [dict create]
@@ -169,7 +169,7 @@ tacky::type tacky_captcha {
     # Whose proof of work is solved without asking: our own server's (or
     # our own account's), and a room's only while our join to it is in
     # flight. A room we are in already, or have only bookmarked, could have
-    # a core kept busy for as long as it likes (audit 2026-10-30 A1 M1):
+    # a core kept busy for as long as it likes:
     # its challenge is the host's. One on our MUC/Sub subscribe is neither
     # (SubscribeChallenged).
     method SolvesFor {from} {
@@ -299,7 +299,7 @@ tacky::type tacky_captcha {
         # their cid, strictly base64 and capped (XEP-0231 2), and raster
         # pictures only, as adhoc.tcl and search.tcl take a form's images:
         # an image/svg+xml (script) or any other type a host might hand a
-        # webview is dropped (AUDIT 2026-10-25 #21).
+        # webview is dropped.
         set mediaFields [::tacky::forms::mediaMap $form]
         set media {}
         foreach d [concat [xsearch $stanza data -ns $NS_BOB] [xsearch $captcha data -ns $NS_BOB]] {
@@ -511,8 +511,7 @@ tacky::type tacky_captcha {
         if {![$self MakeRoom $from [dict get $challenge known]]} return
         set Pending($id) [dict merge $challenge [dict create at [tacky::clock milliseconds] seq [incr Seq]]]
         # PowSolved let the join wait the usual time again; the user now
-        # answers the fallback, so it is held as on the challenge's arrival
-        # (audit 2026-10-30 A1 L4).
+        # answers the fallback, so it is held as on the challenge's arrival.
         if {[dict get $challenge known]} {
             catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS}
         }

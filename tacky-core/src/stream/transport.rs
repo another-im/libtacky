@@ -314,16 +314,15 @@ const ALPN_XMPP_CLIENT: &[u8] = b"xmpp-client";
 static PLATFORM_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The platform's roots, read and parsed on first use and kept for the
-/// process. They were reloaded for every XMPP dial and STARTTLS and, since
-/// the transfers' HTTP moved to the host over `ffi::net::tls`, for every HTTPS request:
-/// a gallery of thumbnails re-parsed the whole system bundle per picture. A
+/// process, rather than reloaded for every XMPP dial, STARTTLS and HTTPS
+/// request, which for a gallery of thumbnails re-parsed the whole system
+/// bundle per picture. A
 /// bundle changed while running is seen at the next start.
 ///
 /// A load that yields nothing is not kept: it is read again for the next
 /// config, so a machine whose store was empty or unreadable when the first
 /// connection was made (a sandbox not yet given its certificates, a bundle
-/// being installed) needs no restart once roots are there (AUDIT-2026-10-13,
-/// RVL-RS B-L1).
+/// being installed) needs no restart once roots are there.
 fn platform_roots() -> Arc<rustls::RootCertStore> {
     static ROOTS: std::sync::Mutex<Option<Arc<rustls::RootCertStore>>> = std::sync::Mutex::new(None);
     let mut kept = ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -360,7 +359,7 @@ fn platform_roots() -> Arc<rustls::RootCertStore> {
 /// direct TLS, which says `xmpp-client` in ALPN: such an endpoint often sits
 /// behind a 443 multiplexer (sslh, nginx `ssl_preread`, the servers' own
 /// ALPN routing) that would otherwise hand the stream to HTTPS. STARTTLS
-/// says nothing, as before.
+/// says nothing.
 fn wrap_tls(
     tcp: TcpStream,
     domain: &str,
@@ -498,7 +497,7 @@ pub(crate) fn dial_remote(
 /// (::ffff:a.b.c.d), behind the well-known NAT64 prefix (64:ff9b::/96) or
 /// inside a 6to4 address (2002:aabb:ccdd::/48). A fetch nobody asked for
 /// (a sticker a stranger sent) must not reach the user's own network
-/// (audit L2, 2026-10-27, the IANA special-purpose blocks).
+/// (the IANA special-purpose blocks).
 pub(crate) fn is_public(ip: std::net::IpAddr) -> bool {
     let v4 = |a: std::net::Ipv4Addr| {
         let o = a.octets();
@@ -697,16 +696,14 @@ pub fn dial_addresses(
 /// Connect to the first of `addrs` that answers, within `step` for all of
 /// them: RFC 8305's staggered attempts, each address's connect started
 /// [`ATTEMPT_DELAY`] after the one before (or as soon as that one failed),
-/// each on a thread of its own, the first to connect winning. It was one
-/// address after another, the whole step each, so a broken IPv6 route cost
-/// every AAAA address ten seconds before the first IPv4 attempt. `stop` is
-/// asked between the waits.
+/// each on a thread of its own, the first to connect winning, so a
+/// broken IPv6 route does not cost every AAAA address ten seconds before
+/// the first IPv4 attempt. `stop` is asked between the waits.
 ///
 /// The attempts still connecting when the walk ends, by a winner, `stop`
 /// or the step, are cut there and their sockets closed ([`Losers`]); a
-/// socket that connects after the winner is closed as well. Until 1.3.0 a
-/// losing attempt lasted until its own bound (N2 of the alpha7 core
-/// audit). On Windows the connect is still std's, so a losing attempt
+/// socket that connects after the winner is closed as well. On Windows
+/// the connect is still std's, so a losing attempt
 /// there lasts until its bound, which holds either way.
 fn try_each(
     host: &str,
@@ -797,8 +794,8 @@ fn try_each(
 /// The cut of a race's attempts still connecting: a wakeup each attempt's
 /// connect waits on beside its socket, signalled when the race is dropped,
 /// so every way out of `try_each` and `race_group` (a winner, `stop`, the
-/// step, an error) closes the losers' sockets then (N2). A wakeup that
-/// cannot be made leaves the attempts to their own bound, as before 1.3.0.
+/// step, an error) closes the losers' sockets then. A wakeup that
+/// cannot be made leaves the attempts to their own bound.
 struct Losers(Option<Arc<super::wakeup::Wakeup>>);
 
 impl Losers {
@@ -1265,7 +1262,7 @@ pub fn discover_websocket_bounded(
     let deadline = std::time::Instant::now() + within;
     let left = || deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
     let addrs = resolve(host, port, within, stop, trace)?;
-    // The XML document, then (since 1.2.0) the JSON one when the XML one
+    // The XML document, then the JSON one when the XML one
     // named nothing or was not there, within the one deadline; a refused
     // certificate or a given-up fetch is not asked again.
     let mut first: Option<Error> = None;
@@ -1509,8 +1506,7 @@ impl Transport {
                 // keeps the brackets ("[2001:db8::1]"), which neither the
                 // address parse nor getaddrinfo takes, and which is no
                 // server name for the TLS either: bare for the dial, the
-                // name verified and the link (N1 of the alpha7 core
-                // audit); the Host header keeps the URL's own spelling.
+                // name verified and the link; the Host header keeps the URL's own spelling.
                 let host = uri
                     .host()
                     .map(crate::net::socket::bare_host)
@@ -2667,10 +2663,9 @@ mod cov_tests {
         h.join().unwrap();
     }
 
-    /// N1 of the alpha7 core audit: a `ws://` or `wss://` URL naming an
-    /// IPv6 literal is dialled at that address (the URL's brackets went to
-    /// the resolver, which took them for no name at all: CLOSED resolve),
-    /// verified for it, and named bare in the link. Skipped where the
+    /// A `ws://` or `wss://` URL naming an IPv6 literal is dialled at that
+    /// address (not handed to the resolver with its brackets), verified for
+    /// it, and named bare in the link. Skipped where the
     /// machine has no IPv6 loopback.
     #[test]
     fn a_websocket_url_with_an_ipv6_literal_is_dialled_and_verified_bare() {

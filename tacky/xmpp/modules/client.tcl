@@ -22,7 +22,7 @@ tacky::type tacky_client {
         component $mod -public $mod
     }
 
-    # The call tier's modules (the two-tier store of 2026-10-20: storage's
+    # The call tier's modules (the two-tier store: storage's
     # state `call`, accounts.db open and every <jid>.aps shut, tacky_type's
     # `client`): a client built so signs in from the account row and keeps
     # a throwaway store, for a call answered on a lock screen or in a tray
@@ -131,7 +131,7 @@ tacky::type tacky_client {
     # XEP-0509's kept config version, from the account's store (account.tcl
     # IapKept) at each enable.
     delegate option -iap-kept to conn
-    # Accepted and ignored since 2026-10-07 (connection.tcl's -core).
+    # Accepted and ignored (connection.tcl's -core).
     delegate option -core to conn
     # XEP-0388 / XEP-0484 (connection.tcl's header): the device's id and
     # name, and the FAST token it signs in with instead of the password.
@@ -159,7 +159,7 @@ tacky::type tacky_client {
     # Full JID assigned by the server after binding
     option -jid -default ""
 
-    # An anonymous account (account.tcl's, since 1.3.0-rc1): the session
+    # An anonymous account (account.tcl's): the session
     # signs in with SASL ANONYMOUS, the server names the JID, and -jid is
     # the domain until it does. -account is then the key the host named the
     # account by (the domain), every event's -acc and what the account
@@ -255,13 +255,12 @@ tacky::type tacky_client {
     # A burst's commit failed on this stream (Durable, write): its stanzas
     # were rolled back, and the session's count of what it handled still
     # includes them, so no <a/> goes out again on this stream -- the next
-    # one would ack them too, and the server would drop them (the audit of
-    # 2026-10-23). The stream's resume offers the count made durable before
-    # it, and the server sends them again. Cleared on the next ready stream
+    # one would ack them too, and the server would drop them. The
+    # stream's resume offers the count made durable before
     # of a new connection; a stream kept across a tier switch (HandOver)
     # carries it to the next client, since nothing rewinds the session's
     # count on a kept stream and the next client's first Durable would ack
-    # the rolled-back stanzas (the review of 2026-11-07, A-H2).
+    # the rolled-back stanzas.
     variable AckHeld 0
     # 1 while CallInboxReplay hands the call tier's kept stanzas to
     # HandleStanza (replaying): none of them is live.
@@ -375,13 +374,11 @@ tacky::type tacky_client {
     # -- the stream across a tier switch ---------------------------------------
     #
     # A tier switch (tacky_type DemoteClients at `storage close_main`,
-    # Promote at the unlock) replaces the account's client, and until
-    # 2026-11-03 its stream with it: the old client's destructor closed the
-    # stream, which ends the server's XEP-0198 state too, and the new client
-    # bound afresh -- on a phone two fresh binds per lock and unlock, the
-    # server's whole presence flood and every fresh-session reply each time,
-    # an unlock cancelling a resume already under way (the Android log of
-    # 2026-11-03, 06:25:07 and 06:25:30). Nothing of the stream is the
+    # Promote at the unlock) replaces the account's client, not its
+    # stream: closing it would end the server's XEP-0198 state too and
+    # have the new client bind afresh -- on a phone two fresh binds per
+    # lock and unlock, the server's whole presence flood each time, an
+    # unlock cancelling a resume already under way. Nothing of the stream is the
     # tier's: the keys and the store are the client's, the socket, the SM
     # counters and queue, the bound resource and a dial in flight are the
     # conn's and its session's, and the conn knows its client only through
@@ -470,7 +467,7 @@ tacky::type tacky_client {
     # acked (Durable); the client is destroyed next, and from here it is
     # off the network: its conn is no longer its own (the destructor
     # neither closes nor destroys it) and it writes nothing. A full client
-    # leaves its rooms first, as the closed stream left them until now: the
+    # leaves its rooms first, as a closed stream would leave them: the
     # call tier keeps no rooms, and the account's next full client joins
     # its autojoin rooms again through its bookmarks. The iq id count goes
     # with the stream (iqcounter): the next client's requests are numbered
@@ -676,10 +673,8 @@ tacky::type tacky_client {
     # with the rest (push FlushAllTargets at <Ready>). The wait is bounded
     # (DISABLE_PUSH_MS): a server that does not answer does not keep the
     # stream open. Enabled again meanwhile (SetEnabled), the stream stays
-    # and the targets are enabled again at once. Since 1.2.0, when the
-    # installation-wide `offline` setting went: this is the offline mode,
-    # per account (the user, 2026-11-02: "it should go away and we should
-    # have disconnect (offline mode) per account").
+    # and the targets are enabled again at once. This is the offline
+    # mode, per account.
     typevariable DISABLE_PUSH_MS 2000
     # The run of the disable under way, 0 when none (or when an enable
     # called it off).
@@ -703,8 +698,8 @@ tacky::type tacky_client {
             # Enabled again before the server answered: the stream stays
             # and the targets go back on -- unless a later disable is under
             # way meanwhile, whose own answer closes the stream: enabled now
-            # they stayed on at the server for an account nothing answers
-            # for (the audit of 2026-11-02, W2-2).
+            # they would stay on at the server for an account nothing answers
+            # for.
             if {$Disabling == 0} { catch {$self push FlushAllTargets} }
             return
         }
@@ -769,7 +764,7 @@ tacky::type tacky_client {
 
     # What the server acknowledged (conn -onacked) and what was dropped
     # unsent (-onrefused), for the modules on the bus (sm <Ack>, <Refused>:
-    # message, iq, this client); the host never hears them (since 1.3.0).
+    # message, iq, this client); the host never hears them.
     method OnAcked {stanzas} {
         $bus publish sm:<Ack> -stanzas $stanzas
     }
@@ -868,7 +863,7 @@ tacky::type tacky_client {
         $self InitModules
 
         # Once per store: what earlier builds left of rooms' invites
-        # (message.tcl TidyInvites, since 1.2.6). A failure leaves it for
+        # (message.tcl TidyInvites). A failure leaves it for
         # the next start.
         if {"message" in $_modules && !$options(-store-throwaway)} {
             if {[catch {$message TidyInvites} err]} {
@@ -879,7 +874,7 @@ tacky::type tacky_client {
         # The account's call inbox key (callinbox.tcl), made by a full
         # client over the account's own store: its private half there, its
         # public half in accounts.db for the call tier to seal to. A failure
-        # costs only the sealing (the call tier drops as before) and is said.
+        # costs only the sealing (the call tier drops the message) and is said.
         if {$options(-tier) eq "full" && $options(-call-store) ne ""
                 && !$options(-store-throwaway)} {
             if {[catch {::tacky::callinbox::ensure_key $self $options(-call-store)} err]} {
@@ -901,14 +896,14 @@ tacky::type tacky_client {
         if {![catch {$options(-owner) cget -transfer} transfer] && $transfer eq "memory"} {
             set _modules [lsearch -all -inline -not -exact $_modules mtproto]
         }
-        # A build without MTProto (protocols.mk WITH_MTPROTO, since 1.3.0) gets
+        # A build without MTProto (protocols.mk WITH_MTPROTO) gets
         # none either: nothing advertised, the gateway's relaying answered
         # as by a client that has never heard of it, and the host's methods
         # refused {TACKY NOT_BUILT mtproto} (client.tcl _routeToClient).
         if {![::tacky::core::build::has mtproto]} {
             set _modules [lsearch -all -inline -not -exact $_modules mtproto]
         }
-        # Nor a build without MatrixRTC (WITH_MATRIXRTC, since 1.3.0) its
+        # Nor a build without MatrixRTC (WITH_MATRIXRTC) its
         # module: no https://ns.another.im/matrix-rtc/0 in caps, a gateway's call state
         # left to the chat, and groupcall's verbs on a Matrix chat refused
         # {TACKY NOT_BUILT matrixrtc} (groupcall.tcl RtcNotBuilt).
@@ -1059,12 +1054,12 @@ tacky::type tacky_client {
         # marker or a chat state stays in the burst.
         # A commit that failed sends nothing: the row and the ratchet step
         # it was to keep are rolled back, and the peer must not hold a
-        # message this store does not (the audit of 2026-10-23). The caller
+        # message this store does not. The caller
         # hears the error; nothing more is acked on this stream (AckHeld).
         set content [CarriesContent $stanza]
         # The last line of an MTProto secret chat's rule 1: nothing goes to
         # its JID as a <message> (the module speaks iqs to the gateway only),
-        # whatever path built it (AUDIT 2026-10-25 #5). One with content is
+        # whatever path built it. One with content is
         # refused; a receipt, marker or chat state is dropped.
         if {[dict get $stanza tag] eq "message" && [$self ToMtprotoChat $stanza]} {
             if {$content} {
@@ -1139,8 +1134,7 @@ tacky::type tacky_client {
     # is acked on this stream (AckHeld), and a module that keeps in memory
     # what it wrote in the burst (OMEMO's ratchet sessions, an MTProto
     # secret chat's counters) reads the store again on <RolledBack>, else
-    # the redelivery meets a ratchet already past it (the audit of
-    # 2026-10-26 #6).
+    # the redelivery meets a ratchet already past it.
     method RolledBack {} {
         set AckHeld 1
         if {[catch {$bus publish <RolledBack>} err]} {
@@ -1239,7 +1233,7 @@ tacky::type tacky_client {
 
     # An anonymous account's session is up: account <Ready> tells the host
     # the JID the server assigned (a fresh bind may assign another) and the
-    # nick (since 1.3.0-rc1). Nothing for any other account.
+    # nick. Nothing for any other account.
     method AnonymousReady {} {
         if {![$self anonymous]} return
         $self emit account <Ready> -jid [jid bare $options(-jid)] -full $options(-jid) \
@@ -1256,7 +1250,7 @@ tacky::type tacky_client {
 
     # Refuse WHAT for an anonymous account: nothing of a guest is
     # published or registered at the server, by the sign-in or by a host's
-    # call (errorcode {TACKY ANONYMOUS}, since 1.3.0-rc1). Nothing for
+    # call (errorcode {TACKY ANONYMOUS}). Nothing for
     # any other account.
     method RefuseAnonymous {what} {
         if {![$self anonymous]} return
@@ -1294,15 +1288,13 @@ tacky::type tacky_client {
     # new account's first walk included) is on the wire before it: Prosody
     # (mod_mam, without send_legacy_offline_messages_to_mam_clients) hands
     # a session its offline store at the initial presence only when the
-    # session has not asked the archive yet, and until 2026-10-26, with the
-    # presence written at the bind, every missed message came live ahead of
-    # the walk that was to bring it, the walk then storing none of them.
-    # Written at once all the same, in the same turn as the <Ready>: the
-    # session is reachable at its bare JID only from this presence on, and
-    # a call proposed to it before (XEP-0353, to the bare JID) goes to the
-    # archive or the offline store and never rings, as it did from
-    # 2026-10-26 to 2026-10-27, when a first walk waiting for the bookmarks
-    # held the presence for its query (tests/integration/test_calls.tcl).
+    # session has not asked the archive yet: written at the bind, every
+    # missed message would come live ahead of the walk that was to bring
+    # it. Written at once all the same, in the same turn as the <Ready>:
+    # the session is reachable at its bare JID only from this presence
+    # on, and a call proposed to it before (XEP-0353, to the bare JID)
+    # goes to the archive or the offline store and never rings
+    # (tests/integration/test_calls.tcl).
     method InitialPresence {} {
         $self WritePresence [$presence ownStanza]
     }
@@ -1351,10 +1343,9 @@ tacky::type tacky_client {
             # What the <Ready> subscribers ask goes out after the initial
             # presence, but for the must-haves the presence is to follow
             # (the roster, carbons, the blocklist and the archive's
-            # catch-up, see InitialPresence): a fresh bind had ~35 IQs on
-            # the wire ahead of it, whose answers (bookmarks, PEP lists,
-            # bundles, an archive page) the server then sent before the
-            # contacts' presences (an Android log of 2026-11-03).
+            # catch-up, see InitialPresence): else a fresh bind has ~35 IQs on
+            # the wire ahead of it, whose answers the server sends before the
+            # contacts' presences.
             $iq defer {jabber:iq:roster urn:xmpp:carbons:2 urn:xmpp:mam:2 urn:xmpp:blocking}
             try {
                 $bus publish <Ready>
@@ -1483,7 +1474,7 @@ tacky::type tacky_client {
     # The server ended our stream for another that bound the same resource
     # (a second device with this -client-name, or a restored backup): a new
     # resource, persisted, for the redial the session makes by itself under
-    # its backoff, so the two stop replacing each other (RV26 H1).
+    # its backoff, so the two stop replacing each other.
     method OnReplaced {} {
         if {[llength $Unregistering] || $Removed} return
         set acc [$self AccountKey]
@@ -1692,7 +1683,7 @@ tacky::type tacky_client {
     # stream management: UnregisterId, UnregisterAcked): a server or proxy
     # closing politely for its own reasons in the round trip is otherwise
     # read as the removal, and the host wipes the local data of an account
-    # the server still has (the review of 2026-11-07, A-M3). A footer the
+    # the server still has. A footer the
     # ack has not preceded is no answer: the request waits, and the next
     # dial's SASL not-authorized (the account gone) answers it.
     variable Unregistering {}
@@ -1850,9 +1841,7 @@ tacky::type tacky_client {
         # A ?query is Tacky's own addressing (room@muc?join), never a wire
         # address: no server routes one, and nothing of ours sends one. A
         # stanza carrying one is as unroutable as one that does not parse
-        # (the review of 2026-11-07, H1: until the parser allowed `?` in a
-        # localpart, `myserver.org?x@evil.com` read as our bare domain with
-        # a query, and a remote user named so passed as our server).
+        # (`myserver.org?x@evil.com` must never pass as our server).
         if {($from ne "" && [jid query $from] ne "") || [jid query $to] ne ""} { return "" }
         return $stanza
     }
@@ -1880,9 +1869,9 @@ tacky::type tacky_client {
             # inside. It goes with the copy, ahead of any delay the copy
             # carries, and the message module's LiveStamp judges it as it
             # does the delay on a plain stanza, by who wrote it and when it
-            # came. Without this a carbon replayed at a wake was stamped
-            # at the wake, minutes after the send it copies, and sorted
-            # under what the peer wrote in between (2026-10-16).
+            # came. Without this a carbon replayed at a wake would be stamped at
+            # the wake, minutes after the send it copies, and sorted under what
+            # the peer wrote in between.
             set delays [xsearch $stanza delay -ns urn:xmpp:delay]
             if {[llength $delays]} {
                 dict set inner children [concat $delays [dict get $inner children]]
@@ -2011,8 +2000,8 @@ tacky::type tacky_client {
         #
         # Where it cannot be sealed -- no inbox key yet (no full client of
         # the account has run since the inbox came), the inbox past its
-        # caps, no accounts.db handed in -- it is acked and dropped as before
-        # 2026-10-25, for the archive to bring back after the promotion:
+        # caps, no accounts.db handed in -- it is acked and dropped, for the
+        # archive to bring back after the promotion:
         # what the server's archive does not keep is then lost for good (on
         # a server without MAM everything, on one that archives only bodies
         # the receipts and markers for what we sent). XEP-0198's <a h=/>
@@ -2086,7 +2075,7 @@ tacky::type tacky_client {
     # account's inbox (callinbox.tcl): "" when it was, or when the write
     # failed -- then nothing more is acked on this stream (AckHeld) and the
     # server hands it over again -- else why it could not be (nokey, full,
-    # nostore, noaccount), for MessageChain to drop it as before. A message
+    # nostore, noaccount), for MessageChain to drop it. A message
     # a person would be told of is told as notify <Sealed>: who, never what.
     method CallInboxKeep {stanza} {
         set cs $options(-call-store)
@@ -2130,9 +2119,9 @@ tacky::type tacky_client {
     # the node at this client's first fetch, a chat read on another device
     # while the full client heard nothing of it (its stream down and bound
     # afresh, the event lost with the old session) is told as read; with
-    # nothing known, the first fetch would only have learnt it as the
-    # point it starts from, and the host's "30 new messages" from before
-    # the lock stayed, two more making it 32 (the user, 2026-11-06).
+    # nothing known, the first fetch would only learn it as the point it
+    # starts from, and the host's "30 new messages" from before the lock
+    # would stay.
     method CallReadPointsSeed {points} {
         set CallReadPoints $points
         set CallReadPointsWhole 1
@@ -2375,8 +2364,7 @@ tacky::type tacky_client {
                 # A commit inside the batch (a message of ours it made, an
                 # OMEMO heartbeat: write settles the burst) failed and rolled
                 # the rows filed so far back: the batch stops here, with no
-                # done mark and no row removed, for the next connect (the
-                # audit of 2026-10-26 #6).
+                # done mark and no row removed, for the next connect.
                 if {$AckHeld} {
                     jlog error "call inbox: a commit inside the batch failed, kept for the next connect" -obj $self
                     return

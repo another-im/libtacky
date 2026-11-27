@@ -384,7 +384,7 @@ proc ::tacky::xmpp::otr::SendCommit {stVar} {
     # The session's own their_tag stays: while the AKE runs on an
     # encrypted session its Data Messages still go to the instance we
     # have, and a receiver tag of 0 on one of those is dropped by the
-    # peer (ReceiveEncoded here does the same; AUDIT-2026-10-22 item 8).
+    # peer (ReceiveEncoded here does the same).
     # The D-H Key that answers sets their_tag from its sender.
     set dh [dh_new]
     dict set st ake_dh $dh

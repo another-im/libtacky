@@ -9,7 +9,7 @@
 # ...\cache -- so two products on one machine keep their accounts, their
 # stores and their XMPP resources apart (ONE-CLIENT.md; before it every host
 # shared ~/.config/libtacky and so one resource). Empty, the roots are libtacky's
-# own (`libtacky`, the user's ruling of 2026-09-29; `tacky` until then). Nothing is read or moved from the other layout.
+# own (`libtacky`). Nothing is read or moved from the other layout.
 proc appdirs {which {app ""}} {
     switch -- $::tcl_platform(os) {
         Linux {

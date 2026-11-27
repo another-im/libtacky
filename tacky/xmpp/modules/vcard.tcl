@@ -800,7 +800,7 @@ tacky::type tacky_vcard {
         # -contacts); `get` asks anyone's.
         $client pubsub handler $NODE4 -contacts [mymethod OnV4Event]
         $client caps addFeature ${NODE4}+notify
-        # XEP-0292 7: the vCard4 namespace itself too (interop C16).
+        # XEP-0292 7: the vCard4 namespace itself too.
         $client caps addFeature urn:ietf:params:xml:ns:vcard-4.0
     }
 
@@ -1509,7 +1509,7 @@ tacky::type tacky_vcard {
         # A name field the new item leaves empty is filled from the
         # vcard-temp copy we hold (merge), which the person may have
         # changed with it: asked again, so a cleared name does not come
-        # back from the older copy (interop #9 M31: a nickname cleared with
+        # back from the older copy (a nickname cleared with
         # an empty item and an empty <NICKNAME/> stayed in Contact info).
         if {!$own} {
             set temp [$self Stored $from temp]
@@ -1768,14 +1768,14 @@ tacky::type tacky_vcard {
     # mod_vcard_legacy does, for the whole profile. XEP-0398 covers only the
     # avatar, though, and ejabberd (and anotherim-server), which advertise
     # it, convert the avatar alone, so a vcard-temp-only reader (Kaidan
-    # 0.16) found no name there (interop #9 C47). Our vcard-temp is read
+    # 0.16) found no name there. Our vcard-temp is read
     # again instead (SetTempConverted): when it already holds the name
     # fields the item now has, the server converted and nothing is written;
     # else FN, N and NICKNAME are written to it, as a server without the
     # feature has the name written. Under "contacts only" the rest of the
     # promise rests on the bridge serving vcard-temp by the vCard4 node's
     # presence access model, which XEP-0398 does not require and libtacky
-    # cannot check (the final audit of 2026-10-27, L11: documented, not
+    # cannot check (L11: documented, not
     # verified; Prosody's mod_vcard_legacy is the case in point).
     method SetTemp {changes access command onerror} {
         if {[$client pubsub ownFeature $CONVERSION] eq "supported"} {
