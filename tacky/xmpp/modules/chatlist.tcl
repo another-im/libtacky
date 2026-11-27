@@ -74,8 +74,8 @@
 # is 1 (the front ends' own groupchat rule decides the rest).
 #
 # `bot` and `channel` (since 1.2.0) tell a chat-list tag's People
-# from its Bots and its Groups from its Channels (anotherim-js #84,
-# tackygram #10). `bot` is 1 for a 1:1 chat whose contact is known to be
+# from its Bots and its Groups from its Channels. `bot` is 1 for a 1:1
+# chat whose contact is known to be
 # a bot, an identity client/bot (caps.tcl `bot`: what their devices'
 # caps resolved to, or a disco#info answer of theirs, kept in the
 # store); `channel` is 1 for a room whose disco#info carries the
@@ -258,14 +258,14 @@ tacky::type tacky_chatlist {
     # get` answer, which a host may read for its tray or its unread count
     # and not apply to its rows, a pin's or a tag's check -- only adds its
     # state (Built). A presence change is skipped only while one state is
-    # held and it is the change's; before, a build overwrote the state, so
-    # a change coalesced under a flood (presencemod Changed) and built into
-    # a row read meanwhile was never said, and the host's row stayed
-    # offline while `presence get` said online.
+    # held and it is the change's; else a change coalesced under a flood
+    # (presencemod Changed) and built into a row read meanwhile would never
+    # be said, and the host's row stay offline while `presence get` said
+    # online.
     variable Told -array {}
     # chat JID -> whether its row was one of the list's (Live) when last
     # built or said: one that stops being is told to the workspaces
-    # (tags.tcl chatGone), which sweep the empty ones (since 1.3.0-rc7).
+    # (tags.tcl chatGone), which sweep the empty ones.
     variable Lived -array {}
     # The state of a row with no presence: not callable, no dot, no offer.
     typevariable NoPresence {0 {{} 0} {0 0}}
@@ -366,7 +366,7 @@ tacky::type tacky_chatlist {
         return $entries
     }
 
-    # -- live chats (the workspaces' sweep, since 1.3.0-rc7) -------------
+    # -- live chats (the workspaces' sweep) -------------------------------
 
     # Whether a row is a chat of the list for the workspaces (tags.tcl
     # Sweep): not closed; a room only while we are in it, on our way in,
@@ -916,8 +916,8 @@ tacky::type tacky_chatlist {
 
     # The closed chat JIDs, read from the store each time as the pins are.
     # The sender's name as the author module words it (the nick in a room,
-    # the contact's name in a 1:1), else the stored from_jid -- since 1.2.17
-    # a 1:1 peer with no name by its local part (AuthorShownName).
+    # the contact's name in a 1:1), else the stored from_jid -- a 1:1 peer
+    # with no name by its local part (AuthorShownName).
     method AuthorName {chatJid fromJid} {
         if {$fromJid eq ""} { return "" }
         if {[catch {$client author get -chat $chatJid} names]} { set names {} }
@@ -967,9 +967,9 @@ tacky::type tacky_chatlist {
             # An MLS channel we are a member of is a row with no bookmark and
             # no history, as `get` (List) lists it: without it here, any
             # event on the channel (a ChannelStatus's <Changed> answered,
-            # a presence, the bookmarks' sync) said <Remove> for the row its
-            # maker had just been given, and the app had no way in until a
-            # restart read the whole list again (lane FX-B, 2026-11-27).
+            # a presence, the bookmarks' sync) would say <Remove> for the row its
+            # maker had just been given, and the app have no way in until a
+            # restart.
             if {$tail eq "" && $dark eq "" && !($isRoom && ([$client muc Subscribed $bare]
                     || [$self IsMlsChannel $bare]))} {
                 return ""
@@ -1018,7 +1018,7 @@ tacky::type tacky_chatlist {
         if {$isRoomEntry && ![catch {$client muc SpaceOf [regsub {\?join$} $chatJid {}]} sp]
                 && $sp ne ""} {
             dict set entry space $sp
-            # §5.5, since 1.3.0: whether the space lists the room.
+            # §5.5: whether the space lists the room.
             dict set entry space_verified [expr {![catch {$client spaces Verified \
                 [regsub {\?join$} $chatJid {}]} v] && $v eq "1"}]
         }
@@ -1028,11 +1028,11 @@ tacky::type tacky_chatlist {
                 && $m2 ne ""} {
             dict set entry mux_room [dict get $m2 room]
             dict set entry mux_kind [dict get $m2 kind]
-            # An MLS text channel (mlschannel.tcl, since 1.3.0-rc1).
+            # An MLS text channel (mlschannel.tcl).
             dict set entry mux_mls [expr {[dict getdef $m2 mls 0] == 1}]
             # What a client needs to use it (mux-0 7.1), as learnt.
             dict set entry requires [dict getdef $m2 requires {}]
-            # The heading its room lists it under (since 1.3.0-rc4), for
+            # The heading its room lists it under, for
             # a workspace's category rules; "" for none or not known.
             dict set entry mux_category [dict getdef $m2 category ""]
         }
@@ -1161,8 +1161,8 @@ tacky::type tacky_chatlist {
         # the roster read as the replies and the notices do; "" (the host
         # shows the address) only when none says.
         # name_source says which: `roster`, `pep` or `carried`, so a host
-        # can show the address beside a name nobody vouched for (AUDIT
-        # 2026-10-25 #20); '' for a room's, a PM's or no name.
+        # can show the address beside a name nobody vouched for; '' for a
+        # room's, a PM's or no name.
         set source ""
         if {!$isRoomEntry && !$pm} {
             if {[dict get $entry name] ne ""} {
@@ -1245,9 +1245,8 @@ tacky::type tacky_chatlist {
         } else {
             # An OTR chat with nothing said yet is dated by when it was
             # started, accepted or asked for, so it is listed among the
-            # newest and not at the foot of the list, where neither the
-            # one who started it nor the one asked found it (the user,
-            # 2026-11-11).
+            # newest and not at the foot of the list, where neither the one who
+            # started it nor the one asked would find it.
             dict set entry last_activity $since
         }
         dict set entry unread [dict get $tally unread]
@@ -1484,8 +1483,7 @@ tacky::type tacky_chatlist {
 
     # The newest row is the tail, or a caption folded into the tail
     # (XEP-0367, messagestore foldCaption): a mark on the picture whose
-    # caption came after it is a mark on the row the list shows
-    # (libtacky #14).
+    # caption came after it is a mark on the row the list shows.
     # The row at -timestamp is gone, so EmitIfTail cannot ask whether it
     # was the tail: it was when nothing in the chat is newer.
     method OnRowGone {args} {

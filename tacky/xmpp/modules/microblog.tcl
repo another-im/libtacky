@@ -146,8 +146,7 @@ namespace eval microblog {
 
 # The sanitised copy of an XHTML <div/> (an Atom title or content's,
 # XEP-0277 §2.3.1), a <div xmlns='http://www.w3.org/1999/xhtml'/> holding
-# XEP-0071's recommended elements alone, or "" when nothing is left (since
-# 1.3.0; before, a post's xhtml was the publisher's markup as it came).
+# XEP-0071's recommended elements alone, or "" when nothing is left.
 proc microblog::xhtml_clean {div} {
     variable NS_XHTML
     set budget [dict create elements 0 text 0]
@@ -539,9 +538,9 @@ tacky::type tacky_microblog {
     typevariable MaxReactionBytes 64
     # A payload-less notification's items fetched, at most, per notification.
     typevariable MaxFetched 32
-    # Posts kept in the store per feed (since 1.3.0), the newest, and the
-    # bytes of one kept post at most: a bigger one is told but not kept
-    # (R13-XEP-6: a stanza may be 1 MiB, and 512 of those a feed).
+    # Posts kept in the store per feed, the newest, and the bytes of one
+    # kept post at most: a bigger one is told but not kept (a stanza may be
+    # 1 MiB, and 512 of those a feed).
     typevariable MaxStored 512
     typevariable MaxStoredBytes 65536
 
@@ -800,7 +799,7 @@ tacky::type tacky_microblog {
     }
 
     # The feed's kept posts past MaxStored go, the oldest: their ids asked
-    # alone, no payload read (R13-XEP-6: it read every payload back).
+    # alone, no payload read.
     method Bound {service node} {
         set store [$client store]
         set acc [$client account_id]
@@ -829,8 +828,8 @@ tacky::type tacky_microblog {
         }
     }
 
-    # The kept posts a read of the newest shows gone (R13-XEP-5: a
-    # retraction while we were away sends no event later): an answer
+    # The kept posts a read of the newest shows gone (a retraction while
+    # we were away sends no event later): an answer
     # holding the whole feed (its RSM count no more than it holds, or,
     # without one, fewer posts than asked) shows every kept post it lacks
     # gone; any other holds every post published from its oldest on, so a
@@ -894,8 +893,7 @@ tacky::type tacky_microblog {
     # A page of the kept posts, newest first: at most max, the next ones
     # (older) after after's, or the ones just before before's (newer), so
     # a host walking with after = last meets every kept post once and
-    # before = first steps back (R13-XEP-7: after gave the newer ones, and
-    # the walk the schema documents never left the newest).
+    # before = first steps back.
     # {posts first last count}.
     method StoredPage {service node page} {
         set all [Sorted decreasing [$self StoredPosts $service $node]]
@@ -998,7 +996,7 @@ tacky::type tacky_microblog {
     }
 
     # XEP-0277 §6: a post's place as XEP-0080's <geoloc/> in the entry,
-    # from -geoloc {LAT LON} (decimal degrees, WGS84; since 1.3.0); {} for
+    # from -geoloc {LAT LON} (decimal degrees, WGS84); {} for
     # none, an error for anything else.
     proc GeolocArg {value} {
         if {![llength $value]} { return "" }
@@ -1145,7 +1143,7 @@ tacky::type tacky_microblog {
     # the caller named -access, the feed's access model as its disco#info
     # meta-data says (XEP-0060 §5.4), else $access. The node holds one
     # item per JID (§4.1), so it asks max_items max: Prosody's default keeps
-    # one, and our own reaction went when a peer's came (interop C10).
+    # one, and our own reaction would go when a peer's came.
     # MakeNode asks again without it when that is refused, and takes a
     # conflict (the node is there) as made.
     method OnPostPublished {service node id access askFeed edit command given} {
@@ -1173,7 +1171,7 @@ tacky::type tacky_microblog {
     }
 
     # The node asks the service to stamp each item with its publisher
-    # (pubsub#itemreply publisher, since 1.2.10), which is how a reader
+    # (pubsub#itemreply publisher), which is how a reader
     # tells an item's id is its publisher's (AttachmentView); a service
     # that refuses the field makes the node without it.
     method MakeAttachments {service anode uri access} {
@@ -1191,7 +1189,7 @@ tacky::type tacky_microblog {
 
     # XEP-0277 §5: our microblog holds its metadata as item 0, a <feed/>
     # with its title, id, updated and author. Asked once after our first
-    # new post (kept in the module store when done, since 1.3.0): written
+    # new post (kept in the module store when done): written
     # when the node lacks it, left as it is when it holds one (another
     # client's, or ours from another device).
     method FeedMeta {access} {
@@ -1474,8 +1472,8 @@ tacky::type tacky_microblog {
 
     # XEP-0470 works on any pubsub item (its introduction): -item names one
     # of any node, a comment or a gallery's picture as well as a post, in
-    # place of -id (since 1.3.0; the attachments node is the item URI's
-    # either way, §4.1.1).
+    # place of -id (the attachments node is the item URI's either way,
+    # §4.1.1).
     proc ItemArg {who args} {
         set id [dict getdef $args -id ""]
         set item [dict getdef $args -item ""]
@@ -1622,7 +1620,7 @@ tacky::type tacky_microblog {
     # no bare JID, or is not its publisher's (§4.1.1): one the service
     # stamps with another publisher, or an unstamped one from a service
     # that does not check ($checks 0, Checks), whose id is the publisher's
-    # word alone (since 1.2.10). verified is then always 1.
+    # word alone. verified is then always 1.
     proc AttachmentView {id publisher payload {checks 0}} {
         if {$id eq "" || ![jid valid $id] || [jid resource $id] ne ""} { return "" }
         set who [jid norm $id]
@@ -1651,8 +1649,7 @@ tacky::type tacky_microblog {
                     reactions {
                         foreach r [xsearch $c reaction] {
                             set text [string trim [dict get $r body]]
-                            # In UTF-8 bytes, as react checks it (R13-XEP-13:
-                            # characters here took one react then refused).
+                            # In UTF-8 bytes, as react checks it.
                             if {$text eq "" || $text in $reactions
                                     || [string length [encoding convertto utf-8 $text]] > $::tacky_microblog::MaxReactionBytes} continue
                             if {[llength $reactions] >= $::tacky_microblog::MaxReactions} break
@@ -1839,8 +1836,7 @@ tacky::type tacky_microblog {
         set from [xsearch $stanza -get @from]
         set bare [expr {[catch {jid norm [jid bare $from]} b] ? $from : $b}]
         # A feed purged or deleted (XEP-0060 §7.1.2 / §8.4.3): its kept
-        # posts go, each told retracted (since 1.3.0, R13-XEP-5: they were
-        # kept and answered offline for good); a deleted one followed is
+        # posts go, each told retracted; a deleted one followed is
         # followed no more.
         foreach what {purge delete} {
             set n [lindex [xsearch $stanza event $what] 0]
@@ -1859,7 +1855,7 @@ tacky::type tacky_microblog {
                 item {
                     set v [$self PostView $bare $node $i]
                     if {$v ne ""} {
-                        # Told when new to the store or changed (since 1.3.0).
+                        # Told when new to the store or changed.
                         foreach v [$self Keep $bare $node [list $i]] {
                             $client emit microblog <Post> -jid $bare -node $node -post $v
                         }
