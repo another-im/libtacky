@@ -718,7 +718,7 @@ tacky::type tacky_push {
         } else {
             # The condition said beside the text: a host tells a rate limit
             # (resource-constraint) from a refusal (forbidden).
-            set why [$self ErrorText $stanza "The push service refused the registration"]
+            set why [stanza_error_text $stanza -or "The push service refused the registration"]
             set condition [dict get [stanza_error $stanza] condition]
             if {$condition ne "unknown"} { append why " ($condition)" }
         }
@@ -1044,7 +1044,7 @@ tacky::type tacky_push {
             dict unset Sent $key
             dict unset Acked $key
             jlog warn "push: target flush rejected" -key $key \
-                -reason [$self ErrorText $stanza "unknown error"]
+                -reason [stanza_error_text $stanza -or "unknown error"]
             return
         }
         set Support supported
@@ -1061,7 +1061,7 @@ tacky::type tacky_push {
         if {[xsearch $stanza -get @type] ne "result"} {
             if {[dict get [stanza_error $stanza] condition] eq "remote-server-timeout"} return
             jlog warn "push: disable of a removed target rejected" -key $key \
-                -reason [$self ErrorText $stanza "unknown error"]
+                -reason [stanza_error_text $stanza -or "unknown error"]
         }
         if {![dict exists $Removed $key]} return
         dict unset Removed $key
@@ -1071,7 +1071,7 @@ tacky::type tacky_push {
     method OnOperationResult {command onerror stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             if {$onerror ne ""} {
-                {*}$onerror [$self ErrorText $stanza "Push request failed"]
+                {*}$onerror [stanza_error_text $stanza -or "Push request failed"]
             }
             return
         }
@@ -1087,12 +1087,6 @@ tacky::type tacky_push {
         set Support supported
         # One (empty) result, as every -command takes (blocking.tcl says why).
         if {$command ne ""} { {*}$command {} }
-    }
-
-    method ErrorText {stanza fallback} {
-        set text [dict get [stanza_error $stanza] text]
-        if {$text eq ""} { return $fallback }
-        return $text
     }
 
     # -serviceJid non-empty and a valid JID; -node, when given at all, must be

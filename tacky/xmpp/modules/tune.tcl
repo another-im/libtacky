@@ -189,9 +189,7 @@ tacky::type tacky_tune {
 
     method OnPublished {st commands onerrors stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
-            set err [stanza_error $stanza]
-            set why [dict get $err text]
-            if {$why eq ""} { set why [dict get $err condition] }
+            set why [stanza_error_text $stanza]
             foreach onerror $onerrors { {*}$onerror "Could not publish the tune: $why" }
             return
         }

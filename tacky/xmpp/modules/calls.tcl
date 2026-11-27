@@ -4960,16 +4960,7 @@ tacky::type tacky_calls {
         $client write [j iq {*}$ackArgs]
     }
 
-    # An IQ error, $condition either a stanza condition (RFC 6120 §8.3.3)
-    # or one of XEP-0166's Jingle conditions (§10), which travels beside
-    # the stanza condition its table pairs it with, in its own namespace.
-    typevariable JINGLE_ERRORS {
-        out-of-order     {unexpected-request wait}
-        tie-break        {conflict cancel}
-        unknown-session  {item-not-found cancel}
-        unsupported-info {feature-not-implemented modify}
-    }
-
+    # An IQ error (jingle_iq_error).
     method IqError {stanza condition} {
         # The driver's synthesized iq: the refusal is the driver's to act
         # on (a hangup to the Matrix peer), not the wire's.
@@ -4979,19 +4970,7 @@ tacky::type tacky_calls {
             catch {$client matrix Calls Refused $sid $condition}
             return
         }
-        set jcond ""
-        set type cancel
-        if {[dict exists $JINGLE_ERRORS $condition]} {
-            set jcond $condition
-            lassign [dict get $JINGLE_ERRORS $condition] condition type
-        }
-        set payload [j error -type $type {
-            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
-            if {$jcond ne ""} {
-                j $jcond -ns urn:xmpp:jingle:errors:1
-            }
-        }]
-        $client iq respond -type error -for $stanza -payload $payload
+        jingle_iq_error $client $stanza $condition
     }
 
     # Cancel a call that never got past our own <propose>. There is no
@@ -5984,6 +5963,12 @@ namespace eval ::tacky_jingle {
     variable NS_DTLS       urn:xmpp:jingle:apps:dtls:0
     variable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
     variable NS_RTP        urn:xmpp:jingle:apps:rtp:1
+    variable ERRORS {
+        out-of-order     {unexpected-request wait}
+        tie-break        {conflict cancel}
+        unknown-session  {item-not-found cancel}
+        unsupported-info {feature-not-implemented modify}
+    }
 }
 
 # Every DTLS fingerprint in a jingle node, sealed for $peer (a bare JID):
@@ -6346,6 +6331,25 @@ proc jingle_terminate_payload {sid reason {text ""}} {
     dict set jingle attrs action session-terminate
     dict set jingle attrs sid $sid
     return $jingle
+}
+
+# An IQ error answering $stanza: $condition either a stanza condition (RFC
+# 6120 §8.3.3), of error type $type, or one of XEP-0166's Jingle conditions
+# (§10), which travels beside the stanza condition and type
+# ::tacky_jingle::ERRORS pairs it with, in its own namespace.
+proc jingle_iq_error {client stanza condition {type cancel}} {
+    set jcond ""
+    if {[dict exists $::tacky_jingle::ERRORS $condition]} {
+        set jcond $condition
+        lassign [dict get $::tacky_jingle::ERRORS $condition] condition type
+    }
+    set payload [j error -type $type {
+        j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        if {$jcond ne ""} {
+            j $jcond -ns urn:xmpp:jingle:errors:1
+        }
+    }]
+    $client iq respond -type error -for $stanza -payload $payload
 }
 
 # XEP-0298's partial merge (RFC 4575 section 4.6): $cur's users (or a

@@ -312,10 +312,7 @@ tacky::type tacky_mix {
 
     method OnAnswer {to command onerror fallback stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            set err [stanza_error $stanza]
-            set text [dict get $err text]
-            if {$text eq ""} { set text "$fallback ([dict get $err condition])" }
-            $self Refuse $onerror $text
+            $self Refuse $onerror [stanza_error_text $stanza -or $fallback -cond 1]
             return
         }
         if {$command ne ""} { {*}$command $stanza }
@@ -491,9 +488,8 @@ tacky::type tacky_mix {
                 if {$command ne ""} { {*}$command [$self Entry $channel] }
                 return
             }
-            set text [dict get $err text]
-            if {$text eq ""} { set text "The channel told nothing of itself ([dict get $err condition])" }
-            $self Refuse $onerror $text
+            $self Refuse $onerror [stanza_error_text $stanza -cond 1 \
+                -or "The channel told nothing of itself"]
             return
         }
         set info [::tacky::mix::parse_info [xsearch $stanza pubsub -ns $NS_PUBSUB items -get node]]

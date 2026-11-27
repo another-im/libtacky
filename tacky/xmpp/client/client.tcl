@@ -62,10 +62,16 @@ proc stanza_error {stanza} {
 }
 
 # What a refused request fails with: the server's <text/>, or else the
-# defined condition (stanza_error).
-proc stanza_error_text {stanza} {
+# defined condition (stanza_error); with -or FALLBACK, FALLBACK instead of
+# the condition, and with -cond 1 too "FALLBACK (condition)".
+proc stanza_error_text {stanza args} {
     set err [stanza_error $stanza]
-    expr {[dict get $err text] ne "" ? [dict get $err text] : [dict get $err condition]}
+    if {[dict get $err text] ne ""} { return [dict get $err text] }
+    if {![dict exists $args -or]} { return [dict get $err condition] }
+    if {[dict getdef $args -cond 0]} {
+        return "[dict get $args -or] ([dict get $err condition])"
+    }
+    return [dict get $args -or]
 }
 
 # `PRAGMA key` is issued by tacky/core/storage.tcl (tacky::core::storage over the sqlite3

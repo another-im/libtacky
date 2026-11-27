@@ -143,9 +143,7 @@ tacky::type tacky_activity {
 
     method OnPublished {st command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
-            set err [stanza_error $stanza]
-            set why [dict get $err text]
-            if {$why eq ""} { set why [dict get $err condition] }
+            set why [stanza_error_text $stanza]
             if {$onerror ne ""} { {*}$onerror "Could not publish the activity: $why" }
             return
         }
