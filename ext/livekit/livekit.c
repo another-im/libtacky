@@ -940,6 +940,60 @@ CryptorEventsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     return drain(interp, objv, c, cryptor_next_event, 0);
 }
 
+#ifdef __EMSCRIPTEN__
+/* The browser's transform contexts still held (`cryptor transform` gave
+ * them, `cryptor release` not yet for each): tacky_wasm_frame_transform
+ * runs a frame only under one of these. The page hands a frame over
+ * asynchronously, through the worker's message queue, so one may still
+ * come after its call has left and the context was released: without
+ * this check the cryptor's freed memory would be read (and the frame
+ * transformed by whatever now lives there). Counted, as each `transform`
+ * is a reference of its own. One thread, as the whole wasm module. */
+typedef struct { uintptr_t ctx; int refs; } live_ctx;
+static live_ctx *live_ctxs;
+static int live_ctx_count, live_ctx_cap;
+
+static int
+live_ctx_find(uintptr_t ctx)
+{
+    int i;
+    for (i = 0; i < live_ctx_count; i++) {
+        if (live_ctxs[i].ctx == ctx) return i;
+    }
+    return -1;
+}
+
+static int
+live_ctx_add(uintptr_t ctx)
+{
+    int i = live_ctx_find(ctx);
+    if (i >= 0) {
+        live_ctxs[i].refs++;
+        return 1;
+    }
+    if (live_ctx_count == live_ctx_cap) {
+        int cap = live_ctx_cap ? live_ctx_cap * 2 : 8;
+        live_ctx *n = (live_ctx *) Tcl_AttemptRealloc((char *) live_ctxs, (Tcl_Size) cap * (Tcl_Size) sizeof *n);
+        if (n == NULL) return 0;
+        live_ctxs = n;
+        live_ctx_cap = cap;
+    }
+    live_ctxs[live_ctx_count].ctx = ctx;
+    live_ctxs[live_ctx_count].refs = 1;
+    live_ctx_count++;
+    return 1;
+}
+
+static void
+live_ctx_drop(uintptr_t ctx)
+{
+    int i = live_ctx_find(ctx);
+    if (i < 0) return;
+    if (--live_ctxs[i].refs > 0) return;
+    live_ctxs[i] = live_ctxs[--live_ctx_count];
+}
+#endif
+
 /* {FN CTX}: the frame transform and a context of its own, as
  * integers, for tacky::media's frame transform hook (native to native). */
 static int
@@ -953,6 +1007,12 @@ CryptorTransformCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "cryptor");
     if ((c = handle_arg(interp, &CRYPTOR, objv[1])) == NULL) return TCL_ERROR;
     if ((ctx = tacky_livekit_cryptor_transform_ctx(c)) == NULL) return fail(interp, objv, TACKY_LIVEKIT_E_INTERNAL);
+#ifdef __EMSCRIPTEN__
+    if (!live_ctx_add((uintptr_t) ctx)) {
+        tacky_livekit_transform_ctx_release(ctx);
+        return fail(interp, objv, TACKY_LIVEKIT_E_INTERNAL);
+    }
+#endif
     r = Tcl_NewListObj(0, NULL);
     Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj((Tcl_WideInt) (uintptr_t) fn));
     Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj((Tcl_WideInt) (uintptr_t) ctx));
@@ -972,7 +1032,8 @@ CryptorTransformCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
  * IN_LEN + 64), both in this module's memory (the page's _malloc). Returns
  * the length of the frame now in OUT, -2 to pass the frame on unchanged,
  * -1 to drop it (no key, a frame that does not decrypt, an unbound TRACK,
- * a codec it cannot encrypt, no room). TRACK is the received track's id as
+ * a codec it cannot encrypt, no room; a FN that is not the cryptor's
+ * transform, a CTX not held: never issued, or released since). TRACK is the received track's id as
  * bound (`cryptor bind_track`), NULL for a frame we send (DIRECTION 0).
  * Synchronous: it never yields to the event loop, so the page may call it
  * between two of the interpreter's turns, Asyncify's sleep included. Kept
@@ -986,6 +1047,7 @@ tacky_wasm_frame_transform(uintptr_t fn, uintptr_t ctx, int direction, const cha
     tacky_media_frame f;
     int rc;
     if (fn == 0 || ctx == 0 || (in == NULL && in_len > 0)) return -1;
+    if (fn != (uintptr_t) tacky_livekit_frame_transform || live_ctx_find(ctx) < 0) return -1;
     memset(&f, 0, sizeof f);
     f.abi = TACKY_MEDIA_FRAME_TRANSFORM_ABI;
     f.kind = kind;
@@ -1011,6 +1073,9 @@ CryptorReleaseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "ctx");
     if (Tcl_GetWideIntFromObj(interp, objv[1], &ctx) != TCL_OK) return TCL_ERROR;
     if (ctx == 0) return bad_arg(interp, Tcl_NewStringObj("no transform context: 0", -1));
+#ifdef __EMSCRIPTEN__
+    live_ctx_drop((uintptr_t) ctx);
+#endif
     tacky_livekit_transform_ctx_release((void *) (uintptr_t) ctx);
     return TCL_OK;
 }
