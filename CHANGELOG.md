@@ -111,6 +111,14 @@
   longest present nick at an "@" is the one addressed ("@ann, hi" still
   mentions ann). It alerted (and pushed, mentions-only rooms) for a message
   to someone else (lane FR-PLT).
+- The XEP-0490 node's fetch answered with any error but a timeout
+  (forbidden, a server fault) counts as "the node names no chat": a fresh
+  device's catch-up seeds its read points from our own messages, as on
+  item-not-found; every chat showed its whole history unread (lane FR-PLT).
+- MUC service: a second session of an occupant that asks another nick is
+  seated under the occupant's nick with 210; it took the new nick unseen
+  by the others, sent under two nicks, and left the old one bound after
+  both sessions were gone (lane FR-PLT).
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its

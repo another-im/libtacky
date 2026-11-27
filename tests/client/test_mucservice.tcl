@@ -137,6 +137,25 @@ test mucservice-two-sessions-share-one-nick-and-both-get-groupchat {a second ses
     list [llength [to $second $JULIET]] [lsort [lmap n $out { attr $n to }]]
 } -result {0 {juliet@example.test/b romeo@example.test/a romeo@example.test/phone}}
 
+test mucservice-a-second-session-asking-another-nick-gets-the-occupant's {a second session of an occupant that asks another nick is seated under the occupant's (110 and 210 from room/Romeo), the others hear of no new nick, a groupchat from it goes out from room/Romeo, and once both sessions left the occupant's nick and the one asked are free for others} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set second [enter romeo@example.test/phone Mercutio]
+    set self [lindex [lmap n [to $second romeo@example.test/phone] { if {110 ni [codes $n]} continue; set n }] 0]
+    set heard [to $second $JULIET]
+    set said [say romeo@example.test/phone hi m2]
+    set from [lsort -unique [lmap n [to $said $JULIET] { attr $n from }]]
+    xml "<presence type='unavailable' from='$ROMEO' to='$::ROOM/Romeo'/>"
+    xml "<presence type='unavailable' from='romeo@example.test/phone' to='$::ROOM/Romeo'/>"
+    gather
+    set other [enter benvolio@example.test/x Mercutio]
+    set bself [lindex [lmap n [to $other benvolio@example.test/x] { if {110 ni [codes $n]} continue; set n }] 0]
+    set third [enter tybalt@example.test/x Romeo]
+    set tself [lindex [lmap n [to $third tybalt@example.test/x] { if {110 ni [codes $n]} continue; set n }] 0]
+    list [attr $self from] [lsort [codes $self]] [llength $heard] $from [attr $bself from] [attr $tself from]
+} -result {r1@muc.example.test/Romeo {110 210} 0 r1@muc.example.test/Romeo r1@muc.example.test/Mercutio r1@muc.example.test/Romeo}
+
 test mucservice-a-join-again-is-a-full-resync {a join from a session already in the room gets the occupants, its own presence and the subject again, and the others hear nothing} {*}$common -body {
     up
     enter $JULIET Juliet
