@@ -562,6 +562,14 @@ tacky::type::macro livekit_engine {ns} {
             }
         }
         dict set Sess $jid pcs $pcs
+        # An encrypted call's subscriber through the frame transform before
+        # its first track: a page attaches its receivers' transforms as
+        # they come, and Chromium runs none attached to an audio receiver
+        # whose frames already flow (the web's received audio went
+        # undecrypted, lane CE 2026-11-27).
+        if {[dict get $Sess $jid e2ee] ni {"" none}} {
+            $self E2ee attach $jid [dict get $pcs sub]
+        }
         set pub [dict get $pcs pub]
         # Our microphone and camera on the publisher's two tracks, as
         # calls.tcl attaches a 1:1 call's (AttachMedia, AttachVideoSender).
