@@ -1725,3 +1725,127 @@ test ws-description {a workspace's description: one line, blanks folded, kept th
         list [dict get $t filter description] [regexp {<description>The team and friends</description>} $xml] $reread \
             [catch {tacky workspaces set -name X -filter [list description [string repeat x 201]]}]
     } -result {{The team and friends} 1 {The team and friends} 1}
+
+# -- empty workspaces (since 1.3.0-rc7) ---------------------------------------
+
+set DESK desk@mux.example.com
+
+# A room of ours (its bookmark set to join), left (autojoin off), as
+# `bookmarks leave` leaves it, the row said again.
+proc ws_room_in {room} { tags_bookmark $room; $::_client chatlist get }
+proc ws_room_left {room} {
+    $::_client bookmarks Put [dict create jid $room name $room autojoin 0 nick "" password "" extensions_xml ""]
+    $::_client chatlist OnBookmarkChanged -action set -jid $room
+}
+
+proc ws_swept_listen {} {
+    set ::ws_swept {}
+    tacky listen workspaces <Swept> {apply {{ev} {
+        lappend ::ws_swept [lmap w [dict get $ev -removed] {dict get $w name}]
+    }}}
+}
+
+test ws-sweep-room-left {leaving a MUX room: its workspace and one of that room alone go, not as deleted; one that shows another chat, one of rules, Default stay; the one in front gives way to Default; <Swept> names them} \
+    {*}$tags_env -body {
+        ws_swept_listen
+        tags_message alice@example.com
+        ws_room_in $DESK
+        tacky workspaces auto -rooms 1
+        set r [tacky workspaces ensure -auto "room $acc $DESK" -name Desk -filter [list accounts [list $acc] chats [list $DESK]]]
+        set solo [dict get [tacky workspaces set -name Solo -filter [list chats [list $DESK] symbol ★]] id]
+        set mix [dict get [tacky workspaces set -name Mix -filter [list chats [list $DESK alice@example.com]]] id]
+        set rules [dict get [tacky workspaces set -name Groups -filter {types groups}] id]
+        tacky workspaces select -id $r
+        set before [tacky workspaces sweep]
+        ws_room_left $DESK
+        set removed [tacky workspaces sweep]
+        list $before [lmap w $removed {dict get $w name}] [lmap t [tacky workspaces list] {dict get $t name}] \
+            [expr {[tacky workspaces active] eq [ws_default_id]}] $::ws_swept \
+            [expr {[tacky workspaces ensure -auto "room $acc $DESK" -name Desk] eq $r}] \
+            [regexp "<gone" [lindex [tacky tags snapshot] 1]]
+    } -result {{} {Desk Solo} {{All chats} Unread {Group chats} Chats Mix Groups} 1 {{Desk Solo}} 1 0}
+
+test ws-sweep-by-itself {a chat that stops being one of the list's (closed, a room left) sweeps the list by itself soon after, once for a burst} \
+    {*}$tags_env -body {
+        ws_swept_listen
+        tacky::clock freeze
+        tags_message alice@example.com
+        ws_room_in $DESK
+        ws_room_in r2@mux.example.com
+        set a [dict get [tacky workspaces set -name Alice -filter {chats alice@example.com}] id]
+        set two [dict get [tacky workspaces set -name Two -filter [list chats [list $DESK r2@mux.example.com]]] id]
+        # The new message's own events first (a new message reopens a chat).
+        update
+        $::_client chatlist get
+        $::_client chatlist close -jid alice@example.com
+        ws_room_left $DESK
+        set early [tag_ids]
+        tacky::clock advance 1000
+        ws_room_left r2@mux.example.com
+        tacky::clock advance 1000
+        set mid [llength $::ws_swept]
+        tacky::clock advance 1000
+        set out [list [expr {$a in $early && $two in $early}] $mid $::ws_swept \
+            [expr {$a in [tag_ids] || $two in [tag_ids]}]]
+        tacky::clock thaw
+        set out
+    } -result {1 0 {{Alice Two}} 0}
+
+test ws-sweep-keeps {kept: a young workspace that names no chat, one of rules (a selector, a roster group still there, every chat of an account here), Default, and one naming chats this device has no row for; gone after 24 hours: the young one, a group rule whose group is gone} \
+    {*}$tags_env -body {
+        tags_roster bob@example.com groups {Team}
+        tags_message bob@example.com
+        $::_client chatlist get
+        set young [dict get [tacky workspaces set -name Young -filter [list accounts [list $acc] groups {Nobody}]] id]
+        set team [dict get [tacky workspaces set -name Team -filter [list accounts [list $acc] groups {Team}]] id]
+        set dom [dict get [tacky workspaces set -name Dom -filter {domains elsewhere.example}] id]
+        set mine [dict get [tacky workspaces set -name Mine -filter [list accounts [list $acc]]] id]
+        set far [dict get [tacky workspaces set -name Far -filter {chats carol@far.example}] id]
+        set first [tacky workspaces sweep]
+        tacky::clock shift 90000000
+        set later [lmap w [tacky workspaces sweep] {dict get $w name}]
+        tacky::clock shift -90000000
+        list $first $later [lmap t [tacky workspaces list] {dict get $t name}]
+    } -result {{} Young {{All chats} Unread {Group chats} Chats Team Dom Mine Far}}
+
+test ws-sweep-account-removed {an account removed here takes away the workspace of its chats alone; one of another account here stays} \
+    {*}$tags_env -body {
+        tacky workspaces list
+        set c2 [tags_second]
+        tacky::clock freeze
+        set w2 [dict get [tacky workspaces set -name Other -filter [list accounts [list $acc2]]] id]
+        set w1 [dict get [tacky workspaces set -name Mine -filter [list accounts [list $acc]]] id]
+        tacky account remove -acc $acc2
+        tacky::clock advance 2000
+        set out [lmap t [tacky workspaces list] {dict get $t name}]
+        tacky::clock thaw
+        set out
+    } -result {{All chats} Unread {Group chats} Chats Mine}
+
+test ws-sweep-synced {the sweep's removal goes up as any removal: the id with a <removed/> stamp, no <gone/>; the other device takes it away} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 778]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        tacky workspaces list
+        ws_room_in $DESK
+        set s [dict get [tacky workspaces set -name Solo -filter [list chats [list $DESK]]] id]
+        ::drafts_h::settle $acc
+        ws_room_left $DESK
+        tacky workspaces sweep
+        ::drafts_h::settle $acc
+        set opened [::drafts_h::open $NS_TAGS [tags_stored] $other]
+        list [regexp "<removed id=.$s. ts=.\[0-9\]+./>" $opened] [regexp {<gone} $opened] \
+            [regexp "<tag id=.$s." $opened]
+    } -result {1 0 0}
+
+test ws-sweep-not-without-workspaces {an installation that never had a host of workspaces sweeps nothing; sweep takes no arguments} \
+    {*}$tags_env -body {
+        ws_room_in $DESK
+        set t [dict get [tacky tags set -name Solo -filter [list chats [list $DESK]]] id]
+        ws_room_left $DESK
+        set kept [tacky tags Sweep]
+        list $kept [expr {$t in [tag_ids]}] [catch {tacky workspaces sweep -now 1}]
+    } -result {{} 1 1}

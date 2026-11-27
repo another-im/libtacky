@@ -257,6 +257,10 @@ tacky::type tacky_chatlist {
     # a row read meanwhile was never said, and the host's row stayed
     # offline while `presence get` said online.
     variable Told -array {}
+    # chat JID -> whether its row was one of the list's (Live) when last
+    # built or said: one that stops being is told to the workspaces
+    # (tags.tcl chatGone), which sweep the empty ones (since 1.3.0-rc7).
+    variable Lived -array {}
     # The state of a row with no presence: not callable, no dot, no offer.
     typevariable NoPresence {0 {{} 0} {0 0}}
 
@@ -349,7 +353,54 @@ tacky::type tacky_chatlist {
                 [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
+        if {$Backend ne ""} {
+            set ctx [$self LiveCtx]
+            foreach entry $entries { $self NoteLive [dict get $entry jid] $entry $ctx }
+        }
         return $entries
+    }
+
+    # -- live chats (the workspaces' sweep, since 1.3.0-rc7) -------------
+
+    # Whether a row is a chat of the list for the workspaces (tags.tcl
+    # Sweep): not closed; a room only while we are in it, on our way in,
+    # set to join (autojoin), invited, a member (MIX, an MLS channel) or
+    # subscribed (MUC/Sub). A room left, its bookmark kept or its history
+    # only, is not; any other row is. $ctx: LiveCtx's answer, read once for
+    # many rows ("" reads it when a row needs it).
+    method Live {entry {ctx ""}} {
+        if {[dict exists $entry closed] && [dict get $entry closed] == 1} { return 0 }
+        if {![dict exists $entry groupchat] || [dict get $entry groupchat] != 1} { return 1 }
+        foreach key {autojoin invited} {
+            if {[dict exists $entry $key] && [dict get $entry $key] == 1} { return 1 }
+        }
+        if {[dict exists $entry kind] && [dict get $entry kind] eq "mix"} { return 1 }
+        regsub {\?join$} [dict get $entry jid] {} room
+        if {![catch {$client muc IsKnown $room} known] && $known
+                && ![catch {$client muc IsLeaving $room} leaving] && !$leaving} {
+            return 1
+        }
+        if {$ctx eq ""} { set ctx [$self LiveCtx] }
+        expr {$room in [dict get $ctx subs] || $room in [dict get $ctx mls]}
+    }
+
+    # {subs ROOMS mls CHANNELS}: the rooms subscribed to and the MLS
+    # channels we are a member of, for Live.
+    method LiveCtx {} {
+        if {[catch {$client muc SubscribedRooms} subs]} { set subs {} }
+        if {![$client has mls] || [catch {$client mls Channels} cs]} { set cs {} }
+        return [dict create subs $subs mls $cs]
+    }
+
+    # The row of $chatJid built or said ("" for none): a chat of the list
+    # that is no longer one is told to the workspaces.
+    method NoteLive {chatJid entry {ctx ""}} {
+        if {$Backend eq ""} return
+        set now [expr {$entry ne "" && [$self Live $entry $ctx]}]
+        if {[info exists Lived($chatJid)] && $Lived($chatJid) && !$now} {
+            catch {$Backend tags chatGone [jid bare [$client cget -jid]] $chatJid}
+        }
+        set Lived($chatJid) $now
     }
 
     # -- pinning --------------------------------------------------------
@@ -1417,12 +1468,14 @@ tacky::type tacky_chatlist {
         set entry [$self EntryFor $chatJid]
         if {$entry ne ""} {
             $self Said $chatJid $entry
+            $self NoteLive $chatJid $entry
             $client emit chatlist <Item> -jid $chatJid -item $entry
         }
     }
 
     method EmitEntry {chatJid} {
         set entry [$self EntryFor $chatJid]
+        $self NoteLive $chatJid $entry
         if {$entry eq ""} {
             $client emit chatlist <Remove> -jid $chatJid
         } else {

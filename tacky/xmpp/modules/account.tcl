@@ -2183,6 +2183,9 @@ tacky::type tacky_account {
         unset -nocomplain Renewed($jid) LastCert($jid) CertShown($jid) Disconnected($jid)
 
         $options(-owner) emit account <Removed> -acc $jid
+        # The workspaces of its chats alone go at the next sweep (tags.tcl
+        # accountGone, since 1.3.0-rc7).
+        catch {$options(-owner) tags accountGone $jid}
 
         set client [$self live_client -acc $jid]
         if {$client ne ""} {

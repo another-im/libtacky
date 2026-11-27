@@ -98,6 +98,9 @@ other devices through each account's node.
   drops the other two when it saves the list, reads a `<gone/>` by its
   text alone, and makes auto workspaces whatever the switch says. A newer
   device keeps the switch and the returns through the merge.
+- Since 1.3.0-rc7 empty workspaces go (§3f): no wire change; a removal
+  as any other. An older version keeps a workspace it would have shown
+  empty, and takes the removal through its newer-list-wins read.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -367,6 +370,44 @@ Default, a tag of every chat of every account:
   blanks folded, at most 200 characters (`set` refuses more). Not a
   criterion: matching ignores it.
 
+### 3f. Empty workspaces go (since 1.3.0-rc7)
+
+No new element: a workspace that shows no chat is taken out of the list
+as any removal is (`<removed id ts/>`, never `<gone/>`, so an auto
+workspace may be made again), and the other devices take the removal
+through the merge (§5). The user, 2026-11-27: "when you leave a MUX,
+clean up the workspaces where it was the only thing; and cleaning up
+empty workspaces in general is a good idea".
+
+- When: soon (1.5 s, one sweep for a burst) after a chat stops being one
+  of the list's on this device (`chatlist.tcl:NoteLive`: its row gone, the
+  chat closed, a room left, destroyed or a ban took us out, a MUX room's
+  every channel at once) or an account is removed here; and when a host
+  asks (`workspaces sweep`, once at its start after the first chat list).
+- A chat of the list (`chatlist.tcl:Live`): any row not closed; a room's
+  row only while we are in it or on our way in, set to join, invited, a
+  member (MIX, an MLS channel) or subscribed (MUC/Sub). A room left whose
+  bookmark or history stays is not one.
+- Removed: every workspace showing no such chat (`tags.tcl:Matches`),
+  except:
+  - Default (§3c), never;
+  - one that may show a chat of an account this device cannot read now,
+    or names by hand a chat no account here has a row for (a list from
+    another device names chats of accounts this one may not have), unless
+    this device saw that chat go this session;
+  - one whose rules may take a chat yet: a selector (`types`, `domains`,
+    `jid`, `kind`, `bot`, `channel`); `groups` while one of its named
+    accounts has a contact in one of them (always, without named accounts
+    or with one this device cannot read); `room_categories` while their
+    room is one of the list's; no selector and no chat by hand ("every
+    chat") while one account it names is here, or always when it names
+    none;
+  - one changed in the last 24 hours that never had a chat as far as this
+    device knows (the user may be about to fill it).
+- The one in front on this device gives way to Default. The device that
+  removed them tells its host `workspaces <Swept>` with their ids and
+  names (a host says so once); another device sees `<Changed>` only.
+
 ### 3d. Appearance (since 1.3.0)
 
 A workspace may carry its own look, which a host applies while it is in
@@ -472,6 +513,7 @@ and `tags.tcl:Parse`):
   remote list that drops the active tag makes `tags active` answer `all`.
   On an installation of workspaces (§3c) it is the first tag left instead.
 - On an installation of workspaces at least one tag remains (§3c).
+- A workspace that shows no chat is removed by the sweep (§3f).
 - The matching rule is `tags.tcl:Matches`; a client applying tags to its
   own rows mirrors it key for key, and a key added here is added there in
   the same release.
