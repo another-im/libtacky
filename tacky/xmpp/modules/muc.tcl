@@ -1861,11 +1861,29 @@ tacky::type tacky_muc {
         # an MLS text channel) has no XEP-0045 face: never joined as a
         # room. An MLS channel is mls channel_join's.
         if {[$client has mux] && ![catch {$client mux NoMucFace $opts(-jid)} nf] && $nf} {
+            set missing [$client mux Missing $opts(-jid)]
+            # An MLS channel this client can use: its group joined instead
+            # (a bookmark with autojoin, a host's Join on the channel's
+            # row, another device's bookmark). It was refused here as
+            # not-acceptable, which every host reads as a nick the room
+            # would not take: "change your nickname", and a Join that only
+            # wrote the bookmark again (lane MC, 2026-11-27, js and iOS).
+            if {![llength $missing] && [$client has mls]} {
+                jlog inform "muc join: $opts(-jid) is an MLS channel: its group is joined (mls channel_join), not the room"
+                catch {$client bookmarks ForgetRoomState $opts(-jid)}
+                if {[catch {$self JoinMlsGroup $opts(-jid)} err]} {
+                    jlog warn "muc join: $opts(-jid): its MLS group was not joined: $err"
+                    if {$opts(-onerror) ne ""} { {*}$opts(-onerror) [join [list no_muc_face $err] \n] }
+                    $self emit muc <Error> -jid $opts(-jid) -error feature-not-implemented -stanza ""
+                }
+                return
+            }
             jlog inform "muc join: $opts(-jid) is a MUX channel with requirements; not joined as a room"
             if {$opts(-onerror) ne ""} {
-                {*}$opts(-onerror) [join [list no_muc_face {*}[$client mux Missing $opts(-jid)]] \n]
+                {*}$opts(-onerror) [join [list no_muc_face {*}$missing] \n]
             }
-            $self emit muc <Error> -jid $opts(-jid) -error not-acceptable -stanza ""
+            # feature-not-implemented, not not-acceptable: no nick helps.
+            $self emit muc <Error> -jid $opts(-jid) -error feature-not-implemented -stanza ""
             return
         }
 
@@ -4897,6 +4915,31 @@ tacky::type tacky_muc {
             return
         }
 
+        # A MUX channel with no XEP-0045 face (an MLS channel, mux-0 7.1)
+        # we did not know as one yet (a fresh device, its bookmark's
+        # autojoin): mux 0.1.2 refuses the join not-acceptable with its
+        # <requires/>, naming MLS even to an app that has it. Not a nick
+        # to retry nor a refusal for the host, which reads not-acceptable
+        # as a nick the room would not take: the join is dropped and the
+        # channel's group joined instead, when every feature named is
+        # ours (lane MC, 2026-11-27).
+        if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
+                && [$self MlsChannelRefusal $stanza]} {
+            jlog inform "muc: $roomJid refused the join as an MLS channel: its group is joined instead"
+            $self JoinResult $roomJid [dict create error $errorType]
+            $self FailJoin $roomJid "An encrypted channel: joined by its group"
+            $self TellFailedJoin $roomJid
+            $self Abandon $roomJid
+            unset Rooms($roomJid)
+            $self ForgetHidden $roomJid
+            catch {$client bookmarks ForgetRoomState $roomJid}
+            if {[catch {$self JoinMlsGroup $roomJid} e]} {
+                jlog warn "muc: $roomJid: its MLS group was not joined: $e"
+                $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
+            }
+            return
+        }
+
         # A room we think we are in answering a presence of ours
         # item-not-found does not have us (since 1.2.8): Prosody 13 says so
         # to a non-occupant ("You are not currently connected to this
@@ -4951,6 +4994,36 @@ tacky::type tacky_muc {
 
         $self emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza
         $self ForgetHidden $roomJid
+    }
+
+    # The MLS channel C's group joined for a room join of it, unless this
+    # device is in it, on its way, or out by its own leave or the
+    # service's removal (a bookmark's autojoin at every connect must not
+    # commit again, nor undo a leave): only a channel not joined yet
+    # (off, none) or whose join failed.
+    method JoinMlsGroup {c} {
+        set st ""
+        catch {set st [dict get [$client mls channel_status -jid $c] state]}
+        if {$st ni {"" off none failed}} {
+            jlog debug "muc join: $c: its MLS group is $st here; left as it is"
+            return
+        }
+        $client mls channel_join -jid $c
+    }
+
+    # 1 when STANZA, a join's refusal, is a MUX channel's <requires/>
+    # naming https://ns.another.im/mls/1 and nothing this client lacks.
+    method MlsChannelRefusal {stanza} {
+        if {![$client has mls]} { return 0 }
+        set err [lindex [xsearch $stanza error] 0]
+        if {$err eq ""} { return 0 }
+        set req [lindex [xsearch $err requires -ns https://ns.another.im/mux/0] 0]
+        if {$req eq ""} { return 0 }
+        set vars [lmap f [xsearch $req feature] { xsearch $f -get @var }]
+        if {"https://ns.another.im/mls/1" ni $vars} { return 0 }
+        if {[catch {dict get [$client caps own] features} have]} { set have {} }
+        foreach v $vars { if {$v ni $have} { return 0 } }
+        return 1
     }
 
     method OnSelfPresence {roomJid nick stanza mucX codes} {

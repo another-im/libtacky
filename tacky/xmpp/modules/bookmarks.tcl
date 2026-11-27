@@ -980,6 +980,17 @@ tacky::type tacky_bookmarks {
         set RejoinLater {}
     }
 
+    # A MUX MLS channel (muc join hands it to mls channel_join): no
+    # XEP-0045 state of its own, an earlier refusal's error and its retry
+    # dropped, so the row's state is its membership's again (lane MC).
+    method ForgetRoomState {jid} {
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        $self ForgetJoinRetry $jid
+        dict unset mucStatus $jid
+        dict unset mucReason $jid
+        $self EmitRoomState $jid
+    }
+
     method EmitRoomState {jid} {
         $client emit bookmarks <RoomState> -jid $jid \
             -state [$self RoomState $jid] -reason [$self ResolveMucReason $jid] \

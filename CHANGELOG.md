@@ -21,6 +21,13 @@ Host-visible
 - A thumbnail sent to others is never WebP (Dino refuses one, interop
   #34 M32): a WebP thumbnail goes as none. `file set_thumbnail`
   defaults to image/jpeg.
+- `muc join` of a MUX MLS channel (a bookmark's autojoin, a host's Join
+  on its row) joins its group (`mls channel_join`) instead of failing
+  with muc <Error> not-acceptable, which hosts read as a nick the room
+  refused ("change your nickname"); nothing was sent. A join presence
+  the service refuses with a `<requires/>` naming only MLS (a device
+  that did not know the channel yet) goes the same way. One needing a
+  feature this client lacks fails feature-not-implemented.
 
 Added
 - `chats set_style -label L` on the account's default (chatstyle-0
