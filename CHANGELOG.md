@@ -77,6 +77,18 @@ Fixed
   `message send` does (an id, a row, the gate, a refusal on the row); a
   room/nick JID whose bare JID is no roster contact is no OMEMO chat (it
   failed "no devices on ...'s device lists").
+- A room's private message sent just as a fresh session comes up
+  (interop #52, comment 3512): the account's <State> connected reaches
+  the host before the modules hear <Ready>, and a send made on it found
+  the room still marked joined by the session gone and went ahead of the
+  rejoin. A PM asked for in that gap now waits until the stream has said
+  whether it resumed, then goes through the room gate as any other.
+- Retry on a failed message: a copy of it that the archive (or a carbon)
+  hands back stamped before the Retry is of the attempt that failed and
+  no longer marks the retried row sent. ejabberd and Prosody both keep a
+  room's refused private message in the sender's archive, so after a
+  fresh session the catch-up "confirmed" a retried PM that was never
+  written again.
 
 ## 1.3.0-rc5 — 2026-11-26
 

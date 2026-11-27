@@ -421,6 +421,19 @@ tacky::type tacky_muc {
     # again past 1024 rooms. Since 1.3.0.
     variable PastStay -array {}
 
+    # The link went (conn <State> other than connected) and the stream
+    # that came back has not said yet whether it resumed (<Resumed>) or is
+    # fresh (<Ready>): the session's <State> connected reaches the host
+    # before the modules' <Ready>, so a send the host makes on it would
+    # find the rooms as the old session left them, a room marked joined
+    # by a stream gone and its private message written ahead of the
+    # rejoin (interop #52, comment 3512). PmGate's asks in that gap wait
+    # in GateLater ({room onOk onFail} each) and are asked again once the
+    # stream has settled the rooms (FlushGateLater). Since 1.3.0.
+    variable LinkGap 0
+    variable GateLater {}
+    variable GateLaterTimer ""
+
     option -client -readonly yes
 
     constructor args {
@@ -453,6 +466,7 @@ tacky::type tacky_muc {
         tacky::clock after cancel $ResumePings
         tacky::clock after cancel $StaleTimer
         tacky::clock after cancel $RejoinTimer
+        tacky::clock after cancel $GateLaterTimer
         tacky::clock after cancel $OwnDue
         tacky::clock after cancel $OwnIdleDue
         foreach r [array names InfoRetryTimers] { tacky::clock after cancel $InfoRetryTimers($r) }
@@ -479,6 +493,7 @@ tacky::type tacky_muc {
         foreach room [array names JoinCallbacks] {
             $self FailJoin $room "Disconnected"
         }
+        $self FailGateLater
         foreach room [array names Rooms] {
             if {![info exists Hidden($room)]} { $self SnapshotTake $room }
             $self NotePastStay $room
@@ -553,6 +568,9 @@ tacky::type tacky_muc {
     method OnFreshStream {args} {
         incr StreamSerial
         set OwnOwed 0
+        # The sends held since <State> connected are asked again at idle,
+        # as one the host makes just after this <Ready> is (GapClosed).
+        $self GapClosed
         if {[dict size $GuestRooms]} {
             set again $GuestRooms
             set GuestRooms {}
@@ -816,6 +834,7 @@ tacky::type tacky_muc {
     # (interop issue 1, M10).
     method OnResumed {args} {
         $self SetJoinClock live
+        $self GapClosed
         # Our presence changed while the link was down.
         if {$OwnOwed} { $self OwnChanged }
         # A nick change written while the link was down has only now
@@ -2298,6 +2317,7 @@ tacky::type tacky_muc {
     # the session (held). A stream up again is live at its <Ready> or
     # <Resumed>, not at `connected`, which comes just before them.
     method OnConnState {args} {
+        if {[dict getdef $args -state ""] ni {"" connected}} { set LinkGap 1 }
         switch -- [dict getdef $args -state ""] {
             suspended { $self SetJoinClock held }
             waiting - offline - connecting - authenticating - binding {
@@ -2949,6 +2969,12 @@ tacky::type tacky_muc {
     method PmGate {roomJid onOk onFail} {
         if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return go }
         if {[catch {$client conn connected_since} since] || $since == 0} { return go }
+        # Connected again, the rooms not settled yet (LinkGap): asked again
+        # once they are.
+        if {$LinkGap} {
+            lappend GateLater [list $roomJid $onOk $onFail]
+            return wait
+        }
         # A join answers its -command with its result: $onOk takes none.
         set ok [list apply {{cmd args} { {*}$cmd }} $onOk]
         if {[info exists Rooms($roomJid)]} {
@@ -2990,6 +3016,43 @@ tacky::type tacky_muc {
         $self JoinIfExists -jid $roomJid -nick $nick {*}$pw \
             -command $ok -onerror $onFail
         return wait
+    }
+
+    # The stream that came back said whether it resumed (OnResumed) or is
+    # fresh (OnFreshStream): the gates asked in the gap are asked again at
+    # idle, with StreamSerial telling the stays of this stream from those
+    # of the one gone -- a room still marked joined by a stream gone is
+    # joined again first, as for a send the host makes just after the
+    # <Ready>.
+    method GapClosed {} {
+        set LinkGap 0
+        if {![llength $GateLater] || $GateLaterTimer ne ""} return
+        set GateLaterTimer [tacky::clock after idle [mymethod FlushGateLater]]
+    }
+
+    method FlushGateLater {} {
+        set GateLaterTimer ""
+        set asks $GateLater
+        set GateLater {}
+        foreach ask $asks {
+            lassign $ask roomJid onOk onFail
+            switch -- [$self PmGate $roomJid $onOk $onFail] {
+                go { {*}$onOk }
+                refuse { {*}$onFail "You left this room" }
+            }
+        }
+    }
+
+    # The stream ended in the gap: its asks end as a join's do
+    # ("Disconnected": the row stays pending for the next stream).
+    method FailGateLater {} {
+        tacky::clock after cancel $GateLaterTimer
+        set GateLaterTimer ""
+        set asks $GateLater
+        set GateLater {}
+        foreach ask $asks {
+            catch {{*}[lindex $ask 2] "Disconnected"}
+        }
     }
 
     # PmGate's answer for a JID no room of ours names: its disco#info

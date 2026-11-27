@@ -13083,6 +13083,41 @@ test message-pm-refused-stays-failed-past-its-archive-copy \
             [dict get [lindex $rows end] fail_reason]
     } -result {failed 1 failed not-in-room}
 
+# interop #52 (comment 3512): Retry on that row sets it going again; the
+# refused attempt's archive copy, stamped before the Retry, is no word on
+# the new attempt and leaves it pending. A copy from after it confirms it.
+test message-retried-row-not-confirmed-by-the-refused-attempts-copy \
+    {a failed row sent again stays pending past the archive copy of the attempt that failed, and a copy stamped after the retry confirms it} \
+    {*}$msg_common \
+    -body {
+        set chat room@muc.example.com/bob
+        $::_client message send -chat $chat -body "psst"
+        set sent ""
+        foreach w [$::_client conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $chat} { set sent $w }
+        }
+        set id [xsearch $sent -get @id]
+        $::_client conn feed [j message -type error -from $chat -id $id {
+            j x -ns http://jabber.org/protocol/muc#user
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set row [lindex [$::_client message messagestore rows $chat] end]
+        set failed [dict get $row server_status]
+        $::_client message resend -chat $chat -id [dict get $row id]
+        set copy [j message -type chat -from user@test.example.com/res -to $chat -id $id {
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            j x -ns http://jabber.org/protocol/muc#user
+            j body -body "psst"
+        }]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result_with arch1 [clock format [expr {[clock seconds] - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1] $copy]]]
+        set mid [dict get [lindex [$::_client message messagestore rows $chat] end] server_status]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result_with arch2 [clock format [expr {[clock seconds] + 5}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1] $copy]]]
+        set rows [$::_client message messagestore rows $chat]
+        list $failed $mid [llength $rows] [dict get [lindex $rows end] server_status]
+    } -result {failed pending 1 {}}
+
 test message-pm-chat-state-goes-to-the-pm-chat \
     {an occupant's bodiless chat state is told for room/nick, not for a phantom room@muc chat} \
     {*}$msg_emit_common \
