@@ -722,6 +722,25 @@ proc roster_notices {jid} {
     return $out
 }
 
+test roster-room-subscribe-is-no-request {a subscribe from a MUX room or channel we learnt is approved unasked, one from a room we are in left unanswered; neither is a contact request nor a notice, a stranger still is (lane SR)} \
+    {*}$roster_common \
+    -body {
+        $::_client mux KeepChannel room@mux.example.com [dict create room room@mux.example.com kind text]
+        $::_client mux KeepChannel room.dev@mux.example.com [dict create room room@mux.example.com kind text]
+        set [$::_client muc info vars Rooms](plain@conf.example.com) {}
+        set ::evs {}
+        tacky listen roster <Subscribe> {apply {{ev} {
+            lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth] [dict get $ev -reason]]
+        }}}
+        $_client.conn clear
+        foreach f {room@mux.example.com room.dev@mux.example.com/x plain@conf.example.com eve@example.com} {
+            $_client.conn feed [j presence -type subscribe -from $f]
+        }
+        update idletasks
+        list [roster_written_types] $::evs [roster_notices room@mux.example.com] [roster_notices plain@conf.example.com] \
+            [llength [roster_notices eve@example.com]]
+    } -result {{{presence subscribed room@mux.example.com} {presence subscribed room.dev@mux.example.com}} {{room@mux.example.com 1 room} {room.dev@mux.example.com 1 room} {plain@conf.example.com 1 room} {eve@example.com 0 {}}} {} {} 1}
+
 test roster-request-is-a-notice-row {a request asked of the host is a row of the chat, with its line; the server's repeat at a login is not a second; accepting adds "Contact request accepted"} \
     {*}$roster_common \
     -body {
