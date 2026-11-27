@@ -360,6 +360,12 @@ Default, a tag of every chat of every account:
   chat in Chats unless asked otherwise). The newest `ts` wins in the
   merge (§5). With a kind off `ensure` answers `""`; turning a kind off
   removes nothing (a host takes away the ones the user never changed).
+- With a kind off, an auto workspace of that kind removed in any way (a
+  host's `remove -gone 0` of an untouched one, the sweep of §3f) is
+  written `<gone ts='T'>K</gone>` as a deletion is: an older version
+  knows no switch and would make it again at its next start, and a device
+  of this version take it away again, over and over. Turning the kind on
+  lets it back like any deleted key.
 - Turning a kind on lets that kind's deleted keys back: each leaves the
   `<gone/>` set and is written `<back ts='T'>K</back>`. A `<gone/>` carries
   the stamp of its deletion; a key is gone while its deletion is no older
@@ -373,8 +379,8 @@ Default, a tag of every chat of every account:
 ### 3f. Empty workspaces go (since 1.3.0-rc7)
 
 No new element: a workspace that shows no chat is taken out of the list
-as any removal is (`<removed id ts/>`, never `<gone/>`, so an auto
-workspace may be made again), and the other devices take the removal
+as any removal is (`<removed id ts/>`, no `<gone/>` while its kind is on,
+so an auto workspace may be made again; §3e for a kind off), and the other devices take the removal
 through the merge (§5). The user, 2026-11-27: "when you leave a MUX,
 clean up the workspaces where it was the only thing; and cleaning up
 empty workspaces in general is a good idea".
@@ -392,9 +398,11 @@ empty workspaces in general is a good idea".
   except:
   - Default (§3c), never;
   - one that may show a chat of an account this device cannot read now,
-    or names by hand a chat no account here has a row for (a list from
-    another device names chats of accounts this one may not have), unless
-    this device saw that chat go this session;
+    or names by hand a chat this device did not see go this session (a
+    list from another device names chats of accounts this one may not
+    have, and a row here that never was a chat of the list -- a room
+    another device is in that this one never joined -- says nothing of
+    the other devices);
   - one whose rules may take a chat yet: a selector (`types`, `domains`,
     `jid`, `kind`, `bot`, `channel`); `groups` while one of its named
     accounts has a contact in one of them (always, without named accounts

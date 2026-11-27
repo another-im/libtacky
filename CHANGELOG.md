@@ -25,6 +25,16 @@
   tags as `<auto_workspaces/>`, newest choice winning. Turning a kind on
   lets that kind's deleted workspaces be made again (`<back/>`, and a
   stamp on `<gone/>`); tags-0.md §3e.
+- Workspaces no longer vanish between devices (lane WD; the user,
+  2026-11-27: "in beta12 workspaces are disappearing too"). The sweep of
+  empty workspaces takes a chat named by hand for gone only once this
+  session saw it go: a room bookmarked here but joined on another device
+  alone (a row here never one of the list's) kept its workspace less than
+  a day. With a kind of auto workspace switched off, one of that kind
+  removed (a host's sweep of the untouched ones, the empty sweep) is
+  written as gone, stamped, so a version before 1.3.0-rc7 does not make
+  it again at each start for this one to take away again; turning the
+  kind on lets it back.
 - TagFilter `description`: a workspace's one-line description, kept
   through the wire, at most 200 characters.
 - Empty workspaces go (tags-0.md §3f): soon after a chat stops being
