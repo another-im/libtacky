@@ -110,6 +110,15 @@ tacky::type::macro livekit_engine {ns} {
         return 1
     }
 
+    # E2ee for a hook an encrypted call cannot go without (our senders',
+    # the subscriber's): refused, the call fails no-e2ee before anything
+    # of ours is offered, rather than send or play in the clear.
+    method E2eeOrFail {verb jid args} {
+        if {[$self E2ee $verb $jid {*}$args]} { return 1 }
+        $self Fail $jid no-e2ee "this device's media could not encrypt the call"
+        return 0
+    }
+
     # The frame E2EE session of our call in JID (tacky::media::e2ee's S):
     # the account's bare JID beside the call's, so two accounts of one
     # process in the same call each have their own keys (since 1.3.0-rc7;
@@ -538,6 +547,7 @@ tacky::type::macro livekit_engine {ns} {
         # on (it has left already).
         if {![$self JoinE2ee $jid $e $me]} return
         set s [dict get $Sess $jid]
+        set sealed [expr {[dict get $s e2ee] ni {"" none}}]
         set pcs {}
         foreach which {sub pub} {
             set pc $self/[string map {/ _ @ _} $jid]/$which
@@ -545,11 +555,12 @@ tacky::type::macro livekit_engine {ns} {
             # under the sid, calls.tcl RemotePc finds the pc by it); -sfu
             # tells the host and the page which leg of the SFU this pc is
             # (the publisher sends our tracks only, the subscriber receives
-            # everyone's and sends nothing).
+            # everyone's and sends nothing); -e2ee 1 that its frames are
+            # encrypted, so a pc that never got its frame hook carries none.
             if {![$self MediaCatch $jid createPeer $pc -command [mymethod OnMedia $jid $which] \
                     -ice-servers $ice -sid "$jid#$which" -emit [list $client emit calls] \
                     -video [expr {$which eq "pub" && [dict get $s video]}] \
-                    -sfu [expr {$which eq "pub" ? "publisher" : "subscriber"}]]} {
+                    -sfu [expr {$which eq "pub" ? "publisher" : "subscriber"}] -e2ee $sealed]} {
                 $self Fail $jid "" "the call's media could not start"
                 return
             }
@@ -567,8 +578,8 @@ tacky::type::macro livekit_engine {ns} {
         # they come, and Chromium runs none attached to an audio receiver
         # whose frames already flow (the web's received audio went
         # undecrypted, lane CE 2026-11-27).
-        if {[dict get $Sess $jid e2ee] ni {"" none}} {
-            $self E2ee attach $jid [dict get $pcs sub]
+        if {$sealed} {
+            if {![$self E2eeOrFail attach $jid [dict get $pcs sub]]} return
         }
         set pub [dict get $pcs pub]
         # Our microphone and camera on the publisher's two tracks, as
@@ -576,14 +587,14 @@ tacky::type::macro livekit_engine {ns} {
         set camera [dict get $Sess $jid camera]
         Publish [list $self MediaCatch $jid] $pub [dict get $s video] $camera \
             [$self MicOpts] [$self CameraId]
-        $self E2ee bind $jid $pub audio -direction send
+        if {![$self E2eeOrFail bind $jid $pub audio -direction send]} return
         # A microphone muted while joining starts muted (SetMute).
         set muted [dict get $Sess $jid muted]
         if {$muted} { $self MicGain $jid $pub 0 }
         $self Lk session add_track [dict get $Sess $jid lk] -cid audio -kind audio -source microphone \
             {*}[expr {$muted ? {-muted 1} : {}}]
         if {[dict get $s video]} {
-            $self E2ee bind $jid $pub video -direction send
+            if {![$self E2eeOrFail bind $jid $pub video -direction send]} return
             $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
                 -muted [expr {!$camera}]
         }
@@ -1353,7 +1364,7 @@ tacky::type::macro livekit_engine {ns} {
         if {![$self MediaCatch $jid addTrack $pc video -kind video -direction sendonly]} return
         dict set Sess $jid adding 1
         $self MediaCatch $jid attachVideoSender $pc video -device-id [$self CameraId]
-        $self E2ee bind $jid $pc video -direction send
+        if {![$self E2eeOrFail bind $jid $pc video -direction send]} return
         $self MediaCatch $jid setLocalDescription $pc -type offer
     }
 
@@ -1585,11 +1596,11 @@ tacky::type::macro livekit_engine {ns} {
                     error "set_screen_share: the screen could not be added"
                 }
                 $self MediaCatch $jid attachVideoSender $pc screen -device-id screen
-                $self E2ee bind $jid $pc screen -direction send
+                if {![$self E2eeOrFail bind $jid $pc screen -direction send]} return
                 dict unset Sess $jid published screen
                 $self Lk session add_track $lk -cid screen -name screen -kind video -source screen_share -muted 0
                 if {$sound} {
-                    $self E2ee bind $jid $pc screen_audio -direction send
+                    if {![$self E2eeOrFail bind $jid $pc screen_audio -direction send]} return
                     dict unset Sess $jid published screen_audio
                     $self Lk session add_track $lk -cid screen_audio -name screen_audio -kind audio \
                         -source screen_share_audio -muted 0

@@ -257,8 +257,10 @@ proc ::tacky::media::host::PayloadTypes {} {
 # neither key. A leg of an SFU call says which (`-sfu publisher` sends our
 # tracks only, `-sfu subscriber` takes the server's offers of everyone
 # else's and sends nothing; since 1.3.0); any other pc has no `sfu` key.
+# A pc of a call whose frames are encrypted says `-e2ee 1` (since 1.3.0):
+# the app must not let it carry media without the frame hook it is given.
 proc ::tacky::media::host::CreatePeer {h args} {
-    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0 -sfu "" -relay-only 0} $args]
+    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0 -sfu "" -relay-only 0 -e2ee 0} $args]
     set who {}
     # ice_relay_only: the app's pc takes the ICE transport policy relay.
     if {[dict get $opts -relay-only]} { lappend who -relayOnly 1 }
@@ -267,6 +269,7 @@ proc ::tacky::media::host::CreatePeer {h args} {
     }
     if {[dict get $opts -data]} { lappend who -data 1 }
     if {[dict get $opts -sfu] in {publisher subscriber}} { lappend who -sfu [dict get $opts -sfu] }
+    if {[dict get $opts -e2ee]} { lappend who -e2ee 1 }
     Command createPeer -pc $h -iceServers [dict get $opts -ice-servers] {*}$who
     return
 }

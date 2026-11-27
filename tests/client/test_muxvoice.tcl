@@ -1154,6 +1154,9 @@ foreach v {set_key use_key} {
 }
 proc ::tacky::media::e2ee::open {s args} { if {[info exists ::vk(e2ee)]} { return transform }; return "" }
 proc ::tacky::media::e2ee::close {s} {}
+# The frame hooks on our pcs taken (an encrypted call fails without them).
+proc ::tacky::media::e2ee::bind {s args} {}
+proc ::tacky::media::e2ee::attach {s args} {}
 proc ::tacky::media::e2ee::status {s} { return {} }
 proc ::tacky::media::e2ee::mode {args} { return transform }
 catch {package provide tacky::media::e2ee 9.9}
@@ -1414,5 +1417,72 @@ test muxvoice-a-pairwise-answer-saying-none-is-a-downgrade-and-refused \
         vk_cleanup
         set r
     } -result {no-e2ee 0 0 no-e2ee 0}
+
+# The frame transform/cryptor refused on our publisher (bind ... -direction
+# send) or subscriber (attach) of an encrypted call: the call must fail no-e2ee
+# with nothing published, not go on with the microphone in clear.
+proc stub_e2ee_verb {verb script} {
+    set ::e2ee_saved($verb) [expr {[info commands ::tacky::media::e2ee::$verb] ne ""
+        ? [list [info args ::tacky::media::e2ee::$verb] [info body ::tacky::media::e2ee::$verb]] : ""}]
+    proc ::tacky::media::e2ee::$verb {args} $script
+}
+proc restore_e2ee_verb {verb} {
+    if {$::e2ee_saved($verb) eq ""} {
+        rename ::tacky::media::e2ee::$verb {}
+    } else {
+        proc ::tacky::media::e2ee::$verb {*}$::e2ee_saved($verb)
+    }
+    unset ::e2ee_saved($verb)
+}
+foreach {xcase xverb xscript} {
+    send-bind-fails bind {
+        if {"-direction" in $args && [lindex $args end] eq "send"} { error "setFrameTransform: sender not found" }
+    }
+    attach-fails attach { error "setFrameTransform: receiver transform refused" }
+    control-both-work bind { lappend ::e2ee_bound $args }
+} {
+    test muxvoice-an-encrypted-call-whose-transform-fails-publishes-nothing-$xcase "($xcase) in an mls voice channel, our frame transform refused on the publisher or the subscriber fails the call no-e2ee: no track added to the SFU session, no offer sent" \
+        {*}$vc_env -body [string map [list @VERB@ $xverb @SCRIPT@ [list $xscript]] {
+            vk_setup
+            set ::e2ee_bound {}
+            stub_e2ee_verb @VERB@ @SCRIPT@
+            try {
+                joined
+                pump
+                set tracks [llength [::vc::lk::calls session add_track]]
+                set warn [lmap w [emitted <Warning>] { dict getdef $w -code "" }]
+            } finally {
+                restore_e2ee_verb @VERB@
+                vk_cleanup
+            }
+            if {"@VERB@" eq "bind" && [string match *lappend* @SCRIPT@]} {
+                # the control: transforms work, the call publishes
+                list [expr {$tracks > 0}] $warn
+            } else {
+                list $tracks [expr {"no-e2ee" in $warn}]
+            }
+        }] -result [expr {$xcase eq "control-both-work" ? {1 {}} : {0 1}}]
+}
+
+test muxvoice-an-encrypted-calls-pcs-say-so \
+    {both pcs of a call in an mls voice channel are created -e2ee 1, for the host or the page to fail one with no frame hook} \
+    {*}$vc_env -body {
+        vk_setup
+        try {
+            joined
+            pump
+            lmap c [mockmedia::calls CreatePeer] { dict get [lrange $c 1 end] -e2ee }
+        } finally {
+            vk_cleanup
+        }
+    } -result {1 1}
+
+test muxvoice-a-clear-calls-pcs-say-not-encrypted \
+    {in a voice channel with no frame E2EE both pcs are created -e2ee 0} \
+    {*}$vc_env -body {
+        joined
+        pump
+        lmap c [mockmedia::calls CreatePeer] { dict get [lrange $c 1 end] -e2ee }
+    } -result {0 0}
 
 cleanupTests

@@ -2418,8 +2418,8 @@ Events:
     calls <MediaKeyRingOpen> {acc: jid, ring: string, failure_tolerance?: int,
                               key_derivation?: string, key_ring_size?: int, ratchet_salt?: string,
                               ratchet_window?: int}   dynamic
-    calls <MediaOpen> {acc: jid, data?: bool, ice_servers?: [IceServer], participant?: jid,
-                       relay_only?: bool, room?: jid, sfu?: string, video?: bool}   dynamic
+    calls <MediaOpen> {acc: jid, data?: bool, e2ee?: bool, ice_servers?: [IceServer],
+                       participant?: jid, relay_only?: bool, room?: jid, sfu?: string, video?: bool}   dynamic
     calls <MediaPreviewClose> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaPreviewOpen> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaRemoveScreen> {acc: jid, sid: string}           dynamic
@@ -2717,10 +2717,10 @@ The media backend calls run on (webrtc, datachannel, host or remote, one per pro
 
 Events:
 
-    media <HostCommand> {enabled?: bool, failureTolerance?: int, iceServers?: [string], index?: int,
-                         inputVolume?: double, keyRingSize?: int, on?: bool, outputVolume?: double,
-                         ratchetWindowSize?: int, relayOnly?: bool, sfu?: string, sharedKey?: bool,
-                         volume?: double}
+    media <HostCommand> {e2ee?: bool, enabled?: bool, failureTolerance?: int, iceServers?: [string],
+                         index?: int, inputVolume?: double, keyRingSize?: int, on?: bool,
+                         outputVolume?: double, ratchetWindowSize?: int, relayOnly?: bool,
+                         sfu?: string, sharedKey?: bool, volume?: double}
 
 - `<HostCommand>`: A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering.
 
@@ -6898,7 +6898,11 @@ Commands:
     ;# events need beyond the API (see media_remote.tcl); one ignores
     ;# what it does not know. -sfu publisher|subscriber (since 1.3.0)
     ;# names an SFU call's leg for the host and the page (createPeer's
-    ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it
+    ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it.
+    ;# -e2ee 1 (since 1.3.0): the pc is of a call whose frames are
+    ;# encrypted, so a pc whose frame hook never came must not carry
+    ;# media (createPeer's `e2ee`, <MediaOpen>'s -e2ee); the native
+    ;# backends ignore it
   tacky::media closePeer  <pc>
   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
   tacky::media removeTrack <pc> <track>
@@ -7157,7 +7161,7 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
 ```
   calls <MediaOpen>      -sid $sid -role offer|answer -video 0|1
                          -ice_servers {{urls u username n credential c} ...}
-                         ?-sfu publisher|subscriber?
+                         ?-sfu publisher|subscriber? ?-e2ee 1?
     -> role offer:  build a pc, add the local media, make an offer and
                     report it with `calls local_description`
     -> role answer: build a pc, add the local media, wait for <MediaRemote>
@@ -7165,6 +7169,10 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
        add the local media send-only and nothing comes back; subscriber:
        add no local media and receive every track the server's offers
        bring (a recvonly line each, renegotiated as they come)
+    -> -e2ee 1 (since 1.3.0): the pc is of a call whose frames are
+       encrypted; its <MediaFrameTransform> comes before its first
+       <MediaRemote>, and a pc that has none by then must fail rather
+       than send or play in the clear
   calls <MediaRemote>    -sid $sid -sdp $sdp -type offer|answer
     -> apply it; for an offer, make the answer and report it. Mid-call
        (since 1.2.0) an offer is the peer adding or removing a

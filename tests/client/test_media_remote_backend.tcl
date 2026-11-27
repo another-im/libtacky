@@ -179,6 +179,17 @@ test media-remote-video-added-to-an-open-publisher-asks-the-page \
         set ::rb_page
     } -result {{<MediaOpen> -sid tk-pub -role offer -video 0 -ice_servers {} -sfu publisher} {<MediaAddVideo> -sid tk-pub} {<MediaOpen> -sid tk-1 -role offer -video 1 -ice_servers {}}}
 
+test media-remote-an-encrypted-calls-pc-says-so-on-open \
+    {a pc created with -e2ee 1 (a call whose frames are encrypted) opens with <MediaOpen> -e2ee 1, for the page to fail one whose transform never came; -e2ee 0 says nothing} \
+    {*}$rb_env -body {
+        ::tacky::media createPeer pub -command rb_pc_sink -sid tk-pub -emit rb_page -sfu publisher -e2ee 1
+        ::tacky::media addTrack pub audio -kind audio -direction sendonly
+        ::tacky::media setLocalDescription pub -type offer
+        ::tacky::media createPeer sub -command rb_pc_sink -sid tk-sub -emit rb_page -sfu subscriber -e2ee 0
+        ::tacky::media setRemoteDescription sub -sdp "v=0" -type offer
+        set ::rb_page
+    } -result {{<MediaOpen> -sid tk-pub -role offer -video 0 -ice_servers {} -sfu publisher -e2ee 1} {<MediaOpen> -sid tk-sub -role answer -video 0 -ice_servers {} -sfu subscriber} {<MediaRemote> -sid tk-sub -sdp v=0 -type offer}}
+
 test media-remote-a-screen-on-an-open-publisher-asks-the-page \
     {the track `screen` added to an SFU publisher that is up is <MediaAddScreen> (the page shares a screen and offers again) and its removal <MediaRemoveScreen>; on a pc not open, or another track's removal, is an error} \
     {*}$rb_env -body {

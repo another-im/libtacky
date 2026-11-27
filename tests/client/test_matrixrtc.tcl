@@ -1771,6 +1771,32 @@ test matrixrtc-sharing-the-screen-adds-a-screen-share-track-and-stopping-takes-i
         string map [list $pub PUB] $out
     } -result {{PUB screen -kind video -direction sendonly} {PUB screen -device-id screen} {-cid screen -name screen -kind video -source screen_share -muted 0} {{PUB -sdp {} -type offer}} 1 {{@juliet:capulet.lit 1 1}} {TR_myscreen 1} {{PUB screen}} 0 {@juliet:capulet.lit 0 1}}
 
+# A frame hook that will not take on a sender added mid-call (the camera,
+# the screen): the call fails no-e2ee, the new sender never offered.
+foreach {mxcase mxverb} {camera {c groupcall set_video -jid $::mxg::BOBJID -on 1}
+        screen {catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1}}} {
+    test matrixrtc-a-$mxcase-whose-frame-transform-fails-ends-the-call-unoffered \
+        "the $mxcase added to a call under way whose send-side frame transform is refused: <Warning> -code no-e2ee and <Left>, no new offer of the publisher, no track announced to the SFU" \
+        {*}$::mxr::env -body [string map [list @VERB@ $mxverb] {
+            mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+            ::tacky::media open mock
+            ::mxr::joined
+            set offers [llength [mockmedia::calls SetLocalDescription]]
+            set tracks [llength [::mxr::lk::calls session add_track]]
+            set saved [list [info args ::tacky::media::e2ee::bind] [info body ::tacky::media::e2ee::bind]]
+            proc ::tacky::media::e2ee::bind {args} { error "setFrameTransform: sender not found" }
+            try {
+                @VERB@
+                ::mxg::pump
+            } finally {
+                proc ::tacky::media::e2ee::bind {*}$saved
+            }
+            list [lmap e [::mxr::ev <Warning>] { dict get $e -code }] [llength [::mxr::ev <Left>]] \
+                [expr {[llength [mockmedia::calls SetLocalDescription]] - $offers}] \
+                [expr {[llength [::mxr::lk::calls session add_track]] - $tracks}]
+        }] -result {no-e2ee 1 0 0}
+}
+
 test matrixrtc-sharing-the-screen-with-its-sound-adds-a-screen-share-audio-track \
     {set_screen_share -enabled 1 -audio 1 (since 1.3.0-rc1) on the page's kind of backend: the screen's addTrack asks for its sound too, a second track announced to the SFU as cid screen_audio, TrackSource screen_share_audio, before the one new offer; -enabled 0 mutes both published tracks at the SFU and takes the screen off the pc once; -audio that is no boolean is an error} \
     {*}$::mxr::env -body {
