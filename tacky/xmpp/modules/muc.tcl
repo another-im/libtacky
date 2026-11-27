@@ -724,18 +724,8 @@ tacky::type tacky_muc {
                     $client write $node
                 }
                 pm {
-                    # Through the message module's gate (message PmReplay):
-                    # written once we are in the room, or its row failed
-                    # not-in-room when we cannot be. One with no row of
-                    # its own (a chat state) is written once we are in,
-                    # or as it is.
                     lassign $action - room node
-                    if {[$client has message]
-                            && ![catch {$client message PmReplay $node} took] && $took} continue
-                    set w [list $client write $node]
-                    if {[$self PmGate $room $w [list apply {{w args} { {*}$w }} $w]] ne "wait"} {
-                        {*}$w
-                    }
+                    $self ReplayPm $room $node
                 }
                 rewrite {
                     lassign $action - room joinSerial
@@ -761,16 +751,95 @@ tacky::type tacky_muc {
         }
     }
 
+    # The old session's private message through the message module's gate
+    # (message PmReplay): written once we are in the room, or its row
+    # failed not-in-room when we cannot be. One with no row of its own (a
+    # chat state) is written once we are in, or as it is.
+    method ReplayPm {room node} {
+        if {[$client has message]
+                && ![catch {$client message PmReplay $node} took] && $took} return
+        set w [list $client write $node]
+        if {[$self PmGate $room $w [list apply {{w args} { {*}$w }} $w]] ne "wait"} {
+            {*}$w
+        }
+    }
+
     # The room's held messages written (OnFreshStream): at its
     # self-presence on this session, or when HeldSendMs passed without one
-    # (the room refuses then, and the rows fail as they did unheld).
+    # (the room refuses then, and the rows fail as they did unheld). A
+    # private message goes through the gate either way (ReplayPm): at the
+    # self-presence it is written at once, after the lapse it waits for
+    # the join or fails with it, never written to a room that does not
+    # have us (interop #52 after 1.3.0-rc6).
     method FlushHeldSends {room} {
         tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
         dict unset HeldSendTimers $room
         if {![info exists HeldSends($room)]} return
         set nodes $HeldSends($room)
         unset HeldSends($room)
-        foreach node $nodes { $client write $node }
+        foreach node $nodes {
+            if {[jid resource [xsearch $node -get @to]] ne ""} {
+                $self ReplayPm $room $node
+            } else {
+                $client write $node
+            }
+        }
+    }
+
+    # The room will not have us (its join refused, given up unanswered, or
+    # the room gone: not a stay of ours ending, which bookmarks rejoins):
+    # the old session's private messages held for its
+    # self-presence fail now, not-in-room with the refusal's words (message
+    # PmDropped), and leave the queue. Kept, one stayed pending with no
+    # word, was written beside a retry's own copy at the next 110, or to
+    # the room unjoined when HeldSendMs lapsed (interop #52 after
+    # 1.3.0-rc6). The room's groupchat lines stay held as before.
+    method FailHeldPms {room text} {
+        if {![info exists HeldSends($room)]} return
+        set keep {}
+        set pms {}
+        foreach node $HeldSends($room) {
+            if {[jid resource [xsearch $node -get @to]] eq ""} {
+                lappend keep $node
+            } else {
+                lappend pms $node
+            }
+        }
+        if {![llength $pms]} return
+        if {[llength $keep]} {
+            set HeldSends($room) $keep
+        } else {
+            unset HeldSends($room)
+            tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
+            dict unset HeldSendTimers $room
+        }
+        jlog inform "$room: [llength $pms] private message(s) of the old session not sent: $text"
+        if {![$client has message]} return
+        foreach node $pms {
+            if {[catch {$client message PmDropped $node $text} err]} {
+                jlog warn "$room: a held private message not failed: $err"
+            }
+        }
+    }
+
+    # A send of $oid made again (message PmHeld: a retry, RetryPending)
+    # takes the place of the old session's copy held for the room: one
+    # write per id, whichever path gets to the room first.
+    method TakeHeldPm {room oid} {
+        if {$oid eq "" || [catch {jid norm [jid bare $room]} room]
+                || ![info exists HeldSends($room)]} return
+        set keep {}
+        foreach node $HeldSends($room) {
+            if {[jid resource [xsearch $node -get @to]] ne "" && [xsearch $node -get @id] eq $oid} continue
+            lappend keep $node
+        }
+        if {[llength $keep]} {
+            set HeldSends($room) $keep
+        } else {
+            unset HeldSends($room)
+            tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
+            dict unset HeldSendTimers $room
+        }
     }
 
     method LeaveStale {stale} {
@@ -2066,6 +2135,7 @@ tacky::type tacky_muc {
     method JoinGone {roomJid stanza} {
         set condition [dict get [stanza_error $stanza] condition]
         jlog inform "$roomJid: not joined, the room does not exist (disco#info $condition)"
+        $self FailHeldPms $roomJid "The room does not exist"
         $self FailJoin $roomJid "The room does not exist"
         $self CleanupRoom $roomJid
         $self emit muc <Gone> -jid $roomJid -error $condition
@@ -2397,6 +2467,7 @@ tacky::type tacky_muc {
         dict set Rooms($roomJid) stray ""
         $self TellFailedJoin $roomJid
         $self JoinResult $roomJid [dict create error remote-server-timeout]
+        $self FailHeldPms $roomJid "The room did not answer"
         $self FailJoin $roomJid "The room did not answer"
         $self CleanupRoom $roomJid
         $self emit muc <Error> -jid $roomJid -error remote-server-timeout -stanza ""
@@ -5158,6 +5229,15 @@ tacky::type tacky_muc {
             if {[::tacky::muctoken::expired $stanza]} { set text "The invite link has expired" }
             if {$text eq "" && [catch {$client bookmarks JoinErrorText $errorType} text]} {
                 set text "Could not join the room"
+            }
+            # The held PMs fail only on the answer to our join presence:
+            # an error to another presence of ours (the old session's
+            # status replayed on the fresh stream, refused item-not-found
+            # by Prosody ahead of the rejoin) is no refusal of the rejoin
+            # that follows.
+            set sid [xsearch $stanza -get @id]
+            if {$sid ne "" && $sid in [dict getdef $Rooms($roomJid) joinIds {}]} {
+                $self FailHeldPms $roomJid $text
             }
             $self FailJoin $roomJid $text
             $self UndoAcceptedInvite $roomJid $stanza

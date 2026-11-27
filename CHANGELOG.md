@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A private message the old session wrote to an autojoin room, held by a
+  fresh session for the rejoin, fails `not-in-room` with the room's words
+  when the room refuses that rejoin (members-only meanwhile:
+  registration-required) or never answers it; it stayed `pending` with no
+  `<Status>`. It leaves the hold then, and a send of the same id made again
+  (`message retry`) takes the held copy's place: the PM was written twice
+  at the next 110. A hold that lapses (HeldSendMs) before the room has us
+  sends a PM through the gate, never to the room unjoined (interop #52
+  after 1.3.0-rc6, scenario 0045-3 step 7a; lane FX-E).
 - Our own message from another device of ours that came with no id -- a
   sent carbon with an origin-id alone, an archive id alone, or none -- is
   ours (`is_outgoing` 1, never unread), as the archive's copy of one is

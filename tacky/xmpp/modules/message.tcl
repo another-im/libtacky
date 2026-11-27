@@ -10051,6 +10051,9 @@ tacky::type tacky_message {
             dict unset PmPass $oid
             return 0
         }
+        # The old session's copy held for the room (muc HeldSends) gives way
+        # to this send: one write per id.
+        catch {$client muc TakeHeldPm [jid bare $chatJid] $oid}
         set waiting [dict exists $PmWaiting $oid]
         dict set PmWaiting $oid [list $chatJid $stanza]
         if {$waiting} {
@@ -10111,6 +10114,21 @@ tacky::type tacky_message {
         $self MarkWired $oid
         $client write $node
         return 1
+    }
+
+    # The old session's private message muc held for a room that will not
+    # have us (muc FailHeldPms: the rejoin refused): its pending row fails
+    # not-in-room with the room's words, as one typed then would (PmOut).
+    # One a send of this session waits for (PmWaiting) is the gate's to
+    # answer. Since 1.3.0 (after rc6, interop #52).
+    method PmDropped {node text} {
+        set oid [xsearch $node -get @id]
+        if {$oid eq "" || [dict exists $PmWaiting $oid]} return
+        set chats [$messagestore pendingChatsOf $oid]
+        if {[llength $chats] != 1} return
+        set chatJid [lindex $chats 0]
+        if {[string first / $chatJid] < 0 || [IsRoomChatJid $chatJid]} return
+        $self MarkOutgoingFailed $chatJid $oid not-in-room 0 $text
     }
 
     # A room's refusal of a private message of ours, matched by our id

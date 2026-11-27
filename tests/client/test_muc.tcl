@@ -5536,6 +5536,148 @@ test muc-held-pm-of-the-old-session-waits-for-the-room \
         list [expr {$before eq ""}] $joins $n
     } -result {1 1 1}
 
+# interop #52 after 1.3.0-rc6 (0045-3 step 7a): the room was made
+# members-only while the link was down. The old session's PM to an
+# autojoin room waits in HeldSends for the room's self-presence; the
+# room refusing bookmarks' rejoin must fail it there (not-in-room, the
+# room's words), drop it, and never write it to the room unjoined.
+proc muc_held_pm_setup {} {
+    c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+    muc_join room@muc.example.com me
+    c message send -chat room@muc.example.com/bob -body "psst"
+    set node [muc_pm_sent room@muc.example.com/bob]
+    c.conn clear
+    c.conn set_rejoins [list $node]
+    muc_stream_up 0
+    muc_room_there room@muc.example.com
+    return $node
+}
+proc muc_refuse_join {room nick condition text} {
+    # The answer to our last join presence, under its id.
+    set id ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq "$room/$nick"
+                && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} { set id [xsearch $st -get @id] }
+    }
+    c.conn feed [j presence -type error -from $room/$nick -id $id {
+        j x -ns http://jabber.org/protocol/muc
+        j error -type auth {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text
+        }
+    }]
+}
+proc muc_pm_writes {to} {
+    set n 0
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $to} { incr n }
+    }
+    return $n
+}
+
+test muc-held-pm-of-an-autojoin-room-fails-when-the-rejoin-is-refused \
+    {the old session's private message held for an autojoin room's rejoin fails not-in-room with the room's words when the room refuses the join, and is never written} \
+    {*}$muc_common \
+    -body {
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} {
+            if {[dict get $ev -jid] ne "room@muc.example.com/bob"} return
+            lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] [dict getdef $ev -error ""]
+        }}}
+        tacky::clock freeze
+        muc_held_pm_setup
+        set joins [muc_join_presences room@muc.example.com me]
+        muc_refuse_join room@muc.example.com me registration-required "Members only"
+        update
+        set row [muc_pm_row room@muc.example.com/bob]
+        tacky::clock advance 31000
+        list $joins $row $::st [muc_pm_writes room@muc.example.com/bob]
+    } -result {1 {failed not-in-room} {failed not-in-room {Members only}} 0}
+
+test muc-held-pm-survives-an-error-to-another-presence-of-ours \
+    {an error from the room to a presence of ours that is not the rejoin (the old session's status replayed, Prosody's item-not-found "not connected") fails no held private message: it goes once at the rejoin's 110} \
+    {*}$muc_common \
+    -body {
+        muc_held_pm_setup
+        c.conn feed [j presence -type error -from room@muc.example.com/me {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "You are not currently connected to this chat"
+            }
+        }]
+        update
+        set mid [list [muc_pm_row room@muc.example.com/bob] [muc_pm_writes room@muc.example.com/bob]]
+        # bookmarks' autojoin joins again (on the rig: its next pass).
+        c muc JoinIfExists -jid room@muc.example.com -nick me
+        muc_room_there room@muc.example.com
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list $mid [muc_pm_writes room@muc.example.com/bob] [lindex [muc_pm_row room@muc.example.com/bob] 0]
+    } -result {{{pending {}} 0} 1 pending}
+
+test muc-held-pm-retried-after-a-refused-rejoin-is-written-once \
+    {after a refused rejoin, the user's retry of the held private message joins the room again and writes it once at the 110, not a second time from the held queue} \
+    {*}$muc_common \
+    -body {
+        muc_held_pm_setup
+        muc_refuse_join room@muc.example.com me registration-required "Members only"
+        update
+        c.conn clear
+        set id [dict get [lindex [c message messagestore rows room@muc.example.com/bob] end] id]
+        c message retry -chat room@muc.example.com/bob -id $id
+        update
+        catch {muc_room_there room@muc.example.com}
+        set joins [muc_join_presences room@muc.example.com me]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list $joins [muc_pm_writes room@muc.example.com/bob] [lindex [muc_pm_row room@muc.example.com/bob] 0]
+    } -result {1 1 pending}
+
+test muc-held-pm-retried-while-the-rejoin-is-out-is-written-once \
+    {the user's retry of the held private message while bookmarks' rejoin is still out takes the held copy's place: one write at the 110} \
+    {*}$muc_common \
+    -body {
+        muc_held_pm_setup
+        set id [dict get [lindex [c message messagestore rows room@muc.example.com/bob] end] id]
+        c message retry -chat room@muc.example.com/bob -id $id
+        update
+        set early [muc_pm_writes room@muc.example.com/bob]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list $early [muc_pm_writes room@muc.example.com/bob] [muc_join_presences room@muc.example.com me]
+    } -result {0 1 1}
+
+test muc-held-pm-is-not-written-unjoined-when-the-hold-lapses \
+    {the old session's private message held for an autojoin room is not written to the room when HeldSendMs passes with no self-presence: it waits for the join, and fails not-in-room when the join gets no answer} \
+    {*}$muc_common \
+    -body {
+        set oldMono $::tacky_muc::MonoCmd
+        set ::tacky_muc::MonoCmd {tacky::clock milliseconds}
+        try {
+            tacky::clock freeze
+            muc_held_pm_setup
+            tacky::clock advance 31000
+            set at30 [list [muc_pm_writes room@muc.example.com/bob] [lindex [muc_pm_row room@muc.example.com/bob] 0]]
+            # The join's wait and its one retry (JoinTimedOut).
+            tacky::clock advance 100000
+            list $at30 [muc_pm_writes room@muc.example.com/bob] [muc_pm_row room@muc.example.com/bob]
+        } finally {
+            set ::tacky_muc::MonoCmd $oldMono
+        }
+    } -result {{0 pending} 0 {failed not-in-room}}
+
+test muc-held-pm-goes-once-when-the-room-takes-us-late \
+    {the old session's private message whose hold lapsed before the room answered goes once, at the 110} \
+    {*}$muc_common \
+    -body {
+        tacky::clock freeze
+        muc_held_pm_setup
+        tacky::clock advance 31000
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list [muc_pm_writes room@muc.example.com/bob] [lindex [muc_pm_row room@muc.example.com/bob] 0]
+    } -result {1 pending}
+
 # interop #52, comment 3512: the session's <State> connected reaches the
 # host before the modules hear the stream's <Ready>, so a send made on it
 # found the room still marked joined by the session gone, and its private
