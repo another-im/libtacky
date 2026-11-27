@@ -392,6 +392,9 @@ tacky::type::macro livekit_engine {ns} {
         set why [Redact $why]
         set s [dict get $Sess $jid]
         dict set Sess $jid ws ""
+        # A socket still open (a ping timeout, a failed pc, the server's
+        # RESUME) is closed: its events are no longer the session's.
+        if {[dict get $s ws] ne ""} { catch {[dict get $s ws] close} }
         if {[dict get $s state] eq "leaving"} return
         if {[dict get $s state] eq "connecting" && [dict get $s sid] eq ""} {
             $self Fail $jid "" "the call's server dropped us ($why)"

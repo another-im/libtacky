@@ -271,7 +271,8 @@ fn resume_and_sync_state() {
     s.subscribe(&["TR_y"], true).unwrap();
     s.track_settings("TR_z", true, 0, 0, 0).unwrap();
     s.trickle(false, "c", false).unwrap();
-    // The server asks for a resume; frames not yet sent die with the socket.
+    sent(&mut s);
+    // The server asks for a resume.
     s.feed(&SignalResponse::Leave(LeaveRequest { can_reconnect: true, reason: 9, action: leave_action::RESUME }).encode(), 0).unwrap();
     assert_eq!(s.state(), SessionState::Joined);
     let url = s.connect_url("wss://sfu.example", "jwt2", true).unwrap();
@@ -296,6 +297,24 @@ fn resume_and_sync_state() {
     // A full reconnect forgets everything.
     s.connect_url("wss://sfu.example", "jwt3", false).unwrap();
     assert_eq!((s.state(), s.sid()), (SessionState::Connecting, ""));
+}
+
+#[test]
+fn requests_made_while_resuming_go_out_on_the_resumed_socket() {
+    let mut s = joined();
+    events(&mut s);
+    sent(&mut s);
+    // The socket is gone: an unmute made in the back-off, before the
+    // resume's dial, and one made while it dials.
+    s.mute("TR_mic", false).unwrap();
+    s.connect_url("wss://sfu.example", "jwt2", true).unwrap();
+    s.subscribe(&["TR_b"], false).unwrap();
+    let kept = sent(&mut s);
+    assert!(matches!(kept.as_slice(), [SignalRequest::Mute(m), SignalRequest::Subscription(_)] if m.sid == "TR_mic" && !m.muted), "{kept:?}");
+    // A fresh join drops what was queued for the old session.
+    s.mute("TR_mic", true).unwrap();
+    s.connect_url("wss://sfu.example", "jwt3", false).unwrap();
+    assert!(s.next_frame().is_none());
 }
 
 #[test]
