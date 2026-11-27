@@ -115,8 +115,10 @@ tacky::type tacky_mls_channel {
     # many pages at most (a list longer than that is read as far as this).
     typevariable MEMBERS_PAGE 250
     typevariable MEMBERS_PAGES_MAX 400
-    # How long a self-update of the group may wait (PCS, §5.3: daily).
+    # How long a self-update of the group may wait (PCS, §5.3: daily),
+    # and how often it is looked at while connected.
     typevariable DAY_MS 86400000
+    typevariable TICK_MS 3600000
 
     variable client
     variable mls
@@ -138,6 +140,11 @@ tacky::type tacky_mls_channel {
     variable Sent {}
     # channel -> after-id of a timer (commit-needed)
     variable Hints {}
+    # The hourly look at the daily self-updates (Tick).
+    variable TickId ""
+    # N -> after-id of a one-off timer (Later), cancelled with the module.
+    variable Timers {}
+    variable TimerN 0
     # Messages opened: ciphertext sha256 hex -> {content JID DEV}, so the
     # same message seen again (live, then the archive's copy; a page read
     # twice) is the same row, never one that does not open (its keys are
@@ -205,14 +212,31 @@ tacky::type tacky_mls_channel {
         $client bus subscribe $self mux:<Left> [mymethod OnRoomLeft]
         # A trust decision changes what our own policy declines (H2).
         $client bus subscribe $self omemo:<TrustChanged> [mymethod OnTrustChanged]
+        $self ArmTick
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
+        catch {tacky::clock after cancel $TickId}
+        dict for {n id} $Timers { catch {tacky::clock after cancel $id} }
+        array unset ::_mlsds_pinwait $self,*
+        array unset ::_mlsds_nicks $self,*
         dict for {c id} $Hints { catch {tacky::clock after cancel $id} }
         dict for {c id} $CommitTimers { catch {tacky::clock after cancel $id} }
         dict for {q p} $Pace { catch {tacky::clock after cancel [dict get $p timer]} }
         dict for {c m} $Members { catch {tacky::clock after cancel [dict get $m timer]} }
+    }
+
+    # Run $command once after $ms (errors caught), unless the module goes
+    # first.
+    method Later {ms command} {
+        set n [incr TimerN]
+        dict set Timers $n [tacky::clock after $ms [mymethod Fired $n $command]]
+    }
+
+    method Fired {n command} {
+        dict unset Timers $n
+        catch {{*}$command}
     }
 
     # -- the service's rates (mls-1 §10a) ---------------------------------------
@@ -992,7 +1016,7 @@ tacky::type tacky_mls_channel {
         }
         if {[llength $unpinned] && $tries >= 0} {
             # Read again once the keys are fetched (or the wait is over).
-            tacky::clock after $PIN_WAIT_MS [list catch [mymethod Rejudge $c $info $tree $epoch $tries]]
+            $self Later $PIN_WAIT_MS [mymethod Rejudge $c $info $tree $epoch $tries]
             set ::_mlsds_pinwait($self,$c) [list $info $tree $epoch $tries]
             return
         }
@@ -1071,7 +1095,7 @@ tacky::type tacky_mls_channel {
             dict unset Busy $c
             set ms [expr {$wait ? $BACKOFF_MS * (1 << $tries) : $RETRY_MS + int(rand() * 1000)}]
             $self Set $c state joining
-            tacky::clock after $ms [list catch [mymethod Join $c [expr {$tries + 1}]]]
+            $self Later $ms [mymethod Join $c [expr {$tries + 1}]]
             return
         }
         $self Fail $c [$self Refusal $stanza "The channel did not take the join"]
@@ -1108,7 +1132,7 @@ tacky::type tacky_mls_channel {
         if {$cond eq "conflict"} {
             # Another device made it first: joined like anyone else, after
             # the service's rate allows (RETRY_MS).
-            tacky::clock after [expr {$RETRY_MS + int(rand() * 1000)}] [list catch [mymethod Join $c 1]]
+            $self Later [expr {$RETRY_MS + int(rand() * 1000)}] [mymethod Join $c 1]
             return
         }
         $self Fail $c [$self Refusal $stanza "The channel did not take its group"]
@@ -1130,6 +1154,9 @@ tacky::type tacky_mls_channel {
         $self ReadMembers $c
         $mls Save
         $self Set $c joined_at [tacky::clock microseconds]
+        # The join's commit gave this device a fresh leaf: the daily
+        # self-update counts from it.
+        $self Set $c updated [$mls Now]
         $self Notice $c joined
         dict set Reported $c {}
         $self Recount $c
@@ -1678,7 +1705,7 @@ tacky::type tacky_mls_channel {
         if {$cond eq "conflict"} { $self Walk $c }
         if {$cond eq "resource-constraint"} {
             # Too fast for the service: the held proposals again later.
-            tacky::clock after $BACKOFF_MS [list catch [mymethod CommitHeld $c]]
+            $self Later $BACKOFF_MS [mymethod CommitHeld $c]
         }
         $self Release $c
     }
@@ -1783,7 +1810,7 @@ tacky::type tacky_mls_channel {
             if {$jid ne ""} { $mls PinLeaf $c $jid $dev }
             dict set HeldMsgs $hash [dict create c $c node $node m $m sender $sender key $key \
                 plain $plain mam $isMam until [expr {[tacky::clock milliseconds] + $HOLD_MS}]]
-            tacky::clock after $HOLD_MS [list catch [mymethod SettleHeld]]
+            $self Later $HOLD_MS [mymethod SettleHeld]
             return ""
         }
         if {$state ne "ok"} {
@@ -1918,7 +1945,7 @@ tacky::type tacky_mls_channel {
             return
         }
         dict lappend Waiters $c $command
-        tacky::clock after $READY_WAIT_MS [mymethod ReadyTimedOut $c $command]
+        $self Later $READY_WAIT_MS [mymethod ReadyTimedOut $c $command]
         if {[$self Get $c state] ni {joining verifying}} {
             $self Discover $c [list apply {{self c isMls} {
                 if {$isMls} { $self Join $c } else { $self Tell $c }
@@ -2092,15 +2119,31 @@ tacky::type tacky_mls_channel {
                 }
             }
         }
+        $self ArmTick
         $self Tick
     }
 
+    # Hourly: the daily self-updates that are due, while connected.
+    method ArmTick {} {
+        catch {tacky::clock after cancel $TickId}
+        set TickId [tacky::clock after $TICK_MS [mymethod Ticked]]
+    }
+
+    method Ticked {} {
+        $self ArmTick
+        if {![catch {$client iq IsLive} live] && !$live} return
+        if {[catch {$self Tick} err]} { jlog inform "mls: no update: $err" }
+    }
+
     # The daily self-update of every group we are in (PCS): an empty
-    # commit, once a day.
+    # commit, once a day. Not while the channel's archive is walked (the
+    # commit would be made at the epoch before what the walk brings) or
+    # one of ours is out: the next tick looks again.
     method Tick {} {
         set now [$mls Now]
         dict for {c v} $Channels {
             if {[dict get $v state] ne "ready" || $now - [dict get $v updated] < $DAY_MS} continue
+            if {[dict exists $Walks $c] || [dict exists $Busy $c]} continue
             if {[catch {$self SendCommit $c {}} err]} { jlog inform "mls: $c: no update: $err" }
         }
     }
