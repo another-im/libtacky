@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- MUX Megolm channels: a device that never joined the MUX room itself (a
+  member's second device) asks the room's own `<permissions/>` when the
+  room lists a Megolm channel, once a stream and on a fresh stream, and
+  joins the channel's Matrix room when they name it with an affiliation;
+  it listed the channel and never joined (lane MG-L2).
 - Matrix (lane MG-DV): a room's member list follows a Matrix user's join
   or leave at once (a MUC presence asks the room's `<room-info/>` again,
   once for a burst), with `<Members>`; it changed only at our next send.

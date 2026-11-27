@@ -263,6 +263,11 @@ proc ::mm::catchUp {} {
 
 proc ::mm::bodies {} { ::mxg::bodies c ${::mm::M}?join }
 
+# How many times the MUX room's <permissions/> were asked.
+proc ::mm::permAsked {} {
+    llength [lsearch -all [lmap a $::mm::Asked { list [lindex $a 0] [dict get [lindex [dict get [lindex $a 1] children] 0] tag] }] [list $::mm::ROOM permissions]]
+}
+
 set ::mm::common [::mxg::makeEnv {} {::mm::reset; set ::mm::Seq 0; set ::mm::got ""; set ::mm::err ""}]
 
 # ---- listing -----------------------------------------------------------------------
@@ -339,16 +344,64 @@ test mux-megolm-an-invite-from-a-room-no-mux-room-lists-is-left-to-muc \
     } -result {0 0 1}
 
 test mux-megolm-a-room-we-are-not-a-member-of-joins-nothing \
-    {a channel list read of a MUX room we never joined (no member mark) joins no Matrix room, and the gateway's invite to its room is not taken up} \
+    {a channel list read of a MUX room we never joined (no member mark): the room's own <permissions/> are asked, once a stream; they name us none, so no Matrix room is joined, and the gateway's invite to its room is not taken up} \
     {*}$::mm::common -body {
         ::mm::up
+        set ::mm::Affiliation none
         lappend ::mm::Invited $::mm::M
+        c mux channels -room $::mm::ROOM -command {set ::got}
+        ::mxg::pump
         c mux channels -room $::mm::ROOM -command {set ::got}
         ::mxg::pump
         set ::_emitted {}
         ::mm::invite
-        list [::mm::joinedM] [llength $::mm::Presences] [llength [::mxg::events muc <Invite>]]
-    } -result {0 0 1}
+        list [::mm::joinedM] [llength $::mm::Presences] [llength [::mxg::events muc <Invite>]] \
+            [c mux MegolmMember $::mm::ROOM] [::mm::permAsked]
+    } -result {0 0 1 0 1}
+
+test mux-megolm-a-second-device-joins-by-the-rooms-standing \
+    {a device of a member that never joined the MUX room itself (the account's other device did) lists its Megolm channel: the room's own <permissions/> name us a member, so the Matrix room is joined and the channel's archive read} \
+    {*}$::mm::common -body {
+        ::mm::up
+        lassign [::mm::bobEvent "said before this device"] st evid
+        lappend ::mm::Archive $evid $st
+        lappend ::mm::Invited $::mm::M
+        c mux channels -room $::mm::ROOM -command {set ::got}
+        ::mxg::pump
+        list [::mm::joinedM] [c mux MegolmMember $::mm::ROOM] [::mm::permAsked] [::mm::bodies]
+    } -result {1 1 1 {{said before this device}}}
+
+test mux-megolm-a-space-event-asks-the-standing-too \
+    {a notification of the room's space node naming a Megolm channel, on a device that does not know its standing there: the room's <permissions/> are asked and the Matrix room joined} \
+    {*}$::mm::common -body {
+        ::mm::up
+        lappend ::mm::Invited $::mm::M
+        c pubsub Remember $::mm::ROOM urn:xmpp:spaces:0 mux
+        c conn feed [j message -from $::mm::ROOM -to [::mxg::full c] {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:spaces:0 { j #as-is [::mm::item [lindex $::mm::Items 0]] }
+            }
+        }]
+        ::mxg::pump
+        list [::mm::joinedM] [::mm::permAsked]
+    } -result {1 1}
+
+test mux-megolm-a-fresh-stream-asks-the-standing-of-a-kept-channels-room \
+    {a Megolm channel kept from a listing whose room once named us none: a fresh stream asks the room again, and now that it names us a member its Matrix room is joined} \
+    {*}$::mm::common -body {
+        ::mm::up
+        set ::mm::Affiliation none
+        lappend ::mm::Invited $::mm::M
+        c mux channels -room $::mm::ROOM -command {set ::got}
+        ::mxg::pump
+        set before [list [::mm::joinedM] [::mm::permAsked]]
+        set ::mm::Affiliation member
+        c conn fire_ready 0
+        ::mxg::pump
+        update
+        ::mxg::pump
+        list $before [::mm::joinedM] [::mm::permAsked]
+    } -result {{0 1} 1 2}
 
 # ---- events, live and archived ---------------------------------------------------------
 
@@ -500,7 +553,6 @@ test mux-megolm-a-host-join-of-the-channel-joins-its-room \
         list [::mm::joinedM] [llength $::mm::Presences]
     } -result {1 1}
 
-cleanupTests
 
 # ---- the creator, and a member the service names (MG-DV) ------------------------------
 
@@ -531,3 +583,5 @@ test mux-megolm-a-member-by-the-rooms-permissions-joins-its-channels \
         ::mxg::pump
         lappend out [::mm::joinedM] [c mux MegolmMember $::mm::ROOM] [c mux MegolmOf $::mm::M]
     } -result {1 1 0 0 {}}
+
+cleanupTests

@@ -567,6 +567,10 @@ tacky::type tacky_mux {
     # MUX rooms a Megolm channel of was listed while our gateway was not
     # known (or another): read again when one is (MegolmGatewayKnown).
     variable MegolmUnusable {}
+    # MUX rooms whose <permissions/> we asked this stream for our standing,
+    # a Megolm channel of theirs listed while we did not know it
+    # (MegolmAskStanding): room -> 1.
+    variable MegolmAsked {}
 
     constructor args {
         $self configurelist $args
@@ -1960,7 +1964,8 @@ tacky::type tacky_mux {
     # must be a room JID at the gateway the matrix module chose, of the
     # Matrix server it registered us at (MegolmUsable), or the channel is
     # unsupported (Missing names the feature). M is joined only for a room
-    # we are a member of (MegolmMember), and a mediated invite is taken up
+    # we are a member of (MegolmMember: R's own word, by its join, our
+    # create or its <permissions/>), and a mediated invite is taken up
     # without a prompt only from an M such a room listed. The archive of C
     # is read only from C, each result only when its message is from an
     # occupant of M, and handed to the message module's own archive path,
@@ -2105,7 +2110,19 @@ tacky::type tacky_mux {
     # each Megolm one we may use is joined; with ALL, a channel we were in
     # that the list no longer names is left.
     method MegolmListed {room items {all 1}} {
-        if {![$self MegolmMember $room]} return
+        if {![$self MegolmMember $room]} {
+            # Membership is the account's: a device that did not join R
+            # itself (a second device) asks R what it is there.
+            foreach c $items {
+                if {![dict getdef $c megolm 0]} continue
+                if {[$self MegolmUsable [dict getdef $c matrix_jid ""]]} {
+                    $self MegolmAskStanding $room
+                    break
+                }
+                dict set MegolmUnusable $room 1
+            }
+            return
+        }
         set named {}
         foreach c $items {
             if {![dict getdef $c megolm 0]} continue
@@ -2124,6 +2141,27 @@ tacky::type tacky_mux {
         dict for {m v} $Megolm {
             if {[dict get $v room] eq $room && [dict get $v channel] ni $named} { $self MegolmLeave $m }
         }
+    }
+
+    # Our standing in the MUX room R as R's own <permissions/> say it, asked
+    # once a stream: an affiliation makes us its member (MegolmStanding: its
+    # channels read again, their rooms joined), none or outcast keeps us
+    # out; an error or no answer says nothing.
+    method MegolmAskStanding {room} {
+        if {[dict exists $MegolmAsked $room]} return
+        dict set MegolmAsked $room 1
+        if {[catch {$client iq request -type get -to $room -payload [j permissions -ns $NS_PERM] \
+                -command [mymethod OnMegolmStanding $room]} err]} {
+            jlog inform "mux: $room: our standing was not asked: $err"
+        }
+    }
+
+    method OnMegolmStanding {room stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} return
+        set p [::tacky::mux::permissions $stanza]
+        if {$p eq ""} return
+        $self TellPermissions $room $room $p 0
+        $self MegolmStanding $room [expr {[dict get $p affiliation] ni {"" none outcast}}]
     }
 
     method MegolmWant {room c m} {
@@ -2263,6 +2301,7 @@ tacky::type tacky_mux {
     method MegolmOnReady {args} {
         set MegolmState {}
         set MegolmWalks {}
+        set MegolmAsked {}
         if {$MegolmReadyTimer ne ""} { catch {tacky::clock after cancel $MegolmReadyTimer} }
         set MegolmReadyTimer [tacky::clock after 0 [mymethod MegolmRejoin]]
     }
@@ -2273,7 +2312,8 @@ tacky::type tacky_mux {
         set rooms [dict keys $MegolmUnusable]
         set MegolmUnusable {}
         foreach room $rooms {
-            if {![$self MegolmMember $room]} continue
+            # A room whose standing we do not know is read too: its
+            # listing asks it (MegolmListed).
             catch {$self channels -room $room -command [list apply {{args} {}}] -onerror [list apply {{e} {}}]}
         }
     }
@@ -2284,6 +2324,19 @@ tacky::type tacky_mux {
         dict for {m v} $Megolm {
             if {![$self MegolmMember [dict get $v room]] || ![$self MegolmUsable $m]} continue
             $self MegolmJoin $m exists
+        }
+        # The MUX rooms of Megolm channels we keep but are not in, our
+        # standing there not known to this device: asked again.
+        set kept {}
+        catch {set kept [[$client store] module_prefix [$client account_id] mux_channel ""]}
+        set rooms {}
+        foreach {k v} $kept {
+            set v [encoding convertfrom utf-8 $v]
+            if {[catch {dict get $v room} room] || ![dict getdef $v megolm 0]} continue
+            if {[$self MegolmUsable [dict getdef $v matrix_jid ""]]} { dict set rooms $room 1 }
+        }
+        foreach room [dict keys $rooms] {
+            if {![$self MegolmMember $room]} { $self MegolmAskStanding $room }
         }
     }
 

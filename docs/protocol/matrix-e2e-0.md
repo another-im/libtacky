@@ -575,7 +575,11 @@ the Matrix guests' iqs and an archive of `M`'s ciphertext.
   MUX room we are a member of lists the channel: the room's native join,
   our own create of the room (from its answer on), or our standing read
   (the room's disco#info with our `<permissions/>`, or those alone, naming
-  an affiliation) marks us one. A refusal before the room's mirror
+  an affiliation) marks us one. Membership is the account's: a device
+  that knows no standing in `R` (another device of ours joined it) and
+  sees `R` list a usable Megolm channel asks `R`'s own `<permissions/>`,
+  once a stream and again on a fresh stream; an affiliation makes it a
+  member, none or outcast keeps it out (`MegolmAskStanding`). A refusal before the room's mirror
   invited us waits; the gateway's mediated invite from `M` (or from
   `!id%server@G`) is then taken up at once, with no request and no row
   (`TakeMegolmInvite`, `muc.tcl` before its own invitations). An invite
