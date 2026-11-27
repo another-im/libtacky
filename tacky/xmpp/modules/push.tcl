@@ -976,8 +976,8 @@ tacky::type tacky_push {
                 set bare [jid norm $bare]
                 if {[dict exists $inMuted $bare] || [$client notify HasPolicy $chat]} continue
                 set loud -1
-                foreach {filter notify} $ws {
-                    if {[::tacky_tags::Matches $filter $me $entry]} {
+                foreach {filter notify whole} $ws {
+                    if {[::tacky_tags::Shows $filter $whole $me $entry]} {
                         set loud [expr {max($loud, [dict get $loudness $notify])}]
                     }
                 }

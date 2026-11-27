@@ -1687,20 +1687,111 @@ tacky::type tacky_tags {
         }
     }
 
-    # {filter notify ...}: every workspace with a notification setting of
-    # its own (since 1.3.0-rc1), for push.tcl's mute lists; none while the
-    # Workspaces switch is off (since 1.3.0-rc7: one list, no workspace's
-    # setting holds).
+    # {filter notify room ...}: every workspace with a notification setting
+    # of its own (since 1.3.0-rc1), for push.tcl's mute lists (Shows), room
+    # its SingleMux answer; none while the Workspaces switch is off (since
+    # 1.3.0-rc7: one list, no workspace's setting holds).
     method notifyFilters {} {
         if {![$self Enabled]} { return {} }
         set out {}
         foreach t $Custom {
             set f [dict get $t filter]
             if {[dict exists $f notify] && [dict get $f notify] in $NOTIFY} {
-                lappend out $f [dict get $f notify]
+                lappend out $f [dict get $f notify] [$self SingleMux $f]
             }
         }
         return $out
+    }
+
+    # {acc room} when the workspace of $f holds one MUX room and nothing
+    # else, "" otherwise: every chat of the list its rules take now is
+    # the lobby or a channel of one room, on one account. The host draws
+    # such a workspace as that room, every channel of it in the workspace
+    # (Shows). Never Default, an account's workspace (its one account and
+    # look keys alone), one with category rules (part of a room on
+    # purpose) or one that takes nothing; an `auto` room record is its
+    # room's. A row not known as a channel (no mux_room) counts only as
+    # the room's own row.
+    method SingleMux {f} {
+        if {[dict exists $f auto]} {
+            set auto [dict get $f auto]
+            if {[lindex $auto 0] eq "room"} { return [lrange $auto 1 2] }
+            if {[lindex $auto 0] in {default account}} { return "" }
+        }
+        if {[dict exists $f room_categories] && [llength [dict get $f room_categories]]} { return "" }
+        if {[SoloAccount $f]} { return "" }
+        set acc ""
+        set room ""
+        set loose {}
+        foreach a [$backend account list] {
+            if {[catch {$backend account live_client -acc $a} client] || $client eq ""} continue
+            if {[catch {$client chatlist get} entries]} continue
+            if {[catch {$client chatlist LiveCtx} ctx]} { set ctx "" }
+            set me [NormJid $a]
+            foreach entry $entries {
+                if {[catch {$client chatlist Live $entry $ctx} live] || $live != 1 || ![Shown $entry]} continue
+                if {![Matches $f $a $entry]} continue
+                if {[dict exists $entry mux_room] && [dict get $entry mux_room] ne ""} {
+                    set r [string tolower [regsub {\?join$} [dict get $entry mux_room] {}]]
+                    if {$room eq ""} {
+                        set acc $me
+                        set room $r
+                    } elseif {$acc ne $me || $room ne $r} {
+                        return ""
+                    }
+                } else {
+                    lappend loose $me $entry
+                }
+            }
+        }
+        if {$room eq ""} { return "" }
+        foreach {me entry} $loose {
+            if {$me ne $acc || ![OfRoom $entry $room]} { return "" }
+        }
+        return [list $acc $room]
+    }
+
+    # Whether the host's list draws a one-to-one row (a room's is as Live
+    # says): one with a message or activity, a secret chat, a draft, the
+    # chat with ourselves -- not a contact never written with.
+    proc Shown {entry} {
+        if {[dict exists $entry groupchat] && [AsBool [dict get $entry groupchat]]} { return 1 }
+        if {[dict exists $entry last_activity] && [string is entier -strict [dict get $entry last_activity]]
+                && [dict get $entry last_activity] > 0} { return 1 }
+        if {[dict exists $entry last_message] && [dict get $entry last_message] ne ""} { return 1 }
+        if {[dict exists $entry kind] && [dict get $entry kind] eq "secret"} { return 1 }
+        if {[dict exists $entry draft] && [dict get $entry draft] ne ""} { return 1 }
+        expr {[dict exists $entry self] && [AsBool [dict get $entry self]]}
+    }
+
+    # Whether $f names one account and nothing else but look keys: that
+    # account's workspace.
+    proc SoloAccount {f} {
+        if {![dict exists $f accounts] || [llength [dict get $f accounts]] != 1} { return 0 }
+        dict for {k v} $f {
+            if {$k in {auto symbol color notify theme accent shape wallpaper description pins accounts}} continue
+            if {$v eq "" || $v eq "0"} continue
+            return 0
+        }
+        return 1
+    }
+
+    # Whether a row is MUX room $room's (bare, lowercased): one of its
+    # channels, or its own row.
+    proc OfRoom {entry room} {
+        if {[dict exists $entry mux_room] && [dict get $entry mux_room] ne ""} {
+            return [expr {[string tolower [regsub {\?join$} [dict get $entry mux_room] {}]] eq $room}]
+        }
+        if {![dict exists $entry groupchat] || ![AsBool [dict get $entry groupchat]]} { return 0 }
+        expr {[string tolower [regsub {\?join$} [dict get $entry jid] {}]] eq $room}
+    }
+
+    # Whether a workspace of $filter, $room its SingleMux answer, takes a
+    # row of account $acc: its rules do, or the row is of its one room.
+    proc Shows {filter room acc entry} {
+        if {[Matches $filter $acc $entry]} { return 1 }
+        if {$room eq "" || [NormJid $acc] ne [lindex $room 0]} { return 0 }
+        OfRoom $entry [lindex $room 1]
     }
 
     # The list's stamp, for an agent to tell an older item from a newer.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A workspace of one MUX room alone (its lobby or channels, an address
+  pattern hitting that room, no category rules) set to Off or Mentions
+  now applies that setting to every channel of the room in the push
+  mute lists, as the app's own notices already did; channels the
+  workspace held only through the room kept ringing by push.
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node
