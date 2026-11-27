@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Account appearance (lane AP): the account's default chat style is the
+  account's own appearance, synced sealed to its own OMEMO devices only.
+  Its `color` is the account's accent (the UI tint while the account is in
+  focus, its marks among the user's accounts, what is published when the
+  user switches publishing on); its `wallpaper` and picture its
+  background. New `chats set_style -publish 0|1` on the default only: the
+  host's "Publish appearance" switch, a synced flag, off by default;
+  libtacky publishes nothing because of it. New `chats set_style -look
+  theirs|default|own|""` on a chat only (`theirs` refused on a room or a
+  room's private chat): which look the chat takes; an entry holding only
+  a look is kept, synced and counted. `ChatStyle` carries `publish` and
+  `look` (chatstyle-0.md §3, the host's rule when `look` is absent).
+- Profile style (lane AP): a `background` word on `<style/>` (`pattern`,
+  `plain`, `image`, `none`; `profilestyle publish -background`, `get`
+  answers it; a wallpaper without one reads as `image`, as older
+  publishers wrote). New `profilestyle withdraw`: an empty style at
+  access open, so contacts drop theirs, then XEP-0060 owner deletes of the
+  `#wallpaper` data node and the style node; our copy forgotten. The
+  profile style is now only the optional public copy of the account's
+  appearance; `access private` is deprecated, still read
+  (profile-style-0.md §1, §6, §8 Privacy).
 - A private message the old session wrote to an autojoin room, held by a
   fresh session for the rejoin, fails `not-in-room` with the room's words
   when the room refuses that rejoin (members-only meanwhile:
