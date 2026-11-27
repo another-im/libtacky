@@ -1306,7 +1306,7 @@ test matrixrtc-our-cryptors-undecryptable-report-sends-our-key-again \
         set out [keys]
         set ::mxr::lk::CrEvents [list [dict create type undecryptable participant "$::mxg::BOB:BOBPHONEAA" index 0]]
         ::mxr::tick
-        lappend out [keys] [dict get [::tacky::media::e2ee::status $::mxg::BOBJID] "$::mxg::BOB:BOBPHONEAA"]
+        lappend out [keys] [dict get [::tacky::media::e2ee::status [c matrixrtc E2eeId $::mxg::BOBJID]] "$::mxg::BOB:BOBPHONEAA"]
         set ::mxr::lk::CrEvents [list [dict create type undecryptable participant "$::mxg::BOB:BOBPHONEAA" index 1]]
         ::mxr::tick
         lappend out [keys]
@@ -1315,7 +1315,7 @@ test matrixrtc-our-cryptors-undecryptable-report-sends-our-key-again \
             [::mxg::M jobj room_id [::mxg::M jstr [::mxg::roomOfJid $::mxg::BOBJID]] media_key $k \
                 member [::mxg::M jobj claimed_device_id [::mxg::M jstr BOBPHONEAA]]]
         ::mxg::pump
-        lappend out [dict get [::tacky::media::e2ee::status $::mxg::BOBJID] "$::mxg::BOB:BOBPHONEAA"]
+        lappend out [dict get [::tacky::media::e2ee::status [c matrixrtc E2eeId $::mxg::BOBJID]] "$::mxg::BOB:BOBPHONEAA"]
     } -result {1 2 decryptionFailed 2 ok}
 
 test matrixrtc-a-bound-track-without-its-key-is-missing-key \
@@ -1325,7 +1325,7 @@ test matrixrtc-a-bound-track-without-its-key-is-missing-key \
         set ::tacky::xmpp::client::matrixrtc::KEY_WAIT_MS 0
         ::mxr::subTrack PA_bob 9 video
         ::mxr::tick
-        list [dict get [::tacky::media::e2ee::status $::mxg::BOBJID] "$::mxg::BOB:BOBPHONEAA"] \
+        list [dict get [::tacky::media::e2ee::status [c matrixrtc E2eeId $::mxg::BOBJID]] "$::mxg::BOB:BOBPHONEAA"] \
             [llength [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "io.element.call.encryption_keys"} continue; set g }]]
     } -result {missingKey 2}
 

@@ -492,7 +492,7 @@ tacky::type tacky_muxvoice {
         set mode ""
         catch {
             package require tacky::media::e2ee
-            set mode [::tacky::media::e2ee::open $jid -self $me \
+            set mode [::tacky::media::e2ee::open [$self E2eeId $jid] -self $me \
                 -cryptor [list ::tacky::xmpp::client::muxvoice::Cryptor $c $me] \
                 -emit [list $client emit calls] \
                 -ratchet-window 8 -failure-tolerance 10 -key-ring-size 256]

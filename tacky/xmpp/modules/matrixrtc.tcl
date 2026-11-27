@@ -280,9 +280,9 @@ tacky::type tacky_matrixrtc {
         set mode ""
         catch {
             package require tacky::media::e2ee
-            set mode [::tacky::media::e2ee::open $jid -self $me \
+            set mode [::tacky::media::e2ee::open [$self E2eeId $jid] -self $me \
                 -cryptor [list ::tacky::xmpp::client::matrixrtc::Cryptor $c $me] \
-                -on-state [mymethod OnFrameState] -emit [list $client emit calls] \
+                -on-state [mymethod OnFrameStateOf $jid] -emit [list $client emit calls] \
                 -ratchet-window 8 -failure-tolerance 10 -key-ring-size 256]
         } err
         if {$mode eq ""} {
@@ -1691,6 +1691,9 @@ tacky::type tacky_matrixrtc {
     # its key: theirs comes with their policy's next send or rotation, which
     # our key reaching them, and the Olm session being made again where it
     # was lost, brings about).
+    # tacky::media::e2ee's -on-state, its session (E2eeId) the call JID's.
+    method OnFrameStateOf {jid s participant state} { $self OnFrameState $jid $participant $state }
+
     method OnFrameState {jid participant state} {
         jlog inform "matrixrtc: $jid: the frames of $participant are $state"
         if {![dict exists $Sess $jid] || $state eq "ok"} return
@@ -1712,9 +1715,9 @@ tacky::type tacky_matrixrtc {
     method KeyCame {jid identity} {
         if {[dict get $Sess $jid e2ee] ne "transform"} return
         dict unset Sess $jid key_wait $identity
-        if {[catch {::tacky::media::e2ee::status $jid} st]} return
+        if {[catch {::tacky::media::e2ee::status [$self E2eeId $jid]} st]} return
         if {[dict getdef $st $identity ""] in {decryptionFailed missingKey encryptionFailed internalError}} {
-            catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
+            catch {::tacky::media::e2ee::frame_state [$self E2eeId $jid] [dict create type frameCryptorState \
                 track "" participant $identity state ok]}
         }
     }
