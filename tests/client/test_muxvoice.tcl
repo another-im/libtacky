@@ -40,6 +40,9 @@ proc ::tacky::livekit::session {sub args} {
 }
 proc ::tacky::livekit::cryptor {sub args} {
     lappend ::vc::lk::Log [list cryptor $sub {*}$args]
+    # `events` is a list of event dicts (none here): a handle there made
+    # livekit.tcl's CryptorEvents raise "missing value to go with key" at each Tick.
+    if {$sub eq "events"} { return {} }
     return cr[incr ::vc::lk::Seq]
 }
 proc ::tacky::livekit::policy {sub args} {
