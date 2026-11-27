@@ -264,7 +264,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         sticker     {size int width int height int suggest list}
         story       {published int expires int viewed bool}
         pinned_message {at int timestamp int}
-        chat_style  {dim double blur double image chat_style_image}
+        chat_style  {dim double blur double publish bool image chat_style_image}
         chat_style_image {size int width int height int encrypted bool}
         shared_pin  {own bool at int timestamp int}
         tag         {builtin bool filter tag_filter}

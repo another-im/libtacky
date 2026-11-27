@@ -381,12 +381,14 @@
       "fields": {
         "accent": {"type": "string", "doc": "`#rgb` or `#rrggbb` (lower-case), or `auto`: the host takes the accent from the picture."},
         "blur": {"type": "double", "doc": "How far the host blurs the wallpaper, from 0 to 1."},
-        "color": {"type": "string", "doc": "The account's default only: the account's colour among the user's accounts, `#rgb` or `#rrggbb`."},
+        "color": {"type": "string", "doc": "The account's default only: the account's accent, `#rgb` or `#rrggbb`: the UI tint while the account is in focus, its marks among the user's accounts, and what is published when `publish` is on. An old default's `accent` is still read (the host moves it to `color`)."},
         "dim": {"type": "double", "doc": "How far the host darkens the wallpaper, from 0 to 1."},
         "image": {"type": "ChatStyleImage", "doc": "The picture, with `wallpaper` `image`. Left out when its url's host is none of the account's (the storage service's domain, the upload service's or the account's: never fetched, logged once)."},
         "jid": {"type": "string", "doc": "In `chats styles` and <ChatStyles> only: the chat, empty for the account's default."},
         "label": {"type": "string", "doc": "Since 1.3.0-rc6. The account's default only: the account's name among the user's accounts, what the host shows where it tells them apart in place of its own derivation; at most 64 characters, one line."},
-        "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` or `none`."}
+        "look": {"type": "string", "doc": "Since 1.3.0-rc7. A chat only: which look the host draws the chat in, `theirs` (the contact's published profile style; one-to-one chats only), `default` (the account's) or `own` (this entry's wallpaper and accent). Absent: `own` when the entry has a wallpaper, accent, dim or blur, else `theirs` when the contact publishes a profile style, else `default` (chatstyle-0.md §3). An entry holding only `look` is an entry all the same."},
+        "publish": {"type": "bool", "doc": "Since 1.3.0-rc7. The account's default only, present when on: the host publishes the account's accent (`color`) and background (`wallpaper`, `image`) as its public profile style (`profilestyle publish`) and withdraws it (`profilestyle withdraw`) when it goes off. A flag synced among the account's devices; libtacky publishes nothing for it."},
+        "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` or `none`. On the account's default: the account's background."}
       }
     },
     "ChatStyleImage": {
@@ -2450,7 +2452,8 @@
       "open": true,
       "fields": {
         "accent": {"type": "string", "doc": "The accent: #rgb or #rrggbb, or auto (from the wallpaper); absent for the reader's own."},
-        "access": {"type": "string", "doc": "Our own style only: public (everyone reads it) or private (only our devices)."},
+        "access": {"type": "string", "doc": "Our own style only: public (everyone reads it) or private (only our devices; deprecated since 1.3.0-rc7, a host withdraws it)."},
+        "background": {"type": "string", "doc": "Since 1.3.0-rc7. What the profile is drawn over: `pattern`, `plain`, `image` (the wallpaper) or `none`; `image` whenever a wallpaper comes without a word (an older publisher's), absent when neither is said."},
         "wallpaper": {"type": "ProfileWallpaper", "doc": "The wallpaper, when there is one: its bytes come from `wallpaper` by hash."}
       }
     },
@@ -5472,11 +5475,13 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "accent": {"type": "string", "doc": "An sRGB colour `#rgb` or `#rrggbb` (kept lower-cased), `auto` (the host takes it from the picture), or empty to drop it (the theme's own)."},
             "blur": {"type": "double|string", "doc": "How far the host blurs the wallpaper, 0 to 1; empty drops it."},
-            "color": {"type": "string", "doc": "The account's default only (no `jid`): the account's colour among the user's accounts (how they are told apart), `#rgb` or `#rrggbb`; empty drops it. Never published to contacts; refused on a chat."},
+            "color": {"type": "string", "doc": "The account's default only (no `jid`): the account's accent (the UI tint while it is in focus, how the user's accounts are told apart), `#rgb` or `#rrggbb`; empty drops it. Published only by the host, when `publish` is on; refused on a chat."},
             "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
             "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
             "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
             "label": {"type": "string", "doc": "Since 1.3.0-rc6. The account's default only (no `jid`): the account's name among the user's accounts (how they are told apart), at most 64 characters; control characters and runs of white space become one space, and empty drops it. Never published to contacts; refused on a chat."},
+            "look": {"type": "string", "doc": "Since 1.3.0-rc7. A chat only (`jid` given): `theirs`, `default` or `own`, which look the host draws the chat in; empty drops it. `theirs` is refused on a room (`?join`) and a room's private chat (`/nick`); refused on the account's default."},
+            "publish": {"type": "bool|string", "doc": "Since 1.3.0-rc7. The account's default only (no `jid`): 1 when the host is to publish the account's accent and background to contacts (profile-style-0), 0 or empty drops it. Only the flag is set and synced: libtacky publishes nothing. Refused on a chat."},
             "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
           },
           "reply": "ChatStyle",
@@ -5698,11 +5703,13 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "accent": {"type": "string", "doc": "An sRGB colour `#rgb` or `#rrggbb` (kept lower-cased), `auto` (the host takes it from the picture), or empty to drop it (the theme's own)."},
             "blur": {"type": "double|string", "doc": "How far the host blurs the wallpaper, 0 to 1; empty drops it."},
-            "color": {"type": "string", "doc": "The account's default only (no `jid`): the account's colour among the user's accounts (how they are told apart), `#rgb` or `#rrggbb`; empty drops it. Never published to contacts; refused on a chat."},
+            "color": {"type": "string", "doc": "The account's default only (no `jid`): the account's accent (the UI tint while it is in focus, how the user's accounts are told apart), `#rgb` or `#rrggbb`; empty drops it. Published only by the host, when `publish` is on; refused on a chat."},
             "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
             "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
             "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
             "label": {"type": "string", "doc": "Since 1.3.0-rc6. The account's default only (no `jid`): the account's name among the user's accounts (how they are told apart), at most 64 characters; control characters and runs of white space become one space, and empty drops it. Never published to contacts; refused on a chat."},
+            "look": {"type": "string", "doc": "Since 1.3.0-rc7. A chat only (`jid` given): `theirs`, `default` or `own`, which look the host draws the chat in; empty drops it. `theirs` is refused on a room (`?join`) and a room's private chat (`/nick`); refused on the account's default."},
+            "publish": {"type": "bool|string", "doc": "Since 1.3.0-rc7. The account's default only (no `jid`): 1 when the host is to publish the account's accent and background to contacts (profile-style-0), 0 or empty drops it. Only the flag is set and synced: libtacky publishes nothing. Refused on a chat."},
             "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
           },
           "reply": "string"
@@ -12957,7 +12964,7 @@
       }
     },
     "profilestyle": {
-      "doc": "Profile styles: the look a person gives their profile beside the avatar and the cover -- a wallpaper and an accent -- published over PEP for everyone or for the account's own devices only (https://ns.another.im/profile-style/0, docs/protocol/profile-style-0.md); our own (publish, clear) and the cache of everyone else's.",
+      "doc": "Profile styles: the look a person gives their profile beside the avatar and the cover -- a background, a wallpaper and an accent -- published over PEP for everyone (https://ns.another.im/profile-style/0, docs/protocol/profile-style-0.md); our own (publish, clear, withdraw) and the cache of everyone else's. Since 1.3.0-rc7 this is only the optional public copy of the account's accent and background, which live sealed in chatstyle-0's account default; a host publishes it while that default's `publish` flag is on and withdraws it when the flag goes off. libtacky never publishes one by itself. The private access is deprecated (still read).",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/profilestyle.tcl"],
       "methods": {
@@ -12996,7 +13003,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "accent": {"type": "string", "required": false, "doc": "#rgb, #rrggbb or auto; empty for none."},
-            "access": {"type": "string", "required": false, "doc": "public (everyone, the default) or private (only our devices)."},
+            "access": {"type": "string", "required": false, "doc": "public (everyone, the default) or private (only our devices; deprecated since 1.3.0-rc7: the account's look syncs sealed in chatstyle-0, and a host withdraws a private style)."},
+            "background": {"type": "string", "required": false, "doc": "Since 1.3.0-rc7. pattern, plain, image or none; empty drops it. image needs a wallpaper (given or kept), else refused (errorcode {TACKY PROFILESTYLE BACKGROUND}); a wallpaper removed takes an image background with it."},
             "height": {"type": "int", "required": false, "doc": "The wallpaper's height in pixels."},
             "type": {"type": "string", "required": false, "doc": "The wallpaper's MIME type (image/jpeg by default); anything but image/* is refused."},
             "wallpaper": {"type": "base64", "required": false, "doc": "New wallpaper bytes; empty removes the wallpaper."},
@@ -13032,6 +13040,15 @@
             "hash": {"type": "string", "required": true, "doc": "The image's SHA-1, from `get`."}
           },
           "reply": "base64"
+        },
+        "withdraw": {
+          "kind": "request",
+          "doc": "Take our public style off the server (the host's \"Publish appearance\" switch turned off): publish an empty style at access open, so contacts told of the old one drop it, then delete the wallpaper's data node (https://ns.another.im/profile-style/0#wallpaper) and the style node with XEP-0060 owner deletes on our own PEP service (item-not-found counts as done). Our local copy is forgotten. Answers \"\" once both are gone; <Update> follows for our own JID.",
+          "since": "1.3.0-rc7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
         }
       },
       "events": {
