@@ -1,6 +1,6 @@
 """Bindings in other languages, from schema/tacky.schema.json:
-`api.py gen --ts FILE --swift FILE` writes them for a program that embeds
-libtacky and wants the wire typed in its own language.
+`api.py gen --ts FILE --swift FILE --rust FILE` writes them for a program
+that embeds libtacky and wants the wire typed in its own language.
 
 typescript(schema): one class per module with one method per wire method
 (internal ones left out), an argument type per method, the object and enum
@@ -23,7 +23,12 @@ swift(schema): three namespaces, each an enum with no cases:
 
 There is no Swift compiler in the build image: test_api.py runs a syntax
 sanity pass over the output instead.
+
+rust(schema): one module body, described at its emitter below; `make
+test-api-rust` compiles it (warnings as errors) and drives it through
+tools/api/rust's tests.
 """
+import json
 import re
 
 import api as S
@@ -834,4 +839,582 @@ def swift(schema):
         w('        "%s.%s": .%s%s' % (mname, meth, kind, ',' if i < len(kinds) - 1 else ''))
     w('    ]')
     w('}')
+    return '\n'.join(L) + '\n'
+
+
+# -- Rust ---------------------------------------------------------------------
+#
+# rust(schema): one file, a module body (no inner attributes, so a host may
+# `include!` it or name it with `#[path]`), needing only the serde and
+# serde_json crates:
+#
+#   Wire            the trait every wire value has: read off a JSON value
+#                   leniently, as the Swift does (a number may arrive as a
+#                   string, a missing or null field reads as the type's empty
+#                   value), and written back as one; `to_arg` writes it as an
+#                   argument (a bool as 0/1). serde's Serialize/Deserialize go
+#                   through it.
+#   types           the schema's enums (closed: unknown words read as the first;
+#                   open: an `Other(String)` case) and object types (an open one
+#                   keeps the fields it does not name in `extra`)
+#   methods         one `<Module><Method>Args` struct per method (internal ones
+#                   left out), Default for building, with `TackyMethod`: its
+#                   module, method, kind, reply type and argument object
+#   events          one `<Module><Name>Event` struct per event, with
+#                   `TackyEventArgs`, and the `TackyEvent` enum that decodes a
+#                   frame's module, name and arguments into one of them
+#   METHODS         every method a host may call, with its kind
+
+RUST_KEYWORDS = frozenset('''
+as break const continue crate else enum extern false fn for if impl in let loop
+match mod move mut pub ref return self Self static struct super trait true type
+unsafe use where while async await dyn abstract become box do final macro
+override priv typeof unsized virtual yield try gen union
+'''.split())
+RUST_NO_RAW = frozenset(['self', 'Self', 'super', 'crate', '_'])
+
+SCALAR_RS = {
+    'string': 'String', 'jid': 'Jid', 'int': 'i64', 'double': 'f64', 'bool': 'bool',
+    'timestamp_us': 'TimestampUs', 'timestamp_ms': 'TimestampMs', 'timestamp_s': 'TimestampS',
+    'base64': 'Base64', 'dict': 'Dict', 'any': 'JsonValue',
+}
+# Names the prelude takes: a schema name equal to one is refused at generation.
+RUST_PRELUDE_NAMES = frozenset([
+    'Wire', 'Dict', 'JsonValue', 'Jid', 'Base64', 'TimestampUs', 'TimestampMs',
+    'TimestampS', 'MethodKind', 'TackyMethod', 'TackyEvent', 'TackyEventArgs', 'METHODS',
+])
+
+
+def snake(name):
+    s = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', name)
+    s = re.sub(r'([A-Z]+)([A-Z][a-z])', r'\1_\2', s)
+    s = re.sub(r'[^A-Za-z0-9]+', '_', s).strip('_').lower()
+    if not s:
+        s = '_'
+    if s[0].isdigit():
+        s = '_' + s
+    return s
+
+
+def rs_ident(name):
+    if name in RUST_NO_RAW:
+        return name + '_'
+    if name in RUST_KEYWORDS:
+        return 'r#' + name
+    return name
+
+
+def rs_field_names(fields, reserved=()):
+    """{wire name: rust field name}, collisions resolved like the Swift's: a
+    dashed spelling that snake-cases like another name takes `_dashed`."""
+    out, taken = {}, {r: '(reserved)' for r in reserved}
+    for name in sorted(fields, key=lambda n: ('-' in n, n)):
+        c = snake(name)
+        if c in taken:
+            c2 = c + '_dashed'
+            if '-' not in name or c2 in taken:
+                raise ValueError('two names snake-case to %s: %s, %s' % (c, taken[c], name))
+            c = c2
+        taken[c] = name
+        out[name] = rs_ident(c)
+    return out
+
+
+def rs_variant(value):
+    v = pascal(re.sub(r'[^A-Za-z0-9]+', '_', value)) or 'Empty'
+    if v[0].isdigit():
+        v = 'V' + v
+    if v == 'Other':
+        v = 'Other_'
+    return v
+
+
+def rust_type(expr):
+    return _rust(S.parse_type(expr.strip()))
+
+
+def _rust(t):
+    kind, inner = t
+    if kind == 'union':
+        return 'JsonValue'
+    if kind == 'list':
+        return 'Vec<%s>' % _rust(inner)
+    if kind == 'map':
+        return 'BTreeMap<String, %s>' % _rust(inner)
+    if kind == 'scalar':
+        return SCALAR_RS[inner]
+    return inner
+
+
+def rs_doc(text, indent):
+    text = ' '.join((text or '').split())
+    if not text:
+        return []
+    return ['%s/// %s' % (indent, text)]
+
+
+def rs_str(s):
+    return json.dumps(s, ensure_ascii=False)
+
+
+RUST_PRELUDE = '''\
+// GENERATED by tools/api/bindings.py from schema/tacky.schema.json. Do not edit:
+// change the schema and run libtacky's tools/api/api.py gen --rust FILE.
+//
+// The wire as the schema defines it (libtacky's handbook, `make handbook`): a
+// module body for a host to name with `#[path]` or `include!`, needing the
+// serde and serde_json crates. Every value has `Wire` (lenient reading, as
+// the backend's frames need); every method an args struct with
+// `TackyMethod`; every event a struct with `TackyEventArgs`, and
+// `TackyEvent` decodes a frame into one. A host puts
+// `#[allow(clippy::all, clippy::pedantic, dead_code, non_camel_case_types)]`
+// on the module.
+
+use std::collections::BTreeMap;
+
+pub use serde_json::Value as JsonValue;
+
+/// A JID as a string (bare unless the method says full).
+pub type Jid = String;
+/// Microseconds since the epoch: Tacky's message stamp and a row's key.
+pub type TimestampUs = i64;
+/// Milliseconds since the epoch.
+pub type TimestampMs = i64;
+/// Seconds since the epoch.
+pub type TimestampS = i64;
+/// Bytes, base64 on the wire (kept as the text).
+pub type Base64 = String;
+/// An object whose fields the schema does not describe.
+pub type Dict = serde_json::Map<String, JsonValue>;
+
+/// A value that crosses the wire: read off a JSON value leniently (a number
+/// may arrive as a string, and a missing or null value reads as the type's
+/// empty one), written back as one.
+pub trait Wire: Sized {
+    fn from_wire(value: &JsonValue) -> Self;
+    fn to_wire(&self) -> JsonValue;
+    /// The value as a method's argument: what hosts send (a bool as 0/1).
+    fn to_arg(&self) -> JsonValue {
+        self.to_wire()
+    }
+}
+
+impl Wire for String {
+    fn from_wire(value: &JsonValue) -> Self {
+        match value {
+            JsonValue::String(s) => s.clone(),
+            JsonValue::Null => String::new(),
+            JsonValue::Bool(b) => (if *b { "1" } else { "0" }).to_string(),
+            other => other.to_string(),
+        }
+    }
+    fn to_wire(&self) -> JsonValue {
+        JsonValue::String(self.clone())
+    }
+}
+
+impl Wire for i64 {
+    fn from_wire(value: &JsonValue) -> Self {
+        match value {
+            JsonValue::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)).unwrap_or(0),
+            JsonValue::String(s) => {
+                let s = s.trim();
+                s.parse::<i64>().ok().or_else(|| s.parse::<f64>().ok().map(|f| f as i64)).unwrap_or(0)
+            }
+            JsonValue::Bool(b) => i64::from(*b),
+            _ => 0,
+        }
+    }
+    fn to_wire(&self) -> JsonValue {
+        JsonValue::from(*self)
+    }
+}
+
+impl Wire for f64 {
+    fn from_wire(value: &JsonValue) -> Self {
+        match value {
+            JsonValue::Number(n) => n.as_f64().unwrap_or(0.0),
+            JsonValue::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
+            JsonValue::Bool(b) => f64::from(u8::from(*b)),
+            _ => 0.0,
+        }
+    }
+    fn to_wire(&self) -> JsonValue {
+        serde_json::Number::from_f64(*self).map_or(JsonValue::Null, JsonValue::Number)
+    }
+}
+
+impl Wire for bool {
+    fn from_wire(value: &JsonValue) -> Self {
+        match value {
+            JsonValue::Bool(b) => *b,
+            JsonValue::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+            JsonValue::String(s) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"),
+            _ => false,
+        }
+    }
+    fn to_wire(&self) -> JsonValue {
+        JsonValue::Bool(*self)
+    }
+    fn to_arg(&self) -> JsonValue {
+        JsonValue::from(i64::from(*self))
+    }
+}
+
+impl Wire for JsonValue {
+    fn from_wire(value: &JsonValue) -> Self {
+        value.clone()
+    }
+    fn to_wire(&self) -> JsonValue {
+        self.clone()
+    }
+}
+
+impl Wire for () {
+    fn from_wire(_value: &JsonValue) -> Self {}
+    fn to_wire(&self) -> JsonValue {
+        JsonValue::Null
+    }
+}
+
+impl Wire for Dict {
+    fn from_wire(value: &JsonValue) -> Self {
+        value.as_object().cloned().unwrap_or_default()
+    }
+    fn to_wire(&self) -> JsonValue {
+        JsonValue::Object(self.clone())
+    }
+}
+
+impl<T: Wire> Wire for Vec<T> {
+    fn from_wire(value: &JsonValue) -> Self {
+        value.as_array().map(|a| a.iter().map(T::from_wire).collect()).unwrap_or_default()
+    }
+    fn to_wire(&self) -> JsonValue {
+        JsonValue::Array(self.iter().map(Wire::to_wire).collect())
+    }
+    fn to_arg(&self) -> JsonValue {
+        JsonValue::Array(self.iter().map(Wire::to_arg).collect())
+    }
+}
+
+impl<T: Wire> Wire for BTreeMap<String, T> {
+    fn from_wire(value: &JsonValue) -> Self {
+        value
+            .as_object()
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), T::from_wire(v))).collect())
+            .unwrap_or_default()
+    }
+    fn to_wire(&self) -> JsonValue {
+        JsonValue::Object(self.iter().map(|(k, v)| (k.clone(), v.to_wire())).collect())
+    }
+    fn to_arg(&self) -> JsonValue {
+        JsonValue::Object(self.iter().map(|(k, v)| (k.clone(), v.to_arg())).collect())
+    }
+}
+
+/// A field that must be there: missing or null reads as the empty value.
+pub fn wire_req<T: Wire>(o: Option<&Dict>, key: &str) -> T {
+    T::from_wire(o.and_then(|o| o.get(key)).unwrap_or(&JsonValue::Null))
+}
+
+/// A field that may be missing: missing or null reads as `None`.
+pub fn wire_opt<T: Wire>(o: Option<&Dict>, key: &str) -> Option<T> {
+    match o.and_then(|o| o.get(key)) {
+        None | Some(JsonValue::Null) => None,
+        Some(v) => Some(T::from_wire(v)),
+    }
+}
+
+/// The fields of `o` not named in `known`.
+pub fn wire_rest(o: Option<&Dict>, known: &[&str]) -> Dict {
+    o.map(|o| o.iter().filter(|(k, _)| !known.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
+}
+
+macro_rules! wire_serde {
+    ($t:ty) => {
+        impl ::serde::Serialize for $t {
+            fn serialize<S: ::serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                ::serde::Serialize::serialize(&Wire::to_wire(self), s)
+            }
+        }
+        impl<'de> ::serde::Deserialize<'de> for $t {
+            fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                Ok(<$t as Wire>::from_wire(&<JsonValue as ::serde::Deserialize>::deserialize(d)?))
+            }
+        }
+    };
+}
+
+/// Whether the backend answers a method (`Request`) or not (`Notify`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MethodKind {
+    Notify,
+    Request,
+}
+
+/// One wire method's arguments: `["module","method",{args},token]`.
+pub trait TackyMethod {
+    const MODULE: &'static str;
+    const METHOD: &'static str;
+    const KIND: MethodKind;
+    /// What the reply reads as (`()` for a notify).
+    type Reply: Wire;
+    /// The argument object as hosts send it.
+    fn args(&self) -> Dict;
+}
+
+/// The arguments of one event, with the event they belong to.
+pub trait TackyEventArgs: Wire {
+    const MODULE: &'static str;
+    const NAME: &'static str;
+}
+'''
+
+
+def _rs_struct(w, name, doc, fields, open_=False, arg=False, derive_default=True):
+    reserved = ('extra',) if open_ else ()
+    names = rs_field_names(fields, reserved)
+    order = sorted(fields, key=lambda n: names[n])
+    for line in rs_doc(doc, ''):
+        w(line)
+    w('#[derive(Debug, Clone, Default, PartialEq)]')
+    w('pub struct %s {' % name)
+    for f in order:
+        for line in rs_doc(fields[f].get('doc', ''), '    '):
+            w(line)
+        rt = rust_type(fields[f]['type'])
+        w('    pub %s: %s,' % (names[f], rt if fields[f].get('required') else 'Option<%s>' % rt))
+    if open_:
+        w('    /// The fields the schema does not name, as they came.')
+        w('    pub extra: Dict,')
+    w('}')
+    w('')
+    w('impl %s {' % name)
+    w('    fn to_dict(&self, as_arg: bool) -> Dict {')
+    if not order:
+        w('        let _ = as_arg;')
+        w('        %s' % ('self.extra.clone()' if open_ else 'Dict::new()'))
+    elif open_:
+        w('        let mut m = self.extra.clone();')
+    else:
+        w('        let mut m = Dict::new();')
+    for f in order:
+        put = 'm.insert(%s.to_string(), if as_arg { v.to_arg() } else { v.to_wire() });' % rs_str(f)
+        if fields[f].get('required'):
+            w('        { let v = &self.%s; %s }' % (names[f], put))
+        else:
+            w('        if let Some(v) = &self.%s { %s }' % (names[f], put))
+    if order:
+        w('        m')
+    w('    }')
+    w('}')
+    w('')
+    w('impl Wire for %s {' % name)
+    w('    fn from_wire(value: &JsonValue) -> Self {')
+    if not order and not open_:
+        w('        let _ = value;')
+        w('        Self {}')
+    else:
+        w('        let o = value.as_object();')
+        w('        Self {')
+        for f in order:
+            fn = 'wire_req' if fields[f].get('required') else 'wire_opt'
+            w('            %s: %s(o, %s),' % (names[f], fn, rs_str(f)))
+        if open_:
+            w('            extra: wire_rest(o, &[%s]),' % ', '.join(rs_str(f) for f in order))
+        w('        }')
+    w('    }')
+    w('    fn to_wire(&self) -> JsonValue {')
+    w('        JsonValue::Object(self.to_dict(%s))' % ('true' if arg else 'false'))
+    w('    }')
+    w('    fn to_arg(&self) -> JsonValue {')
+    w('        JsonValue::Object(self.to_dict(true))')
+    w('    }')
+    w('}')
+    w('')
+    w('wire_serde!(%s);' % name)
+
+
+def _rs_enum(w, name, t):
+    vals = t['values']
+    cases = [(rs_variant(v), v) for v in vals]
+    if len({c for c, _ in cases}) != len(cases):
+        raise ValueError('enum %s: two values name the same variant' % name)
+    open_ = t.get('open')
+    for line in rs_doc(t['doc'], ''):
+        w(line)
+    w('#[derive(Debug, Clone, %sPartialEq, Eq, Hash, Default)]' % ('' if open_ else 'Copy, '))
+    w('pub enum %s {' % name)
+    for i, (c, v) in enumerate(cases):
+        w('    /// `%s`' % v)
+        if i == 0:
+            w('    #[default]')
+        w('    %s,' % c)
+    if open_:
+        w('    /// A word the schema does not list, kept as it came.')
+        w('    Other(String),')
+    w('}')
+    w('')
+    w('impl %s {' % name)
+    w('    /// Every word the schema lists, in its order.')
+    w('    pub const KNOWN: &\'static [%s] = &[%s];' % (name, ', '.join('Self::%s' % c for c, _ in cases)))
+    w('')
+    if open_:
+        w('    pub fn from_word(word: &str) -> Self {')
+        w('        match word {')
+        for c, v in cases:
+            w('            %s => Self::%s,' % (rs_str(v), c))
+        w('            other => Self::Other(other.to_string()),')
+        w('        }')
+        w('    }')
+        w('')
+        w('    pub fn word(&self) -> &str {')
+        w('        match self {')
+        for c, v in cases:
+            w('            Self::%s => %s,' % (c, rs_str(v)))
+        w('            Self::Other(word) => word,')
+        w('        }')
+        w('    }')
+    else:
+        w('    /// A word the schema does not list reads as the first it lists.')
+        w('    pub fn from_word(word: &str) -> Self {')
+        w('        match word {')
+        for c, v in cases[1:]:
+            w('            %s => Self::%s,' % (rs_str(v), c))
+        w('            _ => Self::%s,' % cases[0][0])
+        w('        }')
+        w('    }')
+        w('')
+        w('    pub fn word(&self) -> &\'static str {')
+        w('        match self {')
+        for c, v in cases:
+            w('            Self::%s => %s,' % (c, rs_str(v)))
+        w('        }')
+        w('    }')
+    w('}')
+    w('')
+    w('impl Wire for %s {' % name)
+    w('    fn from_wire(value: &JsonValue) -> Self {')
+    w('        Self::from_word(&String::from_wire(value))')
+    w('    }')
+    w('    fn to_wire(&self) -> JsonValue {')
+    w('        JsonValue::String(self.word().to_string())')
+    w('    }')
+    w('}')
+    w('')
+    w('wire_serde!(%s);' % name)
+
+
+def rust(schema):
+    types = schema['types']
+    mods = schema['modules']
+    taken = {}
+
+    def claim(n, what):
+        if n in RUST_PRELUDE_NAMES or n in taken:
+            raise ValueError('rust: %s %s takes a name already used (%s)' % (what, n, taken.get(n, 'prelude')))
+        taken[n] = what
+
+    L = [RUST_PRELUDE]
+    w = L.append
+    w('// -- types ------------------------------------------------------------------')
+    for name in sorted(types):
+        claim(name, 'type')
+        t = types[name]
+        w('')
+        if t['kind'] == 'enum':
+            _rs_enum(w, name, t)
+        else:
+            doc = t['doc'] + (' Other fields may arrive, as strings.' if t.get('open') else '')
+            _rs_struct(w, name, doc, t.get('fields', {}), open_=bool(t.get('open')))
+    w('')
+    w('// -- methods ----------------------------------------------------------------')
+    kinds = []
+    for mname in sorted(mods):
+        for meth, m in sorted(mods[mname].get('methods', {}).items()):
+            if m.get('internal'):
+                continue
+            sname = '%s%sArgs' % (pascal(mname), pascal(meth))
+            claim(sname, 'method %s %s' % (mname, meth))
+            kinds.append((mname, meth, m['kind']))
+            doc = '`%s %s`: %s' % (mname, meth, m['doc'])
+            if m.get('notes'):
+                doc += ' ' + m['notes']
+            w('')
+            _rs_struct(w, sname, doc, m.get('args', {}), arg=True)
+            if m['kind'] == 'request':
+                reply = rust_type(m['reply']) if m.get('reply') else 'JsonValue'
+            else:
+                reply = '()'
+            w('')
+            w('impl TackyMethod for %s {' % sname)
+            w('    const MODULE: &\'static str = %s;' % rs_str(mname))
+            w('    const METHOD: &\'static str = %s;' % rs_str(meth))
+            w('    const KIND: MethodKind = MethodKind::%s;' % ('Request' if m['kind'] == 'request' else 'Notify'))
+            w('    type Reply = %s;' % reply)
+            w('    fn args(&self) -> Dict {')
+            w('        self.to_dict(true)')
+            w('    }')
+            w('}')
+    w('')
+    w('// -- events -----------------------------------------------------------------')
+    evs = []
+    for mname in sorted(mods):
+        for ev, e in sorted(mods[mname].get('events', {}).items()):
+            sname = '%s%sEvent' % (pascal(mname), ev)
+            claim(sname, 'event %s %s' % (mname, ev))
+            evs.append((mname, ev, sname))
+            doc = '`%s <%s>`: %s' % (mname, ev, e['doc'])
+            if e.get('dead'):
+                doc += ' No Tacky module emits it today.'
+            w('')
+            _rs_struct(w, sname, doc, e.get('args', {}), open_=True)
+            w('')
+            w('impl TackyEventArgs for %s {' % sname)
+            w('    const MODULE: &\'static str = %s;' % rs_str(mname))
+            w('    const NAME: &\'static str = %s;' % rs_str(ev))
+            w('}')
+    w('')
+    w('/// Every event of the schema, decoded; `Other` is one it does not list.')
+    w('#[derive(Debug, Clone, PartialEq)]')
+    w('pub enum TackyEvent {')
+    for mname, ev, sname in evs:
+        w('    %s(%s),' % (sname[:-len('Event')], sname))
+    w('    Other { module: String, name: String, args: JsonValue },')
+    w('}')
+    w('')
+    w('impl TackyEvent {')
+    w('    /// A frame\'s `["event", module, name, args]` read as its event.')
+    w('    pub fn decode(module: &str, name: &str, args: &JsonValue) -> Self {')
+    w('        match (module, name) {')
+    for mname, ev, sname in evs:
+        w('            (%s, %s) => Self::%s(%s::from_wire(args)),' % (rs_str(mname), rs_str(ev), sname[:-len('Event')], sname))
+    w('            _ => Self::Other { module: module.to_string(), name: name.to_string(), args: args.clone() },')
+    w('        }')
+    w('    }')
+    w('')
+    w('    pub fn module(&self) -> &str {')
+    w('        match self {')
+    for mname, ev, sname in evs:
+        w('            Self::%s(_) => %s,' % (sname[:-len('Event')], rs_str(mname)))
+    w('            Self::Other { module, .. } => module,')
+    w('        }')
+    w('    }')
+    w('')
+    w('    pub fn name(&self) -> &str {')
+    w('        match self {')
+    for mname, ev, sname in evs:
+        w('            Self::%s(_) => %s,' % (sname[:-len('Event')], rs_str(ev)))
+    w('            Self::Other { name, .. } => name,')
+    w('        }')
+    w('    }')
+    w('}')
+    w('')
+    w('/// Every method a host may call: module, method, kind.')
+    w('pub const METHODS: &[(&str, &str, MethodKind)] = &[')
+    for mname, meth, kind in kinds:
+        w('    (%s, %s, MethodKind::%s),' % (rs_str(mname), rs_str(meth), 'Request' if kind == 'request' else 'Notify'))
+    w('];')
     return '\n'.join(L) + '\n'

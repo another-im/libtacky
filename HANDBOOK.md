@@ -8502,7 +8502,7 @@ Naming: methods `snake_case`, events `<PascalCase>`, types `PascalCase`.
 
 A host can generate typed bindings from the schema:
 
-    python3 tools/api/api.py gen --ts api.ts --swift TackyWire.swift
+    python3 tools/api/api.py gen --ts api.ts --swift TackyWire.swift --rust tacky_api.rs
 
 ## Adding a XEP
 

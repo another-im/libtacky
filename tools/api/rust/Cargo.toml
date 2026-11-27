@@ -1,0 +1,15 @@
+# The Rust bindings' own test (`make test-api-rust`): api.py gen --rust writes
+# them to $TACKY_API_RS, this crate compiles them with every warning an error
+# and reads and writes frames through them. serde and serde_json at the
+# versions tacky-core locks, so `make fetch` has them already.
+[package]
+name = "tacky-api-rust-test"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "=1.0.229", default-features = false, features = ["std"] }
+serde_json = "=1.0.154"
+
+[workspace]

@@ -54,7 +54,7 @@ Dates are when a decision was made; check `git log` for what landed since.
 
 **One contract.** `schema/tacky.schema.json` lists every module, method,
 argument, reply, event and type. The dispatch allow-list, the handbook
-and a host's TypeScript or Swift bindings are generated from it; a method
+and a host's TypeScript, Swift or Rust bindings are generated from it; a method
 not in the schema does not exist. Methods are `snake_case`, events
 `<PascalCase>`, types `PascalCase`.
 
@@ -517,12 +517,13 @@ its root `.gitmodules`, so that nested file changes nothing here.
 
 **libtacky does not know its hosts (2026-10-07).** No code, check or
 generator here names a client application. The schema has no per-method
-`hosts` list. `tools/api/api.py gen --ts FILE --swift FILE` writes typed
+`hosts` list. `tools/api/api.py gen --ts FILE --swift FILE --rust FILE` writes typed
 bindings for any host that asks; hosts run it from their own checkout of
 libtacky. The generated TypeScript imports `Args` and `JsonValue` from
 `../frames.js` and the Swift relies on a host-side `JSONValue` and
-`TackyBackend`: that is the bindings' contract with a host, not knowledge
-of one. `tests/client/test_wire_surface.tcl` drives every request and notify
+`TackyBackend`; the Rust is a module body needing only serde and
+serde_json (the host sends the frames its `TackyMethod` structs describe):
+that is the bindings' contract with a host, not knowledge of one. `tests/client/test_wire_surface.tcl` drives every request and notify
 of the schema, with no client involved.
 
 **The stream core rework (done 2026-10-07, branch `feat/stream-core`).**
@@ -2051,10 +2052,11 @@ contents changed for every peer).
 and `methods.tcl`), `docs.py` (the handbook), `tclref.py` (its Tcl
 reference, from the package file headers: the package table, the static
 parse of the public commands, the header check) and `bindings.py` (TS,
-Swift);
+Swift, Rust);
 `stats.py` (the README's tables, REPORT.md); `doap.py`; `cov-union.py`;
 `check-core-header.py`. There are no tests of the tools: check-api and the
-`--check` modes are the guard. `docs/` is for people: short sections,
+`--check` modes are the guard, and `make test-api-rust` (in floor-test) for
+the Rust bindings, compiled and driven by tools/api/rust's tests. `docs/` is for people: short sections,
 lists, examples, no cross-links and no asides. Dense detail lives here.
 README stats: one group of rows per component, alphabetical, one row per
 language (`COMPONENTS` in stats.py); the total row splits code by language
