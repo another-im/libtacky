@@ -228,6 +228,11 @@ recipients plus the devices it was sealed to before whose keys still verify
 and that are not untrusted or compromised, signed by this device. The
 jitter lets one device do it and the others find it done.
 
+The new device hears of that copy as the node's event. Since an event can
+be missed, a synced list (`tacky_pte_list`) whose read found its item
+sealed to other devices only fetches the node again 10 s, 30 s, 2 and
+10 min later (`REFETCH_MS`, once each a connection), until a read opens it.
+
 ## 6. Business rules
 
 - One identity, one seal key per device; the seal key is never the push key

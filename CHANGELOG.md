@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Matrix (lane MG-DV): a room's member list follows a Matrix user's join
+  or leave at once (a MUC presence asks the room's `<room-info/>` again,
+  once for a burst), with `<Members>`; it changed only at our next send.
+  A synced sealed list whose item is sealed to other devices of ours only
+  fetches the node again after 10 s, 30 s, 2 and 10 min (once each a
+  connection), so the copy another device seals again for this one is
+  read even when its PEP event is missed: a second device linked to the
+  first stayed without the Matrix cross-signing seeds and was never
+  cross-signed.
 - MUX Megolm channels (`https://ns.another.im/mux-megolm/0`, the MUX
   component's mux-megolm-0.md): a channel whose `requires` names it is a
   Matrix room on the account's own gateway. `MuxChannel` gains `megolm`,

@@ -580,3 +580,47 @@ test chatpins-unreadable-list-is-opened-again-not-fetched-again {a list on the n
             [expr {[chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"] - $before}] \
             [$::_client setting get -key chatlist_pinned] [chatpins_publishes]
     } -result {1 0 1 alice@example.com 0}
+
+# A copy sealed again for this device can be missed as an event (MG-DV
+# 2026-11-27: a second device linked to the first never heard of the
+# resealed Matrix seeds): a read that found the item sealed to other
+# devices only fetches the node again a while later, and a copy now sealed
+# to us applies. Once readable, no more fetches.
+test chatpins-list-not-sealed-here-is-fetched-again-later {a list on the node sealed to another device only is fetched again REFETCH_MS after the read; the copy sealed again for this device meanwhile, with no event, applies then; a read that opened it asks nothing more} \
+    {*}$chatpins_env -body {
+        tacky::clock freeze [tacky::clock microseconds]
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        chatpins_roster alice@example.com bob@example.com
+        $::_client chatlist pin -jid alice@example.com
+        ::drafts_h::settle $acc
+        set ts [expr {[chatpins_ts] + 5000000}]
+        set xml [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]
+        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
+            [::xmpp::client::pte_seal::seal [list $NS_PINS current] $ts $xml \
+                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] https://ns.another.im/sealed/1]]
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $acc
+        set out [list [$::_client setting get -key chatlist_pinned]]
+        # The other device seals it again for us; its event never comes.
+        ::drafts_srv put $acc $NS_PINS current [chatpins_from_other $other $ts {bob@example.com}]
+        $::_client conn clear
+        tacky::clock advance [lindex $::xmpp::client::pte_seal::REFETCH_MS 0]
+        ::drafts_h::settle $acc
+        set fetches 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq $NS_PINS} { incr fetches }
+        }
+        lappend out [expr {$fetches >= 1}] [$::_client setting get -key chatlist_pinned]
+        $::_client conn clear
+        tacky::clock advance [expr {[lindex $::xmpp::client::pte_seal::REFETCH_MS end] * 2}]
+        ::drafts_h::settle $acc
+        set fetches 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq $NS_PINS} { incr fetches }
+        }
+        lappend out $fetches
+    } -result {alice@example.com 1 bob@example.com 0}

@@ -401,6 +401,20 @@ tacky::type tacky_pte_seal {
         return $h
     }
 
+    # 1 when the <sealed/> SEALED holds a key for this device (the item may
+    # still not open: a bad key, a bad signature), 0 when it was sealed to
+    # other devices only, or there is no identity here.
+    method sealedToMe {sealed} {
+        set h [$self OmemoHandle]
+        if {$h eq ""} { return 0 }
+        set own [$h device_id]
+        set found 0
+        xsearch $sealed key -script keyNode {
+            if {[xsearch $keyNode -get @rid] eq $own} { set found 1 }
+        }
+        return $found
+    }
+
     # {priv pub}: this device's seal key, made on first use.
     method DraftKeypair {} {
         if {$KeyPair eq ""} {
@@ -832,7 +846,11 @@ tacky::type tacky_pte_seal {
 # want of something about our own devices (not sealed to this device, its
 # signer's key not in yet, its signer not verified for -signer verified) is
 # read again when those change (omemo <TrustList> for our JID). pte_seal seals
-# the item again for an own device that joins later.
+# the item again for an own device that joins later; that copy comes as the
+# node's event, and since an event can be missed, a read that found the item
+# sealed to other devices of ours only fetches the node again after
+# REFETCH_MS (10 s, 30 s, 2 and 10 min, once each a connection, until a read
+# opens it).
 #
 # A list of a feature the account may never use (-lazy) is read at <Ready>
 # only when its owner says the account uses it, else at the owner's `want`
@@ -917,6 +935,16 @@ tacky::type tacky_pte_list {
     variable Kept ""
     # The pending re-read (after idle); "" for none.
     variable RereadToken ""
+    # An item not sealed to this device at all (no key for it): the bytes
+    # kept can never open, only a copy another device of ours seals again
+    # for us can (pte_seal Reseal), which comes as the node's event. That
+    # event can be missed (MG-DV 2026-11-27: a second device linked to the
+    # first never heard of the seeds' resealed copy and stayed without
+    # them), so the node is fetched again REFETCH_MS after such a read, a
+    # few times a connection while it stays so; the timer and the attempts
+    # made this connection.
+    variable RefetchToken ""
+    variable Refetches 0
 
     constructor args {
         $self configurelist $args
@@ -934,6 +962,7 @@ tacky::type tacky_pte_list {
 
     destructor {
         tacky::clock after cancel $RereadToken
+        tacky::clock after cancel $RefetchToken
         catch {$client pubsub unhandler $node}
         catch {$client bus unsubscribe $self}
     }
@@ -957,6 +986,9 @@ tacky::type tacky_pte_list {
 
     method OnReady {args} {
         set NoPepLogged 0
+        tacky::clock after cancel $RefetchToken
+        set RefetchToken ""
+        set Refetches 0
         set Ready 0
         set NodeTs 0
         set Live 1
@@ -1021,6 +1053,24 @@ tacky::type tacky_pte_list {
     method OnDown {args} {
         set Ready 0
         set Live 0
+        tacky::clock after cancel $RefetchToken
+        set RefetchToken ""
+    }
+
+    # The node fetched again a while after a read found its item sealed
+    # to other devices of ours only (Apply); nothing once a read opened it.
+    method ScheduleRefetch {} {
+        if {$RefetchToken ne ""} return
+        set delays $::xmpp::client::pte_seal::REFETCH_MS
+        if {$Refetches >= [llength $delays]} return
+        set RefetchToken [tacky::clock after [lindex $delays $Refetches] [mymethod Refetch]]
+        incr Refetches
+    }
+
+    method Refetch {} {
+        set RefetchToken ""
+        if {!$Ready || !$Unread} return
+        $self Read
     }
 
     # An identity made after the read: the list could not be sealed then.
@@ -1094,6 +1144,7 @@ tacky::type tacky_pte_list {
                     $self SawStamp $ts
                     set Unread 1
                     set Kept $itemNode
+                    if {![$client pte_seal sealedToMe $sealed]} { $self ScheduleRefetch }
                 }
                 UNVERIFIED {
                     # What changes OMEMO itself comes only from a device the
@@ -1181,6 +1232,10 @@ namespace eval ::xmpp::client::pte_seal {
     # The random delay, in milliseconds, before the items are sealed again
     # for a new recipient: {least most}. A test sets {0 0}.
     variable RESEAL_JITTER_MS {500 5000}
+    # The delays, in milliseconds, of a synced list's fetches again after a
+    # read found its item sealed to other devices of ours only (tacky_pte_list
+    # ScheduleRefetch): one a connection each. A test sets them short.
+    variable REFETCH_MS {10000 30000 120000 600000}
 }
 
 # The publish-options every private node carries (XEP-0223), $maxItems
