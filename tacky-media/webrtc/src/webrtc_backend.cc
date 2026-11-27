@@ -929,9 +929,12 @@ void Teardown(tacky_media_pc* pc) {
         return;
     }
     E()->live--;
-    // No call of the caller's transform once tacky_media_close_peer returns.
-    TransformClear(pc->peer.get());
+    // The pc closed first: its senders stop with the transform still set, so
+    // no frame encoded meanwhile leaves unencrypted. Then the slot cleared
+    // (waiting out a call under way): no call of the caller's transform
+    // once tacky_media_close_peer returns.
     pc->peer->pc()->Close();
+    TransformClear(pc->peer.get());
     pc->peer.reset();
     E()->signaling->PostTask([tag = pc->tag] { AudioStatsCb::Forget(tag); });
 }

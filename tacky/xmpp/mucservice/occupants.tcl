@@ -306,6 +306,14 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
         Log $H warn "$room: the nick the backend gives $mid is not a valid nick; the join of $from refused"
         Fail not-acceptable -text "Your nick in this room is not a valid nick."
     }
+    # One more session of an occupant in the room is seated under the
+    # occupant's nick, whatever it asked (one nick per occupant; 210 tells
+    # it, XEP-0045 7.2): a second nick was never announced to anyone
+    # and stayed bound after both left.
+    set present [RGet $k [list occ $mid]]
+    if {$present ne "" && ![Getd $present virtual 0] && [Getd $present nick] ne ""} {
+        set got [Getd $present nick]
+    }
     set e [Entry $a $info 0]
     dict set e nick $got
     set aff [dict get $e affiliation]

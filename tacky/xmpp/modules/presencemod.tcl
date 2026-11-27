@@ -146,7 +146,7 @@ tacky::type tacky_presence {
     # Bare JIDs tracked that nothing vouches for (not our own, not in the
     # roster, not a room muc knows): anyone can address a directed presence
     # to us, and each JID was a Presence entry and a <Changed> for the life
-    # of the session (the audit of 2026-10-08, S26). Past MaxStrangers a new
+    # of the session. Past MaxStrangers a new
     # one is not tracked; one already tracked goes on as before, and one
     # leaves the count when it goes unavailable. 256 leaves room for the
     # strangers a session meets in earnest (a call's peer that sent its
@@ -200,7 +200,7 @@ tacky::type tacky_presence {
     # second later; but
     # §4.2 says a client MUST NOT advertise a hash it has not checked this
     # session (another device may have changed the photo meanwhile), so the
-    # bind says "not ready" again (the protocol audit of 2026-11-19, L12).
+    # bind says "not ready" again.
     variable PhotoKnown 0
     variable PhotoHash ""
 
@@ -460,22 +460,10 @@ tacky::type tacky_presence {
 
     # -- the call tier's copy (the header's "The two-tier store") ----------
 
-    # accounts.db and the account's id in it, or {} where there is none (a
-    # one-tier host, a test's client, a component).
-    method CallStore {} {
-        set cs ""
-        catch {set cs [$client cget -call-store]}
-        if {$cs eq ""} { return {} }
-        set acc ""
-        catch {set acc [::tacky::callinbox::call_account $cs [$client cget -jid]]}
-        if {$acc eq ""} { return {} }
-        list $cs $acc
-    }
-
     # The construction's read of the copy: taken where it is, written out
     # from the settings where it is not (a full client of an older store).
     method AdoptCallCopy {} {
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         set copy ""
         if {[catch {$cs module_get_text $acc presence $CALL_KEY} copy]} {
@@ -503,7 +491,7 @@ tacky::type tacky_presence {
     # Write the copy where it moved: the own presence as `set` left it and
     # the status our presence carries.
     method KeepCallCopy {} {
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         set copy [list 1 [dict get $Own show] [dict get $Own status] \
             [dict get $Own priority] [dict get $Own follow_mood] [$self StatusSent]]
@@ -713,7 +701,7 @@ tacky::type tacky_presence {
     # Our own bare JID, a roster item of any subscription, or a room the
     # muc module knows.
     method Vouched {bare} {
-        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} { return 1 }
+        if {$bare eq [$client bare]} { return 1 }
         if {![catch {$client roster subscription -jid $bare} sub] && $sub ne ""} { return 1 }
         if {![catch {$client muc IsKnown $bare} known] && $known} { return 1 }
         return 0
@@ -732,7 +720,7 @@ tacky::type tacky_presence {
         # <x xmlns='muc#user'/>) is the muc module's, already handled. Read
         # here it made every occupant a "device" of the room: a big room
         # reached the cap and logged a dropped occupant per join
-        # (xsf@muc.xmpp.org, 2026-09-28), the room's chat list row got a
+        # (xsf@muc.xmpp.org), the room's chat list row got a
         # presence dot from its busiest occupant, and <Changed> for the
         # room went out on every join and leave.
         if {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]]} return
@@ -823,7 +811,7 @@ tacky::type tacky_presence {
             # can address a presence to us.
             if {[llength [xsearch $stanza x -ns vcard-temp:x:update]]
                     && ![$client muc IsKnown $bare]
-                    && ($bare eq [jid norm [jid bare [$client cget -jid]]]
+                    && ($bare eq [$client bare]
                         || [$client roster subscription -jid $bare] in {to from both})} {
                 $client avatar OnVCardPresence $bare $stanza
                 # A moved hash: a profile held from vcard-temp is asked again.

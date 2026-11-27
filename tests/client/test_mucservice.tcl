@@ -137,6 +137,25 @@ test mucservice-two-sessions-share-one-nick-and-both-get-groupchat {a second ses
     list [llength [to $second $JULIET]] [lsort [lmap n $out { attr $n to }]]
 } -result {0 {juliet@example.test/b romeo@example.test/a romeo@example.test/phone}}
 
+test mucservice-a-second-session-asking-another-nick-gets-the-occupant's {a second session of an occupant that asks another nick is seated under the occupant's (110 and 210 from room/Romeo), the others hear of no new nick, a groupchat from it goes out from room/Romeo, and once both sessions left the occupant's nick and the one asked are free for others} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set second [enter romeo@example.test/phone Mercutio]
+    set self [lindex [lmap n [to $second romeo@example.test/phone] { if {110 ni [codes $n]} continue; set n }] 0]
+    set heard [to $second $JULIET]
+    set said [say romeo@example.test/phone hi m2]
+    set from [lsort -unique [lmap n [to $said $JULIET] { attr $n from }]]
+    xml "<presence type='unavailable' from='$ROMEO' to='$::ROOM/Romeo'/>"
+    xml "<presence type='unavailable' from='romeo@example.test/phone' to='$::ROOM/Romeo'/>"
+    gather
+    set other [enter benvolio@example.test/x Mercutio]
+    set bself [lindex [lmap n [to $other benvolio@example.test/x] { if {110 ni [codes $n]} continue; set n }] 0]
+    set third [enter tybalt@example.test/x Romeo]
+    set tself [lindex [lmap n [to $third tybalt@example.test/x] { if {110 ni [codes $n]} continue; set n }] 0]
+    list [attr $self from] [lsort [codes $self]] [llength $heard] $from [attr $bself from] [attr $tself from]
+} -result {r1@muc.example.test/Romeo {110 210} 0 r1@muc.example.test/Romeo r1@muc.example.test/Mercutio r1@muc.example.test/Romeo}
+
 test mucservice-a-join-again-is-a-full-resync {a join from a session already in the room gets the occupants, its own presence and the subject again, and the others hear nothing} {*}$common -body {
     up
     enter $JULIET Juliet
@@ -586,4 +605,43 @@ test mucservice-serve-checks-its-arguments {serve refuses an unknown option, a b
     lappend out [catch {tacky::xmpp::mucservice serve $::H b} e] [string match "* already serves rooms" $e]
 } -result {1 1 1 1 1}
 
+# ---- emoji nicks (VS16, ZWJ) ------------------------------------------------
+
+# The service's NickOk runs the same PRECIS test (jid why) on a joining
+# client's nick: "Anna \u2764\uFE0F" (VS16, what phone keyboards add) and a ZWJ
+# emoji, which resourceprep servers and 1.2 clients take, are refused here.
+foreach {ncase nnick} [list heart-vs16 "Anna \u2764\uFE0F" zwj-technologist "Dev \U0001F469\u200D\U0001F4BB" \
+        control-plain-emoji "Anna \U0001F600"] {
+    test mucservice-takes-an-emoji-nick-$ncase "($ncase) a join under an emoji nick with VS16 or ZWJ gets its self-presence (110), not an error" \
+        {*}$common -body [string map [list @NICK@ [list $nnick]] {
+            up
+            set out [enter $ROMEO @NICK@]
+            set e [lindex $out 0]
+            list [attr $e type] [expr {[attr $e type] eq "error" ? [condition $e] : ""}]
+        }] -result {{} {}}
+}
+
+# The same check drops an occupant the backend shows (a gateway's member
+# whose name has VS16): never in the room's occupants nor presences.
+test mucservice-shows-a-backend-occupant-with-an-emoji-nick \
+    {an occupant the backend shows as "Anna \u2764\uFE0F" is presented to a joining client like "Bob" is} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:7 {nick Bob jid 7@remote.example affiliation member}
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:8 [list nick "Anna \u2764\uFE0F" jid 8@remote.example affiliation member]
+    set out [to [enter $ROMEO Romeo] $ROMEO]
+    lsort [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]
+} -result [lsort [list Bob Romeo "Anna \u2764\uFE0F"]]
+
 cleanupTests
+
+# Only resourceprep's mapping to nothing is let through: a nick with an
+# unassigned code point, or of selectors alone, is still refused.
+foreach {ncase nnick} [list unassigned "Anna ͸" selectors-alone "️‍"] {
+    test mucservice-still-refuses-a-nick-$ncase "($ncase) a join under a nick PRECIS refuses after the mapping is refused jid-malformed" \
+        {*}$common -body [string map [list @NICK@ [list $nnick]] {
+            up
+            set out [enter $ROMEO @NICK@]
+            set e [lindex $out 0]
+            list [attr $e type] [condition $e]
+        }] -result {error {modify jid-malformed}}
+}

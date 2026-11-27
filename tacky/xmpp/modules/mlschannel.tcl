@@ -71,7 +71,7 @@ tacky::type tacky_mls_channel {
     typevariable RETRY_MS 2000
     typevariable BACKOFF_MS 5000
     # The service's rates (mls-1 §10a), kept here so that no burst of ours
-    # is refused (the REVIEW-01 J2-N7): per service (a channel's domain),
+    # is refused: per service (a channel's domain),
     # handshakes (a commit, a proposal, a <remove/>) at most one per
     # RATE_GAP_MS and RATE_PER_MIN in RATE_WINDOW_MS, group-info reads
     # RATE_INFO_PER_MIN in it; a refusal for the rate (resource-constraint,
@@ -111,12 +111,14 @@ tacky::type tacky_mls_channel {
     typevariable MEMBERS_GAP_MS 5000
     typevariable MEMBERS_GAP_MAX_MS 600000
     # The participant list is read page by page (RSM; the service caps a
-    # page at 250 rows, the REVIEW-01 J2-N1): the page asked for, and how
+    # page at 250 rows): the page asked for, and how
     # many pages at most (a list longer than that is read as far as this).
     typevariable MEMBERS_PAGE 250
     typevariable MEMBERS_PAGES_MAX 400
-    # How long a self-update of the group may wait (PCS, §5.3: daily).
+    # How long a self-update of the group may wait (PCS, §5.3: daily),
+    # and how often it is looked at while connected.
     typevariable DAY_MS 86400000
+    typevariable TICK_MS 3600000
 
     variable client
     variable mls
@@ -138,6 +140,11 @@ tacky::type tacky_mls_channel {
     variable Sent {}
     # channel -> after-id of a timer (commit-needed)
     variable Hints {}
+    # The hourly look at the daily self-updates (Tick).
+    variable TickId ""
+    # N -> after-id of a one-off timer (Later), cancelled with the module.
+    variable Timers {}
+    variable TimerN 0
     # Messages opened: ciphertext sha256 hex -> {content JID DEV}, so the
     # same message seen again (live, then the archive's copy; a page read
     # twice) is the same row, never one that does not open (its keys are
@@ -183,7 +190,7 @@ tacky::type tacky_mls_channel {
     # read so far does not name, looked at again once it is read anew.
     variable KeysWaiting {}
     # channel -> {JID nick ...}: the participant list's nick for each JID
-    # (a row's nick comes from its vouched JID, the A7 review's M3).
+    # (a row's nick comes from its vouched JID).
     variable JidNicks {}
     # channel -> the epoch its disco#info said last.
     variable LastInfo {}
@@ -205,14 +212,31 @@ tacky::type tacky_mls_channel {
         $client bus subscribe $self mux:<Left> [mymethod OnRoomLeft]
         # A trust decision changes what our own policy declines (H2).
         $client bus subscribe $self omemo:<TrustChanged> [mymethod OnTrustChanged]
+        $self ArmTick
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
+        catch {tacky::clock after cancel $TickId}
+        dict for {n id} $Timers { catch {tacky::clock after cancel $id} }
+        array unset ::_mlsds_pinwait $self,*
+        array unset ::_mlsds_nicks $self,*
         dict for {c id} $Hints { catch {tacky::clock after cancel $id} }
         dict for {c id} $CommitTimers { catch {tacky::clock after cancel $id} }
         dict for {q p} $Pace { catch {tacky::clock after cancel [dict get $p timer]} }
         dict for {c m} $Members { catch {tacky::clock after cancel [dict get $m timer]} }
+    }
+
+    # Run $command once after $ms (errors caught), unless the module goes
+    # first.
+    method Later {ms command} {
+        set n [incr TimerN]
+        dict set Timers $n [tacky::clock after $ms [mymethod Fired $n $command]]
+    }
+
+    method Fired {n command} {
+        dict unset Timers $n
+        catch {{*}$command}
     }
 
     # -- the service's rates (mls-1 §10a) ---------------------------------------
@@ -406,7 +430,7 @@ tacky::type tacky_mls_channel {
             dict set InfoWhy $c "its info names no MLS group (https://ns.another.im/mls/1 not required, or its mls# fields missing or not usable)"
 
             if {[dict exists $Channels $c] && [dict get $Channels $c state] ne "off"} {
-                # Never a silent downgrade (the A7 review's H3, mls-1 §9): a
+                # Never a silent downgrade (mls-1 §9): a
                 # channel this device was in is locked until the user says.
                 if {[dict get $Channels $c pinned]} {
                     $self Lock $c off ""
@@ -499,7 +523,7 @@ tacky::type tacky_mls_channel {
     # disco#info without the requirement) or its group replaced (WHY
     # regroup, INFO the new fields), on a channel this device was in: the
     # group kept, nothing sent or joined, the host told; channel_unlock is
-    # the user's confirmation (the A7 review's H3, mls-1 §9).
+    # the user's confirmation (mls-1 §9).
     method Lock {c why info} {
         if {[$self Get $c state] eq "locked"} return
         $self Unqueue $c
@@ -566,7 +590,7 @@ tacky::type tacky_mls_channel {
     # A leaf's verdict: {VERDICT JID DEV}, VERDICT ok, unpinned (being
     # judged: its key fetched, or a fetch that found none made again later,
     # or its JID not read in the whole participant list yet; never
-    # reported, the REVIEW-01 J2-N1 and J2-N2), untrusted (its credential
+    # reported), untrusted (its credential
     # checks but this device's own trust policy declines it: our sends
     # hold, the rows are marked, nobody is asked to remove it; the A7
     # review's H2), gone (off its JID's device list, read again for it:
@@ -602,7 +626,7 @@ tacky::type tacky_mls_channel {
     # of it here): a JID missing from one is asked again, and it is no
     # member only when a whole read begun after it was first missed lacks
     # it; a list that cannot be read leaves it unknown (wait), never
-    # unvouched (the REVIEW-01 J2-N1). Our own JID always is.
+    # unvouched. Our own JID always is.
     method Member {c jid} {
         if {$jid eq [$self Me]} { return ok }
         set m [dict getdef $Members $c {}]
@@ -757,7 +781,7 @@ tacky::type tacky_mls_channel {
                 if {$verdict eq "untrusted"} { incr untrusted }
             }
             set epoch [lindex [tacky::mls::call epoch [$mls Device] [$self GroupId $c]] 0]
-            # For a comparison out of band (a fork, the A7 review's L9).
+            # For a comparison out of band (a fork).
             catch {set auth [binary encode hex [lindex [tacky::mls::call epoch_authenticator [$mls Device] [$self GroupId $c]] 0]]}
         }
         dict create jid $c state $state epoch $epoch devices $devices people [dict size $people] \
@@ -992,7 +1016,7 @@ tacky::type tacky_mls_channel {
         }
         if {[llength $unpinned] && $tries >= 0} {
             # Read again once the keys are fetched (or the wait is over).
-            tacky::clock after $PIN_WAIT_MS [list catch [mymethod Rejudge $c $info $tree $epoch $tries]]
+            $self Later $PIN_WAIT_MS [mymethod Rejudge $c $info $tree $epoch $tries]
             set ::_mlsds_pinwait($self,$c) [list $info $tree $epoch $tries]
             return
         }
@@ -1071,7 +1095,7 @@ tacky::type tacky_mls_channel {
             dict unset Busy $c
             set ms [expr {$wait ? $BACKOFF_MS * (1 << $tries) : $RETRY_MS + int(rand() * 1000)}]
             $self Set $c state joining
-            tacky::clock after $ms [list catch [mymethod Join $c [expr {$tries + 1}]]]
+            $self Later $ms [mymethod Join $c [expr {$tries + 1}]]
             return
         }
         $self Fail $c [$self Refusal $stanza "The channel did not take the join"]
@@ -1108,7 +1132,7 @@ tacky::type tacky_mls_channel {
         if {$cond eq "conflict"} {
             # Another device made it first: joined like anyone else, after
             # the service's rate allows (RETRY_MS).
-            tacky::clock after [expr {$RETRY_MS + int(rand() * 1000)}] [list catch [mymethod Join $c 1]]
+            $self Later [expr {$RETRY_MS + int(rand() * 1000)}] [mymethod Join $c 1]
             return
         }
         $self Fail $c [$self Refusal $stanza "The channel did not take its group"]
@@ -1130,6 +1154,9 @@ tacky::type tacky_mls_channel {
         $self ReadMembers $c
         $mls Save
         $self Set $c joined_at [tacky::clock microseconds]
+        # The join's commit gave this device a fresh leaf: the daily
+        # self-update counts from it.
+        $self Set $c updated [$mls Now]
         $self Notice $c joined
         dict set Reported $c {}
         $self Recount $c
@@ -1238,7 +1265,7 @@ tacky::type tacky_mls_channel {
         }
         # Ready before and after: said when the group itself changed (a
         # member's join or leave moved the epoch), so the host's devices
-        # and epoch follow without a restart (lane FX-B).
+        # and epoch follow without a restart.
         if {$state ne $was || $state ne "ready"
                 || [dict getdef $Told $c {}] ne [list $epoch [expr {[llength [tacky::mls::call leaves $d $g]] / 3}]]} { $self Tell $c }
     }
@@ -1274,7 +1301,7 @@ tacky::type tacky_mls_channel {
         if {[dict exists $result error] && [dict get $result error] ne ""} {
             jlog warn "mls: $c: the archive answered [dict getdef $result error_condition [dict get $result error]]"
             # The id we walk after is gone (retention, a reset floor): we
-            # cannot catch up; joined again (the A7 review's M4).
+            # cannot catch up; joined again.
             if {[dict getdef $result error_condition ""] eq "item-not-found"} {
                 dict unset Walks $c
                 $self Set $c after ""
@@ -1389,7 +1416,7 @@ tacky::type tacky_mls_channel {
         if {[jid resource $from] ne ""} { return 1 }
         set kind [xsearch $node -get @type]
         if {$kind eq "welcome"} {
-            # mls/1 has no Welcomes (mls-1 §4, the user's ruling: nobody is
+            # mls/1 has no Welcomes (mls-1 §4: nobody is
             # added without knowing it; a device joins by its own external
             # commit): one that comes is nobody's business here.
             jlog inform "mls: $c sent a welcome; mls/1 has none: dropped"
@@ -1527,7 +1554,7 @@ tacky::type tacky_mls_channel {
             return later
         }
         # The service stamps every handshake row: one without its stamp is
-        # its fault, refused as a wrong one (the A7 review's M1).
+        # its fault, refused as a wrong one.
         set stamped [xsearch $m -get @from]
         if {$stamped eq "" || [catch {jid norm $stamped} stamped]} { set stamped "-" }
         set before [lmap {i id k} [tacky::mls::call leaves $d $g] { set id }]
@@ -1678,7 +1705,7 @@ tacky::type tacky_mls_channel {
         if {$cond eq "conflict"} { $self Walk $c }
         if {$cond eq "resource-constraint"} {
             # Too fast for the service: the held proposals again later.
-            tacky::clock after $BACKOFF_MS [list catch [mymethod CommitHeld $c]]
+            $self Later $BACKOFF_MS [mymethod CommitHeld $c]
         }
         $self Release $c
     }
@@ -1730,7 +1757,7 @@ tacky::type tacky_mls_channel {
         if {[dict exists $OpenedMsgs $hash]} {
             lassign [dict get $OpenedMsgs $hash] content jid dev osid
             # The same ciphertext under another archive id: the service
-            # replayed it; not a second row (the A7 review's L4).
+            # replayed it; not a second row.
             set sid [$self StanzaId $c $node]
             if {$osid ne "" && $sid ne "" && $sid ne $osid} {
                 jlog warn "mls: $c: a message replayed under another id ($sid, first $osid): dropped"
@@ -1783,7 +1810,7 @@ tacky::type tacky_mls_channel {
             if {$jid ne ""} { $mls PinLeaf $c $jid $dev }
             dict set HeldMsgs $hash [dict create c $c node $node m $m sender $sender key $key \
                 plain $plain mam $isMam until [expr {[tacky::clock milliseconds] + $HOLD_MS}]]
-            tacky::clock after $HOLD_MS [list catch [mymethod SettleHeld]]
+            $self Later $HOLD_MS [mymethod SettleHeld]
             return ""
         }
         if {$state ne "ok"} {
@@ -1918,7 +1945,7 @@ tacky::type tacky_mls_channel {
             return
         }
         dict lappend Waiters $c $command
-        tacky::clock after $READY_WAIT_MS [mymethod ReadyTimedOut $c $command]
+        $self Later $READY_WAIT_MS [mymethod ReadyTimedOut $c $command]
         if {[$self Get $c state] ni {joining verifying}} {
             $self Discover $c [list apply {{self c isMls} {
                 if {$isMls} { $self Join $c } else { $self Tell $c }
@@ -1960,7 +1987,7 @@ tacky::type tacky_mls_channel {
     # The sender's nick: the room's participant list by occupant id where
     # it is known, else the local part of the JID.
     # The sender's nick from its vouched JID through the participant list,
-    # never from the occupant id the service stamps (the A7 review's M3):
+    # never from the occupant id the service stamps:
     # an occupant id the list gives another JID is ignored and said.
     method NickOf {c node jid} {
         set occ [xsearch $node occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
@@ -2022,7 +2049,7 @@ tacky::type tacky_mls_channel {
         set d [$mls Device]
         set g [$self GroupId $c]
         # A subject is content here (mls/0's rule keeps it outside for a
-        # room; the A7 review's L11): inside the envelope.
+        # room): inside the envelope.
         lassign [$mls Envelope $c $stanza {subject}] plain inside outside
         set ct [lindex [tacky::mls::call encrypt $d $g $plain] 0]
         $mls Save
@@ -2048,7 +2075,7 @@ tacky::type tacky_mls_channel {
 
     method Unreadable {msgNode} {
         # Every path that marks a line unreadable says so here, with the
-        # method that decided it (interop #39 s10).
+        # method that decided it.
         if {[catch {lindex [self caller] 2} why]} { set why "" }
         jlog debug "mls/1: the line [xsearch $msgNode -get @id] from\
             [xsearch $msgNode -get @from] is marked unreadable ($why)"
@@ -2092,15 +2119,31 @@ tacky::type tacky_mls_channel {
                 }
             }
         }
+        $self ArmTick
         $self Tick
     }
 
+    # Hourly: the daily self-updates that are due, while connected.
+    method ArmTick {} {
+        catch {tacky::clock after cancel $TickId}
+        set TickId [tacky::clock after $TICK_MS [mymethod Ticked]]
+    }
+
+    method Ticked {} {
+        $self ArmTick
+        if {![catch {$client iq IsLive} live] && !$live} return
+        if {[catch {$self Tick} err]} { jlog inform "mls: no update: $err" }
+    }
+
     # The daily self-update of every group we are in (PCS): an empty
-    # commit, once a day.
+    # commit, once a day. Not while the channel's archive is walked (the
+    # commit would be made at the epoch before what the walk brings) or
+    # one of ours is out: the next tick looks again.
     method Tick {} {
         set now [$mls Now]
         dict for {c v} $Channels {
             if {[dict get $v state] ne "ready" || $now - [dict get $v updated] < $DAY_MS} continue
+            if {[dict exists $Walks $c] || [dict exists $Busy $c]} continue
             if {[catch {$self SendCommit $c {}} err]} { jlog inform "mls: $c: no update: $err" }
         }
     }

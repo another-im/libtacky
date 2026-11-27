@@ -38,8 +38,7 @@
 //! }
 //! ```
 //!
-//! **Format 1 and the move to 2** (review of tacky-crypto and
-//! tacky-keyring, 2026-10-07, S5 and S6). A version 1 file's slots bound
+//! **Format 1 and the move to 2**. A version 1 file's slots bound
 //! their name alone (no `"aad"`), it had no `policy`, and its `check` could
 //! be missing. This build reads it and writes it back as version 1 for as
 //! long as nothing but metadata changes; the first unlock of a slot
@@ -66,7 +65,7 @@
 //! silently and leave the store unreachable once the right slot is cleared
 //! -- and [`Keyring::unwrap`] refuses a slot that opens to another key: a
 //! slot copied in from another profile's keyring under a passphrase both
-//! share (review of 2026-10-07, S6). Written with the first slot, and by
+//! share. Written with the first slot, and by
 //! [`Keyring::unwrap_recording`] into a keyring from before it existed.
 //!
 //! `"policy"` is the same under the label `tacky-keyring autolock v2` and
@@ -77,7 +76,7 @@
 //! the delay in effect and not the stored value, because a `null` reads as
 //! 900 s with a `pin` slot and 0 without one, and slots are not covered:
 //! deleting the pin slot from the file would otherwise turn 900 s into
-//! "never" under a policy that still verified (audit of 2026-10-08, S3).
+//! "never" under a policy that still verified.
 //! [`Keyring::set_slot`] and [`Keyring::clear_slot_vouched`] seal it again
 //! when they change the delay in effect of a keyring whose policy held.
 //! The delay is still settable while locked ([`Keyring::set_autolock`]); a
@@ -89,7 +88,7 @@
 //! back to an old format 1 copy (or cut back to look like one) is
 //! indistinguishable from an honest one. Its first unlock records a policy
 //! that vouches for nothing, and [`Keyring::autolock_verified`] answers
-//! false until the delay is set with the key (audit of 2026-10-08, S2).
+//! false until the delay is set with the key.
 //! The policy alpha6 wrote (label `tacky-keyring autolock`, the stored
 //! value) is read as vouching only for a `null` delay beside a `pin` slot,
 //! the one case where the stored value fixes the delay in effect (900 s)
@@ -100,7 +99,7 @@
 //! `Vault::adopt` -- the keyring written, the file not yet moved off its
 //! passphrase -- and is what lets the next unlock finish that adoption. A
 //! keyring without it beside a passphrase-keyed file is somebody else's,
-//! and the file is never rekeyed to its key (review 2026-09-25, M1).
+//! and the file is never rekeyed to its key.
 //!
 //! **Honest limit, from the contract:** a 6-digit PIN wraps the DEK, so
 //! someone holding the files can try all 10^6 codes offline. Argon2id makes
@@ -171,10 +170,10 @@ pub struct Argon2Params {
 
 impl Argon2Params {
     /// The most memory a recorded parameter set may ask for: 256 MiB, four
-    /// times [`ARGON2_FULL`] (1 GiB until the audit of 2026-10-08, N2).
+    /// times [`ARGON2_FULL`].
     pub const MAX_M_KIB: u32 = 256 * 1024;
     /// The most passes a recorded parameter set may ask for: 8, against
-    /// [`ARGON2_FULL`]'s 3 (32 until 2026-10-08).
+    /// [`ARGON2_FULL`]'s 3.
     pub const MAX_T: u32 = 8;
     /// The most lanes a recorded parameter set may ask for.
     pub const MAX_P: u32 = 16;
@@ -198,16 +197,15 @@ impl Argon2Params {
     /// bound costs a few seconds there, and well under a second on a
     /// desktop) and 256 MiB of memory, which a phone that runs the client
     /// has. No build of ours has written more than [`ARGON2_FULL`]; the
-    /// headroom is for a later build that raises the cost. Until the audit
-    /// of 2026-10-08 (N2) the bound was 1 GiB and 32 passes, which a
-    /// `.aimbak` someone was sent could ask for to have a handset killed
-    /// for memory or hang for a minute before the passphrase was checked.
+    /// headroom is for a later build that raises the cost. A higher bound
+    /// would let a `.aimbak` someone was sent have a handset killed for
+    /// memory or hang for a minute before the passphrase was checked.
     ///
     /// The floor matters as much as the ceiling: a set the argon2 crate
     /// refuses (`t=0`, `p=0`, less than 8 KiB per lane) derives nothing,
     /// and a reader that went on regardless would be checking the wrapped
     /// key against a KEK it never derived. That is refused here, by name,
-    /// before [`crate::argon2id`] refuses it again (review 2026-09-25, M1).
+    /// before [`crate::argon2id`] refuses it again.
     pub fn checked(self) -> core::result::Result<Self, String> {
         if self.m_kib > Self::MAX_M_KIB || self.t > Self::MAX_T || self.p > Self::MAX_P {
             return Err(format!(
@@ -254,7 +252,7 @@ pub const ARGON2_FULL: Argon2Params = Argon2Params {
 ///
 /// A release or optimised build with the feature on does not build: the
 /// crate's build script refuses it whatever the profile's debug assertions
-/// are (review of 2026-10-07, S4), and the `compile_error!` below refuses a
+/// are, and the `compile_error!` below refuses a
 /// build without debug assertions. The feature must never reach a shipped
 /// client; the ABI's `params` method says which parameters a library was
 /// built with, for a smoke test of what ships.
@@ -284,7 +282,7 @@ pub const TEST_ARGON2_ENV: &str = "TACKY_TEST_ARGON2";
 /// `test-kdf` exists for the Tcl suites (tests/run.tcl sets the variable for
 /// every suite), which go through the C ABI of a debug build and derive
 /// hundreds of keys: some 680 in the five storage and backup suites, which
-/// took 201 s at [`ARGON2_FULL`] and 105 s at `8,1,1` (2026-11-03). A cargo feature beside `fast-kdf` rather than `fast-kdf`
+/// took 201 s at [`ARGON2_FULL`] and 105 s at `8,1,1`. A cargo feature beside `fast-kdf` rather than `fast-kdf`
 /// itself because the setting is the environment's, not the build's: the
 /// same library runs at the full cost when the variable is unset, so a
 /// suite can still derive as a shipped build does. Refused in a release or
@@ -481,7 +479,7 @@ fn is_aad_1(aad: &u32) -> bool {
 /// The associated data a slot's wrapped DEK is sealed with.
 ///
 /// Format 1 bound the slot name alone, so nothing in the AEAD covered the
-/// salt, the Argon2 parameters or `hw` (review of 2026-10-07, S6). Format 2
+/// salt, the Argon2 parameters or `hw`. Format 2
 /// binds a label, the name and every field of the derivation, each length
 /// prefixed or fixed in size so no two slots encode alike. A slot whose
 /// `aad` is neither is refused rather than guessed at.
@@ -679,8 +677,7 @@ impl Keyring {
         // A file that says less than its format promises was cut back by
         // hand: a version 2 keyring without its check or its policy, or a
         // version 1 keyring with a slot only version 2 writes. Migrating it
-        // again would vouch for whatever the editor left (review of
-        // 2026-10-07, S6).
+        // again would vouch for whatever the editor left.
         let stripped = match file.version {
             VERSION => file.check.is_none() || file.policy.is_none(),
             _ => file.policy.is_some() || file.slots.values().any(|s| s.aad != 1),
@@ -800,9 +797,8 @@ impl Keyring {
     /// file by hand, set while locked, made different by a slot deleted
     /// from the file (a `null` delay follows the `pin` slot), in a format 1
     /// keyring migrated by its first unlock, or in a keyring that has no
-    /// policy yet (review of 2026-10-07, S6; audit of 2026-10-08, S2 and
-    /// S3). An alpha6 policy counts only for a `null` delay beside a `pin`
-    /// slot; see the module docs. A host decides what to do about a false;
+    /// policy yet. An alpha6 policy counts only for a `null` delay beside a
+    /// `pin` slot; see the module docs. A host decides what to do about a false;
     /// the delay [`Keyring::autolock`] reports is the file's either way.
     pub fn autolock_verified(&self, dek: &Dek) -> bool {
         self.file.policy.as_ref().is_some_and(|p| {
@@ -947,9 +943,9 @@ impl Keyring {
     ///
     /// [`KeyringError::Format`] when the slot opens but to a key that is
     /// not the one the keyring records (its check): a slot copied in from
-    /// another keyring under a secret both share, which used to unwrap to
-    /// that keyring's key and leave the host with "file is not a database"
-    /// (review of 2026-10-07, S6).
+    /// another keyring under a secret both share, which would otherwise
+    /// unwrap to that keyring's key and leave the host with "file is not a
+    /// database".
     pub fn unwrap(&self, secret: &Secret) -> Result<Dek> {
         let slot = self
             .file
@@ -987,8 +983,8 @@ impl Keyring {
     /// - wrap the slot just opened again when it is bound as format 1, or
     ///   was derived at Argon2 parameters below this build's [`ARGON2`] --
     ///   an older build's, a `fast-kdf` build's, or a hand-edited file's --
-    ///   so a slot written cheap does not stay cheap (review of 2026-10-07,
-    ///   S5). That costs one more derivation, once.
+    ///   so a slot written cheap does not stay cheap. That costs one more
+    ///   derivation, once.
     ///
     /// All of it is best effort and saved together: a keyring that cannot be
     /// rewritten still unlocks, and is left as it was. A wrong secret
@@ -1008,8 +1004,7 @@ impl Keyring {
             }
         }
         // A policy that vouches for nothing: a format 1 file's delay is
-        // whatever the file says, an honest one or a rolled-back copy alike
-        // (audit of 2026-10-08, S2).
+        // whatever the file says, an honest one or a rolled-back copy alike.
         if self.file.check.is_some() && self.file.policy.is_none() {
             if let Ok(policy) = Check::unvouched(&dek) {
                 self.file.policy = Some(policy);
@@ -1052,8 +1047,8 @@ impl Keyring {
     /// The first save of a keyring made by [`Keyring::new`] puts the file in
     /// place only if nothing is at the path ([`publish_new`]): the ABI's
     /// `new` checked that before deriving, and a rename would replace a
-    /// keyring another process wrote in between, orphaning its store's key
-    /// (review of tacky-crypto and tacky-keyring, 2026-10-07, nit 13). That
+    /// keyring another process wrote in between, orphaning its store's key.
+    /// That
     /// is [`KeyringError::Arg`], as the ABI's own check is.
     fn save(&mut self) -> Result<()> {
         if self.file.slots.is_empty() {
@@ -1138,16 +1133,13 @@ const CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(60);
 /// `<path>.claim` (the mutual exclusion between two creators), `path` is
 /// checked to be free, the temporary renamed to it (the atomic publish) and
 /// the claim removed. `path` therefore never exists without its whole
-/// content; until 2026-10-27 the claim was an empty file at `path` itself,
-/// and a crash before the rename left an empty keyring beside a new store
-/// (audit 2026-10-27 native L3). A crash now leaves at worst the claim
-/// beside a complete keyring, or beside nothing, where a claim older than
+/// content: a crash leaves at worst the claim beside a complete
+/// keyring, or beside nothing, where a claim older than
 /// [`CLAIM_STALE`] is taken over.
 ///
-/// Since the final audit of 2026-10-27 (L6): a claim whose time is in the
-/// future by [`CLAIM_STALE`] or more (the clock set back after a crash; one
-/// less far ahead is live, the delta audit's D4) is stale too, where it used to
-/// block every create until deleted by hand; a claim a live creator holds
+/// A claim whose time is in the future by [`CLAIM_STALE`] or more (the
+/// clock set back after a crash; one less far ahead is live) is stale
+/// too; a claim a live creator holds
 /// is `WouldBlock` ("being created"), not the `AlreadyExists` of a keyring
 /// that is there; and a stale claim is taken over by renaming it to a name
 /// of this creator's own first, which one of two creators racing for it can
@@ -1168,7 +1160,7 @@ fn publish_by_claim(tmp: &Path, path: &Path, rename: impl Fn(&Path, &Path) -> st
             let stale = match fs::symlink_metadata(&claim).and_then(|m| m.modified()) {
                 // Dated ahead by less than CLAIM_STALE (a clock stepped
                 // back a little under a live creator) it is still live,
-                // and self-heals once the clock passes it (delta audit D4).
+                // and self-heals once the clock passes it.
                 Ok(t) => match t.elapsed() {
                     Ok(age) => age >= CLAIM_STALE,
                     Err(ahead) => ahead.duration() >= CLAIM_STALE,
@@ -1414,12 +1406,11 @@ fn derive_existing(secret: &Secret, kdf: &Kdf) -> Result<Zeroizing<[u8; 32]>> {
 /// [`crate::argon2id`] derives exactly as a slot does. Parameters read from a
 /// file go through [`Argon2Params::checked`] first.
 ///
-/// A parameter set the argon2 crate refuses is an error, never a key. This
-/// used to hand back the zero-initialised buffer when `Params::new`
-/// failed, on the theory that a KEK of zeros "opens nothing" -- but a
-/// file's writer knows those zeros as well as anyone, so a slot recording
-/// `t=0` with its key wrapped under thirty-two zero bytes unwrapped for
-/// every passphrase typed (review 2026-09-25, M1).
+/// A parameter set the argon2 crate refuses is an error, never a key: a
+/// KEK of zeros does not "open nothing" -- a file's writer knows those
+/// zeros as well as anyone, so a slot recording `t=0` with its key
+/// wrapped under thirty-two zero bytes would unwrap for every passphrase
+/// typed.
 pub(crate) fn argon2id(secret: &[u8], salt: &[u8], p: Argon2Params) -> Result<Zeroizing<[u8; 32]>> {
     let params = Params::new(p.m_kib, p.t, p.p, Some(32)).map_err(|e| {
         KeyringError::Arg(format!(
@@ -1430,7 +1421,7 @@ pub(crate) fn argon2id(secret: &[u8], salt: &[u8], p: Argon2Params) -> Result<Ze
     let mut out = Zeroizing::new([0u8; 32]);
     // The working memory is ours, wiped when dropped: hash_password_into
     // frees its own unwiped, and with p = 1 the KEK is one hash of its last
-    // block (audit 2026-10-12, crypto L1).
+    // block.
     let mut memory = Zeroizing::new(vec![argon2::Block::default(); params.block_count()]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into_with_memory(secret, salt, out.as_mut(), memory.as_mut_slice())
@@ -1563,10 +1554,10 @@ mod tests {
         assert_eq!(argon2_params(), Ok(ARGON2));
     }
 
-    /// Audit of 2026-10-08, N2: a backup someone sent could ask for 1 GiB
-    /// and 32 passes, an OOM kill or a minute's hang on a phone before the
-    /// passphrase was checked. The bound is 256 MiB and 8 passes now: at
-    /// most about ten unlocks' work, and reached at its edge.
+    /// A backup someone sent must not ask for 1 GiB and 32 passes (an OOM
+    /// kill or a minute's hang on a phone before the passphrase is checked):
+    /// the bound is 256 MiB and 8 passes, at most about ten unlocks' work,
+    /// and reached at its edge.
     #[test]
     fn a_file_may_ask_for_at_most_256_mib_and_8_passes() {
         let edge = Argon2Params { m_kib: 256 * 1024, t: 8, p: 1 };
@@ -1582,10 +1573,10 @@ mod tests {
         assert!(matches!(crate::argon2id(b"x", b"saltsalt", 1024 * 1024, 32, 1), Err(KeyringError::Arg(_))));
     }
 
-    /// Review 2026-09-25, M1: a slot recording parameters argon2 refuses
-    /// used to derive a KEK of thirty-two zeros and go on to unwrap with
-    /// it. A file whose `wrapped` blob was sealed under those zeros then
-    /// opened under *any* passphrase, to a DEK its writer chose.
+    /// A slot recording parameters argon2 refuses must not derive a KEK of
+    /// thirty-two zeros and unwrap with it: a file whose `wrapped` blob was
+    /// sealed under those zeros would open under *any* passphrase, to a DEK
+    /// its writer chose.
     #[test]
     fn a_slot_recording_parameters_argon2_rejects_is_refused_not_opened() {
         // The primitive first: no parameter set below argon2's floor yields a key.
@@ -1663,7 +1654,7 @@ mod tests {
         let path = temp("planted");
         let victim = temp("victim");
         fs::write(&victim, b"untouched").unwrap();
-        // The name every save used to write first, and open without O_EXCL.
+        // The fixed name an older save wrote first, and opened without O_EXCL.
         let mut old_tmp = path.clone().into_os_string();
         old_tmp.push(".tmp");
         let old_tmp = PathBuf::from(old_tmp);
@@ -1746,8 +1737,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S6: the
-    /// migration. A format 1 keyring unlocks; its first unlock records the
+    /// The migration: a format 1 keyring unlocks; its first unlock records the
     /// check and the policy and wraps the slot again bound as format 2, and
     /// the file is version 2 from then on, opening as before.
     #[test]
@@ -1772,10 +1762,9 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    /// Audit of 2026-10-08, S2: a format 1 keyring put back whole (an old
-    /// copy, or a migrated file cut back to look like one) loads, and its
-    /// first unlock used to vouch for the delay it carried, a forged
-    /// "never" included. Neither that unlock nor the next vouches for it.
+    /// A format 1 keyring put back whole (an old copy, or a migrated file
+    /// cut back to look like one) loads, and neither its first unlock nor
+    /// the next vouches for the delay it carries, a forged "never" included.
     #[test]
     fn a_format_1_keyring_s_delay_is_not_vouched_for_by_its_migration() {
         let path = temp("format-1-rollback");
@@ -1795,11 +1784,10 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    /// Audit of 2026-10-08, S3: the policy covers the delay in effect. A
-    /// `null` delay is 900 s beside a pin slot and 0 without one, and
-    /// slots are not covered by the policy, so deleting the pin slot from
-    /// the file used to turn 900 s into "never" under a policy that still
-    /// verified.
+    /// The policy covers the delay in effect. A `null` delay is 900 s beside
+    /// a pin slot and 0 without one, and slots are not covered by the
+    /// policy, so deleting the pin slot from the file must not turn 900 s
+    /// into "never" under a policy that still verifies.
     #[test]
     fn deleting_the_pin_slot_from_the_file_unvouches_the_default_delay() {
         let path = temp("pin-deleted");
@@ -1890,9 +1878,7 @@ mod tests {
     }
 
     /// A regression guard, not the module doc's claim (64 MiB, about 0.3 s
-    /// on a phone): under `fast-kdf` it times 8 MiB and one pass. Named for
-    /// what it checks since 2026-10-07 (review of tacky-crypto and
-    /// tacky-keyring, nit 11: it was `unlock_cost_is_what_the_module_doc_claims`).
+    /// on a phone): under `fast-kdf` it times 8 MiB and one pass.
     #[test]
     fn one_unwrap_at_this_build_s_parameters_takes_under_five_seconds() {
         let dek = Dek::generate();
@@ -2171,7 +2157,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S6: a slot
+    /// A slot
     /// copied from another profile's keyring, under a passphrase both
     /// share, opens -- its KEK is the passphrase's -- but to the other
     /// profile's key, which the key check refuses by name.
@@ -2228,7 +2214,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S6: the
+    /// The
     /// autolock delay changed in the file by hand is seen at the next
     /// unlock; one set with the key is vouched for.
     #[test]
@@ -2276,7 +2262,7 @@ mod tests {
         k.save().unwrap();
     }
 
-    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S5: a slot
+    /// A slot
     /// derived at less memory or fewer passes than this build's is wrapped
     /// again at this build's on its next unlock, and still opens; a wrong
     /// PIN leaves the file as it was.
@@ -2305,7 +2291,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, nit 13: two
+    /// Two
     /// processes that each found no keyring and each made one -- the second
     /// to save is refused, and the first one's keyring stands.
     #[test]
@@ -2347,7 +2333,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    // ---- the no-hard-link publish (audit 2026-10-27 native L3) ----------
+    // ---- the no-hard-link publish ----------------------------------------
 
     fn refuse_link(_: &Path, _: &Path) -> std::io::Result<()> {
         Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
@@ -2401,7 +2387,7 @@ mod tests {
         fs::remove_file(&path).unwrap();
 
         // Another creator holds the claim: refused as busy (not as a
-        // keyring that is there; final audit L6), its claim left alone.
+        // keyring that is there), its claim left alone.
         fs::write(&claim, b"").unwrap();
         let e = publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock);
@@ -2418,16 +2404,15 @@ mod tests {
 
     #[test]
     fn without_hard_links_a_claim_from_the_future_is_stale() {
-        // The clock set back after a crash (final audit 2026-10-27 L6): a
-        // claim dated ahead used never to go stale.
+        // The clock set back after a crash: a claim dated ahead goes stale.
         let path = temp("nolink-future");
         let tmp = path.with_extension("keys.tmp.future");
         let claim = claim_of(&path);
         let _ = fs::remove_file(&path);
         fs::write(&tmp, b"new").unwrap();
         fs::write(&claim, b"").unwrap();
-        // A little ahead (a clock stepped back under a live creator; delta
-        // audit D4): still that creator's, busy.
+        // A little ahead (a clock stepped back under a live creator): still
+        // that creator's, busy.
         let near = std::time::SystemTime::now() + CLAIM_STALE / 2;
         fs::OpenOptions::new().write(true).open(&claim).unwrap().set_modified(near).unwrap();
         let e = publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap_err();

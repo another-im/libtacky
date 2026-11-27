@@ -34,6 +34,131 @@
   room's occupants dropped, a replay no second row). A room on another
   gateway is unsupported (`requires` names the feature). New verbs `mux
   megolm_invite`, `megolm_remove`, `megolm_members` (lane MG-LT).
+- The people directory (`tackyd directory`) advertises and takes the
+  listing namespace's first name `urn:tacky:directory:0` beside
+  `https://ns.another.im/directory/0`, so libtacky 1.2.x hosts (the 0.8
+  apps) can still list and unlist themselves by iq; since 1.3.0-beta4 it
+  refused them. A server's directory built from a libtacky before 1.3
+  takes the old name only: rebuild it from this release, as for
+  mod_schedule, mod_apush, mod_client_access and apushd.
+- A workspace of one MUX room alone (its lobby or channels, an address
+  pattern hitting that room, no category rules) set to Off or Mentions
+  now applies that setting to every channel of the room in the push
+  mute lists, as the app's own notices already did; channels the
+  workspace held only through the room kept ringing by push.
+- A workspace's Muted rule no longer takes a chat whose timed mute has
+  run out while its row was not built again yet; the app already read
+  the row that way.
+- An encrypted SFU call (MatrixRTC, a MUX voice channel with mls or
+  pairwise frame E2EE) whose frame transform or cryptor will not take on
+  our publisher, the subscriber, or a camera or screen added later fails
+  with `<Warning>` `-code no-e2ee` before that sender is offered or
+  announced to the SFU; it went on, and the microphone, camera or screen
+  went to the SFU in the clear while the call said it was encrypted. Each
+  pc of such a call is created `-e2ee 1` (tacky::media createPeer), which
+  the page's `<MediaOpen>` and the host's `createPeer` now carry as
+  `e2ee`, so a page or app can fail a pc whose frame hook never came
+  instead of taking it for a clear one.
+- webrtc backend: closing a pc stops its senders before it lets go of the
+  frame transform; frames encoded between the two left unencrypted.
+- MUX voice frame keys: a member added to an MLS voice channel while our
+  new key after a removal waits its second gets that new key, not only
+  the one we were about to drop, so it hears us after the switch; a
+  pairwise key made while the XMPP stream is down is no longer counted as
+  sent, and goes out at the next sync once the stream is back; a key the
+  voice channel's MLS group could not take (not ready, rejoining) is sent
+  once the group is ready again; a rotation's delayed switch that outlives
+  a full rejoin no longer moves the new session to a key it never made.
+  Each left the others unable to decrypt us until the next membership
+  change.
+- LiveKit calls (MatrixRTC, MUX voice): a request made while the SFU's
+  connection is being resumed (unmute, deafen's subscriptions, a track's
+  settings, a candidate) goes out on the resumed connection; the resume
+  dropped it, so an unmute pressed during a network hiccup left the
+  microphone muted at the SFU while the app showed it on. The socket a
+  resume leaves (a ping timeout, a failed pc, the SFU's RESUME) is closed
+  instead of left open until the server dropped it.
+- MatrixRTC: a ring answered on another device of ours stops ringing here
+  and its row reads `elsewhere`; it rang to its end and was filed missed.
+  A ring rings two minutes at most, whatever lifetime it claims; a
+  membership's `created_ts` and `expires` are bounded by its event's own
+  time (no earlier than four hours before it, no life past four hours
+  after it) and a generation B membership's stickiness by an hour, so a
+  member's figures no longer make it the oldest (whose focus is chosen)
+  or a member for ever. Old generation B events are dropped (1024 kept
+  per chat at most), and a call key sent again before our join is held
+  once.
+- tacky-livekit: an SFU description's track map decodes in O(n log n);
+  one with many entries froze the event loop (quadratic).
+
+- `profilestyle withdraw` never widens a node: a private style is withdrawn
+  by the two owner deletes alone, and a public (or unknown) one is emptied
+  by a publish without publish-options, so the node keeps its access
+  model. It published the empty style asking `open`, and on a whitelist
+  node the precondition recovery reconfigured the node to open first,
+  showing the old private item to anyone (and leaving the node open when
+  the stream dropped in between).
+- `profilestyle publish` taking the wallpaper away (`-wallpaper ""`, the
+  background set to pattern, plain or none) deletes the wallpaper's data
+  node after the style; the last picture stayed readable there at access
+  open until the switch went off.
+- New `profilestyle <Failed>` (`op` publish or withdraw, `condition`,
+  `error`): a refusal of either, beside its `-onerror`; `refresh` with our
+  own JID reads back what our node holds (profile-style-0.md §4).
+- `cover` and `profilestyle` take a picture's type from an allowlist:
+  image/png, image/jpeg, image/webp, image/gif. A contact's other type
+  (image/svg+xml, which can carry script, or `image/x;anything`) reaches
+  the host as "" (it sniffs the bytes), and `publish -type` refuses it
+  (errorcode TYPE). Any `image/*` passed before.
+- Our own nick in `muc join`, and a nick at the MUC service (a joiner's,
+  a nick change, an occupant the backend names), is held to PRECIS once
+  what stringprep maps to nothing (RFC 3454 B.1: U+FE0F, U+200D, U+200C,
+  U+00AD, U+FE00-FE0F, ...) is taken out, as the servers' resourceprep
+  does: "Anna ❤️" and ZWJ emoji nicks join again as in 1.2 (they answered
+  "Invalid nickname" / jid-malformed); the nick goes and is kept as typed.
+  Anything else PRECIS refuses still is. A room's refusal of our join
+  sent from the nick as the server prepared it (VS16/ZWJ taken out: Prosody
+  and ejabberd refuse emoji newer than Unicode 3.2, "Nickname must pass
+  strict validation") fails the join; it was dropped as another nick's and
+  the join waited out its timeout (lane FR-PLT).
+- MLS (mls/0 rooms): a member list read in part -- one of the room's
+  owner, admin and member lists refused or unanswered, or all three --
+  takes nobody out of the group for missing from it, and draws no
+  "not a member" notice; the next lookup reads the lists again. A speak
+  whose owner/admin list a member may not read removed the owner's
+  devices (lane FR-PLT).
+- MLS: a message of ours that waited for the room's group and then does
+  not seal fails (`encrypt`); it stayed `pending` (lane FR-PLT).
+- MLS channels: the daily self-update (an empty commit, PCS) comes while
+  connected too, looked at hourly; it came only with a new session, so a
+  device kept connected or resumed never rotated its leaf. It waits while
+  the channel's archive is walked or a commit of ours is out, and counts
+  from the join's fresh leaf (a join no longer brings an extra commit at
+  the next session). The module's one-off timers and per-room entries go
+  with it (lane FR-PLT).
+- History relay among MLS channel members: an answer fills only the
+  message it was asked for under the sender that message came from here
+  (its occupant id, else its nick, kept now with an unreadable message:
+  `chat_unreadable_msg` gains `from_resource` and `occupant_id` in place);
+  one naming another sender is dropped. A member's device could put words
+  in another member's mouth (lane FR-PLT).
+- A correction or a caption in the clear no longer rewrites an MLS row
+  (`mls` joins omemo, matrix and openpgp there): one whose row named no
+  sender fingerprint was applied, the padlock kept (lane FR-PLT).
+- A room message that marks no mention and says "@ann.bee", "@Ann-Marie"
+  or "@Ann Bee" with that occupant present no longer mentions "ann": the
+  longest present nick at an "@" is the one addressed ("@ann, hi" still
+  mentions ann). It alerted (and pushed, mentions-only rooms) for a message
+  to someone else (lane FR-PLT).
+- The XEP-0490 node's fetch answered with any error but a timeout
+  (forbidden, a server fault) counts as "the node names no chat": a fresh
+  device's catch-up seeds its read points from our own messages, as on
+  item-not-found; every chat showed its whole history unread (lane FR-PLT).
+- MUC service: a second session of an occupant that asks another nick is
+  seated under the occupant's nick with 210; it took the new nick unseen
+  by the others, sent under two nicks, and left the old one bound after
+  both sessions were gone (lane FR-PLT).
+
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node

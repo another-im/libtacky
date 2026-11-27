@@ -26,7 +26,7 @@
 # event is taken from our own account or a roster contact (pubsub.tcl
 # -contacts), its newest item only; an empty <activity/>, a retraction, a
 # purge or a deletion say there is none now (one done while we were away
-# is learnt after the next sign-in: pubsub.tcl keeps, since 1.2.10). An
+# is learnt after the next sign-in: pubsub.tcl keeps). An
 # activity whose general category the XEP does not name is ignored (the XEP
 # has no `undefined`); a specific activity not listed under its category, or
 # one of another namespace (the XEP's extension, which we do not read), is
@@ -70,25 +70,20 @@ tacky::type tacky_activity {
     typevariable MaxText 1024
 
     variable client
-    variable Idle ""
-    component expiry
+    component pep
     option -client -readonly yes
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client pubsub handler $NS -contacts [mymethod OnNotification]
-        $client pubsub keeps $NS
+        install pep using tacky_pep_status ${selfns}::pep -client $client \
+            -ns $NS -module activity -tag activity -parse [myproc ParseActivity] \
+            -invalid {an activity from '%s' with no XEP-0108 category} \
+            -encode [myproc Encode] -decode [myproc Decode] -entry [myproc Entry] \
+            -onown [list catch [list $client presence moodChanged]] \
+            -expiry 1 -clearitem [myproc ItemFor ""] \
+            -emit [list $client emit activity <Changed>]
         $client caps addFeature $NS+notify
-        install expiry using tacky_pep_expiry ${selfns}::expiry -client $client \
-            -ns $NS -name activity -onexpire [mymethod OnExpired] \
-            -parse [myproc ItemExpiry] -clearitem [myproc ItemFor ""]
-        set Idle [tacky::clock after idle [list catch [mymethod WatchKept]]]
-    }
-
-    destructor {
-        catch {tacky::clock after cancel $Idle}
-        catch {$client pubsub unhandler $NS}
     }
 
     # Whether SPECIFIC may go under GENERAL.
@@ -148,41 +143,15 @@ tacky::type tacky_activity {
 
     method OnPublished {st command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
-            set err [stanza_error $stanza]
-            set why [dict get $err text]
-            if {$why eq ""} { set why [dict get $err condition] }
+            set why [stanza_error_text $stanza]
             if {$onerror ne ""} { {*}$onerror "Could not publish the activity: $why" }
             return
         }
-        $expiry published [expr {$st eq "" ? 0 : [dict get $st expires]}]
-        $self Remember [$self Me] $st
+        $pep published $st
         if {$command ne ""} { {*}$command "" }
     }
 
     # -- receiving ----------------------------------------------------------
-
-    method OnNotification {stanza} {
-        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
-        set event [lindex [xsearch $stanza event] 0]
-        if {[llength [xsearch $event purge]] || [llength [xsearch $event delete]]
-                || [llength [xsearch $event items retract]]} {
-            $self Remember $from ""
-            return
-        }
-        set item [lindex [xsearch $event items item] end]
-        if {$item eq ""} return
-        set node [lindex [xsearch $item activity -ns $NS] 0]
-        if {$node eq ""} {
-            jlog debug "activity: ignoring an item from '$from' with no <activity xmlns='$NS'/>"
-            return
-        }
-        set st [ParseActivity $node]
-        if {$st eq "invalid"} {
-            jlog debug "activity: ignoring an activity from '$from' with no XEP-0108 category"
-            return
-        }
-        $self Remember $from $st
-    }
 
     proc Status {general specific text expires} {
         dict create activity $general specific $specific text $text expires $expires
@@ -219,62 +188,11 @@ tacky::type tacky_activity {
         Status $general $specific $text [pep_expiry_parse $node]
     }
 
-    proc ItemExpiry {item} {
-        set node [lindex [xsearch $item activity -ns $NS] 0]
-        if {$node eq ""} { return 0 }
-        pep_expiry_parse $node
-    }
-
     # -- the store ----------------------------------------------------------
-
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
-
-    method Remember {jid st} {
-        if {$st ne "" && [Expired $st]} { set st "" }
-        set old [$self Stored $jid]
-        if {$old eq "" && $st eq ""} return
-        if {$old ne "" && $st ne "" && [dict get $old st] eq $st} return
-        set store [$client store]
-        set acc [$client account_id]
-        set at [tacky::clock milliseconds]
-        if {$st eq ""} {
-            $store commit [list [::tacky::core::storage::op_pep_remove $acc $jid $NS current]]
-        } else {
-            $store commit [list [::tacky::core::storage::op_pep_put $acc $jid $NS current \
-                [encoding convertto utf-8 [Encode $st]] $at]]
-        }
-        $expiry watch $jid [expr {$st eq "" ? 0 : [dict get $st expires]}]
-        set e [Entry $jid $st $at]
-        $client emit activity <Changed> -jid $jid -activity [dict get $e activity] \
-            -specific [dict get $e specific] -text [dict get $e text] \
-            -expires [dict get $e expires] -received [dict get $e received]
-        if {$jid eq [$self Me]} {
-            catch {$client presence moodChanged}
-        }
-    }
 
     proc Expired {st} {
         set e [dict get $st expires]
         expr {$e > 0 && $e <= [tacky::clock microseconds]}
-    }
-
-    method OnExpired {jid us} {
-        set old [$self Stored $jid]
-        if {$old eq "" || [dict get $old st expires] != $us} return
-        $self Remember $jid ""
-    }
-
-    method WatchKept {} {
-        if {[catch {[$client store] pep_node_items [$client account_id] $NS current} rows]} return
-        foreach {pub payload at} $rows {
-            set st [Decode $payload]
-            if {$st eq ""} continue
-            if {[Expired $st]} {
-                $self Remember $pub ""
-            } else {
-                $expiry watch $pub [dict get $st expires]
-            }
-        }
     }
 
     # The stored form: {activity specific text expires}.
@@ -290,16 +208,6 @@ tacky::type tacky_activity {
         Status {*}$raw
     }
 
-    method Stored {jid} {
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            if {$pub ne $jid} continue
-            set st [Decode $payload]
-            if {$st eq ""} { return "" }
-            return [dict create st $st at $at]
-        }
-        return ""
-    }
-
     # The wire's Activity: activity "" with empty fields for none.
     proc Entry {jid st at} {
         if {$st eq "" || [Expired $st]} {
@@ -311,27 +219,18 @@ tacky::type tacky_activity {
     }
 
     tackymethod get {args} {
-        set jid [jid norm [jid bare [dict get $args -jid]]]
-        set s [$self Stored $jid]
-        if {$s eq ""} { return [Entry $jid "" 0] }
-        Entry $jid [dict get $s st] [dict get $s at]
+        $pep get [jid norm [jid bare [dict get $args -jid]]]
     }
 
     tackymethod list {args} {
-        set out {}
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            set st [Decode $payload]
-            if {$st eq "" || [Expired $st]} continue
-            lappend out [Entry $pub $st $at]
-        }
-        return $out
+        $pep list
     }
 
     # The text our own activity puts in our presence <status/> when there
     # is no mood to show: its text, else the specific activity in words,
     # else the general one; "" for none.
     method ownStatus {} {
-        set own [$self Stored [$self Me]]
+        set own [$pep stored [jid norm [jid bare [$client cget -jid]]]]
         if {$own eq ""} { return "" }
         set st [dict get $own st]
         if {[Expired $st]} { return "" }

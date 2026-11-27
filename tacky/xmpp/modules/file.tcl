@@ -41,7 +41,7 @@ catch {package require tacky::crypto}
 # refused, and -path is one of our own files, served where it lies. Pass both
 # and the file is used while it is there, the url once it is not. Transfers are
 # keyed and coalesced by the url, or by the path when there is no url yet.
-# Thumbnails are the host's (the user's ruling of 2026-09-29, tclwuffs out):
+# Thumbnails are the host's: it decodes the plaintext bytes `read` hands it, a ciphertext-at-rest file's
 # it decodes the plaintext bytes `read` hands it, a ciphertext-at-rest file's
 # included, at whatever size its display needs.
 #
@@ -80,8 +80,8 @@ catch {package require tacky::crypto}
 # (whole-file, tag-verified once, kept in a small LRU) and never written
 # out as plaintext for viewing -- a locked store is an unreadable key row
 # is an unreadable file. Such a file reports -encrypted 1 with no
-# -localpath. *Keep decrypted* (the setting at 1, the user's "if checked
-# then keep attachments decrypted"): an OMEMO download is decrypted to
+# -localpath. *Keep decrypted* (the setting at 1): an OMEMO download is
+# decrypted to
 # plaintext once, when it lands, and is a plain file from then on. A plain
 # (non-OMEMO) download is plaintext on disk in either mode. In both the GCM
 # tag is checked when the download lands, and a file whose tag fails, or
@@ -107,9 +107,9 @@ catch {package require tacky::crypto}
 # -auto 1 -from SENDER and is subject to the autofetch policy and size cap
 # (AutofetchRefusal: a sender the policy admits, wherever the url is -- a
 # stranger's file never comes by itself under the default `contacts`, not
-# even from our own server, a contact is a mutual one (subscription both,
-# since 1.2.5), a room's occupant counts as the contact the room shows
-# behind the nick or the -occupant_id (since 1.3.0-beta6), and a sender
+# even from our own server, a contact is a mutual one (subscription
+# both), a room's occupant counts as the contact the room shows behind
+# the nick or the -occupant_id, and a sender
 # the user trusts for auto-download counts as a contact (SenderTrusted) --
 # and a host that is our own server's or allowed by
 # attachment_autofetch_foreign); one the user asked for is never gated. Either gate ends the transfer `idle`.
@@ -157,7 +157,7 @@ catch {package require tacky::crypto}
 # on to its network) and nothing of the file is stored on our server. A gateway
 # that gives no slot sends the file to the account's own service, as
 # -encrypt says. A gateway's slot is PUT public-only unless its host is
-# the server's (GatewayPutPublic, since 1.2.14); through a transfer
+# the server's (GatewayPutPublic); through a transfer
 # backend that cannot keep that, only a slot on the gateway's own domain,
 # the one above it or the server's (GatewayPutHostOk). `message` passes -peer only for a chat with no encryption
 # of its own (message UploadPeer), and never for a scheduled file, which
@@ -166,7 +166,7 @@ catch {package require tacky::crypto}
 # The read cache's byte bound (tacky_file ReadCachePut): 256 MiB, but 32 MiB
 # in the wasm build, whose heap is capped (the browser client's 1 GiB) and
 # whose tab an iPhone kills as a whole when page and worker together run past
-# its budget ("A problem repeatedly occurred", 2026-11-17).
+# its budget.
 proc read_cache_bytes {os} {
     expr {$os eq "Emscripten" ? 33554432 : 268435456}
 }
@@ -298,9 +298,8 @@ tacky::type tacky_file {
     # off is dropped with its generation; the uploads that were waiting on
     # it ask again at once, the new probe held by the IQ module until there
     # is a session to send it on (and answered by its offline deadline if
-    # none comes). They used to be dropped here, and their uploads sat
-    # `active` until the stall watch failed them (the user, 2026-10-29:
-    # "the file is stuck").
+    # none comes); else their uploads would sit `active` until the stall
+    # watch failed them.
     method OnDisconnect {args} {
         set ServiceJid ""
         set MaxFileSize 0
@@ -320,8 +319,8 @@ tacky::type tacky_file {
     # coming): an upload not yet at its PUT waits on an IQ, which the IQ
     # module holds across the drop on its offline deadline and SM replays,
     # so its stall watch stops until the stream is back (OnStreamBack). A
-    # reconnect that took longer than the watch used to fail an upload whose
-    # slot answer was on its way. A PUT is HTTP, independent of the stream,
+    # reconnect that takes longer than the watch would otherwise fail an
+    # upload whose slot answer is on its way. A PUT is HTTP, independent of the stream,
     # and keeps its watch: it is still moving or it is not.
     method OnInterrupted {args} {
         foreach id [array names Transfers] {
@@ -376,8 +375,8 @@ tacky::type tacky_file {
 
     # A caller's id (an upload's row) that is still live is refused: taking
     # it over would hand the first transfer's stall timer and completions to
-    # the second, so the wrong file got the url or the failure (the audit of
-    # 2026-10-08, S6). The first one finishes and reports as it would have.
+    # the second, so the wrong file would get the url or the failure. The
+    # first one finishes and reports as it would have.
     method NewTransfer {direction url {id ""} {maxbytes 0}} {
         if {$id eq ""} {
             set id [incr Counter]
@@ -400,9 +399,8 @@ tacky::type tacky_file {
     # that attempt's: the id is the caller's (an upload's row), so a cancel
     # and a Retry make a new transfer under the same id, and the slot answer
     # or the PUT's end of the cancelled one must not be taken for the new
-    # one's. They were: an answer held across a reconnect reached the
-    # Retry's transfer and PUT the cancelled one's ciphertext, deleted with
-    # it, and the row failed "-file is not readable" (the user, 2026-10-29).
+    # one's: an answer held across a reconnect would reach the Retry's
+    # transfer and PUT the cancelled one's ciphertext, deleted with it.
     method Current {id serial} {
         return [expr {[info exists Transfers($id)]
             && [dict get $Transfers($id) serial] == $serial}]
@@ -476,8 +474,8 @@ tacky::type tacky_file {
     # already. The Terminal below is then a no-op, or the only report for a
     # transfer that never reached the wire.
     #
-    # A PUT to a gateway's slot that stalls (the watch's timeout, M-2 of
-    # the tackygram 0.5 audit) is a failed PUT like any other: it goes to
+    # A PUT to a gateway's slot that stalls (the watch's timeout) is a
+    # failed PUT like any other: it goes to
     # the account's own service once (GatewayPutFailed, which drops the
     # stalled request without its completion), and the transfer lives on.
     method Abort {id state reason} {
@@ -551,9 +549,8 @@ tacky::type tacky_file {
         # The entry goes before the callbacks run: one of them may start the
         # next transfer under this id (an album's next file, message.tcl
         # AlbumNext) or download this url again, and that one must neither
-        # be deleted here nor join this finished one (the audit of
-        # 2026-10-08, S5). A callback's error is logged, and the others still
-        # run.
+        # be deleted here nor join this finished one. A callback's error is
+        # logged, and the others still run.
         if {[dict get $t direction] eq "download"
                 && [info exists DownloadByUrl([dict get $t url])]
                 && $DownloadByUrl([dict get $t url]) eq $id} {
@@ -768,8 +765,8 @@ tacky::type tacky_file {
     # Whether the `contacts` policy admits $from (attachment_autofetch's and
     # attachment_autofetch_stickers', here and in http.tcl): a mutual
     # contact, ourselves or our own server's service (SenderIsContact), or
-    # a sender the user trusts for auto-download (since 1.3.0-beta6,
-    # SenderTrusted): "treat as a contact for auto-download", so it follows
+    # a sender the user trusts for auto-download (SenderTrusted): "treat
+    # as a contact for auto-download", so it follows
     # the same policy -- `never` refuses them too.
     method AdmitsSender {from {occId ""}} {
         expr {[$self SenderIsContact $from 1 $occId] || [$self SenderTrusted $from $occId]}
@@ -777,23 +774,20 @@ tacky::type tacky_file {
 
     # A sender with a subscription either way, or our own account (a file
     # another device of ours sent, a carbon); with $mutual a subscription
-    # both ways only (since 1.2.5, the user, 2026-11-09: "auto download from
-    # contacts should work if it's mutual contact"), as `attachment_autofetch`
-    # and `attachment_autofetch_stickers` judge (AutofetchAllowed, http.tcl
-    # AutofetchRefusal and StickerRefusal; the user on stickers: "yes,
-    # stickers too"). In a room we know -- joined, joining, subscribed or
+    # both ways only, as `attachment_autofetch` and
+    # `attachment_autofetch_stickers` judge (AutofetchAllowed, http.tcl
+    # AutofetchRefusal and StickerRefusal). In a room we know -- joined,
+    # joining, subscribed or
     # bookmarked -- the sender is room/nick, and is judged by the real JID
     # behind it where the room shows one (muc SenderRealJid: by $occId, the
     # message's occupant id, learnt or here now, else the occupant here
     # under the nick), never by the nick: an occupant who is a contact
-    # counts as that contact (since 1.3.0-beta6; the user, 2026-11-22: "in
-    # MUCs, even from my contacts I don't receive images automatically, and
-    # that's a bug"; from 1.2.2 to 1.3.0-beta5 no occupant counted but
-    # ourselves). A room's private message is the same room/nick. An
+    # counts as that contact. A room's private message is the same
+    # room/nick. An
     # occupant of an anonymous room, or one whose JID the room hid from us,
     # is no contact.
-    # A service of our own server counts as a contact (since 1.2.2; the
-    # user, 2026-11-08): a JID with no localpart and no resource whose
+    # A service of our own server counts as a contact: a JID with no
+    # localpart and no resource whose
     # domain is the account's or a subdomain of it (pubsub.example.org, the
     # sticker catalogue's service, and a pack sheet served from there);
     # another server's service is not, nor a user of ours who is no contact.
@@ -802,7 +796,7 @@ tacky::type tacky_file {
         if {[$self OwnService $from]} { return 1 }
         set subscribed [expr {$mutual ? {both} : {to from both}}]
         set bare [jid norm [jid bare $from]]
-        set me [jid norm [jid bare [$client cget -jid]]]
+        set me [$client bare]
         if {$bare eq $me} { return 1 }
         if {[$self IsRoom $bare]} {
             set bare [$self RoomSenderJid $from $occId]
@@ -835,13 +829,10 @@ tacky::type tacky_file {
     # -- trusted senders (since 1.3.0-beta6) ------------------------------
     #
     # The people whose files come by themselves as a contact's do, without
-    # being on the roster (the user, 2026-11-22: "we should have an option
-    # to whitelist a sender (basically we can virtually add them to
-    # contacts)"): "treat as a contact for auto-download", so they follow
+    # being on the roster: "treat as a contact for auto-download", so they follow
     # attachment_autofetch and attachment_autofetch_stickers exactly as a
     # contact does -- `never` refuses them too, the host and size rules
-    # apply. This is per sender, not per server: no host list comes back
-    # (the user, 2026-10-27).
+    # apply. This is per sender, not per server: there is no host list.
     #
     # An entry is the person's bare JID ({jid J}) wherever the JID is
     # known: a 1:1 stranger, or a room's occupant whose real JID the room
@@ -1111,11 +1102,9 @@ tacky::type tacky_file {
 
     # Why an automatic fetch of $url sent by $from is not made, "" when it
     # is. "never" refuses all. Otherwise the sender must be one the policy
-    # admits -- under `contacts` a mutual contact (since 1.2.5), ourselves,
-    # a room's occupant the room shows to be one of those, or a trusted
-    # sender (AdmitsSender, since 1.3.0-beta6); under `anyone` any sender --
-    # wherever the url is (the user, 2026-10-27: "strangers never
-    # auto-download"; until then a url on our own server came from anyone),
+    # admits -- under `contacts` a mutual contact, ourselves, a room's
+    # occupant the room shows to be one of those, or a trusted sender
+    # (AdmitsSender); under `anyone` any sender -- wherever the url is,
     # and the url's host our own server's (the account's domain or a
     # subdomain: the upload service, a gateway such as tg.example.org)
     # unless `attachment_autofetch_foreign` allows any.
@@ -1144,8 +1133,7 @@ tacky::type tacky_file {
     # our own server is followed as the fetch began; one beyond it only
     # under `attachment_autofetch_foreign`, and then public-only from there
     # on (tacky/http's `public` answer), so our own server's redirect
-    # cannot carry an automatic fetch to this machine or the LAN (audit
-    # delta D1, 2026-10-27).
+    # cannot carry an automatic fetch to this machine or the LAN.
     method AutofetchHop {url} {
         if {[$self OwnHost $url]} { return 1 }
         if {[$self AutofetchHostAllowed $url]} { return public }
@@ -1298,7 +1286,7 @@ tacky::type tacky_file {
             # Only a Matrix chat's sender has its files fetched through the
             # account's Matrix gateway by themselves: an mxc:// in any other
             # chat would have the gateway fetch from a homeserver the sender
-            # chose (the review's B-L3). A download the user asks for goes.
+            # chose. A download the user asks for goes.
             if {$opts(-auto) && !([$client has matrix]
                     && ![catch {$client matrix IsMatrix $opts(-from)} m] && $m)} {
                 $self Terminal $id idle autofetch-blocked
@@ -1397,11 +1385,10 @@ tacky::type tacky_file {
     # public-only too (transfer.tcl -public: https, no address of this
     # device or a private network, every redirect hop the same, never
     # through a proxy), so a contact's share cannot make the client GET
-    # http://127.0.0.1:PORT/... or probe the LAN on arrival (audit M5,
-    # 2026-10-27). Our own server may be on a LAN or this machine (a
-    # self-hosted or test server) and is the one host trusted for it; a
-    # redirect from it to any other host makes the rest of the fetch
-    # public-only (AutofetchHop, audit delta D1). The
+    # http://127.0.0.1:PORT/... or probe the LAN on arrival. Our own server
+    # may be on a LAN or this machine (a self-hosted or test server) and is
+    # the one host trusted for it; a redirect from it to any other host
+    # makes the rest of the fetch public-only (AutofetchHop). The
     # user's own tap is not gated: it may fetch what it names, plain http
     # and private addresses included, as a browser would.
     method StartFetch {id full} {
@@ -1515,8 +1502,8 @@ tacky::type tacky_file {
     }
 
     # The user asked for a file an automatic fetch is already getting: the
-    # fetch becomes the user's, with no size cap and no foreign-host rule
-    # (the audit of 2026-10-08, N13). The backend was given those gates with
+    # fetch becomes the user's, with no size cap and no foreign-host rule.
+    # The backend was given those gates with
     # the request, so the request is withdrawn silently and made again under
     # the same transfer id; the host sees one transfer start over.
     method LiftAutofetch {id} {
@@ -1579,10 +1566,9 @@ tacky::type tacky_file {
             jlog inform "download of [log_url [dict get $Transfers($id) url]] answered by\
                 [attachment_url_host $answered]"
         }
-        # The bytes are judged before anything is kept (the audit of
-        # 2026-09-30): an OMEMO share's GCM tag in either at-rest mode -- on
-        # the fly the ciphertext used to be filed unchecked and fail each
-        # later `read` -- and the hash its share advertised (XEP-0300 in the
+        # The bytes are judged before anything is kept: an OMEMO share's GCM
+        # tag in either at-rest mode, and the hash its share advertised
+        # (XEP-0300 in the
         # XEP-0446 or XEP-0385 metadata, ExpectHashes), of the plaintext. A
         # file that fails either is refused, the .part deleted (Terminal).
         # An OMEMO share is read whole once, as the decrypt needs it; a plain
@@ -1647,7 +1633,7 @@ tacky::type tacky_file {
             $self Finish $id $full
             return
         }
-        # A XEP-0448 aes-256-cbc-pkcs7 file (aescbc://, since 1.2.5): opened
+        # A XEP-0448 aes-256-cbc-pkcs7 file (aescbc://): opened
         # in memory, and kept only when a hash its share advertised matches
         # the plaintext -- CBC has no tag, so the hash is all that tells the
         # file from bytes a server flipped. Any sender's record judges it:
@@ -1693,8 +1679,8 @@ tacky::type tacky_file {
             }
         } elseif {$mediakey ne ""} {
             # Opened a piece at a time into a plaintext file beside the
-            # .part, never whole in memory (media_decrypt_file: a 720 MB
-            # share, the r12 round), and the hash checked over that file.
+            # .part, never whole in memory (media_decrypt_file), and the hash
+            # checked over that file.
             if {[catch {::tacky::omemo::media_decrypt_file $mediakey \
                     [dict get $Transfers($id) mediaiv] $full.part $full.plain} why]} {
                 $self Terminal $id failed "decrypt: $why"
@@ -1753,8 +1739,8 @@ tacky::type tacky_file {
     # metadata, message.tcl's ParseMessage), kept under the url's hash beside
     # the key row, per sender, and checked against the plaintext when the
     # download lands (HashVerdict). Anyone can repeat a url, so one sender's
-    # hashes never judge another's share: a stranger who names a url with a
-    # bogus hash used to make its download refuse for good. Two shares of
+    # hashes never judge another's share: else a stranger who names a url
+    # with a bogus hash would make its download refuse for good. Two shares of
     # one sender that disagree make the download refuse (hash_check wants
     # every hash we can compute to match). A `p2p:` url is the direct
     # transfer's to check (jinglefile.tcl) and is not recorded.
@@ -1846,9 +1832,8 @@ tacky::type tacky_file {
     # when it is named; with none named, only the hashes recorded with no
     # sender (a record from before they were kept per sender, or a share
     # whose sender was not given), the share's own as far as we know. Any
-    # other sender's are not the share's: a stranger's bogus hash used to
-    # refuse a hash-less share downloaded without -from (the 2026-10-02
-    # audit), so those leave the download unverified rather than blocked.
+    # other sender's are not the share's, so those leave the download
+    # unverified rather than blocked.
     method JudgingHashes {recs from} {
         if {$from eq ""} { return [dict getdef $recs "" {}] }
         set k [$self HashSender $recs $from]
@@ -2094,8 +2079,8 @@ tacky::type tacky_file {
     # the flag). A file that cannot be settled now is left to Settle.
     #
     # The walk runs in steps on the event loop (SweepStep), a few files at a
-    # time: a large cache sealed or unsealed in one go blocked the client's
-    # construction at the first start after an upgrade, or the `setting set`
+    # time: a large cache sealed or unsealed in one go would block the
+    # client's construction at the first start after an upgrade, or the `setting set`
     # that flipped the mode (an ANR, or an OOM, on a phone). The flag is
     # cleared when a walk starts and set only when a sealing walk has been
     # through every file, so a process killed half way walks again on its
@@ -2118,7 +2103,7 @@ tacky::type tacky_file {
             }
             # An unsealing walk a restart cut short (the setting turned on,
             # the process gone before the last file): the key rows left say
-            # what it had still to do, and it walks again. Since 1.2.0.
+            # what it had still to do, and it walks again.
             if {[llength [$store module_prefix $acc attachment_key]]} {
                 $self SweepStart unseal
             }
@@ -2447,8 +2432,7 @@ tacky::type tacky_file {
     # The plaintext written to -to as ReadPlain reads it, but a piece at a
     # time: a plain file copied, a sealed one decrypted as it is read
     # (media_decrypt_file), so a file of hundreds of megabytes is never held
-    # whole -- the host's Save of a 720 MB file goes through here (the r12
-    # round, forge #112). Through a .part and a rename, as write_file_atomic.
+    # whole. Through a .part and a rename, as write_file_atomic.
     tackymethod export {args} {
         array set opts {-url "" -path "" -to ""}
         array set opts $args
@@ -2615,12 +2599,12 @@ tacky::type tacky_file {
 
         set id [$self NewTransfer upload "" $id]
         # -onerror hears why a failed upload failed (Terminal's words);
-        # without it -command hears "" as before.
+        # without it -command hears "".
         $self AddWaiter $id $cmd $opts(-onerror)
         # Named on every <Update>, the failure below's included: a host
         # tells by it which of its files is gone.
         dict set Transfers($id) localpath $path
-        # -hide (since 1.3.0): how much of an encrypted file's name and
+        # -hide: how much of an encrypted file's name and
         # type its slot hides (upload_hidden_slot): 1 both, `name` the name
         # alone (the extension and the type kept), 0 nothing; unset is 1.
         # `message` says which (UploadHide).
@@ -2645,9 +2629,8 @@ tacky::type tacky_file {
         # A plain file's slot asks for its own name and type: the url keeps
         # the filename (its extension drives a reader's kind detection), and
         # the server serves the type it was told. The name is the user's
-        # (-name, since 1.2.14): a host keeps the bytes under a name of its
-        # own -- the app's shell one of ASCII only -- and the url went out
-        # with that one (#39). An encrypted file's slot names neither
+        # (-name): a host keeps the bytes under a name of its own -- the app's
+        # shell one of ASCII only. An encrypted file's slot names neither
         # (OnServiceForUpload, upload_hidden_slot) unless -hide says 0: its
         # name and type travel only inside the encrypted message.
         set name [attachment_file_name $opts(-name)]
@@ -2677,10 +2660,10 @@ tacky::type tacky_file {
     # Upload $id to the account's own service: discovery, the service's
     # limit against the size that goes up (AES-GCM's 16-byte tag added
     # when $encrypt says), then the file encrypted, the slot and the PUT.
-    # The limit before the encryption (H-3 of the tackygram 0.5 audit): a
-    # file for a gateway's chat skips message's pre-check, and its way to
-    # this service (the gateway giving no slot, a failed PUT) encrypted a
-    # file of gigabytes to a temp copy only for the limit to refuse it.
+    # The limit before the encryption: a file for a gateway's chat skips
+    # message's pre-check, and its way to this service (the gateway giving
+    # no slot, a failed PUT) would otherwise encrypt a file of gigabytes to
+    # a temp copy only for the limit to refuse it.
     method UploadOwn {id path name mime encrypt personal} {
         if {![file isfile $path] || ![file readable $path]} {
             $self Terminal $id failed "file not readable"
@@ -2769,7 +2752,7 @@ tacky::type tacky_file {
     }
 
     # Whether a gateway's slot may go to a PUT this module cannot hold to
-    # the public internet (A1-L17 of the tackygram 0.5 audit): the host's
+    # the public internet: the
     # transfer backend, or a host that PUTs itself (`message upload_slot`).
     # Its host must be the gateway's domain or below, the registrable
     # domain the gateway's is under (telegram.example.org's links on
@@ -2832,11 +2815,10 @@ tacky::type tacky_file {
     # is the session's shared answer (disco ask), asked once.
     #
     # The gateway's own domain must say it is one first (an identity of
-    # category gateway in its disco#info, as schedule.tcl's Trusted asks
-    # since the audit of 2026-10-26): a subscribed bare-domain item alone
-    # is any service the user ever subscribed to, and its users' files are
-    # not to go up in the clear because of it (R1-24 of the gateway
-    # review). Both answers are the session's shared ones (disco ask).
+    # category gateway in its disco#info, as schedule.tcl's Trusted asks):
+    # a subscribed bare-domain item alone is any service the user ever
+    # subscribed to, and its users' files are not to go up in the clear
+    # because of it. Both answers are the session's shared ones (disco ask).
     method GatewayService {peer cmd} {
         if {![$self AtGateway $peer]} {
             {*}$cmd "" 0
@@ -2873,8 +2855,8 @@ tacky::type tacky_file {
 
     # Encrypt $path to a temp ciphertext file under the cache dir. Returns
     # {ciphertextPath key iv}; Terminal cleans up the temp.
-    # A piece at a time (media_encrypt_file), never the file whole (the r12
-    # round, forge #113); a fresh key and iv for each file.
+    # A piece at a time (media_encrypt_file), never the file whole; a fresh
+    # key and iv for each file.
     method EncryptToTemp {path} {
         set key [::tacky::omemo::random 32]
         set iv [::tacky::omemo::random 12]
@@ -2915,7 +2897,7 @@ tacky::type tacky_file {
             $self Watch $id
         }
         # The slot of an encrypted file names neither its name nor its
-        # type (since 1.3.0, -hide 1): the server, and anyone who sees the
+        # type (-hide 1): the server, and anyone who sees the
         # url, learns only that some file of this size went up; with -hide
         # `name` its kind too (the extension and the type).
         set hide [dict getdef $Transfers($id) hide 1]
@@ -2967,7 +2949,7 @@ tacky::type tacky_file {
         # The upload's same-origin redirect rule (ROBOTS.md, as http.tcl's
         # host-made uploads have it): the PUT carries the file, and a slot
         # service redirecting it to another origin would hand a plain share
-        # to a host the user never chose (the audit of 2026-10-08, S7).
+        # to a host the user never chose.
         dict set Transfers($id) puturl $putUrl
         dict set Transfers($id) phase put
         if {[catch {
@@ -2985,14 +2967,14 @@ tacky::type tacky_file {
         }
     }
 
-    # A PUT to a gateway's slot that failed (M18 of the gateway
-    # review: a front before the gateway that takes no body that big, or
+    # A PUT to a gateway's slot that failed (a front before the gateway
+    # that takes no body that big, or
     # the gateway down) is tried once more through the account's own
     # service, under the rule that service has for the chat: encrypted
     # as the caller's -encrypt says (file_never_plain, an OMEMO chat),
     # never the gateway's plain exception. 1 when that upload started.
     #
-    # Not for a transfer being ended (M-2 of the tackygram 0.5 audit): a
+    # Not for a transfer being ended: a
     # cancel's or a shutdown's Abort cancels the PUT, whose completion
     # comes here inside Abort, which ends the transfer right after; the
     # stall Abort takes this way itself, before anything is ended.
@@ -3140,7 +3122,7 @@ tacky::type tacky_file {
     # A gateway's slot for a host that PUTs itself ($gateway the service):
     # one on a host of neither the gateway's domain nor ours is refused
     # (GatewayPutHostOk), the host's own PUT being no public-only one.
-    # `content_type` (since 1.3.0) is the type the slot was asked for,
+    # `content_type` is the type the slot was asked for,
     # the Content-Type the host's PUT states: an encrypted file's slot
     # asks application/octet-stream (`message upload_slot`), not the
     # file's own type.
@@ -3216,10 +3198,8 @@ tacky::type tacky_file {
         }
         # The kept copy is the storage service's (docs/protocol/storage-0.md
         # §6): https only, on a host of the storage service's domain, the
-        # upload service's or the account's own, since 1.2.10. Before, an
-        # answer naming any other host was taken, and an aesgcm:// file's
-        # key put on it (interop #29 wave 3, storage-2), and a plain
-        # http:// answer for a plain file too.
+        # upload service's or the account's own, so an aesgcm:// file's key
+        # is never put on another host, nor a plain file on http://.
         if {![string match -nocase https://* $newUrl]} {
             $self SlotFailed $ecb "keep answered with a url that is not https"
             return
@@ -3360,10 +3340,10 @@ tacky::type tacky_file {
 
     method OnDiscoItems {stanza} {
         # No answer (the IQ's own deadline, a refusal): the domain itself
-        # is still asked (RV26 L11: an upload service on the VirtualHost
-        # needs no item), but what is not found is not kept for the session
-        # -- a timeout read as "no items" used to fail every upload "no
-        # upload service" until the next reconnect. The waiters hear "" and
+        # is still asked (an upload service on the VirtualHost needs no item),
+        # but what is not found is not kept for the session: a timeout read as
+        # "no items" would fail every upload "no upload service" until the
+        # next reconnect. The waiters hear "" and
         # say why (OnDomainInfo).
         if {[xsearch $stanza -get @type] eq "error"} {
             set ProbeError [dict get [stanza_error $stanza] condition]
@@ -3375,8 +3355,8 @@ tacky::type tacky_file {
         }
         # The account's domain is probed first: Prosody's
         # mod_http_file_share (and other servers' upload modules) may sit on
-        # the VirtualHost itself, which no disco#items lists (PA2 M7 of
-        # 2026-11-20; Conversations, Gajim and Fluux read it too).
+        # the VirtualHost itself, which no disco#items lists (Conversations,
+        # Gajim and Fluux read it too).
         set domain [jid domain [$client cget -jid]]
         set items [list [jid norm $domain]]
         xsearch $stanza query item -script it {
@@ -3418,8 +3398,8 @@ tacky::type tacky_file {
     # A gateway (identity category gateway) is never the account's own
     # service, whatever it advertises: one that serves XEP-0363 takes
     # uploads for its own users' chats only, and the server lists it among
-    # its items like any component (since 1.2.11; a gateway may advertise
-    # uploads on its users' JIDs alone, not its domain, but another may not).
+    # its items like any component (a gateway may advertise uploads on its
+    # users' JIDs alone, not its domain, but another may not).
     method OnDiscoInfo {jidProbed rest stanza} {
         $self Consider $jidProbed $stanza
         $self ProbeNext $rest
@@ -3553,8 +3533,7 @@ tacky::type tacky_file {
     # of its own) and hands it back with `set_thumbnail`, so that the next
     # time the chat is opened, this run or the next, the row draws from
     # `get_thumbnail` without decoding the original again, or fetching it
-    # at all (the user, 2026-10-02: "previews generated each time we load
-    # chat"). They are kept as module state `thumbnail` under the source's
+    # at all. They are kept as module state `thumbnail` under the source's
     # hash, in the account's store: a store encrypted at rest keeps them
     # encrypted, `storage lock` closes them with the rest, and nothing
     # derived from a picture is written beside the attachments (a scaled
@@ -3770,7 +3749,7 @@ proc attachment_url_hash {url} {
 # The only thumbnails Tacky handles. A host draws its own from a file already
 # downloaded (the bytes `file read` hands it); one that arrives inside the
 # message saves the download -- a picture draws before any
-# HTTP request exists, so the autofetch policy no longer means a grey box for
+# HTTP request exists, so the autofetch policy does not mean a grey box for
 # anyone outside the roster, and nothing tells the sender's chosen host our
 # address just because a message was rendered.
 #
@@ -3815,9 +3794,9 @@ proc thumb_data_uri {mime b64} {
 # The inverse: {mime base64} out of a `data:` URI, or {} if it is not one we
 # made. What goes back on the wire as XEP-0231, so it is checked as strictly
 # on the way out as on the way in: the size cap too (a host's 70 KB
-# thumbnail made a 95 KB stanza; XEP-0264 5, interop C15). Never WebP on
-# the way out ($outgoing 1, since 1.3.0): Dino refuses a WebP `data:`
-# thumbnail and draws a bare download button (interop #34 M32), so a
+# thumbnail would make a 95 KB stanza; XEP-0264 5). Never WebP on
+# the way out ($outgoing 1): Dino refuses a WebP `data:`
+# thumbnail and draws a bare download button, so a
 # thumbnail sent to others is JPEG, PNG or GIF, and a WebP one (a host's,
 # or one a forward carries on) goes as none; Tacky decodes no picture to
 # convert it. $outgoing 0 is a received description's check (linkmeta),
@@ -3835,9 +3814,8 @@ proc thumb_data_parts {uri {outgoing 1}} {
 # A URL as a log line may show it: its scheme and host (and port), with
 # `/…` for whatever followed. An upload's GET URL, a gateway's media link
 # (a signed token valid for a year), a storage URL: their path is the
-# capability, and testers attach their logs to public issues (L-20 of the
-# tackygram 0.5 audit; until 1.2.14 only an aesgcm:// fragment, the file's
-# key, was blanked). Anything that is no URL is `<url>`.
+# capability, and testers attach their logs to public issues. Anything
+# that is no URL is `<url>`.
 proc log_url {url} {
     if {![regexp {^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)(.*)$} $url -> scheme auth rest]} {
         return <url>
@@ -3856,7 +3834,7 @@ proc is_aesgcm_url {url} {
 }
 
 # A XEP-0448 aes-256-cbc-pkcs7 source (Kaidan's, QXmpp's) as a url of our
-# own (since 1.2.5): `aescbc://` and the https source's host and path, the
+# own: `aescbc://` and the https source's host and path, the
 # fragment hex(iv) || hex(key), a 16-byte iv and a 32-byte key, 96 digits in
 # all. It is fetched as https://, opened whole (CBC with PKCS #7 padding)
 # and kept only when a hash its share advertised matches the plaintext, CBC
@@ -3945,8 +3923,8 @@ proc aesgcm_url {httpsUrl iv key} {
 # one or the fragment is malformed: the fragment is hex, the key its last 64
 # digits (32 bytes), the iv the 24 (12 bytes, XEP-0454) or 32 (16 bytes,
 # older senders) before them; or, 56 digits in all, a 12-byte iv and a
-# 16-byte key, the form a XEP-0448 aes-128-gcm source takes here (esfs_url;
-# since 1.2.0). Anything else -- another length, a digit that is not hex --
+# 16-byte key, the form a XEP-0448 aes-128-gcm source takes here
+# (esfs_url). Anything else -- another length, a digit that is not hex --
 # is not an aesgcm url. The url is a peer's: the check is here so no caller
 # decodes it first.
 proc aesgcm_parse {url} {
@@ -3971,9 +3949,9 @@ proc aesgcm_parse {url} {
 # ciphertext, a 12-byte iv (16 accepted) -- under a different envelope: the
 # key and iv are base64 children here and a hex fragment there, so the one
 # conversion is all that separates them. AES-128-GCM (a 16-byte key and a
-# 12-byte iv, since 1.2.0) is the same with a shorter key, which the
+# 12-byte iv) is the same with a shorter key, which the
 # aesgcm:// form carries as its 56-digit fragment (aesgcm_parse).
-# AES-256-CBC with PKCS #7 (aes-256-cbc-pkcs7, since 1.2.5) is the aescbc://
+# AES-256-CBC with PKCS #7 (aes-256-cbc-pkcs7) is the aescbc://
 # url of ours (aescbc_parse): a 32-byte key and a 16-byte iv, or the 32-byte
 # one Kaidan 0.16 (QXmpp 1.17) sends where XEP-0448 §4 says 128 bits, of
 # which the first 16 bytes are the iv its files decrypt under. "" when the
@@ -4047,8 +4025,7 @@ proc hash_file_digest {algo path} {
 # The functions this build computes, by their text names: the MUST and
 # SHOULD ones of XEP-0414 §5 (which XEP-0300 §4 defers to) that
 # tacky::crypto::digest has, sha-256 first, the one every peer speaks and
-# the one we send; since 1.3.0 BLAKE2b-256 and -512 too (before, a share
-# hashed only in those was kept unverified). A peer's hash in any other
+# the one we send; BLAKE2b-256 and -512 too. A peer's hash in any other
 # function is one we cannot check, never one we trust.
 proc hash_algos {} {
     if {[llength [info commands ::tacky::crypto::digest]]} {
@@ -4189,9 +4166,9 @@ proc attachment_display_name {url} {
 
 # The filename at the end of a URL as its sender wrote it: an upload service
 # percent-encodes a name that is not ASCII (Prosody and ejabberd both do), so
-# a share with no <file><name/> of its own showed "%D0%A4%D0%BE.jpg". Decoded
-# when the escapes are UTF-8, then made safe to show as any name is; left as
-# it is otherwise (since 1.2.14).
+# a share with no <file><name/> of its own would show "%D0%A4%D0%BE.jpg".
+# Decoded when the escapes are UTF-8, then made safe to show as any
+# name is; left as it is otherwise.
 proc attachment_url_name {url} {
     set raw [attachment_basename $url]
     if {[string first % $raw] >= 0 && [regexp {^[\x21-\x7e]*$} $raw]} {
@@ -4210,13 +4187,13 @@ proc attachment_url_name {url} {
     return [attachment_display_name $raw]
 }
 
-# A filename a user chose, kept as it is -- letters of any script included
-# (forge #39: a Cyrillic name went out as one underscore a letter) -- with
+# A filename a user chose, kept as it is -- letters of any script
+# included -- with
 # only what is unsafe in a name taken out: control and bidi characters
 # (attachment_display_name's), anything up to a path separator, leading dots
 # (no "..", no hidden file), and the bytes past $max of UTF-8, cut on a
 # character boundary from the stem so the extension stays. "" when nothing
-# is left (since 1.2.14).
+# is left.
 proc attachment_file_name {name {max 240}} {
     regsub -all {[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]} $name "" name
     set name [lindex [split $name "/\\"] end]
@@ -4240,8 +4217,7 @@ proc attachment_kind {nameOrUrl} {
 }
 
 # The {name type} an encrypted file's upload slot asks for (XEP-0363
-# filename and content-type; since 1.3.0, the user's rulings of
-# 2026-11-27, interop #39 section 11). $how 1: 16 random hex digits with no
+# filename and content-type). $how 1: 16 random hex digits with no
 # extension, and application/octet-stream -- for a message OMEMO 2 alone or
 # MLS seals, whose envelope carries the real name, type and size (XEP-0446).
 # $how `name`: the random digits with the extension of $name (lowercased,
@@ -4249,8 +4225,7 @@ proc attachment_kind {nameOrUrl} {
 # when empty) -- for a message a device reads under OMEMO 0.3, which seals
 # the body alone, so its readers have only the url: Conversations and Gajim
 # tell a picture by the url's extension and the type served. The server
-# then learns the file's kind, never its name. Until 1.3.0 the slot named
-# the file's own name and type.
+# then learns the file's kind, never its name.
 proc upload_hidden_slot {{how 1} {name ""} {mime ""}} {
     set hex ""
     foreach rng {::tacky::crypto::random ::tacky::omemo::random} {

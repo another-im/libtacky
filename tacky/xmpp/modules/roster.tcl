@@ -199,7 +199,7 @@ tacky::type tacky_roster {
     # The timer of a get held for the server's own features (OnReady), "".
     variable FeaturesWait ""
     # 1 when an interruption cut that wait short: the get is owed to the
-    # resumed stream, which no <Ready> announces (RV26 L6).
+    # resumed stream, which no <Ready> announces.
     variable Owed 0
     # How long a get at Ready waits for the server's own post-auth features
     # when they may still be coming (PostAuthFeaturesUnknown).
@@ -231,13 +231,13 @@ tacky::type tacky_roster {
     # before authentication, which the session carries: StreamHas knows at
     # once). Where it cannot know yet, the get waits for those features, up
     # to FEATURES_WAIT_MS, and then goes with `ver` when they name
-    # versioning: a get sent at once without it fetched, cleared and
-    # re-announced the whole roster on every Prosody login, and one with it
-    # went to a server that may not version (until 2026-11-20, PA2 L8).
+    # versioning: a get sent at once without it would fetch, clear and
+    # re-announce the whole roster on every Prosody login, and one with it
+    # would go to a server that may not version.
     method OnReady {args} {
         $self StopWaiting
         set Owed 0
-        # An anonymous account has no roster to read (since 1.3.0-rc1).
+        # An anonymous account has no roster to read.
         if {![catch {$client anonymous} anon] && $anon} return
         if {[$self StreamHas urn:xmpp:features:rosterver] || ![$self PostAuthFeaturesUnknown]} {
             $self request
@@ -499,16 +499,12 @@ tacky::type tacky_roster {
     # will not take the answer) publishes roster:<Unavailable> on the bus
     # (bus only: nothing changed for a host to reread): a module waiting for
     # this session's roster (pubsub's held -contacts events) stops waiting
-    # and judges by the stored one, which is all there is (the audit of
-    # 2026-10-08, S11).
+    # and judges by the stored one, which is all there is.
     method OnResult {annotated command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             $client bus publish roster:<Unavailable>
             if {$onerror ne ""} {
-                set err [stanza_error $stanza]
-                set text [dict get $err text]
-                if {$text eq ""} { set text [dict get $err condition] }
-                {*}$onerror "Could not fetch the roster: $text"
+                {*}$onerror "Could not fetch the roster: [stanza_error_text $stanza]"
             }
             return
         }
@@ -639,9 +635,8 @@ tacky::type tacky_roster {
     # The subscribe stanza, with what the other side's request card shows:
     # our nick (XEP-0172 §4.1: a subscription request SHOULD carry it) and
     # a line of text, when given. -nick left empty is our own nick, the
-    # published one, else our vCard's NICKNAME (PA2 M8 of
-    # 2026-11-20: the request showed a bare address in Conversations, Gajim
-    # and Dino, which cannot read our PEP nick before approving). Only a
+    # published one, else our vCard's NICKNAME (Conversations, Gajim and
+    # Dino cannot read our PEP nick before approving). Only a
     # subscribe carries it, never a broadcast presence (§4.4 MUST NOT).
     # -preauth adds the XEP-0379 token.
     method SubscribeStanza {jid args} {
@@ -658,7 +653,7 @@ tacky::type tacky_roster {
     # The nick we go by: our published PEP nick, else our vCard NICKNAME,
     # else "".
     method OwnNick {} {
-        set own [jid norm [jid bare [$client cget -jid]]]
+        set own [$client bare]
         if {[catch {$client nick get -jid $own} nick]} { set nick "" }
         if {[string trim $nick] eq "" && [catch {$client vcard nick} nick]} { set nick "" }
         string trim $nick
@@ -669,8 +664,8 @@ tacky::type tacky_roster {
         $client write [$self SubscribeStanza $jid {*}[dict remove $args -jid -acc]]
     }
 
-    # Accepting a request is one action (since 1.2.22, the user's report of
-    # 2026-11-18; docs.modernxmpp.org, as Conversations and Dino do): we
+    # Accepting a request is one action (since 1.2.22; docs.modernxmpp.org,
+    # as Conversations and Dino do): we
     # let them see us, and ask to see them back unless we already do or
     # have asked (RFC 6121 3.1), so the subscription ends at both with no
     # second question on either side -- their client answers our subscribe
@@ -700,7 +695,7 @@ tacky::type tacky_roster {
 
     # -- Subscription notices (since 1.2.22) ---------------------------------
     #
-    # The user's ruling of 2026-11-18: a contact request is a row of the
+    # A contact request is a row of the
     # chat, not a pseudo-row that goes once answered, so the chat stays with
     # the request in its history. Notices (message.tcl "Notices") of type
     #   subscription_request  {status S nick N}: their request, asked of the
@@ -763,7 +758,7 @@ tacky::type tacky_roster {
     }
 
     # Whether a subscribe from $bare is one we expect, answered here
-    # without a question (since 1.2.22): we have their presence or asked
+    # without a question: we have their presence or asked
     # for it (subscription to or both, ask="subscribe"), or pre-approved
     # them (approved='true', which a server that holds pre-approvals
     # answers itself and should not deliver at all). Someone the account
@@ -857,8 +852,8 @@ tacky::type tacky_roster {
             set token [xsearch $stanza preauth -ns urn:xmpp:pars:0 -get @token]
             set room [$self RoomAsks $bare]
             if {$room ne ""} {
-                # A room or channel we are in is no person (lane SR,
-                # 2026-11-27): never a contact request, nor its notice. A MUX
+                # A room or channel we are in is no person: never a contact
+                # request, nor its notice. A MUX
                 # one is approved unasked (RFC 6121 3.1.3: it ends the
                 # server's pending request, else repeated at every sign-in),
                 # a plain MUC room left unanswered.
@@ -882,16 +877,16 @@ tacky::type tacky_roster {
             } elseif {[$self ExpectsAsk $bare]} {
                 # Asked back by someone we asked first (or see, or
                 # pre-approved): the other half of a contact both sides
-                # want, answered without a second question (since 1.2.22).
+                # want, answered without a second question.
                 set preauth asked
                 $self Grant $bare
             } elseif {[$self TransportAsks $bare]} {
                 # A subscribed transport's user (XEP-0100): approved without a
                 # question only once the domain says it is a gateway (disco
                 # identity category gateway), which a plain server we happen
-                # to be subscribed to does not (the audit of 2026-10-23:
-                # otherwise anyone on that server became a contact, and a
-                # contact's file offer is fetched unasked). Asked as usual
+                # to be subscribed to does not (otherwise anyone on that server
+                # would become a contact, and a contact's file offer is fetched
+                # unasked). Asked as usual
                 # when it is not, or does not answer.
                 set domain [string range $bare [expr {[string first @ $bare] + 1}] end]
                 $self IfGateway $domain \
@@ -995,8 +990,8 @@ tacky::type tacky_roster {
     variable AskedAt -array {}
     typevariable SubscribeRepeatMs 60000
     # Entries kept before the map is pruned. Subscribes come from any JID,
-    # and an entry used to stay until that JID was answered or wrote again
-    # (the audit of 2026-10-08, S27). Past this many, the ones whose window
+    # and an entry would stay until that JID was answered or wrote again.
+    # Past this many, the ones whose window
     # has passed go, and if the flood is still inside its window only the
     # newest half stay: a forgotten one is at worst one repeated question.
     # 1024 is far past the requests a transport repeats at a login.
@@ -1244,9 +1239,8 @@ tacky::type tacky_roster {
 
     method OnLastActivity {command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
-            set err [stanza_error $stanza]
-            set text [dict get $err text]
-            if {$text eq ""} { set text "The entity did not say when it was last seen ([dict get $err condition])" }
+            set text [stanza_error_text $stanza -cond 1 \
+                -or "The entity did not say when it was last seen"]
             if {$onerror ne ""} { {*}$onerror $text }
             return
         }

@@ -2,7 +2,7 @@
 //! of unlocking it, in a JSON file beside the database -- and the primitives
 //! that file and the sealed backup are made of.
 //!
-//! This is `tacky-storage/src/keyring.rs` on its own (2026-09-29):
+//! This is `tacky-storage/src/keyring.rs` on its own:
 //! the storage crate is gone, the host owns SQLite, and what
 //! Rust keeps is the one piece that has to be the same on every host and
 //! must not be re-implemented in one -- Argon2id
@@ -79,11 +79,10 @@ pub const NONCE_LEN: usize = keyring::NONCE_LEN;
 /// [`Argon2Params::MAX_P`], or below what argon2 itself accepts (`t >= 1`,
 /// `p >= 1`, 8 KiB per lane) -- and for a salt argon2 refuses (shorter than
 /// 8 bytes). Never a key of zeros: a parameter set that derives nothing is
-/// an error, not a default (review 2026-09-25, M1).
+/// an error, not a default.
 ///
 /// The key comes back in [`zeroize::Zeroizing`], wiped when dropped: it is a
-/// KEK. Until 2026-10-07 this returned the bare array, a copy out of the
-/// wrapper the derivation fills (review of tacky-keyring, S3).
+/// KEK.
 pub fn argon2id(secret: &[u8], salt: &[u8], m_kib: u32, t: u32, p: u32) -> Result<zeroize::Zeroizing<[u8; 32]>> {
     let params = Argon2Params { m_kib, t, p }.checked().map_err(KeyringError::Arg)?;
     keyring::argon2id(secret, salt, params)
@@ -98,9 +97,7 @@ pub fn seal(key: &[u8; 32], nonce: &[u8; NONCE_LEN], aad: &[u8], plain: &[u8]) -
 }
 
 /// The inverse of [`seal`]. The plaintext comes back in
-/// [`zeroize::Zeroizing`], wiped when dropped, as the AEAD hands it over;
-/// until 2026-10-07 it was copied out into a plain `Vec` (review of
-/// tacky-keyring, S3).
+/// [`zeroize::Zeroizing`], wiped when dropped, as the AEAD hands it over.
 ///
 /// # Errors
 ///
@@ -152,8 +149,7 @@ mod tests {
     /// draft-irtf-cfrg-xchacha-03, appendix A.3.1: AEAD_XCHACHA20_POLY1305
     /// with its key, 24-byte nonce, associated data and the sunscreen
     /// plaintext, the ciphertext and tag the draft gives -- the AEAD every
-    /// slot and the sealed backup are made with (review of tacky-crypto and
-    /// tacky-keyring, 2026-10-07: the crate had no AEAD known answer).
+    /// slot and the sealed backup are made with.
     #[test]
     fn xchacha20_poly1305_draft_a_3_1() {
         let hex = |s: &str| -> Vec<u8> { (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect() };
@@ -203,7 +199,7 @@ mod tests {
         assert!(matches!(argon2id(b"x", b"short", 256, 1, 1), Err(KeyringError::Arg(_))));
     }
 
-    /// Review of tacky-keyring, S3: what the root functions hand back is a
+    /// What the root functions hand back is a
     /// key or a plaintext, so it comes in a wrapper that zeroes it when
     /// dropped (the bindings, tacky-core's ABI, keep it in one). The types
     /// are the check, with what a wipe leaves: the crate forbids the unsafe

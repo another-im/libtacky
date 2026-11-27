@@ -88,12 +88,11 @@
 #      land (AES-256-IGE, in memory) and kept at rest as any OMEMO file is
 #      (file.tcl): by default sealed again under AES-256-GCM with a key of
 #      their own in the store's attachment_key, so a locked store is an
-#      unreadable file; plaintext only under keep_attachments_decrypted
-#      (the user's ruling of 2026-10-26; until then they were kept
-#      decrypted). No plaintext is written on the way.
+#      unreadable file; plaintext only under keep_attachments_decrypted.
+#      No plaintext is written on the way.
 #   9. Not in the browser build (client.tcl InitModules): its store does not
 #      outlive a reload, and a chat's key and counters must.
-#  10. No row of a chat is ever deleted here (the user's rule, 2026-10-25):
+#  10. No row of a chat is ever deleted here:
 #      a timer's end, the peer's DeleteMessages and our retract retract the
 #      row, what it said kept as its history (messagestore applyRetractAt,
 #      RetractByRid); the peer's FlushHistory, a history deleted with the
@@ -129,12 +128,12 @@ namespace eval ::tacky::xmpp::client::mtproto {
     variable MSGS_MAX 2048
     # The furthest a gateway's item seq may jump past the last one taken:
     # one far beyond it would make every later real item a "duplicate",
-    # answered and dropped (AUDIT 2026-10-25 #14).
+    # answered and dropped.
     variable SEQ_JUMP_MAX 1048576
     # How far behind the last one taken a gateway's item seq may fall and
     # still be a redelivery (an answer of ours that was lost): one further
     # back is a gateway whose counter started again (a restored store), and
-    # is taken rather than answered and dropped (AUDIT 2026-10-25 #14).
+    # is taken rather than answered and dropped.
     variable SEQ_RESET_GAP 256
     # The TTL values Telegram offers (seconds); any other non-negative value is
     # taken too.
@@ -232,14 +231,9 @@ proc ::tacky::xmpp::client::mtproto::media_name {media mime} {
     return file[expr {$ext eq "" ? ".bin" : $ext}]
 }
 
-proc ::tacky::xmpp::client::mtproto::is_url {url} {
-    string match -nocase mtproto:* $url
-}
-
 # An mtproto: url is mtproto:<file id>/<chat tag>/<name>, the tag the first
 # 16 hex digits of the chat JID's SHA-1 (chat_tag): two chats' files of one
-# Telegram id are two urls, two references, two cached files (AUDIT
-# 2026-10-25 #13).
+# Telegram id are two urls, two references, two cached files.
 proc ::tacky::xmpp::client::mtproto::chat_tag {jid} {
     package require sha1
     string range [sha1::sha1 [encoding convertto utf-8 $jid]] 0 15
@@ -272,7 +266,7 @@ tacky::type tacky_mtproto {
     variable Busy
     # chat JID -> 1 while this device's accept of the offer is in flight
     # (the dh-config, then the <accept>): a second accept is refused and
-    # only the answers of the one in flight act (AUDIT 2026-10-25 #4).
+    # only the answers of the one in flight act.
     variable Accepting
     # chat JID -> the typing word last sent (true/false).
     variable TypingSent
@@ -286,7 +280,7 @@ tacky::type tacky_mtproto {
     # 1 while the chats could not be read from the store (LoadChats): the
     # gateway's iqs are answered service-unavailable, which it retries,
     # never <not-owner/>, which would make it discard every chat on
-    # Telegram (AUDIT 2026-10-25 #15).
+    # Telegram.
     variable LoadFailed 0
 
     constructor args {
@@ -372,8 +366,7 @@ tacky::type tacky_mtproto {
             }
             # The engine's state checked as it comes back (versioned, every
             # key there): one that is not ends the chat here, as an abort
-            # would, rather than raising inside a delivery later (AUDIT
-            # 2026-10-25 #11).
+            # would, rather than raising inside a delivery later.
             if {[dict get $c engine] ne ""} {
                 set e [::tacky::xmpp::mtproto::restore [dict get $c engine]]
                 if {[dict get $e state] eq "ended" && [dict get $e reason] eq "state"} {
@@ -433,7 +426,7 @@ tacky::type tacky_mtproto {
     # this module for it, so nothing is ever sent to one in clear, a chat
     # another device owns included.
     #
-    # The shape alone is not enough (AUDIT 2026-10-25 #16): the bare JID
+    # The shape alone is not enough: the bare JID
     # must be a transport's user and no room we know (a room at a gateway's
     # domain whose occupant's nick is e2e-5 is a room's private chat), and
     # its domain must carry the feature: a domain whose disco#info said it
@@ -590,7 +583,7 @@ tacky::type tacky_mtproto {
 
     # An iq to the gateway; CMD hears {ok STANZA} or {error {cond app text}}.
     #
-    # What the iq says rests on state on disk first (AUDIT 2026-10-25 #1):
+    # What the iq says rests on state on disk first:
     # a <send>'s seq_out and the exchange state it spent, an <accept>'s
     # key. A failed commit rolled them back (Settle): nothing is sent, CMD
     # hears an internal-server-error, and what waited in the queues was
@@ -689,8 +682,7 @@ tacky::type tacky_mtproto {
             set payload [j send {*}$attrs {
                 j data -body $data
                 # No mime: the plaintext's type is inside the sealed media,
-                # and neither the gateway nor Telegram needs it in the clear
-                # (AUDIT 2026-10-25 #18).
+                # and neither the gateway nor Telegram needs it in the clear.
                 if {$f ne ""} {
                     j file -url [dict get $f url] -size [dict get $f size] \
                         -key_fingerprint [dict get $f key_fingerprint]
@@ -840,7 +832,7 @@ tacky::type tacky_mtproto {
             dict set Chats $jid gw_seq $seq
             $self Save $jid
         }
-        # Rule 4: the result says it is on disk (AUDIT 2026-10-25 #1).
+        # Rule 4: the result says it is on disk.
         $self SettleOrFail
         $client iq respond -for $stanza
     }
@@ -1122,8 +1114,7 @@ tacky::type tacky_mtproto {
         set db [$store db]
         # The chat in memory changes with the transaction or not at all: a
         # rolled-back delivery that left the new seq_in, random_id and
-        # gw_seq here would ack the gateway's redelivery without its row
-        # (AUDIT 2026-10-25 #8).
+        # gw_seq here would ack the gateway's redelivery without its row.
         set was [dict get $Chats $jid]
         try {
             $db transaction {
@@ -1322,7 +1313,7 @@ tacky::type tacky_mtproto {
             foreach k [lrange [dict keys $msgs] 0 [expr {[dict size $msgs] - $::tacky::xmpp::client::mtproto::MSGS_MAX - 1}]] {
                 # A self-destructing message is kept whether or not its
                 # timer has started: one not started yet (unread) still has
-                # to start it (Displayed, PeerRead) (AUDIT 2026-10-25 #19).
+                # to start it (Displayed, PeerRead).
                 if {[dict get $msgs $k ttl] == 0} { dict unset msgs $k }
             }
             dict set Chats $jid msgs $msgs
@@ -1433,8 +1424,7 @@ tacky::type tacky_mtproto {
     # The rows of these random_ids retracted here (rule 10: never deleted;
     # what they said kept as their history), as message retract retracts
     # any row (message Retract): under preserve_history 0 nothing is kept
-    # and the row's downloaded files go (AUDIT 2026-10-25 #7). Answers
-    # their stamps.
+    # and the row's downloaded files go. Answers their stamps.
     method RetractByRid {jid rids} {
         set gone {}
         foreach rid $rids {
@@ -1455,7 +1445,7 @@ tacky::type tacky_mtproto {
     # deleted (rule 10); the caller emits message <Cleared>. Under
     # preserve_history 0 the rows are deleted instead (clearChat), and the
     # chat's files go with them: each downloaded plaintext uncached and
-    # the references with their keys and IVs deleted (AUDIT 2026-10-25 #7).
+    # the references with their keys and IVs deleted.
     method ArchiveAll {jid} {
         set files {}
         if {![$client message messagestore preserving]} {
@@ -2151,7 +2141,7 @@ tacky::type tacky_mtproto {
     # The plaintext of the downloaded ciphertext at PART, in memory (AES-256-
     # IGE, cut to the plaintext's size): file.tcl keeps it at rest as the
     # mode says, sealed under GCM by default, so nothing decrypted is
-    # written here (AUDIT 2026-10-25 #7, the user's ruling of 2026-10-26).
+    # written here.
     method OpenFile {part key iv size} {
         set fh [open $part rb]
         try { set ct [read $fh] } finally { close $fh }
@@ -2191,7 +2181,7 @@ tacky::type tacky_mtproto {
     # The secret chat a gateway's nudge names, or "" for a message that is
     # none: only a non-groupchat message from a transport's user carries
     # one, so a contact or a room occupant cannot hide a message others
-    # see behind a <notice/> (AUDIT 2026-10-25 #17).
+    # see behind a <notice/>.
     method NoticeChat {stanza} {
         # The element first: the setting is a store read, and nearly no
         # message carries one (every archived result asks, message.tcl

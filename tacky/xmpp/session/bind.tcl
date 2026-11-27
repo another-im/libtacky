@@ -229,7 +229,7 @@ proc ::tacky::xmpp::session::bind::Handle {S node} {
 # post-authentication features without draft-cridland-xmpp-session's
 # <optional/> may refuse the roster and presence until it is asked for.
 # Asked then, right after the bind; a server that marks it optional, or
-# lists none (every modern one), is not asked (PA2 L2, 2026-11-20). Bind 2
+# lists none (every modern one), is not asked. Bind 2
 # has no such step.
 proc ::tacky::xmpp::session::bind::SessionRequired {features} {
     variable NS_SESSION
@@ -240,7 +240,7 @@ proc ::tacky::xmpp::session::bind::SessionRequired {features} {
 
 # The answer to the session iq: a result goes on as a bind result does, and
 # so does an error: the step is RFC 6120's no longer, and ending on it
-# redialled into the same refusal under the backoff for ever (RV26 L3); a
+# redialled into the same refusal under the backoff for ever; a
 # server that truly needs it refuses what follows, which the host sees. An
 # answer of any other type ends the connection.
 proc ::tacky::xmpp::session::bind::SessionAnswer {S node} {

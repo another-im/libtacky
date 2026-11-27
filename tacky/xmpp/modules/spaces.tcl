@@ -404,7 +404,6 @@ tacky::type tacky_spaces {
     }
 
     method Service {} { return pubsub.[jid domain [$client cget -jid]] }
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
 
     method Pubsub {service iqtype payload command onerror fallback} {
         $client iq request -type $iqtype -to $service \
@@ -415,10 +414,7 @@ tacky::type tacky_spaces {
     # An answer's result handed to $command, a refusal to $onerror in words.
     method OnAnswer {command onerror fallback stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            set err [stanza_error $stanza]
-            set text [dict get $err text]
-            if {$text eq ""} { set text "$fallback ([dict get $err condition])" }
-            $self Refuse $onerror $text
+            $self Refuse $onerror [stanza_error_text $stanza -or $fallback -cond 1]
             return
         }
         if {$command ne ""} { {*}$command $stanza }
@@ -428,7 +424,7 @@ tacky::type tacky_spaces {
         if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "spaces: $text" }
     }
 
-    method Changed {} { $client emit spaces <Changed> -acc [$self Me] }
+    method Changed {} { $client emit spaces <Changed> -acc [$client bare] }
 
     # Notifications missed while away: the next list asks again, and each
     # room's claim is checked again.
@@ -564,9 +560,8 @@ tacky::type tacky_spaces {
             }
         } else {
             dict incr Lists($tag) failed
-            set err [stanza_error $stanza]
-            dict set Lists($tag) error [expr {[dict get $err text] ne ""
-                ? [dict get $err text] : "The service listed no spaces ([dict get $err condition])"}]
+            dict set Lists($tag) error [stanza_error_text $stanza -cond 1 \
+                -or "The service listed no spaces"]
         }
         dict incr Lists($tag) left -1
         if {[dict get $Lists($tag) left] > 0} return
@@ -705,9 +700,8 @@ tacky::type tacky_spaces {
         if {[xsearch $stanza -get @type] ne "result"} {
             set l $Lists($tag)
             unset Lists($tag)
-            set err [stanza_error $stanza]
-            $self Refuse [dict get $l onerror] [expr {[dict get $err text] ne ""
-                ? [dict get $err text] : "The service listed no nodes ([dict get $err condition])"}]
+            $self Refuse [dict get $l onerror] [stanza_error_text $stanza -cond 1 \
+                -or "The service listed no nodes"]
             return
         }
         set service [dict get $Lists($tag) service]
@@ -854,7 +848,7 @@ tacky::type tacky_spaces {
     }
 
     method Subscribe {service node command onerror} {
-        set me [$self Me]
+        set me [$client bare]
         $self Pubsub $service set [j pubsub -ns $NS_PUBSUB {
             j subscribe -node $node -jid $me
         }] [mymethod OnSubscribed $command] $onerror "The space did not take us in"
@@ -898,7 +892,7 @@ tacky::type tacky_spaces {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client spaces leave $opts(-command) $opts(-onerror)]
         set r [::tacky::spaces::ref $opts(-jid)]
-        set me [$self Me]
+        set me [$client bare]
         set node [dict get $r node]
         set jid [::tacky::spaces::wire_jid [dict get $r service] $node]
         $self Pubsub [dict get $r service] set [j pubsub -ns $NS_PUBSUB {

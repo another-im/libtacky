@@ -110,9 +110,9 @@
 #
 # The account list is storage-owned: `tacky-storage` maps bare JID to id
 # and holds resource/enabled/password as real columns. `username` and `domain`
-# are no longer stored at all -- they are functions of the JID, and keeping a
-# second copy only created a way for them to disagree with it. They are still
-# accepted and returned, so the public surface is unchanged.
+# are not stored -- they are functions of the JID, and a second copy
+# would be a way for them to disagree with it. They are still accepted
+# and returned.
 #
 # `websocket_url` is an RFC 7395 endpoint (wss://host/xmpp-websocket) the
 # connection dials instead of the domain's TCP port; "" means TCP. The browser
@@ -206,14 +206,14 @@
 # refused token is renewed once with the refresh token, and forgotten
 # when there is none or the renewal fails.
 
-# Anonymous accounts (since 1.3.0-rc1; the guests of 2026-11-23). `add
+# Anonymous accounts (since 1.3.0-rc1). `add
 # -acc DOMAIN -anonymous 1 -nick N` makes an account that signs in to DOMAIN
 # with SASL ANONYMOUS (RFC 4505): no password, no token, the JID the server
 # assigns at each fresh bind (account <Ready> says it; conn <Bound> too) --
 # ejabberd names it with 16 or more digits on its own domain, or as its
 # anonymous_username says. The stream header names no `from`; the sign-in
 # is SASL2 with an inline Bind 2 where the SASL2 offer lists ANONYMOUS
-# (since 1.3.0-rc1: ejabberd with anotherim-server's patch, upstream after
+# (ejabberd with anotherim-server's patch, upstream after
 # 26.09), else RFC 6120 SASL and the bind (ejabberd 26.09 offers SASL2 only
 # to a stream naming a user); never FAST (sasl.tcl). The server may well let
 # a guest publish to its PEP for the session (ejabberd purges it at logout);
@@ -249,7 +249,7 @@
 # host, port, tls, proxy, tor, i2p) and nick may be set on one; a password,
 # a token or an OAuth token is refused.
 
-# Certificates that do not verify (CERTPIN, 2026-09-29). When a connection's
+# Certificates that do not verify (CERTPIN). When a connection's
 # certificate is refused -- unknown issuer or self-signed, expired or not yet
 # valid, a name it does not carry -- the connect fails as it always did and
 # `account <CertificateUntrusted>` says so, with what a user needs to decide:
@@ -272,7 +272,7 @@
 # An exception names its certificate because one for any certificate on the
 # host would accept an attacker's in the middle as readily as the user's,
 # without a word, and the connection would go on to authenticate. One
-# stored by a build that did not name it has ended (certtrust.tcl decode).
+# stored without that name has ended (certtrust.tcl decode).
 #
 # Either way the TLS handshake's signature is still checked (the stream
 # core's certtrust.rs), so a pin cannot be satisfied by a copied certificate. Both
@@ -344,8 +344,8 @@ tacky::type tacky_account {
     variable LastCert -array {}
     # Reports remembered per account. An HTTPS transfer reaches whatever host
     # a peer's url names, so each distinct failing host and fingerprint would
-    # otherwise add one for the life of the process (the audit of 2026-10-08,
-    # N17); 64 is far past the hosts one account dials in earnest (its
+    # otherwise add one for the life of the process; 64 is far past the
+    # hosts one account dials in earnest (its
     # server, its upload and proxy services), and the oldest forgotten is at
     # worst asked about once more.
     typevariable LAST_CERT_MAX 64
@@ -666,7 +666,7 @@ tacky::type tacky_account {
         foreach field $valid_columns {
             dict set result $field [$self Field $row $field]
         }
-        # Since 1.3.0-rc1: whether the account is anonymous, and its nick.
+        # Whether the account is anonymous, and its nick.
         dict set result anonymous [$self Field $row anonymous]
         dict set result guest [$self Field $row anonymous]
         dict set result nick [$self Field $row nick]
@@ -690,7 +690,7 @@ tacky::type tacky_account {
     # door they come in by -- the storage stores what it is given, and a
     # port of "abc" would otherwise surface as a failed connect with nothing
     # to say why. `add` asks before it makes the row, so a refusal leaves no
-    # half-made account (the audit of 2026-10-08, S20). ROW is the account's
+    # half-made account. ROW is the account's
     # row as it stands, "" for none: what the fields leave of it is checked
     # too, so a `set -i2p 1` on a row with tor 1 is refused.
     method ValidateFields {fields {row {}}} {
@@ -783,8 +783,7 @@ tacky::type tacky_account {
     # An enabled account that is offline -- disconnected, or waiting out a
     # retry on the endpoint that just failed -- dials again on the new one
     # at once; an online one keeps its session and uses them next time; a
-    # disabled one carries them for its enable (upstream tacky 98b9043, the
-    # user's 2026-10-15 "maybe there are improvements to backport"). A
+    # disabled one carries them for its enable. A
     # route that moved ($before is the route before the write) restarts an
     # enabled account's connection whatever its state, so nothing stays up
     # on the old route -- a link opened directly is not left up once Tor is
@@ -1258,7 +1257,7 @@ tacky::type tacky_account {
         }
         # What no authorization server takes is refused now, not after a
         # dial and a metadata read (20 s of silence when the server is not
-        # reachable, the wire probes of 2026-10-07 found) ending in a
+        # reachable) ending in a
         # refused registration.
         set why [OAuthUrisProblem $o(-client_uri) $o(-redirect_uri)]
         if {$why ne ""} { error "oauth_begin: $why" }
@@ -2184,7 +2183,7 @@ tacky::type tacky_account {
 
         $options(-owner) emit account <Removed> -acc $jid
         # The workspaces of its chats alone go at the next sweep (tags.tcl
-        # accountGone, since 1.3.0-rc7).
+        # accountGone).
         catch {$options(-owner) tags accountGone $jid}
 
         set client [$self live_client -acc $jid]

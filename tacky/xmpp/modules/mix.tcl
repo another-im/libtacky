@@ -97,9 +97,8 @@ tacky::type tacky_mix {
     # channel -> the <mix/> namespace it stamps its messages in, learnt from
     # a message of it carrying one namespace alone (mix/core.tcl mix_of),
     # for a channel the account is not in; a channel it is in keeps it in
-    # its Channels entry (`stamp`), in the store (since 1.3.0, R13-XEP-8:
-    # relearnt after every restart, a sender's <mix/> in the other
-    # namespace was read first until then).
+    # its Channels entry (`stamp`), in the store, so a sender's <mix/> in
+    # the other namespace is not read first after a restart.
     variable Stamp {}
 
     typevariable MODULE mix
@@ -148,9 +147,7 @@ tacky::type tacky_mix {
             [::tacky::core::storage::op_module_put_text $acc $MODULE pam $Pam]]
     }
 
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
-
-    method Changed {} { $client emit mix <Changed> -acc [$self Me] }
+    method Changed {} { $client emit mix <Changed> -acc [$client bare] }
 
     # Whether $jid (a bare JID, any case) is a channel the account is in.
     method IsChannel {jid} {
@@ -312,10 +309,7 @@ tacky::type tacky_mix {
 
     method OnAnswer {to command onerror fallback stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            set err [stanza_error $stanza]
-            set text [dict get $err text]
-            if {$text eq ""} { set text "$fallback ([dict get $err condition])" }
-            $self Refuse $onerror $text
+            $self Refuse $onerror [stanza_error_text $stanza -or $fallback -cond 1]
             return
         }
         if {$command ne ""} { {*}$command $stanza }
@@ -365,7 +359,7 @@ tacky::type tacky_mix {
             $::tacky::mix::NODE_INFO]
         set presence [string is true -strict $opts(-presence)]
         if {$presence} { lappend nodes $::tacky::mix::NODE_PRESENCE }
-        $self Ask set [$self Me] [::tacky::mix::client_join $channel $nodes $opts(-nick)] \
+        $self Ask set [$client bare] [::tacky::mix::client_join $channel $nodes $opts(-nick)] \
             [mymethod OnJoined $channel $opts(-nick) $opts(-command)] $opts(-onerror) \
             "The channel did not take us in"
     }
@@ -408,7 +402,7 @@ tacky::type tacky_mix {
         $self Load
         set shared [expr {[dict exists $Channels $channel]
             && $::tacky::mix::NODE_PRESENCE in [dict get $Channels $channel nodes]}]
-        $self Ask set [$self Me] [::tacky::mix::client_leave $channel] \
+        $self Ask set [$client bare] [::tacky::mix::client_leave $channel] \
             [mymethod OnLeft $channel $shared $opts(-command)] $opts(-onerror) \
             "The channel did not let us go"
     }
@@ -491,9 +485,8 @@ tacky::type tacky_mix {
                 if {$command ne ""} { {*}$command [$self Entry $channel] }
                 return
             }
-            set text [dict get $err text]
-            if {$text eq ""} { set text "The channel told nothing of itself ([dict get $err condition])" }
-            $self Refuse $onerror $text
+            $self Refuse $onerror [stanza_error_text $stanza -cond 1 \
+                -or "The channel told nothing of itself"]
             return
         }
         set info [::tacky::mix::parse_info [xsearch $stanza pubsub -ns $NS_PUBSUB items -get node]]
@@ -785,7 +778,7 @@ tacky::type tacky_mix {
                     } finally {
                         dict set Participants $channel $list
                     }
-                    $client emit mix <ParticipantsChanged> -acc [$self Me] -channel $channel
+                    $client emit mix <ParticipantsChanged> -acc [$client bare] -channel $channel
                 }
                 urn:xmpp:mix:nodes:info {
                     set info [::tacky::mix::parse_info $items]
@@ -839,7 +832,7 @@ tacky::type tacky_mix {
         } else {
             dict set Online $channel {}
         }
-        $client emit mix <PresenceChanged> -acc [$self Me] -channel $channel \
+        $client emit mix <PresenceChanged> -acc [$client bare] -channel $channel \
             -participant [dict get $p participant] -available $avail \
             -jid [dict get $p jid] -nick [dict get $p nick] -resource [dict get $p resource] \
             -show [dict get $p show] -status [dict get $p status]
@@ -919,7 +912,7 @@ tacky::type tacky_mix {
             return
         }
         if {[dict get $inv channel] eq ""} { dict set inv channel $channel }
-        if {[dict get $inv inviter] eq ""} { dict set inv inviter [$self Me] }
+        if {[dict get $inv inviter] eq ""} { dict set inv inviter [$client bare] }
         if {[dict get $inv invitee] eq ""} { dict set inv invitee $invitee }
         set node [::tacky::mix::invitation $inv $::tacky::mix::NS_MISC]
         if {[catch {
@@ -947,10 +940,10 @@ tacky::type tacky_mix {
         }
         set from [xsearch $stanza -get @from]
         set inviter [expr {[jid valid $from] ? [jid norm [jid bare $from]] : ""}]
-        if {$inviter eq "" || $inviter eq [$self Me]} return
+        if {$inviter eq "" || $inviter eq [$client bare]} return
         set text [xsearch $stanza body -get body]
         set token [dict get $inv token]
-        $client emit mix <Invited> -acc [$self Me] -channel [jid norm $channel] \
+        $client emit mix <Invited> -acc [$client bare] -channel [jid norm $channel] \
             -inviter $inviter -token $token -text $text
     }
 

@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 790 methods, 257 events, 257 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 790 methods, 258 events, 257 types.
 
 ## Contents
 
@@ -1977,11 +1977,11 @@ Profile styles: the look a person gives their profile beside the avatar and the 
 - `clear`: Remove our style: publish an empty one (the defaults) and drop our local copy. Answers "" once the server has it.
 - `get`: The stored style of a JID; empty when it has none, or none is known yet.
 - `invisible`: The host no longer shows this JID's profile.
-- `publish`: Publish our style; what is not given stays as it was. A new wallpaper is sent as given (cropping, scaling and encoding are the host's), at most 128 KiB (131,072 bytes), else refused before anything is sent (errorcode {TACKY PROFILESTYLE TOO_LARGE}). private keeps the style and wallpaper to the account's own devices (access model whitelist; a server without publish-options refuses it); going private from public first publishes an empty style so contacts drop theirs. Answers "" once the server has it all; \<Update\> follows for our own JID.
-- `refresh`: Read a JID's style node again, past the cache (a node we may not read -- item-not-found, forbidden, not-authorized, not-allowed -- is no style). Answers "" once it is read.
+- `publish`: Publish our style; what is not given stays as it was. A new wallpaper is sent as given (cropping, scaling and encoding are the host's), at most 128 KiB (131,072 bytes), else refused before anything is sent (errorcode {TACKY PROFILESTYLE TOO_LARGE}). private keeps the style and wallpaper to the account's own devices (access model whitelist; a server without publish-options refuses it); going private from public first publishes an empty style so contacts drop theirs. Answers "" once the server has it all; \<Update\> follows for our own JID. Since 1.3.0-rc7 a wallpaper taken away (`wallpaper` empty) takes its bytes off the server too: after the style, an owner delete of the data node (https://ns.another.im/profile-style/0#wallpaper; item-not-found counts as done). A refusal is told as \<Failed\> as well.
+- `refresh`: Read a JID's style node again, past the cache (a node we may not read -- item-not-found, forbidden, not-authorized, not-allowed -- is no style). Answers "" once it is read. With our own JID it says whether our style is still on the server, and at which access (`get`; {} when none is there).
 - `visible`: The host shows this JID's profile: fetch its wallpaper when it changed and emit \<Update\>. Our own account's is always fetched.
 - `wallpaper`: The wallpaper bytes stored under a hash; empty when none is.
-- `withdraw`: Take our public style off the server (the host's "Publish appearance" switch turned off): publish an empty style at access open, so contacts told of the old one drop it, then delete the wallpaper's data node (https://ns.another.im/profile-style/0#wallpaper) and the style node with XEP-0060 owner deletes on our own PEP service (item-not-found counts as done). Our local copy is forgotten. Answers "" once both are gone; \<Update\> follows for our own JID.
+- `withdraw`: Take our public style off the server (the host's "Publish appearance" switch turned off): empty a public style (or one not known) with a publish without publish-options, so contacts told of the old one drop it while the node keeps its access model (a private style is not emptied, and its node is never opened for this), then delete the wallpaper's data node (https://ns.another.im/profile-style/0#wallpaper) and the style node with XEP-0060 owner deletes on our own PEP service (item-not-found counts as done). Our local copy is forgotten. Answers "" once both are gone; \<Update\> follows for our own JID. A refusal is told as \<Failed\> as well.
 
 `ProfileStyle`: A profile's style (https://ns.another.im/profile-style/0): an accent and a wallpaper, published for contacts or for our own devices. `accent`: The accent: #rgb or #rrggbb, or auto (from the wallpaper); absent for the reader's own. `access`: Our own style only: public (everyone reads it) or private (only our devices; deprecated since 1.3.0-rc7, a host withdraws it). `background`: Since 1.3.0-rc7. What the profile is drawn over: `pattern`, `plain`, `image` (the wallpaper) or `none`; `image` whenever a wallpaper comes without a word (an older publisher's), absent when neither is said. `wallpaper`: The wallpaper, when there is one: its bytes come from `wallpaper` by hash.
 
@@ -1989,8 +1989,10 @@ Profile styles: the look a person gives their profile beside the avatar and the 
 
 Events:
 
+    profilestyle <Failed> {acc: jid, condition: string, error: string, op: string, jid?: jid}
     profilestyle <Update> {acc: jid, jid?: jid}
 
+- `<Failed>`: Since 1.3.0-rc7: a `publish` or `withdraw` of ours was refused by the server, or cut off (no answer, the stream gone); its -onerror hears the same words. Nothing is sent again by libtacky: what is on the server is what the last answered call left, and `refresh` with our own JID reads it back (`get` for our own JID is then {} when no style is there).
 - `<Update>`: A JID's style changed, or its wallpaper came in: `get` says what it is now.
 
 ## nick
@@ -2419,8 +2421,8 @@ Events:
     calls <MediaKeyRingOpen> {acc: jid, ring: string, failure_tolerance?: int,
                               key_derivation?: string, key_ring_size?: int, ratchet_salt?: string,
                               ratchet_window?: int}   dynamic
-    calls <MediaOpen> {acc: jid, data?: bool, ice_servers?: [IceServer], participant?: jid,
-                       relay_only?: bool, room?: jid, sfu?: string, video?: bool}   dynamic
+    calls <MediaOpen> {acc: jid, data?: bool, e2ee?: bool, ice_servers?: [IceServer],
+                       participant?: jid, relay_only?: bool, room?: jid, sfu?: string, video?: bool}   dynamic
     calls <MediaPreviewClose> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaPreviewOpen> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaRemoveScreen> {acc: jid, sid: string}           dynamic
@@ -2718,10 +2720,10 @@ The media backend calls run on (webrtc, datachannel, host or remote, one per pro
 
 Events:
 
-    media <HostCommand> {enabled?: bool, failureTolerance?: int, iceServers?: [string], index?: int,
-                         inputVolume?: double, keyRingSize?: int, on?: bool, outputVolume?: double,
-                         ratchetWindowSize?: int, relayOnly?: bool, sfu?: string, sharedKey?: bool,
-                         volume?: double}
+    media <HostCommand> {e2ee?: bool, enabled?: bool, failureTolerance?: int, iceServers?: [string],
+                         index?: int, inputVolume?: double, keyRingSize?: int, on?: bool,
+                         outputVolume?: double, ratchetWindowSize?: int, relayOnly?: bool,
+                         sfu?: string, sharedKey?: bool, volume?: double}
 
 - `<HostCommand>`: A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering.
 
@@ -4769,7 +4771,7 @@ JIDs (RFC 7622). Tcl 9 has no Unicode normalisation or property tables: where th
               domain myserver.org with a query `x@evil.com`: a remote
               user with a `?` in their name passed as our own server or
               a gateway wherever a module compared `jid bare` with a
-              domain (the review of 2026-11-07, H1). Nothing of ours
+              domain. Nothing of ours
               puts a query on the wire, so a stanza whose from or to
               carries one is refused where stanzas come in
               (client.tcl ingressAddresses, component.tcl).
@@ -4985,7 +4987,7 @@ tacky::xmpp::sce: XEP-0420 Stanza Content Encryption, the envelope OMEMO 2 (XEP-
          has a receiver check the stamp against the stanza's time.
 ```
 
-Affixes (XEP-0384's SCE Profile: rpad MUST, time MAY, from SHOULD, to MUST in a group chat). wrap writes all four, as QXmpp (Kaidan) does. unwrap refuses an envelope without \<rpad\>, a \<from\> other than -from, a \<to\> other than -to, a missing \<to\> with -groupchat 1 (a group message turned into a private one, or the other way round), a group chat envelope without \<from\>, a \<time\> that is not a XEP-0082 DateTime, and any affix or \<content\> given twice (xs:all: once each; two \<from\>s could tell two readers two senders). A missing \<to\> or \<from\> in 1:1 is accepted, since XEP-0384 does not require either there (from is a SHOULD) and the ratchet the envelope came out of binds the sender's device to its JID (PA2 L13 of 2026-11-20: a minimal OMEMO 2 sender's every message read as undecryptable); in a room the \<from/\> stays required, as the one thing tying the message to the real JID the room gave us. A longer \<rpad\> than ours is never refused (XEP-0420). Affixes of other namespaces or names are protocol extensions and are ignored. JIDs compare in their prepared form (`jid compared`), bare.
+Affixes (XEP-0384's SCE Profile: rpad MUST, time MAY, from SHOULD, to MUST in a group chat). wrap writes all four, as QXmpp (Kaidan) does. unwrap refuses an envelope without \<rpad\>, a \<from\> other than -from, a \<to\> other than -to, a missing \<to\> with -groupchat 1 (a group message turned into a private one, or the other way round), a group chat envelope without \<from\>, a \<time\> that is not a XEP-0082 DateTime, and any affix or \<content\> given twice (xs:all: once each; two \<from\>s could tell two readers two senders). A missing \<to\> or \<from\> in 1:1 is accepted, since XEP-0384 does not require either there (from is a SHOULD) and the ratchet the envelope came out of binds the sender's device to its JID (a minimal OMEMO 2 sender's every message read as undecryptable); in a room the \<from/\> stays required, as the one thing tying the message to the real JID the room gave us. A longer \<rpad\> than ours is never refused (XEP-0420). Affixes of other namespaces or names are protocol extensions and are ignored. JIDs compare in their prepared form (`jid compared`), bare.
 
 Content children that are discarded on receipt (XEP-0420 "Server-processed Elements" and "Business Rules"): XEP-0334 hints (urn:xmpp:hints), XEP-0359 \<stanza-id/\> (urn:xmpp:sid:0), XEP-0033 addresses (http://jabber.org/protocol/address), XEP-0380 \<encryption/\> (urn:xmpp:eme:0), and anything not namespace-qualified, which after parsing reads as the envelope's own urn:xmpp:sce:1 -- a nested \<envelope\> among them. -allowed {} (the default) filters nothing beyond these.
 
@@ -5175,7 +5177,7 @@ The rules, from Telegram's documentation and Telegram for Android's SecretChatHe
     (TelegramCore, ManagedSecretChatOutgoingOperations.swift) announce 46
     as their first message after accepting and 144 only once they have
     read ours, so refusing a low announcement killed every chat with them
-    at its first message (2026-10-27). Below 46 the floor holds.
+    at its first message. Below 46 the floor holds.
   - Sequence numbers: the creator sends out_seq_no 1, 3, 5 and in_seq_no
     0, 2, 4; the other 0, 2, 4 and 1, 3, 5. A wrong parity, an in_seq_no
     that falls or passes what we sent, aborts (`seq`). A message past the
@@ -5508,7 +5510,6 @@ tacky::xmpp::chatmail::mime -- the MIME of chatmail messages, both ways: a bound
   mime::addresses VALUE        -> list of {name addr}
   mime::msgid VALUE            -> a msg-id without its angle brackets
   mime::msgids VALUE           -> every msg-id of References/In-Reply-To
-  mime::walk E SCRIPT-VAR BODY -- not provided; use mime::leaves
   mime::leaves E               -> every non-multipart entity, depth first
 
   mime::entity -type T ?-params {k v}? ?-headers {{N v} ...}?
@@ -6168,7 +6169,8 @@ The service (service.tcl), on a handle of tacky::xmpp::component:
           ?-global-rate 300? ?-local-only 1? ?-min-name 2?
           ?-self-phone 1? ?-self-code 1? ?-name People?
       disco (directory/user), jabber:iq:search, the listing iq
-      (https://ns.another.im/directory/0) and the ad-hoc commands list and unlist;
+      (https://ns.another.im/directory/0, and its first name
+      urn:tacky:directory:0 for 1.2.x hosts) and the ad-hoc commands list and unlist;
       searches a minute per searcher, per searcher's domain and in all (0:
       unbounded), only the server's own users searching, the fewest
       letters of a name's longest word, and whether people list their
@@ -6511,7 +6513,7 @@ Loading. `package require tacky::http` loads no C: the C extension `tacky::core`
 
 Errors raise with -errorcode {TACKY tacky::http \<code\> \<NAME\>}: ARG (1) for a refused spec or option, BAD_HANDLE (-1) for an unknown handle. A spec that is not a dict, a count that is not an integer and headers that are not a dict are plain Tcl errors. Wrong argument counts are {TCL WRONGARGS}.
 
-History: this library is the rewrite (2026-10-08) of the engine tacky/core/net/http.tcl (`tacky::core::net::http::*`, and before that day's renames tacky::core::net::https, tacky::net::https, tacky::https, tacky::https::request and lib/http's tacky::http), with its behaviour pinned by tests/client/test_https.tcl. Its errorcode was {TACKY tacky::core::net::http \<code\> \<NAME\>} until then.
+Its behaviour is pinned by tests/client/test_https.tcl.
 
 ### README: Concurrency
 
@@ -6552,7 +6554,7 @@ Commands: `tacky::http::bulk`, `tacky::http::cancel`, `tacky::http::close`, `tac
 
 ## tacky::core::storage (tacky/core)
 
-storage.tcl - the package `tacky::core::storage`, Tacky's local store: `tacky_store` over the sqlite3 Tcl package. It was `tacky::storage` (tacky/storage/) until 2026-10-07, and the file tackystorage.tcl before that.
+storage.tcl - the package `tacky::core::storage`, Tacky's local store: `tacky_store` over the sqlite3 Tcl package.
 
 One SQLite (SQLCipher) file per store, opened, keyed and checked here; the modules hold a `tacky_store` and call typed methods, or run their own SQL through `$store db` (messagestore, backup). A write is a list of ops -- Tcl dicts built by the `::tacky::core::storage::op_*` procs -- applied in one transaction by `submit`; the sqlite3 package commits before returning, so durability is the connection's business (`$conn durable`, LOCALSTORE.md §4), not this file's.
 
@@ -6603,7 +6605,7 @@ The ops, each -\> one op dict for `$store submit`:
 
 Bytes cross as Tcl byte arrays and are bound as BLOBs by name (`@value`), so a value that has grown a string representation on the way still lands as the bytes it is; the tables are STRICT and would refuse text in a BLOB column otherwise.
 
-Errors carry -errorcode {TACKY tacky::core::storage \<code\> \<NAME\>} ({TACKY tacky::storage ...} and before that {ATCL tackystorage ...} until 2026-10-07), the shape the C extension this replaces used, so `[lindex $::errorCode 3] eq "WRONG_KEY"` in the callers keeps working.
+Errors carry -errorcode {TACKY tacky::core::storage \<code\> \<NAME\>}, the shape the C extension this replaces used, so `[lindex $::errorCode 3] eq "WRONG_KEY"` in the callers keeps working.
 
 ```
   ::tacky::core::storage::new_message_id DB   a fresh chat_message.id, made
@@ -6643,7 +6645,7 @@ keyring.tcl - the package `tacky::core::keyring`, the typed Tcl layer over the k
 
 A SECRET is a dict {kind passphrase\|pin\|device\|pin_device secret TEXT device BYTES}: `secret` is the text of the passphrase or pin kinds, `device` the 32 bytes a device kind mixes in (a `device` secret has no text). SLOT is passphrase, pin or device (`pin_device` is the pin slot with a device key, as the crate spells it).
 
-The autolock policy (tacky-keyring's module docs). `unwrap` answers `autolock_verified`: 1 when the delay in effect is the one last set with the key, 0 when it was edited in the file, set while locked, changed by a slot deleted from the file, or carried over from a format 1 keyring. A DEK given to `set_autolock` vouches for the delay it sets, and one given to `clear_slot` keeps a vouched delay vouched for when removing the pin slot changes it; without one, either reads as unvouched at the next unlock. Until 2026-10-08 `unwrap` answered the DEK alone, and neither took a DEK (audit of 2026-10-08, S1).
+The autolock policy (tacky-keyring's module docs). `unwrap` answers `autolock_verified`: 1 when the delay in effect is the one last set with the key, 0 when it was edited in the file, set while locked, changed by a slot deleted from the file, or carried over from a format 1 keyring. A DEK given to `set_autolock` vouches for the delay it sets, and one given to `clear_slot` keeps a vouched delay vouched for when removing the pin slot changes it; without one, either reads as unvouched at the next unlock. Until 2026-10-08 `unwrap` answered the DEK alone, and neither took a DEK.
 
 Every argument named as bytes above is a Tcl byte array. Text -- a path, a secret's passphrase or pin, argon2id's TEXT -- is a Tcl string and crosses as UTF-8, the way the crate derives from it.
 
@@ -6911,7 +6913,11 @@ Commands:
     ;# events need beyond the API (see media_remote.tcl); one ignores
     ;# what it does not know. -sfu publisher|subscriber (since 1.3.0)
     ;# names an SFU call's leg for the host and the page (createPeer's
-    ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it
+    ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it.
+    ;# -e2ee 1 (since 1.3.0): the pc is of a call whose frames are
+    ;# encrypted, so a pc whose frame hook never came must not carry
+    ;# media (createPeer's `e2ee`, <MediaOpen>'s -e2ee); the native
+    ;# backends ignore it
   tacky::media closePeer  <pc>
   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
   tacky::media removeTrack <pc> <track>
@@ -7170,7 +7176,7 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
 ```
   calls <MediaOpen>      -sid $sid -role offer|answer -video 0|1
                          -ice_servers {{urls u username n credential c} ...}
-                         ?-sfu publisher|subscriber?
+                         ?-sfu publisher|subscriber? ?-e2ee 1?
     -> role offer:  build a pc, add the local media, make an offer and
                     report it with `calls local_description`
     -> role answer: build a pc, add the local media, wait for <MediaRemote>
@@ -7178,6 +7184,10 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
        add the local media send-only and nothing comes back; subscriber:
        add no local media and receive every track the server's offers
        bring (a recvonly line each, renegotiated as they come)
+    -> -e2ee 1 (since 1.3.0): the pc is of a call whose frames are
+       encrypted; its <MediaFrameTransform> comes before its first
+       <MediaRemote>, and a pc that has none by then must fail rather
+       than send or play in the clear
   calls <MediaRemote>    -sid $sid -sdp $sdp -type offer|answer
     -> apply it; for an offer, make the answer and report it. Mid-call
        (since 1.2.0) an offer is the peer adding or removing a
@@ -7613,7 +7623,7 @@ xml.c - the XML commands of the `tacky::core` package (the tackycore extension):
   tacky::core::text::saslprep STRING -> string  RFC 4013 SASLprep, as a
                                        query (tacky_saslprep): a SCRAM
                                        password or username before it is
-                                       hashed or sent (since 2026-11-20)
+                                       hashed or sent
 ```
 
 and, since 1.3.0, the text preparation of tacky-core (tacky_text\_\*, tacky_ffi.h), for names Tcl 9 cannot prepare without Unicode tables:
@@ -7628,13 +7638,13 @@ and, since 1.3.0, the text preparation of tacky-core (tacky_text\_\*, tacky_ffi.
                                       is checked as given
 ```
 
-TEXT is a string; or a byte array with no string form (what `encoding convertto`, a decryption or a binary read hands over), which is taken as UTF-8, the bytes going to the parser as they are. Until 2026-10-07 such a byte array was read through its string form, each byte one character (Latin-1), and non-ASCII text came out mangled; a byte array that also has a string form is still read as that string.
+TEXT is a string; or a byte array with no string form (what `encoding convertto`, a decryption or a binary read hands over), which is taken as UTF-8, the bytes going to the parser as they are; a byte array that also has a string form is read as that string.
 
-A node is the {tag ns attrs children body tail} dict tacky/xmpp's node.tcl defines; it crosses as the element view, read and built by view.c, with no text between (until 2026-10-07 it crossed as JSON, through ../common/atcl_json.h). Until 2026-09-29 these two commands were half of the `axs` extension, whose other half became tacky::https (tackyhttp until 2026-10-07; the same day as this split, Tcl in tacky/https).
+A node is the {tag ns attrs children body tail} dict tacky/xmpp's node.tcl defines; it crosses as the element view, read and built by view.c, with no text between.
 
-Errors raise with -errorcode {TACKY tacky::core \<code\> \<NAME\>}: ARG (1) for XML or a node the core refuses, PANIC (4), OTHER for a code this file does not know -- the codes these calls had before 2026-10-07, kept for the scripts that match them. A node that is not one (no tag, attrs not a dict, children not a list, deeper or larger than view.h's guards) is Tcl's error, as it always was.
+Errors raise with -errorcode {TACKY tacky::core \<code\> \<NAME\>}: ARG (1) for XML or a node the core refuses, PANIC (4), OTHER for a code this file does not know, kept for the scripts that match them. A node that is not one (no tag, attrs not a dict, children not a list, deeper or larger than view.h's guards) is Tcl's error.
 
-Its own extension until 2026-10-07, then the package `tackyxml` beside `tackycore` from the same Init, with the commands ::tacky::xml::\* and the errorcode {ATCL tackyxml ...}, until the rename later that day; now part of the one package `tacky::core` Tackycore_Init provides (core.c).
+Part of the one package `tacky::core` Tackycore_Init provides (core.c).
 
 ### keyring.c
 

@@ -49,7 +49,7 @@ tacky::type tacky_nick {
     # the invisible format characters (Unicode Cf: bidi embeddings, overrides
     # and isolates, the marks, zero-width spaces and joiners, the soft hyphen,
     # the BOM, tags) taken out, so a stranger's name cannot reverse or hide
-    # what the list shows (AUDIT 2026-10-25 #20); trimmed.
+    # what the list shows; trimmed.
     proc CleanCarried {nick} {
         set nick [regsub -all {[\x00-\x1f\x7f-\x9f]+} $nick " "]
         set nick [regsub -all {[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u08e2\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]+} $nick ""]
@@ -140,7 +140,7 @@ tacky::type tacky_nick {
             }
             return
         }
-        set jid [jid norm [jid bare [$client cget -jid]]]
+        set jid [$client bare]
         if {$nick eq ""} {
             $self Forget $jid
         } else {
@@ -158,10 +158,7 @@ tacky::type tacky_nick {
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
             if {$onerror ne ""} {
-                set err [stanza_error $stanza]
-                set text [dict get $err text]
-                if {$text eq ""} { set text [dict get $err condition] }
-                {*}$onerror "Could not fetch the nick of $jid: $text"
+                {*}$onerror "Could not fetch the nick of $jid: [stanza_error_text $stanza]"
             }
             return
         }
@@ -230,7 +227,7 @@ tacky::type tacky_nick {
         set nick [CleanCarried $nick]
         set nick [string range $nick 0 [expr {$CarriedMax - 1}]]
         if {$nick eq ""} return
-        if {$jid eq [jid norm [jid bare [$client cget -jid]]]} return
+        if {$jid eq [$client bare]} return
         if {[$client roster nameOf $jid] ne ""} return
         if {$ts eq ""} { set ts [tacky::clock microseconds] }
         set at [expr {entier($ts) / 1000}]

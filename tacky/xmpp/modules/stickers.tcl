@@ -9,7 +9,7 @@
 #     The pack at $uri (as import_pack takes it), read and checked as
 #     import_pack does, but neither kept nor published: a preview. `uri` is
 #     $uri, `held` whether the account holds a pack of that id that
-#     verifies (since 1.1.5: one kept unverified under that id is not).
+#     verifies (one kept unverified under that id is not).
 # tacky stickers catalogue -acc $acc ?-jid $service? ?-refresh 0|1?
 #                                                -> list of StickerPack
 #     The public packs: the items of node urn:xmpp:stickers:0 on $service,
@@ -17,7 +17,7 @@
 #     that does not read, or is served under an item id its hash does not
 #     make, is left out), with `uri` its URI there and `held`. A service or
 #     node that is not there is the empty list; another refusal the error.
-#     Since 1.1.5 the node must be the server's: where its meta-data names
+#     The node must be the server's: where its meta-data names
 #     owners (ejabberd), each is the service's domain, a component under
 #     it, or an admin address the domain lists (XEP-0157), and its
 #     publish_model is not open; else the list is empty. A deployment lets
@@ -37,12 +37,12 @@
 #     every transfer. The pack is kept under the hash its publisher
 #     declares; the item id must be that hash's first 24 characters, and a
 #     pack with no <hash/> is refused. Our own computation (PackHash) is
-#     checked beside it and warns when it differs; since 1.1.5 such a pack
+#     checked beside it and warns when it differs; such a pack
 #     is kept here alone, never published, and makes no pack of its id
 #     seen elsewhere `held`, so the real one can still be imported over it.
 #     A pack that verifies is kept, published to the account's own node
 #     under the same item id unless it carries <restricted/> or comes
-#     from a gateway the account is registered with (since 1.2.14, kept as
+#     from a gateway the account is registered with (kept as
 #     restricted: its stickers are the gateway's links for this account),
 #     and <PacksChanged> goes out.
 #     Answered once kept; the publish follows, and one the server refuses
@@ -115,9 +115,8 @@
 # retraction forgets its pack (not a restricted one, on no node), and a purge or deletion of the node forgets
 # every pack that was on it (a restricted one, never published, stays, as
 # does one whose publish the server has not taken). A pack whose stickers
-# are on a host of a gateway the account is registered with (GatewayHosted,
-# since 1.2.14: one imported from a gateway before 1.2.14 kept it as
-# restricted) is retracted from the node there and kept as restricted,
+# are on a host of a gateway the account is registered with
+# (GatewayHosted) is retracted from the node there and kept as restricted,
 # never taken or published again as a pack of the account's own.
 # The disco features are urn:xmpp:stickers:0 and its +notify. A pack is
 # published with publish-options persist_items, max_items max and
@@ -184,9 +183,8 @@ tacky::type tacky_stickers {
         # Every JID's events: our own node's change the store, anyone
         # else's only drop what fetch_pack keeps of that JID's packs.
         $client pubsub handler $NS [mymethod OnNotification]
-        # No +notify (2026-11-06): with it every contact's packs came at
-        # every initial presence, 11 events and 84 KB on the user's
-        # account, none of them read. A contact's pack is fetched when the
+        # No +notify: with it every contact's packs would come at every
+        # initial presence, none of them read. A contact's pack is fetched when the
         # host asks for it (fetch_pack); our own node is read at <Ready>
         # and followed live by an explicit subscription (SubscribeOwn).
         $client caps addFeature $NS
@@ -369,9 +367,8 @@ tacky::type tacky_stickers {
         if {![jid valid $service]} {
             error "stickers catalogue: not a JID: \"$service\""
         }
-        # The host's own paging (since 1.2.14; M-13 of the tackygram 0.5
-        # audit: a gateway's 200 sets were walked in full, minutes, before
-        # one was listed): `pages` N reads N pages at most, from after the
+        # The host's own paging, so a gateway's 200 sets are not walked in
+        # full before one is listed: `pages` N reads N pages at most, from after the
         # item `after` names, and any page that fails is the call's error.
         set after [string trim [dict getdef $args -after ""]]
         set limit [dict getdef $args -pages 0]
@@ -384,7 +381,7 @@ tacky::type tacky_stickers {
 
     # One page of the catalogue's items: the first with no <set/> (a
     # service that does not page answers them all), each later one after
-    # the last item id the previous page named (XEP-0059, since 1.2.11: a
+    # the last item id the previous page named (XEP-0059: a
     # gateway serving its users' sticker sets may page them). $walk is
     # {service items pages after limit retried}: what came so far, the
     # pages read, the item to read after, the host's page count (0: all),
@@ -412,8 +409,8 @@ tacky::type tacky_stickers {
     method OnCatalogue {walk command onerror stanza} {
         dict with walk {}
         if {[xsearch $stanza -get @type] ne "result"} {
-            # A later page of a whole walk that fails is asked once more
-            # (L-22 of the tackygram 0.5 audit), then ends the walk with
+            # A later page of a whole walk that fails is asked once more, then
+            # ends the walk with
             # what came before; the host's own paging gets the error.
             if {$pages > 0 && $limit == 0} {
                 if {!$retried} {
@@ -483,8 +480,8 @@ tacky::type tacky_stickers {
     }
 
     # The catalogue is the server's: a node any local user could make first
-    # (ejabberd's `pubsub_createnode: allow: local`) is theirs, and was
-    # listed to every user as the server's (the audit of 2026-10-26 #17).
+    # (ejabberd's `pubsub_createnode: allow: local`) is theirs, and must
+    # not be listed to every user as the server's.
     # Where the node's meta-data (XEP-0060 5.4) names its owners, as
     # ejabberd's does, each must be the server's (CatalogueOwnerOk): the
     # service's domain or a component under it (a gateway, the pubsub
@@ -519,7 +516,7 @@ tacky::type tacky_stickers {
         # too: the user who made the node can hand its ownership to the
         # domain and keep a publisher affiliation (ejabberd lets an owner add
         # owners, and demote itself once there are two), and would still
-        # fill the catalogue (the audit of 2026-10-27 N3, after 2026-10-26 #17).
+        # fill the catalogue.
         set others [lmap o [concat $owners $publishers] {
             if {[CatalogueOwnerOk $o $domain {}]} continue
             set o
@@ -611,17 +608,15 @@ tacky::type tacky_stickers {
             return
         }
         # A pack whose <hash/> tacky's own does not confirm is kept here
-        # alone: published, it served under a real pack's id whatever its
-        # publisher put in it, to our contacts and every device of ours
-        # (the audit of 2026-10-26 #16).
+        # alone: published, it would serve under a real pack's id whatever its
+        # publisher put in it, to our contacts and every device of ours.
         #
-        # Nor one imported from a gateway (since 1.2.14; L-21 of the
-        # tackygram 0.5 audit): its stickers are links the gateway made for
-        # this account (tackygram's /tg/s/, a signed token of the user's
-        # Telegram session, valid a year); published to our open node, every
-        # contact who took the pack downloaded through this user's session,
-        # and after an unlink or the year every sticker failed with nothing
-        # to renew it. Kept here, as restricted; another device of ours
+        # Nor one imported from a gateway: its stickers are links the gateway
+        # made for this account (tackygram's /tg/s/, a signed token of the
+        # user's Telegram session, valid a year); published to our open node,
+        # every contact who took the pack would download through this user's
+        # session, and after an unlink or the year every sticker would fail
+        # with nothing to renew it. Kept here, as restricted; another device of ours
         # imports it from the gateway itself.
         if {$gateway} {
             jlog inform "stickers: pack $id from a gateway kept here, not published"
@@ -918,8 +913,8 @@ tacky::type tacky_stickers {
             dict set img path $path
             lappend imgs $img
         }
-        # Progress, so a host can show "Uploading n of m" over a long make
-        # (anotherim-js #39): once now with done 0, then after each upload.
+        # Progress, so a host can show "Uploading n of m" over a long make:
+        # once now with done 0, then after each upload.
         $client emit stickers <CreateProgress> -done 0 -total [llength $imgs] -name $name
         $self CreateNext $name $summary $catalogue $imgs {} $command $onerror
     }
@@ -1062,7 +1057,7 @@ tacky::type tacky_stickers {
         set hashes [hash_nodes [lindex [xsearch $item file -ns $NS_META] 0]]
         set att [dict merge [attachment_dict $url] [dict create type image mime $mime \
             size $size width $width height $height desc $name hashes $hashes]]
-        # A reply (since 1.2.22): -reply_to_id, or the deprecated
+        # A reply: -reply_to_id, or the deprecated
         # -reply_to_ts for a row with no id, as message send takes them.
         set reply {}
         foreach opt {-reply_to_id -reply_to_ts} {
@@ -1077,7 +1072,7 @@ tacky::type tacky_stickers {
 
     method OnReady {args} {
         set PackCache {}
-        # An anonymous account keeps no sticker packs (since 1.3.0-rc1).
+        # An anonymous account keeps no sticker packs.
         if {![catch {$client anonymous} anon] && $anon} return
         $client iq request -type get \
             -payload [j pubsub -ns $NS_PUBSUB { j items -node $::tacky_stickers::NS }] \
@@ -1086,7 +1081,7 @@ tacky::type tacky_stickers {
     }
 
     # Our other devices' changes live: with no +notify in our caps the
-    # server no longer pushes our own node's events, so this session
+    # server does not push our own node's events, so this session
     # subscribes to it explicitly (XEP-0060 6.1, to our bare JID), once
     # per <Ready>. A server that refuses PEP subscriptions leaves it to
     # the next sign-in's read; contacts' nodes are never subscribed to.
@@ -1134,8 +1129,8 @@ tacky::type tacky_stickers {
         set hosts {}
         foreach item $items {
             set itemId [xsearch $item -get @id]
-            # A gateway's pack an import before 1.2.14 published (the TG5B
-            # review of 1.2.14, L4): its links are the gateway's for this
+            # A gateway's pack an older import published: its links are the
+            # gateway's for this
             # account, so it leaves the open node and stays here restricted.
             set pack [lindex [xsearch $item pack -ns $NS] 0]
             if {$pack ne "" && ![catch {ParsePack $pack} info]

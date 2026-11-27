@@ -79,8 +79,6 @@ tacky::type mock_bareconn {
     option -onready -default ""
     option -ondisconnect -default ""
     option -onstanza -default ""
-    option -header-command -default ""
-    option -footer-command -default ""
     option -starttls -default true
     option -ondebugstanza -default ""
     # The connection options the real bareconn takes from backend connOptions.

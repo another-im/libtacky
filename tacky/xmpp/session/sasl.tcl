@@ -1,7 +1,6 @@
 # Authentication: RFC 6120 SASL and XEP-0388 SASL2, and the policy that picks
-# a mechanism (R1-R4, R8 and R9 of the stream-core design; the Rust
-# session's auth.rs and stream.rs, until 2026-10-07, were the specification,
-# and their tests are ported to tests/client/test_session_sasl.tcl).
+# a mechanism (R1-R4, R8 and R9 of the stream-core design; the tests are
+# in tests/client/test_session_sasl.tcl).
 #
 # The policy, in order, and not negotiable:
 #
@@ -92,7 +91,7 @@
 # and nothing else -- no PLAIN, no unbound SCRAM proof over a salt the peer
 # chose, no bearer token, no HT-SHA-256-NONE, no OAuth discovery; and a
 # server-first asking for fewer than 4096 SCRAM iterations (RFC 7677's floor)
-# ends the authentication before any proof is sent (since 1.2.11). A verified
+# ends the authentication before any proof is sent. A verified
 # or pinned certificate still answers any count from 1 to MAX_ITERATIONS.
 #
 # XEP-0474: the first SCRAM challenge's h= must be the hash of what this
@@ -140,7 +139,7 @@
 # with destroy), and `scram_raw` 1 when the account signs in with its
 # password and username as they are, not SASLprepped (ScramText, RawRetry);
 # `scram_raw_trial` 1 while that word is the raw retry's and not yet borne
-# out by a Ready (session.tcl drops an unborne one, RV26 M1).
+# out by a Ready (session.tcl drops an unborne one).
 
 package require tacky::core
 
@@ -170,8 +169,7 @@ namespace eval ::tacky::xmpp::session::sasl {
     # R3's floor on SCRAM's iteration count (RFC 7677's 4096, a server
     # SHOULD there): under an exception whoever ends the TLS may be the one
     # asking, and a proof over few iterations is cheap to guess the password
-    # from offline, binding or not (since 1.2.11; interop #29 batch 7c,
-    # repro-fuzz-2).
+    # from offline, binding or not.
     variable EXCEPTION_MIN_ITERATIONS 4096
     # The <failure/> conditions that are no verdict on the credential
     # (Refused), and how many of them in a row are retried.
@@ -288,7 +286,7 @@ proc ::tacky::xmpp::session::sasl::Fail {S reason {condition ""} {relink ""}} {
 # the auth end they always were), up to TRANSIENT_MAX of them in a row
 # (session.tcl's Ready starts the count over, and so does the host's
 # connect): a server that keeps refusing that way is final then, not
-# dialled for ever (PA2 M4, 2026-11-20). Every other
+# dialled for ever. Every other
 # condition (not-authorized, credentials-expired, account-disabled,
 # invalid-mechanism, mechanism-too-weak, encryption-required, ...) is final
 # at once.
@@ -986,14 +984,12 @@ proc ::tacky::xmpp::session::sasl::Authenticate2 {S offer pick initial token fas
 }
 
 # The XEP-0388 <user-agent id/>: the host's UUID, or one derived from the
-# account and resource over SHA-256 (the seed naming the Rust crate that
-# derived it until 2026-10-07). The XEP says the id MUST be a UUID v4, and
-# MongooseIM holds it to that: an id of any other version is a
+# account and resource over SHA-256. The XEP says the id MUST be a UUID
+# v4, and MongooseIM holds it to that: an id of any other version is a
 # policy-violation stream error at <authenticate/>. So the derived id
-# carries version 4 (random-looking bytes, which a digest's are), not the 8
-# the Rust session gave it until 2026-10-21; that one nibble is all that
-# changed, and a FAST token a server keyed on the old id is refused once and
-# the password signs in again.
+# carries version 4 (random-looking bytes, which a digest's are); a FAST
+# token a server keyed on an older derived id is refused once and the
+# password signs in again.
 # A random UUID v4 (RFC 9562), for an anonymous session's <user-agent/>.
 proc ::tacky::xmpp::session::sasl::RandomUuid {} {
     binary scan [tacky::crypto::random 16] cu* b
@@ -1153,7 +1149,7 @@ proc ::tacky::xmpp::session::sasl::ForgetKeys {S} {
 # The raw retry's word, unless a Ready bore it out: dropped when the dial
 # that tried it ends short of Ready (refused both ways, or cut) and when
 # the host dials, so one refusal for another reason does not leave every
-# later dial hashing the raw bytes (RV26 M1).
+# later dial hashing the raw bytes.
 proc ::tacky::xmpp::session::sasl::RawUnborne {S} {
     if {[Get $S scram_raw_trial 0]} {
         Set $S scram_raw 0
@@ -1163,15 +1159,14 @@ proc ::tacky::xmpp::session::sasl::RawUnborne {S} {
 
 # RFC 5802 §2.2 / RFC 7677: SCRAM hashes Normalize(password), the RFC 4013
 # SASLprep of it as a query string, and the client SHOULD prepare the
-# username it sends in n= the same way. Until 2026-11-20 neither was
-# prepared ("as the Rust session's sasl crate did none"), so a password with
-# a no-break space, a soft hyphen, a ligature, a fullwidth or decomposed
-# character failed every SCRAM sign-in to a server that stored the prepared
-# form (Prosody, ejabberd), and on a -PLUS-only server there was no PLAIN
-# to fall back to (PA2 M1). The text SCRAM uses for TEXT now: prepared
+# username it sends in n= the same way: unprepared, a password with a
+# no-break space, a soft hyphen, a ligature, a fullwidth or decomposed
+# character would fail every SCRAM sign-in to a server that stored the
+# prepared form (Prosody, ejabberd), and on a -PLUS-only server there
+# is no PLAIN to fall back to. The text SCRAM uses for TEXT: prepared
 # (tacky::core::text::saslprep, Rust: stringprep's tables and NFKC), or TEXT
 # itself when SASLprep refuses it (prohibited output, a bidirectional
-# violation: what this client always sent, which a server that prepared
+# violation: the raw text, which a server that prepared
 # nothing may hold), or when this session's `scram_raw` says the account
 # signs in with its raw bytes. Printable ASCII is the same either way.
 proc ::tacky::xmpp::session::sasl::ScramText {S text} {

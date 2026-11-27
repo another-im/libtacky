@@ -182,7 +182,11 @@
 #     ;# events need beyond the API (see media_remote.tcl); one ignores
 #     ;# what it does not know. -sfu publisher|subscriber (since 1.3.0)
 #     ;# names an SFU call's leg for the host and the page (createPeer's
-#     ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it
+#     ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it.
+#     ;# -e2ee 1 (since 1.3.0): the pc is of a call whose frames are
+#     ;# encrypted, so a pc whose frame hook never came must not carry
+#     ;# media (createPeer's `e2ee`, <MediaOpen>'s -e2ee); the native
+#     ;# backends ignore it
 #   tacky::media closePeer  <pc>
 #   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
 #   tacky::media removeTrack <pc> <track>
@@ -436,9 +440,8 @@ proc ::tacky::media::backends {} {
 # opened; throws with the reason it will not open. There is no fallback: one
 # native backend per build, and a backend that will not open is the
 # embedder's error to see (tacky/xmpp/modules/media.tcl). What happened is
-# `status`: the backend open, the one asked for, `fallback` (always 0, kept
-# in the API since webrtc and datachannel were each other's fallback until
-# 2026-10-05) and why it would not open.
+# `status`: the backend open, the one asked for, `fallback` (always 0,
+# kept in the API: there is no fallback) and why it would not open.
 proc ::tacky::media::init {args} {
     variable Status
     set opts [dict merge {-backend "" -requested "" -options {}} $args]

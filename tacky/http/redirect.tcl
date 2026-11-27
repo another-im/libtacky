@@ -21,7 +21,7 @@
 #      public-only (spec.tcl's `public`) from that hop on: a hop that
 #      leaves the host a caller trusts for its own (an automatic fetch
 #      from the account's own server) is held to the public internet like
-#      any other host's (audit delta D1, 2026-10-27).
+#      any other host's.
 #   5. 303, and 301/302 of a request that is not a GET, become a GET with
 #      no body; 307 and 308 repeat the request as it was, a file body from
 #      its start.

@@ -91,7 +91,7 @@ namespace eval ::tacky::xmpp::session::liveness {
     # word can be late by tens of seconds (an Android phone's "no network"
     # while the socket lived, its "network back" 17-21 s after the network
     # was), and a resume missed by a ten-minute hedge is a fresh bind and
-    # its whole catch-up later (2026-11-03). Past the window the hedge is
+    # its whole catch-up later. Past the window the hedge is
     # the one above. A dial with no network under it fails at once.
     variable OFFLINE_HOLD {5000 10000 20000 60000}
     variable HOLD_WINDOW 300000
@@ -104,7 +104,7 @@ namespace eval ::tacky::xmpp::session::liveness {
     variable FAST_FAILURE_ATTEMPTS 3
     # Past those, the cap doubles with each further attempt in a row,
     # active or away, until the backoff entry is the shorter: a refused port
-    # is not dialled every 5 s for ever (PA2 M5, 2026-11-20).
+    # is not dialled every 5 s for ever.
     # A client stream's every backoff wait grows by a random draw of up to
     # half of it (RFC 6120 §3.3's "unpredictable"): after a server restart
     # its clients come back spread out, not all at +1 s, +3 s, +6 s, and no
@@ -129,12 +129,12 @@ namespace eval ::tacky::xmpp::session::liveness {
     # redialled under the backoff like any stream error; the CONFLICT_MAX-th
     # within CONFLICT_WINDOW is the end, an auth end the host shows: with
     # more devices than a server's max_user_sessions each redial would kick
-    # another, for ever (PA2 M3, 2026-11-20). The host's next connect starts
+    # another, for ever. The host's next connect starts
     # the count over. The first conflict of a window also asks the host for
     # another resource before the redial (the conn_error's `reroll`): two
     # devices that bind the same one (one -client-name) replace each other
     # on servers that kick the old stream (ejabberd, Prosody) instead of
-    # refusing the bind, and only one of them moving apart ends it (RV26 H1).
+    # refusing the bind, and only one of them moving apart ends it.
     variable CONFLICT_MAX 3
     variable CONFLICT_WINDOW 300000
     # The states a scheduled redial fires in.

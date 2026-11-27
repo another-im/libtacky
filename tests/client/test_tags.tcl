@@ -1905,3 +1905,73 @@ test ws-sweep-older-auto-is-gone {the sweep of an empty workspace an older versi
         set out [lmap w [tacky workspaces sweep] {dict get $w name}]
         list $out [regexp "<gone ts=.\[0-9\]+.>room $acc $DESK</gone>" [lindex [tacky tags snapshot] 1]]
     } -result {Desk 1}
+
+# -- a workspace of one MUX room alone (SingleMux) ---------------------------
+
+# The lobby of $DESK and two channels, as rows of the list (bookmarked,
+# set to join), known as the room's.
+proc ws_mux_room {} {
+    foreach c [list $::DESK ch1@mux.example.com ch2@mux.example.com] {
+        tags_bookmark $c
+        $::_client mux KeepChannel $c [list room $::DESK kind text]
+    }
+}
+
+test tags-single-mux-room {a workspace whose rules take only the lobby or channels of one MUX room (its list, an address pattern) holds that room, a contact never written with beside it (not on the list) too; one with another chat, category rules, nothing taken, an account's alone, or a row not known as a channel that is not the room's own is not; Shows takes every channel of the room then, a mixed workspace's rules alone} \
+    {*}$tags_env -body {
+        ws_mux_room
+        tags_bookmark other@conf.example.com
+        tags_bookmark loose@mux.example.com
+        tags_roster alice@example.com
+        tags_message alice@example.com
+        tags_roster quiet@example.com
+        set desk [list $acc $DESK]
+        set out [lmap f [list \
+            [list chats [list $DESK]] \
+            [list chats {ch2@mux.example.com}] \
+            {jid ch*@mux.example.com} \
+            [list chats [list $DESK alice@example.com]] \
+            [list chats [list $DESK quiet@example.com]] \
+            [list chats [list $DESK other@conf.example.com]] \
+            [list chats [list $DESK loose@mux.example.com]] \
+            [list chats [list $DESK] room_categories [list [list acc $acc room $DESK categories New]]] \
+            {chats {nobody@example.com}} \
+            [list accounts [list $acc] color teal] \
+            {auto default} \
+            [list auto [list room $acc $DESK]]] {
+            expr {[tacky tags SingleMux $f] eq $desk}
+        }]
+        set ch1 [list jid ch1@mux.example.com?join kind muc groupchat 1 mux_room $DESK]
+        set lobby [list jid $DESK?join kind muc groupchat 1]
+        set f [list chats [list $DESK]]
+        list $out \
+            [::tacky_tags::Shows $f $desk $acc $ch1] \
+            [::tacky_tags::Shows $f $desk $acc $lobby] \
+            [::tacky_tags::Shows $f $desk $acc2 $ch1] \
+            [::tacky_tags::Shows $f "" $acc $ch1] \
+            [::tacky_tags::Shows $f $desk $acc {jid alice@example.com kind chat groupchat 0}]
+    } -result {{1 1 1 0 1 0 0 0 0 0 0 1} 1 1 0 0 0}
+
+test tags-notify-filters-carry-the-room {notifyFilters hands each workspace's room (SingleMux) with its filter and setting, "" for a mixed one} \
+    {*}$tags_env -body {
+        ws_mux_room
+        tags_roster alice@example.com
+        tags_message alice@example.com
+        tacky tags set -name Desk -filter [list chats [list $DESK] notify none color teal]
+        tacky tags set -name Mixed -filter [list chats [list $DESK alice@example.com] notify mentions color teal]
+        lmap {f n r} [tacky tags notifyFilters] { list $n $r }
+    } -result [list [list none [list $acc $DESK]] {mentions {}}]
+
+test tags-muted-rule-reads-the-expiry {the muted rule takes a row muted for good or until a time still ahead, not one whose muted_until has passed since the row was built (as the hosts read it), nor an unmuted one} \
+    {*}$tags_env -body {
+        set past [clock format [expr {[clock seconds] - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set ahead [clock format [expr {[clock seconds] + 3600}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set rows [list \
+            {jid a@x kind chat unread 0 muted 1 muted_until never} \
+            {jid b@x kind chat unread 0 muted 1 muted_until {}} \
+            [list jid c@x kind chat unread 0 muted 1 muted_until $ahead] \
+            [list jid d@x kind chat unread 0 muted 1 muted_until $past] \
+            {jid e@x kind chat unread 0 muted 0 muted_until {}}]
+        list [lmap r $rows {::tacky_tags::Matches {muted 1} $acc $r}] \
+            [lmap r $rows {::tacky_tags::Matches {muted 0} $acc $r}]
+    } -result {{1 1 1 0 0} {0 0 0 1 1}}

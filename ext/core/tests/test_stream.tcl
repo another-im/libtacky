@@ -457,7 +457,7 @@ check "and the server read our footer and then the end" {[wait_for [format {[inf
 # reaches it (the host has not polled it yet: `after` without the event
 # loop): the close's wait starts from what was read, not the grace. The
 # case above met this only when the machine was busy, and then waited out
-# its bound (1401 ms, 2026-11-20).
+# its bound (1401 ms).
 lassign [plain_stream f4b] h n
 srv_send $n "<presence xmlns='jabber:client' from='x@example.test'/></stream:stream>"
 after 200

@@ -77,14 +77,14 @@ tacky::type tacky_message {
     # oid -> the profiles of the OMEMO wire stanza BuildMessageStanza made
     # for it, this instance's, the newest MaxBuiltProfiles kept: what the
     # message's readable record, built after it, names as the encryption
-    # (XEP-0380), the profile the wire used (interop#9 M27). Keyed by the
+    # (XEP-0380), the profile the wire used. Keyed by the
     # message, so a second wire built before a record names nothing wrong.
     variable BuiltProfiles {}
     typevariable MaxBuiltProfiles 64
     # oid -> the readable record of the OMEMO wire stanza BuildMessageStanza
     # made for it (SealedRecord), the newest MaxBuiltProfiles kept: the wire
     # with its ciphertext opened, what the record of the message stores
-    # rather than a second build in the clear (interop#9 C41: an own file's
+    # rather than a second build in the clear (an own file's
     # record showed the SIMS share of a cleartext build, not the XEP-0448
     # one the envelope carried).
     variable BuiltRecords {}
@@ -162,8 +162,7 @@ tacky::type tacky_message {
     variable AheadAcc {}
 
     # What the archive's chat markers moved while a sync was running, told
-    # once when it settles rather than as each page lands (the user: "We
-    # need to ignore typing events and chat markers during sync too"): a
+    # once when it settles rather than as each page lands: a
     # `displayed` covers every message up to the one it names, so a walk
     # past a few of them told the same rows over and over, each one a
     # redraw. The store is written at once; only the events wait.
@@ -214,7 +213,7 @@ tacky::type tacky_message {
     # How many JIDs StrangerDropped keeps, and how many new ones it takes
     # in an hour (StrangerDroppedPerHour): a flood from rotating JIDs past
     # that is not remembered, so it neither pushes out the JIDs held before
-    # it nor writes the store for each of its stanzas (FL-REVIEW M4).
+    # it nor writes the store for each of its stanzas.
     typevariable StrangerDroppedMax 256
     typevariable StrangerDroppedPerHour 32
     # StrangerDropped's list, read from the store once (StrangerRead), the
@@ -227,7 +226,7 @@ tacky::type tacky_message {
     typevariable PeekPageMax 250
     typevariable PeekPagesMax 3
     # The forward walk's end is the server's `complete` -- and, against a
-    # server that never says it (reviews/2026-09-28/tacky.md M2), a `last`
+    # server that never says it, a `last`
     # that repeats or points back at a page already walked, or this many
     # pages (20,000 stanzas at 50 a page) as the last resort. Either settles
     # the run as stopped short, <CatchupDone> saying why in -reason.
@@ -296,8 +295,8 @@ tacky::type tacky_message {
     # finds parked at this many connects, once it is at least this old,
     # fails as `encrypt` rather than waiting for good: a peer whose device
     # lists never come (a gateway that answers its PEP with a passing
-    # error, or not at all) held one pending for a week (the user,
-    # 2026-10-18). Warming retries within a connect do not count
+    # error, or not at all) would hold one pending for good. Warming
+    # retries within a connect do not count
     # (message-omemo-warming-ticks-keep-row-pending).
     typevariable ParkedMaxPasses 3
     typevariable ParkedMinAgeUs [expr {10 * 60 * 1000000}]
@@ -351,11 +350,9 @@ tacky::type tacky_message {
     # first walk reads the archive anyway. The moment written is the
     # last the link was known alive (LinkHeardUs): a phone that slept
     # notices the drop at its wake, hours after the link died, and a
-    # floor written then refused every stamp of the flush that followed
-    # (the user, 2026-10-13: "while catch-up - the dates of messages,
-    # they all current").
+    # floor written then refused every stamp of the flush that followed.
     variable OfflineFloorUs ""
-    # The backdating bound of both windows (TrustedStamp, since 1.3.0):
+    # The backdating bound of both windows (TrustedStamp):
     # when the previous stream was last heard alive (StoredLinkHeard, what
     # the drop stored), moved onto the server's clock by its offset and less
     # BackdateMarginUs, or less ResumeSkewUs with no offset learnt; "" with
@@ -464,11 +461,11 @@ tacky::type tacky_message {
     # sent or acknowledged (PublishDisplayedAt publishes no item twice); a
     # refusal forgets it, and so does a fresh stream.
     variable MdsPublished {}
-    # Since 1.2.20, room chat -> {stanza-id stamp} of the message the room
+    # Room chat -> {stanza-id stamp} of the message the room
     # was last told we displayed (RoomDisplayed), so none is marked twice
     # and no marker goes back behind it.
     variable RoomMarked {}
-    # After 1.2.25 (PA1 #6 of the r14 audit), chat -> the read point it had
+    # Chat -> the read point it had
     # before this device moved it (mark_own_read, a send of ours:
     # ReadBySend) and no mark_displayed has read since: the 1:1 marker then
     # names the newest received markable message past it, not only the one
@@ -479,14 +476,14 @@ tacky::type tacky_message {
     # process sent a displayed marker for, so a look back does not mark it
     # again. Memory only.
     variable Marked1 {}
-    # Since 1.2.22, room -> {chat JID, read stamp}, while a read waits for the room's
+    # Room -> {chat JID, read stamp}, while a read waits for the room's
     # disco#info to say whether it gets markers (RoomMarkersAllowed).
     variable RoomHeld {}
     # 1 once this stream's fetch of the node (OnReady) was answered: from
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
     variable MdsKnown 0
-    # Since 1.3.0 (RV26 M11): 1 once this stream's fetch of the node was
+    # 1 once this stream's fetch of the node was
     # answered: its items, or no node (item-not-found and the like); and
     # chat -> the stamp of the newest message of ours a catch-up page holds
     # in a chat with no read point, waiting for that answer
@@ -606,7 +603,7 @@ tacky::type tacky_message {
         $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Left>   [mymethod OnMucLeft]
         # A destroyed room is left too, told as <Destroyed> alone, and for
-        # good: no -involuntary, so its walk's frontier goes (since 1.2.7).
+        # good: no -involuntary, so its walk's frontier goes.
         $client bus subscribe $self muc:<Destroyed> [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Subject> [mymethod OnMucSubject]
         $client bus subscribe $self muc:<RoomInfo> [mymethod OnMucRoomInfo]
@@ -664,14 +661,12 @@ tacky::type tacky_message {
         # retractions (XEP-0424), fallback spans (XEP-0428), styling
         # (XEP-0393), replies (XEP-0461), OOB and SIMS shares (XEP-0066,
         # XEP-0385), mentions (XEP-0372, and XEP-0513's explicit ones with
-        # their room-wide #channel group; since 1.3.0, 0.1.1's
-        # #associations, every role and affiliation of which is read, and
-        # #hats),
-        # and a silent message's marker (https://ns.another.im/silent/0, silent-0.md);
-        # since 1.1.5 captions (XEP-0367) and contact cards
-        # (https://ns.another.im/contact/0; polls.tcl says its own); since 1.1.7
-        # XEP-0439's quick responses; since 1.2.1 XEP-0380's marker, which
-        # its 3.3 has every entity that reads it advertise.
+        # their room-wide #channel group, 0.1.1's #associations, every role
+        # and affiliation of which is read, and #hats), a silent message's
+        # marker (https://ns.another.im/silent/0, silent-0.md), captions
+        # (XEP-0367), contact cards (https://ns.another.im/contact/0; polls.tcl
+        # says its own), XEP-0439's quick responses and XEP-0380's marker,
+        # which its 3.3 has every entity that reads it advertise.
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
@@ -734,7 +729,7 @@ tacky::type tacky_message {
         }
         # An album's source message the session just replayed onto a stream
         # without SM went out and nothing will ack it: sent, as SourceWrite
-        # takes one written there (the audit of 2026-10-26 #14).
+        # takes one written there.
         if {[llength $replayed]} { $self AckSources $replayed }
         # The bookmarks are asked for again on every fresh session.
         set BookmarksSeen 0
@@ -778,7 +773,7 @@ tacky::type tacky_message {
         set MdsKnown 0
         set MdsAnswered 0
         set SeedOwn {}
-        # An anonymous account (since 1.3.0-rc1) has no other device to
+        # An anonymous account has no other device to
         # have read anything, and no archive of its own to walk (DoCatchup).
         if {[catch {$client anonymous} anon] || !$anon} {
             $client iq request -type get \
@@ -868,7 +863,7 @@ tacky::type tacky_message {
         dict unset RoomWalkQueue $chatJid
         dict unset RoomWalkTs $chatJid
         if {[dict exists $RoomWalkStart $chatJid]} {
-            # Its peek out held the line (PumpRoomWalks): no longer.
+            # Its peek is out and no longer holds the line (PumpRoomWalks).
             dict unset RoomWalkStart $chatJid
             $self PumpRoomWalks
         }
@@ -886,7 +881,7 @@ tacky::type tacky_message {
         # came back from its database) while another device of the account
         # was in it sent us nothing, and once none was, its MUC/Sub events
         # stored rows above what we missed. A walk after the newest would
-        # leave that span unread for good (r14, 2026-11-18): the hole and
+        # leave that span unread for good: the hole and
         # the next walk start where the room was last heard as an occupant
         # hears it (muc HeardAt).
         set heard ""
@@ -1183,7 +1178,7 @@ tacky::type tacky_message {
         # Whether the account has an archive at all, asked beside the walk
         # (OnOwnFeatures): one known to have none is not asked.
         # An anonymous account's archive is not walked: nothing of the
-        # account is kept (since 1.3.0-rc1); its rooms are their own.
+        # account is kept; its rooms are their own.
         set anon [expr {![catch {$client anonymous} a] && $a}]
         if {$anon} {
             # Taken as an account without one, and not said as a warning.
@@ -1253,8 +1248,7 @@ tacky::type tacky_message {
             # link dropped between the two, Bob's lay before the anchor in
             # the archive and after it in time: the peek brings it while
             # the absence fits its page, and a walk after the anchor never
-            # (the MAM fuzzer's r_out_of_order_then_drop_busy: 5 of 5 lost
-            # with a page more after the drop, until 1.2.14). The peek
+            # (the MAM fuzzer's r_out_of_order_then_drop_busy). The peek
             # still closes the run on the anchor's id; a walk after it
             # goes on after an older stored row instead (StartWalk), the
             # newest at least ReorderMarginUs below the anchor, re-reading
@@ -1351,7 +1345,7 @@ tacky::type tacky_message {
                 set PeekLive 0
             }
             # The anchor's id on the page closes the gap. The server's
-            # `complete` alone no longer does: under the page's start
+            # `complete` alone does not: under the page's start
             # bound (PeekStart) it says only that nothing between the
             # bound and now was left out, and the bound is our clock's.
             # From a stored row below the anchor (CatchupFromStart) that
@@ -1498,9 +1492,8 @@ tacky::type tacky_message {
     # none, what the account archive holds a copy of -- the 1:1 chats and
     # the rooms we are subscribed to (MUC/Sub), which it archives too.
     # An OMEMO send parked for keys (NeverLeft) has no archive copy to
-    # find: walking from before it read the whole archive since it again at
-    # every connect, a week of it (16,236 messages, 36 MB) at a wake after
-    # five minutes asleep (the user, 2026-10-18).
+    # find: walking from before it would read the whole archive since it
+    # again at every connect.
     method OldestPendingTs {{roomChatJid ""}} {
         set oldest ""
         foreach msg [$self PendingSends all] {
@@ -1550,16 +1543,15 @@ tacky::type tacky_message {
     # archive dropped -- the room's newest, moderated (XEP-0425), or one
     # retracted -- and the row before it is one the archive still knows:
     # the walk then reads from there, a page of rows it holds already,
-    # where from the archive's start it read the whole room (8,780 rows
-    # for the user's team@ room, CATCHUP3-REPORT §4). A spam burst a
-    # moderator cleared takes the widening steps. Only when the archive
-    # knows none of them, the oldest included, does the walk read from its
-    # start: the archive was trimmed past everything stored here, so it
-    # starts above it (or it is another archive). ejabberd (26.09) never
-    # refuses: its ids are its stamps, and it answers the rows after a
-    # dropped one. No stamp bound instead of the start: a live row's stamp
-    # is our clock's, and a server an hour behind would have the walk start
-    # an hour past what it missed (79956efd).
+    # where from the archive's start it would read the whole room. A spam
+    # burst a moderator cleared takes the widening steps. Only when the
+    # archive knows none of them, the oldest included, does the walk read
+    # from its start: the archive was trimmed past everything stored here,
+    # so it starts above it (or it is another archive). ejabberd (26.09)
+    # never refuses: its ids are its stamps, and it answers the rows after
+    # a dropped one. No stamp bound instead of the start: a live row's
+    # stamp is our clock's, and a server an hour behind would have the
+    # walk start an hour past what it missed.
     method ProbeIds {chatJid ts} {
         if {$chatJid eq "" || ![string is wide -strict $ts]} { return {} }
         set ts [expr {$ts - $ProbeMarginUs}]
@@ -1749,12 +1741,10 @@ tacky::type tacky_message {
     # the measurement is within it of $old. A row's time is the server's
     # stamp less the offset, so the offset must not move by the noise of
     # its measurement (the round trip's asymmetry, a server writing whole
-    # seconds): an archive run whose first pages were filed before this
-    # session's answer and the rest after it stored a burst of one chat's
-    # messages out of order by the few milliseconds the answer moved it
-    # (test_catchup_history on Prosody, the review of PR #49). Agreement to
-    # the deadband is no skew to correct: the rows are placed as they were
-    # before 1.2.23.
+    # seconds): else an archive run whose first pages were filed before
+    # this session's answer and the rest after it stores a burst of one
+    # chat's messages out of order by the few milliseconds the answer moved
+    # it. Agreement to the deadband is no skew to correct.
     proc settle_offset {us old} {
         # Past OffsetMaxUs it is no clock skew a device that can still
         # check our server's certificate has, but a server's broken
@@ -1840,12 +1830,11 @@ tacky::type tacky_message {
     # to the walk; its first page is processed once the bookmarks fetch has
     # answered, so the rooms appear before the archive floods the list, or
     # after FirstWalkWaitMs without an answer (OnFirstWalkPage). From
-    # 2026-10-26 to 2026-10-27 the query itself waited for the bookmarks
-    # and the presence was held until it was written: the session then had
-    # no available resource for two round trips (its disco#info and the
-    # fetch), the whole wait at worst, and what was sent to its bare JID
-    # meanwhile -- a call's <propose/> above all -- went to the archive or
-    # the offline store and never rang (tests/integration/test_calls.tcl).
+    # The query does not wait for the bookmarks, nor the presence for the
+    # query: the session would have no available resource meanwhile, and
+    # what was sent to its bare JID -- a call's <propose/> above all --
+    # would go to the archive or the offline store and never ring
+    # (tests/integration/test_calls.tcl).
     method FirstWalk {} {
         if {$BookmarksSeen || $FirstWalkWaitMs <= 0} {
             $self StartFirstWalk
@@ -1853,7 +1842,7 @@ tacky::type tacky_message {
         }
         # A second <Ready> inside the wait (a rebind after a resource
         # conflict) re-arms; the old timer would release a page of its own
-        # under the same bracket (reviews/2026-09-28/tacky.md L1).
+        # under the same bracket.
         if {$FirstWalkTimer ne ""} { tacky::clock after cancel $FirstWalkTimer }
         set FirstWalkTimer [tacky::clock after $FirstWalkWaitMs [mymethod FirstWalkWaitOver]]
         $self StartFirstWalk
@@ -1866,7 +1855,7 @@ tacky::type tacky_message {
 
     # The bookmarks fetch answered (bookmarks.tcl Fetched), whatever it
     # said: an account with no bookmarks gets item-not-found and never a
-    # <Changed>, and until 2026-10-26 its first walk waited out the whole
+    # <Changed>, so a walk waiting for that would wait out the whole
     # FirstWalkWaitMs.
     method OnBookmarksFetched {args} {
         set BookmarksSeen 1
@@ -1914,13 +1903,10 @@ tacky::type tacky_message {
     # (module_state message/first_walk) from its start until it ends:
     # {before start page}, the RSM cursor of its next page ("" for the
     # newest), its `start` bound and the pages it has read. The first walk
-    # reads the account's archive newest first, and until 1.2.14 one cut
-    # off by a drop, a second <Ready> or the app's end left nothing behind
-    # it: the next connect anchored at the newest row the walk had stored
-    # and walked forward from there, so everything older than the last
-    # page it read was never asked for, and a contact whose messages were
-    # all on those pages never had a chat (the MAM fuzzer's
-    # r_first_sync_interrupted: 250 of 310 messages, 10 of 30 contacts).
+    # reads the account's archive newest first; one cut off by a drop, a
+    # second <Ready> or the app's end goes on from here, else everything
+    # older than the last page it read would never be asked for (the MAM
+    # fuzzer's r_first_sync_interrupted).
     #   get        -> {before start page}, or {} for none
     #   set B S P  writes it
     #   clear      forgets it
@@ -2005,16 +1991,14 @@ tacky::type tacky_message {
 
     # The `start` bound of the peek's pages: the walk's own start bound
     # when it has one (CatchupFromStart), else AnchorMarginUs before the
-    # anchor's stamp. Under no bound the newest page was PeekPageMax rows
-    # whatever the absence -- 250 rows, 600 KB, at every connect of an
-    # account whose own rows carry two OMEMO headers (the user,
-    # 2026-11-06: "1000+ stanzas and 10mb+ of data and it was just 5
-    # minutes out of presence"). Bounded, the page holds the rows since a
+    # anchor's stamp. Unbounded, the newest page would be PeekPageMax rows
+    # whatever the absence (250 rows, 600 KB on an account whose own rows
+    # carry two OMEMO headers). Bounded, the page holds the rows since a
     # little before the anchor: the anchor's own row among them when the
     # two clocks agree to the margin, and above it only what the absence
     # missed. The margin bounds the cost, it proves nothing: a server
     # clock further off leaves the anchor's id off the page, and the walk
-    # from the id follows as it always did (OnPeek).
+    # from the id follows (OnPeek).
     method PeekStart {acc} {
         if {[dict exists $acc start] && [dict get $acc start] ne ""} {
             return [dict get $acc start]
@@ -2320,7 +2304,7 @@ tacky::type tacky_message {
         # joined (OnMucJoined's walk, FlushRoomRetry).
         $self FlushAttachTails
         # Once per client: a 1:1 chat with a room's own JID back as the
-        # room's (TidyRoomChats, since 1.2.8), with the archive read and the
+        # room's (TidyRoomChats), with the archive read and the
         # session up for a room's disco#info.
         if {!$RoomChatsTidied} {
             set RoomChatsTidied 1
@@ -2407,10 +2391,9 @@ tacky::type tacky_message {
 
     # The `start` bound of a room's peek: the walk's own start from a
     # stamp, else AnchorMarginUs before the stamp of the room's newest
-    # stored row. Under no bound the peek was the room's newest 50 rows at
-    # every join, the rows the store held already nearly always: 1.2 MB
-    # over four rooms at each connect of each device, the same rows each
-    # time (the user, 2026-11-06). As the account's (PeekStart), the margin
+    # stored row. Unbounded, the peek would be the room's newest 50 rows at
+    # every join, nearly always rows the store holds already. As the
+    # account's (PeekStart), the margin
     # bounds the cost and proves nothing: the id decides (OnMucPeek).
     method RoomPeekStart {start} {
         if {[dict get $start mode] eq "start"} {
@@ -2531,7 +2514,7 @@ tacky::type tacky_message {
                 $self PumpRoomWalks
                 return
             }
-            # No peek: the walk is all the room gets, as before peeks.
+            # No peek: the walk is all the room gets.
             dict set start peeked 0
             dict set RoomWalkQueue $roomChatJid $start
             $self CatchupSettled $roomChatJid 0
@@ -2603,7 +2586,7 @@ tacky::type tacky_message {
     # walk's settle starts the next (CatchupSettled). None either while a
     # room's peek is still out (RoomWalkStart): its room may hold the
     # newest message, and a join that waits for its disco#info (muc
-    # JoinIfExists, C34) peeks late, after the account's walk; the last
+    # JoinIfExists) peeks late, after the account's walk; the last
     # peek's answer starts the line.
     method PumpRoomWalks {} {
         if {!$Live || $RoomWalksHeld || [dict exists $CatchupInFlight ""]} return
@@ -2811,9 +2794,8 @@ tacky::type tacky_message {
         # (SettleCatchup): a hole above that start is a false positive.
         # The pages sweep only up to their own newest row, and a kick while
         # the walk ran (a room's restart, 332) left its bracket just above
-        # the newest row stored then; the rejoin found the walk running and
-        # started none, so until 1.2.14 the bracket stayed, and the room's
-        # page ended there (the MAM fuzzer's r_muc_kicked_mid_catchup).
+        # started none, so without this the bracket would stay and the room's
+        # page end there (the MAM fuzzer's r_muc_kicked_mid_catchup).
         set walkFloor [dict getdef [dict getdef $RoomWalking $roomChatJid {}] sweepFloor ""]
         if {$walkFloor ne ""} {
             $messagestore hole removeBetween $roomChatJid $walkFloor 9223372036854775807
@@ -2934,7 +2916,7 @@ tacky::type tacky_message {
         $messagestore transaction {
             foreach resultNode [dict get $mamResult messages] {
                 # What the page has gathered before this result: a result
-                # that faults bounds and counts nothing (FL-REVIEW M3), so
+                # that faults bounds and counts nothing, so
                 # the holes around it stay for pagination to ask again.
                 set chatJid ""
                 set gathered [list $seenSids $archiveFloor $archiveTop $perChatMin \
@@ -2984,10 +2966,9 @@ tacky::type tacky_message {
                                 # and only where live would have taken it: from a room
                                 # we know or the stranger rule admits (muc's
                                 # RoomKnownOrAdmitted). One live would have asked the
-                                # room about (VetInvite) is not asked now, and dropped.
-                                # Since 1.2.6 one live would have asked the room about
-                                # is asked now too (muc ArchivedInvite), filed once the
-                                # room answers as a conference (FileVettedInvites).
+                                # RoomKnownOrAdmitted). One live would have asked the room about
+                                # (VetInvite) is asked too (muc ArchivedInvite), filed once the room
+                                # answers as a conference (FileVettedInvites).
                                 set inviteChat [$self InviteChat $msgNode]
                                 if {$inviteChat ne ""} {
                                     set iFrom [xsearch $msgNode -get @from]
@@ -3093,7 +3074,7 @@ tacky::type tacky_message {
                         # A reaction/edit/retract updates a stored message's display; it
                         # isn't a citizen and doesn't bound a hole (like drop).
                         if {[$self ApplyPatchVerdict $chatJid $r 1]} continue
-                        # drop = displayless new stanza; doesn't bound a hole (as before).
+                        # drop = displayless new stanza; doesn't bound a hole.
                         if {$verdict eq "drop"} continue
 
                         set msgTs [dict get $r timestamp]
@@ -3223,7 +3204,7 @@ tacky::type tacky_message {
             $self ResolvePendingMds
             # A chat with no read point at all, for which the node holds no
             # item (a fresh device, a chat only older clients read): the
-            # newest message of ours seeds it (SeedReadPoints, RV26 M11).
+            # newest message of ours seeds it (SeedReadPoints).
             dict for {jid _} [expr {$replay ? {} : $perChatMax}] {
                 if {[dict get [$messagestore ownRead $jid] read_ts] != 0} continue
                 set own [$messagestore newestOwnTs $jid]
@@ -3381,7 +3362,7 @@ tacky::type tacky_message {
         # id, and a bounce of theirs much later must not fail a message
         # long delivered.
         #
-        # From our own JID too (after 1.2.25, PA1 #13 of the r14 audit): a
+        # From our own JID too: a
         # note to self the server refused comes back from our bare JID, and
         # a bounce with no `from` at all is our server's (RFC 6120 §8.1.2.1;
         # the session fills it with our bare JID). Its chat is the one
@@ -3407,7 +3388,7 @@ tacky::type tacky_message {
                 # by our id in the room's private chats, whatever the
                 # room's error names -- Prosody's carries no muc#user <x/>,
                 # so it was filed under the room's bare JID and the row
-                # stayed sent (interop #52, after 1.3.0-rc5).
+                # stayed sent.
                 if {!$isOwn && [$self PmBounced [jid norm [jid bare [xsearch $stanza -get @from]]] \
                         [jid resource [xsearch $stanza -get @from]] $stanza]} return
                 # A XEP-0466 negotiation of ours refused (a gateway's
@@ -3632,16 +3613,13 @@ tacky::type tacky_message {
     # the archive, kept in the store (module_state message/stranger_dropped,
     # the newest StrangerDroppedMax): what they wrote stays in the archive,
     # and once one of them is a contact (OnRosterAdmit) their chat's newest
-    # page is asked for. Until 1.2.14 nothing asked: someone who wrote
-    # "hi, it's Carol, please add me" while we were away was a contact the
-    # next day with an empty chat and no word that she had written (the
-    # MAM fuzzer's r_stranger_then_added).
+    # page is asked for, so someone who wrote while we were away is not a
+    # contact with an empty chat (the MAM fuzzer's r_stranger_then_added).
     #
     # The list is read from the store once and kept here (StrangerList),
     # and written only when a JID joins or leaves it: a JID already held
     # moves to the newest end in memory alone, so a stranger's every stanza
-    # costs no store read or commit (FL-REVIEW M4: one read per dropped
-    # stanza and one commit per new JID, an fsync each on a phone). A full
+    # costs no store read or commit. A full
     # list gives up the JID dropped least recently, and at most
     # StrangerDroppedPerHour new JIDs are taken in an hour, so a flood from
     # rotating JIDs cannot push out the one who wrote before it.
@@ -3769,13 +3747,11 @@ tacky::type tacky_message {
         # Someone this account has written to in a one-to-one chat: a row
         # of ours in the chat of that bare JID (messagestore hasOwn), sent
         # here or by another device of ours and stored from a carbon or the
-        # archive. Their answer was asked for (anotherim-js issue 85: "Alice
-        # writes to Bob, who is not in her contacts ... Bob answers ...
-        # Alice sees nothing", live or at the catch-up). The store is the
-        # account's own and asked afresh each time, so nothing here goes
+        # archive. Their answer is let in, live or at the catch-up. The store is
+        # the account's own and asked afresh each time, so nothing here goes
         # stale.
         if {[catch {$messagestore hasOwn [jid norm $fromBare]} wrote] == 0 && $wrote} { return 0 }
-        # An MLS welcome (mls.tcl, since 1.3.0) for a room this account
+        # An MLS welcome (mls.tcl) for a room this account
         # knows: the room's members need not be contacts, and the room's
         # word says who may send one (mls takes it only from an account with
         # an affiliation there that signed it). Nothing else may ride along.
@@ -3813,8 +3789,7 @@ tacky::type tacky_message {
     #
     # Nobody is typing in a state that comes late -- held offline by the
     # server, a room's history replayed on join (both carry <delay/>) -- or
-    # while a sync runs (the user: "We need to ignore typing events and
-    # chat markers during sync too"): those still settle the negotiation,
+    # while a sync runs: those still settle the negotiation,
     # but are not told.
     method NoteChatState {chatJid stanza {nick ""}} {
         foreach n [xsearch $stanza * -ns http://jabber.org/protocol/chatstates] {
@@ -3933,9 +3908,8 @@ tacky::type tacky_message {
     # verdict, ApplyMarkerVerdict's own branch). A `received` does not: our
     # own receipt moves nothing on our other devices, the peer's online
     # devices have it live (carbons included), and a receipt kept in the
-    # archive per message was two thirds of a catch-up's stanzas (the
-    # user's report of 2026-10-12: 14.7 MB in 4,242 stanzas). A server that
-    # archives receipts by its own policy (Prosody) still does.
+    # archive per message would be most of a catch-up's stanzas. A server
+    # that archives receipts by its own policy (Prosody) still does.
     #
     # Sealed in a :2 envelope where SealedSignal says so ($chatJid the
     # chat; held while it cannot say yet, SendSignal), with the origin-id,
@@ -3981,16 +3955,16 @@ tacky::type tacky_message {
 
     # {*}$cmd when a receipt or a marker may go to the other party of
     # $chatJid: one that sees our presence (SeesOurPresence), at once, or,
-    # since 1.3.0-rc1 (libtacky #53), a user of a gateway the account is
+    # a user of a gateway the account is
     # registered with (roster transportUser: the domain a roster item at
     # to or both, as XEP-0100 registration leaves it) whose domain says it
     # is one (a disco identity of category gateway, roster IfGateway: asked
     # once a session, the disco module's shared answer). Such a user stays
     # at none (tackygram pushes its Telegram contacts by XEP-0356 roster
-    # privilege), so the chats read here stayed unread on Telegram, where
-    # the gateway reads a chat on our <displayed/>; the gateway is the
-    # user's own bridge, so a marker to it tells nobody new that we are
-    # online. Anyone else gets nothing, as before.
+    # privilege), so the chats read here would stay unread on Telegram,
+    # where the gateway reads a chat on our <displayed/>; the gateway is
+    # the user's own bridge, so a marker to it tells nobody new that we are
+    # online. Anyone else gets nothing.
     method IfMarkerParty {chatJid cmd} {
         if {[$self SeesOurPresence $chatJid]} {
             {*}$cmd
@@ -4064,7 +4038,7 @@ tacky::type tacky_message {
         return 1
     }
 
-    # Since 1.2.22 (the user's ruling of 2026-11-18) a 1:1 chat's peer is
+    # A 1:1 chat's peer is
     # its one reader, as a room's occupants are theirs: a `displayed`
     # marker of theirs naming our message $targetId moves their read point
     # (chat_reader, reader jid:<the chat's bare JID>) to it, with $readAt
@@ -4099,7 +4073,7 @@ tacky::type tacky_message {
 
     # The XEP-0184 receipt or XEP-0333 marker a bodyless stanza carries, as a
     # `marker` verdict {tier read|delivered target_id own}, or "". In a room
-    # (since 1.1.14) only a `displayed` counts, one occupant's (RoomMarker).
+    # only a `displayed` counts, one occupant's (RoomMarker).
     method ParseMarker {chatJid msgNode ts} {
         if {[xsearch $msgNode body -get body] ne ""} { return "" }
         if {[IsRoomChatJid $chatJid]} { return [$self RoomMarker $chatJid $msgNode $ts] }
@@ -4180,11 +4154,11 @@ tacky::type tacky_message {
             if {$row ne ""} { set ts [dict get $row timestamp] }
         }
         # A room keeping no archive stamps no stanza-id: its markers name
-        # the id the message's sender gave it (since 1.3.0).
+        # the id the message's sender gave it.
         if {$ts eq ""} { set ts [$messagestore unstampedIdTs $chatJid $targetId] }
         if {$ts eq ""} return
         # When they read: the marker's own time (Classify's stamp: the
-        # archive's or XEP-0203's, else its arrival), since 1.2.22.
+        # archive's or XEP-0203's, else its arrival).
         set moved [$messagestore noteReader $chatJid [dict get $r reader] \
             [dict get $r nick] [dict get $r real_jid] $ts [dict getdef $r timestamp 0]]
         if {$moved eq ""} return
@@ -4207,7 +4181,7 @@ tacky::type tacky_message {
     }
 
     # The <Status> arguments of a row markRemoteStatus moved: its new
-    # remote_status, and a failure it cleared (libtacky #20).
+    # remote_status, and a failure it cleared.
     proc StatusMoved {row} {
         set out [list -remote_status [dict get $row remote_status]]
         if {[dict getdef $row cleared 0]} {
@@ -4323,8 +4297,7 @@ tacky::type tacky_message {
         # sends none): ours all the same, by its origin-id or its archive id
         # as the archive's copy is (ExtractEnvelopeIds), else by an id minted
         # here, so it is never filed as come to us -- an incoming row of our
-        # own words, and a notification for what we just sent elsewhere (the
-        # user, 2026-11-27).
+        # own words, and a notification for what we just sent elsewhere.
         if {$isOwn && [lindex $ids 1] eq ""} {
             set own [lindex $ids 2]
             if {$own eq "" && [lindex $ids 0] ne ""} { set own archive:[lindex $ids 0] }
@@ -4352,7 +4325,7 @@ tacky::type tacky_message {
         # A <delay/> anyone else wrote -- a sender's own, our other
         # device's from our bare JID -- says nothing of the archive: the
         # message came live, and a hole above a row it backdated cut every
-        # row below off the chat's newest page (interop #29 B7-9).
+        # row below off the chat's newest page.
         if {[dict get $verdict verdict] eq "new" && $held
                 && ![IsRoomChatJid $chatJid] && [$self ServerHeld $stanza]} {
             set sid [dict getdef [dict get $verdict msg] server_id ""]
@@ -4483,7 +4456,7 @@ tacky::type tacky_message {
     #                        than the resumed session began, nor than the
     #                        drop the resume ends (ResumeFloorUs), each less
     #                        ResumeSkewUs, as nothing older was queued for it
-    #                        In both windows, since 1.3.0, never earlier than
+    #                        In both windows, never earlier than
     #                        the previous stream was last heard alive less a
     #                        minute (HeardFloorUs, on the server's clock), as
     #                        what the server held for us came after it: a
@@ -4506,19 +4479,17 @@ tacky::type tacky_message {
     # server or the archive wrote -- the server's clock -- is moved onto
     # ours by the offset XEP-0202 measured (ServerOffset, server less
     # device; FromServerClock, trusted_stamp's server_offset_us) where it
-    # becomes a row time or an age. Until 1.2.23 a trusted stamp was taken
-    # as written: with the phone's clock two minutes fast (the user's
-    # iPhone, 2026-11-18), a sticker that arrived while the app was away
-    # came out of the catch-up two minutes under the four messages that
-    # had arrived live before it (anotherim-swift #68), and a propose the
-    # server had held ten seconds read as 130 seconds old and was missed
-    # without ringing (calls.tcl TrustedAge). The device's clock is the
-    # domain, not the server's, because our own sends are stamped by it
-    # and could not be moved (the stamp is their id), and because it is
-    # the clock the person reads the times against. With no offset ever
-    # learnt (the first session, a server without urn:xmpp:time) a stamp
-    # is taken as written, as before. Rows stored before 1.2.23 by a
-    # device whose clock was off stay where they were filed.
+    # becomes a row time or an age. Taken as written, a trusted stamp from
+    # a server two minutes off the phone's clock would file a sticker that
+    # arrived while the app was away under the messages that arrived live
+    # before it, and a propose the server held ten seconds would read as
+    # 130 seconds old and be missed without ringing (calls.tcl TrustedAge).
+    # The device's clock is the domain, not the server's, because our own
+    # sends are stamped by it and could not be moved (the stamp is their
+    # id), and because it is the clock the person reads the times against.
+    # With no offset ever learnt (the first session, a server without
+    # urn:xmpp:time) a stamp is taken as written. Rows already stored are
+    # not moved.
     #
     # A 1:1 message that carries no trusted stamp -- none at all, the
     # peer's own, or a server-looking one refused by a floor -- is live,
@@ -4542,8 +4513,7 @@ tacky::type tacky_message {
                 dict unset JoinHistory [jid norm [jid bare [regsub {\?join$} $chatJid {}]]]
             } elseif {$fromBare ne [jid norm [jid bare $myJid]]
                     && ([catch {$client replaying} replayed] || !$replayed)} {
-                # A row the call tier kept is no live message (AUDIT
-                # 2026-10-25 #6).
+                # A row the call tier kept is no live message.
                 $self CloseOfflineWindow
             }
             return $now
@@ -4588,7 +4558,7 @@ tacky::type tacky_message {
     #   heard_floor_us    the moment, on our clock, no believed stamp of
     #                     either window may precede once moved onto our
     #                     clock (the previous stream last heard, less the
-    #                     margin; "" none), since 1.3.0
+    #                     margin; "" none)
     #   join              the rooms whose join history is still arriving
     #   server_offset_us  our server's clock less ours (XEP-0202), "" when
     #                     never learnt: a stamp believed is moved onto our
@@ -4817,7 +4787,7 @@ tacky::type tacky_message {
                             && ![dict getdef $verdict delayed 0]
                             && [llength [dict get $result inserted]]} {
                         # An invite to a direct Jingle session rings as a
-                        # 1:1 call does (calls <Incoming>, since 1.3.0).
+                        # 1:1 call does (calls <Incoming>).
                         if {[dict getdef $inv room ""] eq ""} {
                             catch {$client calls OnInviteRing $chatJid \
                                 [lindex [dict get $result inserted] 0]}
@@ -4840,7 +4810,7 @@ tacky::type tacky_message {
     # keyed for it and not decrypting (crypto, which omemo.tcl heals on its
     # own), or a room's from a sender it did not name (unknown_sender) --
     # would be a placeholder row each, hundreds of them after a
-    # catch-up (the user: "That is trashing chats"). Such a message is
+    # catch-up. Such a message is
     # counted in its chat's run row for its day instead (messagestore
     # absorbUnreadable), whatever brought it: the account's or a room's
     # catch-up, a page paged back, a room's history on join, the offline
@@ -4991,7 +4961,7 @@ tacky::type tacky_message {
     # past).
     method SenderUntrusted {fromJid fp} {
         # A Matrix row opened with a session restored from the key backup
-        # (matrix.tcl FpOf, since 1.3.0): its sender is vouched for by
+        # (matrix.tcl FpOf): its sender is vouched for by
         # nothing.
         if {$fp eq "backup"} { return 1 }
         # A Delta Chat row's signer (chatmail.tcl): pgp:<OpenPGP fingerprint>.
@@ -5030,13 +5000,13 @@ tacky::type tacky_message {
                     video [dict getdef $inv video 0] \
                     state [expr {$state eq "" ? "pending" : $state}] \
                     active [$self InCall $room] body [dict get $row body]]
-                # An invite to a direct Jingle session (since 1.3.0): its
+                # An invite to a direct Jingle session: its
                 # sid, the 1:1 call's (calls <Incoming>), and no room.
                 if {[dict getdef $inv sid ""] ne ""} {
                     dict set content sid [dict get $inv sid]
                     return $content
                 }
-                # A MUX voice channel's (since 1.3.0): whether anyone is in
+                # A MUX voice channel's: whether anyone is in
                 # it as its occupancy says, once followed (muxvoice watch).
                 if {[dict getdef $inv voice 0]} {
                     dict set content voice 1
@@ -5058,7 +5028,7 @@ tacky::type tacky_message {
 
     # A group call invite (XEP-0482, kind call) is {kind call room R id I
     # inviter J video 0|1 ?clear 1?}, R the call's room and J the inviter's
-    # bare JID ("" when the room hides it), clear (since 1.2.6) when it came
+    # bare JID ("" when the room hides it), clear when it came
     # with no OMEMO around it, so our answers go in the clear too
     # (groupcall InviteClear). Its state is what became of it for us:
     # '' (pending), joined (we went in: SettleCall, or our own invite),
@@ -5069,7 +5039,7 @@ tacky::type tacky_message {
     # (ApplyCallVerdict). Someone else's, arriving live and not from
     # history, rings (groupcall OnInvited, <Invited>).
 
-    # A call invite's row moved by calls.tcl (since 1.3.0, an invite to a
+    # A call invite's row moved by calls.tcl (an invite to a
     # direct Jingle session answered there): $state joined or declined,
     # only while it is pending, and the row re-sent.
     method SetCallInviteState {chat ts state} {
@@ -5131,7 +5101,7 @@ tacky::type tacky_message {
                 retract {
                     if {!$own && [$self FromInviter $chatJid $ts $r]} {
                         set to missed
-                        # A direct Jingle session's ring stops (since 1.3.0).
+                        # A direct Jingle session's ring stops.
                         if {$room eq ""} {
                             catch {$client calls OnInviteRetracted $chatJid [dict get $r id]}
                         }
@@ -5141,7 +5111,7 @@ tacky::type tacky_message {
                 reject  { if {$own} { set to declined } }
             }
             # Another device of ours answered a direct Jingle session's
-            # invite: its ring here stops (since 1.3.0, R13-XEP-2).
+            # invite: its ring here stops.
             if {$own && $tag in {accept reject} && $room eq ""} {
                 catch {$client calls OnInviteAnsweredElsewhere $chatJid [dict get $r id]}
             }
@@ -5331,13 +5301,13 @@ tacky::type tacky_message {
             $acc message invites_tidied 1]]}
     }
 
-    # Since 1.2.8, once per client after the account archive's first
-    # catch-up (an Android QA run of 2026-11-10, app 0.8.0 on 1.2.7): a
+    # Once per client after the account archive's first
+    # catch-up: a
     # plain 1:1 chat with a room's own JID, which a host made by opening the
     # room's bare JID as a contact's (a call-tier notice that named the room
     # so, an older build's archive page), comes back as the room's. It is
     # one when it holds nothing but the room's relayed invites to itself,
-    # its XEP-0158 challenges (since 1.2.15) and our own sends (each went
+    # its XEP-0158 challenges and our own sends (each went
     # to the room as a 1:1 message, which a room refuses), and the JID is a
     # room: one on record (a bookmark, a
     # room known or subscribed to, rows in its room?join chat), or else, for
@@ -5347,12 +5317,11 @@ tacky::type tacky_message {
     # so a pending one is the room's request there, a Join away) and the
     # 1:1 chat is cleared (clearChat: archived under preserve_history) and
     # gone from the chat list (<Remove>). An incoming row of any other kind,
-    # or any doubt, keeps it. TidyInvites (1.2.6) took only a chat of
-    # invites alone whose room was on record.
+    # or any doubt, keeps it.
     method TidyRoomChats {} {
         set cands [dict create]
         foreach chat [$messagestore selfInviteChats] { dict set cands $chat invites }
-        # A room's challenges filed as a contact's messages (since 1.2.15):
+        # A room's challenges filed as a contact's messages:
         # disco#info says whether the JID is a room, as for its invites.
         foreach chat [$messagestore selfChallengeChats] {
             if {![dict exists $cands $chat]} { dict set cands $chat invites }
@@ -5414,7 +5383,7 @@ tacky::type tacky_message {
             incr moved
         }
         # Archived even with preserve_history off: the room's words were
-        # never the user's to lose by our tidy (since 1.2.20).
+        # never the user's to lose by our tidy.
         set n [$messagestore clearChat $chat 1]
         $client chats Forget $chat
         $client chatlist EmitEntry $chat
@@ -5425,7 +5394,7 @@ tacky::type tacky_message {
     # A call that ended goes into the chat's history as a row of its own
     # kind, the way Dino shows "Outgoing call, 3 minutes" or "Missed call"
     # in the conversation. Written here, never sent: each device files its
-    # own row, of the calls it saw and, since 1.3.0, of the account's calls
+    # own row, of the calls it saw and of the account's calls
     # it did not (another device's, or one that came while it was away),
     # read from their JMI messages, live from the carbons or later from the
     # archive (calls.tcl ObserveSibling). The row carries no ids and
@@ -5479,8 +5448,8 @@ tacky::type tacky_message {
     # wire its content (messagestore RowToDict, with an English `body`).
     # Never unread, notified, a chat's preview or its recency, nor backed
     # up; no ids and no sender (from_jid ''); the subscription notices
-    # (roster.tcl Notice, since 1.2.22) do date and preview their chat.
-    # One kind since 1.0.0-beta4:
+    # (roster.tcl Notice) do date and preview their chat.
+    # One kind:
     #   omemo_session {jid J device D profile legacy direction in}
     #     device D of J, a recipient of the chat, wrote its first message to
     #     us in an OMEMO 0.3 session started since the client did (by its key
@@ -5488,10 +5457,10 @@ tacky::type tacky_message {
     #     connection), while the chat's mode is auto
     #     (omemo.tcl LegacyStarted). So the user sees a device writing in
     #     0.3: one that could speak OMEMO 2 but writes 0.3, or a new 0.3-only
-    #     device. Once per session start, not per message, and since 1.1.1
-    #     once per chat and sender per connection (J's first such device in
+    # device. Once per session start, not per message, and once per
+    # chat and sender per connection (J's first such device in
     #     the chat; J's others are not told), at the device's first message,
-    #     never at our send (before that, `out`) nor for a key transport or
+    # never at our send nor for a key transport or
     #     a call's seal; a room's private message is told in its room/nick
     #     chat. `direction` is always `in`, kept for the wire.
     method OnOmemoLegacySession {args} {
@@ -5545,8 +5514,8 @@ tacky::type tacky_message {
     # $ownSend 1: the row is a send of this device's (a forward, our own
     # call invite, a send of a secret or encrypted Matrix chat), which reads
     # the chat (ReadBySend). A carbon or a room's
-    # echo of another device's send is not (XEP-0490 §5.1, PA1 #2 of the
-    # r14 audit): that device's own XEP-0490 item moves the read point here.
+    # echo of another device's send is not (XEP-0490 §5.1): that device's
+    # own XEP-0490 item moves the read point here.
     method HandleInsertion {chatJid inserted {ownSend 0}} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
@@ -5584,12 +5553,12 @@ tacky::type tacky_message {
 
     # A send of this device at $ts: writing here means we have read what
     # was above, so the read point moves to it, and where that passes
-    # messages of the other side (a reply from a notification, PA1 #6 of
-    # the r14 audit) they are read as mark_displayed reads them: the
+    # messages of the other side (a reply from a notification) they are
+    # read as mark_displayed reads them: the
     # XEP-0333 displayed for the newest received markable one, by the same
     # rules (the setting, a 1:1 peer that sees our presence, a room that
     # takes our markers), and the XEP-0490 item for our other devices. A
-    # secret chat's read point moves alone, as before.
+    # secret chat's read point moves alone.
     method ReadBySend {chatJid ts} {
         set before [dict get [$messagestore ownRead $chatJid] read_ts]
         if {![$self AdvanceOwnRead $chatJid $ts]} return
@@ -5633,8 +5602,8 @@ tacky::type tacky_message {
     # this process: parked for keys (NOT_READY), waiting on its link preview
     # or its sticker's fallback, a forward's file going up again, or held
     # behind one of those. A chat's sends leave in the order they were made
-    # (issue 13: a forward of several with a comment arrived last forward
-    # first when keys came in between them): a send to a chat with an
+    # behind one of those. A chat's sends leave in the order they were
+    # made: a send to a chat with an
     # earlier one held is held too, and the held ones go, oldest first, as
     # each before them leaves or fails (FlushHeld). Memory-only, as
     # WiredNow: after a restart RetryPending sends what is pending in
@@ -5787,8 +5756,8 @@ tacky::type tacky_message {
         list [expr {"urn:xmpp:receipts" in $f}] [expr {"urn:xmpp:chat-markers:0" in $f}]
     }
 
-    # What `extra` may not bring into BuildMessageStanza (the old stack's
-    # rule, reports/OMEMO_issues.md §7): a ciphertext, an SCE envelope or an
+    # What `extra` may not bring into BuildMessageStanza: a ciphertext, an
+    # SCE envelope or an
     # XEP-0380 hint, which are the encryption's own and would make one
     # message carry a second, or a plaintext one pass for sealed; and the
     # XEP-0334 hints, which are the server's and this builder's to set -- a
@@ -5861,7 +5830,7 @@ tacky::type tacky_message {
     #             never throws. Once a wire stanza of the message was built
     #             (BuiltRecords), the record is that stanza opened
     #             (SealedRecord): what was sealed, the share as XEP-0448
-    #             inside an OMEMO 2 envelope included (since 1.2.5).
+    #             inside an OMEMO 2 envelope included.
     # Plaintext is identical in both modes.
     #
     #   chatJid  destination chat (peer to OMEMO-encrypt for; wire only)
@@ -5888,7 +5857,7 @@ tacky::type tacky_message {
     #   thread   XEP-0201 thread id, or '' for a message on the timeline; a
     #            pointer like <reply/>, and placed like one. threadParent is
     #            its `parent` attribute, the thread this one branched from.
-    #   more     a dict of what fewer messages need (since 1.1.5):
+    #   more     a dict of what fewer messages need:
     #            attach_to  ID: a caption (XEP-0367): <attach-to id=ID/> and
     #                       the XEP-0428 whole-body fallback for
     #                       urn:xmpp:sfs:0, pointers placed as <reply/> is
@@ -5899,9 +5868,9 @@ tacky::type tacky_message {
     #            outside L: nodes that go beside any encryption, never in it
     #                       (the <store/> hint, https://ns.another.im/push-hint/0);
     #            fallback_body T: the OMEMO fallback body in place of
-    #                       FALLBACK_BODY (a sealed album's, since 1.3.0-rc1);
+    #                       FALLBACK_BODY (a sealed album's);
     #            sealed_share 1: the message is one MLS seals at the write
-    #                       (MlsFiles, since 1.3.0): an aesgcm:// share goes
+    #                       (MlsFiles): an aesgcm:// share goes
     #                       as an OMEMO 2 envelope carries it (XEP-0447 with
     #                       its XEP-0448 key, the thumbnail's bytes, the
     #                       sfs fallback; no OOB, no SIMS), which the MLS
@@ -5979,7 +5948,7 @@ tacky::type tacky_message {
         # The peer signals: XEP-0085's <active/> (we are here, in the
         # conversation, its section 5.1) and, to a 1:1 peer, the requests
         # for delivery and read markers (XEP-0184/0333); to a room's
-        # occupants (since 1.2.20) the request for read markers alone, a
+        # occupants the request for read markers alone, a
         # groupchat having no receipts (XEP-0184 §5.3), in every room,
         # public ones too: it only asks, and whether an occupant answers is
         # their client's choice (ours answers private rooms alone unless
@@ -5997,7 +5966,7 @@ tacky::type tacky_message {
             # To a full JID (a room's private chat) only what the partner's
             # caps list, or both while they are unknown (XEP-0184 §5.2:
             # SHOULD NOT request a receipt from an entity known not to
-            # support it; PA1 #14 of the r14 audit).
+            # support it).
             lassign [$self SignalsAsked $chatJid] askReceipt askMarkers
             if {$askReceipt} { lappend signals [j request -ns urn:xmpp:receipts] }
             if {$askMarkers} { lappend signals [j markable -ns urn:xmpp:chat-markers:0] }
@@ -6028,14 +5997,11 @@ tacky::type tacky_message {
             }
             # A direct file's body is the share's fallback inside the
             # envelope as it is in the clear (below): a reader that has
-            # the share shows its file row alone, not the words beside it
-            # (since 1.2.21; before, every device of the peer's but the
-            # one the session went to showed both, lane DF of r14).
+            # the share shows its file row alone, not the words beside it.
             # An uploaded file's body inside is its aesgcm:// url, the
-            # share's stand-in too: XEP-0447 §3 has the fallback marked
-            # whenever there is one (since 1.3.0; before, for a direct
-            # file alone, and a reader honouring XEP-0428 might show the
-            # url, its key with it, as a caption). Once: a sticker's
+            # share's stand-in too: XEP-0447 §3 has the fallback marked whenever
+            # there is one, else a reader honouring XEP-0428 might show the url,
+            # its key with it, as a caption. Once: a sticker's
             # content brings its own (StickerFallbackWire).
             set shareFile [expr {[llength [lmap n $inside {
                 if {[dict get $n tag] ne "file-sharing"} continue; set n }]] > 0}]
@@ -6075,8 +6041,8 @@ tacky::type tacky_message {
             return [dict get $BuiltRecords $oid]
         }
         # The legacy profile has no envelope, so a share's metadata would
-        # never reach the peer: a voice note arrived as a bare file
-        # (reviews/2026-09-28/tacky.md M1). It rides beside the ciphertext
+        # never reach the peer: a voice note would arrive as a bare file. It
+        # rides beside the ciphertext
         # as the pointers do -- the metadata alone: no thumbnail (its bytes
         # would be the picture in clear), no hash (a fingerprint of the
         # plaintext), and no source, since the source is the aesgcm:// body
@@ -6084,12 +6050,11 @@ tacky::type tacky_message {
         # LEGACY_OUTSIDE). The server learns the name and the size of a
         # file whose upload it already saw.
         #
-        # Not as XEP-0447, though (2026-09-28 evening, the user's Dino
-        # showing the aesgcm:// url as text): a reader of that XEP takes any
+        # Not as XEP-0447, though: a reader of that XEP takes any
         # <file-sharing/> as the whole story -- Dino's HTTP-file reader
         # steps aside for one, and its SFS reader, finding no source, keeps
-        # nothing -- and the sourceless share meant for our own readers left
-        # it with the body as text. So an uploaded share's metadata rides as
+        # nothing -- and the sourceless share meant for our own readers would
+        # leave it with the body as text. So an uploaded share's metadata rides as
         # XEP-0385 SIMS (`LegacySimsNode`), which the legacy readers we
         # know ignore in favour of the aesgcm:// body, and our own reader
         # takes with the body as its source (ExtractSimsAttachments).
@@ -6103,18 +6068,15 @@ tacky::type tacky_message {
         # device the session went to puts the message's ids on that row
         # rather than showing the text beside it (MergeP2pAnnouncement).
         #
-        # The installation setting `legacy_file_metadata` (since 1.2.1;
-        # off unless "1" since 1.2.8, on unless "0" before) chooses: off,
-        # nothing of an uploaded share stands beside a legacy ciphertext, its
-        # aesgcm:// body alone, so a 0.3 reader shows a file with no name and
-        # a voice note as a plain file (interop#1 S3). At "1", the name, the size, the
-        # media type and a note's length go in the clear, to the peer's
-        # server and into both archives. Our own server learns the size and
-        # the kind, not the name, from the upload slot request since 1.3.0
-        # (upload_hidden_slot `name`); it saw the name there too before.
-        # A direct file's bare <jinglepub/> names no file (the session id
-        # alone) and is sent whatever the setting says (since 1.2.8; before,
-        # at "0" it was left out with the SIMS).
+        # The installation setting `legacy_file_metadata` (since 1.2.1; off
+        # unless "1") chooses: off, nothing of an uploaded share stands beside
+        # a legacy ciphertext, its aesgcm:// body alone, so a 0.3 reader shows
+        # a file with no name and a voice note as a plain file. At "1", the
+        # name, the size, the media type and a note's length go in the clear,
+        # to the peer's server and into both archives. Our own server learns
+        # the size and the kind, not the name, from the upload slot request
+        # (upload_hidden_slot `name`). A direct file's bare <jinglepub/> names
+        # no file (the session id alone) and is sent whatever the setting says.
         set legacyShare [expr {$encWire && [dict size $share] > 0 && $pointersOutside}]
         set legacyOutside [expr {$legacyShare && [$self LegacyFileMetadata]}]
         set stanza [j message -to $toJid -type $msgType -id $oid {
@@ -6137,8 +6099,7 @@ tacky::type tacky_message {
                 # Legacy first, then :2, as the old stack sent a double
                 # envelope; a reader picks its own (omemo.tcl FindEncrypted).
                 foreach encNode $encNodes { j #as-is $encNode }
-                # XEP-0384's fallback (the user, 2026-10-01: "OMEMO message
-                # should carry a fallback body"): a client that cannot read
+                # XEP-0384's fallback: a client that cannot read
                 # OMEMO shows this text rather than nothing, and a server
                 # or push service that only counts messages with a body
                 # sees one. Our own reader never shows it: the decrypted
@@ -6161,7 +6122,7 @@ tacky::type tacky_message {
                 # Nothing is encrypted here: the marker names the profile
                 # the wire stanza of this message went out in, built just
                 # before it (BuiltProfiles), OMEMO 2's whenever its element
-                # was there as on the wire (interop#9 M27); 0.3's for a
+                # was there as on the wire; 0.3's for a
                 # record written before any wire stanza (an upload's,
                 # which RetrySend rewrites once the wire is built).
                 if {$omemo} {
@@ -6184,8 +6145,8 @@ tacky::type tacky_message {
             # encrypted body's, and a cleartext copy would give it away.
             if {$oobUrl ne "" && !$encWire} {
                 j x -ns jabber:x:oob { j url -body $oobUrl }
-                # XEP-0428: a body that is the url stands in for the OOB
-                # (since 1.3.0), as for the XEP-0447 share below. Not an
+                # XEP-0428: a body that is the url stands in for the OOB,
+                # as for the XEP-0447 share below. Not an
                 # aesgcm:// one's, which file_never_plain sends as it is.
                 if {!$nobody && $body eq $oobUrl && ![is_media_key_url $oobUrl]} {
                     j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
@@ -6333,7 +6294,7 @@ tacky::type tacky_message {
     # body the ratchet covers; ExtractSimsAttachments takes it from there).
     # SIMS rather than XEP-0447 because a reader of that XEP treats any
     # <file-sharing/> as the share and, finding no source, shows nothing but
-    # the body's text (Dino, 2026-09-28).
+    # the body's text (Dino).
     #
     # SIMS has no disposition, and our reader takes a sourceless SIMS that
     # carries a <length/> as a note (ExtractSimsAttachments). So the length
@@ -6342,9 +6303,7 @@ tacky::type tacky_message {
     # own readers as a video note or a voice note.
     # The installation setting legacy_file_metadata (BuildMessageStanza's
     # `legacyOutside`): "1" puts an uploaded share's metadata beside a
-    # legacy ciphertext; unset or anything else keeps it back (since 1.2.8;
-    # before, unset was on: interop#1 S3, the maintainer's ruling of
-    # 2026-11-10).
+    # legacy ciphertext; unset or anything else keeps it back.
     method LegacyFileMetadata {} {
         set v ""
         catch {set v [tacky_setting_get $client legacy_file_metadata 0]}
@@ -6358,7 +6317,7 @@ tacky::type tacky_message {
     # no file in the clear. Without OMEMO the url, key and all, goes in
     # the clear: it keeps the file from the server's disk, not from
     # whoever reads the message (the server's operator included). Off,
-    # such a chat uploads in the clear as before.
+    # such a chat uploads in the clear.
     method NeverPlainFiles {} {
         set v ""
         catch {set v [tacky_setting_get $client file_never_plain 1]}
@@ -6375,8 +6334,8 @@ tacky::type tacky_message {
     }
 
     # How much of an encrypted file's name and type its upload slot hides
-    # (`file upload -hide`, upload_hidden_slot; since 1.3.0, the user's
-    # rulings of 2026-11-27): `1` all of it -- a random name with no
+    # (`file upload -hide`, upload_hidden_slot; since 1.3.0): `1` all of
+    # it -- a random name with no
     # extension and application/octet-stream -- for a message MLS seals, or
     # OMEMO 2 alone (omemo EnvelopeAlone), whose envelope carries the name
     # and type; `name` the name alone, the random name keeping the file's
@@ -6408,9 +6367,7 @@ tacky::type tacky_message {
     # file is always uploaded encrypted (XEP-0454), and its share rides
     # inside the envelope as an OMEMO 2 chat's does (BuildMessageStanza's
     # sealed_share): the XEP-0447 share with its XEP-0448 key and the
-    # thumbnail's bytes beside the aesgcm:// body, no OOB (since 1.3.0;
-    # before, the file went up as the chat's other settings said, in the
-    # clear with file_never_plain off).
+    # thumbnail's bytes beside the aesgcm:// body, no OOB.
     method MlsFiles {chatJid} {
         if {![string match {*\?join} $chatJid] || ![$client has mls]} { return 0 }
         expr {![catch {$client mls seals $chatJid} sealed] && $sealed}
@@ -6484,7 +6441,7 @@ tacky::type tacky_message {
         # The thumbnail inline as well, when it is small: at most 16 KiB
         # (21848 base64 characters), the cap MergeThumbnail reads with. An
         # album announcement's (anotherim-desktop reads data: URIs only) and,
-        # since 1.2.5, an upload's share in the clear and inside the OMEMO 2
+        # an upload's share in the clear and inside the OMEMO 2
         # envelope: Dino and Kaidan draw a data: thumbnail and no cid: one.
         set dataUri ""
         if {$dataThumb} {
@@ -6573,7 +6530,7 @@ tacky::type tacky_message {
     # -- the key and iv in its fragment become base64 children, the https
     # form of the url the inner source. "" for any other url.
     # An aescbc:// url (a Kaidan share forwarded, file.tcl) goes back out as
-    # the aes-256-cbc-pkcs7 source it came as (since 1.2.5).
+    # the aes-256-cbc-pkcs7 source it came as.
     method EsfsSource {aesgcmUrl} {
         set cipher urn:xmpp:ciphers:aes-256-gcm-nopadding:0
         set parsed [aesgcm_parse $aesgcmUrl]
@@ -6637,10 +6594,9 @@ tacky::type tacky_message {
     # exception: the omemo module seals every message for the sending
     # device too (its session with itself), so a device with no other
     # still encrypts a note to itself, and a send that cannot be sealed
-    # fails -- never goes in clear on a guess (the user's rule,
-    # 2026-09-25: an error and a retry).
+    # fails -- never goes in clear on a guess: an error and a retry.
     method OutgoingEncMode {chatJid msgType} {
-        # A room MLS is on for (mls.tcl, since 1.3.0) is sealed by MLS at
+        # A room MLS is on for (mls.tcl) is sealed by MLS at
         # the write, never OMEMO inside it as well.
         if {$msgType eq "groupchat" && [$client has mls] && [$client mls seals $chatJid]} {
             return ""
@@ -6654,7 +6610,7 @@ tacky::type tacky_message {
     # The `encryption` our own row of a send is stored with: OutgoingEncMode's,
     # or `mls` for a groupchat message to a room whose MLS group seals it at
     # the write (mls.tcl RoomSeals, outgoing), so the row says what protects
-    # it as the others' rows of that room do (since 1.3.0). Only the stamp:
+    # it as the others' rows of that room do. Only the stamp:
     # what builds the stanza still takes OutgoingEncMode's "". Not for a
     # scheduled send, which goes as the room is when its time comes.
     method StoredEncMode {chatJid msgType encMode} {
@@ -6787,7 +6743,7 @@ tacky::type tacky_message {
         array set opts {-mentions {} -silent 0 -at "" -link_preview 1}
         array set opts $args
         CheckThreadParent opts
-        # XEP-0439 (since 1.3.0): the buttons the message offers, checked
+        # XEP-0439: the buttons the message offers, checked
         # before anything is stored (QuickFromArgs).
         set quick [QuickFromArgs send [expr {[info exists opts(-responses)] ? $opts(-responses) : {}}] \
             [expr {[info exists opts(-actions)] ? $opts(-actions) : {}}]]
@@ -6889,7 +6845,7 @@ tacky::type tacky_message {
             lappend extra [GeolocNode $location] \
                 [content::fallback_node http://jabber.org/protocol/geoloc]
         }
-        # A card, a poll (internal -content, since 1.1.5): its nodes
+        # A card, a poll (internal -content): its nodes
         # (the element and its XEP-0428 fallback) are content, inside an
         # OMEMO envelope with the body; its columns go on the row.
         set contentOpt [expr {[info exists opts(-content)] ? $opts(-content) : ""}]
@@ -7134,10 +7090,9 @@ tacky::type tacky_message {
     # Whether a room's stanza-ids name its messages, for reply::pick_id:
     # 1 for a chat that is no room, SidTrust's 1, 0 or "" for one. A room
     # that vouches for none (a room keeping no archive) is answered by the
-    # message's own id instead (since 1.2.23), and so is any room's message
-    # that was filed with none (the row settled, server_status "": since
-    # 1.2.24, for Prosody's rooms with archiving off, which list
-    # urn:xmpp:sid:0 all the same).
+    # message's own id instead, and so is any room's message that was
+    # filed with none (the row settled, server_status "": Prosody's rooms
+    # with archiving off, which list urn:xmpp:sid:0 all the same).
     method RoomStampsIds {chatJid} {
         if {![IsRoomChatJid $chatJid]} { return 1 }
         regsub {\?join$} $chatJid {} room
@@ -7173,7 +7128,7 @@ tacky::type tacky_message {
     # accuracy text}. Answers the row's timestamp, as `send` does.
     tackymethod send_location {args} {
         set loc [dict create]
-        # Since 1.1.5 a name and an address (content-spec.md §1.2): the
+        # A name and an address (content-spec.md §1.2): the
         # XEP-0080 <description/> and <text/>, and the body "Name, Address"
         # over the geo: URI.
         foreach {k lo hi} {lat -90 90 lon -180 180} {
@@ -7236,8 +7191,8 @@ tacky::type tacky_message {
     #
     # -caption TEXT (since 1.1.5): words shown under the file, sent after it
     # as a message of their own attached to it (XEP-0367 with the XEP-0428
-    # whole-body fallback for urn:xmpp:sfs:0), anotherim-desktop's form
-    # (87f20b54): held on the row (`attach`, state wait) until the file's
+    # whole-body fallback for urn:xmpp:sfs:0), anotherim-desktop's form:
+    # held on the row (`attach`, state wait) until the file's
     # message is out -- in a room until its reflection brings the stanza-id
     # the caption names -- then sent by SendAttachTail and folded into the
     # row (FoldCaption). -reply_to_ts goes on the caption when there is one,
@@ -7319,7 +7274,7 @@ tacky::type tacky_message {
         set replyId ""
         set replyTo ""
         set attach ""
-        # The caption's mentions (since 1.1.5), checked now as `send` checks
+        # The caption's mentions, checked now as `send` checks
         # them, so a bad one sends nothing; they ride on the caption.
         set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
         if {$caption ne "" && $at eq ""} {
@@ -7375,10 +7330,10 @@ tacky::type tacky_message {
             return $ts
         }
         # A file the server is known to take no upload of (no service, or
-        # over its limit) is not tried (since 1.2.9): its end is the failed
+        # over its limit) is not tried: its end is the failed
         # upload's at once, direct or the host's choice (OnUploadDone).
         # Not for a chat at a gateway, whose own service may take it
-        # (file AtGateway, since 1.2.11): the file module finds out.
+        # (file AtGateway): the file module finds out.
         if {$opts(-path) ne "" && [file isfile $opts(-path)]
                 && !($encMode eq "" && [$client file AtGateway $chatJid])} {
             set wire [expr {[file size $opts(-path)]
@@ -7402,7 +7357,7 @@ tacky::type tacky_message {
     # thumb, thumb-width, thumb-height, kind, duration, width, height, and
     # (for a url) hash, the file's SHA-256 in base64.
     #
-    # In the clear (since 1.1.5) anotherim-desktop's form (7db7a0bc), N+2
+    # In the clear, anotherim-desktop's form, N+2
     # stanzas: every file is uploaded first, one after another under the
     # row's id (what `file <Update>` reports progress by); then
     #   1. the announcement, the row's own message: no body, a XEP-0447
@@ -7426,8 +7381,8 @@ tacky::type tacky_message {
     # the caption attached to the last. Into an OMEMO chat whose every
     # device, the recipients' and our own other ones, reads OMEMO 2 (omemo
     # EnvelopeAlone: mode modern, or auto with no device written in 0.3)
-    # the album keeps its form sealed (since 1.3.0-rc1; the user's ask
-    # of 2026-11-23): each file uploaded encrypted, as an OMEMO chat's
+    # the album keeps its form sealed: each file uploaded encrypted, as an
+    # OMEMO chat's
     # single file is, then the same N+2 messages, each an OMEMO 2 message:
     # the announcement's shares, hashes and thumbnails, each source's
     # <attach-to/> and XEP-0448 <encrypted/> source (SealedSourceStanza)
@@ -7445,13 +7400,13 @@ tacky::type tacky_message {
     # retry of one not out yet rebuilds and seals the announcement (RowParts). Into any other
     # encrypted chat -- one with a device on OMEMO 0.3, which has no
     # envelope to carry an announcement -- each file goes as a send_file
-    # of its own, the caption one encrypted message attached to the last
-    # (the user's answers of 2026-10-26). Should a device on 0.3 turn up
+    # of its own, the caption one encrypted message attached to the last.
+    # Should a device on 0.3 turn up
     # between the send and the last upload, its element of each message
     # seals the body alone: it gets the files' urls and the caption, and
     # an empty announcement. Sent file by file, the caption goes once every file's
-    # message is out or failed (after_oids, since 1.2.10). A scheduled album keeps the one-message form of before
-    # 1.1.5 (AlbumWire), which is still read.
+    # message is out or failed (after_oids). A scheduled album keeps the
+    # one-message form (AlbumWire).
     #
     # Answers the album row's stamp (the last file's when they went one by
     # one; a scheduled album's key).
@@ -7482,7 +7437,7 @@ tacky::type tacky_message {
             if {[dict getdef $f url ""] eq "" && [file isfile $path] && [file size $path] == 0} {
                 error "send_album: the file is empty: [file tail $path]"
             }
-            # A file's `animation` 1 (since 1.3.0), as send_file's -animation.
+            # A file's `animation` 1, as send_file's -animation.
             if {[AlbumAnimation $f] && [catch {AnimationMime $path [dict getdef $f url ""] \
                     [dict getdef $f name ""] [dict getdef $f mime ""] [dict getdef $f kind ""]} why]} {
                 error "send_album: $why"
@@ -7511,20 +7466,20 @@ tacky::type tacky_message {
                 || [$client muc MayHave $toJid http://jabber.org/protocol/muc#stable_id])
             && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
         # An encrypted Matrix chat likewise: each file its own event.
-        # So too an album of encrypted files while file_never_plain is on
-        # (since 1.2.9): one we upload (a path) or one the host uploaded
+        # So too an album of encrypted files while file_never_plain is on:
+        # one we upload (a path) or one the host uploaded
         # encrypted (an aesgcm:// url). An album's announcement in the
         # clear is the files' thumbnails and hashes, which an encrypted
         # file keeps to itself.
         # An OMEMO chat whose every device, the recipients' and our own
         # other ones, would be written in OMEMO 2 alone (omemo
-        # EnvelopeAlone) keeps the album form, sealed (since 1.3.0-rc1):
+        # EnvelopeAlone) keeps the album form, sealed:
         # the announcement, the source messages and the caption each in an
         # OMEMO 2 envelope, the files uploaded encrypted. One with a device
         # on OMEMO 0.3, which has no envelope to carry an announcement,
-        # goes file by file as before.
-        # Not a file we upload for a chat behind a registered gateway
-        # (R1-24 of the gateway review): it goes to the gateway's
+        # goes file by file.
+        # Not a file we upload for a chat behind a registered gateway:
+        # it goes to the gateway's
         # own service in the clear when it has one (AlbumNext passes the
         # chat), so the album keeps its form; one the gateway does not
         # take goes to our service encrypted (AlbumNext's -encrypt) and
@@ -7533,7 +7488,7 @@ tacky::type tacky_message {
         set envelope [expr {$encMode eq "omemo" && $at eq "" && [$client has omemo]
             && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone}]
         if {$envelope} { set sealed 0 }
-        # A room or channel MLS seals (since 1.3.0): file by file, each
+        # A room or channel MLS seals: file by file, each
         # uploaded encrypted and its share sealed as send_file's
         # (MlsFiles), whatever file_never_plain says.
         if {!$envelope && [$self MlsFiles $chatJid]} { set sealed 1 }
@@ -7550,8 +7505,7 @@ tacky::type tacky_message {
             # caption (or the first file when there is no caption).
             # The caption waits for every file's message, not only the
             # last's: each file uploads on its own, and an earlier one
-            # finishing late went after the caption (interop #29 wave 3,
-            # hint-2; since 1.2.10).
+            # finishing late would go after the caption.
             set n [llength $files]
             set i 0
             set ts ""
@@ -7704,11 +7658,11 @@ tacky::type tacky_message {
     }
 
     # Every file is up: the album's announcement goes out (the desktop's
-    # form, AlbumAnnouncement; a row from before 1.1.5 the one-message form,
+    # form, AlbumAnnouncement; an older row the one-message form,
     # AlbumWire), and the row turns pending as any upload's does. The
     # sources and the caption follow it (AfterWrite, SendAttachTail).
-    # An album sealed in OMEMO 2 envelopes (encryption `omemo`, since
-    # 1.3.0-rc1) goes as an OMEMO single file does once it is up:
+    # An album sealed in OMEMO 2 envelopes (encryption `omemo`)
+    # goes as an OMEMO single file does once it is up:
     # RetrySend builds the announcement (RowParts, AlbumAnnouncement) and
     # encrypts it, the row pending until the keys are there.
     method AlbumSend {chatJid oid ts} {
@@ -7757,9 +7711,9 @@ tacky::type tacky_message {
     # its id, its metadata, its sha-256 and its thumbnail (by cid, and inline
     # when small: ThumbParts, SfsNode's dataThumb), and no <sources/>; the
     # thumbnails' bytes (XEP-0231) once each; the <store/> hint. Sealed
-    # ($encMode omemo, since 1.3.0-rc1) all of it rides in the OMEMO 2
-    # envelope with an empty body -- kept, not left out: our readers (1.2
-    # too) take a :2 envelope with no <body/> for a signal (omemo
+    # ($encMode omemo) all of it rides in the OMEMO 2
+    # envelope with an empty body -- kept, not left out: our readers
+    # take a :2 envelope with no <body/> for a signal (omemo
     # NoteSignal), and one that carries a XEP-0466 timer for the timer's
     # sealed negotiation, which is no row at all; another client may draw
     # the empty body as an empty message -- BuildMessageStanza adding the <store/>
@@ -7784,7 +7738,7 @@ tacky::type tacky_message {
             outside [list [j store -ns urn:xmpp:hints]]]]
     }
 
-    # What an album of before 1.1.5 put on the wire beside what
+    # What an album of the older form put on the wire beside what
     # BuildMessageStanza adds for any send, as {body nodes}: the stand-in
     # body (the caption, a blank line, every url on a line of its own), a
     # <file-sharing/> per file with its source and its thumbnail's bytes
@@ -8026,14 +7980,14 @@ tacky::type tacky_message {
                 j url-data -ns http://jabber.org/protocol/url-data -target $url
             }
             # XEP-0447 3.3: the url body is the share's fallback, as
-            # send_file marks it (interop C14).
+            # send_file marks it.
             j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             j no-push -ns https://ns.another.im/push-hint/0 -kind sources
             j store -ns urn:xmpp:hints
         }]
     }
 
-    # A sealed album's source message (since 1.3.0-rc1): in its OMEMO 2
+    # A sealed album's source message: in its OMEMO 2
     # envelope the url as the body, <attach-to/> the announcement, the
     # <sources id/> with the file's XEP-0448 <encrypted/> source (its key)
     # or, for a url in the clear, its <url-data/>, and the XEP-0428 mark
@@ -8138,8 +8092,8 @@ tacky::type tacky_message {
         } elseif {![$self WriteHeld]} {
             # A live stream without SM: nothing will ever ack it, and no row
             # of the archive settles a source (it is a patch of the
-            # announcement), so written is sent -- else every connect wrote
-            # it again, forever (the audit of 2026-10-26 #14). The cost is
+            # announcement), so written is sent -- else every connect would write
+            # it again, forever. The cost is
             # the one a plain message has there: a stream lost under it.
             $self AckSources [list $id]
         }
@@ -8245,16 +8199,9 @@ tacky::type tacky_message {
     # failure on the way falls back to the upload (OnP2pOutcome).
     #
     # And only when chosen: the setting `file_transfer_p2p` "1" sends
-    # direct where the rest allows; unset or anything else (the default
-    # since 1.1.0-rc3) only where an upload cannot go (UploadImpossible):
-    # a server with no upload service, or a file over its limit. Before
-    # rc3 unset meant on, and an offer the peer did not accept at once
-    # left the sender's row waiting for the peer's tap.
-    #
-    # Off from 2026-09-28 until 1.1.0, while the announcement of a direct
-    # file reached no OMEMO peer's row; the session-initiate now makes the
-    # receiver's row under either profile, and the announcement is a
-    # XEP-0447 share with a Jingle source (SendAnnouncement).
+    # direct where the rest allows; unset or anything else only where an
+    # upload cannot go (UploadImpossible): a server with no upload service,
+    # or a file over its limit.
     method DirectTarget {chatJid size {fallback 0}} {
         if {!$fallback && [tacky_setting_get $client file_transfer_p2p 0] ne "1"
                 && !([$self DirectFallback] && [$self UploadImpossible $size])} {
@@ -8308,8 +8255,6 @@ tacky::type tacky_message {
     # reason but the user's cancel, goes direct at once where the chat
     # allows (OnUploadDone). Off, the row fails and its <Status> says
     # whether `send_direct` can send it (-direct), for the host to ask.
-    # Before 1.2.9 only an upload the server takes no part of went direct,
-    # whatever was set.
     method DirectFallback {} {
         set v ""
         catch {set v [tacky_setting_get $client file_direct_fallback 1]}
@@ -8408,7 +8353,7 @@ tacky::type tacky_message {
         set chatJid $opts(-chat)
         # A secret chat's uploads are its module's own: a plaintext share
         # of one (name, size, type, thumbnail, the plaintext's hash) never
-        # goes to its JID (AUDIT 2026-10-25 #5).
+        # goes to its JID.
         $self RefuseSecret $chatJid "a file"
         set row [lindex [$messagestore get ids $chatJid [list $opts(-timestamp)]] 0]
         if {$row eq "" || [dict get $row server_status] ne "uploading"
@@ -8690,7 +8635,7 @@ tacky::type tacky_message {
         # A JET file's name and type came in the session-initiate, in clear
         # (name_unauthenticated, jinglefile.tcl); the announcement sealed in
         # the envelope (OMEMO 2: the share is inside it) is the sender's own
-        # word and replaces them (AUDIT-2026-10-22 item 16).
+        # word and replaces them.
         if {$att ne "" && [dict getdef $att name_unauthenticated 0]
                 && [dict getdef $msg encryption ""] eq "omemo"
                 && [dict getdef $msg omemo_profiles ""] ne "legacy"
@@ -8746,12 +8691,12 @@ tacky::type tacky_message {
         set mime $opts(-mime)
         if {$mime eq ""} { set mime [attachment_mime $opts(-name)] }
         # A chat at a gateway whose JID takes uploads itself: its slot, the
-        # file in the clear (UploadPeer, since 1.2.11); the account's own
+        # file in the clear (UploadPeer); the account's own
         # service when the gateway has none or gives none.
         set peer [$self UploadPeer $chatJid $encMode]
         if {$opts(-at) ne "" && $opts(-at) != 0} { set peer "" }
-        # A host's own fallback after its PUT to the gateway failed (M-11 of
-        # the tackygram 0.5 audit): the account's service, never the gateway.
+        # A host's own fallback after its PUT to the gateway failed: the
+        # account's service, never the gateway.
         if {[string is true -strict $opts(-own)]} { set peer "" }
         if {[$client file AtGateway $peer]} {
             $client file GatewayService $peer [mymethod OnGatewayForSlot \
@@ -8794,12 +8739,12 @@ tacky::type tacky_message {
 
     # A slot of the account's own service for upload_slot.
     method OwnUploadSlot {chatJid encMode name size mime cmd ecb} {
-        # Under OMEMO, and with file_never_plain on (since 1.2.9) in any
+        # Under OMEMO, and with file_never_plain on in any
         # chat: the host encrypts into the slot (XEP-0454).
         set encrypt [$self UploadEncrypt $encMode $chatJid]
         # A plain file's slot names its name and type, as `file upload`
         # asks for one. An encrypted file for a sealed message (OMEMO, MLS:
-        # UploadHide) names neither (since 1.3.0, as `file upload -hide`
+        # UploadHide) names neither (as `file upload -hide`
         # asks for its own: upload_hidden_slot): a random name with no
         # extension and application/octet-stream, the Content-Type the
         # host's PUT states (the slot's `content_type`). The real name and
@@ -8948,8 +8893,7 @@ tacky::type tacky_message {
     # ($direct 0) -- when file_direct_fallback is on (DirectFallback, the
     # default); else, and where no device can take it, the row fails with
     # its <Status> saying whether `send_direct` can still send it
-    # (DirectOffer). Before 1.2.9 only an upload the server takes no part
-    # of (no service, or over its limit) went direct.
+    # (DirectOffer).
     method OnUploadDone {chatJid oid ts path att encMode direct url {text ""}} {
         if {$url eq "" && $direct && $text ne "cancelled" && $path ne "" && [file isfile $path]} {
             set size [file size $path]
@@ -8995,7 +8939,7 @@ tacky::type tacky_message {
             # The row again, now with the url on its attachment: a host that
             # let the local copy go with the upload (MEDIA.md §0.5) has
             # nothing else to fetch the picture by, and a status alone
-            # carries no attachment (2026-09-27).
+            # carries no attachment.
             $self EmitMessagePatch $chatJid $ts
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
@@ -9093,8 +9037,8 @@ tacky::type tacky_message {
         # and we never had a copy. Retrying would mark the row failed for a
         # reason that says "file not readable", which is true and useless.
         if {$path eq ""} return
-        # A file the contact declined is theirs to take or not (forge #38,
-        # since 1.2.14): a retry offers it to their device again and waits
+        # A file the contact declined is theirs to take or not: a retry offers
+        # it to their device again and waits
         # for their Accept, as the first offer did, and never puts it on a
         # server for them to get without one. No device of theirs can be
         # offered it now: refused, the row left declined.
@@ -9244,10 +9188,10 @@ tacky::type tacky_message {
     # too a row whose stanza was built and went (omemo_profiles set) but is
     # not wired now -- a restart's or a fresh session's -- until
     # RetryPending judged it: whether the server has it is the archive's to
-    # say (after the catch-up), and
-    # the keys' events of the new connection sent it again before the walk
-    # had found it, so the peer read it twice (the audit of 2026-11-02,
-    # F3-6; test_flaky_send.tcl flaky-omemo-restart-while-out).
+    # say (after the catch-up), else the keys' events of the new
+    # connection would send it again before the walk had found it, and
+    # the peer read it twice (test_flaky_send.tcl
+    # flaky-omemo-restart-while-out).
     method PendingSends {scope {peerJid ""}} {
         switch $scope {
             all          { set rows [$messagestore pendingSends] }
@@ -9290,7 +9234,7 @@ tacky::type tacky_message {
     #                        was delivered, so stop guessing and mark it
     #                        failed for the user to judge.
     #   complete archive   - nothing is outside the evidence; never fail.
-    #   no floor at all    - no evidence; retry as before, fail nothing.
+    #   no floor at all    - no evidence; retry, fail nothing.
     # A send that never left (NeverLeft) is outside all of it: the archive
     # cannot hold it, so its encryption is tried again, until ParkedMaxPasses
     # connects have found it parked (ParkedTooLong).
@@ -9385,8 +9329,7 @@ tacky::type tacky_message {
         set peerJid $opts(-jid)
         set pending [$self PendingSends peer-omemo $peerJid]
         # Said only when there is something to retry: a connect hears this
-        # for every contact's device lists, two or three times each, and
-        # logged ~100 "0 pending" lines (an Android log of 2026-11-03).
+        # for every contact's device lists, two or three times each.
         if {[llength $pending]} {
             jlog debug "omemo:<SessionReady> $peerJid: [llength $pending] pending omemo send(s) to retry"
         }
@@ -9461,9 +9404,7 @@ tacky::type tacky_message {
         }
     }
 
-    # An encrypted sticker's fallback (the user, 2026-10-25, of our
-    # stickers in Conversations showing as a bubble of their name: "the
-    # fallback should be an image I guess? or the oob?"): what a reader
+    # An encrypted sticker's fallback: what a reader
     # without XEP-0449 draws is a XEP-0454 share, an aesgcm:// url in the
     # encrypted body, as Conversations sends its own pictures -- the
     # sticker's own https url there would be a link to it, which no such
@@ -9472,7 +9413,7 @@ tacky::type tacky_message {
     # encrypted under a key of its own, once per send: the bytes from the
     # file module's copy when it holds one, else fetched from the sticker's
     # url. Then the row is sent (RetrySend), its body the aesgcm:// url, or
-    # the sticker's name, as before, when no copy could be had or uploaded:
+    # the sticker's name when no copy could be had or uploaded:
     # a sticker is never held back for its fallback.
     method PrepareStickerFallback {chatJid oid att} {
         if {[dict exists $StickerPrep $oid]} return
@@ -9483,7 +9424,7 @@ tacky::type tacky_message {
         }
         dict set StickerPrep $oid 1
         # The copy keeps the picture's extension: an encrypted upload's slot
-        # (since 1.3.0, upload_hidden_slot) keeps it, with the type, under a
+        # (upload_hidden_slot) keeps it, with the type, under a
         # random name when a device gets the message under OMEMO 0.3, whose
         # readers draw by the url's extension and the type served; under
         # OMEMO 2 alone or MLS it names neither (UploadHide).
@@ -9600,7 +9541,7 @@ tacky::type tacky_message {
         lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
         # A media row's share goes out with it: as OOB, SIMS and XEP-0447 in
         # the clear, or as XEP-0447 with its XEP-0448 key inside the OMEMO 2
-        # envelope. A resend used to carry the bare url only.
+        # envelope.
         set share {}
         set oobUrl ""
         set albumForm [expr {$dbRow ne ""
@@ -9625,10 +9566,10 @@ tacky::type tacky_message {
         # is the path most of them actually leave by.
         set extra {}
         set more {}
-        # An album (send_album) goes out as it first did: since 1.1.5 the
-        # announcement of the desktop's form (AlbumAnnouncement), its sources
-        # and caption following it (SendAttachTail); a row from before, or a
-        # scheduled one, every share and the stand-in body over the caption.
+        # An album (send_album) goes out as it first did: the announcement of
+        # the desktop's form (AlbumAnnouncement), its sources and caption
+        # following it (SendAttachTail); an older row, or a scheduled one,
+        # every share and the stand-in body over the caption.
         if {$album && $albumForm} {
             lassign [$self AlbumAnnouncement [dict get $dbRow attachments] $encMode] body extra more
         } elseif {$album} {
@@ -9667,7 +9608,7 @@ tacky::type tacky_message {
                 lappend extra [GeolocNode [dict get $dbRow location]] \
                     [content::fallback_node http://jabber.org/protocol/geoloc]
             }
-            # A card, a poll (since 1.1.5): the element and its
+            # A card, a poll: the element and its
             # fallback, again.
             lappend extra {*}[ContentNodes $dbRow]
             # A sticker's <sticker/> and share (stickers send), and the
@@ -9799,7 +9740,7 @@ tacky::type tacky_message {
         # aesgcm:// url (its own upload, or a forwarded share): in the clear
         # that url and its key would reach both servers, and the forward's
         # plain path (re-upload, ForwardPlainBody) ran only at the first
-        # send; the row fails `encrypt` instead (AUDIT 2026-10-25 #3).
+        # send; the row fails `encrypt` instead.
         if {$encMode eq "omemo" && $dbRow ne ""
                 && ![catch {$client omemo DefaultPlaintext $chatJid} plain] && $plain} {
             if {[RowCarriesAesgcm $dbRow]} {
@@ -9931,7 +9872,7 @@ tacky::type tacky_message {
         # A sealed album (send_album in an OMEMO 2 chat) is never sent again
         # in the clear: its announcement would name every file, its size,
         # type, hash and thumbnail, and its sources, each an encrypted
-        # file's url with its key, could not follow (since 1.3.0-rc1).
+        # file's url with its key, could not follow.
         # Refused: the row stays as it is, its <Status> saying why. The
         # files' urls decide, not the row's stamp: a row already restamped
         # "" (a store written before the refusal) carries the same keys.
@@ -10046,11 +9987,11 @@ tacky::type tacky_message {
     # there, and the room refuses it whatever it lets its occupants do
     # (ejabberd: forbidden "You are not allowed to send private
     # messages"), while another device of the account in the room sends
-    # fine (interop #52). muc PmGate says whether it goes now; else it is
+    # fine. muc PmGate says whether it goes now; else it is
     # kept here, off the wire, until the room has us (PmIn, which writes
     # it) or will not (PmOut). 1 when it was kept or failed, 0 to write it.
     # A row sent again while it waits (RetryPending, FlushHeld) replaces
-    # the kept stanza and waits with it. Since 1.3.0.
+    # the kept stanza and waits with it.
     method PmHeld {chatJid oid stanza} {
         if {[string first / $chatJid] < 0 || [IsRoomChatJid $chatJid]
                 || ![$client has muc]} { return 0 }
@@ -10109,7 +10050,7 @@ tacky::type tacky_message {
     # PmHeld as a send of ours is, so it goes once we are in the room, or
     # its row fails not-in-room when we cannot be. 1 when it was taken
     # (written, kept or failed), 0 when no pending row of ours has its id
-    # (muc writes it then). Since 1.3.0 (after rc5, interop #52).
+    # (muc writes it then).
     method PmReplay {node} {
         set oid [xsearch $node -get @id]
         if {$oid eq ""} { return 0 }
@@ -10127,7 +10068,7 @@ tacky::type tacky_message {
     # have us (muc FailHeldPms: the rejoin refused): its pending row fails
     # not-in-room with the room's words, as one typed then would (PmOut).
     # One a send of this session waits for (PmWaiting) is the gate's to
-    # answer. Since 1.3.0 (after rc6, interop #52).
+    # answer.
     method PmDropped {node text} {
         set oid [xsearch $node -get @id]
         if {$oid eq "" || [dict exists $PmWaiting $oid]} return
@@ -10146,7 +10087,7 @@ tacky::type tacky_message {
     # comes from the room's bare JID. What the room echoes does not
     # matter (Prosody's carries no muc#user <x/>), nor whether muc still
     # has the room (a refusal that came after the old stay's <Left> or
-    # during the new <Joining>, interop #52 after 1.3.0-rc5). An error is
+    # during the new <Joining>). An error is
     # the row's last word: a later ack or archive copy confirms only a
     # pending row (messagestore). Refused as from outside the room
     # (forbidden, not-acceptable) while this client is not in it now: fail
@@ -10225,7 +10166,7 @@ tacky::type tacky_message {
                 return
             }
             # The peer had it already (a receipt or a marker came first): a
-            # bounce after that fails nothing (libtacky #20).
+            # bounce after that fails nothing.
             if {$row ne "" && [dict getdef $row remote_status ""] in {delivered read}} {
                 jlog debug "message: a bounce of $oid in $chatJid the peer had ignored"
                 return
@@ -10359,8 +10300,8 @@ tacky::type tacky_message {
         # A marker is the recipient's word about the sender's message
         # (XEP-0333): our own row gets none, to the peer or -- in the chat
         # with oneself, where the newest row is ours as often as not -- to
-        # ourselves (the user's log, 2026-09-28: a <displayed/> for our own
-        # id went out and came straight back). The read point still goes
+        # ourselves (a <displayed/> for our own id would come straight back).
+        # The read point still goes
         # to our other devices below.
         # And only for a message that asked for markers (XEP-0333 §4: a
         # message without <markable/> MUST NOT be marked).
@@ -10383,11 +10324,10 @@ tacky::type tacky_message {
         if {$at > [dict getdef $Marked1 $chatJid 0]} { dict set Marked1 $chatJid $at }
     }
 
-    # Since 1.2.20 (the user, 2026-11-18, bringing back 1.1.14's), a room
-    # read up to $ts tells the room so: one groupchat `displayed` marker
-    # (XEP-0333 §5) naming, by the stanza-id the room gave it (since 1.3.0
-    # in a room keeping no archive, which gives none, by the id its sender
-    # gave it: inboundMarkIds), the newest
+    # A room read up to $ts tells the room so: one groupchat `displayed`
+    # marker (XEP-0333 §5) naming, by the stanza-id the room gave it (in a
+    # room keeping no archive, which gives none, by the id its sender gave
+    # it: inboundMarkIds), the newest
     # message at or before the read point that is not ours and asked for
     # markers (<markable/>; XEP-0333 §4: one that did not MUST NOT be
     # marked), looking back over at most RoomMarkLookback messages past
@@ -10404,7 +10344,7 @@ tacky::type tacky_message {
     # mark their rooms' messages markable for it. A room's private chat is
     # a 1:1 chat here (its own markers, mark_displayed below).
     #
-    # Since 1.2.22 (the user's ruling of 2026-11-18) only to a private
+    # Only to a private
     # room by default, as Conversations does: one whose disco#info lists
     # muc_membersonly and muc_nonanonymous, so who reads is told only to
     # members who can see each other; the installation setting
@@ -10418,7 +10358,7 @@ tacky::type tacky_message {
         regsub {\?join$} $chatJid {} roomJid
         if {[catch {jid norm $roomJid} roomJid]} return
         set allowed [$self RoomMarkersAllowed $roomJid]
-        # Only as an occupant (the r14 review's L4): a room followed over
+        # Only as an occupant: a room followed over
         # MUC/Sub alone, or one whose join is lost (a ghost), would take a
         # non-occupant's groupchat (ejabberd broadcasts a subscriber's) or
         # bounce it (Prosody). The read is held, as for a room not known
@@ -10457,8 +10397,7 @@ tacky::type tacky_message {
     }
 
     # Whether a room gets our read markers (RoomDisplayed): 1, 0, or ""
-    # while its disco#info is not known (the read is then held). Since
-    # 1.2.22, the user's ruling of 2026-11-18:
+    # while its disco#info is not known (the read is then held):
     # - `room_markers_public` "1" (an installation setting, unset is "0"):
     #   every room, whatever it is;
     # - a room at a gateway the account is registered with (file
@@ -10705,15 +10644,13 @@ tacky::type tacky_message {
     # The answer to OnReady's fetch of the whole node.
     method OnMdsItems {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            # No node yet (none of our devices ever published one), or no
-            # PEP to hold one: the node names no chat. A timeout says
-            # nothing.
-            foreach cond {item-not-found feature-not-implemented service-unavailable} {
-                if {[xsearch $stanza error $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""} {
-                    set MdsAnswered 1
-                    $self SeedReadPoints
-                    break
-                }
+            # No node yet (none of our devices ever published one), no PEP
+            # to hold one, or a node the server will not show us (forbidden,
+            # a fault of its own): the node names no chat we can know of.
+            # A timeout (the iq module's remote-server-timeout) says nothing.
+            if {[xsearch $stanza error remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas] eq ""} {
+                set MdsAnswered 1
+                $self SeedReadPoints
             }
             return
         }
@@ -10725,7 +10662,7 @@ tacky::type tacky_message {
 
     # XEP-0490 §5.1 has a message of ours move no read point; but a chat
     # the node holds no item for, and that has no read point here either,
-    # would then show its whole history unread (RV26 M11: a fresh device,
+    # would then show its whole history unread (a fresh device,
     # a chat only clients without XEP-0490 read). Once the node's answer
     # is in, each such chat a catch-up page brought a message of ours in
     # (SeedOwn) is read up to that message, as through 1.2.25. A chat with
@@ -10751,9 +10688,7 @@ tacky::type tacky_message {
     # tier compares the node with it, so a chat read on another device
     # while this client heard nothing of it (its stream down, the read's
     # event never delivered) is told as read once the call tier fetches
-    # the node: the host's notice from before the lock goes (the user,
-    # 2026-11-06: "32 new messages" for a room of which 30 were read on
-    # the desktop).
+    # the node: the host's notice from before the lock goes.
     method readPointsKnown {} {
         if {!$MdsKnown} { return [list 0 {}] }
         set points $MdsSeen
@@ -10805,13 +10740,13 @@ tacky::type tacky_message {
             # What the node holds for the chat now, resolved or not: a later
             # publish of ours compares with it (PublishDisplayedAt), so a
             # point another client set is not left standing for the same
-            # point we published before (the audit of 2026-10-27 N11).
+            # point we published before.
             dict set MdsPublished $chatJid $sid
             set ts [$self MdsTs $chatJid $sid]
             if {$ts ne ""} {
                 # A pending item of another id stays: it may be the newer
                 # one, landing later, and AdvanceOwnRead moves forward only
-                # (the audit of 2026-10-27 N10).
+                # one, landing later, and AdvanceOwnRead moves forward only.
                 if {[dict getdef $MdsPending $chatJid ""] eq $sid} { dict unset MdsPending $chatJid }
                 $self AdvanceOwnRead $chatJid $ts
             } else {
@@ -11024,7 +10959,7 @@ tacky::type tacky_message {
             set out [$messagestore readers $chat $opts(-timestamp)]
             if {$opts(-timestamp) == 0} { return $out }
             # A message's readers leave out its author: their marker on a
-            # later line covers their own (interop #40). By occupant id where
+            # later line covers their own. By occupant id where
             # the row has one, else by nick for a reader the room named by
             # nick or real JID.
             set row [$messagestore rowAt $chat $opts(-timestamp)]
@@ -11043,7 +10978,7 @@ tacky::type tacky_message {
                 set r
             }]
         }
-        # A 1:1 chat's one reader, its peer (since 1.2.22, PeerRead); a
+        # A 1:1 chat's one reader, its peer (PeerRead); a
         # room's private chat has none.
         if {[catch {jid resource $chat} res] || $res ne ""} { return {} }
         if {![$messagestore hasReader $chat]} {
@@ -11158,9 +11093,8 @@ tacky::type tacky_message {
     # ("approve-transfer-42"), and a bodiless <action-selected/> cannot go
     # sealed (OMEMO 0.3, XEP-0384, encrypts the <body> alone; XEP-0439
     # leaves encryption to the message and a bot reads no OMEMO 2
-    # envelope), so it would go to both servers in the clear (AUDIT
-    # final-libtacky L9, final-js #12). The host answers such buttons with
-    # an ordinary, encrypted message instead.
+    # envelope), so it would go to both servers in the clear. The host
+    # answers such buttons with an ordinary, encrypted message instead.
     tackymethod select_action {args} {
         set args [$self RowArgs $args 1 -message_id]
         array set opts $args
@@ -11204,13 +11138,13 @@ tacky::type tacky_message {
     # idempotently. Build first so an OMEMO failure aborts before we mutate.
     #
     # A correction that cannot go is an error, never a quiet nothing (as
-    # retract's, anotherim-js #99): no message there, another's, none of
+    # retract's): no message there, another's, none of
     # its ids to name it by, or no encryption for it. One that goes and
     # comes back refused (a bounce naming its id) puts the row back as it
     # was before it (RevertEdit).
     tackymethod edit {args} {
         set args [$self RowArgs $args]
-        # XEP-0439 (since 1.3.0): -responses and -actions given replace the
+        # XEP-0439: -responses and -actions given replace the
         # message's (an empty list takes them away); one not given keeps
         # what the message offers, sent again with the correction, which
         # is the whole message again (a reader takes away what a correction
@@ -11394,7 +11328,7 @@ tacky::type tacky_message {
     tackymethod forward {args} {
         set args [$self RowArgs $args]
         array set opts $args
-        # Into an encrypted Matrix chat (since 1.3.0) the forward is
+        # Into an encrypted Matrix chat the forward is
         # Matrix's (matrix.tcl Forward), from any chat but a private one;
         # out of one into another chat it stays refused (its file's key
         # rides in its mxc url).
@@ -11411,8 +11345,8 @@ tacky::type tacky_message {
         set target   $opts(-to)
         set origBody [dict get $row body]
         set origFrom [dict get $row from_jid]
-        # The original's ids go on the inner message (since 1.1.5,
-        # content-spec.md §6.2): its own id, and in a room the room's
+        # The original's ids go on the inner message (content-spec.md §6.2):
+        # its own id, and in a room the room's
         # stanza-id, so a gateway can forward it natively.
         set origId [dict get $row origin_id]
         if {$origId eq ""} { set origId [dict get $row own_id] }
@@ -11435,16 +11369,15 @@ tacky::type tacky_message {
         # A file's caption is the row's words when one is attached to it
         # (XEP-0367, folded by FoldCaption; or ours still waiting to go),
         # as the view shows it (messagestore RowToDict): the row's own body
-        # is then the share's url or nothing (since 1.3.0; before, a
-        # captioned file forwarded without its caption, anotherim-js #133).
+        # is then the share's url or nothing.
         set caption [$messagestore captionText $opts(-chat) $row]
         if {$caption ne ""} { set origBody $caption }
-        # An album, one row holding several files (since 1.3.0; before,
-        # only its first file went): one forward per file, in their order,
+        # An album, one row holding several files: one forward per file, in
+        # their order,
         # the caption with the last, as send_album sends one file by one.
         # The original's ids go with the first only, so a gateway forwarding
         # natively forwards the original once.
-        # -files (since 1.3.0-rc1): only the files at those 0-based
+        # -files: only the files at those 0-based
         # places of the row's attachments (Message.content.attachments) go,
         # in the row's order, each once; an empty list, a place out of
         # range or a file with nothing to share yet (no url) is an error
@@ -11490,7 +11423,7 @@ tacky::type tacky_message {
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $target $msgType]
-        # A room or channel MLS seals at the write (MlsFiles, since 1.3.0)
+        # A room or channel MLS seals at the write (MlsFiles)
         # is an encrypted wire too: an encrypted share goes with its key
         # inside the MLS envelope, as into an OMEMO chat, never uploaded
         # again.
@@ -11565,7 +11498,7 @@ tacky::type tacky_message {
         set failReason ""
         # Behind an earlier send to the chat still held off the wire (Held),
         # it waits for it: forwards of several leave in their order, and a
-        # comment after them after them (issue 13).
+        # comment after them after them.
         $self FlushHeld $target
         set behind [$self HeldBefore $target $sentAt $oid]
         try {
@@ -11605,8 +11538,7 @@ tacky::type tacky_message {
             $self MarkWired $oid
             $self WriteOrFail $target $oid $stanza
         }
-        # The forwarded row's stamp, as send answers its own (since 1.2.1;
-        # before, whatever the write answered).
+        # The forwarded row's stamp, as send answers its own.
         return [lindex $inserted 0]
     }
 
@@ -11798,7 +11730,7 @@ tacky::type tacky_message {
         set date [expr {$us eq "" ? 0 : $us / 1000000}]
         set innerFrom [xsearch $inner -get @from]
         set name ""
-        # Since 1.1.5: an author known by a name alone (a gateway network's
+        # An author known by a name alone (a gateway network's
         # hidden author, a channel's signature) is a XEP-0172 <nick/> on an inner
         # message with no from; a nick beside a from names it too.
         set nick [string range [string trim [xsearch $inner nick -ns http://jabber.org/protocol/nick -get body]] 0 255]
@@ -11906,8 +11838,8 @@ tacky::type tacky_message {
                 "The message has no id to retract it by"
         }
         $self SendRetraction $chatJid $targetId
-        # An album or a captioned file of ours (XEP-0367, the user's answer
-        # of 2026-10-26, Q5): its caption's message and each of its source
+        # An album or a captioned file of ours (XEP-0367): its caption's
+        # message and each of its source
         # messages are retracted too, so a client that showed them as a
         # text and N url messages drops them as well -- N+2 retractions.
         set row [$self MessageRowAt $chatJid $opts(-timestamp)]
@@ -11936,8 +11868,7 @@ tacky::type tacky_message {
     # In a chat on OMEMO 2 the retraction is content (XEP-0420 section 9):
     # the <retract/>, its fallback body and <fallback/> ride inside a :2
     # envelope with no body beside it, where our reader takes them as it
-    # takes a clear one (interop#9 S14: Kaidan showed the clear fallback as
-    # a new unencrypted message). Beside the ciphertext stand the server's
+    # takes a clear one. Beside the ciphertext stand the server's
     # elements and a bare <retract/>, the server's copy: ejabberd's archive
     # deletes the original it names (mod_mam, by origin-id, in both
     # archives), which an encrypted one would leave there; a reader of the
@@ -11945,19 +11876,18 @@ tacky::type tacky_message {
     # server learns which message went, as it does by the deletion anyway.
     # Where a device of the peer side is on 0.3 alone (no envelope to read;
     # encrypt_bodiless gives nothing) the whole retraction goes in the
-    # clear, as before, the one place such a reader looks. A device of our
-    # own account on 0.3 alone does not count (interop#25 S14, the user's
-    # ruling of 2026-11-10): it is left out of the envelope and applies the
-    # bare <retract/> beside it, which reaches it by carbon -- with
-    # retract_hint on only, since at "0" no such copy goes, and such a chat
-    # keeps the clear retraction then. While the keys
+    # clear, the one place such a reader looks. A device of our own
+    # account on 0.3 alone does not count: it is left out of the envelope
+    # and applies the bare <retract/> beside it, which reaches it by
+    # carbon -- with retract_hint on only, since at "0" no such copy goes,
+    # and such a chat keeps the clear retraction then. While the keys
     # are not there yet it is held, as a message is, and sent once they
     # come (FlushHeldRetractions, on the omemo events a parked send waits
     # for); one that still cannot be sealed after RetractionHoldMs, or that
     # can never be (TERMINAL), goes as the bare <retract/> alone: the
     # server's archive still drops the original and a XEP-0424 reader
-    # still applies it, and no fallback text stands in the clear
-    # (AUDIT-REPORT 2026-11-09 IA-1). Held in memory: a restart forgets it,
+    # still applies it, and no fallback text stands in the clear. Held in
+    # memory: a restart forgets it,
     # the row here already reads as retracted.
     method SendRetraction {chatJid targetId} {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
@@ -12042,24 +11972,23 @@ tacky::type tacky_message {
         return [expr {$v ne "0"}]
     }
 
-    # B (interop#9 S15): how a bodyless peer signal ($content: receipts,
+    # How a bodyless peer signal ($content: receipts,
     # chat markers, reactions) to $chatJid goes: {sealed ENC} (ENC the :2
-    # element), {clear} as before, or {wait disco|keys} while that cannot be
+    # element), {clear}, or {wait disco|keys} while that cannot be
     # told yet. Sealed only in a 1:1 chat on OMEMO 2 (encrypt_bodiless: no
     # device on 0.3 alone, keys ready) and only when our server and the
     # peer's both name SEALED_SIGNALS_FEATURE in their disco#info: a push
     # service that does not counts any OMEMO payload as a message
-    # (anotherim-server's mod_apush did: a push, an unread count and a "New
-    # Message" alert per receipt, and its count reset by our clear
-    # <displayed/>), and the feature is its word that it no longer does. A
+    # (a push and an unread count per receipt), and the feature is its
+    # word that it does not. A
     # room, a room's private message, a server not naming it, a device on
     # 0.3 alone, a seal that can never be: the clear form. In a chat known
     # to be on OMEMO 2 (a device of the peer's on record with an OMEMO 2
     # key, omemo onV2) a domain not answered yet on this stream (asked now)
     # waits for its answer, and keys not ready (the peer's device lists
     # fetched again after every sign-in) wait for them: the first receipt
-    # after a sign-in went in the clear (interop#34, S15 note). Any other
-    # chat goes on as before, clear while either is so.
+    # after a sign-in would go in the clear. Any other chat goes on clear
+    # while either is so.
     method SealedSignal {chatJid content} {
         if {[IsMucChatJid $chatJid]} { return clear }
         if {[$self OutgoingEncMode $chatJid chat] ne "omemo"} { return clear }
@@ -12259,7 +12188,7 @@ tacky::type tacky_message {
     # still on disk and readable with its key. Only hash-derived paths under
     # our own roots go; a file of ours we sent from stays where it is.
     # A room's moderation (XEP-0425) passes who moderated it and why, kept
-    # on the tombstone (since 1.2.6), never on an attached caption's row.
+    # on the tombstone, never on an attached caption's row.
     # Answers the row's timestamp, or "" when nothing was stored under it.
     method Retract {chatJid targetTs {ts ""} {moderatedBy ""} {reason ""}} {
         # A media row's attached caption goes with it (XEP-0367): retracted
@@ -12287,7 +12216,7 @@ tacky::type tacky_message {
     # Drop the downloaded copies of $urls (file uncache), each on its own.
     # A downloaded file is the installation's, one per url: one another
     # account still holds (its key row for it, a live row of its own) is
-    # left (AUDIT 2026-10-25 #22).
+    # left.
     method UncacheUrls {urls} {
         foreach url $urls {
             if {![catch {$client file HeldElsewhere $url} held] && $held} {
@@ -12435,8 +12364,8 @@ tacky::type tacky_message {
 
     # A bounce of our reaction send $id (XEP-0444 3.3: the receiver may
     # refuse it with an error naming the stanza, and the sender MUST revert
-    # the reactions to their previous state -- interop 2026-11-07, XEP-0444
-    # on all three servers): our set on the target goes back to what it was
+    # the reactions to their previous state): our set on the target goes
+    # back to what it was
     # before the send, unless a newer reaction of ours has replaced it
     # since. 1 when $id was such a send (handled), else 0.
     method RevertReaction {chatJid id} {
@@ -12484,7 +12413,7 @@ tacky::type tacky_message {
     # names something else); $chatOpt the chat's. An id no row of the chat
     # has is an error; with none, an error unless the message is optional
     # ($required 0). A caller's own `-timestamp`, the older way to name the
-    # row (deprecated since 1.2.0), is refused since 1.3.0; a reply's
+    # row, is refused; a reply's
     # `-reply_to_ts` is still taken, and must name the row the id does.
     method RowArgs {argv {required 1} {idOpt -id} {tsOpt -timestamp} {chatOpt -chat}} {
         if {$tsOpt eq "-timestamp" && [dict exists $argv -timestamp]} {
@@ -12688,7 +12617,7 @@ tacky::type tacky_message {
     #         ?-tag $tag? -command $cb ?-onerror $cb?
     # -thread "" pages the chat's timeline without its threads' messages,
     # -thread $id one thread; without it every row of the chat comes back
-    # in one timeline, threads inline, as before XEP-0201.
+    # in one timeline, threads inline.
     method history {args} {
         set defaults [dict create -before "" -after "" -limit 50 \
             -command "" -onerror "" -tag ""]
@@ -12719,9 +12648,8 @@ tacky::type tacky_message {
         # A private chat (an OTR secret chat under the peer's full JID, an
         # MTProto one) is off the record: no archive holds it, so its page is
         # what this device stored and nothing else. Asking the archive with
-        # the full JID brought that device's every ordinary (OMEMO) message
-        # into the secret chat as rows it could not decrypt (the user,
-        # 2026-11-11).
+        # the full JID would bring that device's every ordinary (OMEMO)
+        # message into the secret chat as rows it could not decrypt.
         if {[$client privateChat $chatJid] ne ""} {
             {*}$callback $localMessages
             return
@@ -12731,11 +12659,10 @@ tacky::type tacky_message {
         # the run's newest page (the peek) brackets each chat's rows on it
         # with a hole below, which `get latest` would end the page at --
         # the one newest row on screen, the chat's known history gone
-        # until the walk swept the hole (the user, 2026-11-06, after an
-        # unlock: "Loading" over one bubble for ten seconds). The run
+        # until the walk swept the hole. The run
         # reads the archive behind the hole in order and the host reads
         # the page again at its <CatchupDone>. With no run covering the
-        # chat the page ends at the hole as before: nothing else would
+        # chat the page ends at the hole: nothing else would
         # fill it, and the page back does, from the archive.
         if {!$hasCursor && $bounded && [llength $localMessages] < $limit
                 && ([$self Syncing $chatJid] || [$self RoomSyncing $chatJid])} {
@@ -13627,9 +13554,8 @@ tacky::type tacky_message {
     # It is when it comes after the other in the archive's order: on the
     # same page (oldest first), or anywhere in a forward walk; not across
     # the pages of a walk back (the first walk, paging back), which come
-    # newest first. Until 1.2.14 a tie never won, and the last of such
-    # edits was lost to every catch-up (the MAM fuzzer's
-    # r_corrections_before_original).
+    # newest first. Else the last of such edits would be lost to every
+    # catch-up (the MAM fuzzer's r_corrections_before_original).
     method EditTieWins {chatJid rowTs} {
         if {[dict exists $PageEdits $chatJid,$rowTs]} { return 1 }
         expr {!$FirstWalkLive && !$HistoryBack}
@@ -13771,8 +13697,8 @@ tacky::type tacky_message {
             }
         }
         # A room's relayed invite in a 1:1 page asked of the room's bare JID
-        # (a host that opened the room as a contact, interop vm/batch-2,
-        # issue 28): it belongs in room?join, where the account catch-up
+        # (a host that opened the room as a contact): it belongs in room?join,
+        # where the account catch-up
         # and the live path file it (InviteChat), never in a 1:1 chat with
         # the room.
         if {!$roomCopy && !$gateway && ![IsMucChatJid $chatJid]
@@ -13781,10 +13707,9 @@ tacky::type tacky_message {
             return [dict create verdict drop timestamp $ts]
         }
         # A room's traffic in a 1:1 page asked of the room's bare JID (a
-        # host that opened the room as a contact's chat: the user,
-        # 2026-11-18, a room's notice tapped): a groupchat, or the MUC/Sub
-        # event our archive keeps round one, is the room's, never a 1:1
-        # message with the room (since 1.2.20). The account catch-up and
+        # host that opened the room as a contact's chat): a groupchat, or the
+        # MUC/Sub event our archive keeps round one, is the room's, never a
+        # 1:1 message with the room. The account catch-up and
         # the room's own walk file it under room?join.
         if {!$roomCopy && ![IsMucChatJid $chatJid]
                 && ([xsearch $msgNode -get @type] eq "groupchat"
@@ -13795,8 +13720,7 @@ tacky::type tacky_message {
         }
         # A contact's own archive (gwhistory) speaks for this chat alone: a
         # message between the contact and us, either way, and nothing else
-        # (the audit of 2026-10-23: a result "from" a third JID, or to
-        # someone else, is never filed here).
+        # (a result "from" a third JID, or to someone else, is never filed here).
         if {$gateway} {
             set me [jid norm [jid bare [$client cget -jid]]]
             set peer [jid norm [jid bare $chatJid]]
@@ -13825,7 +13749,7 @@ tacky::type tacky_message {
         # for a room, ours for a 1:1 or a PM), never a MUC/Sub copy in ours
         # nor a contact's (gwhistory).
         set tomb [expr {$roomCopy || $gateway || $serverId eq "" ? "" : [ArchiveTombstone $msgNode]}]
-        # A room's tombstone keeps nothing the message said (RV26 M10): a
+        # A room's tombstone keeps nothing the message said: a
         # copy with a body is an occupant's message, whatever it carries.
         if {$tomb ne "" && [IsRoomChatJid $chatJid] && [xsearch $msgNode body -get body] ne ""} {
             set tomb ""
@@ -13965,7 +13889,7 @@ tacky::type tacky_message {
                 # A 1:1 row of another author took the archive's id from a
                 # live copy that named it (a forged element): the id leaves
                 # it, as the walk takes it off for any other copy, and the
-                # tombstone is the message's whose id it is (RV26 L20).
+                # tombstone is the message's whose id it is.
                 jlog warn "MAM: $chatJid's row from [dict get $known from_jid] had\
                     the archive's id '$serverId' of a tombstone from $fromJid; taken off it"
                 $messagestore demote $chatJid $serverId
@@ -13986,8 +13910,8 @@ tacky::type tacky_message {
     # An archive tombstone of a 1:1 message of ours whose row never got the
     # archive's id (its echo or ack lost): the row is found by our own id
     # (ExtractEnvelopeIds names one only for a stanza from our bare JID),
-    # among our rows alone, and only one holding no other archive id
-    # (RV26 L19). Filed as a row of its own it was the store's duplicate of
+    # among our rows alone, and only one holding no other archive id.
+    # Filed as a row of its own it was the store's duplicate of
     # ours, and the message stood. "" when there is none.
     method TombstoneOnOwnRow {chatJid serverId ts tsClock tomb ids} {
         if {[IsMucChatJid $chatJid]} { return "" }
@@ -14026,7 +13950,7 @@ tacky::type tacky_message {
     # A 1:1 message the server archived twice: MongooseIM re-routes what a
     # closing session never acked and archives the re-routed stanza again,
     # under a new id, with the first copy's <stanza-id by=us/> still in it
-    # (catchup-rooms-drop-while-walking on its rig, 2026-11-07). Each copy
+    # (catchup-rooms-drop-while-walking on its rig). Each copy
     # has an archive id of its own, so neither finds the other's row by
     # it. The stamp of the row the other copy made, "" for none: the row
     # holding the inner stanza-id of this copy (the first copy's), or a
@@ -14107,8 +14031,8 @@ tacky::type tacky_message {
     # archive id, the id it carries and its own id are held
     # (ProvisionalOwn) until both are in (SettleProvisionalOwn), and the
     # row is ours then if the id is ours, as its live copy would have been
-    # (issue #50: a message written from another client of the account
-    # while this one was away showed as someone else's). Where both are
+    # (else a message written from another client of the account while
+    # this one was away would show as someone else's). Where both are
     # in already, a row of ours the archive names again (a page read
     # before, its copy a duplicate now) is made ours (RemarkArchivedOwn).
     # The nick never decides: only the id the room vouches for does.
@@ -14192,7 +14116,7 @@ tacky::type tacky_message {
     # own occupant id where the room vouches for one ($occ, the copy's).
     # Another occupant's copy carrying our origin-id (a hostile room) must
     # not give our row its ids, which SameAuthor would then let correct or
-    # retract it (the audit of 2026-10-26 #29).
+    # retract it.
     method RoomCopyOfOurs {chatJid msgNode occ} {
         if {![IsRoomChatJid $chatJid]
                 || [catch {jid bare [xsearch $msgNode -get @from]} fb]} { return 0 }
@@ -14213,11 +14137,11 @@ tacky::type tacky_message {
     # Only a copy that is ours (RoomCopyOfOurs: our nick, or our occupant
     # id): an origin-id is its sender's to choose (XEP-0359 §6), and
     # another occupant's archived message under the same id must not
-    # confirm our row with their stanza-id and occupant id (PA1 #12 of the
-    # r14 audit). A copy under the nick the pending row went out under is
-    # ours too, though we hold another nick now and the room has not
-    # vouched for its ids yet (RV26 L18: else it was filed as a second row
-    # and RetrySend sent the message again).
+    # confirm our row with their stanza-id and occupant id. A copy under
+    # the nick the pending row went out under is ours too, though we hold
+    # another nick now and the room has not vouched for its ids yet (else
+    # it would be filed as a second row and RetrySend send the message
+    # again).
     method PendingOwnIdOf {chatJid msgNode} {
         # A room with no send of ours pending, as nearly every one is at
         # nearly every result of its walk, is answered without the two
@@ -14331,7 +14255,7 @@ tacky::type tacky_message {
         # in the wire form) is read once it is opened, below: a timer
         # inside an OMEMO 2 envelope (section 5) wins there, as on the live
         # path, and one beside the ciphertext still counts (omemo.tcl
-        # EITHER_SIDE; audit delta D2, 2026-10-27).
+        # EITHER_SIDE).
         # An MLS application message of a room is sealed too (mls.tcl Held:
         # its placeholder waits for its sender's key).
         set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""
@@ -14353,7 +14277,7 @@ tacky::type tacky_message {
         # XEP-0482 <invite/> with an <external/>, stored below as its body
         # fallback) or an answer naming one is told to the meetings module
         # too. A sealed one is told once it is opened (Open), its envelope's
-        # and never what lies beside the ciphertext (since 1.3.0).
+        # and never what lies beside the ciphertext.
         if {!$sealed} { $self ObserveMeeting $chatJid $msgNode [lindex $ids 0] }
         # XEP-0482 answers to a call invite patch that invite's row, and are
         # never stored themselves; one naming no invite is dropped.
@@ -14835,7 +14759,7 @@ tacky::type tacky_message {
         set wireBody $body
         lassign [reply::parse $plainNode] replyId replyTo
         # Whether the corrected words hold no quote of the reply's left for
-        # a host to strip (Message.reply_fallback, anotherim-js #131): a
+        # a host to strip (Message.reply_fallback): a
         # correction with no <reply/> carries no reply fallback at all
         # (ours never does: its words are what the composer held), so a
         # quote at its start is the sender's own; one with <reply/> holds
@@ -14849,14 +14773,13 @@ tacky::type tacky_message {
                 set replyFallback 0
             }
         }
-        # What the correction carries besides words (since 1.1.5): a
+        # What the correction carries besides words: a
         # place (a live location's move), a card, a poll (its close, a gateway's results), spans; each replaces the
         # row's. A live move or a poll's new tally keeps no revision.
         # ... and only where the words are the content's own rendering (a
         # geo: URI for a place, the poll's fallback, marked whole or under
         # its mark): a correction that rewrites the text beside the same
-        # poll or place is a revision of what was said (the audit of
-        # 2026-10-27 N6, after 2026-10-26 #13).
+        # poll or place is a revision of what was said.
         set columns {}
         set norevision 0
         if {[llength [xsearch $plainNode geoloc -ns http://jabber.org/protocol/geoloc]]} {
@@ -14870,8 +14793,8 @@ tacky::type tacky_message {
             } elseif {[regexp {^geo:[-+0-9.]+,[-+0-9.]+(;[^\s]*)?$} [string trim $body]]} {
                 # A move to a place that is none (out of range): its words
                 # are only that place's geo: URI, and taking them would put
-                # a body beside the row's place that is not it (interop
-                # issue 1, M25). The move is dropped whole.
+                # a body beside the row's place that is not it. The move is dropped
+                # whole.
                 return [dict create drop 1]
             }
         }
@@ -14937,7 +14860,7 @@ tacky::type tacky_message {
             # other device naming a message we did not write (a peer's live
             # share, say) would become an outgoing row of words we never sent
             # as a message: XEP-0308 lets only the author correct, so it is
-            # dropped (interop #34, M25).
+            # dropped.
             if {[dict get $sender is_own]} {
                 jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: our own device naming a message not ours"
                 return [dict create drop 1]
@@ -14984,7 +14907,7 @@ tacky::type tacky_message {
                 [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
             return 0
         }
-        if {[dict get $row encryption] in {omemo matrix openpgp}
+        if {[dict get $row encryption] in {omemo matrix openpgp mls}
                 && [dict get $corr encryption] ne [dict get $row encryption]} { return 0 }
         # A Matrix row opened from the key backup (sender_fp `backup`)
         # names no identity.
@@ -14999,8 +14922,7 @@ tacky::type tacky_message {
     # sender may not retract the message it names. That one is no message
     # either: XEP-0424 6.1 says a <body/> beside a <retract/> is never shown,
     # fallback or not, and stored as a row of its own a refused retraction
-    # put its fallback text in the chat (interop 2026-11-07, XEP-0424 on all
-    # three servers).
+    # would put its fallback text in the chat.
     # Two forms: <retract> (a sender's own, or in a room the moderated
     # broadcast with <moderated by/> and <reason/> inside), and in a room the
     # legacy urn:xmpp:message-moderate:0 one inside a fastened <apply-to/>;
@@ -15029,7 +14951,7 @@ tacky::type tacky_message {
         } else {
             # The legacy form outside a room: nobody moderates a one-to-one
             # chat, so it is forged, and XEP-0425 has it discarded rather
-            # than shown as the text beside it (interop C20).
+            # than shown as the text beside it.
             set applyTo [lindex [xsearch $msgNode apply-to -ns urn:xmpp:fasten:0] 0]
             if {$applyTo ne "" && [llength [xsearch $applyTo moderated \
                     -ns urn:xmpp:message-moderate:0]]} {
@@ -15082,7 +15004,7 @@ tacky::type tacky_message {
         # only by a mail that came encrypted itself (a decrypted
         # Chat-Delete) and, when the row was signed, signed by the same
         # key: a cleartext <retract/> (the gateway's rendering) or one from
-        # another key does not hide it (REVIEW-libtacky L4). Our own
+        # another key does not hide it. Our own
         # retraction is applied locally, never through here.
         if {[dict get $row encryption] eq "openpgp"} {
             if {[dict getdef $r encryption ""] ne "openpgp"} { return 0 }
@@ -15151,8 +15073,8 @@ tacky::type tacky_message {
         if {$rowTs eq ""} return
         # This very correction came before (its ids are the row's aliases
         # already): a replay after a lost <a/>, or our own back from the
-        # archive or as a carbon. Applied again it was a second revision
-        # with the same words (2026-11-02).
+        # archive or as a carbon. Applied again it would be a second revision
+        # with the same words.
         if {[$messagestore aliasesRow $chatJid $rowTs [dict getdef $verdict alias_ids {}]]} {
             jlog debug "edit $chatJid: correction [dict getdef $verdict alias_ids {}] applied already, ignored"
             return
@@ -15334,8 +15256,8 @@ tacky::type tacky_message {
     # dict: own_id occupant_id from_jid encryption sender_fp) may attach to
     # the stored row $target: ours to ours; in a room the same XEP-0421
     # occupant id, and in a room that vouches for none (neither carries
-    # one) the same nick (the user's answer of 2026-10-26, Q9: weaker, so
-    # only where there is nothing better); in a room's private chat the same
+    # one) the same nick (weaker, so only where there is nothing better);
+    # in a room's private chat the same
     # occupant; in a 1:1 the same bare JID. An encrypted target (OMEMO or
     # Matrix) takes only an attachment in its own encryption, from the
     # device that sent it when known.
@@ -15365,7 +15287,7 @@ tacky::type tacky_message {
         }
         # A Matrix target likewise (matrix.tcl): its gateway carries the
         # chat and could write a plaintext attachment as the peer.
-        if {[dict get $target encryption] in {omemo matrix openpgp}
+        if {[dict get $target encryption] in {omemo matrix openpgp mls}
                 && [dict get $cap encryption] ne [dict get $target encryption]} { return 0 }
         set fp [dict get $target sender_fp]
         if {$fp ni {"" backup} && [dict get $cap sender_fp] ne $fp} { return 0 }
@@ -15425,7 +15347,7 @@ tacky::type tacky_message {
     # body in the archive is a secret chat's, never stored here (Classify).
 
     #
-    # An MTProto secret chat (mtproto.tcl, since 1.1.3) is a private chat
+    # An MTProto secret chat (mtproto.tcl) is a private chat
     # too, keyed <peer>@D/e2e-<id>: `send`, a retry, `send_file` (its own
     # encrypted files), `retract`, `mark_displayed` (the read to the peer,
     # the self-destruct timers) and `chat_state` (typing) go to it, and
@@ -15546,12 +15468,10 @@ tacky::type tacky_message {
             set rawFrom [xsearch $msgNode -get @from]
             if {$rawFrom ne "" && [jid bare $rawFrom] eq [jid bare [$client cget -jid]]} {
                 set ownId [xsearch $msgNode -get @id]
-                # One of ours sent with no id (a direct invitation before
-                # 1.3.0-rc7 had none) is ours all the same: its origin-id,
-                # else the archive's id, so it is never filed as come to us
-                # (the user, 2026-11-27: after a restart the phone notified
-                # "ann invites you to the room ..." for each of her own
-                # invitations, from the archive's copies).
+                # One of ours sent with no id (an older direct invitation has none)
+                # is ours all the same: its origin-id, else the archive's id, so it is
+                # never filed as come to us (else a restart would notify each of our
+                # own invitations from the archive's copies).
                 # Only a device's (a resource): what our server sends from
                 # the bare JID (PEP events) is no message of ours.
                 if {$ownId eq "" && [jid resource $rawFrom] ne ""} {
@@ -15618,7 +15538,7 @@ tacky::type tacky_message {
     # (-server_id/-own_id/-origin_id) from ExtractEnvelopeIds. Returns ""
     # for a displayless stanza (control type or bodyless payload).
     # What opened a node, as its row's `encryption`: `matrix` (matrix.tcl),
-    # `openpgp` (chatmail.tcl, since 1.3.0), `mls` (mls.tcl, since 1.3.0),
+    # `openpgp` (chatmail.tcl), `mls` (mls.tcl),
     # `omemo`, or "" for one that came in the
     # clear. Flags on the node dict alone, never serialised, so no peer can
     # set them.
@@ -15663,7 +15583,7 @@ tacky::type tacky_message {
         # XEP-0428 for XEP-0066: the url a sender put in the body for a
         # reader without OOB (Fluux: "caption\nurl", the url's range
         # marked) is not caption text where the OOB is the attachment we
-        # show (since 1.3.0; before, the caption read "caption\nurl").
+        # show.
         set oobFallback [HasOobAttachment $msgNode]
         if {$oobFallback} { lappend fallbackFors jabber:x:oob }
         set fbRanges {}
@@ -15736,8 +15656,8 @@ tacky::type tacky_message {
             # Always our own words, never the body that came with it: a
             # server writes the room's password into the one it puts on a
             # relayed invite (ejabberd: "..., the password is 'P'"), and a
-            # stored body is what the host previews and notifies with
-            # (interop vm/batch-2, issue 28). The password stays in the
+            # stored body is what the host previews and notifies with. The
+            # password stays in the
             # invite's fields alone, for accept_invite.
             set body [InviteBody $invite $ownId]
             # And the stanza kept for the XML view without it either.
@@ -15747,9 +15667,7 @@ tacky::type tacky_message {
         # (echoed by the room, or a carbon) is a call we are in when this
         # device is in it; another device's is a call answered elsewhere,
         # and one this device sent while not in the call (groupcall invite,
-        # which needs no media) waits as any other: before 1.2.1 every own
-        # invite read joined, a call that never started included (interop
-        # issue 1, M19).
+        # which needs no media) waits as any other.
         set inviteState ""
         set callOwn 0
         if {$invite eq ""} {
@@ -15759,11 +15677,11 @@ tacky::type tacky_message {
                 set callOwn [expr {$ownId ne ""
                     || [dict get [$self resolveSender $chatJid $msgNode] is_own]}]
                 dict set invite inviter [$self CallInviter $chatJid [xsearch $msgNode -get @from]]
-                # Since 1.2.6: one that came in the clear (no OMEMO around
+                # One that came in the clear (no OMEMO around
                 # it) is marked so, and our accept, reject and left answer
                 # it in the clear (groupcall InviteClear): the invite told
                 # the room and the call already, and a peer with OMEMO 0.3
-                # alone cannot read a sealed one (interop vm/batch-2 G).
+                # alone cannot read a sealed one.
                 if {[OpenedBy $msgNode] eq ""} {
                     dict set invite clear 1
                 }
@@ -15781,7 +15699,7 @@ tacky::type tacky_message {
         # came bodyless shows its geo: URI.
         set location [ParseLocation $msgNode $body]
         if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
-        # libtacky's own content (since 1.1.5, content.tcl, polls.tcl): a
+        # libtacky's own content (content.tcl, polls.tcl): a
         # contact card, a poll, hidden links and spoilers, and a
         # service message, which only the chat itself may send. One that
         # came bodyless shows its fallback text.
@@ -15836,8 +15754,7 @@ tacky::type tacky_message {
         # attachment the aesgcm:// form, and the two never compare equal.
         # Where the body is replaced below, the mentions and spans computed
         # over the wire body index text the row no longer has: cleared,
-        # rather than handed to a host that would index out of range (the
-        # audit of 2026-10-26 #37).
+        # rather than handed to a host that would index out of range.
         if {[llength $attachments] > 0 && ([sfs_fallback_is_whole_body $msgNode]
                 || [IsP2pFallbackBody $attachments $body])} {
             set body ""
@@ -15915,8 +15832,8 @@ tacky::type tacky_message {
         # The id attribute of a one-to-one or private message that is not
         # its origin-id (nor ours, own_id): XEP-0424 5.2 has a one-to-one
         # retraction name it, and a correction or a reaction may too, so the
-        # row keeps it (wire_id) to be found by (messagestore DirectTargetTs;
-        # slixmpp's ids differ, interop 2026-11-07). A room's messages are
+        # row keeps it (wire_id) to be found by (messagestore DirectTargetTs).
+        # A room's messages are
         # named by the room's stanza-id.
         set wireId ""
         if {$ownId eq "" && ![IsRoomChatJid $chatJid]} {
@@ -16009,7 +15926,7 @@ tacky::type tacky_message {
     # one sealed or unreadable here): XEP-0231 has no encrypted form, so
     # the IQ would put in clear, for the server to read, a cid only the
     # ciphertext named -- a hash of the picture and the fact that we drew
-    # it (interop #29, batch 7d). The host derives a thumbnail from the
+    # it. The host derives a thumbnail from the
     # bytes once the file is downloaded, as for a share with none.
     method FetchThumbnails {chatJid msgNode parseArgs attachments} {
         set out {}
@@ -16107,7 +16024,7 @@ tacky::type tacky_message {
     # share not stored yet (an archive page walked backwards brings its
     # sources first) is a verdict with `pending 1`: kept in message_patch
     # and applied when the share is stored, never stored as a file row of
-    # its own (it used to be: the same file twice).
+    # its own.
     method ParseLateSources {chatJid msgNode} {
         set at [lindex [xsearch $msgNode attach-to -ns urn:xmpp:message-attaching:1] 0]
         if {$at eq ""} { return "" }
@@ -16218,11 +16135,11 @@ tacky::type tacky_message {
     # (xmpp:room@service/ournick) or of our account; a XEP-0513 one of our
     # occupant id (only where the room vouches for ids: my_occupant_id is ""
     # elsewhere), of our bare JID, of everyone in the room, of a role or
-    # (0.1.1, since 1.3.0) an affiliation we hold or a hat we wear; a reply
+    # an affiliation we hold or a hat we wear; a reply
     # to a message of ours. Our nick in the text counts only from a sender
     # whose message marks no mention at all (a client that marks none, such
     # as Conversations or Gajim), and then only where it addresses us
-    # (nick_addressed_in, since 1.3.0, libtacky#55): "@nick", or the nick
+    # (nick_addressed_in): "@nick", or the nick
     # opening the message before a colon or comma ("nick: ...", what those
     # clients put in when one taps a name), caseless and never inside a
     # link; "hi nick" or a link with the nick in it is no mention. A message
@@ -16302,16 +16219,17 @@ tacky::type tacky_message {
         if {$quiet} { return 0 }
         if {[$self RepliesToOurs $chatJid $room $replyId]} { return 1 }
         # A sender whose client marks mentions has said whom it names: our
-        # nick in its text is no mention of us (libtacky#55).
+        # nick in its text is no mention of us.
         if {[llength $mentions]} { return 0 }
-        return [nick_addressed_in $nick $body]
+        set present {}
+        catch {set present [dict keys [$client muc OccupantsOf [jid norm $room]]]}
+        return [nick_addressed_in $nick $body $present]
     }
 
     # Whether a room message's XEP-0461 reply id is the room's stanza-id of
     # a message of ours (our send, or our occupant's from another device):
-    # a reply to the user is an alert as a mention is, in every room (the
-    # user's ruling of 2026-10-26; Telegram does the same, and mod_apush
-    # pushes it alike). Only the stanza-id counts, the id a groupchat reply
+    # a reply to the user is an alert as a mention is, in every room. Only
+    # the stanza-id counts, the id a groupchat reply
     # names (XEP-0461 §3); a row matched otherwise is no proof.
     method RepliesToOurs {chatJid room replyId} {
         if {$replyId eq ""} { return 0 }
@@ -16325,7 +16243,7 @@ tacky::type tacky_message {
     }
 
     # Whether $senderNick may alert the whole room or a group in it with a
-    # XEP-0513 group mention (#channel, a role, and since 1.3.0 an
+    # XEP-0513 group mention (#channel, a role, an
     # affiliation or a hat): a moderator, or an admin or owner
     # of the room, as our MUC state knows the occupant now. XEP-0513 §3.6
     # has the room set who may ("Receiving entities SHOULD ignore a given
@@ -16427,7 +16345,7 @@ tacky::type tacky_message {
                         && ![catch {$client muc MentionIds $room $nick} ids]} {
                     set occ [lindex $ids 0]
                 }
-                # Someone not here: the id the room last gave them (since 1.3.0).
+                # Someone not here: the id the room last gave them.
                 if {$occ eq "" && [catch {$client muc KnownOccupantId $room $real} occ]} {
                     set occ ""
                 }
@@ -16549,18 +16467,34 @@ proc SignalPeer {jid} {
 }
 
 # Whether $body addresses $nick (MentionsMe's rule for a message that marks
-# no mentions, since 1.3.0; before, any whole-word nick counted): "@nick" as
+# no mentions): "@nick" as
 # a whole word anywhere, or the nick opening the body (after blanks) before
 # a colon or comma, caseless; the characters either side are not word
 # characters, so a nick that starts or ends with punctuation ("[bot]",
 # "a.") is found as much as a word is. Links are taken out first, so
 # "https://example.com/@nick" and "https://example.com/nick-bridge" name
-# nobody.
-proc nick_addressed_in {nick body} {
+# nobody. An "@nick" where a longer nick of $others (the room's present
+# occupants) is written whole -- "@ann.bee", "@Ann-Marie", "@Ann Bee" for
+# "ann" -- names that one, not us.
+proc nick_addressed_in {nick body {others {}}} {
     if {$nick eq ""} { return 0 }
     regsub -all -nocase {(?:[a-z][a-z0-9+.-]*://|www\.|xmpp:|mailto:)\S+} $body { } body
     set quoted [regsub -all {\W} $nick {\\&}]
-    if {[regexp -nocase -- "(?:^|\\W)@${quoted}(?=\\W|$)" $body]} { return 1 }
+    set longer {}
+    foreach o $others {
+        if {[string length $o] > [string length $nick]
+                && [string equal -nocase -length [string length $nick] $o $nick]} {
+            lappend longer [regsub -all {\W} $o {\\&}]
+        }
+    }
+    foreach {whole at} [regexp -all -inline -indices -nocase -- "(?:^|\\W)(@${quoted})(?=\\W|$)" $body] {
+        set rest [string range $body [lindex $at 0] end]
+        set theirs 0
+        foreach q $longer {
+            if {[regexp -nocase -- "^@${q}(?=\\W|$)" $rest]} { set theirs 1; break }
+        }
+        if {!$theirs} { return 1 }
+    }
     return [regexp -nocase -- "^\\s*${quoted}\\s*\[:,\]" $body]
 }
 
@@ -16596,7 +16530,7 @@ proc ParseMentions {msgNode wireBody fbRanges} {
 # occupant_id, role, affiliation or hat, noping and active where set),
 # their offsets moved past the fallback spans as ParseMentions moves a
 # reference's. Two forms are read:
-#   0.1.1 (since 1.3.0, what we send): XEP-0394 markup, <markup
+#   0.1.1 (what we send): XEP-0394 markup, <markup
 #     xmlns='urn:xmpp:markup:0'><span start end><mention type target
 #     active/></span></markup>, the span the mention's (several mentions
 #     may share one). `type` is urn:xmpp:mentions:0# and #occupant (target
@@ -16761,7 +16695,7 @@ proc MentionOfType {m type target room} {
 # that occupant for every RFC 5122 reader; what arrives is parsed as one
 # (MentionUriFromWire): the ?query and #fragment cut off, the parts
 # decoded. A part whose percent-encoding does not decode is taken as it
-# is, the raw form senders before 1.2.0-beta3 wrote (a '%' in a nick); a
+# is, the raw form older senders wrote (a '%' in a nick); a
 # raw nick's spaces and letters need no decoding and read as they did.
 
 # The JID a mention uri of the row's form names, without the ?query a URI
@@ -16856,8 +16790,8 @@ proc MentionUriOk {uri} {
 # $text without the characters XML 1.0 has no place for (production [2]:
 # C0 controls other than tab, LF and CR, lone surrogates, U+FFFE and U+FFFF),
 # for a body the user typed or pasted. tacky-core refuses a tree holding one
-# (tree.rs check_text), so a send with an ESC in it was refused whole (or,
-# parked for OMEMO, at every retry); dropped here, the rest of what was
+# (tree.rs check_text), so a send with an ESC in it would be refused
+# whole (or, parked for OMEMO, at every retry); dropped here, the rest of what was
 # typed goes out, and the row keeps what was sent.
 proc XmlText {text} {
     regsub -all {[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]} $text {}
@@ -16894,7 +16828,7 @@ proc XmlTextMentions {raw mentions} {
 # moderator, participant or visitor), may leave out its span (or give 0
 # and 0) and its uri, and a uri it gives is an xmpp: JID. Whatever else a
 # mention carries (noping, active) is dropped.
-# A caption's -mentions (send_file, send_album, set_caption; since 1.1.5)
+# A caption's -mentions (send_file, send_album, set_caption)
 # as CheckMentions takes them for the caption as sent: offsets into RAW as
 # the host gave it, moved past what XmlText drops and the white space
 # trimmed off its start; none
@@ -16979,10 +16913,10 @@ proc CheckMentions {body mentions} {
 # The nodes of the mentions a row keeps, their offsets moved $shift code
 # points on (the reply quote the wire body starts with): a person's XEP-0372
 # <reference type='mention'/>; XEP-0513 0.1.0's <mention/> under the message
-# as libtacky up to 1.2.25 sent it (begin and end where it marks a span; a
+# as 0.1.0 has it (begin and end where it marks a span; a
 # person by occupantid, else by bare jid, a group by mentions='...#channel'
 # or the role's group), which mod_apush, the Matrix gateway and readers of
-# 0.1.0 take; and, during the move to XEP-0513 0.1.1 (since 1.3.0), beside
+# 0.1.0 take; and beside
 # it the 0.1.1 <mention/> in one XEP-0394 <markup/>, a <span/> per range
 # marked: #occupant with the id, #channel, or the role's group. 0.1.1 names
 # a person by occupant id alone and cannot say a group that marks no span,
@@ -17200,7 +17134,7 @@ proc ParseCallInvite {msgNode} {
     set inv [lindex [xsearch $msgNode invite -ns urn:xmpp:call-invites:0] 0]
     if {$inv eq ""} { return "" }
     set video [expr {[xsearch $inv -get @video] in {true 1}}]
-    # Since 1.3.0, "come to voice": a MUX voice channel's <voice channel/>
+    # "Come to voice": a MUX voice channel's <voice channel/>
     # (the MUX service's mux-voice-0), a call row naming the channel with
     # `voice` 1, joined through muxvoice (groupcall join).
     set ch [xsearch $inv voice -ns https://ns.another.im/mux/voice/0 -get @channel]
@@ -17211,7 +17145,7 @@ proc ParseCallInvite {msgNode} {
     }
     set room [xsearch $inv muji -ns urn:xmpp:jingle:muji:0 -get @room]
     if {$room eq ""} {
-        # Since 1.3.0, an invite to a direct Jingle session (XEP-0482
+        # An invite to a direct Jingle session (XEP-0482
         # section 3.2.1): <jingle sid/> and the JID the session-initiate
         # will come from, the sender when it names none. A 1:1 call, with
         # no room; its sid what the session will carry (calls OnInviteRing).
@@ -17226,7 +17160,7 @@ proc ParseCallInvite {msgNode} {
         if {$peer eq "" || ![jid valid $peer]} { return "" }
         # The jid is the inviter's word: only one of the inviter's own
         # resources is taken, so the session's peer is the account the
-        # stranger rule judged and <Incoming> names (R13-XEP-1). An
+        # stranger rule judged and <Incoming> names. An
         # invite naming another account is no call invite.
         if {$from eq "" || ![jid valid $from] || ![jid matches-bare $peer $from]} { return "" }
         return [dict create kind call room "" id [xsearch $inv -get @id] \
@@ -17283,7 +17217,7 @@ proc QuickLabel {s} {
 }
 
 # The quick responses a host asks `message send` or `message edit` to offer
-# (since 1.3.0): -responses {value ...} and -actions {{id I label L} ...}
+# -- -responses {value ...} and -actions {{id I label L} ...} --
 # as the set ParseQuick reads, {actions {...} responses {...}}, or "" for
 # none. Held to the reader's bounds, so what we send is what a reader of
 # ours keeps: at most 64 of each, a value or an id a QuickWord, a label
@@ -17633,7 +17567,7 @@ proc LocationBody {loc} {
 proc CallBody {call own} {
     set what [expr {[dict get $call video] ? "video call" : "call"}]
     if {[dict getdef $call room ""] eq ""} {
-        # A direct Jingle session's invite (since 1.3.0): no group.
+        # A direct Jingle session's invite: no group.
         return [expr {$own ? "You started a $what" : [string totitle $what 0 0]}]
     }
     return [expr {$own ? "You started a group $what" : "Group $what"}]
@@ -17646,7 +17580,7 @@ proc RawNode {xml} {
     lindex [dict getdef $wrap children {}] 0
 }
 
-# A room invite's stanza as it is kept (raw_xml, the XML view), since 1.2.6:
+# A room invite's stanza as it is kept (raw_xml, the XML view):
 # as it came, but for the room's password -- a XEP-0249 <x/>'s password
 # attribute, a mediated invite's <password/> and, where a server wrote it
 # into the body (ejabberd: "..., the password is 'P'"), its words there --
@@ -17681,7 +17615,7 @@ proc RedactInvitePassword {node password} {
     return $node
 }
 
-# The text of an invite's row, whatever body it came with (since 1.2.6),
+# The text of an invite's row, whatever body it came with,
 # worded like the bodies servers put on the ones they relay, without what
 # they add (a room password). Ours (ownId set) names no inviter.
 proc InviteBody {invite ownId} {
@@ -17716,7 +17650,7 @@ proc ExtractAttachments {msgNode body} {
     set atts [ExtractSimsAttachments $msgNode $body]
     if {[llength $atts] > 0} { return $atts }
     # An XEP-0483 meeting invitation's OOB fallback is the meeting's link,
-    # no file (since 1.2.0): its row keeps the body.
+    # no file: its row keeps the body.
     set meetingUris [xsearch $msgNode invite -ns urn:xmpp:call-invites:0 \
         external -ns urn:xmpp:call-invites:0 -gather @uri]
     xsearch $msgNode x -ns jabber:x:oob url -script u {
@@ -17766,7 +17700,7 @@ proc ArchiveTombstone {msgNode} {
 # {moderated_by reason} a tombstone leaves on the row: a room's word alone,
 # as a live moderation's (ParseRetraction). A tombstone in a message's place
 # keeps its author's room/nick as its from (Prosody's), which an occupant can
-# send as well, so its moderator and reason are nobody's (RV26 M10): the
+# send as well, so its moderator and reason are nobody's: the
 # room's archived broadcast of the moderation, from the bare room JID, names
 # them on the row (ApplyRetractVerdict fills a retracted row that names
 # none). Only a tombstone from the bare room JID, moderated by one of the
@@ -17815,7 +17749,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
     set atts {}
     # A file sent directly to one device: a share whose source is its
     # Jingle session (XEP-0447 §2.1, XEP-0358's <jinglepub/>), or, as a
-    # build before 1.1.0 sent it, a share with no source beside a
+    # build of the older form sent it, a share with no source beside a
     # <p2p xmlns='https://ns.another.im/p2p/0' sid/>. It is an attachment with no url
     # -- the bytes are on the device the session went to, or nowhere here.
     set oldP2pSid [xsearch $msgNode p2p -ns https://ns.another.im/p2p/0 -get @sid]
@@ -17849,10 +17783,10 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         }
         # A XEP-0448 source we cannot open (a cipher this build does not
         # read, a key or iv of the wrong size, no https source) still makes
-        # the share an attachment (since 1.2.5): its name, size and hashes,
+        # the share an attachment: its name, size and hashes,
         # no url, `unreadable` saying why. The share's OOB or body url is the
         # ciphertext's, which offered as a plain file would download as
-        # noise named after the url (interop #9 C40), so it is never taken
+        # noise named after the url, so it is never taken
         # in its place.
         set unreadable ""
         if {$url eq ""} {
@@ -18086,7 +18020,7 @@ proc MergeMediaKind {att length disposition} {
 proc MergeThumbnail {msgNode ms att} {
     set thumbs [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1]
     if {![llength $thumbs]} { return $att }
-    # A `cid:` whose bytes the stanza carries first, else (since 1.1.5) an
+    # A `cid:` whose bytes the stanza carries first, else an
     # inline `data:` picture of at most 16 KiB -- what anotherim-desktop
     # sends, and only that -- else the first `cid:`, to fetch.
     set pick ""
@@ -18151,8 +18085,8 @@ proc MergeThumbnail {msgNode ms att} {
 
 # XEP-0231: the <data/> in this stanza with that content id, as {mime base64}.
 # Only a <data/> whose bytes hash to its cid (::tacky::bob::check) counts:
-# the cid was never checked before (the audit of 2026-09-30), so a stanza
-# could carry any picture under a name that promises another.
+# a stanza could otherwise carry any picture under a name that promises
+# another.
 proc BobData {msgNode cid} {
     foreach node [xsearch $msgNode data -ns urn:xmpp:bob] {
         if {[xsearch $node -get @cid] ne $cid} continue
@@ -18200,10 +18134,10 @@ proc attachment_caption {body attachments} {
         if {$trimmed eq [dict get $att url]} { return "" }
     }
     # A body that is one aesgcm:// url beside an attachment is the share's
-    # stand-in, never words: until 2026-10-25 a forward of an OMEMO file
-    # into the clear carried the original's aesgcm:// body inside its
-    # <forwarded/> while the share went up again under a fresh url, and
-    # such a row is not to show its key as text.
+    # stand-in, never words: an older forward of an OMEMO file into the
+    # clear carried the original's aesgcm:// body inside its <forwarded/>
+    # while the share went up again under a fresh url, and such a row is
+    # not to show its key as text.
     if {[llength $attachments] > 0 && [is_media_key_url $trimmed]
             && ![regexp {\s} $trimmed]} {
         return ""
@@ -18217,7 +18151,7 @@ proc attachment_caption {body attachments} {
 # mime first (image/*, video/*, audio/*), then its `kind` (a video note is
 # video, a voice note audio), then its `type`, and `file` for
 # anything else; a XEP-0491 app (application/webxdc+zip, or a .xdc) is a
-# `file` and a `webxdc` both (since 1.2.0); the body contributes `link` when it names an http(s) URL
+# `file` and a `webxdc` both; the body contributes `link` when it names an http(s) URL
 # that is not one of the message's own attachment URLs (an OOB-duplicated
 # body is the share, not a link). '' for a text-only message.
 proc media_kinds {attachments body} {
@@ -18367,11 +18301,11 @@ proc ShareAttachment {args} {
     dict set thumb date [expr {$path ne "" && [file isfile $path] ? [file mtime $path] : 0}]
     if {$path ne ""} {
         # The user's name for the file, not the one the host keeps its
-        # bytes under (#39, since 1.2.14).
+        # bytes under.
         set name [attachment_file_name $opts(-name)]
         if {$name eq ""} { set name [file tail $path] }
         # The kind and type by the path's extension, else the name's, else
-        # the host's -mime (since 1.3.0): a file downloaded from an
+        # the host's -mime: a file downloaded from an
         # encrypted upload is kept under a name with no extension, its url
         # having none (upload_hidden_slot).
         set kind [attachment_kind $path]
@@ -18437,10 +18371,9 @@ proc ValidSha256 {h} {
 # A fresh id for a stanza we send, its @id and its XEP-0359 origin-id: a
 # random UUID (RFC 9562 version 4), as XEP-0359 §2.1 recommends, which says
 # nothing of when it was sent and cannot be guessed (XEP-0359 §3, XEP-0424
-# §5.2: globally unique). Through 1.2.25 it was the send's
-# `clock microseconds`, the row's key as well; the key is still that, the
-# id no longer. rand() stands in where the CSPRNG is missing (an id is no
-# secret, but such ids can be guessed): said once in the log (RV26 L22).
+# §5.2: globally unique). The row's key stays the send's `clock
+# microseconds`. rand() stands in where the CSPRNG is missing (an id is
+# no secret, but such ids can be guessed): said once in the log.
 proc new_wire_id {} {
     if {[catch {::tacky::omemo::random 16} r] || [string length $r] != 16} {
         if {![info exists ::tacky_message_weak_ids]} {
@@ -18716,7 +18649,7 @@ proc ParsedJinglepub {msgNode} {
 # OTR's whitespace tag (OTR v3, "Tagged plaintext messages": 16 bytes of
 # spaces and tabs, then an 8-byte tag per version offered) ending a body,
 # cut off: the protocol says it is stripped before the message is shown,
-# and the row kept it (interop issue 1, M14). Only a tag at the end (what
+# and the row would keep it. Only a tag at the end (what
 # the clients that send one do) is cut, so no offset into the body moves.
 proc StripOtrTag {body} {
     set base " \t  \t\t\t\t \t \t \t  "
@@ -18767,10 +18700,9 @@ proc p2p_fallback_body {name} {
 
 # Whether $body is the fallback body of the one direct file among
 # $attachments that has no bytes here (p2p_fallback_body of its name): the
-# announcement's own words, which its file row stands for. Builds 1.1.0
-# to 1.2.20 sent it under OMEMO 2 with no XEP-0428 <fallback/> inside the
-# envelope, so a device the session did not go to showed the row and the
-# words beside it (lane DF of r14); the words are recognised instead.
+# announcement's own words, which its file row stands for. Older
+# builds sent it under OMEMO 2 with no XEP-0428 <fallback/> inside the
+# envelope, so the words are recognised instead.
 proc IsP2pFallbackBody {attachments body} {
     if {[llength $attachments] != 1} { return 0 }
     set a [lindex $attachments 0]

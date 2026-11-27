@@ -249,7 +249,7 @@ tacky::type tacky_chats {
                 "not allowed: a room's private chat has no pins for everyone"
         }
         set bare [jid norm [jid bare $chat]]
-        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} return
+        if {$bare eq [$client bare]} return
         if {[catch {$client roster subscription -jid $bare} sub] || $sub ne "both"} {
             return -code error -errorcode {CHATS NOT_ALLOWED} \
                 "not allowed: $bare and this account have no mutual subscription"
@@ -260,7 +260,7 @@ tacky::type tacky_chats {
     # read the namespace shows nothing for it, as for a XEP-0444 reaction,
     # where 1.2.3 to 1.2.x sent "pinned a message" as a XEP-0428 fallback
     # that Conversations, Dino or a gateway's network showed as a message of
-    # its own (the user, 2026-11-21: "no visible junk for other clients").
+    # its own.
     # <store/> keeps it in the archive and offline, where a device that was
     # away reads it. In the clear, or under OMEMO 2 inside the envelope
     # (omemo encrypt_bodiless: nothing beside the ciphertext but what the
@@ -302,7 +302,7 @@ tacky::type tacky_chats {
             regsub {\?join$} $chat {} room
             return [$client muc my_nick -jid $room]
         }
-        jid norm [jid bare [$client cget -jid]]
+        $client bare
     }
 
     proc History {msgNode} {

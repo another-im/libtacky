@@ -825,7 +825,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         calls/<Failed>          {dict {duration_ms int video bool}}
         calls/<Encryption>      {dict {device int}}
         calls/<Security>        {dict {device int sas {list int} sas_emoji list sas_names list}}
-        calls/<MediaOpen>       {dict {video bool data bool relay_only bool ice_servers {list ice_server}}}
+        calls/<MediaOpen>       {dict {video bool data bool relay_only bool e2ee bool ice_servers {list ice_server}}}
         calls/<MediaAddScreen>  {dict {audio bool}}
         calls/<MediaKeyRingOpen> {dict {ratchet_window int failure_tolerance int key_ring_size int}}
         calls/<MediaFrameKey>   {dict {index int}}
@@ -862,7 +862,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         tags/<Changed>          {dict {tags {list tag}}}
         workspaces/<Changed>    {dict {tags {list tag}}}
         workspaces/<Swept>      {dict {removed {list {dict {}}}}}
-        media/<HostCommand>     {dict {iceServers list on bool relayOnly bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
+        media/<HostCommand>     {dict {iceServers list on bool relayOnly bool e2ee bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
     } \
     -argschemas {

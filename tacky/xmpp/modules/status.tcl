@@ -101,8 +101,6 @@ tacky::type tacky_status {
 
     # -- reading ------------------------------------------------------------
 
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
-
     tackymethod get {args} {
         $self Compute [jid norm [jid bare [dict get $args -jid]]]
     }
@@ -142,7 +140,7 @@ tacky::type tacky_status {
         }
         if {$line eq ""} {
             set expires 0
-            if {$jid eq [$self Me]} {
+            if {$jid eq [$client bare]} {
                 if {![catch {$client presence own} own] && ![dict get $own follow_mood]} {
                     set line [string trim [dict get $own explicit_status]]
                 }
@@ -235,7 +233,7 @@ tacky::type tacky_status {
     }
 
     method OnOwn {args} {
-        $self Announce [$self Me]
+        $self Announce [$client bare]
     }
 
     method Announce {jid} {

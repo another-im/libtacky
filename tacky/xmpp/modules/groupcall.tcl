@@ -142,7 +142,7 @@
 # Such a leg's session-initiate and session-accept carry the fingerprint
 # sealed, a sealed one that will not open fails that leg closed
 # (security-error, as a 1:1 call does), the call going on with the others,
-# and a participant that announced nothing gets the plaintext as before.
+# and a participant that announced nothing gets the plaintext.
 # Each leg's verdict and SAS (calls <Encryption>, <Security>) stand in its
 # participant's row of <State>. A leg that failed closed on its seal, by
 # our security-error or the participant's (calls TakeSealFailure), is not
@@ -154,7 +154,7 @@
 # which the decrypt sets healing) is no such failure: we say
 # security-error, and dial the leg again as a dropped one.
 #
-# Sealed invites (since 1.2.1, interop#1 S1). In a chat whose OMEMO is on
+# Sealed invites (since 1.2.1). In a chat whose OMEMO is on
 # (omemo IsEnabled), our XEP-0482 invites and answers (<invite/>,
 # <accept/>, <reject/>, <left/>, <retract/>: start, invite, join, decline,
 # leave) go inside an OMEMO 2 envelope (XEP-0420 <content/>, omemo
@@ -170,15 +170,14 @@
 # (SEAL_RETRY_MS, at most SEAL_TRIES times), then is withheld as well. A
 # contact with no OMEMO at all, where the chat's default turned it off
 # (omemo DefaultPlaintext), and a chat whose OMEMO is off get them in the
-# clear as before. An enveloped invite or answer is read as a clear one is
+# clear. An enveloped invite or answer is read as a clear one is
 # (omemo SynthesisePlain puts the envelope's <content/> on the message
 # message.tcl reads). Since 1.2.6 an answer goes the way its invite came:
 # accept, reject and left to an invite that arrived in the clear (its row
 # marked `clear`, message.tcl) go in the clear, as Dino sends its invites
 # and as its 0.3-only devices can read them -- the invite told the room
 # and the call already; an answer to a sealed invite, and anything of a
-# call we started, go sealed as above (interop vm/batch-2 G: a withheld
-# reject kept Dino ringing). Since 1.2.4 a sealed <invite/> carries XEP-0384's
+# call we started, go sealed as above. Since 1.2.4 a sealed <invite/> carries XEP-0384's
 # fallback body beside the ciphertext, as every OMEMO message does, so a
 # push service that tells a message from a sealed signal by its body wakes
 # the peer's phone for the call; the answers stay bodiless, signals. Since
@@ -305,7 +304,7 @@ tacky::type tacky_groupcall {
         foreach bus {muc mucHidden} {
             $client bus subscribe $self $bus:<Unavailable> [mymethod OnOccupantGone]
             $client bus subscribe $self $bus:<Left>        [mymethod OnRoomLeft]
-            # A destroyed room is left too, told as <Destroyed> alone (since 1.2.7).
+            # A destroyed room is left too, told as <Destroyed> alone.
             $client bus subscribe $self $bus:<Destroyed>   [mymethod OnRoomLeft]
             $client bus subscribe $self $bus:<NickChanged> [mymethod OnNickChanged]
             $client bus subscribe $self $bus:presence      [mymethod OnPresence]
@@ -444,8 +443,7 @@ tacky::type tacky_groupcall {
         # A call a chat invited us to only on a service that chat could
         # have put it on, as `start` and Liveness judge (MayAsk): anyone in
         # the chat may post an invite naming any room, and joining sends our
-        # presence, real JID and microphone where they chose (AUDIT
-        # final-libtacky M7, final-js #6). A room the host names with no
+        # presence, real JID and microphone where they chose. A room the host names with no
         # -chat is the host's own choice, as `muc join` is.
         if {$opts(-chat) ne "" && ![$self MayAsk $opts(-chat) $room]} {
             error "join: $room is not on a service this chat's calls use"
@@ -786,7 +784,7 @@ tacky::type tacky_groupcall {
     method RtcRoute {jid} { expr {[$self Route $jid] ne ""} }
 
     # The module a verb on JID goes to: matrixrtc for a Matrix chat,
-    # muxvoice (since 1.3.0) for a MUX voice channel (muxvoice.tcl
+    # muxvoice for a MUX voice channel (muxvoice.tcl
     # Handles: a channel mux knows as voice, or whose disco#info says
     # https://ns.another.im/mux/voice/0), "" for a Muji call.
     method Route {jid} {
@@ -1578,7 +1576,7 @@ tacky::type tacky_groupcall {
         $self Touch $room
     }
 
-    # The speaking indicator (since 1.3.0): while we are in $room's call,
+    # The speaking indicator: while we are in $room's call,
     # each leg's audio level (calls AudioLevel: tacky::media audioLevel of
     # its pc, measured by a native backend or reported by the host or the
     # page) every LEVEL_MS, said as <AudioLevels> when it changed: ours
@@ -2310,7 +2308,7 @@ tacky::type tacky_groupcall {
     # ciphertext), outer (children beside the $nodes or the ciphertext
     # both, e.g. an origin-id), withheld (a command prefix given the reason),
     # store (message StoreOwnInvite for our 1:1 invite). Also meetings.tcl's
-    # (XEP-0483 invitations and answers, since 1.3.0).
+    # (XEP-0483 invitations and answers).
     method Post {chat nodes msgType spec {tries 0}} {
         set key [expr {$msgType eq "groupchat" ? "$chat?join" : $chat}]
         if {[dict get $spec clear]} {
@@ -2466,7 +2464,7 @@ tacky::type tacky_groupcall {
 
     method Admit {room jids} {
         if {![info exists Calls($room)]} return
-        set me [jid norm [jid bare [$client cget -jid]]]
+        set me [$client bare]
         set as [$self AdmitAs $room]
         foreach bare $jids {
             if {![jid valid $bare]} continue

@@ -11,7 +11,7 @@
  *   tacky::core::text::saslprep STRING -> string  RFC 4013 SASLprep, as a
  *                                        query (tacky_saslprep): a SCRAM
  *                                        password or username before it is
- *                                        hashed or sent (since 2026-11-20)
+ *                                        hashed or sent
  *
  * and, since 1.3.0, the text preparation of tacky-core (tacky_text_*,
  * tacky_ffi.h), for names Tcl 9 cannot prepare without Unicode tables:
@@ -26,28 +26,20 @@
  *
  * TEXT is a string; or a byte array with no string form (what `encoding
  * convertto`, a decryption or a binary read hands over), which is taken as
- * UTF-8, the bytes going to the parser as they are. Until 2026-10-07 such a
- * byte array was read through its string form, each byte one character
- * (Latin-1), and non-ASCII text came out mangled; a byte array that also
- * has a string form is still read as that string.
+ * UTF-8, the bytes going to the parser as they are; a byte array that
+ * also has a string form is read as that string.
  *
  * A node is the {tag ns attrs children body tail} dict tacky/xmpp's node.tcl
  * defines; it crosses as the element view, read and built by view.c, with
- * no text between (until 2026-10-07 it crossed as JSON, through
- * ../common/atcl_json.h). Until 2026-09-29 these two commands were half of
- * the `axs` extension, whose other half became tacky::https (tackyhttp
- * until 2026-10-07; the same day as this split, Tcl in tacky/https).
+ * no text between.
  *
  * Errors raise with -errorcode {TACKY tacky::core <code> <NAME>}: ARG (1) for
  * XML or a node the core refuses, PANIC (4), OTHER for a code this file
- * does not know -- the codes these calls had before 2026-10-07, kept for
- * the scripts that match them. A node that is not one (no tag, attrs not a dict, children
- * not a list, deeper or larger than view.h's guards) is Tcl's error, as it always was.
+ * does not know, kept for the scripts that match them. A node that is not
+ * one (no tag, attrs not a dict, children not a list, deeper or larger
+ * than view.h's guards) is Tcl's error.
  *
- * Its own extension until 2026-10-07, then the package `tackyxml` beside
- * `tackycore` from the same Init, with the commands ::tacky::xml::* and the
- * errorcode {ATCL tackyxml ...}, until the rename later that day; now part
- * of the one package `tacky::core` Tackycore_Init provides (core.c).
+ * Part of the one package `tacky::core` Tackycore_Init provides (core.c).
  */
 #include <stdint.h>
 #include <stdio.h>

@@ -334,7 +334,7 @@ tacky::type tacky_ephemeral {
 
     # The countdown in seconds of a row of ours sent under $ttl in the
     # chat (messagestore EphemeralRow): $ttl, or MIN_TIMER when $ttl is
-    # under it and the chat's timer is another party's (audit delta D3).
+    # under it and the chat's timer is another party's.
     method ownCountdown {jid ttl} {
         if {$ttl <= 0 || $ttl >= $::ephemeral::MIN_TIMER} { return $ttl }
         set chat [Chat $jid]
@@ -413,7 +413,7 @@ tacky::type tacky_ephemeral {
     }
 
     # Whether $msgNode is a stranger's negotiation that would open a chat
-    # of its own (Observe; final audit L13): a bodiless timer in a 1:1 chat
+    # of its own (Observe): a bodiless timer in a 1:1 chat
     # we have no row of yet, from a bare JID with no subscription either
     # way and no registered gateway vouching for it (message.tcl
     # StrangerBlocked's allow rules).
@@ -462,7 +462,7 @@ tacky::type tacky_ephemeral {
     # Our id is known to every occupant of a room and to both servers, so
     # only an error from the address the negotiation went to (the contact's
     # or the room's bare JID; a room's error comes from the room itself)
-    # and within BOUNCE_WINDOW of the send counts (audit M1 2026-10-27);
+    # and within BOUNCE_WINDOW of the send counts;
     # any other leaves the entry for the real one.
     typevariable BOUNCE_WINDOW_US [expr {10 * 60 * 1000000}]
     method Bounced {chatJid id {from ""}} {

@@ -587,8 +587,6 @@ tacky::type tacky_mux {
         if {$MegolmReadyTimer ne ""} { catch {tacky::clock after cancel $MegolmReadyTimer} }
     }
 
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
-
     # -- requests ------------------------------------------------------------
 
     # An IQ to $to whose result goes to $onok, a refusal to $onerror in
@@ -672,7 +670,7 @@ tacky::type tacky_mux {
 
     method services {args} {
         set o [$self Opts services {} $args]
-        set domain [jid domain [$self Me]]
+        set domain [jid domain [$client bare]]
         set tag [incr Seq]
         set Services($tag) [dict create left 0 order {} found {} \
             command [dict get $o -command]]
@@ -857,7 +855,7 @@ tacky::type tacky_mux {
             set before [dict getdef $RoomForms $jid ""]
             dict set RoomForms $jid $sum
             if {$before ne "" && $before ne $sum} {
-                $client emit mux <RoomChanged> -acc [$self Me] -room $jid -gone 0
+                $client emit mux <RoomChanged> -acc [$client bare] -room $jid -gone 0
             }
         }
     }
@@ -1049,7 +1047,7 @@ tacky::type tacky_mux {
     method ChannelsChanged {room changed removed} {
         set changed [lsort -unique $changed]
         set removed [lsort -unique $removed]
-        $client emit mux <ChannelsChanged> -acc [$self Me] -room $room \
+        $client emit mux <ChannelsChanged> -acc [$client bare] -room $room \
             -changed $changed -removed $removed
     }
 
@@ -1114,7 +1112,7 @@ tacky::type tacky_mux {
                     uri [::tacky::muctoken::uri $r [dict get $u token]] \
                     expire [::tacky::mux::stamp [xsearch $inv -get @expire]] \
                     delay 0 counter 0 uses 0 scope "" grant member label "" \
-                    creator [$self Me] revoked 0]
+                    creator [$client bare] revoked 0]
             }
         }
         if {$room eq ""} {
@@ -1127,7 +1125,7 @@ tacky::type tacky_mux {
                 catch {$client pubsub Remember $r $NS_SPACES mux}
                 if {![catch {jid valid $r} ok] && $ok} { $self MegolmStanding $r 1 }
             }
-            $client emit mux <RoomChanged> -acc [$self Me] -room $r -gone 0
+            $client emit mux <RoomChanged> -acc [$client bare] -room $r -gone 0
         } else {
             $self ChannelsChanged $room [lmap ch $chans { dict get $ch jid }] {}
         }
@@ -1213,7 +1211,7 @@ tacky::type tacky_mux {
 
     method Changed {what jid command stanza} {
         if {$what eq "room"} {
-            $client emit mux <RoomChanged> -acc [$self Me] -room $jid -gone 0
+            $client emit mux <RoomChanged> -acc [$client bare] -room $jid -gone 0
         } else {
             $self ChannelsChanged [$self RoomOf $jid] [list $jid] {}
         }
@@ -1268,8 +1266,8 @@ tacky::type tacky_mux {
 
     method OnDestroyed {room command stanza} {
         $self Forget $room
-        $client emit mux <RoomChanged> -acc [$self Me] -room $room -gone 1
-        $client emit mux <Left> -acc [$self Me] -room $room
+        $client emit mux <RoomChanged> -acc [$client bare] -room $room -gone 1
+        $client emit mux <Left> -acc [$client bare] -room $room
         $self Reply $command ""
     }
 
@@ -1353,7 +1351,7 @@ tacky::type tacky_mux {
                 break
             }
         }
-        $client emit mux <JoinRefused> -acc [$self Me] -room $room \
+        $client emit mux <JoinRefused> -acc [$client bare] -room $room \
             -condition [dict get [stanza_error $stanza] condition] -app $app -text $text
         $self Refuse $onerror $text
     }
@@ -1377,7 +1375,7 @@ tacky::type tacky_mux {
         # The room's channel list moves by notifications from now on: a
         # member is subscribed to the space node implicitly (§7).
         catch {$client pubsub Remember $room $NS_SPACES mux}
-        $client emit mux <Joined> -acc [$self Me] -room $room -nick $nick -occupant_id $oid
+        $client emit mux <Joined> -acc [$client bare] -room $room -nick $nick -occupant_id $oid
         $self MegolmRoomJoined $room
         $self TellPermissions $room $room $perms 1
         $self Reply $command [dict create room $room nick $nick occupant_id $oid \
@@ -1394,7 +1392,7 @@ tacky::type tacky_mux {
 
     method OnLeft {room command stanza} {
         $self Forget $room
-        $client emit mux <Left> -acc [$self Me] -room $room
+        $client emit mux <Left> -acc [$client bare] -room $room
         $self Reply $command ""
     }
 
@@ -1488,7 +1486,7 @@ tacky::type tacky_mux {
             if {[jid domain [dict get $s channel]] eq [jid domain $room]} { lappend subs $s }
         }
         if {![llength $subs]} return
-        $client emit mux <SubscriptionsChanged> -acc [$self Me] -room $room -subscriptions $subs
+        $client emit mux <SubscriptionsChanged> -acc [$client bare] -room $room -subscriptions $subs
     }
 
     method participants {args} {
@@ -1627,7 +1625,7 @@ tacky::type tacky_mux {
         set v [dict get $perms version]
         if {!$always && $v ne "" && [dict getdef $PermVersion $channel ""] eq $v} return
         dict set PermVersion $channel $v
-        $client emit mux <PermissionsChanged> -acc [$self Me] -room $room -channel $channel \
+        $client emit mux <PermissionsChanged> -acc [$client bare] -room $room -channel $channel \
             -version $v -allow [dict get $perms allow] -until [dict get $perms until]
     }
 
@@ -2051,7 +2049,7 @@ tacky::type tacky_mux {
         set mx ""
         catch {set mx [$client matrix OwnMxid]}
         if {[regexp {^@[^:]+:(.+)$} $mx -> server]} { return $server }
-        jid domain [$self Me]
+        jid domain [$client bare]
     }
 
     # Whether we are a member of the MUX room R: its native join this
@@ -2186,7 +2184,7 @@ tacky::type tacky_mux {
         set mx ""
         catch {set mx [$client matrix OwnMxid]}
         if {[regexp {^@(.+)$} $mx -> n]} { return $n }
-        set me [$self Me]
+        set me [$client bare]
         return [jid username $me]:[jid domain $me]
     }
 

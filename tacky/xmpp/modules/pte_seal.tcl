@@ -154,8 +154,8 @@
 # Each is read under -signer verified: an item counts only when this device
 # or another of ours the user verified signed it, never one blind trust
 # alone takes (a device the server added to our list would be one). The
-# auto-download hosts list (https://ns.another.im/autofetch/0) was one of these until
-# 1.1.5; its node is no longer read or written.
+# older auto-download hosts list (https://ns.another.im/autofetch/0) is
+# neither read nor written.
 #
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
 #   $client pte_seal sealFor $what $node $itemId $ts $text ?usable|verified?
@@ -246,7 +246,7 @@ tacky::type tacky_pte_seal {
         set NoSealLogged 0
         set NoPepLogged 0
         $self OnDown
-        # An anonymous account (since 1.3.0-rc1) has nothing of its own in
+        # An anonymous account has nothing of its own in
         # PEP to read, nor any list to seal.
         if {![catch {$client anonymous} anon] && $anon} return
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
@@ -326,7 +326,7 @@ tacky::type tacky_pte_seal {
         if {[catch {::xmpp::client::pte::unwrap $encNode} w]} {
             Refused "malformed PTE element: $w"
         }
-        set me [jid norm [jid bare [$client cget -jid]]]
+        set me [$client bare]
         if {[catch {jid norm [dict get $w by]} by] || $by ne $me} {
             Refused "published by another account"
         }
@@ -430,8 +430,8 @@ tacky::type tacky_pte_seal {
     # without an OMEMO identity. Under $rule `verified` (a list declared
     # with -recipients verified: the Matrix cross-signing seeds) only the
     # own devices the user verified, never one blind trust takes: a device
-    # the server adds to our list would be one (the Matrix audit of
-    # 2026-11-02, B7), so with no other device verified the item stays
+    # the server adds to our list would be one, so with no other device
+    # verified the item stays
     # sealed to this one alone.
     method SealRecipients {{rule usable}} {
         set h [$self OmemoHandle]
@@ -482,8 +482,7 @@ tacky::type tacky_pte_seal {
     }
 
     # ... the user themselves (the row's `verified`, as OwnDeviceVerified
-    # reads it), not blind trust, which OMEMO's AnyVerified skips too (the
-    # audit of 2026-10-26 #44).
+    # reads it), not blind trust, which OMEMO's AnyVerified skips too.
     proc OwnVerified {h acc} {
         foreach row [$h trust_list -jid $acc] {
             if {[dict get $row verified]} { return 1 }
@@ -994,7 +993,7 @@ tacky::type tacky_pte_list {
         set Live 1
         set Asked 0
         if {$options(-lazy) ne "" && ![{*}$options(-lazy)]} return
-        # Nor an anonymous account's lists (since 1.3.0-rc1).
+        # Nor an anonymous account's lists.
         if {![catch {$client anonymous} anon] && $anon} return
         $self Read
     }
@@ -1018,12 +1017,10 @@ tacky::type tacky_pte_list {
     # read for their sake is opened again, once however many changes come
     # in one turn, and applies if it is still the newer. The item kept from
     # the read is opened here rather than fetched again: the server holds
-    # the same bytes (a newer item comes as the node's event, OnEvent), and
-    # six lists read twice at every connect were 74 KB of the user's
-    # desktop's 2.6 MB (2026-11-06), the trust list alone 47 KB each time.
+    # the same bytes (a newer item comes as the node's event, OnEvent).
     method OnTrustList {args} {
         if {!$Ready || !$Unread || $RereadToken ne "" || ![dict exists $args -jid]} return
-        if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
+        if {[jid norm [dict get $args -jid]] ne [$client bare]} return
         set RereadToken [tacky::clock after idle [mymethod Reread]]
     }
 
@@ -1126,7 +1123,7 @@ tacky::type tacky_pte_list {
         }
         set here [{*}$options(-stamp)]
         if {$ts == $here || ($ts < $here && !$options(-older))} {
-            # Logged, as every other drop is (interop issue 1, M18).
+            # Logged, as every other drop is.
             if {$ts < $here} {
                 jlog debug "pte_seal: $options(-list) on the server is older than the one here (stamp $ts), not applied"
             } else {
@@ -1151,8 +1148,7 @@ tacky::type tacky_pte_list {
                     # user verified; read again once one is (OnTrustList).
                     # The node holds a newer list all the same: ours does not
                     # go up over it at every connect (Ahead), which the
-                    # devices that can read it would miss (the audit of
-                    # 2026-10-26 #8).
+                    # devices that can read it would miss.
                     jlog debug "pte_seal: $options(-list) on the server was ignored: $xml"
                     $self SawStamp $ts
                     set Unread 1

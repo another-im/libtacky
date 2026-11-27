@@ -59,7 +59,7 @@
 # its newest item only. An item with no valid lat and lon (decimal degrees
 # in range) is ignored; an empty <geoloc/>, a retraction, a purge or a
 # deletion is "no location now" (one done while we were away is learnt
-# after the next sign-in: pubsub.tcl keeps, since 1.2.10). The last location
+# after the next sign-in: pubsub.tcl keeps). The last location
 # per bare JID is kept in the account's store (pep_items) with when it was
 # received, so it survives a restart; <Changed> goes out when it changes.
 # The timestamp is the publisher's own word (XEP-0082 DateTime, 0 when
@@ -96,20 +96,24 @@ tacky::type tacky_geoloc {
     # change about to send the location out again) finds it moved on and
     # sends nothing, so a stop is never overtaken by a stale location.
     variable Epoch 0
+    component pep
     option -client -readonly yes
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client pubsub handler $NS -contacts [mymethod OnNotification]
-        $client pubsub keeps $NS
+        install pep using tacky_pep_status ${selfns}::pep -client $client \
+            -ns $NS -module geoloc -tag geoloc -parse [myproc ParseGeoloc] \
+            -invalid {a location from '%s' with no valid lat and lon} \
+            -decode [myproc Decode] -entry [myproc Entry] -same [myproc Same] \
+            -accept [mymethod Accept] \
+            -emit [list $client emit geoloc <Changed>]
         $client caps addFeature $NS+notify
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
-        catch {$client pubsub unhandler $NS}
     }
 
     # -- the gate -------------------------------------------------------------
@@ -201,7 +205,7 @@ tacky::type tacky_geoloc {
     method OnPublished {loc resync command onerror epoch stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             if {$onerror ne ""} {
-                {*}$onerror "Could not publish the location: [ErrorText $stanza]"
+                {*}$onerror "Could not publish the location: [stanza_error_text $stanza]"
             }
             return
         }
@@ -211,7 +215,7 @@ tacky::type tacky_geoloc {
             $self SyncAllowed [mymethod OnResynced $loc $epoch $command $onerror]
             return
         }
-        $self Remember [$self Me] $loc
+        $pep published $loc
         if {$command ne ""} { {*}$command "" }
     }
 
@@ -289,12 +293,12 @@ tacky::type tacky_geoloc {
     # location stopped or never shared, nor when a publish or stop came
     # after the list change ($epoch, Epoch's then): that one has the last
     # word, and a stop overtaken by the location it stopped would publish
-    # it again (interop#1 S8).
+    # it again.
     method AfterListChange {status added epoch} {
         if {$epoch != $Epoch} return
-        set own [$self Stored [$self Me]]
+        set own [$pep stored [$self Me]]
         if {$own eq "" || [$self Refusal] ne ""} return
-        set loc [dict get $own loc]
+        set loc [dict get $own st]
         if {$status eq "deleted"} {
             $self Share $loc $epoch "" [list apply {{m} { jlog warn "geoloc: $m" }}]
         } elseif {$status eq "ok" && [llength $added]} {
@@ -329,11 +333,10 @@ tacky::type tacky_geoloc {
     # Members are added as affiliations. A reader is never taken off by an
     # affiliation alone: on ejabberd 26.09 a reader's own XEP-0060
     # subscription to the node outlives its affiliation set to none, and to
-    # outcast too, and its notifications keep coming (seen on the rig,
-    # 2026-10-12). So a node with a member no longer listed is deleted,
-    # which ends every subscription to it on every server, and the caller
-    # publishes afresh (a publish makes the node anew, a whitelist the list
-    # is then applied to).
+    # outcast too, and its notifications keep coming. So a node with a
+    # member no longer listed is deleted, which ends every subscription to
+    # it on every server, and the caller publishes afresh (a publish makes
+    # the node anew, a whitelist the list is then applied to).
     method SyncAllowed {command} {
         $client iq request -type get -to [$self Me] \
             -payload [j pubsub -ns $NS_OWNER { j affiliations -node $::tacky_geoloc::NS }] \
@@ -348,7 +351,7 @@ tacky::type tacky_geoloc {
                 {*}$command absent
                 return
             }
-            {*}$command [list error [ErrorText $stanza]]
+            {*}$command [list error [stanza_error_text $stanza]]
             return
         }
         set me [$self Me]
@@ -392,7 +395,7 @@ tacky::type tacky_geoloc {
         set Deleting 0
         if {[xsearch $stanza -get @type] eq "error"
                 && [dict get [stanza_error $stanza] condition] ne "item-not-found"} {
-            {*}$command [list error "the node could not be deleted to take a reader off: [ErrorText $stanza]"]
+            {*}$command [list error "the node could not be deleted to take a reader off: [stanza_error_text $stanza]"]
             return
         }
         $self Clean
@@ -401,7 +404,7 @@ tacky::type tacky_geoloc {
 
     method OnAffiliationsSet {command stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
-            {*}$command [list error [ErrorText $stanza]]
+            {*}$command [list error [stanza_error_text $stanza]]
             return
         }
         $self Clean
@@ -410,13 +413,6 @@ tacky::type tacky_geoloc {
 
     method Clean {} {
         catch {$client setting set -key geoloc_allowed_dirty -value 0}
-    }
-
-    proc ErrorText {stanza} {
-        set err [stanza_error $stanza]
-        set text [dict get $err text]
-        if {$text eq ""} { set text [dict get $err condition] }
-        return $text
     }
 
     # -- the item -------------------------------------------------------------
@@ -483,72 +479,22 @@ tacky::type tacky_geoloc {
 
     # -- receiving --------------------------------------------------------------
 
-    method OnNotification {stanza} {
-        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
-        set event [lindex [xsearch $stanza event] 0]
+    # Our own node delete's <delete/> event is not a stop.
+    method Accept {from event} {
         if {$Deleting && $from eq [$self Me] && [llength [xsearch $event delete]]} {
             jlog debug "geoloc: our own node delete's event, not a stop"
-            return
+            return 0
         }
-        if {[llength [xsearch $event purge]] || [llength [xsearch $event delete]]
-                || [llength [xsearch $event items retract]]} {
-            $self Remember $from ""
-            return
-        }
-        set item [lindex [xsearch $event items item] end]
-        if {$item eq ""} return
-        set node [lindex [xsearch $item geoloc -ns $NS] 0]
-        if {$node eq ""} {
-            jlog debug "geoloc: ignoring an item from '$from' with no <geoloc xmlns='$NS'/>"
-            return
-        }
-        set loc [ParseGeoloc $node]
-        if {$loc eq "invalid"} {
-            jlog debug "geoloc: ignoring a location from '$from' with no valid lat and lon"
-            return
-        }
-        $self Remember $from $loc
+        return 1
     }
 
     # -- the store ----------------------------------------------------------------
 
     method Me {} { jid norm [jid bare [$client cget -jid]] }
 
-    # Keep a JID's location ("" for none) and announce a change.
-    method Remember {jid loc} {
-        set old [$self Stored $jid]
-        if {$old eq "" && $loc eq ""} return
-        if {$old ne "" && $loc ne "" && [Canon [dict get $old loc]] eq [Canon $loc]} return
-        set acc [$client account_id]
-        set at [tacky::clock milliseconds]
-        if {$loc eq ""} {
-            [$client store] commit [list [::tacky::core::storage::op_pep_remove $acc $jid $NS current]]
-        } else {
-            [$client store] commit [list [::tacky::core::storage::op_pep_put $acc $jid $NS current \
-                [encoding convertto utf-8 $loc] $at]]
-        }
-        set e [Entry $jid $loc $at]
-        $client emit geoloc <Changed> -jid $jid -active [dict get $e active] \
-            -lat [dict get $e lat] -lon [dict get $e lon] -accuracy [dict get $e accuracy] \
-            -text [dict get $e text] -locality [dict get $e locality] \
-            -country [dict get $e country] -timestamp [dict get $e timestamp] \
-            -received [dict get $e received]
-    }
-
-    # {loc DICT at MS} as stored for a JID, "" for none.
-    method Stored {jid} {
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            if {$pub ne $jid} continue
-            set loc [Decode $payload]
-            if {$loc eq ""} { return "" }
-            return [dict create loc $loc at $at]
-        }
-        return ""
-    }
-
-    # A location dict in one key order, to compare ours with its echo.
-    proc Canon {loc} {
-        lsort -stride 2 -index 0 $loc
+    # Two location dicts are one in any key order (ours and its echo).
+    proc Same {a b} {
+        expr {[lsort -stride 2 -index 0 $a] eq [lsort -stride 2 -index 0 $b]}
     }
 
     proc Decode {payload} {
@@ -574,10 +520,7 @@ tacky::type tacky_geoloc {
     }
 
     tackymethod get {args} {
-        set jid [jid norm [jid bare [dict get $args -jid]]]
-        set s [$self Stored $jid]
-        if {$s eq ""} { return [Entry $jid "" 0] }
-        Entry $jid [dict get $s loc] [dict get $s at]
+        $pep get [jid norm [jid bare [dict get $args -jid]]]
     }
 
     method fetch {args} {
@@ -598,19 +541,19 @@ tacky::type tacky_geoloc {
             if {$condition in {remote-server-timeout remote-server-not-found
                     service-unavailable internal-server-error}} {
                 if {$onerror ne ""} {
-                    {*}$onerror "Could not fetch the location of $jid: [ErrorText $stanza]"
+                    {*}$onerror "Could not fetch the location of $jid: [stanza_error_text $stanza]"
                 }
                 return
             }
             # Not ours to read (now): nothing kept for it either.
-            $self Remember $jid ""
+            $pep remember $jid ""
             if {$command ne ""} { {*}$command [Entry $jid "" 0] }
             return
         }
         set item [lindex [xsearch $stanza pubsub items item] end]
         set node [expr {$item eq "" ? "" : [lindex [xsearch $item geoloc -ns $NS] 0]}]
         set loc [expr {$node eq "" ? "" : [ParseGeoloc $node]}]
-        if {$loc ne "invalid"} { $self Remember $jid $loc }
+        if {$loc ne "invalid"} { $pep remember $jid $loc }
         # Allowed to read: subscribed, so the next change comes on a server
         # that tells a whitelist's readers by subscription alone.
         if {$jid ne [$self Me]} {
@@ -627,13 +570,7 @@ tacky::type tacky_geoloc {
     }
 
     tackymethod list {args} {
-        set out {}
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            set loc [Decode $payload]
-            if {$loc eq ""} continue
-            lappend out [Entry $pub $loc $at]
-        }
-        return $out
+        $pep list
     }
 }
 

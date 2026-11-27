@@ -1,12 +1,10 @@
 package require sha1
 
 # tacky_tags - the chat list's tags: folders, as a named set of
-# display filters a host narrows its list of conversations by. The user
-# (2026-10-05): "Tags is basically set of filters (where All chats is no
-# filter at all; Unread is 'unread only'; etc), and we can also create and
-# edit custom filters, i.e. to filter by account, by JID part, by roster
-# groups, etc -- to be simple but extensible. Default set of filters should
-# be non-editable. Remember that tag is just a set of display filters."
+# display filters a host narrows its list of conversations by. All
+# chats is no filter at all, Unread is unread only; custom tags filter
+# by account, by JID part, by roster group and the like, and the
+# built-in ones are not editable.
 #
 # One list for the installation, over every account at once (the chat list
 # the hosts draw holds every account's rows): a tag is {id name filter
@@ -60,8 +58,8 @@ package require sha1
 # mirror follows it key for key: a key added here is added there in the
 # same release.
 #
-# With `bot` and `channel` a host's tag editor offers four kinds of chat
-# (anotherim-js #84): People {kind chat bot 0}, Bots {kind chat bot 1},
+# With `bot` and `channel` a host's tag editor offers four kinds of chat:
+# People {kind chat bot 0}, Bots {kind chat bot 1},
 # Groups {kind muc channel 0} and Channels {kind muc channel 1}.
 #
 # The active tag is this device's alone (the installation setting
@@ -85,9 +83,9 @@ package require sha1
 # chat on every account, and drops it when it saves the tag again).
 #
 # Two devices' lists are merged, never one taken whole over the other
-# (since 1.3.0-rc3): a device that changed its list while away (or before
-# its read of the node came back) used to publish it over the workspaces
-# another device made meanwhile, and they were lost on every device. Each
+# (since 1.3.0-rc3), so a device that changed its list while away (or
+# before its read of the node came back) does not publish it over the
+# workspaces another device made meanwhile. Each
 # tag carries the stamp of its last change (<tag ts='...'/>), and a tag
 # removed leaves its id and the stamp of the removal (<removed id='...'
 # ts='...'/>, kept 180 days) beside the tags. A list from another device,
@@ -152,8 +150,7 @@ package require sha1
 # 1.3.0-rc1 keeps for a key it does not know and writes back as it came,
 # so an older device that saves the list keeps them (and matches without
 # them: such a workspace looks wider there).
-# Workspaces are the user's alone (since 1.3.0-rc7; the user,
-# 2026-11-27: "a workspace exists only because the user made it"): this
+# Workspaces are the user's alone (since 1.3.0-rc7): this
 # version makes none by itself. Versions 1.3.0-rc1..rc6 made one per MUX
 # room joined and one per account (`ensure`, the record's `auto` key);
 # `migrate` takes those the user never changed away and turns the others
@@ -176,9 +173,7 @@ package require sha1
 # version before 1.3.0-rc7 drops the element when it saves the list; the
 # devices of this version keep it through the merge.
 #
-# Empty workspaces go (since 1.3.0-rc7; the user, 2026-11-27: "when you
-# leave a MUX, clean up the workspaces where it was the only thing; and
-# cleaning up empty workspaces in general is a good idea"): a chat that
+# Empty workspaces go (since 1.3.0-rc7): a chat that
 # stops being one of the list's (a row gone, a chat closed, a room left:
 # chatlist.tcl Live) sweeps the list soon after, and a host sweeps it at
 # its start (`workspaces sweep`). A workspace showing no chat is removed,
@@ -251,7 +246,7 @@ tacky::type tacky_tags {
     typevariable CUSTOM_KEY tags_custom
     typevariable TS_KEY tags_ts
     typevariable ACTIVE_KEY tags_active
-    # 1 once a host of workspaces ran here: Default made, and kept (since 1.3.0-rc5).
+    # 1 once a host of workspaces ran here: Default made, and kept.
     typevariable DEFAULT_KEY workspaces_default
     # Default's name; a host may draw it in the user's language until the
     # user renames it (tags-0.md §3c).
@@ -264,12 +259,12 @@ tacky::type tacky_tags {
     }
     typevariable FILTER_KEYS {accent accounts auto bot channel chat_accounts chats color description domains exclude exclude_accounts groups jid kind muted notify pins room_categories shape skip_accounts skip_domains skip_types symbol theme types unread wallpaper}
     # The workspace keys whose lists travel as one element, values between
-    # spaces (since 1.3.0-rc1).
+    # spaces.
     typevariable WORD_KEYS {domains skip_accounts skip_domains skip_types types}
     typevariable TYPES {people bots groups channels rooms secret}
     typevariable COLORS {blue green teal purple pink red orange grey}
     typevariable NOTIFY {all mentions none}
-    # A workspace's appearance (since 1.3.0): its light or dark, its avatars'
+    # A workspace's appearance: its light or dark, its avatars'
     # shape (absent: people round, rooms a rounded square, the host's).
     typevariable THEMES {auto light dark}
     typevariable SHAPES {round rounded square}
@@ -286,18 +281,18 @@ tacky::type tacky_tags {
     variable Custom {}
     # The list's stamp, microseconds; 0 for a list never written.
     variable Ts 0
-    # The auto keys of the workspaces the user deleted (since 1.3.0-rc1).
+    # The auto keys of the workspaces the user deleted.
     variable Gone {}
-    # auto key -> the stamp of its deletion (since 1.3.0-rc7; none for one
+    # auto key -> the stamp of its deletion (none for one
     # an older version wrote).
     variable GoneTs {}
-    # The Workspaces switch (`enabled`, since 1.3.0-rc7): 0 or 1, and the
+    # The Workspaces switch (`enabled`): 0 or 1, and the
     # stamp of that choice, synced beside the tags; 0 for never set (the
     # switch then reads as Derived says).
     variable Switch 0
     variable SwitchTs 0
     # id -> the stamp of the tag's last change, for every custom tag; and
-    # id -> the stamp of its removal, for the tags removed (since 1.3.0-rc3).
+    # id -> the stamp of its removal, for the tags removed.
     variable Stamps {}
     variable Removed {}
     # id -> tag: the list as it was stamped last, against which Changed
@@ -307,7 +302,7 @@ tacky::type tacky_tags {
     variable Agents {}
     # 1 while the installation keeps a workspace at least (DEFAULT_KEY).
     variable Floor 0
-    # Empty workspaces (Sweep, since 1.3.0-rc7): "acc chat" -> 1 for the
+    # Empty workspaces (Sweep): "acc chat" -> 1 for the
     # chats seen go this session, the accounts removed here this session,
     # and the sweep waiting for a burst of them to end.
     variable Went {}
@@ -454,14 +449,14 @@ tacky::type tacky_tags {
         set at [$self CustomIndex $id]
         if {$at < 0} { error "no such tag: $id" }
         set gone [AsBool $opts(-gone)]
-        # The last workspace stays (since 1.3.0-rc5): the user removes it
+        # The last workspace stays: the user removes it
         # only while another one is there; one its cause went from (a room
         # left: -gone 0) goes, and Default comes back in its place.
         if {$Floor && $gone && [llength $Custom] == 1} {
             error "the last workspace cannot be removed: $id"
         }
-        # An older version's auto workspace removed is gone, -gone 0 too
-        # (since 1.3.0-rc7): this version makes none again, and an older
+        # An older version's auto workspace removed is gone, -gone 0 too:
+        # this version makes none again, and an older
         # device must not either. Default is kept away by its removal's
         # stamp alone.
         set f [dict get [lindex $Custom $at] filter]
@@ -549,8 +544,8 @@ tacky::type tacky_tags {
     # Whether the list has a workspace the user made as a workspace: not
     # Default, not one an older version made by itself (`auto`, or `migrate`
     # made it ordinary: its id is a gone key's), and with a colour or a
-    # symbol (since 1.3.0-rc7; the user, 2026-11-28: a 0.8 upgrade starts
-    # off). A workspace editor gives every workspace a colour; a tag of a
+    # symbol (so a 0.8 upgrade starts off). A workspace editor gives
+    # every workspace a colour; a tag of a
     # version before 1.3.0-rc1 (0.8's tags) can carry neither, and
     # nothing gives it one but the user's own edit.
     method UserMade {} {
@@ -816,7 +811,7 @@ tacky::type tacky_tags {
         # A chat named by hand is absent only once this session saw it go
         # (chatGone): a row here that never was one of the list's (a room
         # another device is in and this one never joined, a chat closed
-        # before this session) says nothing of the other devices (since 1.3.0-rc7).
+        # before this session) says nothing of the other devices.
         foreach c [Picked $f] {
             set went 0
             dict for {a pair} $rows {
@@ -938,7 +933,7 @@ tacky::type tacky_tags {
     }
 
     # `account <acc>`, `room <acc> <room>` (the JIDs bare and lowercased)
-    # or `default` (Default, since 1.3.0-rc5); "" for anything else.
+    # or `default` (Default); "" for anything else.
     proc NormAuto {value} {
         set words [regexp -all -inline {\S+} $value]
         if {$words eq "default"} { return default }
@@ -1114,7 +1109,7 @@ tacky::type tacky_tags {
                     if {[llength $kept]} { dict set out $key $kept }
                 }
                 description {
-                    # One line (since 1.3.0-rc7): blanks folded, at most
+                    # One line: blanks folded, at most
                     # 200 characters.
                     set value [string trim [regsub -all {\s+} $value " "]]
                     if {$value eq ""} continue
@@ -1502,19 +1497,18 @@ tacky::type tacky_tags {
             return 0
         }
         if {[dict exists $filter unread]} {
-            # A chat marked unread counts as one (since 1.2.14), as the
+            # A chat marked unread counts as one, as the
             # hosts' own Unread filters count it.
             set has [expr {[dict get $entry unread] > 0
                 || ([dict exists $entry marked_unread] && [AsBool [dict get $entry marked_unread]])}]
             if {$has != [AsBool [dict get $filter unread]]} { return 0 }
         }
         if {[dict exists $filter muted]} {
-            set muted [expr {[dict exists $entry muted] && [AsBool [dict get $entry muted]]}]
-            if {$muted != [AsBool [dict get $filter muted]]} { return 0 }
+            if {[MutedNow $entry] != [AsBool [dict get $filter muted]]} { return 0 }
         }
         set listed [expr {[dict exists $filter chats] ? [dict get $filter chats] : {}}]
         if {$bare in $listed && [PickedOn $filter chat_accounts $bare $me]} { return 1 }
-        # A channel a category rule takes (since 1.3.0-rc4), as a chat of
+        # A channel a category rule takes, as a chat of
         # `chats`.
         if {[RuleHits $filter $me $entry]} { return 1 }
         if {[llength $listed] || [dict exists $filter room_categories]} {
@@ -1524,7 +1518,7 @@ tacky::type tacky_tags {
             }
             if {!$selectors} { return 0 }
         }
-        # The workspace rules (since 1.3.0-rc1): kinds and domains left
+        # The workspace rules: kinds and domains left
         # out, then the ones taken.
         set type [ChatType $entry]
         set domain [DomainOf [dict get $entry jid]]
@@ -1610,6 +1604,17 @@ tacky::type tacky_tags {
         return [expr {$me in $accs}]
     }
 
+    # Whether a row is muted now: its `muted`, unless its `muted_until`
+    # (chatlist, RFC 3339) has passed since the row was built -- the hosts
+    # read a row the same way.
+    proc MutedNow {entry} {
+        if {![dict exists $entry muted] || ![AsBool [dict get $entry muted]]} { return 0 }
+        set until [expr {[dict exists $entry muted_until] ? [dict get $entry muted_until] : ""}]
+        if {$until in {"" never}} { return 1 }
+        if {[catch {clock scan $until -format %Y-%m-%dT%H:%M:%SZ -gmt 1} at]} { return 1 }
+        expr {$at > [tacky::clock seconds]}
+    }
+
     proc AsBool {value} {
         expr {[string is boolean -strict $value] && $value}
     }
@@ -1653,7 +1658,7 @@ tacky::type tacky_tags {
     }
 
     # The settings were replaced underneath (storage import): read the list
-    # again and tell it, as a restart would (interop issue 1, M21).
+    # again and tell it, as a restart would.
     method Reload {} {
         $self Load
         $self Emit
@@ -1687,20 +1692,111 @@ tacky::type tacky_tags {
         }
     }
 
-    # {filter notify ...}: every workspace with a notification setting of
-    # its own (since 1.3.0-rc1), for push.tcl's mute lists; none while the
-    # Workspaces switch is off (since 1.3.0-rc7: one list, no workspace's
-    # setting holds).
+    # {filter notify room ...}: every workspace with a notification setting
+    # of its own, for push.tcl's mute lists (Shows), room its SingleMux
+    # answer; none while the Workspaces switch is off (one list, no
+    # workspace's setting holds).
     method notifyFilters {} {
         if {![$self Enabled]} { return {} }
         set out {}
         foreach t $Custom {
             set f [dict get $t filter]
             if {[dict exists $f notify] && [dict get $f notify] in $NOTIFY} {
-                lappend out $f [dict get $f notify]
+                lappend out $f [dict get $f notify] [$self SingleMux $f]
             }
         }
         return $out
+    }
+
+    # {acc room} when the workspace of $f holds one MUX room and nothing
+    # else, "" otherwise: every chat of the list its rules take now is
+    # the lobby or a channel of one room, on one account. The host draws
+    # such a workspace as that room, every channel of it in the workspace
+    # (Shows). Never Default, an account's workspace (its one account and
+    # look keys alone), one with category rules (part of a room on
+    # purpose) or one that takes nothing; an `auto` room record is its
+    # room's. A row not known as a channel (no mux_room) counts only as
+    # the room's own row.
+    method SingleMux {f} {
+        if {[dict exists $f auto]} {
+            set auto [dict get $f auto]
+            if {[lindex $auto 0] eq "room"} { return [lrange $auto 1 2] }
+            if {[lindex $auto 0] in {default account}} { return "" }
+        }
+        if {[dict exists $f room_categories] && [llength [dict get $f room_categories]]} { return "" }
+        if {[SoloAccount $f]} { return "" }
+        set acc ""
+        set room ""
+        set loose {}
+        foreach a [$backend account list] {
+            if {[catch {$backend account live_client -acc $a} client] || $client eq ""} continue
+            if {[catch {$client chatlist get} entries]} continue
+            if {[catch {$client chatlist LiveCtx} ctx]} { set ctx "" }
+            set me [NormJid $a]
+            foreach entry $entries {
+                if {[catch {$client chatlist Live $entry $ctx} live] || $live != 1 || ![Shown $entry]} continue
+                if {![Matches $f $a $entry]} continue
+                if {[dict exists $entry mux_room] && [dict get $entry mux_room] ne ""} {
+                    set r [string tolower [regsub {\?join$} [dict get $entry mux_room] {}]]
+                    if {$room eq ""} {
+                        set acc $me
+                        set room $r
+                    } elseif {$acc ne $me || $room ne $r} {
+                        return ""
+                    }
+                } else {
+                    lappend loose $me $entry
+                }
+            }
+        }
+        if {$room eq ""} { return "" }
+        foreach {me entry} $loose {
+            if {$me ne $acc || ![OfRoom $entry $room]} { return "" }
+        }
+        return [list $acc $room]
+    }
+
+    # Whether the host's list draws a one-to-one row (a room's is as Live
+    # says): one with a message or activity, a secret chat, a draft, the
+    # chat with ourselves -- not a contact never written with.
+    proc Shown {entry} {
+        if {[dict exists $entry groupchat] && [AsBool [dict get $entry groupchat]]} { return 1 }
+        if {[dict exists $entry last_activity] && [string is entier -strict [dict get $entry last_activity]]
+                && [dict get $entry last_activity] > 0} { return 1 }
+        if {[dict exists $entry last_message] && [dict get $entry last_message] ne ""} { return 1 }
+        if {[dict exists $entry kind] && [dict get $entry kind] eq "secret"} { return 1 }
+        if {[dict exists $entry draft] && [dict get $entry draft] ne ""} { return 1 }
+        expr {[dict exists $entry self] && [AsBool [dict get $entry self]]}
+    }
+
+    # Whether $f names one account and nothing else but look keys: that
+    # account's workspace.
+    proc SoloAccount {f} {
+        if {![dict exists $f accounts] || [llength [dict get $f accounts]] != 1} { return 0 }
+        dict for {k v} $f {
+            if {$k in {auto symbol color notify theme accent shape wallpaper description pins accounts}} continue
+            if {$v eq "" || $v eq "0"} continue
+            return 0
+        }
+        return 1
+    }
+
+    # Whether a row is MUX room $room's (bare, lowercased): one of its
+    # channels, or its own row.
+    proc OfRoom {entry room} {
+        if {[dict exists $entry mux_room] && [dict get $entry mux_room] ne ""} {
+            return [expr {[string tolower [regsub {\?join$} [dict get $entry mux_room] {}]] eq $room}]
+        }
+        if {![dict exists $entry groupchat] || ![AsBool [dict get $entry groupchat]]} { return 0 }
+        expr {[string tolower [regsub {\?join$} [dict get $entry jid] {}]] eq $room}
+    }
+
+    # Whether a workspace of $filter, $room its SingleMux answer, takes a
+    # row of account $acc: its rules do, or the row is of its one room.
+    proc Shows {filter room acc entry} {
+        if {[Matches $filter $acc $entry]} { return 1 }
+        if {$room eq "" || [NormJid $acc] ne [lindex $room 0]} { return 0 }
+        OfRoom $entry [lindex $room 1]
     }
 
     # The list's stamp, for an agent to tell an older item from a newer.
@@ -1767,7 +1863,7 @@ tacky::type tacky_tags {
         foreach k $rGone {
             if {$k ni $mGone} { lappend mGone $k }
         }
-        # Each deletion at its newest; the switch as last set (since 1.3.0-rc7).
+        # Each deletion at its newest; the switch as last set.
         set mGoneTs [MaxMerge $GoneTs $rGoneTs]
         lassign [expr {$rSwitchTs > $SwitchTs ? [list $rSwitch $rSwitchTs] : [list $Switch $SwitchTs]}] mSwitch mSwitchTs
         # An older version's auto workspace one side deleted (<gone/>: the
@@ -1949,7 +2045,7 @@ tacky::type tacky_tags {
         return [$self SerializeState $Custom $Stamps $Removed $Gone [list $GoneTs $Switch $SwitchTs]]
     }
 
-    # $extras: {goneTs switch switchTs} (since 1.3.0-rc7) -- a deletion's
+    # $extras: {goneTs switch switchTs} -- a deletion's
     # stamp on its <gone/>, the Workspaces switch as <switch/> once a
     # device set it.
     method SerializeState {custom stamps removed gone {extras {}}} {
@@ -2004,7 +2100,7 @@ tacky::type tacky_tags {
 
     # {gone goneTs switch switchTs} of $xml: the deleted auto keys, the
     # stamps of the deletions that carry one, and the Workspaces switch
-    # with its stamp (0 0 when the list has none; since 1.3.0-rc7).
+    # with its stamp (0 0 when the list has none).
     method ParseExtras {xml} {
         set gone [$self ParseGone $xml]
         set node [::tacky::core::xml::parse $xml]
@@ -2131,7 +2227,7 @@ tacky::type tacky_workspaces {
     option -owner -readonly yes
 
     # A host that speaks this module draws workspaces: Default is made
-    # and kept (tacky_tags WorkspacesHost, since 1.3.0-rc5).
+    # and kept (tacky_tags WorkspacesHost).
     method Host {} { $options(-owner) tags WorkspacesHost }
 
     tackymethod list {args} { $self Host; return [$options(-owner) tags list {*}$args] }

@@ -16,7 +16,7 @@
 #               domain myserver.org with a query `x@evil.com`: a remote
 #               user with a `?` in their name passed as our own server or
 #               a gateway wherever a module compared `jid bare` with a
-#               domain (the review of 2026-11-07, H1). Nothing of ours
+#               domain. Nothing of ours
 #               puts a query on the wire, so a stanza whose from or to
 #               carries one is refused where stanzas come in
 #               (client.tcl ingressAddresses, component.tcl).
@@ -105,7 +105,7 @@ namespace eval ::jid {
     # every plane), which PRECIS disallows in every class (RFC 8264 9.14),
     # so in every part of a JID; as a regexp class. Servers refuse them
     # (nodeprep too); a hostile one's stanza from such an address was filed
-    # as a chat (interop #29 batch 7c, repro-fuzz-3, libtacky 1.2.8).
+    # as a chat.
     variable NONCHAR {\uFDD0-\uFDEF}
     for {set p 0} {$p <= 16} {incr p} {
         append NONCHAR [format {\U%08X\U%08X} [expr {$p * 0x10000 + 0xFFFE}] [expr {$p * 0x10000 + 0xFFFF}]]
@@ -216,6 +216,24 @@ proc ::jid::Precis {name s} {
         return "the localpart has a compatibility form (RFC 8264 9.17)"
     }
     return ""
+}
+
+# Why NICK is no nick we may take in ROOM (a bare JID), "" when it is
+# one: `jid why` of ROOM/NICK once the code points stringprep maps to
+# nothing (RFC 3454 table B.1: U+00AD, U+034F, U+1806, U+180B-180D,
+# U+200B-200D, U+2060, U+FE00-FE0F, U+FEFF) are taken out, as the
+# servers' resourceprep does. PRECIS refuses them (default-ignorable),
+# and every emoji with VS16 or a ZWJ holds one. The nick itself is sent
+# and kept as written.
+proc ::jid::NickWhy {room nick} {
+    set mapped [NickMapped $nick]
+    if {$mapped eq ""} { return "the nick is empty once prepared" }
+    jid why $room/$mapped
+}
+
+# NICK with what RFC 3454 table B.1 maps to nothing taken out (NickWhy).
+proc ::jid::NickMapped {nick} {
+    regsub -all {[\u00AD\u034F\u1806\u180B-\u180D\u200B-\u200D\u2060\uFE00-\uFE0F\uFEFF]} $nick ""
 }
 
 # The domain as norm writes it: see the header. With decode 1, as the

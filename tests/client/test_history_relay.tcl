@@ -181,9 +181,9 @@ proc hr_asked {o} {
     hr_open $o [xsearch $node -get @id] [lindex [xsearch $node sealed -ns $::NS_S1] 0]
 }
 
-proc hr_unreadable {chat ts} {
+proc hr_unreadable {chat ts {resource ""}} {
     $::_client message messagestore absorbUnreadable $chat \
-        [dict create timestamp $ts server_id s$ts origin_id o$ts from_jid $chat] not_for_us
+        [dict create timestamp $ts server_id s$ts origin_id o$ts from_jid $chat from_resource $resource] not_for_us
 }
 
 # -- the device that is asked ------------------------------------------------
@@ -978,7 +978,7 @@ test history-relay-asks-a-channel-member's-verified-device {with messages of an 
         set ::hr_members {bob@example.com 555}
         set ::hr_member_online [dict create bob@example.com [list bob@example.com/pc]]
         set bob [hr_bob]
-        hr_unreadable $hr_ch?join 4000000
+        hr_unreadable $hr_ch?join 4000000 bob
         $::_client historyrelay ask
         hr_until {[hr_written info] ne ""}
         set info [hr_written info]
@@ -1004,3 +1004,54 @@ test history-relay-asks-a-channel-member's-verified-device {with messages of an 
             [dict get [lindex $::hr_events 0] -device] [dict get [lindex $::hr_events 0] -jid] \
             [lindex [hr_bodies $hr_ch?join] end]
     } -result [list bob@example.com/pc $hr_ch $hr_ch [list $hr_ch?join] 555 bob@example.com {filled in}]
+
+# ---- a member's answer under another sender ---------------------------------
+
+# A member's device (another account) answers our question about alice's
+# unreadable channel message with a row of that stanza-id that names
+# another sender (carol, or alice's nick under another occupant id): the
+# row is not kept; under alice's own it is.
+foreach {scase sfrom sresult} {
+    another-nick {from_resource carol} 0
+    another-occupant {from_resource alice occupant_id occ-mallory} 0
+    control-the-sender-asked-about {from_resource alice occupant_id occ-alice} 1
+} {
+test history-relay-a-member's-answer-naming-another-sender-is-not-kept-$scase \
+    "($scase) the asker keeps a member holder's row only when its sender is the one the placeholder (and the ask) named" \
+    {*}$hr_env -body [string map [list @FROM@ [list $sfrom]] {
+        set ::hr_online {}
+        set ::hr_relay [list $hr_ch]
+        set ::hr_members {bob@example.com 555}
+        set ::hr_member_online [dict create bob@example.com [list bob@example.com/pc]]
+        set bob [hr_bob]
+        $::_client message messagestore absorbUnreadable $hr_ch?join \
+            [dict create timestamp 4000000 server_id s4000000 origin_id o4000000 \
+                from_jid $hr_ch from_resource alice occupant_id occ-alice] not_for_us
+        set placeholder [lmap m [$::_client message messagestore rows $hr_ch?join] { dict get $m from_resource }]
+        $::_client historyrelay ask
+        hr_until {[hr_written info] ne ""}
+        set info [hr_written info]
+        lassign [tacky::crypto::generate_keypair] hsecret hpub
+        hr_iq result [xsearch $info -get @id] [list j info -ns $NS_HR -device 555 -key [binary encode base64 $hpub]] \
+            bob@example.com/pc
+        hr_until {[hr_written request] ne ""}
+        set req [hr_written request]
+        set node [lindex [xsearch $req request -ns $NS_HR] 0]
+        set rid [xsearch $node -get @id]
+        set sealed [lindex [xsearch $node sealed -ns $NS_S1] 0]
+        set ask [::tacky::core::xml::parse [::xmpp::client::pte_seal::open [list $NS_HR $rid] \
+            [::xmpp::client::pte_seal::stampOf $sealed] $sealed 555 $hsecret]]
+        set asked [lmap m [xsearch $ask msg] { xsearch $m -get @from }]
+        set pub [binary decode base64 [xsearch $ask -get @key]]
+        set row [hr_msg 4000000 $hr_ch?join "words put in carol's mouth" encryption mls \
+            from_jid $hr_ch {*}@FROM@]
+        set text [::tacky::core::xml::write [j told -ns $NS_HR -id $rid { j #as-is [hr_result $row] }]]
+        set out [::xmpp::client::pte_seal::seal [list $NS_HR $rid] [clock microseconds] $text \
+            [list [list [$::_client omemo device_id] $pub]] [dict get $bob h] $NS_S1]
+        hr_iq result [xsearch $req -get @id] [list j relay -ns $NS_HR -id $rid [list j #as-is $out]] bob@example.com/pc
+        after 300 {set ::hr_t 1}; vwait ::hr_t
+        set rows [lmap m [$::_client message messagestore rows $hr_ch?join] {
+            list [dict get $m from_resource] [dict get $m body] }]
+        list [lindex $asked 0] [expr {[lsearch -glob $rows "*put in*mouth*"] >= 0}]
+    }] -result [list $hr_ch $sresult]
+}

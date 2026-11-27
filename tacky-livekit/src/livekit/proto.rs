@@ -12,6 +12,7 @@
 //! false) are not written, as protoc's code does not write them.
 
 use crate::Error;
+use std::collections::BTreeMap;
 
 /// One field's value as the wire carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,7 +194,7 @@ fn m_rep_string(dst: &mut Vec<String>, f: Field<'_>) -> Result<(), Error> {
     dst.push(text(len_of(f)?)?);
     Ok(())
 }
-fn m_map_string(dst: &mut Vec<(String, String)>, f: Field<'_>) -> Result<(), Error> {
+fn m_map_string(dst: &mut BTreeMap<String, String>, f: Field<'_>) -> Result<(), Error> {
     let mut entry = (String::new(), String::new());
     for f in fields(len_of(f)?) {
         match f? {
@@ -202,9 +203,10 @@ fn m_map_string(dst: &mut Vec<(String, String)>, f: Field<'_>) -> Result<(), Err
             _ => {}
         }
     }
-    // A key written twice keeps the last value, as protobuf's maps do.
-    dst.retain(|(k, _)| *k != entry.0);
-    dst.push(entry);
+    // A key written twice keeps the last value, as protobuf's maps do; a
+    // map keyed as it decodes (a list searched per entry was quadratic in
+    // the entries a frame may carry).
+    dst.insert(entry.0, entry.1);
     Ok(())
 }
 
@@ -263,7 +265,7 @@ fn w_rep_string(out: &mut Vec<u8>, n: u32, v: &[String]) {
         put_len(out, n, s.as_bytes());
     }
 }
-fn w_map_string(out: &mut Vec<u8>, n: u32, v: &[(String, String)]) {
+fn w_map_string<'a>(out: &mut Vec<u8>, n: u32, v: impl IntoIterator<Item = (&'a String, &'a String)>) {
     for (k, val) in v {
         let mut entry = Vec::new();
         w_string(&mut entry, 1, k);
@@ -283,7 +285,7 @@ macro_rules! kind_type {
     (msg $t:ty) => { Option<$t> };
     (rep $t:ty) => { Vec<$t> };
     (rep_string) => { Vec<String> };
-    (map_string) => { Vec<(String, String)> };
+    (map_string) => { BTreeMap<String, String> };
 }
 
 macro_rules! kind_merge {
@@ -999,12 +1001,25 @@ mod tests {
     }
 
     #[test]
+    fn a_map_of_many_entries_decodes_in_linear_time() {
+        // A hostile SFU's offer with 100 000 mids: decoded in well under a
+        // second (each entry searched the ones before it: minutes).
+        let (keys, vals): (Vec<String>, Vec<String>) = (0..100_000).map(|i| (format!("{i:x}"), "T".to_string())).unzip();
+        let mut m = Vec::new();
+        w_map_string(&mut m, 4, keys.iter().zip(vals.iter()));
+        let t0 = std::time::Instant::now();
+        let sd = SessionDescription::decode(&m).unwrap();
+        assert_eq!(sd.mid_to_track_id.len(), 100_000);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(3), "{:?}", t0.elapsed());
+    }
+
+    #[test]
     fn every_response_round_trips() {
         let sd = SessionDescription {
             kind: "offer".into(),
             sdp: "v=0\r\n".into(),
             id: 7,
-            mid_to_track_id: vec![("0".into(), "TR_a".into()), ("1".into(), "TR_v".into())],
+            mid_to_track_id: [("0".into(), "TR_a".into()), ("1".into(), "TR_v".into())].into_iter().collect(),
         };
         for r in [
             SignalResponse::Join(join()),
@@ -1113,8 +1128,10 @@ mod tests {
         assert_eq!(JoinResponse::decode(&b), Ok(join()));
         // A map key written twice keeps the last value.
         let mut m = Vec::new();
-        w_map_string(&mut m, 4, &[("0".into(), "a".into()), ("0".into(), "b".into())]);
-        assert_eq!(SessionDescription::decode(&m).unwrap().mid_to_track_id, vec![("0".to_string(), "b".to_string())]);
+        let (k, a, b2) = ("0".to_string(), "a".to_string(), "b".to_string());
+        w_map_string(&mut m, 4, [(&k, &a), (&k, &b2)]);
+        let want: BTreeMap<String, String> = [(k.clone(), b2.clone())].into_iter().collect();
+        assert_eq!(SessionDescription::decode(&m).unwrap().mid_to_track_id, want);
         // A sub-message seen twice merges.
         let mut j = Vec::new();
         put_len(&mut j, 1, &Room { sid: "a".into(), ..Default::default() }.encode());

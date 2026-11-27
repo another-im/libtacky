@@ -214,7 +214,7 @@ tacky::type tacky_mucsub {
     # 1.2.15). It is not answered: ejabberd 26.09 lets a subscriber in
     # through its CAPTCHA by handing the subscribe's reply to the room as
     # its state, and the room process dies at its next stanza, every
-    # occupant with it (lane PW, 2026-11-16, on the rig). The subscribes out
+    # occupant with it. The subscribes out
     # to it fail now with CAPTCHA_TEXT, and the room is not asked again for
     # CAPTCHA_HOLD_SECS (module state, across restarts): a host that
     # follows every room it joins at each connect would otherwise draw a
@@ -252,7 +252,7 @@ tacky::type tacky_mucsub {
     # keeps one held stanza per full JID, the last: a subscribe sent beside
     # the join displaced it, and whichever challenge was answered the room
     # took the subscription and dropped the join, which then never
-    # completed (lane PW, 2026-11-16: "can't join" on Android, where the app
+    # completed ("can't join" on Android, where the app
     # follows every room it joins at each connect).
     method Deferred {room callArgs} {
         if {[catch {$client muc IsJoining $room} joining] || !$joining} { return 0 }
@@ -602,7 +602,7 @@ tacky::type tacky_mucsub {
             dict lappend u held $stanza
         } else {
             # Past the cap the event is lost: said once when it starts, and
-            # counted for the service's answer (the r14 review's L5).
+            # counted for the service's answer.
             if {![dict getdef $u over 0]} {
                 jlog warn "mucsub: $UNKNOWN_HELD_MAX events of $room held while $service is asked; later ones are dropped"
             }
@@ -814,7 +814,7 @@ tacky::type tacky_mucsub {
         set out {}
         xsearch $node subscription -script row {
             # A semi-anonymous room names a subscriber by nick alone to
-            # whoever may not see real JIDs: jid "" (interop issue 1, M25).
+            # whoever may not see real JIDs: jid "".
             set j_ [xsearch $row -get @jid]
             set nick [xsearch $row -get @nick]
             if {[jid valid $j_]} {

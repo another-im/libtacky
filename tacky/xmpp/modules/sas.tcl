@@ -1,7 +1,7 @@
 # sas - the short authentication string: seven emoji from one or more key
 # fingerprints, for anything a user is asked to compare by eye.
 #
-# The caller (2026-09-28): calls.tcl, a DTLS-SRTP call: our DTLS
+# The caller: calls.tcl, a DTLS-SRTP call: our DTLS
 # fingerprints and the peer's, every content's (calls_sas_from, since
 # 1.2.13), so both ends of the call see the same seven
 # and read them aloud over it (ROBOTS.md 10.83, "The SAS" in calls.tcl).
@@ -59,7 +59,7 @@ proc calls_sas {args} {
 # Dino's -- counts once, and the SAS is the one calls_sas gives over the
 # two first fingerprints, the one peers before 1.2.13 compute. A second
 # certificate on a later content is in it: swapped in the signalling, it
-# changes the seven where it used to pass unseen (interop #29 c1747).
+# changes the seven where it used to pass unseen.
 proc calls_sas_from {local remote} {
     set fps {}
     foreach side [list $local $remote] {

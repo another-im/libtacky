@@ -608,7 +608,7 @@ tacky::type tacky_search {
     # query; form left out when it asks nothing.
     method RegistrationOf {stanza q} {
         # The redirect (XEP-0066) only when it is a web page: a service's
-        # javascript: or file: url never reaches a host (AUDIT 2026-10-25 #21).
+        # javascript: or file: url never reaches a host.
         set url [string trim [xsearch $q x -ns jabber:x:oob url -get body]]
         if {![regexp -nocase {^https?://[^\s]+$} $url]} { set url "" }
         set out [dict create registered [expr {[xsearch $q registered -get node] ne ""}] \
@@ -634,7 +634,7 @@ tacky::type tacky_search {
                 continue
             }
             # A raster picture only: an image/svg+xml (script) or any other
-            # type a host might hand a webview is dropped (AUDIT 2026-10-25 #21).
+            # type a host might hand a webview is dropped.
             set type [string tolower [string trim [xsearch $d -get @type]]]
             if {$type ni {image/png image/jpeg image/gif image/webp}} {
                 jlog warn "gateway registration: <data cid='$cid'> of type '$type' dropped"

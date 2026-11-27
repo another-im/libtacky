@@ -14,7 +14,7 @@
 # DEK of their own. The wrapping, the Argon2id work factor and the file format are the
 # keyring crate's (tacky-keyring, reached as the `tacky::core::keyring` package,
 # LOCALSTORE.md §3); the databases are opened and rekeyed through the sqlite3
-# package (SQLCipher); this module only decides *when*. Since 2026-09-29 it
+# package (SQLCipher); this module only decides *when*. It
 # holds the DEK itself while the store is unlocked -- the sqlite3 connection
 # cannot hand its key back -- and drops it at `lock`. The key also reaches
 # each connection as the hex in its `PRAGMA key` text, which the sqlite3
@@ -23,14 +23,14 @@
 # Tcl has freed: the variable's and the statement's bytes are released at
 # lock, not zeroed.
 #
-# Two tiers (2026-10-20). Until then the one DEK opened everything, and
-# every host kept a way to it that needed nobody present: the device slot,
-# 32 bytes held by the iOS Secure Enclave, the Android Keystore or the OS
-# keyring with no user authentication, because a call answered on the lock
-# screen (CallKit, a full-screen intent) or a desktop started hidden in the
-# tray has to sign in before anyone has typed anything. The biometric or
-# system prompt in front of the UI was a gate the code on the device could
-# walk around. A store may now be *split* into two tiers, each under a DEK
+# Two tiers. With one DEK every host would need a way to it that needs
+# nobody present: the device slot, 32 bytes held by the iOS Secure
+# Enclave, the Android Keystore or the OS keyring with no user
+# authentication, because a call answered on the lock screen (CallKit,
+# a full-screen intent) or a desktop started hidden in the tray has to
+# sign in before anyone has typed anything, and the biometric or system
+# prompt in front of the UI would be a gate the code on the device could
+# walk around. So a store may be *split* into two tiers, each under a DEK
 # and a keyring of its own:
 #
 # - The call tier: accounts.db under today's DEK (`Dek`), keyring
@@ -40,7 +40,7 @@
 #   and the installation's settings (setting.tcl's `setting` and
 #   `certificate` rows); nothing in it is history or key material of the
 #   conversations, which is why it may stay reachable without the person
-#   (read against setting.tcl and backup.tcl, 2026-10-20).
+#   (read against setting.tcl and backup.tcl).
 # - The main tier: every <jid>.aps -- the archive, the roster, PEP, OMEMO
 #   and its trust, the attachment key rows -- under a DEK of its own
 #   (`DekMain`), keyring `data.keys` beside accounts.db. Its device slot is
@@ -88,9 +88,7 @@
 # file, never from the database.
 #
 # The autolock delay. Locking after inactivity is the host's job: it runs
-# its own timer and calls `lock` (the user's ruling, 2026-10-08: "timers
-# etc - remove. purely client job"; until then this module ran the timer,
-# restarted by every request through `touch`). What stays here is the
+# its own timer and calls `lock`. What stays here is the
 # delay as data the host owns: the keyring's `autolock` metadata, readable
 # while locked (`storage info`), defaulting to 15 minutes once a `pin` slot
 # exists and never otherwise, so it survives a relaunch and can be shown
@@ -100,8 +98,7 @@
 # effect is still the one set that way. When it is not -- the file edited
 # by hand (to "never", say), the pin slot deleted from it, the delay set
 # while locked, or a keyring from before the policy -- `storage info` says
-# `autolockVerified` false and the host decides whether to trust it (audit
-# of 2026-10-08, S1).
+# `autolockVerified` false and the host decides whether to trust it.
 #
 # Migration from before the keyring. A store encrypted with a passphrase
 # directly (SQLCipher's own PBKDF2) has no `.keys` file and does not open
@@ -113,7 +110,7 @@
 # mark is what lets the next passphrase unlock finish an adoption a crash or
 # a failed rekey interrupted anywhere between the keyring and the last
 # store, and what keeps a keyring somebody planted beside a passphrase-keyed
-# file from ever having the file rekeyed to its key (review 2026-09-25, M1).
+# file from ever having the file rekeyed to its key.
 # Nothing changes for the user.
 #
 # Only OMEMO/XEP-0454 attachments are ever encrypted at rest, using their
@@ -225,9 +222,9 @@ tacky::type tacky_storage {
         $self CloseStore
     }
 
-    # The per-account files were `<jid>.axst` until the storage crate's
-    # rename (another-xmpp-storage -> another-persistent-storage, 2026-09-23);
-    # an install from before finds them here under the new name on its first
+    # The per-account files were `<jid>.axst` before the storage crate's
+    # rename (another-xmpp-storage -> another-persistent-storage); an
+    # older install finds them here under the new name on its first
     # start, sidecars included, so nothing else in this module knows the old
     # one. A file whose `.aps` twin already exists is left alone: that is
     # not a rename but two stores, and choosing one silently is not ours to
@@ -924,7 +921,7 @@ tacky::type tacky_storage {
     # The main-tier secret an unlock request carries, as {kind SECRET} with
     # SECRET in tacky::core::keyring's spelling, or "" when it carries none
     # data.keys has a slot for. In a fixed order, and only the first that
-    # data.keys can take is ever tried (design of 2026-10-20): the
+    # data.keys can take is ever tried: the
     # passphrase, the same in both keyrings; the PIN, bound to -mainDeviceKey
     # when the main pin slot is bound (as a host with K2 always writes it)
     # and on its own when it is not (one `split -pin` wrote without
@@ -977,19 +974,18 @@ tacky::type tacky_storage {
     #
     # Nor is a key that opens the call tier ever written into data.keys, as
     # -mainKey or as the -mainDeviceKey a PIN slot is bound to (IsCallKey):
-    # split and set_device_key refuse K1 in K2's place, and until the review
-    # of 2026-10-20 this path did not, so one unlock from a host that sent
-    # its one device key in both places (`unlock -passphrase P -mainKey K1`
-    # on a store split with the passphrase alone) made the ungated K1 open
-    # the archives for good. It is skipped with a warning: the unlock itself
+    # split and set_device_key refuse K1 in K2's place, and so does this
+    # path: else one unlock from a host that sent its one device key in
+    # both places (`unlock -passphrase P -mainKey K1` on a store split
+    # with the passphrase alone) would make the ungated K1 open the
+    # archives for good. It is skipped with a warning: the unlock itself
     # opened the main tier with another secret and stands.
     method HealMainSlots {verified passphrase pin device mainKey mainDeviceKey} {
         set mi [$self MainKeyringInfo]
         set slots [dict get $mi slots]
         # A main PIN slot an older version wrote unbound (set_pin or split
-        # -pin without -mainDeviceKey, before the audit of 2026-10-26 #11
-        # refused them) opens data.keys by six digits alone: an unlock that
-        # carries the PIN and K2 rewrites it bound (the audit of 2026-10-27 N8).
+        # -pin without -mainDeviceKey) opens data.keys by six digits alone: an
+        # unlock that carries the PIN and K2 rewrites it bound.
         set unboundPin [expr {"pin" in $slots && "pin" ni [dict get $mi hardware]}]
         set add {}
         if {$passphrase ne "" && "passphrase" ni $slots
@@ -1143,10 +1139,10 @@ tacky::type tacky_storage {
     # A PIN or passphrase the request does carry is always checked, though:
     # when data.keys has no slot it can open (a store split by K2 alone, as
     # an iPhone by Face ID, has no main PIN slot until an unlock adds it)
-    # MainSecret falls through to -mainKey, and until the review of
-    # 2026-10-20 the PIN typed beside it was then never looked at, so a host
-    # that sent whatever the person typed with K2 opened the store and
-    # counted a wrong PIN as a right one. Such a secret is checked against
+    # MainSecret falls through to -mainKey, and the PIN typed beside it
+    # would then never be looked at, so a host that sent whatever the
+    # person typed with K2 would open the store and count a wrong PIN as a
+    # right one. Such a secret is checked against
     # accounts.db.keys, as from `locked`, and a wrong one is "incorrect pin"
     # (or passphrase) with the store left in `call`; a right one is also
     # what lets HealMainSlots add its slot from here. -key, the host's own
@@ -1279,7 +1275,7 @@ tacky::type tacky_storage {
     }
 
     # Close the main tier again, leaving the call tier open: `unlocked` to
-    # `call` on a split store (the user's ruling of 2026-10-25: the
+    # `call` on a split store (the messages' key is dropped whenever the
     # messages' key is dropped whenever the device locks and asked for
     # again at the next show). The reverse of an unlock with -mainKey from
     # `call`, which is how the host opens it again.
@@ -1442,8 +1438,8 @@ tacky::type tacky_storage {
     # -mainDeviceKey it is refused there: the main slot would be the PIN
     # alone, replacing the bound one, and a copy of data.keys would open to
     # a million offline guesses with neither K2 nor the person, which is
-    # what the split is for (the audit of 2026-10-26 #11; HealMainSlots
-    # never adds such a slot either). A store not split takes it as before.
+    # what the split is for (HealMainSlots never adds such a slot
+    # either). A store not split takes it.
     tackymethod set_pin {args} {
         $self RequireUnlocked
         set pin [dict get $args -pin]

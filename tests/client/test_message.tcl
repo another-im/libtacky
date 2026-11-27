@@ -7944,6 +7944,23 @@ test message-edit-cleartext-cannot-rewrite-omemo \
              [dict get $m edited] [llength $rows]
     } -result {secret omemo 0 2}
 
+test message-edit-cleartext-cannot-rewrite-mls \
+    {a cleartext correction of an MLS message whose row names no sender_fp is not applied in place} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 { j body -body "sealed words" }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        [[$::_client message messagestore cget -store] db] eval {
+            UPDATE chat_message SET encryption='mls', sender_fp='' WHERE chat_jid='alice@example.com' AND timestamp=$ts
+        }
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m2 {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "attacker text"
+        }]
+        set rows [msg_store_latest alice@example.com]
+        set m [lindex $rows 0]
+        list [dict get $m content body] [dict get $m encryption] [dict get $m edited] [llength $rows]
+    } -result {{sealed words} mls 0 2}
+
 test message-edit-other-identity-cannot-rewrite-omemo \
     {an encrypted correction from a different sender identity is not applied} \
     {*}$msg_common -body {
@@ -14423,3 +14440,41 @@ test message-catchup-walk-row-under-a-peek-row-at-the-same-stamp \
             [lmap m $rows {dict get $m server_id}] [$::_client message CatchupRun ""] \
             [$::_client message messagestore hole list alice@example.com]
     } -result {{anchor older newer} {-7500000000 -1000 0} {s0 s1 s2} {} {}}
+
+# ---- an MDS fetch refused ----------------------------------------------------
+
+# The MDS node's fetch answered with an error other than the three "no
+# node" ones (a PEP that refuses the node: forbidden, or a server fault)
+# still lets the catch-up's own message seed the read point; a timeout
+# does not (the next session asks again).
+foreach {mcase mcond mtype} {
+    forbidden forbidden auth
+    internal-server-error internal-server-error cancel
+    control-item-not-found item-not-found cancel
+} {
+    test message-an-errored-mds-fetch-still-seeds-the-read-point-$mcase \
+        "($mcase) the node's fetch answered $mcond: the newest message of ours in the catch-up is the read point" \
+        {*}$msg_emit_common \
+        -body [string map [list @COND@ $mcond @TYPE@ $mtype] {
+            set id [msg_mds_ready]
+            msg_mds_page
+            $::_client conn feed [j iq -type error -id $id {
+                j error -type @TYPE@ { j @COND@ -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+                [$::_client message messagestore unreadCount alice@example.com]
+        }] -result {1704067210000000 1}
+}
+
+test message-a-timed-out-mds-fetch-seeds-no-read-point \
+    {the node's fetch not answered in time (the iq module's remote-server-timeout) says nothing of the node: no read point is seeded, the chat keeps its unread} \
+    {*}$msg_emit_common \
+    -body {
+        set id [msg_mds_ready]
+        msg_mds_page
+        $::_client conn feed [j iq -type error -id $id {
+            j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {0 2}

@@ -120,14 +120,14 @@
 #                            key is not in yet, made the device row's trust
 #                            when its key first arrives, by whatever path
 #                            (NewRowTrust; trust says why a trust is refused)
-# The module omemo_atm (XEP-0450, since 1.2.0; the ATM section below):
+# The module omemo_atm (XEP-0450; the ATM section below):
 #   enabled                  1 with automatic trust management on
 #   postponed                {{jid dev xml} ..}: trust messages from devices
 #                            not authenticated yet
 #   bykey                    {jid pin} -> trusted|untrusted: what a trust
 #                            message said of a key no device holds yet
 #   seen                     key -> when: the trust messages read, by their
-#                            stanza's keys (AtmOnce, since 1.3.0)
+#                            stanza's keys (AtmOnce)
 # A backup carries the device/ and pending/ rows alone (backup.tcl): a
 # restored install is a new device that keeps what the user decided about
 # others. Blind trust, the
@@ -201,8 +201,8 @@ namespace eval ::tacky::omemo {
     proc media_decrypt {key iv ciphertext} { tacky::crypto::aead_open $key $iv "" $ciphertext }
     # The same over files, a piece at a time where the extension can
     # (aead_seal_file, aead_open_file), so an attachment of hundreds of
-    # megabytes is never held whole (the r12 round, forge #112/#113); a
-    # build without them reads the file whole as before. Written to
+    # megabytes is never held whole; a build without them reads the file
+    # whole. Written to
     # a scratch .part (PartFor) and renamed, so a reader never sees half a file and an
     # open whose tag fails leaves nothing. media_decrypt_file with no $out
     # checks the tag only.
@@ -276,7 +276,7 @@ namespace eval ::xmpp::client::omemo {
     # §7, message.tcl BuildMessageStanza); SynthesisePlain replaces it.
     variable FALLBACK_BODY "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
     # The same for an album's announcement sealed in an OMEMO 2 envelope
-    # (message.tcl AlbumAnnouncement, since 1.3.0-rc1), %d its files.
+    # (message.tcl AlbumAnnouncement), %d its files.
     variable FALLBACK_ALBUM "I sent you an OMEMO encrypted album of %d files but your client doesn't support OMEMO."
 
     # The profiles spoken, best first.
@@ -394,9 +394,8 @@ namespace eval ::xmpp::client::omemo {
     # many days, and was not heard from since it began, gets no more keys
     # until it is heard from (OwnKexSilent): XEP-0384 repeats the exchange
     # "until a response by the recipient confirms" it, and a dead install
-    # never confirms, so every message we write carried its X3DH header for
-    # good (2026-10-30: a dozen dead own devices, a kex each on every
-    # message, ~5 KB a message, for weeks). It stays on our lists, and a
+    # never confirms, so every message we write would carry its X3DH header
+    # for good. It stays on our lists, and a
     # session already answered is never affected: only an exchange that was
     # never completed.
     variable OWN_KEX_SILENT_DAYS 7
@@ -437,7 +436,7 @@ namespace eval ::xmpp::client::omemo {
     variable PROVISIONAL_MAX 8
     # The device ids one list may name; the rest are ignored. A real list
     # holds a handful (XEP-0384 names no limit); each id is a bundle fetch
-    # and a stored row (the audit of 2026-10-27, M1).
+    # and a stored row.
     variable MAX_LIST_DEVICES 128
     # A device of ours just listed is asked for its bundle again this soon,
     # this many times, doubling: a new device publishes its list before its
@@ -469,20 +468,17 @@ namespace eval ::xmpp::client::omemo {
     # A peer's list recorded empty from a refusal other than item-not-found
     # (Prosody answers a JID the peer blocked service-unavailable) is asked
     # for again by a send that reaches no one once the refusal is this old: a
-    # block lifted since (XEP-0191 §3.4) gives no event to the blocked side,
-    # and until 1.2.8 the empty list stood for the whole connection (interop
-    # #9 C48). A refusal newer than this fails the send, as before.
+    # block lifted since (XEP-0191 §3.4) gives no event to the blocked
+    # side. A refusal newer than this fails the send.
     variable LIST_REFUSED_RECHECK_MS 30000
     # Peers' list fetches answered with one of these (the domain does not
     # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
     # "host-unknown" for a gateway domain that is gone) vote the domain
     # unreachable (DownVote); two votes, from at least two of its JIDs, mark
     # it for DOMAIN_DOWN_MS: no list of a JID there is asked for, and no
-    # retry runs, until then (DomainDown). 2026-10-30: six contacts of a dead
-    # gateway domain, both lists each, asked for again and again (each
-    # retry, each send) while the server could only say the domain is
-    # unknown. What one passing s2s or DNS failure must not do (audit
-    # 2026-10-30 A1 M2): the failures within DOMAIN_VOTE_BURST_MS of a vote's
+    # retry runs, until then (DomainDown), so a dead gateway domain is not
+    # asked again and again. What one passing s2s or DNS failure must not
+    # do: the failures within DOMAIN_VOTE_BURST_MS of a vote's
     # first are that vote (a connect asks for every list there at once, and
     # they fail together), remote-server-not-found votes like a timeout
     # rather than marking alone, votes go after DOMAIN_DOWN_MS, any other
@@ -731,7 +727,7 @@ namespace eval ::xmpp::client::omemo {
                 # against the device's key once that is known (DeviceLabel).
                 # Kept as it came, with its labelsig or without one (a
                 # client before 0.9 writes none), so a rewrite of the list
-                # carries it unchanged (interop issue 1, M23).
+                # carries it unchanged.
                 set label [xsearch $d -get @label]
                 set sig [xsearch $d -get @labelsig]
                 if {$label ne ""} {
@@ -911,7 +907,7 @@ namespace eval ::xmpp::client::omemo {
     # device: what a reader of its own keys needs (OurKey), without decoding
     # the rest -- a message of our other device carries one for every
     # device of ours and of the peer's, key exchanges to devices that never
-    # answer among them (the dump of 2026-10-30: some 22 a message), and
+    # answer among them), and
     # what is not ours is never read.
     proc encFromNode {node {only ""}} {
         set p [profileOf $node]
@@ -1027,15 +1023,15 @@ namespace eval ::xmpp::client::omemo {
     # A share is the other exception: a 0.3 sender puts the file in the body
     # as an aesgcm:// URL, which the ratchet covers, and its metadata (name,
     # size, a voice note's <length/>) beside the ciphertext as XEP-0385
-    # SIMS, which foreign readers ignore for the body (a build before 1.1.0
-    # put a direct file's as XEP-0447 with a <p2p/>). They describe the
+    # SIMS, which foreign readers ignore for the body (an older build put a
+    # direct file's as XEP-0447 with a <p2p/>). They describe the
     # body's file and never bring one: legacyShare strips their <sources/>.
     # A direct file's announcement has only XEP-0358's bare <jinglepub/>
     # beside it, naming the session whose initiate made the receiver's row
     # (message.tcl MergeP2pAnnouncement, which takes it only from the
     # device that session was with). The <fallback/> kept is an older
     # direct file's (for='urn:xmpp:sfs:0', the whole body) and a reply's
-    # quote marker. And since 1.1.5 a caption's XEP-0367 <attach-to/>, which
+    # quote marker. And a caption's XEP-0367 <attach-to/>, which
     # anotherim-desktop (Dino) puts beside a 0.3 ciphertext with the sfs
     # fallback: a pointer, the words the ratchet's; message.tcl folds it
     # only into an encrypted media row of the same sender's device. Since
@@ -1255,9 +1251,9 @@ tacky::type tacky_omemo {
     # <CatchupDone> for the account archive, -jid "") they are held until the
     # walk settles, not each page's end: XEP-0384 postpones what a key
     # exchange read during a catch-up does "until after the catch-up is
-    # completed", and a heartbeat per 250-result page went to the archive and
-    # back to every device's next catch-up (2026-10-30, four in five seconds
-    # to our own account). AccountWalk is 1 while that walk runs.
+    # completed", and a heartbeat per 250-result page would go to the
+    # archive and back to every device's next catch-up. AccountWalk is 1
+    # while that walk runs.
     variable mamHadOmemo 0
     variable AccountWalk 0
     variable PostponedRepublish 0
@@ -1439,7 +1435,7 @@ tacky::type tacky_omemo {
         }
         # Known before the stream binds, so an offline account answers the
         # introspection methods; only a test client has no jid.
-        catch {set accountJid [jid norm [jid bare [$client cget -jid]]]}
+        catch {set accountJid [$client bare]}
 
         # Without the ratchet nothing is registered: the +notify feature would
         # tell every contact this client reads OMEMO. The module stays, since
@@ -1457,7 +1453,7 @@ tacky::type tacky_omemo {
                 [mymethod OnDevicelistEvent $p]
             $client caps addFeature ${node}+notify
         }
-        # XEP-0434 and XEP-0450 advertised while auto trust is on (since 1.3.0).
+        # XEP-0434 and XEP-0450 advertised while auto trust is on.
         $self AtmAdvertise 1
         $client bus subscribe $self <Ready>        [mymethod OnReady]
         $client bus subscribe $self <Disconnect>   [mymethod OnDisconnect]
@@ -1469,7 +1465,7 @@ tacky::type tacky_omemo {
         $client bus subscribe $self muc:<Joining>   [mymethod OnMucJoining]
         $client bus subscribe $self muc:<Joined>    [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Left>      [mymethod OnMucLeft]
-        # A destroyed room is left too, for good (since 1.2.7).
+        # A destroyed room is left too, for good.
         $client bus subscribe $self muc:<Destroyed> [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Presence>  [mymethod OnMucPresence]
         $client bus subscribe $self muc:<RoomInfo>  [mymethod OnMucRoomInfo]
@@ -1672,8 +1668,8 @@ tacky::type tacky_omemo {
     # A burst's commit failed and rolled back what it wrote (client.tcl
     # RolledBack): the sessions in memory are past the rows the store
     # holds, and a message the server delivers again would meet a chain
-    # that already spent its key, fail, heal and be lost (the audit of
-    # 2026-10-26 #6). The cache goes, the sessions load again from their
+    # that already spent its key, fail, heal and be lost. The cache goes,
+    # the sessions load again from their
     # rows as they are used, and the identity (a pre-key a message used
     # up) and the device rows are read again; an identity the store does
     # not hold yet (made in the burst) is kept as it is.
@@ -1703,8 +1699,8 @@ tacky::type tacky_omemo {
     method LoadDevices {} {
         set Devs {}
         set NoSession {}
-        # Rows an older build keyed by a wire spelling (SenderOf kept the
-        # case until 1.2.0) are merged under the prepared JID once: the row
+        # Rows an older build keyed by a wire spelling (with its case) are
+        # merged under the prepared JID once: the row
         # there, or the older of the two when both exist, keeps the pin,
         # and the other's key is recorded as the device's new_key when it
         # differs, so the user sees the change rather than a second
@@ -1885,8 +1881,8 @@ tacky::type tacky_omemo {
         if {$Connected} { $self OnDisconnect }
         set Connected 1
         set Retired 0
-        set accountJid [jid norm [jid bare [$client cget -jid]]]
-        # An anonymous account (account add -anonymous, since 1.3.0-rc1)
+        set accountJid [$client bare]
+        # An anonymous account (account add -anonymous)
         # is a guest's session: no identity is made and no device
         # published, and every chat goes in the clear (IsEnabled).
         if {![catch {$client anonymous} anon] && $anon} return
@@ -2057,10 +2053,10 @@ tacky::type tacky_omemo {
     # A stream resumed (XEP-0198): nothing of this connection is dropped, but
     # our own lists are read again. A +notify of them lost while the link was
     # down (a resume the server answered after its queue overflowed, a
-    # notification it never queued) was the only word of a device we added
-    # meanwhile, and a desktop resumed across days of sleeps kept a list
-    # that named none of our new installs, every message it sent unreadable
-    # on them (r14, 2026-11-19). Monal reads its own list after every
+    # notification it never queued) may be the only word of a device we
+    # added meanwhile, and a desktop resumed across days of sleeps would
+    # keep a list that names none of our new installs. Monal reads its own
+    # list after every
     # catch-up, a resumed one's included.
     method OnResumed {args} {
         if {!$Connected || $Keys eq "" || $AwaitingNewDevice} return
@@ -2088,11 +2084,9 @@ tacky::type tacky_omemo {
     # catch-up uses leaves the bundle, but its secret is held until the
     # walk settles, so another sender's key exchange made against the same
     # bundle with the same pre-key (each picks one at random: BundleOpts)
-    # still opens when the walk comes to it. Until 1.3.0-beta6 the pre-key
-    # was gone with the first, and the second sender's whole backlog read
-    # as crypto (the catch-up rig, 2026-11-22: catchup1's 30 to 500
-    # messages, one run in about twelve). Released, the held ones are
-    # wiped; a record kept while held keeps them until then (ratchet).
+    # still opens when the walk comes to it; else the second sender's whole
+    # backlog would read as crypto. Released, the held ones are wiped; a
+    # record kept while held keeps them until then (ratchet).
     method HoldSpentPrekeys {on} {
         if {$Keys eq ""} return
         if {[catch {tacky::omemo::ratchet store hold_spent_prekeys $Keys $on} r]} {
@@ -2123,7 +2117,7 @@ tacky::type tacky_omemo {
 
     # A heal or heartbeat held for the walk's end, kept in the store too
     # (OWN_MODULE held): a drop or the app's end before the walk settles
-    # must not lose it (audit 2026-10-30 A1 L2), since the ratchet says a
+    # must not lose it, since the ratchet says a
     # heartbeat is due once per ratchet key and would not say it again for
     # that key. OnDisconnect keeps the held ones; the next connection's
     # settle sends them, and a fresh start reads them back (LoadHeld).
@@ -2267,11 +2261,10 @@ tacky::type tacky_omemo {
     # it has no `from`. Devs, Lists, Provisional, Sessions and the device/
     # rows are keyed by that form, so a sender spelled otherwise on the wire
     # (JULIET@example.org from a server that keeps the case written) finds
-    # the rows pinned for juliet: until 1.2.0 the wire spelling was the key,
-    # and a key exchange under a fresh identity from a case-changed JID was
-    # a new TOFU row beside the verified contact's, read and shown in the
-    # contact's chat with no KeyChanged and no untrusted_sender (the review
-    # of 2026-11-07, H2).
+    # the rows pinned for juliet; keyed by the wire spelling, a key
+    # exchange under a fresh identity from a case-changed JID would be a
+    # new TOFU row beside the verified contact's, read and shown in the
+    # contact's chat with no KeyChanged and no untrusted_sender.
     method SenderOf {from} { expr {$from eq "" ? $accountJid : [jid norm [jid bare $from]]} }
 
     # A query to $jid's PEP service, ours when $jid is our account.
@@ -2374,7 +2367,7 @@ tacky::type tacky_omemo {
     }
 
     # Whether a device list +notify from $jid (a bare JID, not our own:
-    # pubsub takes those) is taken (the audit of 2026-10-27, M1): from a
+    # pubsub takes those) is taken: from a
     # roster contact with a subscription or a transport's user (the stranger
     # rule's own, message.tcl StrangerBlocked), a member of a room of ours,
     # or a JID whose list we asked for this connection. From anyone else
@@ -2481,8 +2474,7 @@ tacky::type tacky_omemo {
             $self PruneIdleOwn $p $devices
             # The host's list of our devices follows ours: a device another
             # of ours added or removed, or one our prune took off, is every
-            # send's recipient or no longer one (before 1.1.5 a host saw
-            # neither until it reconnected).
+            # send's recipient or no longer one.
             if {$changed} { $self EmitTrustList $jid 1 }
             # Our own devices are recipients of every send: wake parked sends.
             $client bus publish omemo:<SelfReady>
@@ -2535,8 +2527,7 @@ tacky::type tacky_omemo {
     # before any message; not those the user refused. A peer's device whose
     # key we hold (Known) is not fetched: bundles are not kept across
     # connections, and refetching every contact's known devices at every
-    # connect was most of a reconnect's traffic (104 bundles, 946 KB of
-    # 1.36 MB, an Android log of 2026-11-01); a send fetches what it needs
+    # connect was most of a reconnect's traffic; a send fetches what it needs
     # (Plan's missing_bundles), so its first send to such a device waits a
     # round trip as for a new one. A peer's device on its :2 list is not
     # fetched under 0.3, since :2 is what it gets (a chat set to 0.3 fetches
@@ -2556,9 +2547,7 @@ tacky::type tacky_omemo {
     }
 
     # A bundle refused (TakeBundle), kept so the next connects do not fetch
-    # it again: up to 1.2.0-beta2 the same ~17 devices' bundles were fetched and
-    # refused at every connect of a phone (an Android log of 2026-11-03).
-    # A send to the device still fetches it (Plan, RefetchForSend).
+    # it again. A send to the device still fetches it (Plan, RefetchForSend).
     method KeepRefusal {jid dev p reason} {
         set k [list $jid $dev $p]
         if {[dict exists $RefusedKept $k]
@@ -2718,10 +2707,10 @@ tacky::type tacky_omemo {
     # OwnListSeq): one another device of ours published meanwhile (a new
     # install adding itself) may be newer than ours on the server, or older
     # and overwritten by ours, and which it is the ack does not say, so the
-    # list is read again. Before r14 (2026-11-19) the ack wrote what we sent
-    # over it, and a device whose publish crossed a new install's kept a
-    # list without that install until its next fresh connect, with no key
-    # for it in anything it sent.
+    # list is read again. Writing what we sent over it would leave a
+    # device whose publish crossed a new install's with a list without
+    # that install until its next fresh connect, with no key for it in
+    # anything it sent.
     method OnDevicelistPublished {p devices labels seq stanza} {
         set sorted [lsort -integer $devices]
         set flying [dict getdef $OwnInFlight $p {}]
@@ -3197,10 +3186,9 @@ tacky::type tacky_omemo {
     }
 
     # The list a prune goes out on is read from the server first: one built
-    # from the list as this connection last heard it put back what that
-    # missed, and a device added since (a new install) was taken off with
-    # the pruned one, every peer then leaving it out until it put itself
-    # back (r14, 2026-11-19).
+    # from the list as this connection last heard it would put back what
+    # that missed, and take a device added since (a new install) off with
+    # the pruned one.
     method FlushOwnPrunes {} {
         set OwnPruneToken ""
         if {$Keys eq ""} return
@@ -3949,8 +3937,8 @@ tacky::type tacky_omemo {
             # element for everyone, rather than a second one, the payload
             # sealed again, that only our own devices read -- a message to
             # a peer on 0.3 alone from an account with another device on
-            # both lists went out twice over (2026-11-05: 515 bytes of 0.3
-            # beside 818 of :2 for 76 bytes of text). A device of ours listed
+            # a peer on 0.3 alone from an account with another device on both
+            # lists would go out twice over. A device of ours listed
             # under :2 alone is still written in :2.
             set order $ps
             if {$jid eq $accountJid} {
@@ -3970,11 +3958,9 @@ tacky::type tacky_omemo {
                     # listed under whose slot has a session or a bundle not
                     # failed this connection, so a device on both lists is
                     # written in :2 when the peers' 0.3 slot of it timed
-                    # out or is stale -- until 1.2.0 the peers' profile was
-                    # taken outright and the device skipped as failed, every
-                    # send to that contact unreadable on it (the review of
-                    # 2026-11-07, M8). None usable: the first listed, which
-                    # the failed check below skips as before.
+                    # out or is stale; taking the peers' profile outright would skip the
+                    # device as failed, every send to that contact unreadable on it. None
+                    # usable: the first listed, which the failed check below skips.
                     set first ""
                     foreach q $order {
                         if {$dev ni [dict get $Lists [list $jid $q]]} continue
@@ -4032,10 +4018,8 @@ tacky::type tacky_omemo {
         # This device is a recipient only when no one else is (a note to
         # oneself from an account with no other device), under the best
         # profile allowed: nothing reads our own messages back (our own sid
-        # is an echo), and a key to ourselves rode in every message as a key
-        # exchange for good, the self-session never answering it (the
-        # 2026-10-30 console: kex='true' to the sender's own id on each of
-        # its messages).
+        # is an echo), and a key to ourselves would ride in every message as a
+        # key exchange for good, the self-session never answering it.
         if {![llength $targets]} {
             set p0 [lindex $ps 0]
             lappend targets [list $accountJid $Device $p0 [$self SelfSession $p0]]
@@ -4060,9 +4044,8 @@ tacky::type tacky_omemo {
     # its key exchange): told to $chat as a notice
     # (omemo:<LegacySession>, message.tcl) under mode auto, so the user sees
     # a device writing 0.3 where :2 was possible. Only a device a message
-    # came from, and once per chat and sender per connection (LegacyTold; the
-    # user's ruling of 2026-10-23: "should be only one that we received
-    # message from, and only single message in session"); a session our send
+    # came from, and once per chat and sender per connection (LegacyTold);
+    # a session our send
     # starts is told when its device writes, not when it starts. Not under a
     # mode the user chose, not for our own devices, not for what is no
     # message (a key transport, a call's seal: DoDecrypt's $noticeChat "").
@@ -4414,8 +4397,8 @@ tacky::type tacky_omemo {
                 && [$self MayAutoAccept $jid $dev $key $sess $p]} {
             # Taken under blind trust: the old key's sessions went with it,
             # and the one just read is the device's now (held out of
-            # ForgetDevice's reach, which freed it and left its dead handle
-            # behind: the audit of 2026-10-26, #19).
+            # ForgetDevice's reach, which would free it and leave its dead handle
+            # behind).
             $self SetSession $jid $dev $sess $p
             set row [$self Row $jid $dev]
             dict set d trust_changed 1
@@ -4482,8 +4465,8 @@ tacky::type tacky_omemo {
         # key-share: a server replays alice's first exchange to us as
         # mallory's, and alice's text reads as mallory's). One whose
         # identity key is pinned under another bare JID is refused, and
-        # nothing it moved stays (RV26 M2); a message under a session there
-        # is, or a key exchange with <from/>, is read as before.
+        # nothing it moved stays; a message under a session there is, or a key
+        # exchange with <from/>, is read.
         if {$kex && [lindex $kept 1] eq "" && $p eq "v2" && !$relayed
                 && [dict get $d status] eq "ok" && ![dict getdef $d is_key_transport 0]
                 && [$self KeyPinnedElsewhere $jid $key]
@@ -4603,7 +4586,7 @@ tacky::type tacky_omemo {
     # never a trust input: any resource of ours may put any sid in a header,
     # so it is noted only once the message opened under that device's
     # session (DispatchDecrypt, decryptForwarded) and only for a device on
-    # one of our own lists, never one a stanza made up (RV26 L9).
+    # one of our own lists, never one a stanza made up.
     # The newest sighting wins (an older archived copy moves nothing); the
     # row is written when the resource changes or the time by ACTIVE_STEP.
     method NoteResource {from sid when} {
@@ -4672,8 +4655,8 @@ tacky::type tacky_omemo {
     # (0) once the user verified a device of $jid, and for a device the user
     # checked or refused; KeyChanged keeps those. 1 when taken.
     # AutoAcceptKey as Unwrap asks it: never for our own JID, whose devices'
-    # keys come from our own device list and bundles only (the audit of
-    # 2026-10-26, #1: a message from "our own device" is whoever can put one
+    # keys come from our own device list and bundles only (a message from
+    # "our own device" is whoever can put one
     # before us); $keep, the session Unwrap is reading under $p, is held out
     # of ForgetDevice's reach and put back.
     method MayAutoAccept {jid dev key {keep ""} {p ""}} {
@@ -4714,8 +4697,7 @@ tacky::type tacky_omemo {
     # For our own JID such a claim is whoever can put a message before us
     # (a gateway's archive, a carbon the server forges): it is recorded as
     # new_key, but one of our own devices is never marked compromised by it;
-    # our own devices' keys come from our own device list and bundles only
-    # (the audit of 2026-10-27 N1, after 2026-10-26 #1).
+    # our own devices' keys come from our own device list and bundles only.
     method KeyChanged {jid dev key {fromMessage 0}} {
         set row [$self Row $jid $dev]
         set trust [dict get $row trust]
@@ -4861,8 +4843,7 @@ tacky::type tacky_omemo {
     # encrypt_message plans; raises as it does. With $ownLegacyOk a device
     # of our own account under 0.3 does not count: it is left out of the
     # element and the peer side alone decides (a retraction, whose bare
-    # clear <retract/> beside the element reaches such a device by carbon;
-    # interop#25 S14, the user's ruling of 2026-11-10).
+    # clear <retract/> beside the element reaches such a device by carbon).
     method encrypt_bodiless {chatJid content {ownLegacyOk 0}} {
         if {[string match {*\?join} $chatJid]} {
             set to [roomOf $chatJid]
@@ -4905,8 +4886,8 @@ tacky::type tacky_omemo {
     # DTLS fingerprint (calls.tcl), opened by decryptElement. Raises as
     # encrypt_message does, and {TACKY_OMEMO_TERMINAL MODE} for a chat set to
     # OMEMO 2 alone -- unless $anyMode: a group-call leg's seal, which the
-    # 1:1 chat's settings have no say over (calls.tcl WantsOmemo; the
-    # audit of 2026-10-26 #20), and which the draft seals under 0.3 alone.
+    # 1:1 chat's settings have no say over (calls.tcl WantsOmemo), and which
+    # the draft seals under 0.3 alone.
     method encrypt {chatJid plaintext {anyMode 0}} {
         set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
         $self Element [$self LegacyPlan $chatJid $anyMode] legacy $sealed
@@ -5171,10 +5152,10 @@ tacky::type tacky_omemo {
         return [$self Element $r v2 $sealed]
     }
 
-    # Since 1.2.1: the OMEMO 2 element of a message to a chat ($chatJid, a
+    # The OMEMO 2 element of a message to a chat ($chatJid, a
     # contact's bare JID or room@service?join) whose envelope holds $content
-    # alone, no <body/>: groupcall.tcl's XEP-0482 call invites and answers
-    # (interop#1 S1), which have nowhere to go under 0.3, whose element
+    # alone, no <body/>: groupcall.tcl's XEP-0482 call invites and
+    # answers, which have nowhere to go under 0.3, whose element
     # seals a body's text and nothing else. Keyed for the devices on :2
     # lists alone, the chat's and ours; one on the 0.3 list alone is left
     # out (a room's member with no :2 device is left out as PlanRoom leaves
@@ -5467,8 +5448,7 @@ tacky::type tacky_omemo {
     # it: C0 and C1 controls made spaces, the invisible format characters
     # (bidi embeddings, overrides and isolates, zero-width ones; nick.tcl
     # CleanCarried's set) taken out, so the name cannot reorder or hide the
-    # notice's own words, trimmed and cut at EME_NAME_MAX characters
-    # (interop#29 B7-6).
+    # notice's own words, trimmed and cut at EME_NAME_MAX characters.
     proc CleanName {name} {
         set name [regsub -all {[\x00-\x1f\x7f-\x9f]+} $name " "]
         set name [regsub -all {[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u08e2\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]+} $name ""]
@@ -5671,11 +5651,10 @@ tacky::type tacky_omemo {
     # element, and every message, ours and every OMEMO client's, carries
     # XEP-0384's fallback body. Such a failure is `dropped`: no placeholder
     # row, no day's run, no <DecryptFailed>, whether it came live, as a
-    # carbon (ours or a peer's) or from the archive. A reinstalled device
-    # met one per message it received: our other devices' sealed receipts,
-    # not yet keyed for it, came back as carbons and were stored as our own
-    # "[OMEMO] Message not encrypted for this device" (the user's report of
-    # 2026-11-19). `untrusted` stays: it tells a changed identity key once
+    # carbon (ours or a peer's) or from the archive: a reinstalled device
+    # would otherwise store our other devices' sealed receipts, not yet
+    # keyed for it, as our own "[OMEMO] Message not encrypted for this
+    # device". `untrusted` stays: it tells a changed identity key once
     # (Outcome), whatever carried it. The session repair a failure asks for
     # was queued by DoDecrypt already.
     method Unshown {stanza r {jid ""}} {
@@ -5925,7 +5904,7 @@ tacky::type tacky_omemo {
     # placeholder, no envelope at all the `malformed` one.
     #
     # The <time/> affix is checked against the stanza's time, as XEP-0420
-    # has a receiver do (since 1.2.0): $when, the stamp DoDecrypt was given
+    # has a receiver do: $when, the stamp DoDecrypt was given
     # (SentAt: one we can vouch for, 0 for none, when now stands in). A
     # <time/> more than SCE_AHEAD after it is refused -- no sender encrypts
     # after it sends, so that is a clock gone wrong or a stamp made up -- and,
@@ -6153,7 +6132,7 @@ tacky::type tacky_omemo {
         # A message with no body opened live (NoteSignal): no row holds it,
         # and its key is spent. Read again it would fail once the ratchet
         # left its chain, a run's "could not be decrypted" for a receipt
-        # long applied (interop#34, after S15's sealed signals).
+        # long applied.
         if {[$self SignalSeen $msgNode $peerJid]} {
             return [$self SynthesiseBodyless $msgNode $p]
         }
@@ -6263,7 +6242,7 @@ tacky::type tacky_omemo {
     # An archived message whose XEP-0420 envelope was
     # refused (`sce`: a <from/> or <to/> for another conversation, a <time/>
     # out of bounds of the archive's stamp) is told as <DecryptFailed> as a
-    # live one is (interop#29 B7-4): a message forged or replayed while we
+    # live one is: a message forged or replayed while we
     # were away is a refusal the host hears of, beside its placeholder row.
     # The other failures of a catch-up stay the row alone (a day's run of
     # unreadable ones, message.tcl). Told once: the walk's or a re-walk's
@@ -6274,7 +6253,7 @@ tacky::type tacky_omemo {
     }
 
     # A <message/> a scheduler lists as ours (schedule.tcl RowFromWire),
-    # read with no side effect at all (the audit of 2026-10-26, #1): no
+    # read with no side effect at all: no
     # server delivered it, so nothing in it is anyone's word. Only one of our
     # own devices on our own device list that we hold a row for may have
     # written it, and only under the key that row pins; the ratchet works on
@@ -6413,9 +6392,8 @@ tacky::type tacky_omemo {
         if {[dict exists $Rooms $room]} { return 1 }
         if {![catch {$client muc IsKnown $room} known] && $known} { return 1 }
         if {![catch {$client bookmarks Row $room} bm] && $bm ne ""} { return 1 }
-        # One followed over MUC/Sub alone (since 1.3.0): before, a private
-        # message to its occupant was taken for a contact's full JID and
-        # parked for OMEMO keys the room has none of (interop #52).
+        # One followed over MUC/Sub alone: a private message to its occupant is
+        # no contact's full JID, to be parked for OMEMO keys the room has none of.
         if {![catch {$client muc Subscribed $room} sub] && $sub} { return 1 }
         expr {![catch {$client muc PrivacyOf $room} p] && [dict get $p known]}
     }
@@ -6853,12 +6831,11 @@ tacky::type tacky_omemo {
     # A member with no device listed under $ps, or none that can be encrypted
     # to (untrusted, undecided past blind trust, held back by the downgrade
     # rule, no bundle to be had), is left out of the send and the others get
-    # it (issue 12: one member without a trusted key no longer stops the
-    # room); <MembersUnreachable> -sent 1 and the plan's `left_out` say who,
+    # it; <MembersUnreachable> -sent 1 and the plan's `left_out` say who,
     # and the row keeps them (Message omemo_left_out). Trust still decides
     # whom a key goes to: nothing is sent to a device it would not be sent
     # to in a chat, and nothing goes in the clear. Only a room where no
-    # member but us is reached fails, as before. Each member's devices get
+    # member but us is reached fails. Each member's devices get
     # their own best profile, so a room of mixed members gets the double
     # envelope.
     method PlanRoom {room ps} {
@@ -6911,7 +6888,7 @@ tacky::type tacky_omemo {
             }
             if {$any} { lappend reach $m } else { dict set left $m no_devices }
         }
-        # A room of us alone is planned as before: our own devices.
+        # A room of us alone is planned for our own devices.
         if {[llength $reach] || ![llength $members]} {
             set r [$self Plan $reach $ps]
             if {[dict get $r status] eq "no_recipients"} {
@@ -7210,9 +7187,9 @@ tacky::type tacky_omemo {
     # $stored, so it reaches a device that is offline through its archive:
     # a heal's re-key and the answer to a key exchange, which the sender
     # repeats on every message until it reads one. A 0.3 heartbeat carries
-    # one too, as OMEMO 0.3 asks ("SHOULD include a <store/> hint", PA2 L15
-    # of 2026-11-20: an offline peer device missed it and took its ratchet
-    # step only from our next message). An OMEMO 2 heartbeat alone (XEP-0384
+    # one too, as OMEMO 0.3 asks ("SHOULD include a <store/> hint"), so an
+    # offline peer device takes its ratchet step from it. An OMEMO 2
+    # heartbeat alone (XEP-0384
     # 6: so the sender takes a ratchet step) is not stored: OMEMO 2 asks
     # nothing of the kind, a device offline takes the same step from our
     # next message, and every stored heartbeat is a row each of our devices
@@ -7944,12 +7921,12 @@ tacky::type tacky_omemo {
         # contact of ours: a chat JID with a resource is a room's private
         # chat (message.tcl files nothing else so), and one of a room this
         # client has nothing of yet (an empty store, a room never joined)
-        # was taken for a contact's and failed "no devices on ...'s device
-        # lists" (interop #52, after 1.3.0-rc5).
+        # would be taken for a contact's and fail "no devices on ...'s device
+        # lists".
         if {[jid resource $peerJid] ne ""} {
             set bare [jid bare $peerJid]
             if {[$self IsRoom $bare]} { return 0 }
-            if {[jid norm $bare] ne [jid norm [jid bare [$client cget -jid]]]
+            if {[jid norm $bare] ne [$client bare]
                     && ![catch {$client roster itemOf $bare} item] && $item eq ""} { return 0 }
         }
         set v [$self ExplicitChoice $peerJid]
@@ -8135,7 +8112,7 @@ tacky::type tacky_omemo {
 
     # Whether a message to $chatJid would now go out in an OMEMO 2 envelope
     # alone, with no 0.3 element beside it for any device: what an album's
-    # announcement needs (message.tcl send_album, since 1.3.0-rc1), whose
+    # announcement needs (message.tcl send_album), whose
     # thumbnails, hashes and references ride in the envelope and which a
     # reader of 0.3, having none, could not be given. Under mode modern
     # always (a device on a 0.3 list alone is left out, never written in
@@ -8798,18 +8775,17 @@ tacky::type tacky_omemo {
 
     # -- What the list keeps -------------------------------------------------
     #
-    # Each decision is kept on every device for good, so the list only grew:
-    # ~220 entries on the user's account, 47 KB at each read (2026-11-06),
-    # most of them about devices long gone from their owners' lists, of
-    # contacts no longer in the roster, or our own pruned ones. Now a
-    # decision the user made by hand -- trusted (verified), untrusted, or
+    # Each decision is kept on every device, so the list would only grow,
+    # mostly with devices long gone from their owners' lists, contacts no
+    # longer in the roster, or our own pruned ones. A decision the user
+    # made by hand -- trusted (verified), untrusted, or
     # undecided (a verification taken back) -- is kept for good; an
     # accepted key only while its device is on one of its owner's lists.
     # The take-back stays because it outranks what another device of ours
     # may still hold: one offline across the compaction keeps the older
     # `trusted`, finds it missing from the node and puts it back up, and a
     # new verified-signer device adopts it -- the device's old key, which a
-    # server could re-list, trusted again (the review of 2026-11-07, M9);
+    # server could re-list, trusted again;
     # the stone against that return is this device's alone. Judged when the owner's lists are all known
     # this connection and one of them changed (ApplyDevicelist; the first
     # answer of a connection counts as a change), and once at the upgrade
@@ -9119,7 +9095,7 @@ tacky::type tacky_omemo {
 
     # -- XEP-0450 Automatic Trust Management over XEP-0434 trust messages -----
     #
-    # Spoken since 1.2.0, per account and off by default (set_auto_trust;
+    # Spoken per account and off by default (set_auto_trust;
     # the omemo_atm module's `enabled` row). Keys are OMEMO 2's: a device's
     # Ed25519 identity as its :2 bundle published it (the row's key_v2, our
     # own from the ratchet), so a device known under 0.3 alone takes no part.
@@ -9136,14 +9112,14 @@ tacky::type tacky_omemo {
     # tells our own devices that key, and the contact our own authenticated
     # keys; authenticating one of our devices tells our devices every key we
     # have authenticated and distrusted, and each contact with a device we
-    # authenticated that device's key (§4.2.1.1, since 1.2.9); a distrust
+    # authenticated that device's key (§4.2.1.1); a distrust
     # goes to our own devices.
     # A send whose keys are not fetched yet is tried again (ATM_RETRY_MS, at
     # most ATM_TRIES times).
     #
     # Receiving (AtmReceived, from DispatchDecrypt: a live 1:1 OMEMO 2
     # message whose envelope holds a <trust-message/>, exactly one: one with
-    # more is refused whole, since 1.2.9; one with no body ends there): ignored with auto trust off, or when not ATM's or not OMEMO 2's;
+    # more is refused whole; one with no body ends there): ignored with auto trust off, or when not ATM's or not OMEMO 2's;
     # from a device whose key is not authenticated it is kept (postponed, at
     # most ATM_MAX_POSTPONED) and acted on once that key is; from one of our
     # devices every owner counts, from a contact's only that contact's own
@@ -9154,11 +9130,11 @@ tacky::type tacky_omemo {
     # (NewRowMade). A trust message older than what was decided about the
     # key since -- by the user, here or on another device of ours, or by a
     # newer trust message -- is not applied (AtmInOrder, by the envelope's
-    # <time/>, which ours write to the millisecond; since 1.2.14, interop#34
-    # B8-1). Each JID whose devices changed is told as <TrustSynced>
+    # <time/>, which ours write to the millisecond). Each JID whose devices
+    # changed is told as <TrustSynced>
     # beside <TrustChanged> and <TrustList>. A trust message we send goes to
     # the peer's authenticated devices alone (AtmEncrypt), never to a
-    # blind-trusted one. Since 1.3.0 a trust message the archive kept (sent
+    # blind-trusted one. A trust message the archive kept (sent
     # while we were away: by our own other devices, by a contact) is read by
     # the catch-up (decryptForwarded) with the same rules, its time its
     # envelope's or the archive's stamp (AtmWhenArchived); each stanza is
@@ -9189,7 +9165,7 @@ tacky::type tacky_omemo {
         return ""
     }
 
-    # Since 1.3.0: urn:xmpp:tm:1 and urn:xmpp:atm:1 in our disco#info (and
+    # urn:xmpp:tm:1 and urn:xmpp:atm:1 in our disco#info (and
     # so our caps ver) exactly while the account's auto trust is on, so a
     # peer's client can tell we read and send trust messages.
     # $start: the module's own start, where off has nothing to take back.
@@ -9271,7 +9247,7 @@ tacky::type tacky_omemo {
             # XEP-0450 §4.2.1.1 (its Example 3): each contact with a device
             # whose key we authenticated learns the new device's key, keyed
             # for those devices alone (AtmEncrypt); a contact with none gets
-            # nothing (interop#29 B7-12). Only on the user's decision, never
+            # nothing. Only on the user's decision, never
             # at a start.
             foreach j [lsort [dict keys $Devs]] {
                 if {$j eq $accountJid} continue
@@ -9360,7 +9336,7 @@ tacky::type tacky_omemo {
         }]
         if {![llength $tms]} { return {} }
         # XEP-0434 §4: a message carries exactly one. Two or more are
-        # refused all together, none applied (interop#29 B7-10).
+        # refused all together, none applied.
         if {[llength $tms] > 1} {
             jlog debug "ATM: [llength $tms] trust messages in one envelope, none applied"
             return {}
@@ -9443,7 +9419,7 @@ tacky::type tacky_omemo {
     # that very key) and the last trust message applied to it (AtmText at).
     # An older one is not applied: our own other device echoing what we
     # decided before (a carbon, a copy held for its sender's key) never
-    # undoes what the user decided since (interop#34 B8-1). XEP-0450 sets no
+    # undoes what the user decided since. XEP-0450 sets no
     # order; the envelope's <time/> is the sender's clock, to the
     # millisecond from us. A whole-second stamp counts as its second's start
     # for a trust and its end for a distrust, so in doubt a refusal stands.
@@ -9566,8 +9542,8 @@ tacky::type tacky_omemo {
         set pin [dict getdef [$self Row $jid $dev] key ""]
         set k [list $jid $pin]
         if {$pin eq "" || ![dict exists $by $k]} return
-        # {STATE ?US EXACT?}: what was said and when (none from before 1.2.14,
-        # or from a scanned URI).
+        # {STATE ?US EXACT?}: what was said and when (none for an older
+        # record, or from a scanned URI).
         set at [lassign [dict get $by $k] state]
         dict unset by $k
         $self AtmPut bykey $by

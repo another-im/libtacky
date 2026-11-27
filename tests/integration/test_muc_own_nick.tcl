@@ -199,6 +199,42 @@ namespace eval ::test::muc_own_nick_int {
             waitUntil {[$B muc my_nick -jid $ROOM] eq "romeo renamed"}
             list [$a muc my_nick -jid $ROOM] [$B muc my_nick -jid $ROOM]
         } -result {{romeo renamed} {romeo renamed}}
+
+    # An emoji nick with VS16 (what phone keyboards write after U+2764):
+    # the join goes out and the room takes it (resourceprep maps VS16 to
+    # nothing, and the room names us so), juliet hears what it says.
+    test muc-own-nick-int-joins-under-an-emoji-nick-with-vs16 \
+        {romeo joins as "romeo ❤️" (VS16): joined, and his message reaches juliet from the room under the nick as the server prepared it} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            set a [tacky client $ROMEO]
+            set ::emoji_err ""
+            $a muc join -jid $ROOM -nick "romeo \u2764\uFE0F" -onerror [list apply {{e} { set ::emoji_err $e }}]
+            waitUntil {[$a muc is_joined -jid $ROOM] || $::emoji_err ne ""}
+            set body "emoji [clock milliseconds]"
+            $a message send -chat $ROOM?join -body $body
+            waitUntil {[row [tacky client $JULIET] $body] ne ""}
+            set r [row [tacky client $JULIET] $body]
+            list $::emoji_err [$a muc is_joined -jid $ROOM] [jid resource [dict get $r from_jid]]
+        } -result [list {} 1 "romeo \u2764"]
+
+    # A ZWJ emoji (code points newer than stringprep's Unicode 3.2): the
+    # join goes out; the servers refuse it (Prosody: "Nickname must pass
+    # strict validation"), from the nick as their resourceprep wrote it,
+    # and the join fails with that answer instead of waiting it out.
+    test muc-own-nick-int-a-refused-emoji-nick-fails-the-join \
+        {romeo joins as "dev 👩‍💻" (ZWJ, emoji after Unicode 3.2): the room's refusal fails the join at once, nothing left joined} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable ROOM
+            set a [tacky client $ROMEO]
+            set ::emoji_err ""
+            $a muc join -jid $ROOM -nick "dev \U0001F469\u200D\U0001F4BB" -onerror [list apply {{e} { set ::emoji_err $e }}]
+            waitUntil {[$a muc is_joined -jid $ROOM] || $::emoji_err ne ""} 10000
+            list [expr {$::emoji_err ne ""}] [$a muc is_joined -jid $ROOM]
+        } -result {1 0}
 }
 
 cleanupTests

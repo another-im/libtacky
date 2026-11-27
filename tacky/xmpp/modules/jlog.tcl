@@ -56,7 +56,7 @@ proc log_redact_node {node} {
     }
     # Invitation tokens are capabilities (room membership, an account on
     # the server): XEP-0488's <token/> and <revoke/> text, XEP-0445's
-    # <preauth token/> (audit 2026-11-02 W2-3).
+    # <preauth token/>.
     set ns [dict getdef $node ns ""]
     if {$ns eq "urn:xmpp:muc-token-invite:0" && $tag in {token revoke}} {
         return [log_blank_node $node 1]

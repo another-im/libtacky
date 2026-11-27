@@ -2,8 +2,7 @@
 #
 # This is the seam connection.tcl's conn and bareconn talk to (see the
 # README beside this file for the commands and the event dicts, and
-# connection.tcl's header for what each means to a host). Until 2026-10-07
-# it mapped those commands onto the Rust session behind the core's frames; now the
+# connection.tcl's header for what each means to a host). The
 # session is Tcl, over one tacky::core::stream per connection, and this file is
 # its spine: the handle and its state, the commands, the pending queue, the
 # moment a stream becomes Ready, the end of a connection split into a
@@ -31,10 +30,10 @@ namespace eval ::tacky::xmpp::session {
     variable State
     array set State {}
     # What the session does with a configure option it has no value for:
-    # the defaults the Rust session's settings had until 2026-10-07.
+    # the defaults the Rust session's settings had.
     # -iap (XEP-0509, iap.tcl) and -happy-eyeballs (XEP-0495, eyeballs.tcl)
-    # are booleans since 1.1.6, spoken since 1.2.0; -iap is off by default,
-    # -happy-eyeballs on since 1.3.0. -anonymous 1 (since 1.3.0-rc1)
+    # are booleans; -iap is off by default, -happy-eyeballs on.
+    # -anonymous 1
     # signs in with SASL ANONYMOUS (RFC 4505) and nothing else, no
     # username, the server naming the JID (sasl.tcl, Ready).
     variable Defaults {
@@ -64,8 +63,8 @@ namespace eval ::tacky::xmpp::session {
     # close_notify written: the core's `finish`) before it cuts the stream: a close cut short leaves the
     # server a dropped connection, which it keeps as a session to resume
     # (XEP-0198; 300 s under ejabberd), delivering to nobody and showing the
-    # account online meanwhile (2026-10-21). A host may set it; 0 cuts at
-    # once, as before. Under the embed API's own bound (tacky_destroy's
+    # account online meanwhile. A host may set it; 0 cuts at once. Under
+    # the embed API's own bound (tacky_destroy's
     # TACKY_REAP_MS, 2 s), which the stores' close must fit in as well.
     variable CLOSE_WAIT_MS 1000
     # When set (the core's monotonic ms, `tacky::core::stream now`), the one
@@ -168,8 +167,7 @@ proc ::tacky::xmpp::session::configure {S args} {
     return
 }
 
-# The options checked as the Rust session's settings were (until
-# 2026-10-07), in their words,
+# The options checked as the Rust session's settings were, in their words,
 # and the dict the session reads: every option present, defaults filled.
 proc ::tacky::xmpp::session::Settings {args} {
     variable Defaults
@@ -423,10 +421,10 @@ proc ::tacky::xmpp::session::handled {S n} {
 # or set with $id addressed to $to ("" for the server) comes off the
 # pending queue, where it waited for a stream, and off stream management's
 # unacknowledged queue, so neither a resume nor a fresh session writes it
-# (the review of 2026-11-07, A-M1: a MUC self-ping made every few minutes
-# offline went out, one per room per tick, ahead of the user's sends when
-# the link returned, and an account removal or password change the user
-# was told had failed was carried out later). One the server has already
+# (else a MUC self-ping made every few minutes offline would go out,
+# one per room per tick, ahead of the user's sends when the link
+# returned, and an account removal or password change the user was
+# told had failed be carried out later). One the server has already
 # acknowledged is its to act on; its answer finds no handler. How many
 # were taken out.
 proc ::tacky::xmpp::session::withdraw {S id {to ""}} {
@@ -625,8 +623,7 @@ proc ::tacky::xmpp::session::session::Dial {S} {
         # the session is held (sm.tcl Where); a dial there that ends before
         # Ready is followed at once by one to the endpoint above (End). Not
         # when the account names where to go (a host, an .onion, a fixed
-        # IP) or a proxy: the user's route outranks the server's word
-        # (RV26 L2).
+        # IP) or a proxy: the user's route outranks the server's word.
         if {$resuming && [sm::Location $S] ne "" && [dict get $ep kind] eq "srv"
                 && [dict get $cfg -proxy] eq ""} {
             set ep [sm::Location $S]
@@ -700,7 +697,7 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     # A proof of work still being solved for this stream is of no use now.
     sasl::PowCancel $S
     # A raw SCRAM retry this dial did not carry to Ready is no verdict on
-    # the account (RV26 M1).
+    # the account.
     if {![Get $S ready]} { sasl::RawUnborne $S }
     if {$relink eq ""} { set relink [Get $S relink] }
     if {[Get $S at_location 0] && ![Get $S ready] && $kind eq "transport"} {
@@ -729,7 +726,7 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     Set $S serr ""
     set next [liveness::Ended $S $kind $serr]
     Set $S last_serr $serr
-    # Replaced by a stream that bound our resource (RV26 H1): the host is
+    # Replaced by a stream that bound our resource: the host is
     # asked for another one before anything about the end, so whatever dial
     # follows -- the redial below, or the host's own -- binds it.
     if {[liveness::TakeReroll $S]} {
@@ -823,7 +820,7 @@ proc ::tacky::xmpp::session::session::Send {S node} {
 # Whether a stanza queued now goes out at once: paced as Flush is, so a
 # burst of the host's own on a slow link cannot reach the core's cap either,
 # and inside stream management's window, as Flush keeps to it: a send on a
-# full window waits for the server's <a/> (sm.tcl's header, 2026-10-30).
+# full window waits for the server's <a/> (sm.tcl's header).
 proc ::tacky::xmpp::session::session::Now {S} {
     return [expr {[Get $S ready] && ![llength [Get $S pending]]
         && [Queued $S] < $::tacky::xmpp::session::FLUSH_LOW_WATER
@@ -919,9 +916,8 @@ proc ::tacky::xmpp::session::session::Flush {S} {
             # smaller than the last one, or than the fallback before any)
             # is dropped rather than stopping the queue, and its op told
             # with a `refused` event, TOO_LARGE as the queue-time check
-            # says it: until 2026-10-27 a log line was all, and the
-            # message it carried stayed pending with no ack ever coming
-            # (audit 2026-10-27 core M2).
+            # says it, so the message it carried does not stay pending with no
+            # ack ever coming.
             Refused $S {*}[lindex $pending $i] $err
         }
     }
@@ -948,8 +944,8 @@ proc ::tacky::xmpp::session::session::Refused {S node op err} {
     # An answer (an IQ result) held under a larger limit than this
     # stream's goes as the error XEP-0478 names in its place, as the iq
     # module's `respond` answers one refused at the call: dropped alone, its
-    # requester waited for it until its own timeout (interop #29, batch
-    # 7c: a disco#info under a small limit unanswered).
+    # module's `respond` answers one refused at the call: dropped alone,
+    # its requester would wait for it until its own timeout.
     set attrs [dict get $node attrs]
     if {$tooLarge && [dict get $node tag] eq "iq" && [dict getdef $attrs type ""] eq "result"} {
         set ea [dict create type error id [dict getdef $attrs id ""]]

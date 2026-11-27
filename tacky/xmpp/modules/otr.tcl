@@ -3,8 +3,8 @@
 # secrets are tacky-crypto's behind handles.
 #
 # A secret chat is a chat of its own beside the contact's ordinary one,
-# which it never touches (the user, 2026-10-21: "this chat is truly off the
-# record and won't sync between devices"): its chat JID is the peer's FULL
+# which it never touches: off the record, it does not sync between
+# devices. Its chat JID is the peer's FULL
 # JID, so it is bound to one device of theirs and to this device of ours,
 # and its chat-list row is `kind secret` (chatlist.tcl asks this module).
 #
@@ -107,14 +107,13 @@
 #      (RefuseOutside). A room occupant's, a
 #      bare sender's, a carbon's and our own OTR bodies are dropped; a
 #      stranger's (no roster subscription and no chat history), and a data
-#      message from a device with no secret chat, go on as before secret
-#      chats (the stranger rule, the foreign-encryption notice). With the installation
+#      message from a device with no secret chat, go on as any message
+#      (the stranger rule, the foreign-encryption notice). With the installation
 #      setting otr_enabled at 0 the module claims nothing: an OTR message is
-#      the foreign-encryption notice (omemo.tcl), as before. Turning it to 0
+#      the foreign-encryption notice (omemo.tcl). Turning it to 0
 #      ends every live session (OnSetting), and nothing is sent while it is.
 #   3. Trust is per fingerprint: untrusted, smp (an SMP run succeeded) or
-#      manual (`verify -value 1`), smp > manual > untrusted (the user,
-#      2026-10-01: "SMP is better than manual"): an SMP success writes smp
+#      manual (`verify -value 1`), smp > manual > untrusted: an SMP success writes smp
 #      over manual; manual is written only over untrusted; -value 0 writes
 #      untrusted from either. A row from before the two were told apart
 #      says `verified`, read as manual.
@@ -229,7 +228,7 @@ namespace eval ::tacky::xmpp::client::otr {
     # with none (plaintext) and otr <Error> says AWAIT_TEXT. A device that
     # does not take the query (secret chats turned off there, an older
     # client, a request nobody looked at) never answers at all, and the chat
-    # said "waiting for their device" for good (the user, 2026-11-11). An
+    # would say "waiting for their device" for good. An
     # answer that comes later is an offer again: a request here.
     variable AWAIT_TTL_MS 60000
     variable AWAIT_TEXT "no answer from the device"
@@ -692,7 +691,7 @@ tacky::type tacky_otr {
         if {[string match {*\?join} $jid]} { return muc }
         if {[catch {jid explode $jid e}]} { return bare_jid }
         set bare [jid norm [jid bare $jid]]
-        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} { return self }
+        if {$bare eq [$client bare]} { return self }
         if {![catch {$client muc is_joined -jid $bare} joined] && $joined} { return muc }
         if {![catch {$client message IsKnownRoom $bare} known] && $known} { return muc }
         if {[jid resource $jid] eq ""} { return bare_jid }
@@ -718,7 +717,7 @@ tacky::type tacky_otr {
         # The server's bounce of what we sent a device whose key exchange
         # we await (our query or our key, echoed, or with no body at all):
         # the device is gone, said and the wait over, rather than "waiting
-        # for their device" for good (the user, 2026-11-11). A bounce
+        # for their device" for good. A bounce
         # echoing other text is the ordinary chat's.
         set body [xsearch $stanza body -get body]
         if {[xsearch $stanza -get @type] eq "error"
@@ -877,8 +876,7 @@ tacky::type tacky_otr {
             # has seen the change (FpChanged).
             # A chat that holds no fingerprint (a restart, another resource
             # of the JID) asks the store: a key neither SMP- nor manually
-            # trusted where another of the JID is, is a change too (the
-            # audit of 2026-10-26 #18).
+            # trusted where another of the JID is, is a change too.
             set fp [dict get [::tacky::xmpp::otr::describe $s] fingerprint]
             set was [dict get $Chats $jid fp]
             set heldBefore [dict get $Chats $jid fpchanged]

@@ -234,8 +234,8 @@ proc content::LinkHref {link} {
 # Whether [start,end) of the body as sent is a hidden link's fallback
 # (spans-0.md 3): exactly " (href)", right after a <link/> of the message's
 # spans that ends at start and whose href is one we keep. Any other range a
-# sender marks for this namespace would hide words every other client shows
-# (interop S6), so it is not stripped.
+# sender marks for this namespace would hide words every other client
+# shows, so it is not stripped.
 proc content::spans_fallback {msgNode body start end} {
     variable NS_SPANS
     if {![string is entier -strict $start] || ![string is entier -strict $end]

@@ -25,7 +25,6 @@
 #   mime::addresses VALUE        -> list of {name addr}
 #   mime::msgid VALUE            -> a msg-id without its angle brackets
 #   mime::msgids VALUE           -> every msg-id of References/In-Reply-To
-#   mime::walk E SCRIPT-VAR BODY -- not provided; use mime::leaves
 #   mime::leaves E               -> every non-multipart entity, depth first
 #
 #   mime::entity -type T ?-params {k v}? ?-headers {{N v} ...}?

@@ -207,7 +207,7 @@ tacky::type tacky_push {
 
     # The two-tier store (client.tcl, "the call tier"): a call-tier client
     # has push too, so that every fresh session enables the device's
-    # targets, the messages locked or not (the user, 2026-10-28). Its own
+    # targets, the messages locked or not. Its own
     # store is a throwaway, so the declared targets live in accounts.db as
     # well, module_state push/declared of the account's row there, under K1:
     # {1 Targets Removed}, written with every change by either tier. A full
@@ -531,22 +531,10 @@ tacky::type tacky_push {
         $self WriteCallCopy
     }
 
-    # accounts.db and the account's id in it, or {} where there is none (a
-    # one-tier host, a test's client, a component).
-    method CallStore {} {
-        set cs ""
-        catch {set cs [$client cget -call-store]}
-        if {$cs eq ""} { return {} }
-        set acc ""
-        catch {set acc [::tacky::callinbox::call_account $cs [$client cget -jid]]}
-        if {$acc eq ""} { return {} }
-        list $cs $acc
-    }
-
     # The construction's read of accounts.db's copy (the constructor says
     # why): taken where it is, written out from the .aps where it is not.
     method AdoptCallCopy {} {
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         if {$Tier ne "call"} {
             catch {set KeptLists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
@@ -570,7 +558,7 @@ tacky::type tacky_push {
     }
 
     method WriteCallCopy {} {
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         if {[catch {
             $cs commit [list [::tacky::core::storage::op_module_put_text \
@@ -590,7 +578,7 @@ tacky::type tacky_push {
             if {[WantsLists $target]} { set want $lists; break }
         }
         if {$want eq $KeptLists} return
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         if {[catch {
             $cs commit [list [::tacky::core::storage::op_module_put_text \
@@ -605,7 +593,7 @@ tacky::type tacky_push {
     # The call tier's mute lists: those the full tier kept, else none.
     method CallTierLists {} {
         set lists ""
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs ne ""} {
             catch {set lists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
         }
@@ -718,7 +706,7 @@ tacky::type tacky_push {
         } else {
             # The condition said beside the text: a host tells a rate limit
             # (resource-constraint) from a refusal (forbidden).
-            set why [$self ErrorText $stanza "The push service refused the registration"]
+            set why [stanza_error_text $stanza -or "The push service refused the registration"]
             set condition [dict get [stanza_error $stanza] condition]
             if {$condition ne "unknown"} { append why " ($condition)" }
         }
@@ -988,8 +976,8 @@ tacky::type tacky_push {
                 set bare [jid norm $bare]
                 if {[dict exists $inMuted $bare] || [$client notify HasPolicy $chat]} continue
                 set loud -1
-                foreach {filter notify} $ws {
-                    if {[::tacky_tags::Matches $filter $me $entry]} {
+                foreach {filter notify whole} $ws {
+                    if {[::tacky_tags::Shows $filter $whole $me $entry]} {
                         set loud [expr {max($loud, [dict get $loudness $notify])}]
                     }
                 }
@@ -1044,7 +1032,7 @@ tacky::type tacky_push {
             dict unset Sent $key
             dict unset Acked $key
             jlog warn "push: target flush rejected" -key $key \
-                -reason [$self ErrorText $stanza "unknown error"]
+                -reason [stanza_error_text $stanza -or "unknown error"]
             return
         }
         set Support supported
@@ -1061,7 +1049,7 @@ tacky::type tacky_push {
         if {[xsearch $stanza -get @type] ne "result"} {
             if {[dict get [stanza_error $stanza] condition] eq "remote-server-timeout"} return
             jlog warn "push: disable of a removed target rejected" -key $key \
-                -reason [$self ErrorText $stanza "unknown error"]
+                -reason [stanza_error_text $stanza -or "unknown error"]
         }
         if {![dict exists $Removed $key]} return
         dict unset Removed $key
@@ -1071,7 +1059,7 @@ tacky::type tacky_push {
     method OnOperationResult {command onerror stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             if {$onerror ne ""} {
-                {*}$onerror [$self ErrorText $stanza "Push request failed"]
+                {*}$onerror [stanza_error_text $stanza -or "Push request failed"]
             }
             return
         }
@@ -1087,12 +1075,6 @@ tacky::type tacky_push {
         set Support supported
         # One (empty) result, as every -command takes (blocking.tcl says why).
         if {$command ne ""} { {*}$command {} }
-    }
-
-    method ErrorText {stanza fallback} {
-        set text [dict get [stanza_error $stanza] text]
-        if {$text eq ""} { return $fallback }
-        return $text
     }
 
     # -serviceJid non-empty and a valid JID; -node, when given at all, must be

@@ -49,8 +49,8 @@
 #     sealed under PTE (the item's stamp: when it was published, past the
 #     stamp here). A chat that is not listed has the default policy (a room
 #     starts muted with mentions on, a 1:1 chat unmuted -- messagestore
-#     notifyPolicy). Last writer wins; the list is small. Since 1.1.0-beta1
-#     a sealed list is applied only when its stamp is newer than the one
+#     notifyPolicy). Last writer wins; the list is small. A sealed
+#     list is applied only when its stamp is newer than the one
 #     kept here (setting chatsync_mutes_ts: the last list sealed here or
 #     applied), so the server cannot replay an older one of ours; what
 #     carries no stamp -- a list in clear (a device without OMEMO, or
@@ -88,9 +88,8 @@
 #     not stored here is kept, told again when the message is stored, and
 #     asked of the chat's archive by its id once a sync settles
 #     (FetchUnresolved, FetchAround). `at` is when it was pinned; the
-#     list is in pinning order. Pins are this account's own (the user,
-#     2026-10-05: "Implement 'pinned messages' at least for myself using
-#     existing chatstate sync"): nothing is told to the chat's peer.
+#     list is in pinning order. Pins are this account's own: nothing
+#     is told to the chat's peer.
 #     Last writer wins, under the mute list's stamp rule (setting
 #     chatsync_pins_ts); a chat not listed has none.
 #
@@ -196,7 +195,7 @@ tacky::type tacky_chatsync {
     # for once the chat's sync settles (message:<Settled>).
     variable HeldFetch {}
     typevariable MaxFetch 64
-    # The most `also` ids a pin keeps (RV26 L16): a row has three ids.
+    # The most `also` ids a pin keeps: a row has three ids.
     typevariable MaxAlso 4
     # node (mute, pins) -> the stamp of the list here (microseconds): the
     # last one sealed here or applied from the node; 0 for none yet. A list
@@ -226,7 +225,7 @@ tacky::type tacky_chatsync {
     # Nothing is published over a list not known: a device that joined
     # later would replace the account's whole list with its own few
     # entries, which the others take as the truth. A node not in the dict
-    # (no <Ready> yet) is published to as before.
+    # (no <Ready> yet) is published to.
     variable NodeState {}
     # The chats whose mute policy or pins changed here while their node's
     # list was not known: put back over that list once it is, and published.
@@ -241,9 +240,7 @@ tacky::type tacky_chatsync {
     # What the last read or event could not open, kept to be opened again
     # when our own devices change (Reread) in place of a second fetch of the
     # same bytes: node (mute, pins) -> its item, and chat -> its draft item.
-    # A newer item comes as the node's event. Read twice at every connect
-    # these were 17.5 KB of the user's desktop's (2026-11-06: mute 4.1 KB,
-    # pins 3.8 KB, drafts 9.6 KB), as pte_seal's lists were (9eec6925).
+    # A newer item comes as the node's event.
     variable KeptItems {}
     variable KeptDrafts {}
     # The pending re-read of what was not readable (after idle); "" for none.
@@ -252,10 +249,8 @@ tacky::type tacky_chatsync {
     # stanzas brought, the last of each chat alone, applied as the burst
     # settles (OnSettling). A suspended session's replay brings our other
     # devices' every edit of a draft, each a notification of the node, and
-    # each was opened, stored and told in turn though every one but the
-    # last is gone at once (the user, 2026-10-21: "even drafts being
-    # synced, however we interested only in last drafts"): 123 opened for
-    # 5 chats in the reconnect benchmark's resume.
+    # each would be opened, stored and told in turn though every one but
+    # the last is gone at once.
     variable DraftQueue {}
 
     # -- chat styles (https://ns.another.im/chatstyle/0) --
@@ -432,7 +427,7 @@ tacky::type tacky_chatsync {
     # its signer's key came in), so it is read again, once per turn.
     method OnTrustList {args} {
         if {$RereadToken ne "" || ![dict exists $args -jid]} return
-        if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
+        if {[jid norm [dict get $args -jid]] ne [$client bare]} return
         set RereadToken [tacky::clock after idle [mymethod Reread]]
     }
 
@@ -479,7 +474,7 @@ tacky::type tacky_chatsync {
     # named by the room's stanza-id alone, else (our own send the room has
     # not given one yet) by our own id: an origin-id is the occupant's to
     # choose, so one beside it would let an occupant's message stand for
-    # the pinned one on a device that lacks it (RV26 L15).
+    # the pinned one on a device that lacks it.
     method RowIds {jid ts} {
         set row [$client message messagestore rowAt $jid $ts]
         if {$row eq ""} {
@@ -500,14 +495,6 @@ tacky::type tacky_chatsync {
         return $ids
     }
 
-    method PinId {jid ts} {
-        set ids [$self RowIds $jid $ts]
-        if {![llength $ids]} {
-            return -code error -errorcode {CHATSYNC NO_ID} "the message at $ts in $jid has no id to pin it by"
-        }
-        lindex $ids 0
-    }
-
     # Every id pin $p of chat $jid names its message by: in a room its
     # `id` alone (RowIds).
     proc PinIds {jid p} {
@@ -518,7 +505,7 @@ tacky::type tacky_chatsync {
     # The stamp of the message pin $p names here, by any of its ids, or "".
     # In a room by the room's stanza-id, or our own id on a send of ours
     # (messagestore refTargetTs, ownTargetTs), never by an occupant's
-    # origin-id (RV26 L15).
+    # origin-id.
     method PinTs {jid p} {
         foreach id [PinIds $jid $p] {
             if {[IsRoomKey $jid]} {
@@ -619,9 +606,9 @@ tacky::type tacky_chatsync {
     # origin-id or an own id is never one of the archive's, and ejabberd
     # answers item-not-found for a whole query naming one (mod_mam_sql
     # counts the ids it holds against those asked); an archive that has
-    # not the one asked fails that pin's query alone (RV26 H3). A room we
-    # are neither in nor have bookmarked is not asked: its service would
-    # learn our JID and the ids (RV26 L16).
+    # not the one asked fails that pin's query alone. A room we are neither
+    # in nor have bookmarked is not asked: its service would learn our JID
+    # and the ids.
     method FetchUnresolved {jids} {
         foreach jid $jids {
             if {![dict exists $Pins $jid] || [$self Secret $jid]} continue
@@ -727,7 +714,7 @@ tacky::type tacky_chatsync {
     }
 
     method PublishPins {} {
-        # An anonymous account's pins stay on this device (since 1.3.0-rc1).
+        # An anonymous account's pins stay on this device.
         if {![catch {$client anonymous} anon] && $anon} return
         set node [j pins -ns $NS_PINS {
             dict for {jid list} $Pins {
@@ -768,15 +755,15 @@ tacky::type tacky_chatsync {
 
     # A list not readable here (sealed by an own device still listed, but
     # not to this one) holds what changes here until another device seals
-    # it again to this one (a04c4cc5: a device that connects seals for the
+    # it again to this one (a device that connects seals for the
     # devices its item misses). One that never does -- the phone the user
     # replaced -- is listed for PruneIdleOwn's 30 days, or until the user
     # removes it: once its device is no longer one of ours (the own list
     # does not name it), the item is nobody's, and what is held goes up
     # over it, merged with the list here. Never on a timer: the lists
     # replace whole, so a list published over one this device never read
-    # resets every entry it lacks on every other device (the audit of
-    # 2026-10-27 N2, after 2026-10-26 #9). $signer is the item's signing
+    # resets every entry it lacks on every other device. $signer is the
+    # item's signing
     # device ("" when unknown); the state the node is in after it.
     method UnreadableSigner {node state signer} {
         if {$state ne "unreadable"} {
@@ -847,7 +834,7 @@ tacky::type tacky_chatsync {
                     set at 0
                     catch {set at [Rfc3339ToEpoch [xsearch $m -get @at]]}
                     set p [dict create id $id at $at]
-                    # At most MaxAlso, and none in a room (RowIds, RV26 L15, L16).
+                    # At most MaxAlso, and none in a room (RowIds).
                     set also {}
                     if {![IsRoomKey $jid]} {
                         xsearch $m also -script a {
@@ -994,7 +981,7 @@ tacky::type tacky_chatsync {
     # off, which another device would read as a mute for good; the mirror
     # follows. A mute still running carries its back.
     method PublishMutes {} {
-        # An anonymous account's mutes stay on this device (since 1.3.0-rc1).
+        # An anonymous account's mutes stay on this device.
         if {![catch {$client anonymous} anon] && $anon} return
         set now [tacky::clock seconds]
         set lapsed 0
@@ -1035,7 +1022,7 @@ tacky::type tacky_chatsync {
 
     # What goes in the item of a single-item state node (mutes, pins):
     # $payload sealed under PTE (pte_seal seal) when this device has an OMEMO
-    # identity to seal with, else $payload in clear as before -- said once a
+    # identity to seal with, else $payload in clear -- said once a
     # connection -- so a device without OMEMO does not lose the sync.
     #
     # Sealed, the list is stamped past both the clock and the stamp here (a
@@ -1060,8 +1047,7 @@ tacky::type tacky_chatsync {
     # Whether this device has an OMEMO identity to seal and check with.
     # ... or will seal: a fresh install whose OMEMO identity is still being
     # made (its own lists not answered yet) takes no cleartext list either,
-    # since its first change would seal and sign it for every device (the
-    # audit of 2026-10-27 N5, after 2026-10-26 #7).
+    # since its first change would seal and sign it for every device.
     method Sealing {} {
         if {[catch {$client omemo handle} h]} { return 0 }
         if {$h ne ""} { return 1 }
@@ -1109,7 +1095,7 @@ tacky::type tacky_chatsync {
             # next change here would seal, stamp and sign whatever it took
             # in clear for every device: a list in clear, an empty item or
             # a purge, which the server can write as it likes, is never
-            # taken here, stamp or none (the audit of 2026-10-26 #7).
+            # taken here, stamp or none.
             if {[$self Sealing]} {
                 jlog inform "chatsync: $what on the server was ignored: not sealed, and this device seals"
                 return {skip "" 0}
@@ -1127,8 +1113,8 @@ tacky::type tacky_chatsync {
             return {skip "" 0}
         }
         if {$ts <= [$self StampOf $node]} {
-            # Every drop is logged, as the others are (interop issue 1,
-            # M18): a replay of an older list, or the one here again.
+            # Every drop is logged, as the others are: a replay of an older list,
+            # or the one here again.
             if {$ts < [$self StampOf $node]} {
                 jlog debug "chatsync: $what on the server is older than the one here (stamp $ts), not applied"
             } else {
@@ -1911,8 +1897,7 @@ tacky::type tacky_chatsync {
     # The text goes as a body sent does (message.tcl XmlText): the
     # characters XML 1.0 cannot carry (a pasted U+0001) are left out of the
     # published copy, the draft kept here as typed; the write refused for
-    # anything else is logged, not raised (interop issue 1, C3.1: the draft
-    # never reached the other devices and the error escaped as a bgerror).
+    # anything else is logged, not raised.
     method PublishDraft {jid ts text} {
         if {[catch {::tacky::core::xml::write [j draft -ns $NS_DRAFT \
                 -ts [EpochToRfc3339 [expr {$ts / 1000000}]] -usec [expr {$ts % 1000000}] {
@@ -1977,8 +1962,8 @@ tacky::type tacky_chatsync {
         # The node emptied or gone: no chat has a draft on the server now.
         if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
             # The node emptied or gone, which the server can say unsigned:
-            # nothing on the server, but what was typed here stays (the
-            # audit of 2026-10-26 #25); a signed, newer draft or clear of
+            # nothing on the server, but what was typed here stays; a signed,
+            # newer draft or clear of
             # another device replaces it as ever.
             set DraftQueue {}
             return
@@ -2061,8 +2046,7 @@ tacky::type tacky_chatsync {
         }
         set ts [::xmpp::client::pte_seal::stampOf $draftNode]
         # Ours when not older: an equal stamp is our own publish coming back.
-        # Every drop is logged, as the list path's are (interop #24 M18: a
-        # replayed older draft went without a line).
+        # Every drop is logged, as the list path's are.
         if {[dict exists $Drafts $jid] && [dict get $Drafts $jid ts] >= $ts} {
             if {$ts < [dict get $Drafts $jid ts]} {
                 jlog debug "chatsync: draft for $jid on the server is older than the one here (stamp $ts), not applied"

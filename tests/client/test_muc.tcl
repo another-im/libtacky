@@ -9252,3 +9252,66 @@ test muc-ghost-own-groupchat-unreflected-pings \
             set ::tacky_muc::ReflectWaitMs $old
         }
     } -result {room@muc.example.com/me}
+
+# ---- emoji nicks (VS16, ZWJ) ------------------------------------------------
+
+# Our own nick with an emoji variation selector (U+FE0F, what phone
+# keyboards add after U+2764) or a ZWJ emoji sequence: 1.2.x joined with it
+# and resourceprep (Prosody, ejabberd) maps both to nothing; the join must
+# go out, not answer "Invalid nickname".
+foreach {ncase nnick} [list \
+    heart-vs16 "Anna ❤️" \
+    zwj-technologist "Dev \U0001F469‍\U0001F4BB" \
+    zwj-rainbow-flag "\U0001F3F3️‍\U0001F308" \
+    control-plain-emoji "Anna \U0001F600"] {
+    test muc-join-takes-an-emoji-nick-$ncase "($ncase) a join as an emoji nick with VS16 or ZWJ is taken (the room known, something written) and answers no -onerror" \
+        {*}$muc_common \
+        -body [string map [list @NICK@ [list $nnick]] {
+            set ::got {}
+            c.conn clear
+            c muc join -jid room@muc.example.com -nick @NICK@ \
+                -onerror [list apply {{e} { set ::got $e }}]
+            list $::got [c muc IsKnown room@muc.example.com] [expr {[llength [c.conn get_written]] > 0}]
+        }] -result {{} 1 1}
+}
+
+# What resourceprep maps to nothing is let through, nothing else PRECIS
+# refuses: a control character, an unassigned code point, a nick of
+# variation selectors alone, a tatweel beside a VS16.
+foreach {ncase nnick} [list \
+    control-character "Anna\u0007" \
+    unassigned "Anna ͸" \
+    selectors-alone "️‍" \
+    tatweel-with-vs16 "ـ❤️"] {
+    test muc-join-still-refuses-a-nick-$ncase "($ncase) a nick PRECIS refuses once resourceprep's mapping to nothing is applied writes nothing and answers Invalid nickname" \
+        {*}$muc_common \
+        -body [string map [list @NICK@ [list $nnick]] {
+            set ::got {}
+            c.conn clear
+            c muc join -jid room@muc.example.com -nick @NICK@ \
+                -onerror [list apply {{e} { set ::got $e }}]
+            list $::got [c muc IsKnown room@muc.example.com] [llength [c.conn get_written]]
+        }] -result {{Invalid nickname} 0 0}
+}
+
+# A room whose server refuses the nick (Prosody: "Nickname must pass
+# strict validation" for an emoji newer than stringprep's Unicode 3.2)
+# answers from the nick as its resourceprep wrote it, the ZWJ taken out:
+# the refusal is the join's, and it fails.
+test muc-join-refused-under-the-prepared-nick-fails {a join as an emoji nick with a ZWJ that the room refuses from the nick without it (jid-malformed) answers -onerror and leaves the room unjoined} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick "Dev \U0001F469‍\U0001F4BB" \
+            -onerror [list apply {{e} { set ::got $e }}]
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [j presence -type error -id $id -from "room@muc.example.com/Dev \U0001F469\U0001F4BB" {
+            j error -type modify {
+                j jid-malformed -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Nickname must pass strict validation"
+            }
+        }]
+        update idletasks
+        list [expr {$::got ne ""}] [c muc is_joined -jid room@muc.example.com]
+    } -result {1 0}

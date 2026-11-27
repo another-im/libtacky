@@ -5,7 +5,7 @@
 # offers file.tcl, directory.tcl and http.tcl one call, `request`, and
 # answers it through one of four backends, the backend's `-transfer` option:
 #
-#   builtin  the default (TRANSFER.md §8, 2026-09-27). Tacky moves the bytes
+#   builtin  the default (TRANSFER.md §8). Tacky moves the bytes
 #            itself: the Tcl HTTP library tacky::http (tacky/http),
 #            dialing over tacky::core::net::socket::connect (the stream
 #            core's resolve and connect) and, for https, wrapping the

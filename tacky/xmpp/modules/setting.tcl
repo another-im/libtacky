@@ -66,7 +66,7 @@ tacky::type tacky_setting {
 
     # Since 1.2.2 the auto-download policies take `contacts` (unset),
     # `never` and `anyone`; the older `everyone` is not `anyone` but
-    # `contacts` (the user, 2026-11-08: auto-download is from contacts,
+    # `contacts` (auto-download is from contacts,
     # and a permissive value is one nobody chose by default). A stored
     # `everyone` -- the installation's, or an account's copy a host put
     # there -- is rewritten as `contacts` when the store opens, so no later
@@ -286,8 +286,8 @@ proc tacky_setting_get {client key {default ""}} {
 # How long an offer waits for the other side to accept, in ms: a call's
 # ring (calls.tcl RingMs: XEP-0353 propose -> missed or unanswered) and a
 # direct file's offer (jinglefile.tcl OfferWaitMs: the sender then goes
-# by upload). The installation setting `offer_timeout` (since 1.2.21, the
-# user's ruling of 2026-11-18 on libtacky #41: one timeout for both), in
+# by upload). The installation setting `offer_timeout` (since 1.2.21:
+# one timeout for both), in
 # seconds, ::tacky_offer's MIN to MAX (10 to 600); unset or anything
 # else is its DEFAULT (60). Read at each offer.
 namespace eval ::tacky_offer {

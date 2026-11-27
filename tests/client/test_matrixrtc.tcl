@@ -510,6 +510,25 @@ test matrixrtc-a-state-not-from-the-gateway-is-dropped \
 
 # ---- ringing -------------------------------------------------------------------------
 
+test matrixrtc-a-memberships-own-figures-are-clamped-to-its-event \
+    {a generation A membership claiming created_ts 1 and expires 10^15 is taken as created no earlier than four hours before its event and living no longer than four hours after it; a generation B one's sticky_ms past an hour is an hour; a ring's lifetime past two minutes is two minutes} \
+    -body {
+        set M ::tacky::xmpp::matrix
+        set ts 1800000000000
+        set c [${M}::jobj application [${M}::jstr m.call] call_id [${M}::jstr ""] device_id [${M}::jstr DEV] \
+            created_ts [${M}::jint 1] expires [${M}::jint 1000000000000000]]
+        set m [::mxr::P MemberOfA [::mxr::evA @a:x _@a:x_DEV $c $ts] $ts]
+        set a [list [expr {[dict get $m created] - $ts}] [expr {[dict get $m expires_at] - $ts}] \
+            [dict get [::mxr::P MemberOfA [::mxr::evA @a:x _@a:x_DEV $c $ts] [expr {$ts + 14400000}]] live]]
+        set cb [${M}::jobj slot_id [${M}::jstr m.call#ROOM] member [${M}::jobj user_id [${M}::jstr @a:x] \
+            device_id [${M}::jstr DEV] id [${M}::jstr m1] membership [${M}::jstr join]] sticky_key [${M}::jstr m1]]
+        set evb [dict create type m.rtc.member id \$y room !r:x sender @a:x ts $ts state_key "" \
+            sticky_ms 1000000000000 recv $ts content $cb]
+        lappend a [expr {[dict get [::mxr::P MemberOfB $evb $ts 1] expires_at] - $ts}]
+        set r [::mxr::P RingOf [${M}::jobj notification_type [${M}::jstr ring] lifetime [${M}::jint 10000000000]] $ts]
+        lappend a [expr {[dict get $r deadline] - $ts}]
+    } -result {-14400000 14400000 0 3600000 120000}
+
 test matrixrtc-bobs-ring-is-a-call-invite-row-and-rings \
     {a ring from bob while his membership is live writes the chat's call-invite row (kind call, room the chat, id <room>#m.call, pending) and groupcall <Invited> with -kind matrixrtc; the same ring again writes nothing; groupcall in_call on the chat is 0 and status counts bob} \
     {*}$::mxr::env -body {
@@ -855,6 +874,17 @@ test matrixrtc-a-resume-backs-off-until-the-sfu-is-back \
         lappend out [llength $::mxr::ws::Conns]
     } -result {1 5 0 1 6}
 
+test matrixrtc-a-resume-closes-the-socket-it-leaves \
+    {the SFU's Leave RESUME while its socket is still open: that socket is closed (its events no longer the session's) and the resume dials a new one} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {30 60 120}
+        ::mxr::joined
+        set n [llength $::mxr::ws::Conns]
+        ::mxr::sfu [dict create type Leave action RESUME]
+        ::mxr::wait 80
+        list [dict get [lindex $::mxr::ws::Conns [expr {$n - 1}]] closed] [expr {[llength $::mxr::ws::Conns] - $n}]
+    } -result {1 1}
+
 # ---- leaving ------------------------------------------------------------------------------
 
 test matrixrtc-leaving-ends-our-membership-and-cancels-the-switch \
@@ -1173,6 +1203,62 @@ test matrixrtc-crossing-a-third-members-ring-does-not-take-our-legacy-call \
         list [::mxr::legacySent m.call.hangup] [lmap e [calls_events] { lindex $e 0 }] \
             [llength [::mxr::ev <Invited>]] [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::sends $::mxr::A]]
     } -result {{} <Outgoing> 1 0 0}
+
+test matrixrtc-a-ring-answered-on-another-device-of-ours-stops-here \
+    {bob rings, then our own membership from another device of ours appears in the call: the ring's row reads elsewhere (never missed) and the DM is no longer busy with it} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        set before [list [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] [c matrixrtc Busy $::mxg::BOBJID]]
+        set dev OTHERDEV9
+        set mc [::mxg::M jobj application [::mxg::M jstr m.call] call_id [::mxg::M jstr ""] \
+            scope [::mxg::M jstr m.room] device_id [::mxg::M jstr $dev] membershipID [::mxg::M jstr "$::mxg::ME:$dev"] \
+            created_ts [::mxg::M jint [clock milliseconds]] expires [::mxg::M jint 14400000] \
+            foci_preferred [::mxg::M jarr [::mxg::M jobj type [::mxg::M jstr livekit] \
+                livekit_service_url [::mxg::M jstr https://rtc.matrix.org/livekit/jwt]]]]
+        ::mxr::roomEvent $::mxg::BOBJID $::mxr::A $::mxg::ME $mc -state_key "_$::mxg::ME\_$dev"
+        list $before [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] [c matrixrtc Busy $::mxg::BOBJID]
+    } -result {{{{}} 1} elsewhere 0}
+
+test matrixrtc-old-generation-b-events-are-dropped \
+    {generation B events whose stickiness ended over an hour ago are dropped as the next one comes; at most EV_MAX are kept, the oldest received going first} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set M ::tacky::xmpp::matrix
+        set now [clock milliseconds]
+        set mk {apply {{M i recv} {
+            set c [${M}::jobj slot_id [${M}::jstr m.call#ROOM] member [${M}::jobj user_id [${M}::jstr @x$i:x] \
+                device_id [${M}::jstr D] id [${M}::jstr m$i] membership [${M}::jstr join]] sticky_key [${M}::jstr m$i]]
+            dict create type m.rtc.member id \$e$i room "" sender @x$i:x ts $recv state_key "" \
+                sticky_ms 3600000 recv $recv content $c
+        }}}
+        foreach i {1 2 3} { c matrixrtc TakeEvent $::mxg::BOBJID [{*}$mk $M $i [expr {$now - 3 * 3600000}]] state }
+        c matrixrtc TakeEvent $::mxg::BOBJID [{*}$mk $M 4 $now] state
+        set a [dict size [dict get [set [c matrixrtc info vars Ev]] $::mxg::BOBJID]]
+        set ::tacky::xmpp::client::matrixrtc::EV_MAX 2
+        foreach i {5 6} { c matrixrtc TakeEvent $::mxg::BOBJID [{*}$mk $M $i [expr {$now + $i}]] state }
+        set ::tacky::xmpp::client::matrixrtc::EV_MAX 1024
+        lappend a [lsort [dict keys [dict get [set [c matrixrtc info vars Ev]] $::mxg::BOBJID]]]
+    } -result {1 {B|@x5:x|m5 B|@x6:x|m6}}
+
+test matrixrtc-a-call-key-sent-again-before-the-join-is-held-once \
+    {a live member's key for one index sent five times before our JoinResponse is held once, the last one} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        set M ::tacky::xmpp::matrix
+        foreach n {1 2 3 4 5} {
+            set k [${M}::jobj index [${M}::jint 0] key [${M}::jstr [${M}::b64 [string repeat [format %c [expr {64 + $n}]] 32]]]]
+            c matrixrtc OnKey $::mxg::BOB BOBPHONEAA [${M}::jobj room_id [${M}::jstr $room] media_key $k \
+                member [${M}::jobj claimed_device_id [${M}::jstr BOBPHONEAA]] device_id [${M}::jstr BOBPHONEAA]]
+        }
+        set p [dict get [set [c matrixrtc info vars Sess]] $::mxg::BOBJID pending_keys]
+        list [llength $p] [lindex $p end]
+    } -result [list 3 [string repeat E 32]]
 
 test matrixrtc-a-pending-ring-is-missed-when-its-lifetime-runs-out \
     {a ring's row still pending past its lifetime and the clock slack reads missed} \
@@ -1770,6 +1856,32 @@ test matrixrtc-sharing-the-screen-adds-a-screen-share-track-and-stopping-takes-i
             [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen] [lindex [::mxr::screenEv] end]
         string map [list $pub PUB] $out
     } -result {{PUB screen -kind video -direction sendonly} {PUB screen -device-id screen} {-cid screen -name screen -kind video -source screen_share -muted 0} {{PUB -sdp {} -type offer}} 1 {{@juliet:capulet.lit 1 1}} {TR_myscreen 1} {{PUB screen}} 0 {@juliet:capulet.lit 0 1}}
+
+# A frame hook that will not take on a sender added mid-call (the camera,
+# the screen): the call fails no-e2ee, the new sender never offered.
+foreach {mxcase mxverb} {camera {c groupcall set_video -jid $::mxg::BOBJID -on 1}
+        screen {catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1}}} {
+    test matrixrtc-a-$mxcase-whose-frame-transform-fails-ends-the-call-unoffered \
+        "the $mxcase added to a call under way whose send-side frame transform is refused: <Warning> -code no-e2ee and <Left>, no new offer of the publisher, no track announced to the SFU" \
+        {*}$::mxr::env -body [string map [list @VERB@ $mxverb] {
+            mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+            ::tacky::media open mock
+            ::mxr::joined
+            set offers [llength [mockmedia::calls SetLocalDescription]]
+            set tracks [llength [::mxr::lk::calls session add_track]]
+            set saved [list [info args ::tacky::media::e2ee::bind] [info body ::tacky::media::e2ee::bind]]
+            proc ::tacky::media::e2ee::bind {args} { error "setFrameTransform: sender not found" }
+            try {
+                @VERB@
+                ::mxg::pump
+            } finally {
+                proc ::tacky::media::e2ee::bind {*}$saved
+            }
+            list [lmap e [::mxr::ev <Warning>] { dict get $e -code }] [llength [::mxr::ev <Left>]] \
+                [expr {[llength [mockmedia::calls SetLocalDescription]] - $offers}] \
+                [expr {[llength [::mxr::lk::calls session add_track]] - $tracks}]
+        }] -result {no-e2ee 1 0 0}
+}
 
 test matrixrtc-sharing-the-screen-with-its-sound-adds-a-screen-share-audio-track \
     {set_screen_share -enabled 1 -audio 1 (since 1.3.0-rc1) on the page's kind of backend: the screen's addTrack asks for its sound too, a second track announced to the SFU as cid screen_audio, TrackSource screen_share_audio, before the one new offer; -enabled 0 mutes both published tracks at the SFU and takes the screen off the pc once; -audio that is no boolean is an error} \

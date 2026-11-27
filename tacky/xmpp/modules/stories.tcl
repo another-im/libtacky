@@ -115,7 +115,7 @@ tacky::type tacky_stories {
     typevariable NS_ATOM http://www.w3.org/2005/Atom
     # Stories of others kept, at most (the newest kept when over), and of
     # them at most MaxPerPublisher of one person's, so one contact's burst
-    # takes no other's (R13-XEP-10).
+    # takes no other's.
     typevariable MaxSeen 512
     typevariable MaxPerPublisher 64
     typevariable NS_INFO http://jabber.org/protocol/disco#info
@@ -131,7 +131,7 @@ tacky::type tacky_stories {
     # "jid id" -> Story of the others' we were told or read.
     variable Seen {}
     # "jid id" -> the expiry (epoch seconds) of a story the account viewed,
-    # here or on another device (1 before 1.3.0, read as its Seen expiry).
+    # here or on another device (an older entry's 1 read as its Seen expiry).
     variable Viewed {}
     typevariable NS_VIEWED https://ns.another.im/stories-viewed/0
     variable Loaded 0
@@ -223,7 +223,7 @@ tacky::type tacky_stories {
 
     # {ts xml}: the viewed stories not expired, with their expiries, at most
     # MaxSeen of them by Bounded's rule (the reader's: a list longer than
-    # the reader keeps would have it publish what it dropped, R13-XEP-4).
+    # the reader keeps would have it publish what it dropped).
     method ViewedItem {} {
         $self Load
         set now [Now]
@@ -255,7 +255,7 @@ tacky::type tacky_stories {
     # expiry passed is left out. 1 when what ours keeps holds a view the
     # list lacks or has a later expiry for, so ours goes up again (stamped
     # past the list's); never for a view the bound dropped, so two devices
-    # agree after one round (R13-XEP-4). An error for XML that is no such
+    # agree after one round. An error for XML that is no such
     # list.
     method ApplyViewedItem {ts xml from} {
         if {[catch {::tacky::core::xml::parse $xml} node]
@@ -324,8 +324,6 @@ tacky::type tacky_stories {
         if {$command ne ""} { {*}$command $value }
     }
 
-    method Own {} { jid norm [jid bare [$client cget -jid]] }
-
     method MayPublish {bare} {
         if {![catch {$client roster itemOf $bare} item] && $item ne ""} { return 1 }
         expr {[$client pubsub subscribed $bare $NS] ne "-"}
@@ -348,7 +346,7 @@ tacky::type tacky_stories {
         set published [expr {$published eq "" ? [Now] : min($published / 1000000, [Now])}]
         if {$lifetime eq ""} { set lifetime $::stories::DefaultExpire }
         set expires [expr {$published + $lifetime}]
-        if {[dict exists $Own $id] && $jid eq [$self Own]} { set expires [dict get $Own $id] }
+        if {[dict exists $Own $id] && $jid eq [$client bare]} { set expires [dict get $Own $id] }
         dict create id $id jid $jid url [dict get $s url] mime [dict get $s mime] \
             caption [string range [dict get $s caption] 0 $MaxCaption-1] \
             published $published expires $expires \
@@ -362,8 +360,7 @@ tacky::type tacky_stories {
 
     # The expired go (told, Expired); past MaxPerPublisher of one person's
     # their oldest, then past MaxSeen the oldest of all, each told as
-    # <Retracted> (since 1.3.0: before, the eviction went unsaid, so the
-    # host's view and `list` disagreed) but for the ones in the dict
+    # <Retracted>, so the host's view and `list` agree, but for the ones in the dict
     # $fresh, just taken in and never told. Kept in the store when any
     # went.
     method Prune {{fresh {}}} {
@@ -401,8 +398,7 @@ tacky::type tacky_stories {
     }
 
     # Every kept story whose expiry has come goes from the store and is told
-    # as <Retracted> (since 1.3.0: before, it went unsaid, Story.expires
-    # being the host's to watch); the next expiry is then waited for. A
+    # as <Retracted>; the next expiry is then waited for. A
     # restart tells at its <Ready> what expired meanwhile. Our own expire
     # by their retraction (Expire), whose notification tells them.
     method Expired {} {
@@ -456,7 +452,7 @@ tacky::type tacky_stories {
         $self Load
         set id [binary encode hex [::tacky::crypto::random 12]]
         set now [Now]
-        set me [$self Own]
+        set me [$client bare]
         set entry [stories::entry_node [dict create url $url \
             mime [attachment_mime [file tail $path]] caption $caption \
             atom_id "tag:[jid domain $me],[clock format $now -format %Y-%m-%d -gmt 1]:stories-$id" \
@@ -505,7 +501,7 @@ tacky::type tacky_stories {
     }
 
     method Retract {id command onerror} {
-        $client pubsub Retract [$self Own] $NS $id true \
+        $client pubsub Retract [$client bare] $NS $id true \
             [mymethod OnRetracted $id $command] \
             [list apply {{self id command onerror msg} {
                 # Gone already (another device, the server's item_expire).
@@ -599,8 +595,8 @@ tacky::type tacky_stories {
             $self Prune
             set out [dict values $Seen]
             # Our own, as we published them, read from our node.
-            $client pubsub Items [$self Own] $NS {} {} \
-                [mymethod Lifetime OnListed [$self Own] $out $command] \
+            $client pubsub Items [$client bare] $NS {} {} \
+                [mymethod Lifetime OnListed [$client bare] $out $command] \
                 [list apply {{self out command msg} { $self OnListed "" $out $command {items {}} }} \
                     $self $out $command]
             return
@@ -637,7 +633,7 @@ tacky::type tacky_stories {
             set s [$self StoryOf $who $item $lifetime]
             if {$s eq "" || [dict get $s expires] <= $now} continue
             lappend out $s
-            if {$who ne [$self Own]} {
+            if {$who ne [$client bare]} {
                 set key [list $who [dict get $s id]]
                 if {![dict exists $Seen $key]} { dict set fresh $key 1 }
                 dict set Seen $key $s
@@ -650,7 +646,7 @@ tacky::type tacky_stories {
     }
 
     # Viewed by the account: kept until the story expires and published to
-    # the other devices (since 1.3.0).
+    # the other devices.
     method mark_viewed {args} {
         $self Load
         set who [string trim [dict getdef $args -jid ""]]
@@ -660,7 +656,7 @@ tacky::type tacky_stories {
         set at [expr {[Now] + $MaxExpire}]
         if {[dict exists $Seen $key]} {
             set at [dict get $Seen $key expires]
-        } elseif {[lindex $key 0] eq [$self Own] && [dict exists $Own $id]} {
+        } elseif {[lindex $key 0] eq [$client bare] && [dict exists $Own $id]} {
             set at [dict get $Own $id]
         }
         set had [dict exists $Viewed $key]
@@ -683,9 +679,9 @@ tacky::type tacky_stories {
             $self LifetimeOf $from [mymethod OnPending $from]
         } else {
             # A retract while $from's items wait for their lifetime takes
-            # the retracted ones out of them (R13-XEP-9: else the retract
-            # was applied first, to nothing, and the story was then kept
-            # and told though gone from the node).
+            # the retracted ones out of them (else the retract would be applied
+            # first, to nothing, and the story then kept and told though gone from
+            # the node).
             if {[dict exists $Pending $from]} {
                 set ids [xsearch $items retract -gather @id]
                 dict set Pending $from [lmap waiting [dict get $Pending $from] {
@@ -714,11 +710,11 @@ tacky::type tacky_stories {
 
     # The stories of one notification kept, then the bound applied once
     # (Prune), then <Published> told for each that stayed: one beyond the
-    # bound is neither kept nor told (R13-XEP-10).
+    # bound is neither kept nor told.
     method OnItems {from items lifetime} {
         catch {$client pte_seal want stories-viewed}
         set now [Now]
-        set own [expr {$from eq [$self Own]}]
+        set own [expr {$from eq [$client bare]}]
         set told {}
         set fresh {}
         set dirty 0
@@ -735,7 +731,7 @@ tacky::type tacky_stories {
                         dict set Seen $key $s
                         set dirty 1
                     } elseif {![dict exists $Own $id]} {
-                        # Ours from another device (R13-XEP-14): kept as
+                        # Ours from another device: kept as
                         # ours, its expiry its <published/> and our node's
                         # item_expire, so this device retracts it when it
                         # expires too (one that is gone is item-not-found,

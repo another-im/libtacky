@@ -1143,7 +1143,10 @@ tacky::type::method tacky_mls VoiceGroup {c command} {
     if {![info exists ::vk(ready)]} { after 0 [list {*}$command 0]; return }
     after 0 [list {*}$command $::vk(ready)]
 }
-tacky::type::method tacky_mls SendFrameKey {c identity index key} { lappend ::vk(sent) [list $c $identity $index [string length $key]] }
+tacky::type::method tacky_mls SendFrameKey {c identity index key} {
+    if {[info exists ::vk(down)]} { error "the voice channel's group is not ready" }
+    lappend ::vk(sent) [list $c $identity $index [string length $key]]
+}
 tacky::type::method tacky_mls channel_leave {args} { lappend ::vk(left) [dict get $args -jid]; return "" }
 tacky::type::method tacky_muxvoice FrameCapable {} { expr {[info exists ::vk(ready)]} }
 namespace eval ::tacky::media::e2ee {}
@@ -1154,6 +1157,9 @@ foreach v {set_key use_key} {
 }
 proc ::tacky::media::e2ee::open {s args} { if {[info exists ::vk(e2ee)]} { return transform }; return "" }
 proc ::tacky::media::e2ee::close {s} {}
+# The frame hooks on our pcs taken (an encrypted call fails without them).
+proc ::tacky::media::e2ee::bind {s args} {}
+proc ::tacky::media::e2ee::attach {s args} {}
 proc ::tacky::media::e2ee::status {s} { return {} }
 proc ::tacky::media::e2ee::mode {args} { return transform }
 catch {package provide tacky::media::e2ee 9.9}
@@ -1414,5 +1420,151 @@ test muxvoice-a-pairwise-answer-saying-none-is-a-downgrade-and-refused \
         vk_cleanup
         set r
     } -result {no-e2ee 0 0 no-e2ee 0}
+
+# The frame transform/cryptor refused on our publisher (bind ... -direction
+# send) or subscriber (attach) of an encrypted call: the call must fail no-e2ee
+# with nothing published, not go on with the microphone in clear.
+proc stub_e2ee_verb {verb script} {
+    set ::e2ee_saved($verb) [expr {[info commands ::tacky::media::e2ee::$verb] ne ""
+        ? [list [info args ::tacky::media::e2ee::$verb] [info body ::tacky::media::e2ee::$verb]] : ""}]
+    proc ::tacky::media::e2ee::$verb {args} $script
+}
+proc restore_e2ee_verb {verb} {
+    if {$::e2ee_saved($verb) eq ""} {
+        rename ::tacky::media::e2ee::$verb {}
+    } else {
+        proc ::tacky::media::e2ee::$verb {*}$::e2ee_saved($verb)
+    }
+    unset ::e2ee_saved($verb)
+}
+foreach {xcase xverb xscript} {
+    send-bind-fails bind {
+        if {"-direction" in $args && [lindex $args end] eq "send"} { error "setFrameTransform: sender not found" }
+    }
+    attach-fails attach { error "setFrameTransform: receiver transform refused" }
+    control-both-work bind { lappend ::e2ee_bound $args }
+} {
+    test muxvoice-an-encrypted-call-whose-transform-fails-publishes-nothing-$xcase "($xcase) in an mls voice channel, our frame transform refused on the publisher or the subscriber fails the call no-e2ee: no track added to the SFU session, no offer sent" \
+        {*}$vc_env -body [string map [list @VERB@ $xverb @SCRIPT@ [list $xscript]] {
+            vk_setup
+            set ::e2ee_bound {}
+            stub_e2ee_verb @VERB@ @SCRIPT@
+            try {
+                joined
+                pump
+                set tracks [llength [::vc::lk::calls session add_track]]
+                set warn [lmap w [emitted <Warning>] { dict getdef $w -code "" }]
+            } finally {
+                restore_e2ee_verb @VERB@
+                vk_cleanup
+            }
+            if {"@VERB@" eq "bind" && [string match *lappend* @SCRIPT@]} {
+                # the control: transforms work, the call publishes
+                list [expr {$tracks > 0}] $warn
+            } else {
+                list $tracks [expr {"no-e2ee" in $warn}]
+            }
+        }] -result [expr {$xcase eq "control-both-work" ? {1 {}} : {0 1}}]
+}
+
+test muxvoice-an-encrypted-calls-pcs-say-so \
+    {both pcs of a call in an mls voice channel are created -e2ee 1, for the host or the page to fail one with no frame hook} \
+    {*}$vc_env -body {
+        vk_setup
+        try {
+            joined
+            pump
+            lmap c [mockmedia::calls CreatePeer] { dict get [lrange $c 1 end] -e2ee }
+        } finally {
+            vk_cleanup
+        }
+    } -result {1 1}
+
+test muxvoice-a-clear-calls-pcs-say-not-encrypted \
+    {in a voice channel with no frame E2EE both pcs are created -e2ee 0} \
+    {*}$vc_env -body {
+        joined
+        pump
+        lmap c [mockmedia::calls CreatePeer] { dict get [lrange $c 1 end] -e2ee }
+    } -result {0 0}
+
+# A leaf removed (NewKey index+1 pending USE_DELAY_MS) and, within
+# that second, one added: the newcomer must get the key we are about to
+# use (key_last), not only the one we use now, which we drop a second later.
+test muxvoice-a-leaf-added-while-a-rotation-is-pending-gets-the-new-key \
+    {removal (new key 1 sent, taken in 1 s), then an add before it is taken: the key sent for the add is 1} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        c muxvoice OnGroupChange $VC 0 1
+        c muxvoice OnGroupChange $VC 1 0
+        set r [lmap e $::vk(sent) { lindex $e 2 }]
+        after 1100 {set ::vk(t) 1}
+        vwait ::vk(t)
+        lappend r [dict get [c mls voice_keys -jid $VC] index]
+        vk_cleanup
+        set r
+    } -result {0 1 1 1}
+
+# A pairwise rotation while the XMPP stream is down: no <keys/> can
+# go, yet sent_to is marked; once the stream is back (PairwiseSync, as
+# OnReady -> Fetch -> Moved runs it) bob must get our key 1.
+test muxvoice-a-pairwise-key-made-while-the-stream-is-down-is-sent-once-it-is-up \
+    {NewKey 1 while iq IsLive is 0 sends nothing; the next PairwiseSync with the stream up seals key 1 to bob} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        set before [lmap g [pk_got occ-bob] { lindex $g 0 }]
+        set ::iq_live [info class definition ::iq IsLive]
+        oo::define ::iq method IsLive -export {} { return 0 }
+        try {
+            c muxvoice NewKey $VC 1
+            pump
+        } finally {
+            oo::define ::iq method IsLive -export {*}$::iq_live
+        }
+        set down [lmap g [pk_got occ-bob] { lindex $g 0 }]
+        c muxvoice PairwiseSync $VC
+        pump
+        set up [lmap g [pk_got occ-bob] { lindex $g 0 }]
+        vk_cleanup
+        list $before $down $up
+    } -result {0 0 {0 1}}
+
+# A rotation while the voice channel's group is not ready (rejoining
+# after a reconnect): the key is sent once the group is.
+test muxvoice-a-key-the-group-could-not-take-is-sent-once-it-is-ready \
+    {NewKey 1 while SendFrameKey fails (the group not ready): nothing sent then; the group ready again (VoiceGroup's answer), key 1 goes out once} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        set ::vk(down) 1
+        c muxvoice OnGroupChange $VC 0 1
+        set r [list [lmap e $::vk(sent) { lindex $e 2 }]]
+        unset ::vk(down)
+        pump
+        lappend r [lmap e $::vk(sent) { lindex $e 2 }]
+        vk_cleanup
+        set r
+    } -result {0 {0 1}}
+
+# A rotation's delayed use outliving a full rejoin (the SFU's RECONNECT
+# within USE_DELAY_MS): the new session's key 0 stays in use.
+test muxvoice-a-rotation-timer-outliving-a-rejoin-changes-nothing \
+    {NewKey 3 (taken in 1 s), then a RECONNECT and the new JoinResponse (key 0 at once): a second later our key is still 0} \
+    {*}$vc_env -body {
+        vk_setup
+        joined
+        c muxvoice NewKey $VC 3
+        ::vc::sfu [dict create type Leave action RECONNECT]
+        pump
+        ::vc::sfu [dict create type Joined sid PA-me identity $ME ice_servers {} participants {}]
+        set r [list [dict get [c mls voice_keys -jid $VC] index]]
+        after 1100 {set ::vk(t) 1}
+        vwait ::vk(t)
+        lappend r [dict get [c mls voice_keys -jid $VC] index]
+        vk_cleanup
+        set r
+    } -result {0 0}
 
 cleanupTests

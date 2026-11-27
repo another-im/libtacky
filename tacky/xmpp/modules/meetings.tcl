@@ -254,7 +254,7 @@ tacky::type tacky_meetings {
     # other ids an answer may name it by (its origin-id and id), wire the
     # id our own answers put on the wire when it is not the key: ours sent
     # to a room is kept under the id invite answered, and its reflection
-    # adds the room's stanza-id as both (R13-XEP-11).
+    # adds the room's stanza-id as both.
     variable Invites {}
     variable store ""
     variable accountId ""
@@ -344,7 +344,7 @@ tacky::type tacky_meetings {
     }
 
     # A meeting's URL is its bearer secret (XEP-0483 section 8), and an
-    # accept repeats it. Since 1.3.0, in a chat whose OMEMO is on, every
+    # accept repeats it. In a chat whose OMEMO is on, every
     # meeting message goes as groupcall's XEP-0482 call messages do
     # (groupcall.tcl's header, "Sealed invites"; groupcall Post): inside an
     # OMEMO 2 envelope (XEP-0420), the invitation with its OOB and body
@@ -354,8 +354,8 @@ tacky::type tacky_meetings {
     # can read an envelope (OMEMO 0.3 alone) is refused up front
     # ({MEETINGS ENCRYPTED}), never sent in the clear; an answer to an
     # invitation that came in the clear goes in the clear (clear 1), as
-    # groupcall's do since 1.2.6. A client without groupcall refuses every
-    # one in an OMEMO chat, as before 1.3.0.
+    # groupcall's do. A client without groupcall refuses every
+    # one in an OMEMO chat.
     method RefuseEncrypted {what chat} {
         if {![$client has omemo]} return
         if {[catch {$client omemo IsEnabled $chat} on] || !$on} return
@@ -443,7 +443,7 @@ tacky::type tacky_meetings {
     }
 
     # The providers: the server (XEP-0483 says it SHOULD list itself) and,
-    # since 1.3.0, the items of its disco#items (the first MAX_ITEMS
+    # the items of its disco#items (the first MAX_ITEMS
     # without a node), each asked its disco#info (disco ask, CONCURRENCY at
     # a time); one offering initiation is {jid types}, the server first.
     # What the walk found is kept for create's -to default (ProviderFor).
@@ -639,13 +639,13 @@ tacky::type tacky_meetings {
             set known [dict get $Invites $id]
             # An answer goes to the invitation's own chat alone: its
             # meeting (the URL, a bearer secret) and its clear flag never
-            # cross to another (R13-XEP-3).
+            # cross to another.
             if {[dict get $known chat] ne $chat} {
                 return -code error -errorcode {MEETINGS NOT_FOUND} \
                     "meetings $kind: no invitation $id in [dict get $args -jid]"
             }
             set meeting [dict get $known meeting]
-            # Answered the way it came (since 1.3.0): ours to an invitation
+            # Answered the way it came: ours to an invitation
             # that arrived in the clear go in the clear.
             if {$kind ne "retract" && [dict get $known direction] eq "in"
                     && [dict getdef $known clear 0]} {

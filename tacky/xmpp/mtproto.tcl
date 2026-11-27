@@ -112,7 +112,7 @@
 #     (TelegramCore, ManagedSecretChatOutgoingOperations.swift) announce 46
 #     as their first message after accepting and 144 only once they have
 #     read ours, so refusing a low announcement killed every chat with them
-#     at its first message (2026-10-27). Below 46 the floor holds.
+#     at its first message. Below 46 the floor holds.
 #   - Sequence numbers: the creator sends out_seq_no 1, 3, 5 and in_seq_no
 #     0, 2, 4; the other 0, 2, 4 and 1, 3, 5. A wrong parity, an in_seq_no
 #     that falls or passes what we sent, aborts (`seq`). A message past the
@@ -437,7 +437,7 @@ proc ::tacky::xmpp::mtproto::tl::decode {bytes} {
 # the message, on its own: one that does not decode is {_ unknown ...},
 # so a peer's message of a constructor we cannot read (a newer layer's
 # entity, a media before a field we would read) costs that message, not
-# the chat (AUDIT 2026-10-25 #9).
+# the chat.
 proc ::tacky::xmpp::mtproto::tl::decodeLayer {bytes} {
     variable B
     variable AT
@@ -709,7 +709,7 @@ proc ::tacky::xmpp::mtproto::create {args} {
 }
 
 # The state's format: `v` and every key below, with what a fresh state
-# holds (AUDIT 2026-10-25 #11). A new key is a new version.
+# holds. A new key is a new version.
 set ::tacky::xmpp::mtproto::STATE_VERSION 1
 set ::tacky::xmpp::mtproto::STATE_DEFAULTS {
     role "" state ended reason "" p "" g 0 a "" g_a "" peer_value ""
@@ -1167,7 +1167,7 @@ proc ::tacky::xmpp::mtproto::receive {st data {now ""}} {
         return [list $st [list [dict create kind dropped reason parse send {}]]]
     }
     # Fewer than 15 random bytes: dropped as Telegram's apps drop it, its
-    # seq number still used (AUDIT 2026-10-25 #12).
+    # seq number still used.
     if {[string length [dict get $env random_bytes]] < 15} {
         dict set env message [dict create _ unknown id 0 raw "" why random_bytes]
     }
@@ -1191,7 +1191,7 @@ proc ::tacky::xmpp::mtproto::receive {st data {now ""}} {
     }
     # The envelope's layer is the peer's too: "immediately after receiving
     # any packet containing information of an upper layer" (/api/end-to-end),
-    # not only its NotifyLayer; never above ours (AUDIT 2026-10-25 #12).
+    # not only its NotifyLayer; never above ours.
     set envLayer [dict get $env layer]
     if {[string is entier -strict $envLayer] && $envLayer > [dict get $st layer_peer]} {
         dict set st layer_peer [expr {min($envLayer, [dict get $st layer_mine])}]

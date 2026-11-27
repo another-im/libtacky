@@ -207,7 +207,7 @@ proc linkmeta::sniff {bytes} {
 # longer one (https://bank.example inside https://bank.example.evil/...)
 # nor the end of one: what follows it is the body's end, a space or a
 # closing mark, what precedes it the start, a space or an opening mark
-# (interop issue 1, M25: a substring match).
+# (M25: a substring match).
 proc linkmeta::in_body {url body} {
     set n [string length $url]
     set at 0
