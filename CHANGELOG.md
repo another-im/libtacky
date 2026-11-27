@@ -82,6 +82,14 @@
   and ejabberd refuse emoji newer than Unicode 3.2, "Nickname must pass
   strict validation") fails the join; it was dropped as another nick's and
   the join waited out its timeout (lane FR-PLT).
+- MLS (mls/0 rooms): a member list read in part -- one of the room's
+  owner, admin and member lists refused or unanswered, or all three --
+  takes nobody out of the group for missing from it, and draws no
+  "not a member" notice; the next lookup reads the lists again. A speak
+  whose owner/admin list a member may not read removed the owner's
+  devices (lane FR-PLT).
+- MLS: a message of ours that waited for the room's group and then does
+  not seal fails (`encrypt`); it stayed `pending` (lane FR-PLT).
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its

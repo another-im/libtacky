@@ -22,9 +22,13 @@ set room den@conference.example.com
 
 testConstraint mls [expr {![catch {package require tacky::mls}]}]
 
+# The module's own Roster (over muc members), kept to put back for
+# the tests that read a real affiliation list.
+set ::real_roster [info class definition tacky_mls Roster]
 tacky::type::method tacky_mls Roster {room command} {
     after 0 [list {*}$command $::mls_roster]
 }
+set ::mock_roster [info class definition tacky_mls Roster]
 # A JID's node: the items the suite set, and for this account those this
 # client published and has not retracted since ::mls_node_from (the index
 # in what it wrote where the node was last cleared).
@@ -2556,3 +2560,106 @@ test mls-a-held-file-that-goes-in-the-clear-loses-its-thumbnail {a file whose me
             [llength [xsearch $w file-sharing -ns urn:xmpp:sfs:0]] [llength [xsearch $w data -ns urn:xmpp:bob]] \
             [mf_own_enc]
     } -result [list {1 mls 0} 1 0 $::mf_url 0 0 {}]
+
+# ---- a refused or partial affiliation list ---------------------------------
+
+# The muc#admin list requests this client wrote to the room: {affiliation id ...}.
+proc list_asks {} {
+    set out {}
+    foreach w [$::_client conn get_written] {
+        if {[dict get $w tag] ne "iq" || [xsearch $w -get @to] ne $::room} continue
+        set a [xsearch $w query -ns http://jabber.org/protocol/muc#admin item -get @affiliation]
+        if {$a ne ""} { lappend out $a [xsearch $w -get @id] }
+    }
+    return $out
+}
+
+# The room answers the affiliation lists: $answers is {affiliation JIDS|error ...}.
+proc answer_lists {answers} {
+    foreach {affil id} [list_asks] {
+        if {![dict exists $answers $affil]} continue
+        set a [dict get $answers $affil]
+        if {$a eq "error"} {
+            $::_client conn feed [j iq -type error -id $id -from $::room -to $::acc/phone {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        } else {
+            $::_client conn feed [j iq -type result -id $id -from $::room -to $::acc/phone {
+                j query -ns http://jabber.org/protocol/muc#admin {
+                    foreach m $a { j item -affiliation $affil -jid $m }
+                }
+            }]
+        }
+    }
+    update
+}
+
+proc real_roster {} { lassign $::real_roster a b; oo::define tacky_mls method Roster -export $a $b }
+proc mock_roster {} { lassign $::mock_roster a b; oo::define tacky_mls method Roster -export $a $b }
+
+# A speak that reads the affiliation lists while one or all of them
+# fail must not take members out of the group for it.
+foreach {rcase ranswers} {
+    one-list-refused {owner {user@example.com} admin {} member error}
+    all-lists-refused {owner error admin error member error}
+    control-all-lists-answer {owner {user@example.com} admin {} member {bob@example.com}}
+} {
+    test mls-a-refused-affiliation-list-removes-nobody-$rcase "the next speak reads the room's owner, admin and member lists; when ($rcase) does not answer, the members missing from what did are not removed from the group: no commit, bob's device still in it" \
+        -constraints mls {*}$mls_env -body [string map [list @ANSWERS@ [list $ranswers]] {
+            mls_up [list bob $bob/pc]
+            set pb [mls_peer [mls_other $bob 501] $bob]
+            set ::mls_roster [list $acc $bob]
+            mls_started [list $pb]
+            set before [lsort -unique [lmap m [$::_client mls members -jid $room] { dict get $m jid }]]
+            real_roster
+            try {
+            mls_clock_at [expr {[tacky::clock milliseconds] + 120000}]
+            $::_client write [j message -to $room -type groupchat -id s1 { j body -body "still all of us" }]
+            mls_until {[llength [list_asks]] == 6}
+            # bob is a member: the member list (refused here) names him.
+            answer_lists @ANSWERS@
+            mls_settle
+            set commits [llength [mls_written commit]]
+            if {$commits > 1} { mls_relay [lindex [mls_written commit] end] }
+            set after [lsort -unique [lmap m [$::_client mls members -jid $room] { dict get $m jid }]]
+            } finally { mock_roster }
+            list $before $commits $after
+        }] -result [list [lsort [list $acc $bob]] 1 [lsort [list $acc $bob]]]
+}
+
+test mls-a-held-message-that-does-not-seal-is-failed {a message of ours that waited for the room's group and then does not seal (the group's encrypt refuses it) is not sent and its row says failed, reason encrypt, with a <Status> that says so} \
+    -constraints mls {*}$mls_env -body {
+        mls_up
+        set peer [mls_peer [mls_other $acc 777]]
+        mls_offer [list $peer]
+        set ::mls_statuses {}
+        tacky listen message <Status> [list apply {{ev} {
+            lappend ::mls_statuses [list [dict getdef $ev -server_status ""] [dict getdef $ev -fail_reason ""]]
+        }}]
+        $::_client mls enable -jid $room
+        mls_until {[llength [mls_written commit]]}
+        $::_client message send -chat $room?join -body "never sealed"
+        update
+        rename ::tacky::mls::call ::mls_real_call
+        proc ::tacky::mls::call {verb args} {
+            if {$verb eq "encrypt"} { error "no encryptor" }
+            ::mls_real_call $verb {*}$args
+        }
+        try {
+            mls_relay [lindex [mls_written commit] 0]
+            update
+        } finally {
+            rename ::tacky::mls::call ""
+            rename ::mls_real_call ::tacky::mls::call
+        }
+        set plain [lmap w [$::_client conn get_written] {
+            if {[xsearch $w body -get body] ne "never sealed"} continue
+            set w
+        }]
+        set rows [dict get [$::_client message messagestore get latest $::room?join] messages]
+        set own [lindex [lsearch -all -inline -index 0 -exact [lmap m $rows { list [dict get $m is_outgoing] $m }] 1] end 1]
+        set out [list [llength [mls_written application]] [llength $plain] \
+            [dict get $own server_status] [dict getdef $own fail_reason ""] [lindex $::mls_statuses end]]
+        unset ::mls_statuses
+        set out
+    } -result {0 0 failed encrypt {failed encrypt}}
