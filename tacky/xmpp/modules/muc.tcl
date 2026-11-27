@@ -297,11 +297,14 @@ tacky::type tacky_muc {
     # as a conference (OnInviteVetted, ArchiveVetted).
     variable ArchiveVetted -array {}
 
-    # Mediated invitations we sent, by their message's id: {room to sent-ms}.
-    # The room's only word on one is a refusal, an error message with that
-    # id (ejabberd's not-allowed where invitations are the owners' and
-    # admins'), told as <InviteFailed> rather than dropped with the room's
-    # other errors. Kept ten minutes; pruned as invitations go out.
+    # Invitations we sent, by their message's id: {room to sent-ms ?direct?}.
+    # The room's only word on a mediated one is a refusal, an error message
+    # with that id (ejabberd's not-allowed where invitations are the owners'
+    # and admins'), told as <InviteFailed> rather than dropped with the
+    # room's other errors. A direct one (`direct`, since 1.3.0-rc7) bounced
+    # by its addressee or the addressee's server (an unreachable server
+    # over s2s) is told the same way. Kept ten minutes; pruned as
+    # invitations go out.
     variable SentInvites -array {}
     variable InviteSeq 0
     variable MembersSerial 0
@@ -3195,6 +3198,12 @@ tacky::type tacky_muc {
         # devices' carbons keep is then known as ours (message.tcl
         # ExtractEnvelopeIds), never an invitation to us.
         set id [new_wire_id]
+        # Kept as `invite`'s are: a bounce of it is told as <InviteFailed>.
+        set now [tacky::clock milliseconds]
+        foreach {k v} [array get SentInvites] {
+            if {$now - [lindex $v 2] > 600000} { unset SentInvites($k) }
+        }
+        set SentInvites($id) [list $room $opts(-to) $now direct]
         $client write [j message -to $opts(-to) -id $id {
             j origin-id -ns urn:xmpp:sid:0 -id $id
             j x -ns jabber:x:conference {*}$attrs
@@ -5545,11 +5554,22 @@ tacky::type tacky_muc {
         set type_ [xsearch $stanza -get @type]
 
         # A refused invitation of ours: from the room it went to, with its id.
+        # A direct invitation of ours (direct_invite) bounced: from its
+        # addressee, or the addressee's server (an unreachable server's
+        # remote-server-timeout, which ejabberd keeps answering for every
+        # stanza to that domain for up to s2s_max_retry_delay, 300 s by
+        # default, after a failed connection).
         if {$type_ eq "error" && [jid valid $from]} {
             set id [xsearch $stanza -get @id]
             if {$id ne "" && [info exists SentInvites($id)]} {
-                lassign $SentInvites($id) room to
-                if {[jid norm [jid bare $from]] eq $room} {
+                lassign $SentInvites($id) room to - how
+                set by [jid norm [jid bare $from]]
+                if {$how eq "direct"} {
+                    set ours [expr {$by eq [jid norm [jid bare $to]] || $by eq [jid norm [jid domain $to]]}]
+                } else {
+                    set ours [expr {$by eq $room}]
+                }
+                if {$ours} {
                     unset SentInvites($id)
                     set err [stanza_error $stanza]
                     $self emit muc <InviteFailed> -jid $room -to $to \
