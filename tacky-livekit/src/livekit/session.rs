@@ -502,14 +502,15 @@ impl Session {
     /// The URL to open the WebSocket at ([`connect_url`]). A join
     /// (`resume` false) starts the session afresh, whatever it held; a
     /// resume needs a session that joined once (its sid) and keeps what it
-    /// holds. Frames queued and not sent are dropped either way: they were
-    /// for the socket that is gone.
+    /// holds, the frames queued and not sent among it: the requests made
+    /// while the socket was gone (a mute, a subscription) go out on the
+    /// resumed one, as LiveKit's own client queues them. A join drops them:
+    /// they were for the session that is gone.
     pub fn connect_url(&mut self, base: &str, jwt: &str, resume: bool) -> Result<String, Error> {
         if resume && self.sid.is_empty() {
             return Err(Error::State);
         }
         let url = connect_url(base, jwt, &self.options, resume.then_some(self.sid.as_str()))?;
-        self.out.clear();
         if resume {
             self.state = SessionState::Resuming;
         } else {

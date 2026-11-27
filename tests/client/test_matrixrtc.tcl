@@ -855,6 +855,17 @@ test matrixrtc-a-resume-backs-off-until-the-sfu-is-back \
         lappend out [llength $::mxr::ws::Conns]
     } -result {1 5 0 1 6}
 
+test matrixrtc-a-resume-closes-the-socket-it-leaves \
+    {the SFU's Leave RESUME while its socket is still open: that socket is closed (its events no longer the session's) and the resume dials a new one} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {30 60 120}
+        ::mxr::joined
+        set n [llength $::mxr::ws::Conns]
+        ::mxr::sfu [dict create type Leave action RESUME]
+        ::mxr::wait 80
+        list [dict get [lindex $::mxr::ws::Conns [expr {$n - 1}]] closed] [expr {[llength $::mxr::ws::Conns] - $n}]
+    } -result {1 1}
+
 # ---- leaving ------------------------------------------------------------------------------
 
 test matrixrtc-leaving-ends-our-membership-and-cancels-the-switch \

@@ -32,6 +32,13 @@
   a full rejoin no longer moves the new session to a key it never made.
   Each left the others unable to decrypt us until the next membership
   change.
+- LiveKit calls (MatrixRTC, MUX voice): a request made while the SFU's
+  connection is being resumed (unmute, deafen's subscriptions, a track's
+  settings, a candidate) goes out on the resumed connection; the resume
+  dropped it, so an unmute pressed during a network hiccup left the
+  microphone muted at the SFU while the app showed it on. The socket a
+  resume leaves (a ping timeout, a failed pc, the SFU's RESUME) is closed
+  instead of left open until the server dropped it.
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
