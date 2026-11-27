@@ -8,6 +8,16 @@
   roster <Subscribe> says `preauth` 1, `reason` `room`; a MUX one is approved
   unasked, which ends the server's pending request repeated at every sign-in
   (lane SR).
+- `workspaces auto ?-rooms B? ?-accounts B?` (and `tags auto`): which
+  auto workspaces `ensure` makes, one for each MUX room joined, one for
+  each account. Both are OFF until a device turns one on, so `ensure`
+  now answers "" for a kind switched off (a host that made them before
+  turns the kind on to keep doing so). The switch is synced beside the
+  tags as `<auto_workspaces/>`, newest choice winning. Turning a kind on
+  lets that kind's deleted workspaces be made again (`<back/>`, and a
+  stamp on `<gone/>`); tags-0.md §3e.
+- TagFilter `description`: a workspace's one-line description, kept
+  through the wire, at most 200 characters.
 
 ## 1.3.0-rc6 — 2026-11-27
 

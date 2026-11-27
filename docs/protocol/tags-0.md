@@ -91,6 +91,13 @@ other devices through each account's node.
   Default as a workspace of its own, named `Chats`; when it saves the
   list again the tag goes without `auto`, and a newer device then takes
   it as any other workspace (only the id says it was Default).
+- Since 1.3.0-rc7 which auto workspaces are made, and a workspace's
+  description (§3e): `<auto_workspaces/>`, `<back/>` and a `ts` on
+  `<gone/>` beside the tags, `<description/>` in a tag. An older version
+  keeps `<description/>` as an unknown criterion and writes it back; it
+  drops the other two when it saves the list, reads a `<gone/>` by its
+  text alone, and makes auto workspaces whatever the switch says. A newer
+  device keeps the switch and the returns through the merge.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -330,6 +337,35 @@ Default, a tag of every chat of every account:
   `Default`: a tag with `<auto>default</auto>` read under that name and
   stamped `1` (never changed) is taken as `Chats`, and goes up so with
   the list's next change.
+
+### 3e. Which auto workspaces, and a description (since 1.3.0-rc7)
+
+```xml
+<tags xmlns='https://ns.another.im/tags/0'>
+  <auto_workspaces rooms='0' accounts='1' ts='1795750000000000'/>
+  <gone ts='1795751000000000'>room me@example.com left@mux.example.com</gone>
+  <back ts='1795750000000000'>account other@example.com</back>
+  <tag id='t6d02e7c4' name='Work' ts='1795752000000000'>
+    <description>The team and the customers</description>
+  </tag>
+</tags>
+```
+
+- `<auto_workspaces rooms='B' accounts='B' ts='T'/>`: whether `ensure`
+  makes a workspace for each MUX room joined and for each account, set by
+  `workspaces auto` at `T`. Absent: both off (the user, 2026-11-27: every
+  chat in Chats unless asked otherwise). The newest `ts` wins in the
+  merge (§5). With a kind off `ensure` answers `""`; turning a kind off
+  removes nothing (a host takes away the ones the user never changed).
+- Turning a kind on lets that kind's deleted keys back: each leaves the
+  `<gone/>` set and is written `<back ts='T'>K</back>`. A `<gone/>` carries
+  the stamp of its deletion; a key is gone while its deletion is no older
+  than its return, and a `<gone/>` without `ts` (an older version's) is
+  older than any return. A key deleted again after its return is gone
+  again.
+- `<description>`: one line the host draws under the workspace's name,
+  blanks folded, at most 200 characters (`set` refuses more). Not a
+  criterion: matching ignores it.
 
 ### 3d. Appearance (since 1.3.0)
 

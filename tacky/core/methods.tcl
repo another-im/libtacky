@@ -291,7 +291,7 @@ namespace eval ::tacky::core::wire {
             delete list mark_viewed publish
         }
         tags {
-            active dismiss ensure list match order remove select set
+            active auto dismiss ensure list match order remove select set
         }
         tune {
             clear get list set
@@ -307,8 +307,8 @@ namespace eval ::tacky::core::wire {
             send_app send_realtime send_update updates
         }
         workspaces {
-            active dismiss ensure list match move order pin remove select set
-            unpin
+            active auto dismiss ensure list match move order pin remove select
+            set unpin
         }
     }
     variable required {
@@ -1162,6 +1162,7 @@ namespace eval ::tacky::core::wire {
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
         stories/publish {expires int}
+        tags/auto {accounts bool rooms bool}
         tags/ensure {filter dict}
         tags/order {ids list}
         tags/remove {gone bool}
@@ -1171,6 +1172,7 @@ namespace eval ::tacky::core::wire {
         vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
+        workspaces/auto {accounts bool rooms bool}
         workspaces/ensure {filter dict}
         workspaces/move {place int}
         workspaces/order {ids list}
