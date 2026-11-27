@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `bookmarks set_groups` takes a room listed with no bookmark (an MLS
+  channel of a MUX room, joined by its group and never bookmarked): its
+  groups go to the account's private list, sealed on our own node
+  `https://ns.another.im/folders/0` as the pins are, so every device of
+  the account has them, and the room's row carries them as `groups` (a
+  workspace's `groups` rule takes it). It was refused "no bookmark"; a
+  room neither bookmarked nor listed still is (folders-0 section 3; lane
+  CG).
 - Account appearance (lane AP): the account's default chat style is the
   account's own appearance, synced sealed to its own OMEMO devices only.
   Its `color` is the account's accent (the UI tint while the account is in
@@ -98,7 +106,9 @@
   (and the unreleased `auto` switch with `<auto_workspaces/>` and
   `<back/>`). New `workspaces enabled ?-on B?`: the one Workspaces switch,
   synced beside the tags as `<switch/>`, newest choice winning; never set,
-  it reads on while the list has a workspace the user made, else off; off,
+  it reads on while the list has a workspace the user made with a colour
+  or a symbol (an older version's own, kept by `migrate` or not, and 0.8's
+  tags do not count: an upgrade from 0.8 starts off), else off; off,
   no workspace's notification setting goes into the push mute lists. New
   `workspaces migrate -remove L -keep L`: the workspaces an older version
   made by itself (`auto` room or account) that the host judged untouched

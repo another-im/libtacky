@@ -1647,24 +1647,29 @@ test ws-default-first-name-reads-as-chats {Default under its first name, Default
 
 # -- the Workspaces switch, and an older version's own workspaces (since 1.3.0-rc7) --
 
-test ws-switch-reads-from-the-list {never set, the switch reads on while the user has a workspace of their own (not Default, not an older version's own), off otherwise; set, it is the choice; a bad value or option is refused} \
+test ws-switch-reads-from-the-list {never set, the switch reads on while the user has a workspace of their own with a colour or a symbol (not Default, not an older version's own, not a 0.8 tag), off otherwise; set, it is the choice; a bad value or option is refused} \
     {*}$tags_env -body {
         set fresh [tacky workspaces enabled]
         set auto [ws_plant_auto "room $acc r@mux.example" R "<account>$acc</account><chat>r@mux.example</chat>"]
         set onlyAuto [tacky workspaces enabled]
-        set w [dict get [tacky workspaces set -name W -filter {}] id]
+        # 0.8's tags (libtacky 1.2): no colour, no symbol.
+        set ts [expr {[tacky tags ts] + 10}]
+        set xml [lindex [tacky tags snapshot] 1]
+        tacky tags applyRemote $ts "[string range $xml 0 end-7]<tag id='t00000008' name='Work'><kind>chat</kind><jid>*@work.example</jid></tag></tags>" ""
+        set tagged [tacky workspaces enabled]
+        set w [dict get [tacky workspaces set -name W -filter {color teal}] id]
         set mine [tacky workspaces enabled]
         set off [tacky workspaces enabled -on 0]
         set offNow [tacky workspaces enabled]
         set kept [expr {$w in [tag_ids] && $auto in [tag_ids]}]
         set on [tacky workspaces enabled -on yes]
         list $fresh $onlyAuto $mine $off $offNow $kept $on \
-            [catch {tacky workspaces enabled -on maybe}] [catch {tacky workspaces enabled -bogus 1}]
-    } -result {0 0 1 0 0 1 1 1 1}
+            [catch {tacky workspaces enabled -on maybe}] [catch {tacky workspaces enabled -bogus 1}] $tagged
+    } -result {0 0 1 0 0 1 1 1 1 0}
 
 test ws-switch-stays-on-when-the-last-goes {never set and on, the user's removal of the last workspace of their own sets it on (the rail stays); written beside the tags} \
     {*}$tags_env -body {
-        set w [dict get [tacky workspaces set -name W -filter {}] id]
+        set w [dict get [tacky workspaces set -name W -filter {symbol ★}] id]
         set before [regexp {<switch} [lindex [tacky tags snapshot] 1]]
         tacky workspaces remove -id $w
         list $before [tacky workspaces enabled] [regexp {<switch on=.1. ts=.[0-9]+./>} [lindex [tacky tags snapshot] 1]]
@@ -1688,7 +1693,7 @@ test ws-switch-synced {the newer switch wins from another device; an older one d
         list $newer $older $none $lacks $reread
     } -result {0 0 0 1 0}
 
-test ws-migrate {migrate: an older version's own workspace the host judged untouched goes as deleted; one it keeps, or one to remove that the user changed, becomes an ordinary workspace showing what it showed; one named in neither stays; both kinds' keys are gone; the one in front gives way to Default} \
+test ws-migrate {migrate: an older version's own workspace the host judged untouched goes as deleted; one it keeps, or one to remove that the user changed, becomes an ordinary workspace showing what it showed; one named in neither stays; both kinds' keys are gone; the one in front gives way to Default; the kept ones, made ordinary, do not turn the switch on} \
     {*}$tags_env -body {
         tacky workspaces list
         set lobby desk@mux.example
@@ -1707,7 +1712,7 @@ test ws-migrate {migrate: an older version's own workspace the host judged untou
             [dict get [tag_get $r2] filter] [dict get [tag_get $a2] filter] \
             [dict get [tag_get $n] filter auto] $gone [regexp "<gone\[^>\]*>room other" $xml] \
             [expr {[tacky workspaces active] eq [ws_default_id]}] [tacky workspaces enabled]
-    } -result {1 {{All chats} Unread {Group chats} Chats R2 Other X} {accounts user@example.com chats {r2@mux.example ch2@mux.example} symbol ★} {accounts other@example.org} {room other@example.org x@mux.example} {1 1 1 1} 0 1 1}
+    } -result {1 {{All chats} Unread {Group chats} Chats R2 Other X} {accounts user@example.com chats {r2@mux.example ch2@mux.example} symbol ★} {accounts other@example.org} {room other@example.org x@mux.example} {1 1 1 1} 0 1 0}
 
 test ws-migrate-holds-against-an-older-device {after migrate an older device's newer list with the untouched one again (its ensure) does not bring it back, and its stale copy of a kept one (still auto) does not take the kept one away} \
     {*}$tags_env -body {

@@ -373,9 +373,13 @@ all.
   host shows one list with every chat and no workspace UI; the
   workspaces stay in the list, and no workspace's `notify` goes into the
   push mute lists (`tags.tcl:notifyFilters`). Absent (never set), it reads on while the
-  list has a workspace the user made -- not Default, not one with an
-  `auto` room or account key -- and off otherwise (a new installation:
-  off). The user's removal of the last such workspace while it reads on
+  list has a workspace the user made with a `<color/>` or `<symbol/>`
+  -- not Default, not one with an `auto` room or account key, not one
+  `migrate` made ordinary (its id is that of a `<gone/>` key) -- and
+  off otherwise (a new installation: off). A workspace editor gives
+  every workspace a colour; a tag of a version before 1.3.0-rc1 (0.8's
+  tags) can carry neither, so an upgrade from 0.8 starts off (the user,
+  2026-11-28). The user's removal of the last such workspace while it reads on
   writes it on, so the rail does not go with it.
 - The workspaces an older version made by itself (`auto` room or
   account): `workspaces migrate -remove L -keep L`, the host's judgement
