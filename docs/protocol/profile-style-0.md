@@ -51,7 +51,8 @@ account's default, or the chat's own) is the viewer's per-chat `look`
 ## 2. Version history
 
 New in v1.3.0. Since 1.3.0-rc7: `background`, `withdraw`, and `access
-private` deprecated (still read).
+private` deprecated (still read), `<Failed>`; `withdraw`
+never widens a node, and a wallpaper taken away deletes its data node.
 
 ## 3. Wire format
 
@@ -95,7 +96,9 @@ id `current`:
   reader's own.
 - `<wallpaper/>`, at most one: `id` the SHA-1 of the image's bytes in
   lower-case hex, the item id in the data node; `bytes`, `type`, `width`,
-  `height` as XEP-0084's `<info/>`, `type` an `image/*`.
+  `height` as XEP-0084's `<info/>`, `type` one of `image/png`,
+  `image/jpeg`, `image/webp`, `image/gif` (any other type, `image/svg+xml`
+  among them, is read as none and the host sniffs the bytes).
 - A `<style/>` with no accent, background or wallpaper is no style.
 
 The wallpaper's data node, `https://ns.another.im/profile-style/0#wallpaper`,
@@ -127,12 +130,26 @@ Switching:
   (if any) and the style at `whitelist`.
 - private to public: the wallpaper's bytes are published again at `open`
   (which reconfigures the data node), then the style.
+- a wallpaper taken away (`-wallpaper ""`, a background of pattern, plain
+  or none; since 1.3.0-rc7): after the style, the data node is deleted by
+  an XEP-0060 §8.4 owner delete (`item-not-found` counts as done), so the
+  old picture's bytes are no longer readable there.
+
+A refused `publish` or `withdraw` answers its `-onerror` and is told as
+`<Failed>` (`op`, `condition`, `error`); libtacky sends nothing again by
+itself. `refresh` with our own JID reads back what our node holds.
 
 Withdrawing (`withdraw`, since 1.3.0-rc7; the "Publish appearance" switch
 turned off):
 
-1. An empty `<style/>` at access `open` (a whitelist node is reconfigured
-   to open for it), so every contact told of the old style drops it:
+1. A public style (or one this device does not know): an empty
+   `<style/>`, so every contact told of the old style drops it. It goes
+   without publish-options, so the node keeps the access model it has: a
+   node at `whitelist` is never opened for it (since 1.3.0-rc7; before,
+   it asked `open` and the precondition recovery reconfigured a whitelist
+   node to open first, showing its old item). A precondition-not-met
+   answer leads to the deletes, never to a configure. A private style is
+   not emptied (only our own devices read it): withdraw starts at 2.
 
    ```xml
    <publish node='https://ns.another.im/profile-style/0'>

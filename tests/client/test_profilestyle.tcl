@@ -246,7 +246,7 @@ test profilestyle-publish-background \
         set two [list [ps_publishes] [dict get [c profilestyle get -jid $::ps_me] background]]
         c.conn clear
         c profilestyle publish -acc $::ps_me -wallpaper ""
-        ps_ok
+        ps_ok; ps_ok
         set three [list [ps_publishes] [c profilestyle get -jid $::ps_me]]
         c profilestyle publish -acc $::ps_me -background none
         ps_ok
@@ -272,7 +272,7 @@ test profilestyle-background-read \
     } -result {image {background pattern} {accent #abc} {accent #def}}
 
 test profilestyle-withdraw-empties-then-deletes \
-    {withdraw writes an empty style at access open, then deletes the wallpaper's data node and the style node (owner deletes, item-not-found taken as done); ours is forgotten, <Update> says so, -command hears ""} \
+    {withdraw writes an empty style without publish-options (the node keeps its access model), then deletes the wallpaper's data node and the style node (owner deletes, item-not-found taken as done); ours is forgotten, <Update> says so, -command hears ""} \
     {*}$ps_common -body {
         c profilestyle publish -acc $::ps_me -accent #abc -background image -wallpaper $::ps_img
         ps_ok; ps_ok
@@ -292,7 +292,7 @@ test profilestyle-withdraw-empties-then-deletes \
         list $empty $del1 [xsearch $del2 pubsub delete -get @node] \
             [llength [c.conn get_written]] [c profilestyle get -jid $::ps_me] \
             [c profilestyle wallpaper -hash $::ps_h] $::ps_updates [expr {$::got eq ""}]
-    } -result [list [list [list $ps_NODE open {}]] $ps_DATA $ps_NODE 3 {} {} [list $ps_me] 1]
+    } -result [list [list [list $ps_NODE "" {}]] $ps_DATA $ps_NODE 3 {} {} [list $ps_me] 1]
 
 test profilestyle-withdraw-refused \
     {a delete refused otherwise than item-not-found reaches -onerror with the server's words; the empty publish refused stops the chain} \
@@ -322,6 +322,152 @@ test profilestyle-the-caps-carry-notify \
         expr {"https://ns.another.im/profile-style/0+notify"
             in [xsearch [ps_last] query feature -gather @var]}
     } -result 1
+
+# -- withdraw never widens; refusals told; a removed wallpaper leaves -----
+
+# What was written for the profile style's two nodes: {publish node model},
+# {configure node model} or {delete node} each, model the access_model the
+# stanza asks ("" for none).
+proc ps_wire {} {
+    set out {}
+    foreach s [c.conn get_written] {
+        set model ""
+        foreach f [concat [xsearch $s pubsub publish-options x field] \
+                [xsearch $s pubsub configure x field]] {
+            if {[dict get $f attrs var] eq "pubsub#access_model"} {
+                set model [xsearch $f value -get body]
+            }
+        }
+        set node [xsearch $s pubsub publish -get @node]
+        if {$node in [list $::ps_NODE $::ps_DATA]} { lappend out [list publish $node $model]; continue }
+        set node [xsearch $s pubsub configure -get @node]
+        if {$node in [list $::ps_NODE $::ps_DATA]} { lappend out [list configure $node $model]; continue }
+        set node [xsearch $s pubsub delete -get @node]
+        if {$node in [list $::ps_NODE $::ps_DATA]} { lappend out [list delete $node] }
+    }
+    return $out
+}
+
+# The last stanza written for the profile style's nodes.
+proc ps_mine {} {
+    set found ""
+    foreach s [c.conn get_written] {
+        foreach path {{pubsub publish} {pubsub configure} {pubsub delete}} {
+            if {[xsearch $s {*}$path -get @node] in [list $::ps_NODE $::ps_DATA]} { set found $s }
+        }
+    }
+    return $found
+}
+
+proc ps_mine_ok {} {
+    c.conn feed [j iq -type result -id [xsearch [ps_mine] -get @id]]
+    update idletasks
+}
+
+proc ps_mine_refuse {{cond internal-server-error} {type wait}} {
+    c.conn feed [j iq -type error -id [xsearch [ps_mine] -get @id] {
+        j error -type $type { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update idletasks
+}
+
+test profilestyle-withdraw-of-a-private-style-only-deletes \
+    {a private (whitelist) style is withdrawn by the two owner deletes alone: no publish, no configure, no access model open or presence on the wire} \
+    {*}$ps_common -body {
+        c profilestyle publish -acc $::ps_me -access private -accent #abc -wallpaper $::ps_img
+        ps_ok; ps_ok
+        c.conn clear
+        set ::got NONE
+        c profilestyle withdraw -acc $::ps_me -command {apply {{r} { set ::got $r }}}
+        ps_mine_ok
+        ps_mine_ok
+        list [ps_wire] [c profilestyle get -jid $::ps_me] [expr {$::got eq ""}]
+    } -result [list [list [list delete $ps_DATA] [list delete $ps_NODE]] {} 1]
+
+test profilestyle-withdraw-unknown-never-reconfigures \
+    {with no style of ours known, withdraw empties the node by a publish without publish-options; a precondition answer never leads to a configure; the deletes follow and nothing asks for access model open} \
+    {*}$ps_common -body {
+        c.conn clear
+        set ::err ""
+        c profilestyle withdraw -acc $::ps_me -onerror {apply {{m} { set ::err $m }}}
+        set empty [ps_wire]
+        c.conn feed [j iq -type error -id [xsearch [ps_mine] -get @id] {
+            j error -type modify {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }]
+        update idletasks
+        ps_mine_ok
+        ps_mine_ok
+        list $empty [ps_wire] $::err
+    } -result [list [list [list publish $ps_NODE ""]] \
+        [list [list publish $ps_NODE ""] [list delete $ps_DATA] [list delete $ps_NODE]] {}]
+
+test profilestyle-a-refusal-is-told \
+    {a publish or a withdraw refused: -onerror hears it and <Failed> tells the op, the condition and the words; nothing is sent again, a minute or an hour on} \
+    {*}$ps_common -body {
+        set ::ps_failed {}
+        tacky listen profilestyle <Failed> {apply {{ev} {
+            lappend ::ps_failed [list [dict get $ev -op] [dict get $ev -condition] \
+                [string match "*failed: internal-server-error" [dict get $ev -error]]]
+        }}}
+        set ::err ""
+        c.conn clear
+        c profilestyle publish -acc $::ps_me -accent #abc -onerror {apply {{m} { lappend ::err $m }}}
+        ps_mine_refuse
+        c profilestyle withdraw -acc $::ps_me -onerror {apply {{m} { lappend ::err $m }}}
+        ps_mine_refuse
+        set n [llength [ps_wire]]
+        after 50
+        update
+        list $::ps_failed [llength $::err] $n [llength [ps_wire]]
+    } -result {{{publish internal-server-error 1} {withdraw internal-server-error 1}} 2 2 2}
+
+test profilestyle-a-wallpaper-taken-away-leaves-the-server \
+    {a publish taking the wallpaper away (a background of pattern, plain or none) writes the style, then deletes the wallpaper's data node, item-not-found counted as done; a publish leaving the wallpaper as it is deletes nothing} \
+    {*}$ps_common -body {
+        c profilestyle publish -acc $::ps_me -accent #abc -background image -wallpaper $::ps_img
+        ps_ok; ps_ok
+        c.conn clear
+        set ::got NONE
+        c profilestyle publish -acc $::ps_me -accent #def
+        ps_mine_ok
+        set kept [ps_wire]
+        c.conn clear
+        c profilestyle publish -acc $::ps_me -background plain -wallpaper "" \
+            -command {apply {{r} { set ::got $r }}}
+        ps_mine_ok
+        ps_mine_refuse item-not-found cancel
+        list $kept [ps_wire] [expr {$::got eq ""}] [c profilestyle get -jid $::ps_me] \
+            [c profilestyle wallpaper -hash $::ps_h]
+    } -result [list [list [list publish $ps_NODE open]] \
+        [list [list publish $ps_NODE open] [list delete $ps_DATA]] 1 \
+        {accent #def access public background plain} {}]
+
+test profilestyle-refresh-of-our-own-says-what-is-there \
+    {refresh with our own JID reads our node: a style there is taken with its access word; item-not-found leaves get empty} \
+    {*}$ps_common -body {
+        c.conn clear
+        c profilestyle refresh -acc $::ps_me -jid $::ps_me
+        set req [ps_request $::ps_NODE]
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] -from $::ps_me {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node $::ps_NODE {
+                    j item -id current { j style -ns $::ps_NODE -accent #abc -access public }
+                }
+            }
+        }]
+        update idletasks
+        set one [c profilestyle get -jid $::ps_me]
+        c.conn clear
+        c profilestyle refresh -acc $::ps_me -jid $::ps_me
+        c.conn feed [j iq -type error -id [xsearch [ps_last] -get @id] -from $::ps_me {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        list [xsearch $req -get @to] $one [c profilestyle get -jid $::ps_me]
+    } -result [list $ps_me {accent #abc access public} {}]
 
 # -- everyone else's ---------------------------------------------------------
 
@@ -384,6 +530,31 @@ test profilestyle-values-out-of-their-sets-are-left-out \
         c.conn feed [ps_push bob@example.com {-accent #ABCDEF}]
         list [c profilestyle get -jid alice@example.com] [c profilestyle get -jid bob@example.com]
     } -result {{} {accent #abcdef}}
+
+test profilestyle-types-are-an-allowlist \
+    {publish takes image/png, image/jpeg, image/webp and image/gif (any case) and refuses image/svg+xml or a type with parameters; a contact's svg wallpaper, or a type out of the list, reaches the host as type ""} \
+    {*}$ps_common -body {
+        set out {}
+        foreach t {image/png IMAGE/JPEG image/webp image/gif image/svg+xml image/x;anything image/avif} {
+            set code [catch {c profilestyle publish -acc $::ps_me -wallpaper $::ps_img -type $t} msg opts]
+            lappend out [expr {$code ? [lindex [dict get $opts -errorcode] 2] : "ok"}]
+        }
+        foreach t {image/svg+xml {image/jpeg; x=1} image/gif} {
+            c.conn feed [j message -from alice@example.com {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node $::ps_NODE {
+                        j item -id current {
+                            j style -ns $::ps_NODE -accent #abc {
+                                j wallpaper -id $::ps_h -type $t -bytes 9
+                            }
+                        }
+                    }
+                }
+            }]
+            lappend out [dict get [c profilestyle get -jid alice@example.com] wallpaper type]
+        }
+        set out
+    } -result {ok ok ok ok TYPE TYPE TYPE {} {} image/gif}
 
 test profilestyle-bytes-that-are-not-the-image-are-dropped \
     {a wallpaper answer whose SHA-1 is not the announced id stores nothing} \

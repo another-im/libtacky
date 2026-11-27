@@ -6084,7 +6084,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "data": {"type": "base64", "required": true, "doc": "The image bytes."},
             "height": {"type": "int", "required": false, "doc": "Height in pixels."},
-            "type": {"type": "string", "required": false, "doc": "The image's MIME type (image/jpeg by default); anything but image/* is refused."},
+            "type": {"type": "string", "required": false, "doc": "The image's MIME type (image/jpeg by default): image/png, image/jpeg, image/webp or image/gif, anything else refused (since 1.3.0-rc7; any image/* before)."},
             "width": {"type": "int", "required": false, "doc": "Width in pixels."}
           },
           "reply": "string"
@@ -13000,7 +13000,7 @@
         },
         "publish": {
           "kind": "request",
-          "doc": "Publish our style; what is not given stays as it was. A new wallpaper is sent as given (cropping, scaling and encoding are the host's), at most 128 KiB (131,072 bytes), else refused before anything is sent (errorcode {TACKY PROFILESTYLE TOO_LARGE}). private keeps the style and wallpaper to the account's own devices (access model whitelist; a server without publish-options refuses it); going private from public first publishes an empty style so contacts drop theirs. Answers \"\" once the server has it all; <Update> follows for our own JID.",
+          "doc": "Publish our style; what is not given stays as it was. A new wallpaper is sent as given (cropping, scaling and encoding are the host's), at most 128 KiB (131,072 bytes), else refused before anything is sent (errorcode {TACKY PROFILESTYLE TOO_LARGE}). private keeps the style and wallpaper to the account's own devices (access model whitelist; a server without publish-options refuses it); going private from public first publishes an empty style so contacts drop theirs. Answers \"\" once the server has it all; <Update> follows for our own JID. Since 1.3.0-rc7 a wallpaper taken away (`wallpaper` empty) takes its bytes off the server too: after the style, an owner delete of the data node (https://ns.another.im/profile-style/0#wallpaper; item-not-found counts as done). A refusal is told as <Failed> as well.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -13008,7 +13008,7 @@
             "access": {"type": "string", "required": false, "doc": "public (everyone, the default) or private (only our devices; deprecated since 1.3.0-rc7: the account's look syncs sealed in chatstyle-0, and a host withdraws a private style)."},
             "background": {"type": "string", "required": false, "doc": "Since 1.3.0-rc7. pattern, plain, image or none; empty drops it. image needs a wallpaper (given or kept), else refused (errorcode {TACKY PROFILESTYLE BACKGROUND}); a wallpaper removed takes an image background with it."},
             "height": {"type": "int", "required": false, "doc": "The wallpaper's height in pixels."},
-            "type": {"type": "string", "required": false, "doc": "The wallpaper's MIME type (image/jpeg by default); anything but image/* is refused."},
+            "type": {"type": "string", "required": false, "doc": "The wallpaper's MIME type (image/jpeg by default): image/png, image/jpeg, image/webp or image/gif, anything else refused (since 1.3.0-rc7; any image/* before)."},
             "wallpaper": {"type": "base64", "required": false, "doc": "New wallpaper bytes; empty removes the wallpaper."},
             "width": {"type": "int", "required": false, "doc": "The wallpaper's width in pixels."}
           },
@@ -13016,7 +13016,7 @@
         },
         "refresh": {
           "kind": "request",
-          "doc": "Read a JID's style node again, past the cache (a node we may not read -- item-not-found, forbidden, not-authorized, not-allowed -- is no style). Answers \"\" once it is read.",
+          "doc": "Read a JID's style node again, past the cache (a node we may not read -- item-not-found, forbidden, not-authorized, not-allowed -- is no style). Answers \"\" once it is read. With our own JID it says whether our style is still on the server, and at which access (`get`; {} when none is there).",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -13045,7 +13045,7 @@
         },
         "withdraw": {
           "kind": "request",
-          "doc": "Take our public style off the server (the host's \"Publish appearance\" switch turned off): publish an empty style at access open, so contacts told of the old one drop it, then delete the wallpaper's data node (https://ns.another.im/profile-style/0#wallpaper) and the style node with XEP-0060 owner deletes on our own PEP service (item-not-found counts as done). Our local copy is forgotten. Answers \"\" once both are gone; <Update> follows for our own JID.",
+          "doc": "Take our public style off the server (the host's \"Publish appearance\" switch turned off): empty a public style (or one not known) with a publish without publish-options, so contacts told of the old one drop it while the node keeps its access model (a private style is not emptied, and its node is never opened for this), then delete the wallpaper's data node (https://ns.another.im/profile-style/0#wallpaper) and the style node with XEP-0060 owner deletes on our own PEP service (item-not-found counts as done). Our local copy is forgotten. Answers \"\" once both are gone; <Update> follows for our own JID. A refusal is told as <Failed> as well.",
           "since": "1.3.0-rc7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -13054,6 +13054,17 @@
         }
       },
       "events": {
+        "Failed": {
+          "doc": "Since 1.3.0-rc7: a `publish` or `withdraw` of ours was refused by the server, or cut off (no answer, the stream gone); its -onerror hears the same words. Nothing is sent again by libtacky: what is on the server is what the last answered call left, and `refresh` with our own JID reads it back (`get` for our own JID is then {} when no style is there).",
+          "since": "1.3.0-rc7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "condition": {"type": "string", "required": true, "doc": "The RFC 6120 condition (remote-server-timeout for no answer)."},
+            "error": {"type": "string", "required": true, "doc": "The refusal in words."},
+            "jid": {"type": "jid", "doc": "Our own bare JID."},
+            "op": {"type": "string", "required": true, "doc": "publish or withdraw."}
+          }
+        },
         "Update": {
           "doc": "A JID's style changed, or its wallpaper came in: `get` says what it is now.",
           "since": "1.3.0",

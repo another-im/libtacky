@@ -20,7 +20,8 @@ if 0 {
     publishes an empty style where contacts can still read it, so the copies
     they keep are dropped.
 
-    Ours and everyone else's are kept as covers are (cover.tcl): the style
+    Ours and everyone else's are kept as covers are (cover.tcl, both over
+    pepblob.tcl's tacky_pep_blob): the style
     per JID (module state profilestyle_meta), the wallpaper's bytes per
     SHA-1 (profilestyle_data), fetched while the host shows the JID
     (`visible`), our own always.
@@ -35,19 +36,25 @@ if 0 {
                 ?-access public|private? ?-background pattern|plain|image|none|""?
                 ?-wallpaper $bytes|""? ?-type $mime? ?-width $w? ?-height $h?
                 ?-command $cb? ?-onerror $ecb?
-            Publish our style; what is not given stays as it was
+            Publish our style; what is not given stays as it was. A
+            wallpaper taken away takes its data node with it
         tacky profilestyle clear -acc $acc ?-command $cb? ?-onerror $ecb?
             Publish an empty style (the defaults) and drop our local copy
         tacky profilestyle withdraw -acc $acc ?-command $cb? ?-onerror $ecb?
-            Publish an empty open style (contacts drop theirs), then delete
-            the wallpaper's data node and the style node; nothing is left
+            Empty a public style (contacts drop theirs) by a publish
+            without publish-options, so the node keeps its access model; a
+            private one is not emptied. Then delete the wallpaper's data
+            node and the style node; nothing is left
         tacky profilestyle refresh -acc $acc -jid $jid ?-command $cb? ?-onerror $ecb?
-            Read a JID's style node again
+            Read a JID's style node again; for our own JID, whether our
+            style is still on the server (`get` answers {} when it is not)
         tacky profilestyle visible -acc $acc -jid $jid
         tacky profilestyle invisible -acc $acc -jid $jid
 
     Events:
         tacky listen profilestyle <Update> -acc ... -jid <bare-jid>
+        tacky listen profilestyle <Failed> -acc ... -jid <our-bare-jid>
+                -op publish|withdraw -condition <cond> -error <text>
 }
 
 tacky::type tacky_profilestyle {
@@ -64,9 +71,8 @@ tacky::type tacky_profilestyle {
     typevariable MaxBytes 1048576
 
     variable client
-    variable VisibleJids {}
-    variable Parked {}
-    variable DataAsked {}
+    # The marks, the parked hashes and the bytes (pepblob.tcl).
+    component blob
 
     option -client -readonly yes
 
@@ -75,27 +81,25 @@ tacky::type tacky_profilestyle {
         set client $options(-client)
         $client pubsub handler $NODE -contacts [mymethod OnNotification]
         $client caps addFeature $NODE+notify
-        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
-        $client bus subscribe $self <Ready> [mymethod OnReady]
+        install blob using tacky_pep_blob ${selfns}::blob -client $client \
+            -data-node $DATA_NODE -data-module profilestyle_data \
+            -meta-module profilestyle_meta -max-bytes $MaxBytes -label wallpaper \
+            -hash-of [myproc HashOf] -updated [mymethod Updated]
     }
 
     destructor {
-        catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $NODE}
     }
 
-    method OnDisconnect {args} {
-        set Parked {}
-        set DataAsked {}
+    # The wallpaper's hash a stored style names, "" for none.
+    proc HashOf {meta} {
+        if {$meta eq ""} { return "" }
+        set w [dict getdef $meta wallpaper ""]
+        expr {$w eq "" ? "" : [dict get $w hash]}
     }
 
-    method OnReady {args} {
-        set jids [dict keys $VisibleJids]
-        lappend jids [$self Own]
-        foreach jid [lsort -unique $jids] {
-            set hash [$self WallpaperHash $jid]
-            if {$hash ne "" && ![$self HasBytes $hash]} { $self FetchData $jid $hash }
-        }
+    method Updated {jid} {
+        $client emit profilestyle <Update> -jid $jid
     }
 
     method Own {} {
@@ -122,33 +126,15 @@ tacky::type tacky_profilestyle {
     }
 
     tackymethod wallpaper {args} {
-        [$client store] module_get [$client account_id] profilestyle_data [dict get $args -hash]
+        $blob bytes [dict get $args -hash]
     }
 
     method visible {args} {
-        set jid [jid norm [jid noquery [dict get $args -jid]]]
-        dict set VisibleJids $jid 1
-        if {[dict exists $Parked $jid]} {
-            set hash [dict get $Parked $jid]
-            dict unset Parked $jid
-            $self FetchData $jid $hash
-            return
-        }
-        if {[$self Meta $jid] eq ""} return
-        set hash [$self WallpaperHash $jid]
-        if {$hash eq "" || [$self HasBytes $hash]} {
-            $client emit profilestyle <Update> -jid $jid
-        } else {
-            $self FetchData $jid $hash
-        }
+        $blob visible [jid norm [jid noquery [dict get $args -jid]]]
     }
 
     method invisible {args} {
-        dict unset VisibleJids [jid norm [jid noquery [dict get $args -jid]]]
-    }
-
-    method IsVisible {jid} {
-        expr {[dict exists $VisibleJids $jid] || $jid eq [$self Own]}
+        $blob invisible [jid norm [jid noquery [dict get $args -jid]]]
     }
 
     # ---- checks shared by the writer and the reader ----
@@ -162,6 +148,14 @@ tacky::type tacky_profilestyle {
     proc Accent {v} {
         set v [string tolower [string trim $v]]
         expr {$v eq "auto" ? "auto" : [Colour $v]}
+    }
+
+    # The image types taken for a picture, lower-case, parameters refused:
+    # PNG, JPEG, WebP and GIF, which every host draws as an image. Anything
+    # else (image/svg+xml, which can carry script) is "".
+    proc ImageType {v} {
+        set v [string tolower [string trim $v]]
+        expr {$v in {image/png image/jpeg image/webp image/gif} ? $v : ""}
     }
 
     # ---- our own style ----
@@ -206,10 +200,11 @@ tacky::type tacky_profilestyle {
             if {$data eq ""} {
                 dict set new wallpaper ""
             } else {
-                set mime [dict getdef $args -type image/jpeg]
-                if {![string match image/* $mime]} {
+                set given [dict getdef $args -type image/jpeg]
+                set mime [ImageType $given]
+                if {$mime eq ""} {
                     return -code error -errorcode {TACKY PROFILESTYLE TYPE} \
-                        "profilestyle publish: -type must be an image type, not \"$mime\""
+                        "profilestyle publish: -type must be image/png, image/jpeg, image/webp or image/gif, not \"$given\""
                 }
                 set size [string length $data]
                 if {$size > $PublishMaxBytes} {
@@ -255,13 +250,16 @@ tacky::type tacky_profilestyle {
         }
         if {$bytes ne ""} { lappend steps [list data $w $bytes $access] }
         lappend steps [list style $new $access]
+        # A wallpaper taken away: its bytes go from the data node too, once
+        # the style no longer names them.
+        if {$w eq "" && [dict get $old wallpaper] ne ""} { lappend steps [list drop] }
         $self Step $steps [list $new $bytes] $command $onerror
         return
     }
 
     method Step {steps done command onerror {stanza ""}} {
         if {$stanza ne "" && [xsearch $stanza -get @type] eq "error"} {
-            Answer $onerror [ErrorText $stanza "Profile style publish failed"]
+            $self Failed publish $stanza "Profile style publish failed" $onerror
             return
         }
         if {![llength $steps]} {
@@ -269,10 +267,7 @@ tacky::type tacky_profilestyle {
             set own [$self Own]
             set w [dict get $new wallpaper]
             set ops {}
-            if {$bytes ne ""} {
-                lappend ops [::tacky::core::storage::op_module_put [$client account_id] \
-                    profilestyle_data [dict get $w hash] $bytes]
-            }
+            if {$bytes ne ""} { lappend ops [$blob putOp [dict get $w hash] $bytes] }
             $self PutMeta $own $new $ops
             $client emit profilestyle <Update> -jid $own
             Answer $command ""
@@ -295,7 +290,30 @@ tacky::type tacky_profilestyle {
                 $self Send $NODE [j item -id $ITEM { j #as-is [::tacky_profilestyle::StyleXml $style] }] \
                     $access $next
             }
+            drop {
+                $client iq request -type set -payload \
+                    [j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                        j delete -node $::tacky_profilestyle::DATA_NODE
+                    }] -command [list apply {{next stanza} {
+                        # item-not-found: no node, as wanted.
+                        if {[xsearch $stanza -get @type] eq "error"
+                                && [dict get [stanza_error $stanza] condition] eq "item-not-found"} {
+                            set stanza ""
+                        }
+                        {*}$next $stanza
+                    }} $next]
+            }
         }
+    }
+
+    # A publish or withdraw refused (or cut off): -onerror hears it in
+    # words, and <Failed> tells it to whoever listens.
+    method Failed {op stanza fallback onerror} {
+        set text [ErrorText $stanza $fallback]
+        set cond [dict get [stanza_error $stanza] condition]
+        jlog warn "profilestyle $op: $text"
+        $client emit profilestyle <Failed> -jid [$self Own] -op $op -condition $cond -error $text
+        Answer $onerror $text
     }
 
     method Send {node item access next} {
@@ -344,26 +362,48 @@ tacky::type tacky_profilestyle {
         Answer $command ""
     }
 
-    # withdraw: the public copy gone from the server. An empty style at
-    # access open first (whoever was told of the old one drops it), then
-    # the wallpaper's data node and the style node deleted (XEP-0060 owner
-    # delete on our own PEP service; item-not-found is no node, fine).
-    # Our local copy is forgotten; <Update> for our own JID.
+    # withdraw: the copy gone from the server, the node's access model
+    # never widened for it. A public style (or one not known here) is
+    # first emptied, so whoever was told of the old one drops it, by a
+    # publish without publish-options: the node keeps the access model it
+    # has (a whitelist one stays whitelist; no precondition, so no
+    # reconfigure), and one that is not there is made at the server's
+    # default and deleted next. A private style only our own devices read:
+    # nothing to empty. Then the wallpaper's data node and the style node
+    # go (XEP-0060 owner delete on our own PEP service, which a whitelist
+    # node takes as it is; item-not-found is no node, fine). Our local copy
+    # is forgotten; <Update> for our own JID.
     method withdraw {args} {
         $client RefuseAnonymous "withdraw a profile style"
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client profilestyle withdraw $command [dict getdef $args -onerror ""]]
+        set nodes [list $DATA_NODE $NODE]
+        set cur [$self Meta [$self Own]]
+        if {$cur ne "" && [dict getdef $cur access ""] eq "private"} {
+            $self Withdrawn deleted $nodes $command $onerror
+            return
+        }
         set empty [dict create accent "" access "" background "" wallpaper ""]
-        $self Send $NODE [j item -id $ITEM { j #as-is [::tacky_profilestyle::StyleXml $empty] }] \
-            public [mymethod Withdrawn emptied [list $DATA_NODE $NODE] $command $onerror]
+        $client pubsub publishItem $NODE \
+            [j item -id $ITEM { j #as-is [::tacky_profilestyle::StyleXml $empty] }] {} \
+            [mymethod Withdrawn emptied $nodes $command $onerror]
         return
     }
 
-    method Withdrawn {what nodes command onerror stanza} {
-        if {[xsearch $stanza -get @type] eq "error"} {
+    method Withdrawn {what nodes command onerror {stanza ""}} {
+        if {$stanza ne "" && [xsearch $stanza -get @type] eq "error"} {
             set cond [dict get [stanza_error $stanza] condition]
-            if {$what eq "emptied" || $cond ne "item-not-found"} {
-                Answer $onerror [ErrorText $stanza "Profile style withdrawal failed"]
+            # precondition-not-met to the empty publish: a node configured
+            # otherwise than the server's default, never reconfigured for
+            # this; the deletes take it all the same.
+            if {$what eq "emptied"} {
+                set fine [llength [xsearch $stanza error precondition-not-met \
+                    -ns http://jabber.org/protocol/pubsub#errors]]
+            } else {
+                set fine [expr {$cond eq "item-not-found"}]
+            }
+            if {!$fine} {
+                $self Failed withdraw $stanza "Profile style withdrawal failed" $onerror
                 return
             }
         }
@@ -465,7 +505,7 @@ tacky::type tacky_profilestyle {
                 if {![regexp {^[0-9]{1,9}$} [set $v]]} { set $v "" }
             }
             if {$bytes ne "" && $bytes > $MaxBytes} continue
-            if {![string match image/* $mime]} { set mime "" }
+            set mime [ImageType $mime]
             set w [dict create hash $hash type $mime bytes $bytes]
             if {$width ne ""} { dict set w width $width }
             if {$height ne ""} { dict set w height $height }
@@ -482,55 +522,8 @@ tacky::type tacky_profilestyle {
             return
         }
         $self PutMeta $jid [dict create accent $accent access $access background $background wallpaper $w]
-        if {$w eq ""} {
-            dict unset Parked $jid
-            $client emit profilestyle <Update> -jid $jid
-            return
-        }
-        set hash [dict get $w hash]
-        if {[$self HasBytes $hash]} {
-            dict unset Parked $jid
-            $client emit profilestyle <Update> -jid $jid
-        } elseif {[$self IsVisible $jid]} {
-            # The look now, the picture when it is in.
-            $client emit profilestyle <Update> -jid $jid
-            $self FetchData $jid $hash
-        } else {
-            dict set Parked $jid $hash
-        }
-    }
-
-    method FetchData {jid hash} {
-        if {[dict exists $DataAsked [list $jid $hash]]} return
-        dict set DataAsked [list $jid $hash] 1
-        $client iq request -to $jid -payload \
-            [j pubsub -ns http://jabber.org/protocol/pubsub {
-                j items -node $::tacky_profilestyle::DATA_NODE { j item -id $hash }
-            }] -command [mymethod OnDataResult $jid $hash]
-    }
-
-    method OnDataResult {jid hash stanza} {
-        dict unset DataAsked [list $jid $hash]
-        if {[xsearch $stanza -get @type] eq "error"} return
-        set b64 [xsearch $stanza pubsub items item data -ns $DATA_NODE -get body]
-        if {$b64 eq ""} return
-        set b64 [string map {\n "" \r "" " " "" \t ""} $b64]
-        if {[string length $b64] > ($MaxBytes + 2) / 3 * 4} {
-            jlog error "Dropping $jid's wallpaper: over the $MaxBytes byte cap"
-            return
-        }
-        if {[catch {binary decode base64 -strict $b64} data] || $data eq ""} {
-            jlog error "Dropping $jid's wallpaper: not base64"
-            return
-        }
-        if {[::sha1::sha1 -hex $data] ne $hash} {
-            jlog error "Dropping $jid's wallpaper: not the image $hash"
-            return
-        }
-        if {[$self WallpaperHash $jid] ne $hash} return
-        [$client store] commit [list \
-            [::tacky::core::storage::op_module_put [$client account_id] profilestyle_data $hash $data]]
-        $client emit profilestyle <Update> -jid $jid
+        # Shown: the look now, the picture when it is in.
+        $blob take $jid [expr {$w eq "" ? "" : [dict get $w hash]}] 1
     }
 
     # ---- the cache ----
@@ -540,14 +533,7 @@ tacky::type tacky_profilestyle {
     }
 
     method WallpaperHash {jid} {
-        set meta [$self Meta $jid]
-        if {$meta eq ""} { return "" }
-        set w [dict getdef $meta wallpaper ""]
-        expr {$w eq "" ? "" : [dict get $w hash]}
-    }
-
-    method HasBytes {hash} {
-        expr {[[$client store] module_get [$client account_id] profilestyle_data $hash] ne ""}
+        HashOf [$self Meta $jid]
     }
 
     method PutMeta {jid meta {ops {}}} {
@@ -555,28 +541,16 @@ tacky::type tacky_profilestyle {
         lappend ops [::tacky::core::storage::op_module_put_text [$client account_id] \
             profilestyle_meta $jid $meta]
         [$client store] commit $ops
-        set w [dict get $meta wallpaper]
-        $self Release $old [expr {$w eq "" ? "" : [dict get $w hash]}]
+        $blob release $old [HashOf $meta]
     }
 
     method Forget {jid} {
-        dict unset Parked $jid
+        $blob forget $jid
         set old [$self WallpaperHash $jid]
         if {[$self Meta $jid] eq ""} return
         [$client store] commit [list \
             [::tacky::core::storage::op_module_delete [$client account_id] profilestyle_meta $jid]]
-        $self Release $old
+        $blob release $old
         $client emit profilestyle <Update> -jid $jid
-    }
-
-    method Release {old {new ""}} {
-        if {$old eq "" || $old eq $new} return
-        foreach {key value} [[$client store] module_prefix [$client account_id] profilestyle_meta] {
-            set meta [encoding convertfrom utf-8 $value]
-            set w [expr {[dict exists $meta wallpaper] ? [dict get $meta wallpaper] : ""}]
-            if {$w ne "" && [dict get $w hash] eq $old} return
-        }
-        [$client store] commit [list \
-            [::tacky::core::storage::op_module_delete [$client account_id] profilestyle_data $old]]
     }
 }
