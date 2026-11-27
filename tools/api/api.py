@@ -3,7 +3,7 @@
 the files generated from it (ROBOTS.md).
 
     python3 tools/api/api.py check
-    python3 tools/api/api.py gen [--ts FILE] [--swift FILE]
+    python3 tools/api/api.py gen [--ts FILE] [--swift FILE] [--rust FILE]
     python3 tools/api/api.py format
     python3 tools/api/api.py handbook [FILE]
 
@@ -24,7 +24,7 @@ check (`make check-api`) fails, with one line per finding, when:
              (tclref.py: the handbook's Tcl reference is those headers)
 
 gen (`make gen-api`) writes this repository's one tracked generated file,
-tacky/core/methods.tcl (tcl.py), and with --ts or --swift the bindings in that
+tacky/core/methods.tcl (tcl.py), and with --ts, --swift or --rust the bindings in that
 language (bindings.py) at the path given, for a program embedding libtacky
 to keep its own copy.
 
@@ -640,7 +640,7 @@ def main(argv):
             print('gen-api: schema: ' + e, file=sys.stderr)
         return 1
     files = outputs(schema)
-    langs = {'--ts': 'typescript', '--swift': 'swift'}
+    langs = {'--ts': 'typescript', '--swift': 'swift', '--rust': 'rust'}
     if len(rest) % 2 or any(flag not in langs for flag in rest[::2]):
         print(__doc__, file=sys.stderr)
         return 2
