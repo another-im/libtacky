@@ -9,7 +9,8 @@ if 0 {
 
     Ours and everyone else's are kept like avatars: metadata per JID
     (module state cover_meta), the bytes per SHA-1 (cover_data), shared by
-    every JID naming them. A contact's new hash is fetched while the host
+    every JID naming them (the marks and the bytes in pepblob.tcl's
+    tacky_pep_blob, which profilestyle.tcl shares). A contact's new hash is fetched while the host
     marks the JID visible (a profile page open), else parked until it does;
     the account's own cover is always fetched (the host shows it in its
     navigation's head). The bytes are stored and sent as given: cropping,
@@ -50,12 +51,8 @@ tacky::type tacky_cover {
     typevariable MaxBytes 1048576
 
     variable client
-    variable VisibleJids {}
-    # JID -> hash announced while the JID was not shown: fetched on its
-    # next `visible`.
-    variable Parked {}
-    # {jid hash} -> 1 for a data fetch on its way.
-    variable DataAsked {}
+    # The marks, the parked hashes and the bytes (pepblob.tcl).
+    component blob
 
     option -client -readonly yes
 
@@ -65,32 +62,22 @@ tacky::type tacky_cover {
         # A stranger's metadata is not taken (pubsub.tcl, -contacts).
         $client pubsub handler $META_NODE -contacts [mymethod OnNotification]
         $client caps addFeature $META_NODE+notify
-        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
-        $client bus subscribe $self <Ready> [mymethod OnReady]
+        install blob using tacky_pep_blob ${selfns}::blob -client $client \
+            -data-node $DATA_NODE -data-module cover_data -meta-module cover_meta \
+            -max-bytes $MaxBytes -label cover -hash-of [myproc HashOf] \
+            -updated [mymethod Updated]
     }
 
     destructor {
-        catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $META_NODE}
     }
 
-    # The marks survive: they are what the host shows, not the session's.
-    method OnDisconnect {args} {
-        set Parked {}
-        set DataAsked {}
+    proc HashOf {meta} {
+        expr {$meta eq "" ? "" : [dict getdef $meta hash ""]}
     }
 
-    # A visible JID (our own included) whose row names bytes nothing holds
-    # -- a fetch cut by the disconnect -- is asked again.
-    method OnReady {args} {
-        set jids [dict keys $VisibleJids]
-        lappend jids [$self Own]
-        foreach jid [lsort -unique $jids] {
-            set meta [$self Meta $jid]
-            if {$meta eq ""} continue
-            set hash [dict get $meta hash]
-            if {![$self HasBytes $hash]} { $self FetchData $jid $hash }
-        }
+    method Updated {jid} {
+        $client emit cover <Update> -jid $jid -hash [HashOf [$self Meta $jid]]
     }
 
     method Own {} {
@@ -108,34 +95,15 @@ tacky::type tacky_cover {
     }
 
     tackymethod data {args} {
-        [$client store] module_get [$client account_id] cover_data [dict get $args -hash]
+        $blob bytes [dict get $args -hash]
     }
 
     method visible {args} {
-        set jid [jid norm [jid noquery [dict get $args -jid]]]
-        dict set VisibleJids $jid 1
-        if {[dict exists $Parked $jid]} {
-            set hash [dict get $Parked $jid]
-            dict unset Parked $jid
-            $self FetchData $jid $hash
-            return
-        }
-        set meta [$self Meta $jid]
-        if {$meta eq ""} return
-        set hash [dict get $meta hash]
-        if {[$self HasBytes $hash]} {
-            $client emit cover <Update> -jid $jid -hash $hash
-        } else {
-            $self FetchData $jid $hash
-        }
+        $blob visible [jid norm [jid noquery [dict get $args -jid]]]
     }
 
     method invisible {args} {
-        dict unset VisibleJids [jid norm [jid noquery [dict get $args -jid]]]
-    }
-
-    method IsVisible {jid} {
-        expr {[dict exists $VisibleJids $jid] || $jid eq [$self Own]}
+        $blob invisible [jid norm [jid noquery [dict get $args -jid]]]
     }
 
     # The image types taken for a picture, lower-case, parameters refused:
@@ -341,61 +309,13 @@ tacky::type tacky_cover {
         }
         lassign $picked hash mime bytes width height
         $self PutMeta $jid $hash $mime $bytes $width $height
-        if {[$self HasBytes $hash]} {
-            dict unset Parked $jid
-            $client emit cover <Update> -jid $jid -hash $hash
-        } elseif {[$self IsVisible $jid]} {
-            $self FetchData $jid $hash
-        } else {
-            dict set Parked $jid $hash
-        }
-    }
-
-    method FetchData {jid hash} {
-        if {[dict exists $DataAsked [list $jid $hash]]} return
-        dict set DataAsked [list $jid $hash] 1
-        $client iq request -to $jid -payload \
-            [j pubsub -ns http://jabber.org/protocol/pubsub {
-                j items -node $::tacky_cover::DATA_NODE { j item -id $hash }
-            }] -command [mymethod OnDataResult $jid $hash]
-    }
-
-    method OnDataResult {jid hash stanza} {
-        dict unset DataAsked [list $jid $hash]
-        if {[xsearch $stanza -get @type] eq "error"} return
-        set b64 [xsearch $stanza pubsub items item data -ns $DATA_NODE -get body]
-        if {$b64 eq ""} return
-        set b64 [string map {\n "" \r "" " " "" \t ""} $b64]
-        if {[string length $b64] > ($MaxBytes + 2) / 3 * 4} {
-            jlog error "Dropping $jid's cover: over the $MaxBytes byte cap"
-            return
-        }
-        if {[catch {binary decode base64 -strict $b64} data] || $data eq ""} {
-            jlog error "Dropping $jid's cover: not base64"
-            return
-        }
-        # Stored under the hash, shared by every JID naming it: bytes that
-        # are not that image are nobody's.
-        if {[::sha1::sha1 -hex $data] ne $hash} {
-            jlog error "Dropping $jid's cover: not the image $hash"
-            return
-        }
-        # The metadata may have moved on while this was asked.
-        set meta [$self Meta $jid]
-        if {$meta eq "" || [dict get $meta hash] ne $hash} return
-        [$client store] commit [list \
-            [::tacky::core::storage::op_module_put [$client account_id] cover_data $hash $data]]
-        $client emit cover <Update> -jid $jid -hash $hash
+        $blob take $jid $hash
     }
 
     # ---- the cache ----
 
     method Meta {jid} {
         [$client store] module_get_text [$client account_id] cover_meta $jid
-    }
-
-    method HasBytes {hash} {
-        expr {[[$client store] module_get [$client account_id] cover_data $hash] ne ""}
     }
 
     method MetaOp {jid hash mime bytes width height} {
@@ -406,36 +326,25 @@ tacky::type tacky_cover {
     method PutMeta {jid hash mime bytes width height} {
         set old [$self Meta $jid]
         [$client store] commit [list [$self MetaOp $jid $hash $mime $bytes $width $height]]
-        if {$old ne ""} { $self Release [dict get $old hash] $hash }
+        if {$old ne ""} { $blob release [dict get $old hash] $hash }
     }
 
     method Cache {jid hash data mime bytes width height} {
         set old [$self Meta $jid]
-        [$client store] commit [list \
-            [::tacky::core::storage::op_module_put [$client account_id] cover_data $hash $data] \
+        [$client store] commit [list [$blob putOp $hash $data] \
             [$self MetaOp $jid $hash $mime $bytes $width $height]]
-        if {$old ne ""} { $self Release [dict get $old hash] $hash }
+        if {$old ne ""} { $blob release [dict get $old hash] $hash }
     }
 
     # A JID's cover gone: its row dropped, the bytes unless another JID
     # names them, and the host told -- when there was one.
     method Forget {jid} {
-        dict unset Parked $jid
+        $blob forget $jid
         set old [$self Meta $jid]
         if {$old eq ""} return
         [$client store] commit [list \
             [::tacky::core::storage::op_module_delete [$client account_id] cover_meta $jid]]
-        $self Release [dict get $old hash]
+        $blob release [dict get $old hash]
         $client emit cover <Update> -jid $jid -hash ""
-    }
-
-    method Release {old {new ""}} {
-        if {$old eq "" || $old eq $new} return
-        foreach {key value} [[$client store] module_prefix [$client account_id] cover_meta] {
-            set meta [encoding convertfrom utf-8 $value]
-            if {[dict exists $meta hash] && [dict get $meta hash] eq $old} return
-        }
-        [$client store] commit [list \
-            [::tacky::core::storage::op_module_delete [$client account_id] cover_data $old]]
     }
 }

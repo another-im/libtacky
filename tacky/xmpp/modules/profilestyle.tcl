@@ -20,7 +20,8 @@ if 0 {
     publishes an empty style where contacts can still read it, so the copies
     they keep are dropped.
 
-    Ours and everyone else's are kept as covers are (cover.tcl): the style
+    Ours and everyone else's are kept as covers are (cover.tcl, both over
+    pepblob.tcl's tacky_pep_blob): the style
     per JID (module state profilestyle_meta), the wallpaper's bytes per
     SHA-1 (profilestyle_data), fetched while the host shows the JID
     (`visible`), our own always.
@@ -70,9 +71,8 @@ tacky::type tacky_profilestyle {
     typevariable MaxBytes 1048576
 
     variable client
-    variable VisibleJids {}
-    variable Parked {}
-    variable DataAsked {}
+    # The marks, the parked hashes and the bytes (pepblob.tcl).
+    component blob
 
     option -client -readonly yes
 
@@ -81,27 +81,25 @@ tacky::type tacky_profilestyle {
         set client $options(-client)
         $client pubsub handler $NODE -contacts [mymethod OnNotification]
         $client caps addFeature $NODE+notify
-        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
-        $client bus subscribe $self <Ready> [mymethod OnReady]
+        install blob using tacky_pep_blob ${selfns}::blob -client $client \
+            -data-node $DATA_NODE -data-module profilestyle_data \
+            -meta-module profilestyle_meta -max-bytes $MaxBytes -label wallpaper \
+            -hash-of [myproc HashOf] -updated [mymethod Updated]
     }
 
     destructor {
-        catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $NODE}
     }
 
-    method OnDisconnect {args} {
-        set Parked {}
-        set DataAsked {}
+    # The wallpaper's hash a stored style names, "" for none.
+    proc HashOf {meta} {
+        if {$meta eq ""} { return "" }
+        set w [dict getdef $meta wallpaper ""]
+        expr {$w eq "" ? "" : [dict get $w hash]}
     }
 
-    method OnReady {args} {
-        set jids [dict keys $VisibleJids]
-        lappend jids [$self Own]
-        foreach jid [lsort -unique $jids] {
-            set hash [$self WallpaperHash $jid]
-            if {$hash ne "" && ![$self HasBytes $hash]} { $self FetchData $jid $hash }
-        }
+    method Updated {jid} {
+        $client emit profilestyle <Update> -jid $jid
     }
 
     method Own {} {
@@ -128,33 +126,15 @@ tacky::type tacky_profilestyle {
     }
 
     tackymethod wallpaper {args} {
-        [$client store] module_get [$client account_id] profilestyle_data [dict get $args -hash]
+        $blob bytes [dict get $args -hash]
     }
 
     method visible {args} {
-        set jid [jid norm [jid noquery [dict get $args -jid]]]
-        dict set VisibleJids $jid 1
-        if {[dict exists $Parked $jid]} {
-            set hash [dict get $Parked $jid]
-            dict unset Parked $jid
-            $self FetchData $jid $hash
-            return
-        }
-        if {[$self Meta $jid] eq ""} return
-        set hash [$self WallpaperHash $jid]
-        if {$hash eq "" || [$self HasBytes $hash]} {
-            $client emit profilestyle <Update> -jid $jid
-        } else {
-            $self FetchData $jid $hash
-        }
+        $blob visible [jid norm [jid noquery [dict get $args -jid]]]
     }
 
     method invisible {args} {
-        dict unset VisibleJids [jid norm [jid noquery [dict get $args -jid]]]
-    }
-
-    method IsVisible {jid} {
-        expr {[dict exists $VisibleJids $jid] || $jid eq [$self Own]}
+        $blob invisible [jid norm [jid noquery [dict get $args -jid]]]
     }
 
     # ---- checks shared by the writer and the reader ----
@@ -287,10 +267,7 @@ tacky::type tacky_profilestyle {
             set own [$self Own]
             set w [dict get $new wallpaper]
             set ops {}
-            if {$bytes ne ""} {
-                lappend ops [::tacky::core::storage::op_module_put [$client account_id] \
-                    profilestyle_data [dict get $w hash] $bytes]
-            }
+            if {$bytes ne ""} { lappend ops [$blob putOp [dict get $w hash] $bytes] }
             $self PutMeta $own $new $ops
             $client emit profilestyle <Update> -jid $own
             Answer $command ""
@@ -545,55 +522,8 @@ tacky::type tacky_profilestyle {
             return
         }
         $self PutMeta $jid [dict create accent $accent access $access background $background wallpaper $w]
-        if {$w eq ""} {
-            dict unset Parked $jid
-            $client emit profilestyle <Update> -jid $jid
-            return
-        }
-        set hash [dict get $w hash]
-        if {[$self HasBytes $hash]} {
-            dict unset Parked $jid
-            $client emit profilestyle <Update> -jid $jid
-        } elseif {[$self IsVisible $jid]} {
-            # The look now, the picture when it is in.
-            $client emit profilestyle <Update> -jid $jid
-            $self FetchData $jid $hash
-        } else {
-            dict set Parked $jid $hash
-        }
-    }
-
-    method FetchData {jid hash} {
-        if {[dict exists $DataAsked [list $jid $hash]]} return
-        dict set DataAsked [list $jid $hash] 1
-        $client iq request -to $jid -payload \
-            [j pubsub -ns http://jabber.org/protocol/pubsub {
-                j items -node $::tacky_profilestyle::DATA_NODE { j item -id $hash }
-            }] -command [mymethod OnDataResult $jid $hash]
-    }
-
-    method OnDataResult {jid hash stanza} {
-        dict unset DataAsked [list $jid $hash]
-        if {[xsearch $stanza -get @type] eq "error"} return
-        set b64 [xsearch $stanza pubsub items item data -ns $DATA_NODE -get body]
-        if {$b64 eq ""} return
-        set b64 [string map {\n "" \r "" " " "" \t ""} $b64]
-        if {[string length $b64] > ($MaxBytes + 2) / 3 * 4} {
-            jlog error "Dropping $jid's wallpaper: over the $MaxBytes byte cap"
-            return
-        }
-        if {[catch {binary decode base64 -strict $b64} data] || $data eq ""} {
-            jlog error "Dropping $jid's wallpaper: not base64"
-            return
-        }
-        if {[::sha1::sha1 -hex $data] ne $hash} {
-            jlog error "Dropping $jid's wallpaper: not the image $hash"
-            return
-        }
-        if {[$self WallpaperHash $jid] ne $hash} return
-        [$client store] commit [list \
-            [::tacky::core::storage::op_module_put [$client account_id] profilestyle_data $hash $data]]
-        $client emit profilestyle <Update> -jid $jid
+        # Shown: the look now, the picture when it is in.
+        $blob take $jid [expr {$w eq "" ? "" : [dict get $w hash]}] 1
     }
 
     # ---- the cache ----
@@ -603,14 +533,7 @@ tacky::type tacky_profilestyle {
     }
 
     method WallpaperHash {jid} {
-        set meta [$self Meta $jid]
-        if {$meta eq ""} { return "" }
-        set w [dict getdef $meta wallpaper ""]
-        expr {$w eq "" ? "" : [dict get $w hash]}
-    }
-
-    method HasBytes {hash} {
-        expr {[[$client store] module_get [$client account_id] profilestyle_data $hash] ne ""}
+        HashOf [$self Meta $jid]
     }
 
     method PutMeta {jid meta {ops {}}} {
@@ -618,28 +541,16 @@ tacky::type tacky_profilestyle {
         lappend ops [::tacky::core::storage::op_module_put_text [$client account_id] \
             profilestyle_meta $jid $meta]
         [$client store] commit $ops
-        set w [dict get $meta wallpaper]
-        $self Release $old [expr {$w eq "" ? "" : [dict get $w hash]}]
+        $blob release $old [HashOf $meta]
     }
 
     method Forget {jid} {
-        dict unset Parked $jid
+        $blob forget $jid
         set old [$self WallpaperHash $jid]
         if {[$self Meta $jid] eq ""} return
         [$client store] commit [list \
             [::tacky::core::storage::op_module_delete [$client account_id] profilestyle_meta $jid]]
-        $self Release $old
+        $blob release $old
         $client emit profilestyle <Update> -jid $jid
-    }
-
-    method Release {old {new ""}} {
-        if {$old eq "" || $old eq $new} return
-        foreach {key value} [[$client store] module_prefix [$client account_id] profilestyle_meta] {
-            set meta [encoding convertfrom utf-8 $value]
-            set w [expr {[dict exists $meta wallpaper] ? [dict get $meta wallpaper] : ""}]
-            if {$w ne "" && [dict get $w hash] eq $old} return
-        }
-        [$client store] commit [list \
-            [::tacky::core::storage::op_module_delete [$client account_id] profilestyle_data $old]]
     }
 }
