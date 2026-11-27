@@ -119,6 +119,12 @@ tacky::type RejoinProxy {
     }
 }
 
+# REJOIN_MATCH (LIBTACKY_RUN_ARGS="-e REJOIN_MATCH=...") runs only the
+# tests it names (a tcltest -match pattern list).
+if {[info exists ::env(REJOIN_MATCH)] && $::env(REJOIN_MATCH) ne ""} {
+    ::tcltest::configure -match $::env(REJOIN_MATCH)
+}
+
 namespace eval ::test::muc_rejoin {
     variable HOST example.local
     variable ME mucjoina@example.local
@@ -678,6 +684,64 @@ namespace eval ::test::muc_rejoin {
                 list $got $resumed
             }] -result {{1 {{{} {}}}} 0}
     }
+
+    # How many <message>s to $to with $body went out on mucjoina's wire.
+    proc pmWrites {to body} {
+        variable Console
+        set n 0
+        foreach e $Console {
+            lassign $e - dir xml
+            if {$dir eq "out" && [regexp {^<message} $xml]
+                    && [string first "to='$to'" $xml] >= 0
+                    && [string first $body $xml] >= 0} { incr n }
+        }
+        return $n
+    }
+
+    # interop #52 after 1.3.0-rc6 (0045-3 step 7a): the room made
+    # members-only while the link was down, a PM written then, the session
+    # back fresh. The autojoin rejoin is refused (registration-required):
+    # the held PM fails not-in-room at once, nothing written. Retry once
+    # the owner has let us in: joined, the PM written once, delivered.
+    test muc-rejoin-pm-while-down-shut-out-fresh {a private message written while the link is down to a room made members-only meanwhile, the session fresh: the refused rejoin fails it not-in-room; once let in, Retry writes it once and it is delivered (interop #52)} \
+        {*}$common -body {
+            variable proxy
+            variable ME
+            variable OWNER
+            set r [room pmshut]
+            set norm [jid norm $r]
+            bookmarkIn $r me
+            until {[dict get [[c $ME] conn status] unacked] == 0} 15000 "acknowledged"
+            stallNextResume
+            $proxy down
+            $proxy kill
+            until {[[c $ME] conn state] ne "connected"} 15000
+            lassign [call [c $OWNER] muc get_config -jid $norm] ok form
+            if {$ok ne "ok"} { error "no configuration form for $norm: $form" }
+            lassign [call [c $OWNER] muc set_config -jid $norm \
+                -form [::tacky::forms::apply $form {muc#roomconfig_membersonly 1}]] ok err
+            if {$ok ne "ok"} { error "$norm: not made members-only: $err" }
+            [c $ME] message send -chat $norm/owner -body "pm shut out"
+            sleep 1000
+            $proxy up
+            until {[[c $ME] conn state] eq "connected"} 30000
+            unstall
+            set resumed [dict get [[c $ME] conn status] link resumed]
+            catch {until {[lindex [pmRows $ME $norm/owner "pm shut out"] 0 0] eq "failed"} 20000 "failed"}
+            set refused [list [pmRows $ME $norm/owner "pm shut out"] [pmWrites $norm/owner "pm shut out"]]
+            lassign [call [c $OWNER] muc affiliation -jid $norm -target $ME -affiliation member] ok err
+            if {$ok ne "ok"} { error "$ME not made a member of $norm: $err" }
+            set id ""
+            foreach m [[c $ME] message messagestore rows $norm/owner] {
+                if {[dict get $m body] eq "pm shut out"} { set id [dict get $m id] }
+            }
+            tacky message retry -acc $ME -chat $norm/owner -id $id
+            set got [pmArrived $r "pm shut out"]
+            sleep 2000
+            set writes [pmWrites $norm/owner "pm shut out"]
+            if {$writes != 1 || [lindex $got 0] != 1} { dumpWire [list $r] }
+            list $resumed $refused $got $writes [llength [pmRows $OWNER $norm/me "pm shut out"]]
+        } -result {0 {{{failed not-in-room}} 0} {1 {{{} {}}}} 1 1}
 
     # The link down for longer than a join may wait for its room: the join
     # asked meanwhile is not the room's to answer until the link is back.

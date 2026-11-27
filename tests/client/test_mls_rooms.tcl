@@ -1846,6 +1846,44 @@ test mls-a-hello-the-archive-hands-over-again-is-weighed-by-its-time {a hello a 
         list $marks [llength [mls_written commit]] [xsearch [mls_opened $pa $sent] content body -get body]
     } -result {{0 0} 1 {after the idle minutes}}
 
+# interop #39 section 14: the archive's copy is stamped on the server's
+# clock, the add on this device's. With the device's clock five minutes
+# off the server's (either way, the offset learnt by XEP-0202), the
+# archive's copy of the hello said 137 ms after the commit, read at a
+# catch-up minutes later, is still its welcome on the way.
+foreach {tag skewMs} {behind 300000 ahead -300000} {
+    test mls-a-hello-from-the-archive-is-weighed-on-our-clock-with-the-device-$tag \
+        "the archive's copy of a hello a device our commit added said 137 ms after it, read minutes later with this device's clock five minutes $tag the server's (XEP-0202 offset known): its welcome on the way, the next speak commits nothing (interop #39 section 14)" \
+        -constraints mls {*}$mls_env -body [string map [list @S@ $skewMs] {
+            mls_up
+            mls_vouching [list peer $acc/laptop]
+            $::_client message OnServerTime [dict create offset_ms @S@]
+            set pa [mls_peer [mls_other $acc 777]]
+            mls_offer [list $pa]
+            $::_client mls enable -jid $room
+            mls_until {[llength [mls_written commit]]}
+            mls_relay [lindex [mls_written commit] end]
+            set t0 [tacky::clock milliseconds]
+            set hello [j message -from $::room/peer -type groupchat -id hl-[clock microseconds] {
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-peer
+                j mls -ns $::NS_MLS -type hello -device 777
+                j store -ns urn:xmpp:hints
+            }]
+            $::_client mls decryptForwarded $hello
+            mls join $pa [mls_bytes [lindex [mls_written welcome] end]] $::room
+            mls_clock_at [expr {$t0 + 600000}]
+            # The archive's stamp: when it was said, on the server's clock.
+            $::_client mls decryptForwarded $hello [expr {($t0 + 137 + @S@) * 1000}]
+            set r [$::_client mls Room $room]
+            set marks [dict size [dict get $r hellos]]
+            $::_client write [j message -to $room -type groupchat -id hs1 { j body -body "after the catch-up" }]
+            catch {mls_until {[llength [mls_written application]]}}
+            set sent [lindex [mls_written application] end]
+            list [$::_client message VerdictOffset] $marks [llength [mls_written commit]] \
+                [expr {$sent eq "" ? "" : [xsearch [mls_opened $pa $sent] content body -get body]}]
+        }] -result [list [expr {$skewMs * 1000}] 0 1 {after the catch-up}]
+}
+
 test mls-a-hello-held-back-by-the-server-is-its-welcome-on-the-way {the first hello of a device our commit added, said before its welcome but reaching this device only after the idle minutes (a server's client state queue, a late resume), is still its welcome on the way: the next speak commits nothing; a second hello past two minutes is one whose welcome did not open, and counts (interop #39 section 11)} \
     -constraints mls {*}$mls_env -body {
         mls_up [list peer $acc/laptop]
