@@ -14,7 +14,11 @@
 The look a user chose for a chat -- its wallpaper (a pattern, a plain
 colour, a picture or none), an accent colour, how far the wallpaper is
 dimmed and blurred -- and an account-wide default, the same on every
-device of the account.
+device of the account. The default is also the account's own appearance:
+its accent (`color`), its background (`wallpaper`, `<image/>`), and
+whether the host publishes the two to contacts (`publish`). This node is
+the private source of truth for them; [profile-style-0.md](profile-style-0.md)
+is only their optional public copy.
 
 - One list per account; a newer list replaces the older one whole.
 - The server must not read the list, plant or change a style, nor see the
@@ -28,7 +32,9 @@ device of the account.
 
 - `https://ns.another.im/chatstyle/0`: the only version (since 1.3.0). Always sealed
   under `https://ns.another.im/sealed/1`, read only when signed by this device or one
-  the user verified.
+  the user verified. Since 1.3.0-rc7 the default's `color` is the
+  account's accent, and the default carries `publish`, a chat `look`: both
+  are new attributes that older readers leave out, so no version change.
 
 ## 3. Wire format
 
@@ -38,12 +44,13 @@ The plaintext (the payload sealed into the item), built by
 ```xml
 <styles xmlns='https://ns.another.im/chatstyle/0'>
   <chat jid='council@rooms.example.org?join' wallpaper='plain' accent='#c9a0dc'/>
-  <chat jid='romeo@example.net' wallpaper='image' accent='#7fb3d5' dim='0.2' blur='0'>
+  <chat jid='juliet@example.net' look='theirs'/>
+  <chat jid='romeo@example.net' look='own' wallpaper='image' accent='#7fb3d5' dim='0.2' blur='0'>
     <image url='aesgcm://storage.example.net/f/9c1e/wallpaper.jpg#0a0a...abab'
            type='image/jpeg' size='412033' width='1600' height='1200'
            hash='sha-256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='/>
   </chat>
-  <chat wallpaper='pattern' color='#c9a0dc' label='Work'/>
+  <chat wallpaper='plain' color='#c9a0dc' label='Work' publish='1'/>
 </styles>
 ```
 
@@ -55,22 +62,46 @@ The plaintext (the payload sealed into the item), built by
 - `wallpaper`: `pattern`, `plain`, `image` or `none`. `accent`: `#rgb` or
   `#rrggbb`, lower-case, or `auto` (the host derives it from the picture).
   `dim`, `blur`: a number from 0 to 1. Each only when chosen.
-- `color`, on the account's default only (since 1.3.0): the account's
-  colour among the user's accounts, `#rgb` or `#rrggbb` lower-case, how
-  the user tells them apart (a host tints the account's label, a ring on
-  its chats' avatars and its sending chip with it). The user's alone,
-  never published to contacts (what contacts see is
-  [profile-style-0.md](profile-style-0.md)) and no part of the chat's
-  look: a host does not draw the chat in it. Absent, a host may take the
-  profile style's accent, else the account's XEP-0392 colour; nothing goes
-  the other way. On a chat's entry it is left out.
+- `color`, on the account's default only (since 1.3.0; the account's
+  accent since 1.3.0-rc7): the account's accent, `#rgb` or `#rrggbb`
+  lower-case. One thing: the host's UI tint while the account is in focus
+  (the current account, the open chat's), the mark of its chats among the
+  user's accounts (the label after a chat's name, the ring on its faces,
+  the sending chip), and what goes public as the profile style's accent
+  when `publish` is on. Absent, the host uses its own default (blue). An
+  older default may hold `accent` and no `color`: it is still read, and
+  the host moves it to `color`. On a chat's entry it is left out.
+- `wallpaper` and `<image/>` on the account's default: the account's
+  background, set by `set_style` without `-jid` exactly as for a chat
+  (`-wallpaper`, `-image`); a chat without a look of its own is drawn on
+  it.
+- `publish='1'`, on the account's default only (since 1.3.0-rc7): the host
+  publishes the account's accent and background as its profile style
+  (profile-style-0, access open) and keeps it in step; when the flag goes,
+  it withdraws that copy (`profilestyle withdraw`). Absent means off, the
+  default. libtacky never publishes on its own because of it: the flag is
+  the user's choice, synced among their devices so every device's switch
+  shows the same. Any other value is read as absent. Kept wherever `color`
+  and `label` are kept. On a chat's entry it is left out.
+- `look`, on a chat's entry only (since 1.3.0-rc7): which look the host
+  draws the chat in. `theirs`: the contact's published profile style
+  (profile-style-0), for one-to-one chats only; `default`: the account's
+  default above; `own`: this entry's `wallpaper`, `accent`, `dim`, `blur`.
+  An entry holding only `look` is an entry like any other (kept, synced,
+  counted among the 500). A room (`?join`) or a room's private chat
+  (`/nick`) holds `default` or `own` only; `theirs` there, a `look` on the
+  default and a value out of the set are left out on read. The host's
+  rule when `look` is absent: `own` when the entry has a wallpaper,
+  accent, dim or blur; else `theirs` when the contact publishes a profile
+  style; else `default`. With `theirs` and no published style the host
+  draws `default`.
 - `label`, on the account's default only (since 1.3.0): the account's
   name among the user's accounts, what a host shows where it tells them
   apart (the label after a chat's name, its sending chip) in place of its
   own derivation. At most 64 characters, one line: control characters
   and runs of white space read as one space, trimmed; a longer one is
-  left out. The user's alone, never published to contacts, as `color`
-  is. On a chat's entry it is left out.
+  left out. The user's alone, never published to contacts (not even
+  with `publish`). On a chat's entry it is left out.
 - `<image/>`, at most one, with `wallpaper='image'`: `url` the picture's
   `aesgcm://` URL (XEP-0454: the `https://` URL it is fetched as, its
   fragment the hex IV and key), `type` `image/jpeg`, `image/png` or
@@ -153,8 +184,13 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 ## 6. Business rules
 
-- At most 500 chats with a style of their own (the default not counted):
-  the 501st is refused in words, a change to one of the 500 is not.
+- At most 500 chats with a style of their own (the default not counted,
+  an entry holding only `look` counted): the 501st is refused in words, a
+  change to one of the 500 is not.
+- `set_style` refuses in words, nothing changed: `-color`, `-label` or
+  `-publish` with a `-jid`; `-look` without one; `-look theirs` on a room
+  or a room's private chat; a `-look` out of `theirs`, `default`, `own`
+  (empty drops it); a `-publish` that is no boolean (0 or empty drops it).
 - `wallpaper`, `accent`, `dim` and `blur` are at most 64 bytes each (their
   value sets make them shorter); the picture's url at most 1024 bytes.
 - The plaintext item at most 131072 bytes, so the sealed item (base64,
@@ -175,6 +211,12 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
   chats have which style; from the storage service, that a file of N
   bytes was uploaded, its name `wallpaper.<ext>`. The key never leaves the
   sealed item.
+- The account's accent, background, `publish` flag and every chat's
+  `look` are inside the sealed item: the server cannot tell whether the
+  user publishes their appearance from this node (it sees the public
+  profile-style node itself, of course, when the host publishes it), nor
+  whose published look the user takes in which chat. Nothing of it is
+  sent to a chat's peer.
 - It cannot plant, alter or replay a list: the signature binds the content,
   node, item id and stamp to a device of ours the user verified, and an
   older stamp than the one kept here is never applied.

@@ -238,7 +238,7 @@ namespace eval ::tacky::core::wire {
             get idle is_online own resources set set_idle
         }
         profilestyle {
-            clear get invisible publish refresh visible wallpaper
+            clear get invisible publish refresh visible wallpaper withdraw
         }
         pubsub {
             affiliations configuration create delete items publish purge
@@ -854,6 +854,7 @@ namespace eval ::tacky::core::wire {
         profilestyle/refresh {acc jid}
         profilestyle/visible {acc jid}
         profilestyle/wallpaper {acc hash}
+        profilestyle/withdraw {acc}
         pubsub/affiliations {acc node}
         pubsub/configuration {acc node}
         pubsub/create {acc}
@@ -1709,6 +1710,7 @@ namespace eval ::tacky::core::wire {
         profilestyle/refresh {acc jid jid jid}
         profilestyle/visible {acc jid jid jid}
         profilestyle/wallpaper {acc jid}
+        profilestyle/withdraw {acc jid}
         pubsub/affiliations {acc jid jid jid}
         pubsub/configuration {acc jid jid jid}
         pubsub/create {acc jid jid jid}

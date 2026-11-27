@@ -123,7 +123,8 @@ tacky::type tacky_chats {
     # docs/protocol/chatstyle-0.md; no -jid: the account's default):
     #   chats set_style   -acc A ?-jid J? ?-wallpaper pattern|plain|image|none?
     #                     ?-accent #rrggbb|auto? ?-dim D? ?-blur B? ?-image PATH?
-    #                     ?-color #rrggbb? ?-label L?  (the default only)
+    #                     ?-color #rrggbb? ?-label L? ?-publish 0|1?  (the default only)
+    #                     ?-look theirs|default|own|""?  (a chat only)
     #   chats clear_style -acc A ?-jid J?
     #   chats style       -acc A ?-jid J?   -> the style, {} for none
     #   chats styles      -acc A            -> [{jid J ...}...]

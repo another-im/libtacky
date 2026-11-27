@@ -9,12 +9,14 @@ if 0 {
     bytes in a data node under their SHA-1, the style naming them), so the
     style item itself stays small.
 
-    How a user tells their own accounts apart (an avatar's shape and ring,
-    an accent) is not this: that stays among their devices (chatstyle-0.md,
-    the account's default) and is never published here.
+    The account's accent and background live sealed among the user's own
+    devices (chatstyle-0.md, the account's default). This node is only
+    their optional public copy: the host publishes it when the account's
+    `publish` flag is on and withdraws it when the flag goes off; libtacky
+    never publishes it by itself.
 
-    The owner picks who reads it: everyone (access model open) or only the
-    account's own devices (whitelist, the owner alone). Going private first
+    The owner picks who reads it: everyone (access model open) or, deprecated
+    and still read, only the account's own devices (whitelist). Going private first
     publishes an empty style where contacts can still read it, so the copies
     they keep are dropped.
 
@@ -25,17 +27,20 @@ if 0 {
 
     Tacky API:
         tacky profilestyle get -acc $acc -jid $jid
-            {accent access wallpaper {hash type bytes width height}},
+            {accent access background wallpaper {hash type bytes width height}},
             {} when none is known
         tacky profilestyle wallpaper -acc $acc -hash $hash
             The wallpaper bytes stored under a hash ("" when none)
         tacky profilestyle publish -acc $acc ?-accent #rgb|auto|""?
-                ?-access public|private?
+                ?-access public|private? ?-background pattern|plain|image|none|""?
                 ?-wallpaper $bytes|""? ?-type $mime? ?-width $w? ?-height $h?
                 ?-command $cb? ?-onerror $ecb?
             Publish our style; what is not given stays as it was
         tacky profilestyle clear -acc $acc ?-command $cb? ?-onerror $ecb?
             Publish an empty style (the defaults) and drop our local copy
+        tacky profilestyle withdraw -acc $acc ?-command $cb? ?-onerror $ecb?
+            Publish an empty open style (contacts drop theirs), then delete
+            the wallpaper's data node and the style node; nothing is left
         tacky profilestyle refresh -acc $acc -jid $jid ?-command $cb? ?-onerror $ecb?
             Read a JID's style node again
         tacky profilestyle visible -acc $acc -jid $jid
@@ -104,11 +109,15 @@ tacky::type tacky_profilestyle {
         set meta [$self Meta $jid]
         if {$meta eq ""} { return {} }
         set out {}
-        foreach k {accent access} {
+        foreach k {accent access background} {
             if {[dict getdef $meta $k ""] ne ""} { dict set out $k [dict get $meta $k] }
         }
         set w [dict getdef $meta wallpaper ""]
-        if {$w ne ""} { dict set out wallpaper $w }
+        if {$w ne ""} {
+            dict set out wallpaper $w
+            # A wallpaper with no background word (an older publisher's): image.
+            if {![dict exists $out background]} { dict set out background image }
+        }
         return $out
     }
 
@@ -162,7 +171,7 @@ tacky::type tacky_profilestyle {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client profilestyle publish $command [dict getdef $args -onerror ""]]
         set cur [$self Meta [$self Own]]
-        set old [dict create accent "" access "" wallpaper ""]
+        set old [dict create accent "" access "" background "" wallpaper ""]
         if {$cur ne ""} { set old [dict merge $old $cur] }
         set new $old
         if {[dict exists $args -accent]} {
@@ -183,6 +192,14 @@ tacky::type tacky_profilestyle {
             dict set new access $v
         }
         if {[dict get $new access] eq ""} { dict set new access public }
+        if {[dict exists $args -background]} {
+            set v [string trim [dict get $args -background]]
+            if {$v ni {"" pattern plain image none}} {
+                return -code error -errorcode {TACKY PROFILESTYLE BACKGROUND} \
+                    "profilestyle publish: -background must be pattern, plain, image or none, not \"$v\""
+            }
+            dict set new background $v
+        }
         set bytes ""
         if {[dict exists $args -wallpaper]} {
             set data [dict get $args -wallpaper]
@@ -214,6 +231,15 @@ tacky::type tacky_profilestyle {
                 set bytes $data
             }
         }
+        # The background image goes with a wallpaper only; a wallpaper
+        # taken away takes an image background with it.
+        if {[dict get $new background] eq "image" && [dict get $new wallpaper] eq ""} {
+            if {[dict exists $args -background]} {
+                return -code error -errorcode {TACKY PROFILESTYLE BACKGROUND} \
+                    "profilestyle publish: -background image needs a wallpaper"
+            }
+            dict set new background ""
+        }
         # The wallpaper's bytes go up again when they are new, and when the
         # access changed: the data node is reconfigured by that publish.
         set access [dict get $new access]
@@ -225,7 +251,7 @@ tacky::type tacky_profilestyle {
         # Private after public: an empty style first, where contacts still
         # read it, so the copies they hold go.
         if {$access eq "private" && [dict get $old access] eq "public"} {
-            lappend steps [list style [dict create accent "" access "" wallpaper ""] public]
+            lappend steps [list style [dict create accent "" access "" background "" wallpaper ""] public]
         }
         if {$bytes ne ""} { lappend steps [list data $w $bytes $access] }
         lappend steps [list style $new $access]
@@ -283,8 +309,8 @@ tacky::type tacky_profilestyle {
 
     proc StyleXml {style} {
         set attrs {}
-        foreach k {accent access} {
-            if {[dict get $style $k] ne ""} { lappend attrs -$k [dict get $style $k] }
+        foreach k {accent access background} {
+            if {[dict getdef $style $k ""] ne ""} { lappend attrs -$k [dict get $style $k] }
         }
         set w [dict get $style wallpaper]
         j style -ns $::tacky_profilestyle::NODE {*}$attrs {
@@ -303,7 +329,7 @@ tacky::type tacky_profilestyle {
         set onerror [tacky_onerror $client profilestyle clear $command [dict getdef $args -onerror ""]]
         set cur [$self Meta [$self Own]]
         set access [expr {$cur ne "" && [dict getdef $cur access ""] eq "private" ? "private" : "public"}]
-        set empty [dict create accent "" access "" wallpaper ""]
+        set empty [dict create accent "" access "" background "" wallpaper ""]
         $self Send $NODE [j item -id $ITEM { j #as-is [::tacky_profilestyle::StyleXml $empty] }] \
             $access [mymethod OnCleared $command $onerror]
         return
@@ -316,6 +342,45 @@ tacky::type tacky_profilestyle {
         }
         $self Forget [$self Own]
         Answer $command ""
+    }
+
+    # withdraw: the public copy gone from the server. An empty style at
+    # access open first (whoever was told of the old one drops it), then
+    # the wallpaper's data node and the style node deleted (XEP-0060 owner
+    # delete on our own PEP service; item-not-found is no node, fine).
+    # Our local copy is forgotten; <Update> for our own JID.
+    method withdraw {args} {
+        $client RefuseAnonymous "withdraw a profile style"
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client profilestyle withdraw $command [dict getdef $args -onerror ""]]
+        set empty [dict create accent "" access "" background "" wallpaper ""]
+        $self Send $NODE [j item -id $ITEM { j #as-is [::tacky_profilestyle::StyleXml $empty] }] \
+            public [mymethod Withdrawn emptied [list $DATA_NODE $NODE] $command $onerror]
+        return
+    }
+
+    method Withdrawn {what nodes command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set cond [dict get [stanza_error $stanza] condition]
+            if {$what eq "emptied" || $cond ne "item-not-found"} {
+                Answer $onerror [ErrorText $stanza "Profile style withdrawal failed"]
+                return
+            }
+        }
+        if {![llength $nodes]} {
+            set own [$self Own]
+            if {[$self Meta $own] eq ""} {
+                $client emit profilestyle <Update> -jid $own
+            } else {
+                $self Forget $own
+            }
+            Answer $command ""
+            return
+        }
+        set node [lindex $nodes 0]
+        $client iq request -type set -payload \
+            [j pubsub -ns http://jabber.org/protocol/pubsub#owner { j delete -node $node }] \
+            -command [mymethod Withdrawn deleted [lrange $nodes 1 end] $command $onerror]
     }
 
     proc Answer {callback message} {
@@ -384,9 +449,10 @@ tacky::type tacky_profilestyle {
     # A <style/>: each attribute out of its set is left out; an empty one
     # (no look of its own) is no style.
     method TakeStyle {jid el} {
-        lassign [xsearch $el -get {@accent @access}] accent access
+        lassign [xsearch $el -get {@accent @access @background}] accent access background
         set accent [Accent $accent]
         if {$access ni {public private}} { set access "" }
+        if {$background ni {pattern plain image none}} { set background "" }
         # The access word is the owner's note to its own devices.
         if {$jid ne [$self Own]} { set access "" }
         set w ""
@@ -405,13 +471,17 @@ tacky::type tacky_profilestyle {
             if {$height ne ""} { dict set w height $height }
             break
         }
+        # image only with a wallpaper; a wallpaper alone (an older
+        # publisher's) is an image background.
+        if {$background eq "image" && $w eq ""} { set background "" }
+        if {$background eq "" && $w ne ""} { set background image }
         # Ours keeps its access word even with nothing else: the next
         # publish keeps the node where it is.
-        if {$accent eq "" && $w eq "" && $access eq ""} {
+        if {$accent eq "" && $w eq "" && $access eq "" && $background eq ""} {
             $self Forget $jid
             return
         }
-        $self PutMeta $jid [dict create accent $accent access $access wallpaper $w]
+        $self PutMeta $jid [dict create accent $accent access $access background $background wallpaper $w]
         if {$w eq ""} {
             dict unset Parked $jid
             $client emit profilestyle <Update> -jid $jid

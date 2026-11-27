@@ -108,9 +108,10 @@
 #           <image url='aesgcm://...' type='image/jpeg' size='N' width='W'
 #                  height='H' hash='sha-256:BASE64'/>
 #         </chat>...
-#         <chat wallpaper='pattern' color='#c9a0dc' label='Work'/>
+#         <chat jid='J' look='theirs|default|own'/>  (a chat only)
+#         <chat wallpaper='pattern' color='#c9a0dc' label='Work' publish='1'/>
 #                                          (no jid: the account's default;
-#                                          color and label only there)
+#                                          color, label, publish only there)
 #       </styles>
 #     The picture's bytes are never in the item: encrypted as an OMEMO
 #     media share is (a fresh AES-256-GCM key) and put on the account's
@@ -149,8 +150,10 @@
 #          message not stored here (yet)
 #   tacky chatsync set_style -acc A ?-jid J? ?-wallpaper W? ?-accent C?
 #       ?-dim D? ?-blur B? ?-image PATH?   (no -jid: the account's default)
-#       ?-color C? ?-label L?  (the default only: the account's colour
-#       and its name among our accounts, never published)
+#       ?-color C? ?-label L? ?-publish 0|1?  (the default only: the
+#       account's accent and its name among our accounts, and whether the
+#       host publishes the accent and background; never published here)
+#       ?-look theirs|default|own|""?  (a chat only: which look it takes)
 #   tacky chatsync clear_style -acc A ?-jid J?
 #   tacky chatsync style -acc A ?-jid J?   -> the chat's style, {} for none
 #   tacky chatsync styles -acc A           -> [{jid J ...}...]
@@ -1368,6 +1371,33 @@ tacky::type tacky_chatsync {
                 error "the label is at most $MAX_LABEL characters"
             }
         }
+        # Whether the host publishes the account's accent and background
+        # to contacts (profile-style-0.md; the default only): the flag,
+        # synced, never a publish of libtacky's own.
+        if {[dict exists $args -publish]} {
+            if {$jid ne ""} { error "publish is the account's, not a chat's: give no -jid" }
+            set v [string trim [dict get $args -publish]]
+            if {$v eq ""} { set v 0 }
+            if {![string is boolean -strict $v]} {
+                error "publish is 0 or 1, not \"[dict get $args -publish]\""
+            }
+            if {$v} { dict set style publish 1 } else { dict unset style publish }
+        }
+        # Which look the chat is drawn in (a chat only): the contact's
+        # published one, the account's default, or this entry's own.
+        if {[dict exists $args -look]} {
+            if {$jid eq ""} { error "look is a chat's, not the account's: give -jid" }
+            set v [string trim [dict get $args -look]]
+            if {$v eq ""} {
+                dict unset style look
+            } elseif {$v ni {theirs default own}} {
+                error "the look is theirs, default or own, not \"$v\""
+            } elseif {$v eq "theirs" && [IsRoomJid $jid]} {
+                error "a room has no look of its own to take: theirs is for a one-to-one chat"
+            } else {
+                dict set style look $v
+            }
+        }
         # The picture's reference comes with its upload; until then the
         # wallpaper is what it was.
         if {$wallpaper ni {"" image}} {
@@ -1436,7 +1466,7 @@ tacky::type tacky_chatsync {
     # `encrypted`.
     method StyleView {style} {
         set v {}
-        foreach k {wallpaper accent dim blur color label} {
+        foreach k {wallpaper accent dim blur color label publish look} {
             if {[dict exists $style $k]} { dict set v $k [dict get $style $k] }
         }
         if {[dict exists $style image]} {
@@ -1570,7 +1600,7 @@ tacky::type tacky_chatsync {
                 set style [dict get $styles $jid]
                 set attrs {}
                 if {$jid ne ""} { lappend attrs -jid $jid }
-                foreach k {wallpaper accent dim blur color label} {
+                foreach k {wallpaper accent dim blur color label publish look} {
                     if {[dict exists $style $k]} { lappend attrs -$k [dict get $style $k] }
                 }
                 if {[dict exists $style image]} {
@@ -1605,8 +1635,16 @@ tacky::type tacky_chatsync {
             if {$jid ne "" && ![IsChatJid $jid]} continue
             if {[dict exists $remote $jid]} continue
             set style [ReadStyle $chatNode]
-            # The colour and the label are the account default's only.
-            if {$jid ne ""} { set style [dict remove $style color label] }
+            # The colour, the label and the publish flag are the account
+            # default's only, a look a chat's only (theirs not a room's).
+            if {$jid ne ""} {
+                set style [dict remove $style color label publish]
+                if {[dict getdef $style look ""] eq "theirs" && [IsRoomJid $jid]} {
+                    dict unset style look
+                }
+            } else {
+                dict unset style look
+            }
             if {[dict size $style]} { dict set remote $jid $style }
         }
         if {![string is entier -strict $ts] || $ts <= [$self stylesTs]} { return 0 }
@@ -1646,6 +1684,9 @@ tacky::type tacky_chatsync {
         if {[regexp {^#([0-9a-f]{3}|[0-9a-f]{6})$} $v]} { dict set style color $v }
         set v [LabelNorm [xsearch $chatNode -get @label]]
         if {$v ne "" && [string length $v] <= $MAX_LABEL} { dict set style label $v }
+        if {[xsearch $chatNode -get @publish] in {1 true}} { dict set style publish 1 }
+        set v [xsearch $chatNode -get @look]
+        if {$v in {theirs default own}} { dict set style look $v }
         set imgs [xsearch $chatNode image]
         if {[llength $imgs]} {
             set img [ReadImage [lindex $imgs 0]]
@@ -2120,6 +2161,11 @@ tacky::type tacky_chatsync {
 
     proc IsRoomKey {jid} {
         regexp {\?join$} $jid
+    }
+
+    # A room (room@service?join) or a room's private chat (room@service/nick).
+    proc IsRoomJid {id} {
+        expr {[string match {*\?join} $id] || [string first / $id] >= 0}
     }
 
     proc IsChatJid {id} {

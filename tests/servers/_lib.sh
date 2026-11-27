@@ -252,6 +252,11 @@ USERS=(
   # test_chatstyle.tcl: an account with two devices of its own that share
   # their chat styles.
   "stylea:styleapass"
+  # test_account_appearance.tcl: an account with two devices of its own
+  # (its accent, background, publish switch and per-chat looks) and the
+  # contact who sees, or does not see, its published appearance.
+  "appa:appapass"
+  "appb:appbpass"
   # test_mucsub.tcl: the rooms' owner and the subscriber.
   "mucsa:mucsapass"
   "mucsb:mucsbpass"
