@@ -531,6 +531,31 @@ test profilestyle-values-out-of-their-sets-are-left-out \
         list [c profilestyle get -jid alice@example.com] [c profilestyle get -jid bob@example.com]
     } -result {{} {accent #abcdef}}
 
+test profilestyle-types-are-an-allowlist \
+    {publish takes image/png, image/jpeg, image/webp and image/gif (any case) and refuses image/svg+xml or a type with parameters; a contact's svg wallpaper, or a type out of the list, reaches the host as type ""} \
+    {*}$ps_common -body {
+        set out {}
+        foreach t {image/png IMAGE/JPEG image/webp image/gif image/svg+xml image/x;anything image/avif} {
+            set code [catch {c profilestyle publish -acc $::ps_me -wallpaper $::ps_img -type $t} msg opts]
+            lappend out [expr {$code ? [lindex [dict get $opts -errorcode] 2] : "ok"}]
+        }
+        foreach t {image/svg+xml {image/jpeg; x=1} image/gif} {
+            c.conn feed [j message -from alice@example.com {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node $::ps_NODE {
+                        j item -id current {
+                            j style -ns $::ps_NODE -accent #abc {
+                                j wallpaper -id $::ps_h -type $t -bytes 9
+                            }
+                        }
+                    }
+                }
+            }]
+            lappend out [dict get [c profilestyle get -jid alice@example.com] wallpaper type]
+        }
+        set out
+    } -result {ok ok ok ok TYPE TYPE TYPE {} {} image/gif}
+
 test profilestyle-bytes-that-are-not-the-image-are-dropped \
     {a wallpaper answer whose SHA-1 is not the announced id stores nothing} \
     {*}$ps_common -body {

@@ -96,7 +96,9 @@ id `current`:
   reader's own.
 - `<wallpaper/>`, at most one: `id` the SHA-1 of the image's bytes in
   lower-case hex, the item id in the data node; `bytes`, `type`, `width`,
-  `height` as XEP-0084's `<info/>`, `type` an `image/*`.
+  `height` as XEP-0084's `<info/>`, `type` one of `image/png`,
+  `image/jpeg`, `image/webp`, `image/gif` (any other type, `image/svg+xml`
+  among them, is read as none and the host sniffs the bytes).
 - A `<style/>` with no accent, background or wallpaper is no style.
 
 The wallpaper's data node, `https://ns.another.im/profile-style/0#wallpaper`,

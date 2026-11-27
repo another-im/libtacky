@@ -138,6 +138,14 @@ tacky::type tacky_cover {
         expr {[dict exists $VisibleJids $jid] || $jid eq [$self Own]}
     }
 
+    # The image types taken for a picture, lower-case, parameters refused:
+    # PNG, JPEG, WebP and GIF, which every host draws as an image. Anything
+    # else (image/svg+xml, which can carry script) is "".
+    proc ImageType {v} {
+        set v [string tolower [string trim $v]]
+        expr {$v in {image/png image/jpeg image/webp image/gif} ? $v : ""}
+    }
+
     # ---- our own cover ----
 
     method publish {args} {
@@ -146,14 +154,15 @@ tacky::type tacky_cover {
         set command [dict get $opts -command]
         set onerror [tacky_onerror $client cover publish $command [dict get $opts -onerror]]
         set data [dict getdef $opts -data ""]
-        set mime [dict get $opts -type]
+        set given [dict get $opts -type]
         set bytes [string length $data]
         if {$data eq ""} {
             return -code error -errorcode {TACKY COVER EMPTY} "cover publish: -data is required"
         }
-        if {![string match image/* $mime]} {
+        set mime [ImageType $given]
+        if {$mime eq ""} {
             return -code error -errorcode {TACKY COVER TYPE} \
-                "cover publish: -type must be an image type, not \"$mime\""
+                "cover publish: -type must be image/png, image/jpeg, image/webp or image/gif, not \"$given\""
         }
         if {$bytes > $PublishMaxBytes} {
             jlog warn "cover publish: a $mime of $bytes bytes refused, over the $PublishMaxBytes-byte cap"
@@ -322,7 +331,7 @@ tacky::type tacky_cover {
                 if {![regexp {^[0-9]{1,9}$} [set $v]]} { set $v "" }
             }
             if {$bytes ne "" && $bytes > $MaxBytes} continue
-            if {![string match image/* $mime]} { set mime "" }
+            set mime [ImageType $mime]
             set picked [list $hash $mime $bytes $width $height]
             break
         }

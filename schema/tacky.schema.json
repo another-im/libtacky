@@ -6083,7 +6083,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "data": {"type": "base64", "required": true, "doc": "The image bytes."},
             "height": {"type": "int", "required": false, "doc": "Height in pixels."},
-            "type": {"type": "string", "required": false, "doc": "The image's MIME type (image/jpeg by default); anything but image/* is refused."},
+            "type": {"type": "string", "required": false, "doc": "The image's MIME type (image/jpeg by default): image/png, image/jpeg, image/webp or image/gif, anything else refused (since 1.3.0-rc7; any image/* before)."},
             "width": {"type": "int", "required": false, "doc": "Width in pixels."}
           },
           "reply": "string"
@@ -13006,7 +13006,7 @@
             "access": {"type": "string", "required": false, "doc": "public (everyone, the default) or private (only our devices; deprecated since 1.3.0-rc7: the account's look syncs sealed in chatstyle-0, and a host withdraws a private style)."},
             "background": {"type": "string", "required": false, "doc": "Since 1.3.0-rc7. pattern, plain, image or none; empty drops it. image needs a wallpaper (given or kept), else refused (errorcode {TACKY PROFILESTYLE BACKGROUND}); a wallpaper removed takes an image background with it."},
             "height": {"type": "int", "required": false, "doc": "The wallpaper's height in pixels."},
-            "type": {"type": "string", "required": false, "doc": "The wallpaper's MIME type (image/jpeg by default); anything but image/* is refused."},
+            "type": {"type": "string", "required": false, "doc": "The wallpaper's MIME type (image/jpeg by default): image/png, image/jpeg, image/webp or image/gif, anything else refused (since 1.3.0-rc7; any image/* before)."},
             "wallpaper": {"type": "base64", "required": false, "doc": "New wallpaper bytes; empty removes the wallpaper."},
             "width": {"type": "int", "required": false, "doc": "The wallpaper's width in pixels."}
           },
