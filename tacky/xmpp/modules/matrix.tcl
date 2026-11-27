@@ -743,12 +743,33 @@ tacky::type tacky_matrix {
                 $self Put megolm_out/$room $o
             }
         }
+        # The members asked again now, once for a burst of presences (a
+        # join's roster, a mass leave), so the room's member list follows a
+        # join or leave at once (TakeRoomInfo -> MembersMoved emits
+        # <Members>), not only at our next send (MG-DV: a Matrix user who
+        # joined was missing from the list until then).
+        if {$Live && ![dict exists $MembersDue $room]} {
+            dict set MembersDue $room 1
+            $self Later RefreshMembers [Bare $jid] $room
+        }
+    }
+
+    # room id -> 1 while a members refresh is due (OnRoomPresence)
+    variable MembersDue {}
+
+    method RefreshMembers {chat room} {
+        dict unset MembersDue $room
+        # Asked already since the presence (a send's Plan): nothing more.
+        if {!$Live || [dict exists $Fresh $room] || [dict exists $InfoOut $chat]} return
+        $self RoomInfo $chat [myproc Ignore]
     }
 
     method OnDisconnect {args} {
         set Live 0
         set Resumed 0
         set SendBusy [dict create]
+        set InfoOut {}
+        set MembersDue {}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
     }
 
@@ -2397,11 +2418,16 @@ tacky::type tacky_matrix {
     # The room of CHAT, asked of the gateway; CMD hears {ok ROOM} | {missing}
     # | {error TEXT}.
     method RoomInfo {chat cmd} {
+        dict incr InfoOut [Bare $chat]
         $self Iq get [Bare $chat] [j room-info -ns $::tacky::xmpp::client::matrix::NS] \
             [mymethod OnRoomInfo $chat $cmd]
     }
+    # bare chat -> <room-info/> iqs of it awaiting their answer
+    variable InfoOut {}
 
     method OnRoomInfo {chat cmd verdict answer} {
+        set b [Bare $chat]
+        if {[dict getdef $InfoOut $b 0] > 1} { dict incr InfoOut $b -1 } else { dict unset InfoOut $b }
         if {$verdict ne "ok"} {
             if {[lindex $answer 0] eq "item-not-found"} {
                 {*}$cmd missing
