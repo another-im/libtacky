@@ -802,7 +802,7 @@ tacky::type tacky_file {
         if {[$self OwnService $from]} { return 1 }
         set subscribed [expr {$mutual ? {both} : {to from both}}]
         set bare [jid norm [jid bare $from]]
-        set me [jid norm [jid bare [$client cget -jid]]]
+        set me [$client bare]
         if {$bare eq $me} { return 1 }
         if {[$self IsRoom $bare]} {
             set bare [$self RoomSenderJid $from $occId]

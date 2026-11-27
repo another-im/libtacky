@@ -55,6 +55,9 @@ tacky::type omemo_test_client {
     # -store shares a store between two clients (a "restart").
     option -store -default "" -readonly yes
 
+    # tacky_client's own bare JID.
+    method bare {} { jid norm [jid bare $options(-jid)] }
+
     constructor args {
         $self configurelist $args
         array set PubsubHandlers {}

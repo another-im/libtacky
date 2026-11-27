@@ -1439,7 +1439,7 @@ tacky::type tacky_omemo {
         }
         # Known before the stream binds, so an offline account answers the
         # introspection methods; only a test client has no jid.
-        catch {set accountJid [jid norm [jid bare [$client cget -jid]]]}
+        catch {set accountJid [$client bare]}
 
         # Without the ratchet nothing is registered: the +notify feature would
         # tell every contact this client reads OMEMO. The module stays, since
@@ -1885,7 +1885,7 @@ tacky::type tacky_omemo {
         if {$Connected} { $self OnDisconnect }
         set Connected 1
         set Retired 0
-        set accountJid [jid norm [jid bare [$client cget -jid]]]
+        set accountJid [$client bare]
         # An anonymous account (account add -anonymous, since 1.3.0-rc1)
         # is a guest's session: no identity is made and no device
         # published, and every chat goes in the clear (IsEnabled).
@@ -7949,7 +7949,7 @@ tacky::type tacky_omemo {
         if {[jid resource $peerJid] ne ""} {
             set bare [jid bare $peerJid]
             if {[$self IsRoom $bare]} { return 0 }
-            if {[jid norm $bare] ne [jid norm [jid bare [$client cget -jid]]]
+            if {[jid norm $bare] ne [$client bare]
                     && ![catch {$client roster itemOf $bare} item] && $item eq ""} { return 0 }
         }
         set v [$self ExplicitChoice $peerJid]

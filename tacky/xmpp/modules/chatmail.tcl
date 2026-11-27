@@ -252,8 +252,6 @@ tacky::type tacky_chatmail {
         return $node
     }
 
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
-
     # ================================================================ gateways
 
     method IsGateway {domain} {
@@ -267,7 +265,7 @@ tacky::type tacky_chatmail {
         if {[dict getdef $Gw $domain ""] ne ""} return
         # Only a service of our own server's domain is asked by itself;
         # others come from the server's items.
-        set mine [jid domain [$self Me]]
+        set mine [jid domain [$client bare]]
         if {$domain ne $mine && ![string match *.$mine $domain]} {
             dict set Gw $domain 0
             return
@@ -308,7 +306,7 @@ tacky::type tacky_chatmail {
     }
     method OwnStanza {stanza} {
         set from [xsearch $stanza -get @from]
-        expr {$from ne "" && ![catch {jid norm [jid bare $from]} f] && $f eq [$self Me]}
+        expr {$from ne "" && ![catch {jid norm [jid bare $from]} f] && $f eq [$client bare]}
     }
 
     method IsMailChat {chat} {
@@ -323,7 +321,7 @@ tacky::type tacky_chatmail {
 
     method OnReady {args} {
         set Live 1
-        set mine [jid domain [$self Me]]
+        set mine [jid domain [$client bare]]
         # The usual name of the domain's gateway, asked at once.
         $self Disco delta.$mine
         $self Prune
@@ -442,7 +440,7 @@ tacky::type tacky_chatmail {
         if {[$self OwnStanza $stanza]} return
         if {[xsearch $mail encrypted -get node] ne ""} return
         set from [string tolower [xsearch $mail -get @from]]
-        if {$from eq "" || $from eq [$self Me]} return
+        if {$from eq "" || $from eq [$client bare]} return
         set h [OuterHeaders $mail]
         set date [RfcTime [xsearch $mail -get @date]]
         set ac [expr {[dict exists $h autocrypt] ? [::tacky::xmpp::chatmail::autocrypt parse [dict get $h autocrypt]] : ""}]
@@ -479,8 +477,8 @@ tacky::type tacky_chatmail {
             # The account's certificate answers apply when the backend knows
             # the account; a bare client (a test's) fetches under the
             # installation's.
-            set acc [list -acc [$self Me]]
-            if {[catch {[$client cget -owner] account get -acc [$self Me]}]} { set acc {} }
+            set acc [list -acc [$client bare]]
+            if {[catch {[$client cget -owner] account get -acc [$client bare]}]} { set acc {} }
             if {[catch {[$client cget -owner] http download -id $id -url $url -max_bytes $max \
                     {*}$acc -command [mymethod OnFetched $url] -onerror [mymethod OnFetchFailed $url]} err]} {
                 $self OnFetchFailed $url $err
@@ -609,7 +607,7 @@ tacky::type tacky_chatmail {
         set mail [MailNode $stanza]
         set own [$self OwnStanza $stanza]
         set sender [string tolower [xsearch $mail -get @from]]
-        if {$own} { set sender [$self Me] }
+        if {$own} { set sender [$client bare] }
         if {!$Crypto} { return [$self Unreadable $stanza "OpenPGP is not in this build"] }
         set sec ""
         catch {set sec [$client ox secret]}
@@ -631,7 +629,7 @@ tacky::type tacky_chatmail {
         # else the sender's verified and Autocrypt keys, the mail's own
         # Autocrypt key for a first contact; the inner From the sender's.
         set a [list -sender $sender -own $own]
-        if {$own || $sender eq [$self Me]} {
+        if {$own || $sender eq [$client bare]} {
             lappend a -self [$client ox public]
         } else {
             lappend a -peer [$self Peer $sender]
@@ -645,7 +643,7 @@ tacky::type tacky_chatmail {
             return [$self Unreadable $stanza "the message could not be read"]
         }
         # A stored key that is no key (the binding's `skipped`) goes.
-        if {!$own && $sender ne [$self Me]} {
+        if {!$own && $sender ne [$client bare]} {
             foreach k [dict get $o skipped] { $self DropKey $sender $k }
         }
         set r [dict get $o read]
@@ -740,13 +738,13 @@ tacky::type tacky_chatmail {
             set gh [::tacky::xmpp::chatmail::autocrypt parse $g]
             if {$gh eq ""} continue
             set a [dict get $gh addr]
-            if {$a eq [$self Me] || $a eq $sender || $a ni $rcpts} continue
+            if {$a eq [$client bare] || $a eq $sender || $a ni $rcpts} continue
             if {[catch {::tacky::crypto::openpgp fingerprint [dict get $gh keydata]}]} continue
             $self SavePeer $a [::tacky::xmpp::chatmail::autocrypt gossip [$self Peer $a] $gh $date $now]
         }
         foreach v [expr {$authorized ? [dict get $r vcards] : {}}] {
             set a [dict get $v email]
-            if {$a eq "" || [dict get $v key] eq "" || $a eq [$self Me]} continue
+            if {$a eq "" || [dict get $v key] eq "" || $a eq [$client bare]} continue
             if {[catch {::tacky::crypto::openpgp fingerprint [dict get $v key]}]} continue
             set pst [$self Peer $a]
             if {[dict get $pst public_key] eq "" && [dict get $pst verified_key] eq ""} {
@@ -879,7 +877,7 @@ tacky::type tacky_chatmail {
         if {![string match pgp:* $fp]} { return 1 }
         set fpr [string range $fp 4 end]
         set addr [$self AddrOf $fromJid]
-        if {$addr eq "" || [Bare $fromJid] eq [$self Me]} {
+        if {$addr eq "" || [Bare $fromJid] eq [$client bare]} {
             return [expr {$fpr ne [$client ox fingerprint]}]
         }
         set st [$self Peer $addr]
@@ -921,7 +919,7 @@ tacky::type tacky_chatmail {
         set changedAt [dict getdef $g changed_at 0]
         if {$first || $date >= $changedAt} {
             set res [::tacky::xmpp::chatmail::groups apply $members $h $sender \
-                [dict get $r to] [$self Me] $first]
+                [dict get $r to] [$client bare] $first]
             set members [dict get $res members]
             set changes [dict get $res changes]
             if {[llength $changes] || $first} { set changedAt [expr {max($changedAt, $date)}] }
@@ -939,7 +937,7 @@ tacky::type tacky_chatmail {
         if {$domain eq ""} return
         set room $gid@$domain
         if {$changed} {
-            set me [$self Me]
+            set me [$client bare]
             $self Hint $room [j members -ns $::tacky::xmpp::client::chatmail::NS {
                 foreach m [dict get $res members] {
                     if {$m eq $me} continue
@@ -1006,7 +1004,7 @@ tacky::type tacky_chatmail {
         set gossipOk 0
         foreach g [dict get $r gossip] {
             set gh [::tacky::xmpp::chatmail::autocrypt parse $g]
-            if {$gh ne "" && [dict get $gh addr] eq [$self Me]
+            if {$gh ne "" && [dict get $gh addr] eq [$client bare]
                     && ![catch {::tacky::crypto::openpgp fingerprint [dict get $gh keydata]} f]
                     && [string toupper $f] eq [$client ox fingerprint]} { set gossipOk 1 }
         }
@@ -1079,7 +1077,7 @@ tacky::type tacky_chatmail {
                 set gid [dict getdef [dict get $r group] id ""]
                 if {$j eq "" || [dict get $j step] ne "auth-sent" || [dict getdef $j gid ""] eq ""
                         || [string tolower [dict get $j gid]] ne [string tolower $gid]
-                        || [dict getdef [dict get $r group] member_added ""] ne [$self Me]
+                        || [dict getdef [dict get $r group] member_added ""] ne [$client bare]
                         || $signer ne [dict get $j fpr]} return
                 $self JoinDone $sender $j
             }
@@ -1114,10 +1112,10 @@ tacky::type tacky_chatmail {
     # A SecureJoin step mail, encrypted to KEY (and us), its recipient's key
     # gossiped (chatmail core ignores a step without it).
     method SendStep {addr hdrs key} {
-        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$self Me]]]
-        set opts [dict create from [dict create addr [$self Me]] to [list $addr] msgid $msgid \
+        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]]]
+        set opts [dict create from [dict create addr [$client bare]] to [list $addr] msgid $msgid \
             text [::tacky::xmpp::chatmail::securejoin body [lindex $hdrs 1]] securejoin $hdrs \
-            autocrypt [::tacky::xmpp::chatmail::autocrypt header [$self Me] [$client ox public]] \
+            autocrypt [::tacky::xmpp::chatmail::autocrypt header [$client bare] [$client ox public]] \
             gossip [list [::tacky::xmpp::chatmail::autocrypt header $addr $key nopreference]]]
         set c [::tacky::xmpp::chatmail compose $opts]
         if {[catch {::tacky::crypto::openpgp encrypt [dict get $c message] -to [list $key [$client ox public]] \
@@ -1156,7 +1154,7 @@ tacky::type tacky_chatmail {
         set auth [::tacky::xmpp::chatmail::securejoin token]
         set expires [expr {[tacky::clock seconds] + $::tacky::xmpp::client::chatmail::INVITE_TTL}]
         $self Put invite/$inv [dict create auth $auth gid $gid group $gname expires $expires]
-        set me [$self Me]
+        set me [$client bare]
         set name [jid username $me]
         set ca [list -fpr $fpr -addr $me -name $name -inv $inv -auth $auth]
         if {$gid ne ""} { lappend ca -group $gname -gid $gid }
@@ -1182,7 +1180,7 @@ tacky::type tacky_chatmail {
                 "this invite needs a newer SecureJoin than this version speaks"
         }
         set addr [dict get $c addr]
-        if {$addr eq [$self Me]} { error "chatmail join: that is our own invite" }
+        if {$addr eq [$client bare]} { error "chatmail join: that is our own invite" }
         set domain ""
         foreach d [$self Gateways] { set domain $d; break }
         if {$domain eq ""} {
@@ -1198,7 +1196,7 @@ tacky::type tacky_chatmail {
         set body [::tacky::xmpp::chatmail::mime entity -type multipart/mixed -parts [list \
             [::tacky::xmpp::chatmail::mime entity -type text/plain -body "Secure-Join: $kind-request"]]]
         set to [JidOf $addr $domain]
-        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$self Me]]]
+        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]]]
         $client write [j message -to $to -type chat -id $msgid {
             j mail -ns $::tacky::xmpp::client::chatmail::NS -id $msgid {
                 j to -body $addr
@@ -1225,7 +1223,7 @@ tacky::type tacky_chatmail {
         set addr [$self AddrOf $chat]
         if {$addr ne ""} { return [list [list $addr] ""] }
         set gid [$self GidOf $chat]
-        set me [$self Me]
+        set me [$client bare]
         set members [lsearch -all -inline -not -exact [dict getdef [$self Group $gid] members {}] $me]
         list $members [$self GroupId $gid]
     }
@@ -1276,7 +1274,7 @@ tacky::type tacky_chatmail {
     method NewMsgid {chat} {
         set gid [$self GidOf $chat]
         if {$gid ne ""} { set gid [$self GroupId $gid] }
-        ::tacky::xmpp::chatmail::groups msgid [jid domain [$self Me]] $gid
+        ::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]] $gid
     }
 
     method Send {args} {
@@ -1452,7 +1450,7 @@ tacky::type tacky_chatmail {
             return
         }
         lassign [$self KeysOf $to] keys missing
-        set me [$self Me]
+        set me [$client bare]
         # A group: a member of our own domain without a key (a plain XMPP
         # client) does not block the send. The gateway never mails an
         # own-domain address of a group send; it hands the member the
@@ -1559,7 +1557,7 @@ tacky::type tacky_chatmail {
 
     # Our own avatar: {hash bytes} now, {"" ""} for none.
     method OwnAvatar {} {
-        set me [$self Me]
+        set me [$client bare]
         if {[catch {$client avatar metadata -jid $me} meta] || ![dict exists $meta hash]
                 || [dict get $meta hash] eq ""} { return [list "" ""] }
         set hash [dict get $meta hash]
@@ -1749,7 +1747,7 @@ tacky::type tacky_chatmail {
             if {$a ne ""} { lappend members $a }
         }
         set gid [::tacky::xmpp::chatmail::groups newId]
-        set me [$self Me]
+        set me [$client bare]
         $self PutGroup $gid [dict create name $name members [lsort -unique [list $me {*}$members]]]
         set room $gid@$domain
         $self Hint $room [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
@@ -1772,7 +1770,7 @@ tacky::type tacky_chatmail {
         foreach d [$self Gateways] { set domain $d; break }
         if {$domain eq ""} return
         set job [dict create kind member chat $gid@$domain msgid [::tacky::xmpp::chatmail::groups msgid \
-            [jid domain [$self Me]] $gid] text "Member $addr added." member_added $addr]
+            [jid domain [$client bare]] $gid] text "Member $addr added." member_added $addr]
         if {$sj} {
             # SecureJoin's vg-member-added rides on the member-added mail
             # itself (older chatmail cores look for the step's header).
@@ -1803,7 +1801,7 @@ tacky::type tacky_chatmail {
         # The mail goes to everyone, the removed member included, then the
         # list shrinks.
         $self Deliver [dict create kind member chat $room msgid [::tacky::xmpp::chatmail::groups msgid \
-            [jid domain [$self Me]] $gid] text "Member $a removed." member_removed $a]
+            [jid domain [$client bare]] $gid] text "Member $a removed." member_removed $a]
         set g [$self Group $gid]
         dict set g members [lsearch -all -inline -not -exact [dict getdef $g members {}] $a]
         $self PutGroup $gid $g
@@ -1827,7 +1825,7 @@ tacky::type tacky_chatmail {
         set room [Bare [dict get $args -room]]
         $self Hint $room [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
         $self Deliver [dict create kind member chat $room msgid [::tacky::xmpp::chatmail::groups msgid \
-            [jid domain [$self Me]] $gid] text "Group name changed from \"$old\" to \"$name\"." \
+            [jid domain [$client bare]] $gid] text "Group name changed from \"$old\" to \"$name\"." \
             name_changed $old]
         return
     }
@@ -1842,7 +1840,7 @@ tacky::type tacky_chatmail {
         set gid [$self GroupId $gid]
         set room [Bare [dict get $args -room]]
         set path [dict getdef $args -path ""]
-        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$self Me]] $gid]
+        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]] $gid]
         if {$path eq ""} {
             $self Hint $room [j avatar -ns $::tacky::xmpp::client::chatmail::NS]
             $self Deliver [dict create kind member chat $room msgid $msgid \

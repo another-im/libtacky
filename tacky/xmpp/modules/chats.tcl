@@ -249,7 +249,7 @@ tacky::type tacky_chats {
                 "not allowed: a room's private chat has no pins for everyone"
         }
         set bare [jid norm [jid bare $chat]]
-        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} return
+        if {$bare eq [$client bare]} return
         if {[catch {$client roster subscription -jid $bare} sub] || $sub ne "both"} {
             return -code error -errorcode {CHATS NOT_ALLOWED} \
                 "not allowed: $bare and this account have no mutual subscription"
@@ -302,7 +302,7 @@ tacky::type tacky_chats {
             regsub {\?join$} $chat {} room
             return [$client muc my_nick -jid $room]
         }
-        jid norm [jid bare [$client cget -jid]]
+        $client bare
     }
 
     proc History {msgNode} {

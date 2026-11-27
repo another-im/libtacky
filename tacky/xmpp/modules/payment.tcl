@@ -487,7 +487,7 @@ tacky::type tacky_payment {
         set id [dict getdef $attrs id ""]
         set from [dict getdef $attrs from ""]
         set fromBare [expr {$from eq "" ? "" : [jid norm [jid bare $from]]}]
-        set ours [jid norm [jid bare [$client cget -jid]]]
+        set ours [$client bare]
         foreach s [lreverse $Sent] {
             lassign $s skind sid sto sstanza
             if {$skind ne $kind} continue

@@ -1013,7 +1013,7 @@ tacky::type tacky_chatlist {
         dict set entry kind $kind
         dict set entry encrypted_possible $encPossible
         dict set entry self [expr {!$isRoomEntry &&
-            $chatJid eq [jid norm [jid bare [$client cget -jid]]]}]
+            $chatJid eq [$client bare]}]
         # XEP-0503: the space the room's disco#info names (muc SpaceOf).
         if {$isRoomEntry && ![catch {$client muc SpaceOf [regsub {\?join$} $chatJid {}]} sp]
                 && $sp ne ""} {

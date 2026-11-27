@@ -655,7 +655,7 @@ tacky::type tacky_roster {
     # The nick we go by: our published PEP nick, else our vCard NICKNAME,
     # else "".
     method OwnNick {} {
-        set own [jid norm [jid bare [$client cget -jid]]]
+        set own [$client bare]
         if {[catch {$client nick get -jid $own} nick]} { set nick "" }
         if {[string trim $nick] eq "" && [catch {$client vcard nick} nick]} { set nick "" }
         string trim $nick

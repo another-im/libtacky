@@ -2466,7 +2466,7 @@ tacky::type tacky_groupcall {
 
     method Admit {room jids} {
         if {![info exists Calls($room)]} return
-        set me [jid norm [jid bare [$client cget -jid]]]
+        set me [$client bare]
         set as [$self AdmitAs $room]
         foreach bare $jids {
             if {![jid valid $bare]} continue

@@ -460,22 +460,10 @@ tacky::type tacky_presence {
 
     # -- the call tier's copy (the header's "The two-tier store") ----------
 
-    # accounts.db and the account's id in it, or {} where there is none (a
-    # one-tier host, a test's client, a component).
-    method CallStore {} {
-        set cs ""
-        catch {set cs [$client cget -call-store]}
-        if {$cs eq ""} { return {} }
-        set acc ""
-        catch {set acc [::tacky::callinbox::call_account $cs [$client cget -jid]]}
-        if {$acc eq ""} { return {} }
-        list $cs $acc
-    }
-
     # The construction's read of the copy: taken where it is, written out
     # from the settings where it is not (a full client of an older store).
     method AdoptCallCopy {} {
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         set copy ""
         if {[catch {$cs module_get_text $acc presence $CALL_KEY} copy]} {
@@ -503,7 +491,7 @@ tacky::type tacky_presence {
     # Write the copy where it moved: the own presence as `set` left it and
     # the status our presence carries.
     method KeepCallCopy {} {
-        lassign [$self CallStore] cs acc
+        lassign [::tacky::callinbox::client_store $client] cs acc
         if {$cs eq ""} return
         set copy [list 1 [dict get $Own show] [dict get $Own status] \
             [dict get $Own priority] [dict get $Own follow_mood] [$self StatusSent]]
@@ -713,7 +701,7 @@ tacky::type tacky_presence {
     # Our own bare JID, a roster item of any subscription, or a room the
     # muc module knows.
     method Vouched {bare} {
-        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} { return 1 }
+        if {$bare eq [$client bare]} { return 1 }
         if {![catch {$client roster subscription -jid $bare} sub] && $sub ne ""} { return 1 }
         if {![catch {$client muc IsKnown $bare} known] && $known} { return 1 }
         return 0
@@ -823,7 +811,7 @@ tacky::type tacky_presence {
             # can address a presence to us.
             if {[llength [xsearch $stanza x -ns vcard-temp:x:update]]
                     && ![$client muc IsKnown $bare]
-                    && ($bare eq [jid norm [jid bare [$client cget -jid]]]
+                    && ($bare eq [$client bare]
                         || [$client roster subscription -jid $bare] in {to from both})} {
                 $client avatar OnVCardPresence $bare $stanza
                 # A moved hash: a profile held from vcard-temp is asked again.

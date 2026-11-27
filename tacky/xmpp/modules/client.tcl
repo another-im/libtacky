@@ -970,6 +970,10 @@ tacky::type tacky_client {
 
     method store {} { return $store }
 
+    # Our own bare JID, normalised; read per call (an anonymous account's
+    # -jid changes at bind, BoundJid).
+    method bare {} { jid norm [jid bare $options(-jid)] }
+
     # The storage account id for this client's bare JID, created on first use.
     # The store owns the mapping; nothing in Tcl invents an id.
     method account_id {} {

@@ -692,7 +692,7 @@ tacky::type tacky_otr {
         if {[string match {*\?join} $jid]} { return muc }
         if {[catch {jid explode $jid e}]} { return bare_jid }
         set bare [jid norm [jid bare $jid]]
-        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} { return self }
+        if {$bare eq [$client bare]} { return self }
         if {![catch {$client muc is_joined -jid $bare} joined] && $joined} { return muc }
         if {![catch {$client message IsKnownRoom $bare} known] && $known} { return muc }
         if {[jid resource $jid] eq ""} { return bare_jid }

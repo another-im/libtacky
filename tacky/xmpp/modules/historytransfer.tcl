@@ -192,13 +192,11 @@ tacky::type tacky_historytransfer {
         return $h
     }
 
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
-
     # Whether $from is another device of this account: a full JID under our
     # bare JID that is not this session's.
     method IsOwnDevice {from} {
         if {$from eq "" || [catch {jid norm $from} full]} { return 0 }
-        if {[string first / $full] < 0 || [jid bare $full] ne [$self Me]} { return 0 }
+        if {[string first / $full] < 0 || [jid bare $full] ne [$client bare]} { return 0 }
         if {![catch {jid norm [$client cget -jid]} mine] && $mine eq $full} { return 0 }
         return 1
     }
@@ -377,7 +375,7 @@ tacky::type tacky_historytransfer {
         array set opts {-command "" -onerror ""}
         array set opts $args
         set out {}
-        set me [$self Me]
+        set me [$client bare]
         set mine ""
         catch {set mine [jid resource [$client cget -jid]]}
         dict for {res entry} [$client presence resources -jid $me] {
@@ -695,7 +693,7 @@ tacky::type tacky_historytransfer {
     }
 
     method ExportStep {} {
-        set me [$self Me]
+        set me [$client bare]
         set page [$client message messagestore transferRows [dict get $In cursor] $PAGE_ROWS]
         set rows [dict get $page rows]
         set buffer [dict get $In buffer]
@@ -1042,7 +1040,7 @@ tacky::type tacky_historytransfer {
 
     method FileDownload {id url path command onerror} {
         [$client cget -owner] http download -id $id -url $url -path $path \
-            -max_bytes $PART_MAX -acc [$self Me] -command $command -onerror $onerror
+            -max_bytes $PART_MAX -acc [$client bare] -command $command -onerror $onerror
     }
 
     method OnPartError {sid i why} {
@@ -1124,7 +1122,7 @@ tacky::type tacky_historytransfer {
     # A page of a part's records into the store, the rest at the next turn.
     method Import {sid records} {
         if {$Out eq "" || [dict get $Out sid] ne $sid || [dict get $Out state] ne "fetching"} return
-        set me [$self Me]
+        set me [$client bare]
         set page [lrange $records 0 [expr {$PAGE_ROWS - 1}]]
         set records [lrange $records $PAGE_ROWS end]
         set count 0

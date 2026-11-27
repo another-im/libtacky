@@ -119,7 +119,7 @@ tacky::type tacky_pep_expiry {
         # (another device's publish): what we published is no longer
         # there to clear (interop issue 1, M25: it stayed pending until
         # the next sign-in).
-        if {$jid eq [$self Me]} {
+        if {$jid eq [$client bare]} {
             set pending [$self Pending]
             # One already past is the expiry itself, which Fire and
             # OnOwnInfo clear on the server.
@@ -147,12 +147,10 @@ tacky::type tacky_pep_expiry {
         if {$options(-onexpire) ne ""} {
             {*}$options(-onexpire) $jid $us
         }
-        if {$jid eq [$self Me] && [$self Pending] == $us} {
+        if {$jid eq [$client bare] && [$self Pending] == $us} {
             $self ClearOnServer
         }
     }
-
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
 
     method Key {} { return $options(-name)_expiry_pending }
 
@@ -184,7 +182,7 @@ tacky::type tacky_pep_expiry {
     method ClearOnServer {} {
         if {[catch {$client conn state} st] || $st ne "connected"} return
         set pending [$self Pending]
-        $client iq request -type get -to [$self Me] -payload [j pubsub \
+        $client iq request -type get -to [$client bare] -payload [j pubsub \
             -ns http://jabber.org/protocol/pubsub [list j items -node $options(-ns) -max_items 1]] \
             -command [mymethod OnFetched $pending]
     }

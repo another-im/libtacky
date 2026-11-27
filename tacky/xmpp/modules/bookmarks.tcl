@@ -504,13 +504,12 @@ tacky::type tacky_bookmarks {
 
     method S {} { $client store }
     method A {} { $client account_id }
-    method Own {} { jid norm [jid bare [$client cget -jid]] }
 
     # Every bookmark as {jid name autojoin nick password extensions}, in
     # JID order.
     method Rows {} {
         set out {}
-        foreach {id payload} [[$self S] pep_items [$self A] [$self Own] $NODE] {
+        foreach {id payload} [[$self S] pep_items [$self A] [$client bare] $NODE] {
             lappend out [BookmarkFromPayload $payload]
         }
         return $out
@@ -518,7 +517,7 @@ tacky::type tacky_bookmarks {
 
     # One bookmark, or "".
     method Row {jid} {
-        set payload [[$self S] pep_item [$self A] [$self Own] $NODE $jid]
+        set payload [[$self S] pep_item [$self A] [$client bare] $NODE $jid]
         if {$payload eq ""} { return "" }
         return [BookmarkFromPayload $payload]
     }
@@ -529,12 +528,12 @@ tacky::type tacky_bookmarks {
     }
 
     method PutOp {bm} {
-        ::tacky::core::storage::op_pep_put [$self A] [$self Own] $NODE [dict get $bm jid] \
+        ::tacky::core::storage::op_pep_put [$self A] [$client bare] $NODE [dict get $bm jid] \
             [encoding convertto utf-8 $bm]
     }
     method Put {bm} { [$self S] commit [list [$self PutOp $bm]] }
     method Delete {jid} {
-        [$self S] commit [list [::tacky::core::storage::op_pep_remove [$self A] [$self Own] $NODE $jid]]
+        [$self S] commit [list [::tacky::core::storage::op_pep_remove [$self A] [$client bare] $NODE $jid]]
     }
 
     # Request all bookmarks from server
@@ -1177,7 +1176,7 @@ tacky::type tacky_bookmarks {
                 dict set fetched $jid [$self PutOp [dict get $before $jid]]
             }
         }
-        set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$client bare] $NODE]]
         lappend ops {*}[dict values $fetched]
         [$self S] commit $ops
 
@@ -1305,7 +1304,7 @@ tacky::type tacky_bookmarks {
                 lappend gone [dict get $row jid]
             }
         }
-        [$self S] commit [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE] {*}$kept]
+        [$self S] commit [list [::tacky::core::storage::op_pep_clear [$self A] [$client bare] $NODE] {*}$kept]
         $client emit bookmarks <Changed> -action clear
         foreach jid $gone { $self LeaveIfJoined $jid }
     }
@@ -1668,7 +1667,7 @@ tacky::type tacky_bookmarks {
                 dict set rows $jid $local
             }
         }
-        set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$client bare] $NODE]]
         foreach row [dict values $rows] { lappend ops [$self PutOp $row] }
         [$self S] commit $ops
         set LegacyKept $kept

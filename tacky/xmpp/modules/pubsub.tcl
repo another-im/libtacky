@@ -243,7 +243,7 @@ tacky::type tacky_pubsub {
         # this account subscribed to (the generic client below).
         if {[llength $generic]} {
             set gfrom [xsearch $stanza -get @from]
-            if {$gfrom eq ""} { set gfrom [$self Own] }
+            if {$gfrom eq ""} { set gfrom [$client bare] }
             set taken {}
             if {[jid valid $gfrom] && [jid resource $gfrom] eq ""} {
                 foreach {node event} $generic {
@@ -272,7 +272,7 @@ tacky::type tacky_pubsub {
             return 1
         }
         if {$from eq ""} {
-            set from [jid norm [jid bare [$client cget -jid]]]
+            set from [$client bare]
             dict set stanza attrs from $from
         }
         foreach {node event} $parts {
@@ -855,12 +855,10 @@ tacky::type tacky_pubsub {
     variable SubsLoaded 0
     variable KindHandlers {}
 
-    method Own {} { jid norm [jid bare [$client cget -jid]] }
-
     # A host's -jid, or our own bare JID; refused when it is not a JID.
     method ServiceOf {who args} {
         set service [string trim [dict getdef $args -jid ""]]
-        if {$service eq ""} { return [$self Own] }
+        if {$service eq ""} { return [$client bare] }
         if {![jid valid $service] || [jid resource $service] ne ""} {
             error "pubsub $who: not a bare JID: \"$service\""
         }
@@ -1102,7 +1100,7 @@ tacky::type tacky_pubsub {
     # For the modules too: subscribe our bare JID, kept as $kind once the
     # service says subscribed or pending.
     method Subscribe {service node kind command onerror} {
-        set me [$self Own]
+        set me [$client bare]
         $self Ask set $service [j pubsub -ns $NS { j subscribe -node $node -jid $me }] \
             "Could not subscribe to $node on $service" \
             [mymethod Subscribed $service $node $kind] $command $onerror
@@ -1134,7 +1132,7 @@ tacky::type tacky_pubsub {
     }
 
     method Unsubscribe {service node subid command onerror} {
-        set me [$self Own]
+        set me [$client bare]
         set attrs [list -node $node -jid $me]
         if {$subid ne ""} { lappend attrs -subid $subid }
         $client iq request -type set -to $service \
@@ -1169,7 +1167,7 @@ tacky::type tacky_pubsub {
     }
 
     method OnSubscriptions {service only stanza} {
-        set me [$self Own]
+        set me [$client bare]
         set out {}
         set held {}
         foreach s [xsearch $stanza pubsub subscriptions subscription] {
@@ -1329,7 +1327,7 @@ tacky::type tacky_pubsub {
         set attrs [expr {$id eq "" ? {} : [list -id $id]}]
         set item [j item {*}$attrs { j #as-is $payload }]
         set then [mymethod OnPublished $service $node $id $command $onerror]
-        if {[jid norm $service] eq [$self Own]} {
+        if {[jid norm $service] eq [$client bare]} {
             $self publishItem $node $item $pubOptions $then
         } else {
             $self SendPublishTo $service $node $item $pubOptions $then

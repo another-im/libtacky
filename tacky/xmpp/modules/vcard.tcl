@@ -1225,7 +1225,7 @@ tacky::type tacky_vcard {
     # Our vcard-temp as now held goes to the store, the profile's half.
     method KeepOwnTemp {} {
         if {$CachedVCard eq ""} return
-        set own [$self Own]
+        set own [$client bare]
         set before [$self Fields $own]
         $self Keep $own temp $CachedVCard
         $self Announce $own $before
@@ -1257,8 +1257,6 @@ tacky::type tacky_vcard {
     }
 
     # -- the profile (XEP-0292 + XEP-0054) ------------------------------------
-
-    method Own {} { jid norm [jid bare [$client cget -jid]] }
 
     # The stored copy of $jid's card, a node or "": $what v4 (the vCard4
     # item) or temp (the vcard-temp).
@@ -1297,12 +1295,12 @@ tacky::type tacky_vcard {
     # Who may read our vCard4 item, as last chosen or read off the node:
     # contacts, public, or "" when not known.
     method Access {} {
-        [$client store] pep_item_text [$client account_id] [$self Own] $NODE4 access
+        [$client store] pep_item_text [$client account_id] [$client bare] $NODE4 access
     }
 
     method KeepAccess {access} {
         [$client store] commit [list [::tacky::core::storage::op_pep_put \
-            [$client account_id] [$self Own] $NODE4 access [encoding convertto utf-8 $access]]]
+            [$client account_id] [$client bare] $NODE4 access [encoding convertto utf-8 $access]]]
     }
 
     # $jid's profile fields, both stored cards merged (vcardmap merge).
@@ -1316,7 +1314,7 @@ tacky::type tacky_vcard {
         dict set p jid $jid
         dict set p fetched $fetched
         dict set p updated [$self StoredAt $jid]
-        dict set p access [expr {$jid eq [$self Own] ? [$self Access] : ""}]
+        dict set p access [expr {$jid eq [$client bare] ? [$self Access] : ""}]
         return $p
     }
 
@@ -1341,7 +1339,7 @@ tacky::type tacky_vcard {
         set onerror [tacky_onerror $client vcard get \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set jid [dict getdef $args -jid ""]
-        set own [$self Own]
+        set own [$client bare]
         if {$jid eq ""} {
             # Our own as held: the old reply's fields, the profile's beside them.
             set p [$self Profile $own [expr {$CachedVCard ne ""}]]
@@ -1363,7 +1361,7 @@ tacky::type tacky_vcard {
     }
 
     method AnswerOwn {command} {
-        if {$command ne ""} { {*}$command [$self Profile [$self Own] 1] }
+        if {$command ne ""} { {*}$command [$self Profile [$client bare] 1] }
     }
 
     # Ask $jid for the cards named in $whats (v4, temp); answer $command
@@ -1432,7 +1430,7 @@ tacky::type tacky_vcard {
             if {$command ne ""} { {*}$command }
             return
         }
-        $client iq request -type get -to [$self Own] -payload [j pubsub -ns $NS_PUBSUB {
+        $client iq request -type get -to [$client bare] -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $NODE4 -max_items 1
         }] -command [mymethod OnOwnV4 $command $onerror]
     }
@@ -1449,7 +1447,7 @@ tacky::type tacky_vcard {
             set item [lindex [xsearch $stanza pubsub items item] end]
             if {$item ne ""} { set card [lindex [xsearch $item vcard -ns $NS4] 0] }
         }
-        set own [$self Own]
+        set own [$client bare]
         set before [$self Fields $own]
         set OwnV4 $card
         set OwnV4Known 1
@@ -1488,7 +1486,7 @@ tacky::type tacky_vcard {
     method OnV4Event {stanza} {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
         set event [lindex [xsearch $stanza event] 0]
-        set own [expr {$from eq [$self Own]}]
+        set own [expr {$from eq [$client bare]}]
         if {[llength [xsearch $event purge]] || [llength [xsearch $event delete]]
                 || [llength [xsearch $event items retract]]} {
             set card ""
@@ -1537,7 +1535,7 @@ tacky::type tacky_vcard {
         if {$x eq "" || ![llength [xsearch $x photo]]} return
         set hash [string trim [xsearch $x photo -get body]]
         set jid [jid norm [jid bare $jid]]
-        if {$jid eq [$self Own]} return
+        if {$jid eq [$client bare]} return
         set seen [dict exists $PhotoHashes $jid]
         set moved [expr {$seen && [dict get $PhotoHashes $jid] ne $hash}]
         dict unset PhotoHashes $jid
@@ -1613,7 +1611,7 @@ tacky::type tacky_vcard {
             $self VisibilityNodes $rest $model $done $onerror
             return
         }
-        $client pubsub set_configuration -jid [$self Own] -node $node \
+        $client pubsub set_configuration -jid [$client bare] -node $node \
             -values [list pubsub#access_model $model] \
             -command [mymethod VisibilityNodes $rest $model $done $onerror] \
             -onerror $onerror
@@ -1622,7 +1620,7 @@ tacky::type tacky_vcard {
     method VisibilityCard {level command onerror args} {
         set access [expr {$level eq "public" ? "public" : "contacts"}]
         set done [list apply {{command args} { if {$command ne ""} { {*}$command "" } }} $command]
-        if {[$self Fields [$self Own]] eq "" && !$OwnV4Known} {
+        if {[$self Fields [$client bare]] eq "" && !$OwnV4Known} {
             $self KeepAccess $access
             {*}$done
             return
@@ -1752,7 +1750,7 @@ tacky::type tacky_vcard {
             if {$onerror ne ""} { {*}$onerror [ErrorText [stanza_error $stanza]] }
             return
         }
-        set own [$self Own]
+        set own [$client bare]
         set before [$self Fields $own]
         set OwnV4 $card
         set OwnV4Known 1
@@ -1823,7 +1821,7 @@ tacky::type tacky_vcard {
             if {$onerror ne ""} { {*}$onerror [ErrorText [stanza_error $stanza]] }
             return
         }
-        set own [$self Own]
+        set own [$client bare]
         set before [$self Fields $own]
         set CachedVCard $card
         $self Keep $own temp $card
@@ -1849,7 +1847,7 @@ tacky::type tacky_vcard {
             jlog warn "vcard: the vCard4 item kept its old fields: [ErrorText [stanza_error $stanza]]"
             return
         }
-        set own [$self Own]
+        set own [$client bare]
         set before [$self Fields $own]
         set OwnV4 $card
         $self Keep $own v4 $card
