@@ -844,11 +844,14 @@ tacky::type tacky_mls {
 
     # -- the seams: who is in a room, what they published, whether it is private
 
-    # $command hears the bare JIDs of the room's members, ours included.
+    # $command hears the bare JIDs of the room's members, ours included,
+    # and 1 when all three affiliation lists answered, else 0 (a list
+    # refused or not answered: who is missing from it is not known).
     method Roster {room command} {
-        $client muc members -jid $room -command [list apply {{command members} {
-            {*}$command [lsort -unique [lmap m $members { jid norm [jid bare [dict get $m jid]] }]]
-        }} $command] -onerror [list apply {{command args} { {*}$command {} }} $command]
+        $client muc members -jid $room -withrefused 1 -command [list apply {{command members failed} {
+            {*}$command [lsort -unique [lmap m $members { jid norm [jid bare [dict get $m jid]] }]] \
+                [expr {$failed == 0}]
+        }} $command] -onerror [list apply {{command args} { {*}$command {} 0 }} $command]
     }
 
     # $command hears the key-package items $jid published, each
@@ -1333,11 +1336,11 @@ tacky::type tacky_mls {
         $self Roster $room [mymethod OnRoster $room]
     }
 
-    method OnRoster {room jids} {
+    method OnRoster {room jids {whole 1}} {
         if {![dict exists $Rooms $room]} return
         set me [$self Me]
         if {$me ni $jids} { lappend jids $me }
-        dict set Rooms $room gather [dict create left [llength $jids] roster $jids items {}]
+        dict set Rooms $room gather [dict create left [llength $jids] roster $jids items {} whole $whole]
         foreach jid $jids { $self Packages $jid [mymethod OnPackages $room $jid] }
     }
 
@@ -1349,12 +1352,12 @@ tacky::type tacky_mls {
         dict set Rooms $room gather $g
         if {[dict get $g left] > 0} return
         dict unset Rooms $room gather
-        $self PinThen $room [dict get $g roster] [dict get $g items]
+        $self PinThen $room [dict get $g roster] [dict get $g items] [dict get $g whole]
     }
 
     # A device whose OMEMO key is not pinned here cannot be checked, so its
     # bundle is fetched first (each profile in turn), at most PIN_WAIT_MS.
-    method PinThen {room roster items} {
+    method PinThen {room roster items {whole 1}} {
         set me [$self Me]
         set mine [$self MyDev]
         set missing {}
@@ -1367,7 +1370,7 @@ tacky::type tacky_mls {
             }
         }
         set token [incr PinSerial]
-        dict set Pins $token [dict create room $room roster $roster items $items \
+        dict set Pins $token [dict create room $room roster $roster items $items whole $whole \
             left [dict size $missing] timer [tacky::clock after $PIN_WAIT_MS [mymethod Pinned $token "" "" "" 1]]]
         # A device off its JID's list as last read here (Gone) is judged on
         # that list read again (Reread), which may be older than the device:
@@ -1485,13 +1488,15 @@ tacky::type tacky_mls {
         }
         catch {tacky::clock after cancel [dict get $t timer]}
         dict unset Pins $token
-        $self Gathered [dict get $t room] [dict get $t roster] [dict get $t items]
+        $self Gathered [dict get $t room] [dict get $t roster] [dict get $t items] [dict get $t whole]
     }
 
-    method Gathered {room roster items} {
+    # $whole 0: the roster was read in part, and a device is not taken out
+    # for its JID missing from it (the next lookup reads it again).
+    method Gathered {room roster items {whole 1}} {
         if {![dict exists $Rooms $room]} return
         set r [dict get $Rooms $room]
-        dict set r cache [dict create roster $roster items $items]
+        dict set r cache [dict create roster $roster items $items whole $whole]
         dict set r synced [$self Now]
         dict set r gathering 0
         set waiters [dict get $r waiters]
@@ -1564,7 +1569,7 @@ tacky::type tacky_mls {
             }
             if {$state ne "ok"} {
                 lappend remove $i
-            } elseif {$g ne "" && $jid ni $roster} {
+            } elseif {$g ne "" && [dict getdef $g whole 1] && $jid ni $roster} {
                 incr strangers
                 lappend remove $i
             } elseif {![$self Allowed $jid $dev] || [dict exists $r left $key]
@@ -1822,7 +1827,13 @@ tacky::type tacky_mls {
         set held [dict get $Rooms $room held]
         dict set Rooms $room held {}
         foreach stanza $held {
-            if {[catch {$client write [$self Seal $room $stanza]} err]} {
+            # One that does not seal is not sent, and its row says failed.
+            if {[catch {$self Seal $room $stanza} sealed]} {
+                jlog warn "mls: a message to $room that waited was not sealed: $sealed"
+                catch {$client message MarkOutgoingFailed ${room}?join [xsearch $stanza -get @id] encrypt 0 $sealed}
+                continue
+            }
+            if {[catch {$client write $sealed} err]} {
                 jlog warn "mls: a message to $room that waited was not sent: $err"
             }
         }
@@ -2645,7 +2656,7 @@ tacky::type tacky_mls {
         return 0
     }
 
-    method Welcomed {room from who epoch bytes members} {
+    method Welcomed {room from who epoch bytes members {whole 1}} {
         if {$from ni $members} {
             jlog warn "mls: a welcome to $room from $from, who has no affiliation in it, is not taken"
             $self WelcomeNone $room
@@ -2917,7 +2928,8 @@ tacky::type tacky_mls {
                 continue
             }
             if {$state eq "ok" && $jid eq [$self Me] && $dev == [$self MyDev]} continue
-            set stranger [expr {$state ne "ok" || ($g ne "" && $jid ni [dict get $g roster])}]
+            set stranger [expr {$state ne "ok" || ($g ne "" && [dict getdef $g whole 1]
+                && $jid ni [dict get $g roster])}]
             if {$stranger} { incr n }
             if {$stranger && [dict exists $suspects $k]} {
                 set by [dict get $suspects $k]
