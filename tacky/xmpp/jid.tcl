@@ -218,6 +218,24 @@ proc ::jid::Precis {name s} {
     return ""
 }
 
+# Why NICK is no nick we may take in ROOM (a bare JID), "" when it is
+# one: `jid why` of ROOM/NICK once the code points stringprep maps to
+# nothing (RFC 3454 table B.1: U+00AD, U+034F, U+1806, U+180B-180D,
+# U+200B-200D, U+2060, U+FE00-FE0F, U+FEFF) are taken out, as the
+# servers' resourceprep does. PRECIS refuses them (default-ignorable),
+# and every emoji with VS16 or a ZWJ holds one. The nick itself is sent
+# and kept as written.
+proc ::jid::NickWhy {room nick} {
+    set mapped [NickMapped $nick]
+    if {$mapped eq ""} { return "the nick is empty once prepared" }
+    jid why $room/$mapped
+}
+
+# NICK with what RFC 3454 table B.1 maps to nothing taken out (NickWhy).
+proc ::jid::NickMapped {nick} {
+    regsub -all {[\u00AD\u034F\u1806\u180B-\u180D\u200B-\u200D\u2060\uFE00-\uFE0F\uFEFF]} $nick ""
+}
+
 # The domain as norm writes it: see the header. With decode 1, as the
 # comparisons read it, its A-labels as their U-labels. Errors when an xn--
 # label does not decode, either way.

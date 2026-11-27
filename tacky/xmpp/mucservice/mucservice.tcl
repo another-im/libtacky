@@ -282,9 +282,10 @@ proc ::tacky::xmpp::mucservice::Fold {nick} {
     string tolower $n
 }
 
-# 1 when NICK may be a room nick (a resourcepart, not blank).
+# 1 when NICK may be a room nick (a resourcepart, not blank; PRECIS
+# after resourceprep's mapping to nothing, ::jid::NickWhy).
 proc ::tacky::xmpp::mucservice::NickOk {room nick} {
-    expr {[string trim $nick] ne "" && [jid valid "$room/$nick"] && [jid why "$room/$nick"] eq ""}
+    expr {[string trim $nick] ne "" && [jid valid "$room/$nick"] && [::jid::NickWhy $room $nick] eq ""}
 }
 
 # Whether ROOM (a prepared bare JID local@D) is one of H's rooms.
