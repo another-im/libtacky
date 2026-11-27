@@ -3731,7 +3731,7 @@
     "activity": {
       "doc": "Since 1.1.0-beta1. XEP-0108 User Activity over PEP: ours, account-wide, and our contacts'. With no mood to show, our presence status follows our activity unless an explicit status is set (presence set -follow_mood).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/activity.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
+      "tcl": ["tacky/xmpp/modules/activity.tcl", "tacky/xmpp/modules/pepstatus.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
       "methods": {
         "clear": {
           "kind": "request",
@@ -6760,7 +6760,7 @@
     "geoloc": {
       "doc": "XEP-0080 User Location over PEP, shared only with an allowed list (the node's whitelist), and our contacts' locations.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/geoloc.tcl"],
+      "tcl": ["tacky/xmpp/modules/geoloc.tcl", "tacky/xmpp/modules/pepstatus.tcl"],
       "methods": {
         "allowed": {
           "kind": "request",
@@ -10022,7 +10022,7 @@
     "mood": {
       "doc": "XEP-0107 User Mood over PEP: ours, account-wide, and our contacts'. Our presence status follows our mood unless an explicit status is set (presence set -follow_mood).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mood.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
+      "tcl": ["tacky/xmpp/modules/mood.tcl", "tacky/xmpp/modules/pepstatus.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
       "methods": {
         "clear": {
           "kind": "request",
@@ -14891,7 +14891,7 @@
     "tune": {
       "doc": "XEP-0118 User Tune over PEP: what we and our contacts are listening to. Nothing is published unless the host calls `set` (from its player); receiving is on unless the account setting `tune_notify` is 0.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/tune.tcl"],
+      "tcl": ["tacky/xmpp/modules/tune.tcl", "tacky/xmpp/modules/pepstatus.tcl"],
       "methods": {
         "clear": {
           "kind": "request",

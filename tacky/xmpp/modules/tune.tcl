@@ -32,7 +32,7 @@
 # roster contact (pubsub.tcl -contacts), its newest item only; an empty
 # <tune/>, one with none of the fields below, a retraction, a purge or a
 # deletion say there is none now (one done while we were away is learnt
-# after the next sign-in: pubsub.tcl keeps, since 1.2.10). Read: artist,
+# after the next sign-in: pubsub.tcl keeps). Read: artist,
 # length (0..65535 seconds, else 0), rating (1..10, else 0), source, title,
 # track and uri, each text trimmed and cut at MaxText characters; the other
 # elements of version 1.3 (composer, date, genre, ...) are not read. The
@@ -49,6 +49,7 @@ tacky::type tacky_tune {
     typevariable MinIntervalMs 10000
 
     variable client
+    component pep
     option -client -readonly yes
 
     # The rate limit: when the last publish went, the one waiting
@@ -60,8 +61,10 @@ tacky::type tacky_tune {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client pubsub handler $NS -contacts [mymethod OnNotification]
-        $client pubsub keeps $NS
+        install pep using tacky_pep_status ${selfns}::pep -client $client \
+            -ns $NS -module tune -tag tune -parse [myproc ParseTune] \
+            -decode [myproc Decode] -entry [myproc Entry] -accept [mymethod Accept] \
+            -emit [list $client emit tune <Changed>]
         if {[$self Notify]} { $client caps addFeature $NS+notify }
         $client bus subscribe $self setting:<Changed> [mymethod OnSetting]
     }
@@ -69,7 +72,6 @@ tacky::type tacky_tune {
     destructor {
         catch {tacky::clock after cancel $Timer}
         catch {$client bus unsubscribe $self}
-        catch {$client pubsub unhandler $NS}
     }
 
     # -- receiving on or off ------------------------------------------------
@@ -87,8 +89,8 @@ tacky::type tacky_tune {
         } else {
             $client caps removeFeature $NS+notify
             set me [$self Me]
-            foreach e [$self list] {
-                if {[dict get $e jid] ne $me} { $self Remember [dict get $e jid] "" }
+            foreach e [$pep list] {
+                if {[dict get $e jid] ne $me} { $pep remember [dict get $e jid] "" }
             }
         }
         # The server learns the interest from our caps, in our presence.
@@ -193,29 +195,15 @@ tacky::type tacky_tune {
             foreach onerror $onerrors { {*}$onerror "Could not publish the tune: $why" }
             return
         }
-        $self Remember [$self Me] $st
+        $pep published $st
         foreach command $commands { {*}$command "" }
     }
 
     # -- receiving ----------------------------------------------------------
 
-    method OnNotification {stanza} {
-        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
-        if {$from ne [$self Me] && ![$self Notify]} return
-        set event [lindex [xsearch $stanza event] 0]
-        if {[llength [xsearch $event purge]] || [llength [xsearch $event delete]]
-                || [llength [xsearch $event items retract]]} {
-            $self Remember $from ""
-            return
-        }
-        set item [lindex [xsearch $event items item] end]
-        if {$item eq ""} return
-        set node [lindex [xsearch $item tune -ns $NS] 0]
-        if {$node eq ""} {
-            jlog debug "tune: ignoring an item from '$from' with no <tune xmlns='$NS'/>"
-            return
-        }
-        $self Remember $from [ParseTune $node]
+    # A contact's tune is read only while receiving is on.
+    method Accept {from event} {
+        expr {$from eq [$self Me] || [$self Notify]}
     }
 
     # The tune dict a <tune/> carries, "" for none.
@@ -249,39 +237,11 @@ tacky::type tacky_tune {
 
     method Me {} { jid norm [jid bare [$client cget -jid]] }
 
-    method Remember {jid st} {
-        set old [$self Stored $jid]
-        if {$old eq "" && $st eq ""} return
-        if {$old ne "" && $st ne "" && [dict get $old st] eq $st} return
-        set store [$client store]
-        set acc [$client account_id]
-        set at [tacky::clock milliseconds]
-        if {$st eq ""} {
-            $store commit [list [::tacky::core::storage::op_pep_remove $acc $jid $NS current]]
-        } else {
-            $store commit [list [::tacky::core::storage::op_pep_put $acc $jid $NS current \
-                [encoding convertto utf-8 $st] $at]]
-        }
-        $client emit tune <Changed> {*}[concat {*}[lmap {k v} [Entry $jid $st $at] {
-            list -$k $v
-        }]]
-    }
-
     proc Decode {payload} {
         set st [encoding convertfrom utf-8 $payload]
         if {[catch {dict size $st}]} { return "" }
         foreach k $FIELDS { if {![dict exists $st $k]} { return "" } }
         return $st
-    }
-
-    method Stored {jid} {
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            if {$pub ne $jid} continue
-            set st [Decode $payload]
-            if {$st eq ""} { return "" }
-            return [dict create st $st at $at]
-        }
-        return ""
     }
 
     # The wire's Tune: active 0 with empty fields for none.
@@ -296,19 +256,10 @@ tacky::type tacky_tune {
     }
 
     tackymethod get {args} {
-        set jid [jid norm [jid bare [dict get $args -jid]]]
-        set s [$self Stored $jid]
-        if {$s eq ""} { return [Entry $jid "" 0] }
-        Entry $jid [dict get $s st] [dict get $s at]
+        $pep get [jid norm [jid bare [dict get $args -jid]]]
     }
 
     tackymethod list {args} {
-        set out {}
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            set st [Decode $payload]
-            if {$st eq ""} continue
-            lappend out [Entry $pub $st $at]
-        }
-        return $out
+        $pep list
     }
 }

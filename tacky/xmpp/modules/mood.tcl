@@ -32,7 +32,7 @@
 # from our own account or a roster contact (pubsub.tcl, -contacts), its
 # newest item only; an empty <mood/>, a retraction, a purge or a deletion of
 # the node all say there is no mood now (one done while we were away is
-# learnt after the next sign-in: pubsub.tcl keeps, since 1.2.10). A value
+# learnt after the next sign-in: pubsub.tcl keeps). A value
 # the list does not name is read as `undefined`, its text kept; the text is
 # trimmed and cut at MaxText characters; a specific mood that is not one
 # child element of another namespace inside the value, or whose name or
@@ -78,25 +78,19 @@ tacky::type tacky_mood {
     typevariable MaxName 256
 
     variable client
-    variable Idle ""
-    component expiry
+    component pep
     option -client -readonly yes
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client pubsub handler $NS -contacts [mymethod OnNotification]
-        $client pubsub keeps $NS
+        install pep using tacky_pep_status ${selfns}::pep -client $client \
+            -ns $NS -module mood -tag mood -parse [myproc ParseMood] \
+            -encode [myproc Encode] -decode [myproc Decode] -entry [myproc Entry] \
+            -onown [list catch [list $client presence moodChanged]] \
+            -expiry 1 -clearitem [myproc ItemFor ""] \
+            -emit [list $client emit mood <Changed>]
         $client caps addFeature $NS+notify
-        install expiry using tacky_pep_expiry ${selfns}::expiry -client $client \
-            -ns $NS -name mood -onexpire [mymethod OnExpired] \
-            -parse [myproc ItemExpiry] -clearitem [myproc ItemFor ""]
-        set Idle [tacky::clock after idle [list catch [mymethod WatchKept]]]
-    }
-
-    destructor {
-        catch {tacky::clock after cancel $Idle}
-        catch {$client pubsub unhandler $NS}
     }
 
     # -- publishing ---------------------------------------------------------
@@ -167,32 +161,11 @@ tacky::type tacky_mood {
             if {$onerror ne ""} { {*}$onerror "Could not publish the mood: $why" }
             return
         }
-        $expiry published [expr {$st eq "" ? 0 : [dict get $st expires]}]
-        $self Remember [$self Me] $st
+        $pep published $st
         if {$command ne ""} { {*}$command "" }
     }
 
     # -- receiving ----------------------------------------------------------
-
-    # pubsub.tcl hands the event on from a bare JID, ours filled in when it
-    # had no from.
-    method OnNotification {stanza} {
-        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
-        set event [lindex [xsearch $stanza event] 0]
-        if {[llength [xsearch $event purge]] || [llength [xsearch $event delete]]
-                || [llength [xsearch $event items retract]]} {
-            $self Remember $from ""
-            return
-        }
-        set item [lindex [xsearch $event items item] end]
-        if {$item eq ""} return
-        set node [lindex [xsearch $item mood -ns $NS] 0]
-        if {$node eq ""} {
-            jlog debug "mood: ignoring an item from '$from' with no <mood xmlns='$NS'/>"
-            return
-        }
-        $self Remember $from [ParseMood $node]
-    }
 
     # A status dict {mood text specific specific_ns expires}.
     proc Status {mood text spec sns expires} {
@@ -237,70 +210,11 @@ tacky::type tacky_mood {
         Status $mood $text $spec $sns [pep_expiry_parse $node]
     }
 
-    # The expiry of a fetched <item/>'s mood (pepexpiry.tcl -parse).
-    proc ItemExpiry {item} {
-        set node [lindex [xsearch $item mood -ns $NS] 0]
-        if {$node eq ""} { return 0 }
-        pep_expiry_parse $node
-    }
-
     # -- the store ----------------------------------------------------------
-
-    method Me {} { jid norm [jid bare [$client cget -jid]] }
-
-    # Keep a JID's mood ("": none) and announce it when it changed; a change
-    # of ours goes to the presence module too. One already past its expiry
-    # is none.
-    method Remember {jid st} {
-        if {$st ne "" && [Expired $st]} { set st "" }
-        set old [$self Stored $jid]
-        if {$old eq "" && $st eq ""} return
-        if {$old ne "" && $st ne "" && [dict get $old st] eq $st} return
-        set store [$client store]
-        set acc [$client account_id]
-        set at [tacky::clock milliseconds]
-        if {$st eq ""} {
-            $store commit [list [::tacky::core::storage::op_pep_remove $acc $jid $NS current]]
-        } else {
-            $store commit [list [::tacky::core::storage::op_pep_put $acc $jid $NS current \
-                [encoding convertto utf-8 [Encode $st]] $at]]
-        }
-        $expiry watch $jid [expr {$st eq "" ? 0 : [dict get $st expires]}]
-        set e [Entry $jid $st $at]
-        $client emit mood <Changed> -jid $jid -mood [dict get $e mood] -text [dict get $e text] \
-            -specific [dict get $e specific] -specific_ns [dict get $e specific_ns] \
-            -expires [dict get $e expires] -received [dict get $e received]
-        if {$jid eq [$self Me]} {
-            catch {$client presence moodChanged}
-        }
-    }
 
     proc Expired {st} {
         set e [dict get $st expires]
         expr {$e > 0 && $e <= [tacky::clock microseconds]}
-    }
-
-    # A timer of tacky_pep_expiry: the mood JID published to end at US is
-    # forgotten if it is still the one kept.
-    method OnExpired {jid us} {
-        set old [$self Stored $jid]
-        if {$old eq "" || [dict get $old st expires] != $us} return
-        $self Remember $jid ""
-    }
-
-    # The client is built: a timer for each mood kept with an expiry, and
-    # the ones that passed while we were away forgotten now.
-    method WatchKept {} {
-        if {[catch {[$client store] pep_node_items [$client account_id] $NS current} rows]} return
-        foreach {pub payload at} $rows {
-            set st [Decode $payload]
-            if {$st eq ""} continue
-            if {[Expired $st]} {
-                $self Remember $pub ""
-            } else {
-                $expiry watch $pub [dict get $st expires]
-            }
-        }
     }
 
     # The stored form: {mood text specific specific_ns expires}; the
@@ -320,17 +234,6 @@ tacky::type tacky_mood {
         Status {*}$raw
     }
 
-    # {st DICT at MS} as stored for a JID, "" for none.
-    method Stored {jid} {
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            if {$pub ne $jid} continue
-            set st [Decode $payload]
-            if {$st eq ""} { return "" }
-            return [dict create st $st at $at]
-        }
-        return ""
-    }
-
     # The wire's Mood: mood "" with empty fields for none.
     proc Entry {jid st at} {
         if {$st eq "" || [Expired $st]} {
@@ -343,29 +246,18 @@ tacky::type tacky_mood {
     }
 
     tackymethod get {args} {
-        set jid [jid norm [jid bare [dict get $args -jid]]]
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            if {$pub ne $jid} continue
-            return [Entry $jid [Decode $payload] $at]
-        }
-        return [Entry $jid "" 0]
+        $pep get [jid norm [jid bare [dict get $args -jid]]]
     }
 
     tackymethod list {args} {
-        set out {}
-        foreach {pub payload at} [[$client store] pep_node_items [$client account_id] $NS current] {
-            set st [Decode $payload]
-            if {$st eq "" || [Expired $st]} continue
-            lappend out [Entry $pub $st $at]
-        }
-        return $out
+        $pep list
     }
 
     # The text our own mood puts in our presence <status/>: its free text,
     # else the value in words (in_love -> "in love"), "" for no mood (or
     # one past its expiry) or an `undefined` one without text.
     method ownStatus {} {
-        set own [$self Stored [$self Me]]
+        set own [$pep stored [jid norm [jid bare [$client cget -jid]]]]
         if {$own eq ""} { return "" }
         set st [dict get $own st]
         if {[Expired $st]} { return "" }
