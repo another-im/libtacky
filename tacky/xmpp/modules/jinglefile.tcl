@@ -4060,33 +4060,11 @@ tacky::type tacky_jinglefile {
         $client write [j iq {*}$ackArgs]
     }
 
-    # XEP-0166 §8: a Jingle condition (urn:xmpp:jingle:errors:1) rides
-    # beside the stanza condition it refines -- out-of-order with
-    # unexpected-request, unknown-session with item-not-found, tie-break
-    # with conflict; any other
-    # condition is a stanza one alone.
-    typevariable JINGLE_ERRORS {
-        out-of-order     {unexpected-request wait}
-        unknown-session  {item-not-found cancel}
-        unsupported-info {feature-not-implemented modify}
-        tie-break        {conflict cancel}
-    }
-
+    # An IQ error (calls.tcl jingle_iq_error). RFC 6120 §8.3.3.18: a
+    # resource-constraint is worth a retry later.
     method IqError {stanza condition} {
-        set jcond ""
-        # RFC 6120 §8.3.3.18: a resource-constraint is worth a retry later.
-        set type [expr {$condition eq "resource-constraint" ? "wait" : "cancel"}]
-        if {[dict exists $JINGLE_ERRORS $condition]} {
-            set jcond $condition
-            lassign [dict get $JINGLE_ERRORS $condition] condition type
-        }
-        set payload [j error -type $type {
-            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
-            if {$jcond ne ""} {
-                j $jcond -ns urn:xmpp:jingle:errors:1
-            }
-        }]
-        $client iq respond -type error -for $stanza -payload $payload
+        jingle_iq_error $client $stanza $condition \
+            [expr {$condition eq "resource-constraint" ? "wait" : "cancel"}]
     }
 
     # The live sessions, for the suites: sid -> dict.

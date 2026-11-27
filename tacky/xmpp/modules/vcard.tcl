@@ -1121,9 +1121,7 @@ tacky::type tacky_vcard {
                 if {$command ne ""} { {*}$command [CardFields ""] }
                 return
             }
-            set errText [dict get $err text]
-            if {$errText eq ""} { set errText [dict get $err condition] }
-            if {$onerror ne ""} { {*}$onerror $errText }
+            if {$onerror ne ""} { {*}$onerror [stanza_error_text $stanza] }
             return
         }
         set vcards [xsearch $stanza vCard]

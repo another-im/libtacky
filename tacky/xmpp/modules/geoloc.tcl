@@ -201,7 +201,7 @@ tacky::type tacky_geoloc {
     method OnPublished {loc resync command onerror epoch stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             if {$onerror ne ""} {
-                {*}$onerror "Could not publish the location: [ErrorText $stanza]"
+                {*}$onerror "Could not publish the location: [stanza_error_text $stanza]"
             }
             return
         }
@@ -348,7 +348,7 @@ tacky::type tacky_geoloc {
                 {*}$command absent
                 return
             }
-            {*}$command [list error [ErrorText $stanza]]
+            {*}$command [list error [stanza_error_text $stanza]]
             return
         }
         set me [$self Me]
@@ -392,7 +392,7 @@ tacky::type tacky_geoloc {
         set Deleting 0
         if {[xsearch $stanza -get @type] eq "error"
                 && [dict get [stanza_error $stanza] condition] ne "item-not-found"} {
-            {*}$command [list error "the node could not be deleted to take a reader off: [ErrorText $stanza]"]
+            {*}$command [list error "the node could not be deleted to take a reader off: [stanza_error_text $stanza]"]
             return
         }
         $self Clean
@@ -401,7 +401,7 @@ tacky::type tacky_geoloc {
 
     method OnAffiliationsSet {command stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
-            {*}$command [list error [ErrorText $stanza]]
+            {*}$command [list error [stanza_error_text $stanza]]
             return
         }
         $self Clean
@@ -410,13 +410,6 @@ tacky::type tacky_geoloc {
 
     method Clean {} {
         catch {$client setting set -key geoloc_allowed_dirty -value 0}
-    }
-
-    proc ErrorText {stanza} {
-        set err [stanza_error $stanza]
-        set text [dict get $err text]
-        if {$text eq ""} { set text [dict get $err condition] }
-        return $text
     }
 
     # -- the item -------------------------------------------------------------
@@ -598,7 +591,7 @@ tacky::type tacky_geoloc {
             if {$condition in {remote-server-timeout remote-server-not-found
                     service-unavailable internal-server-error}} {
                 if {$onerror ne ""} {
-                    {*}$onerror "Could not fetch the location of $jid: [ErrorText $stanza]"
+                    {*}$onerror "Could not fetch the location of $jid: [stanza_error_text $stanza]"
                 }
                 return
             }

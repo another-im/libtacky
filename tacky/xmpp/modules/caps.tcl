@@ -589,10 +589,9 @@ tacky::type tacky_caps {
     method OnSoftwareVersion {callback onerror stanza} {
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
-            set err [stanza_error $stanza]
-            set text [dict get $err text]
-            if {$text eq ""} { set text "The entity did not say its version ([dict get $err condition])" }
-            if {$onerror ne ""} { {*}$onerror $text }
+            if {$onerror ne ""} {
+                {*}$onerror [stanza_error_text $stanza -cond 1 -or "The entity did not say its version"]
+            }
             return
         }
         set queryNode [xsearch $stanza query -ns jabber:iq:version -get node]
@@ -679,10 +678,9 @@ tacky::type tacky_caps {
     method OnTime {callback onerror sent stanza} {
         set received [tacky::clock milliseconds]
         if {[xsearch $stanza -get @type] eq "error"} {
-            set err [stanza_error $stanza]
-            set text [dict get $err text]
-            if {$text eq ""} { set text "The entity did not say its time ([dict get $err condition])" }
-            if {$onerror ne ""} { {*}$onerror $text }
+            if {$onerror ne ""} {
+                {*}$onerror [stanza_error_text $stanza -cond 1 -or "The entity did not say its time"]
+            }
             return
         }
         set node [xsearch $stanza time -ns urn:xmpp:time -get node]

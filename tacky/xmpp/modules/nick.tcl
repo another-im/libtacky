@@ -158,10 +158,7 @@ tacky::type tacky_nick {
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
             if {$onerror ne ""} {
-                set err [stanza_error $stanza]
-                set text [dict get $err text]
-                if {$text eq ""} { set text [dict get $err condition] }
-                {*}$onerror "Could not fetch the nick of $jid: $text"
+                {*}$onerror "Could not fetch the nick of $jid: [stanza_error_text $stanza]"
             }
             return
         }

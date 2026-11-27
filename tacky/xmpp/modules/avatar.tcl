@@ -395,7 +395,7 @@ tacky::type tacky_avatar {
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
             $self Answer $tag $onerror \
-                [$self ErrorText $stanza "Avatar data publish failed"]
+                [stanza_error_text $stanza -or "Avatar data publish failed"]
             return
         }
         set renditions [dict get $publishCtx renditions]
@@ -457,7 +457,7 @@ tacky::type tacky_avatar {
     method OnPublishComplete {publishCtx tag command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             $self Answer $tag $onerror \
-                [$self ErrorText $stanza "Avatar publish failed"]
+                [stanza_error_text $stanza -or "Avatar publish failed"]
             return
         }
         # Cache locally and emit update so UI reflects the change
@@ -503,7 +503,7 @@ tacky::type tacky_avatar {
     method OnDisableComplete {tag command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             $self Answer $tag $onerror \
-                [$self ErrorText $stanza "Avatar disable failed"]
+                [stanza_error_text $stanza -or "Avatar disable failed"]
             return
         }
         $self Forget [jid norm [jid bare [$client cget -jid]]]
@@ -513,13 +513,6 @@ tacky::type tacky_avatar {
             $client vcard reread
         }
         $self Answer $tag $command ""
-    }
-
-    # The server's <text>, or $fallback when it sent none.
-    method ErrorText {stanza fallback} {
-        set text [dict get [stanza_error $stanza] text]
-        if {$text eq ""} { return $fallback }
-        return $text
     }
 
     # Drop a JID's avatar and tell the frontend, but only if there was one:
@@ -1033,10 +1026,7 @@ tacky::type tacky_avatar {
     method OnRefreshResult {jid command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             if {$onerror ne ""} {
-                set err [stanza_error $stanza]
-                set text [dict get $err text]
-                if {$text eq ""} { set text [dict get $err condition] }
-                {*}$onerror "Could not refresh the avatar of $jid: $text"
+                {*}$onerror "Could not refresh the avatar of $jid: [stanza_error_text $stanza]"
             }
             return
         }

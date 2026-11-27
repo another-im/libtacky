@@ -444,7 +444,7 @@ tacky::type tacky_blocking {
 
     method OnCopyResult {op dom jids stanza} {
         if {[xsearch $stanza -get @type] ne "error"} return
-        set text [$self ErrorText $stanza "the gateway refused it"]
+        set text [stanza_error_text $stanza -or "the gateway refused it"]
         jlog warn "blocking: $dom refused the $op of $jids: $text"
         $client emit blocking <GatewayError> -gateway $dom -op $op -jids $jids -error $text
     }
@@ -452,7 +452,7 @@ tacky::type tacky_blocking {
     method OnOperationResult {command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             if {$onerror ne ""} {
-                {*}$onerror [$self ErrorText $stanza "Blocking request failed"]
+                {*}$onerror [stanza_error_text $stanza -or "Blocking request failed"]
             }
             return
         }
@@ -465,13 +465,6 @@ tacky::type tacky_blocking {
         # An empty result: the JSON dispatcher's -command is a prefix that
         # takes one (`... -result`), and without it the reply never forms.
         if {$command ne ""} { {*}$command {} }
-    }
-
-    # The server's <text>, or $fallback when it sent none.
-    method ErrorText {stanza fallback} {
-        set text [dict get [stanza_error $stanza] text]
-        if {$text eq ""} { return $fallback }
-        return $text
     }
 
     # The server (or, in principle, another authorized entity) telling us

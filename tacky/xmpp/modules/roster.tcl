@@ -505,10 +505,7 @@ tacky::type tacky_roster {
         if {[xsearch $stanza -get @type] eq "error"} {
             $client bus publish roster:<Unavailable>
             if {$onerror ne ""} {
-                set err [stanza_error $stanza]
-                set text [dict get $err text]
-                if {$text eq ""} { set text [dict get $err condition] }
-                {*}$onerror "Could not fetch the roster: $text"
+                {*}$onerror "Could not fetch the roster: [stanza_error_text $stanza]"
             }
             return
         }
@@ -1244,9 +1241,8 @@ tacky::type tacky_roster {
 
     method OnLastActivity {command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
-            set err [stanza_error $stanza]
-            set text [dict get $err text]
-            if {$text eq ""} { set text "The entity did not say when it was last seen ([dict get $err condition])" }
+            set text [stanza_error_text $stanza -cond 1 \
+                -or "The entity did not say when it was last seen"]
             if {$onerror ne ""} { {*}$onerror $text }
             return
         }
