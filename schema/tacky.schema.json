@@ -803,6 +803,7 @@
         "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
         "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
         "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
+        "listen_off": {"type": "list<string>", "doc": "Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen); kept across a full rejoin, empty when none."},
         "muted": {"type": "bool", "doc": "Since 1.3.0: our microphone is muted (set_mute)."},
         "participants": {"type": "list<GroupcallStateParticipant>", "required": true, "doc": "Every occupant announcing the call or preparing to, us left out; empty when ended."},
         "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
@@ -7134,6 +7135,7 @@
             "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
             "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
+            "listen_off": {"type": "list<string>", "doc": "Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen); kept across a full rejoin, empty when none."},
             "muted": {"type": "bool", "doc": "Since 1.3.0: our microphone is muted (set_mute)."},
             "participants": {"type": "list<GroupcallStateParticipant>", "required": true, "doc": "Every occupant announcing the call or preparing to, us left out; empty when ended."},
             "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
@@ -11746,6 +11748,18 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."},
             "raised": {"type": "bool", "required": true, "doc": "true raises it."}
+          },
+          "reply": "string"
+        },
+        "set_listen": {
+          "kind": "request",
+          "doc": "Mute one participant for ourselves alone (\"mute for me\"), or hear them again: their audio (microphone and their screen's sound) unsubscribed at the SFU, kept off for tracks of theirs that come later, through an undeafen and a watch of their screen; nobody is told, nothing goes on the XMPP wire. On again, subscribed unless we are deafened or it is a screen we do not watch. Kept across a full rejoin, cleared when the call ends; GroupcallState.listen_off lists them. An error outside a voice call, and for an occupant id that is no participant of the call.",
+          "since": "1.3.0-rc7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "false mutes them for us, true hears them again."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's bare JID."},
+            "occupant_id": {"type": "string", "required": true, "doc": "The participant's occupant id (GroupcallVoice.occupant_id)."}
           },
           "reply": "string"
         },

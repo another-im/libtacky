@@ -205,7 +205,7 @@ namespace eval ::tacky::core::wire {
             subscriptions summary update_channel update_room
         }
         muxvoice {
-            channel moderate set_deafen set_hand unwatch watch
+            channel moderate set_deafen set_hand set_listen unwatch watch
         }
         nick {
             fetch get publish set
@@ -774,6 +774,7 @@ namespace eval ::tacky::core::wire {
         muxvoice/moderate {acc action jid occupant_id}
         muxvoice/set_deafen {acc enabled jid}
         muxvoice/set_hand {acc jid raised}
+        muxvoice/set_listen {acc enabled jid occupant_id}
         muxvoice/unwatch {acc jid}
         muxvoice/watch {acc jid}
         nick/fetch {acc jid}
@@ -1114,6 +1115,7 @@ namespace eval ::tacky::core::wire {
         muxvoice/moderate {until int value bool}
         muxvoice/set_deafen {enabled bool}
         muxvoice/set_hand {raised bool}
+        muxvoice/set_listen {enabled bool}
         nick/set {bookmarks bool}
         notify/set {mentions bool quiet bool}
         omemo/accept_identity {device int}
@@ -1630,6 +1632,7 @@ namespace eval ::tacky::core::wire {
         muxvoice/moderate {acc jid jid jid to jid}
         muxvoice/set_deafen {acc jid jid jid}
         muxvoice/set_hand {acc jid jid jid}
+        muxvoice/set_listen {acc jid jid jid}
         muxvoice/unwatch {acc jid jid jid}
         muxvoice/watch {acc jid jid jid}
         nick/fetch {acc jid jid jid}

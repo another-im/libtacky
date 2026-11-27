@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 786 methods, 256 events, 253 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 787 methods, 256 events, 253 types.
 
 ## Contents
 
@@ -2590,7 +2590,8 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
                       participants: [GroupcallStateParticipant], phase: string,
                       preview: GroupcallPreview, reason: string, since: timestamp_us, video: bool,
                       warning: string, declined?: [jid], e2ee?: string, focus?: GroupcallFocus,
-                      kind?: string, muted?: bool, screen?: bool, voice?: GroupcallVoice, ...}
+                      kind?: string, listen_off?: [string], muted?: bool, screen?: bool,
+                      voice?: GroupcallVoice, ...}
     GroupcallFocus = {type: string, url: string, server_name?: string, ...}
     GroupcallStateParticipant = {jid: jid, joined: bool, leg: string, nick: string, reason: string,
                                  stream: string, video: bool, warning: string, audio_muted?: bool,
@@ -2629,7 +2630,7 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
 
 Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`.
 
-`GroupcallState`: A room's group call in one snapshot, as \<State\> and `get` give it: the room-level numbers, ours and every participant's leg. `camera`: Our camera is on: `video` at the join, then as set_video turns it. Since 1.3.0 a MatrixRTC call's camera turned on in a call joined without it is on only once the media backend's new offer carries it; a backend that cannot add it leaves it off with a \<Warning\>. `chat`: The chat the call belongs to (see GroupcallCall.chat); `""` when none. `count`: Occupants announcing the call (not merely preparing), us included. `declined`: Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call. `e2ee`: Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything). `focus`: Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen. `hosted`: The call has a room of its own (see GroupcallCall.hosted). `jid`: The call's room: the id every groupcall method and event uses. `kind`: Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call. `muted`: Since 1.3.0: our microphone is muted (set_mute). `participants`: Every occupant announcing the call or preparing to, us left out; empty when ended. `phase`: `idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once. `preview`: Our self-view for the whole call (see GroupcallCall.preview); empty when none. `reason`: With `ended`, why, as \<Left\> says it; `""` for our own leave. `screen`: Since 1.3.0, a MatrixRTC call's: we share our screen (set_screen_share). `since`: When we announced ourselves, 0 before. `video`: We joined with video. `voice`: Since 1.3.0-beta6, a MUX voice channel's call: our own voice state, the occupancy item's with our own self_mute, self_deaf and hand as we set them (set_mute, muxvoice set_deafen, set_hand). `warning`: The call's last \<Warning\>, `""` when none.
+`GroupcallState`: A room's group call in one snapshot, as \<State\> and `get` give it: the room-level numbers, ours and every participant's leg. `camera`: Our camera is on: `video` at the join, then as set_video turns it. Since 1.3.0 a MatrixRTC call's camera turned on in a call joined without it is on only once the media backend's new offer carries it; a backend that cannot add it leaves it off with a \<Warning\>. `chat`: The chat the call belongs to (see GroupcallCall.chat); `""` when none. `count`: Occupants announcing the call (not merely preparing), us included. `declined`: Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call. `e2ee`: Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything). `focus`: Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen. `hosted`: The call has a room of its own (see GroupcallCall.hosted). `jid`: The call's room: the id every groupcall method and event uses. `kind`: Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call. `listen_off`: Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen); kept across a full rejoin, empty when none. `muted`: Since 1.3.0: our microphone is muted (set_mute). `participants`: Every occupant announcing the call or preparing to, us left out; empty when ended. `phase`: `idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once. `preview`: Our self-view for the whole call (see GroupcallCall.preview); empty when none. `reason`: With `ended`, why, as \<Left\> says it; `""` for our own leave. `screen`: Since 1.3.0, a MatrixRTC call's: we share our screen (set_screen_share). `since`: When we announced ourselves, 0 before. `video`: We joined with video. `voice`: Since 1.3.0-beta6, a MUX voice channel's call: our own voice state, the occupancy item's with our own self_mute, self_deaf and hand as we set them (set_mute, muxvoice set_deafen, set_hand). `warning`: The call's last \<Warning\>, `""` when none.
 
 `GroupcallFocus`: Since 1.3.0. The server a MatrixRTC call runs on, as the call's members name it: a LiveKit SFU behind an lk-jwt-service (generation A) or a MatrixRTC transport (generation B). `server_name`: Generation B: the Matrix server that owns the transport. `type`: `livekit` (generation A: `url` the SFU the JWT service named, its own URL before that) or `m.livekit` (generation B). `url`: The SFU's (or the JWT service's) URL.
 
@@ -2669,7 +2670,8 @@ Events:
                        participants: [GroupcallStateParticipant], phase: string,
                        preview: GroupcallPreview, reason: string, since: timestamp_us, video: bool,
                        warning: string, declined?: [jid], e2ee?: string, focus?: GroupcallFocus,
-                       kind?: string, muted?: bool, screen?: bool, voice?: GroupcallVoice}
+                       kind?: string, listen_off?: [string], muted?: bool, screen?: bool,
+                       voice?: GroupcallVoice}
     groupcall <StreamWatch> {acc: jid, jid: jid, nick: string, occupant_id: string, stream: string,
                              watching: bool, kind?: string}
     groupcall <VideoPreview> {acc: jid, jid: jid, chat?: jid, id?: string, name?: string}
@@ -4067,6 +4069,7 @@ MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/pr
                        to?: jid, until?: timestamp_us, value?: bool}   -> string
     muxvoice set_deafen {acc: jid, enabled: bool, jid: jid}     -> string
     muxvoice set_hand {acc: jid, jid: jid, raised: bool}        -> string
+    muxvoice set_listen {acc: jid, enabled: bool, jid: jid, occupant_id: string} -> string
     muxvoice unwatch {acc: jid, jid: jid}                       -> string
     muxvoice watch {acc: jid, jid: jid}                         -> [GroupcallVoice]
 
@@ -4077,6 +4080,7 @@ MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/pr
 - `moderate`: A moderator's action on a participant (\<moderate/\>; the component enforces it at the SFU and mirrors it in the occupancy item): `server_mute` (value false lifts it; the participant unmutes themselves, there is no remote unmute; media camera or screen stops that instead), `server_deaf`, `disconnect`, `ban` (until a time, or for good; value false lifts it), `move` (to another voice channel of the room; the member's client follows) or `speaker` (a stage; value false back to the audience). Refused without the room's mute-members or move-members permission over that member (the hierarchy), and for oneself; disconnect, move and speaker need the member in the call.
 - `set_deafen`: Hear nobody in the voice channel we are in, or hear them again: every participant's audio unsubscribed at the SFU (no bandwidth spent on it), and said in our \<state/\> so the others see it. The microphone is set_mute's. An error outside a voice call.
 - `set_hand`: Raise or lower our hand in the voice channel we are in (a stage channel's request to speak), said in our \<state/\>.
+- `set_listen`: Mute one participant for ourselves alone ("mute for me"), or hear them again: their audio (microphone and their screen's sound) unsubscribed at the SFU, kept off for tracks of theirs that come later, through an undeafen and a watch of their screen; nobody is told, nothing goes on the XMPP wire. On again, subscribed unless we are deafened or it is a screen we do not watch. Kept across a full rejoin, cleared when the call ends; GroupcallState.listen_off lists them. An error outside a voice call, and for an occupant id that is no participant of the call.
 - `unwatch`: Stop following a voice channel's occupancy (unsubscribe).
 - `watch`: Follow a voice channel's occupancy without joining it: subscribe to its node (https://ns.another.im/mux/voice/0#participants on the channel's JID; kept across sessions and read again after every reconnect) and read it. groupcall \<State\> (phase idle, count, participants with `voice`) and \<Changed\> follow it from then on.
 

@@ -999,6 +999,109 @@ test muxvoice-deafened-a-watched-screen-comes-without-its-sound \
         list $a [lsort [lrange [::vc::lk::calls session subscribe] $n end]]
     } -result {{{lk1 TS-b 1}} {{lk1 TA-a 1} {lk1 {TR-b TSA-b} 1}}}
 
+# "Mute for me" (muxvoice set_listen, since 1.3.0-rc7): calls after N.
+proc subs_since {n} { lrange [::vc::lk::calls session subscribe] $n end }
+
+test muxvoice-set-listen-off-unsubscribes-their-sound-alone \
+    {set_listen -enabled 0 unsubscribes bob's microphone and his watched screen's sound at the SFU, nothing else and nobody else's; no <state/> goes out; the state lists him in listen_off; -enabled 1 subscribes them again and empties it; the same value twice is nothing} \
+    {*}$vc_env -body {
+        set ::ITEMS [list $::ME me occ-bob bob occ-ann ann]
+        set ann [dict create sid PA-a identity occ-ann tracks [list [dict create sid TA-a kind audio source 2]]]
+        joined [list [bob] $ann]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        set states [nasked state]
+        set n [llength [::vc::lk::calls session subscribe]]
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 0
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 0
+        pump
+        set a [list [subs_since $n] [dict get [lindex [c groupcall get -jid $VC] 0] listen_off]]
+        set n [llength [::vc::lk::calls session subscribe]]
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 1
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 1
+        pump
+        lappend a [subs_since $n] [dict get [lindex [c groupcall get -jid $VC] 0] listen_off] \
+            [expr {[nasked state] - $states}] [dict get [lindex [c groupcall get -jid $VC] 0] voice self_deaf]
+    } -result {{{lk1 {TR-b TSA-b} 0}} occ-bob {{lk1 {TR-b TSA-b} 1}} {} 0 0}
+
+test muxvoice-set-listen-keeps-their-sound-off-through-new-tracks-undeafen-and-a-watch \
+    {bob muted for us: a microphone track of his that comes later is unsubscribed as it comes (his new screen's sound is the screen gate's); watching his screen subscribes its video alone; deafening and undeafening touch ann's sound alone; on again, all his sound comes back, the watched screen's with it} \
+    {*}$vc_env -body {
+        set ::ITEMS [list $::ME me occ-bob bob occ-ann ann]
+        set ann [dict create sid PA-a identity occ-ann tracks [list [dict create sid TA-a kind audio source 2]]]
+        joined [list [bob 0] $ann]
+        set n [llength [::vc::lk::calls session subscribe]]
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 0
+        pump
+        set more [dict create sid PA-b identity occ-bob tracks [list [dict create sid TR-b kind audio source 2] \
+            [dict create sid TR-c kind audio source 2] [dict create sid TS-b kind video source 3] \
+            [dict create sid TSA-b kind audio source 4]]]
+        ::vc::sfu [dict create type ParticipantUpdate participants [list $more]]
+        set a [list [subs_since $n]]
+        set n [llength [::vc::lk::calls session subscribe]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        lappend a [subs_since $n]
+        set n [llength [::vc::lk::calls session subscribe]]
+        c muxvoice set_deafen -jid $VC -enabled 1
+        pump
+        c muxvoice set_deafen -jid $VC -enabled 0
+        pump
+        lappend a [subs_since $n]
+        set n [llength [::vc::lk::calls session subscribe]]
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 1
+        pump
+        lappend a [subs_since $n]
+    } -result {{{lk1 TR-b 0} {lk1 {TS-b TSA-b} 0} {lk1 TR-c 0}} {{lk1 TS-b 1}} {{lk1 TA-a 0} {lk1 TA-a 1}} {{lk1 {TR-b TR-c TSA-b} 1}}}
+
+test muxvoice-set-listen-on-while-deafened-waits-for-the-undeafen \
+    {bob heard again while we are deafened subscribes nothing; the undeafen then subscribes his sound with the rest} \
+    {*}$vc_env -body {
+        joined [list [bob 0]]
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 0
+        c muxvoice set_deafen -jid $VC -enabled 1
+        pump
+        set n [llength [::vc::lk::calls session subscribe]]
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 1
+        pump
+        set a [list [subs_since $n]]
+        c muxvoice set_deafen -jid $VC -enabled 0
+        pump
+        lappend a [subs_since $n]
+    } -result {{} {{lk1 TR-b 1}}}
+
+test muxvoice-set-listen-outlives-a-rejoin-and-ends-with-the-call \
+    {a full rejoin the SFU asks for keeps bob muted for us (his microphone unsubscribed in the new session as it comes); after our leave a new call hears him} \
+    {*}$vc_env -body {
+        joined [list [bob 0]]
+        c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 0
+        pump
+        ::vc::sfu [dict create type Leave action RECONNECT]
+        pump
+        set n [llength [::vc::lk::calls session subscribe]]
+        ::vc::sfu [dict create type Joined sid PA-me identity $ME ice_servers {} participants [list [bob 0]]]
+        set a [list [subs_since $n] [dict get [lindex [c groupcall get -jid $VC] 0] listen_off]]
+        c groupcall leave -jid $VC
+        pump
+        set n [llength [::vc::lk::calls session subscribe]]
+        joined [list [bob 0]]
+        lappend a [subs_since $n] [dict get [lindex [c groupcall get -jid $VC] 0] listen_off]
+    } -result {{{lk2 TR-b 0}} occ-bob {} {}}
+
+test muxvoice-set-listen-refuses-outside-the-call-and-an-unknown-participant \
+    {set_listen without a channel, outside its call, for an occupant id that is no participant (ours included) or none is an error, and nothing is unsubscribed} \
+    {*}$vc_env -body {
+        set a [list [catch {c muxvoice set_listen -jid $VC -occupant_id occ-bob -enabled 0} e] $e]
+        lappend a [catch {c muxvoice set_listen -occupant_id occ-bob -enabled 0} e] $e
+        joined [list [bob 0]]
+        set n [llength [::vc::lk::calls session subscribe]]
+        foreach occ {occ-nobody occ-me ""} {
+            lappend a [catch {c muxvoice set_listen -jid $VC -occupant_id $occ -enabled 0} e] $e
+        }
+        lappend a [subs_since $n] [dict get [lindex [c groupcall get -jid $VC] 0] listen_off]
+        lmap x $a { string map [list $::VC VC] $x }
+    } -result {1 {set_listen: not in the voice channel VC} 1 {set_listen: -jid required} 1 {set_listen: no participant occ-nobody in VC} 1 {set_listen: no participant occ-me in VC} 1 {set_listen: -occupant_id required} {} {}}
+
 test muxvoice-a-rejoin-watches-nobody \
     {a full rejoin the SFU asks for ends every watch (<StreamWatch> -watching 0), and bob's screen in the new session is unsubscribed again} \
     {*}$vc_env -body {

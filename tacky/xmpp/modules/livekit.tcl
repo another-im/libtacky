@@ -16,7 +16,8 @@
 # (publisher, subscriber) with our microphone and camera, a shared screen
 # (SetScreenShare), the camera added in a call joined without it
 # (SetVideo), our mute (SetMute), deafening (SetDeafen: every member's
-# audio unsubscribed at the SFU), the subscription gate (a participant at
+# audio unsubscribed at the SFU), one member's sound off for us alone
+# (SetListen), the subscription gate (a participant at
 # the SFU whose identity is no member's is not subscribed, a track of
 # theirs not played), the shared screens watched by choice where the type
 # says SCREEN_OPT_IN (WatchStream, ScreenGate: a voice channel's), the
@@ -938,8 +939,9 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict exists [$self SG $jid watch] $identity]} return
         dict set Sess $jid watch $identity $nick
         set sids [dict getdef [$self SG $jid screen_sids] $identity {}]
-        if {[dict getdef [dict get $Sess $jid] deaf 0]} {
-            # Deafened: the screen's sound stays off (SetDeafen turns it on).
+        if {[$self SoundOff $jid $identity]} {
+            # Deafened, or their sound off for us (SetListen): the screen's
+            # sound stays off (SetDeafen, SetListen turn it on).
             set audio [dict getdef [$self SG $jid audio_sids] $identity {}]
             set sids [lmap x $sids { if {$x in $audio} continue; set x }]
         }
@@ -1076,12 +1078,13 @@ tacky::type::macro livekit_engine {ns} {
             dict set Sess $jid mutes $identity $mute
             if {$identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
                 $self ScreenGate $jid $identity $ssids $screen
-                # Their sound, for a deafened call (SetDeafen): new tracks of
-                # theirs unsubscribed as they come (a screen's sound not
-                # watched is ScreenGate's already).
+                # Their sound, for a deafened call (SetDeafen) or theirs off
+                # for us (SetListen): new tracks of theirs unsubscribed as
+                # they come (a screen's sound not watched is ScreenGate's
+                # already).
                 set had [dict getdef [dict getdef [dict get $Sess $jid] audio_sids {}] $identity {}]
                 dict set Sess $jid audio_sids $identity $asids
-                if {[dict getdef [dict get $Sess $jid] deaf 0]} {
+                if {[$self SoundOff $jid $identity]} {
                     set new [$self Gated $jid $identity [lmap x $asids { if {$x in $had} continue; set x }]]
                     if {[llength $new]} { $self Lk session subscribe [dict get $Sess $jid lk] $new 0 }
                 }
@@ -1107,8 +1110,9 @@ tacky::type::macro livekit_engine {ns} {
         dict for {identity sids} [dict get $Sess $jid unsubscribed] {
             if {![$self IdentityLive $jid $identity]} continue
             dict unset Sess $jid unsubscribed $identity
-            if {[dict getdef [dict get $Sess $jid] deaf 0]} {
-                # Deafened: their sound stays off (SetDeafen turns it on).
+            if {[$self SoundOff $jid $identity]} {
+                # Deafened, or their sound off for us: it stays off
+                # (SetDeafen, SetListen turn it on).
                 set audio [dict getdef [dict getdef [dict get $Sess $jid] audio_sids {}] $identity {}]
                 set sids [lmap x $sids { if {$x in $audio} continue; set x }]
             }
@@ -1427,8 +1431,10 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid deaf $on
         set lk [dict get $Sess $jid lk]
         if {$lk ne ""} {
+            set off [dict getdef [dict get $Sess $jid] listen_off {}]
             dict for {identity sids} [dict getdef [dict get $Sess $jid] audio_sids {}] {
-                if {![llength $sids]} continue
+                # Whose sound is off for us (SetListen) stays off either way.
+                if {![llength $sids] || $identity in $off} continue
                 if {!$on && (![$self IdentityLive $jid $identity]
                         || [dict exists [dict get $Sess $jid unsubscribed] $identity])} continue
                 if {!$on} { set sids [$self Gated $jid $identity $sids] }
@@ -1436,6 +1442,51 @@ tacky::type::macro livekit_engine {ns} {
                 $self Lk session subscribe $lk $sids [expr {!$on}]
             }
             $self Flush $jid
+        }
+        $self Touch $jid
+        return
+    }
+
+    # IDENTITY's sound kept off: we are deafened, or it is off for us.
+    method SoundOff {jid identity} {
+        set s [dict get $Sess $jid]
+        expr {[dict getdef $s deaf 0] || $identity in [dict getdef $s listen_off {}]}
+    }
+
+    # One member's sound off for us alone (since 1.3.0-rc7, a voice
+    # channel's "mute for me"): nobody is told, nothing goes on the XMPP
+    # wire. Their audio tracks (their microphone and their screen's sound)
+    # are unsubscribed at the SFU as deafening does, and those that come
+    # later as they come (OnParticipants); a resubscription (Resubscribe),
+    # an undeafening (SetDeafen) and a watch of their screen (WatchStream)
+    # leave them off. On again, they are subscribed unless we are deafened,
+    # they are no live member, or it is an unwatched screen's (Gated). The
+    # set (session key listen_off, identities) outlives a full rejoin and
+    # ends with the call. IDENTITY is the member's identity at the SFU.
+    method SetListen {jid identity on} {
+        set off [dict getdef [dict get $Sess $jid] listen_off {}]
+        set was [expr {$identity ni $off}]
+        if {$was == $on} return
+        if {$on} {
+            set off [lsearch -all -inline -exact -not $off $identity]
+        } else {
+            lappend off $identity
+        }
+        dict set Sess $jid listen_off $off
+        set lk [dict get $Sess $jid lk]
+        set sids [dict getdef [dict getdef [dict get $Sess $jid] audio_sids {}] $identity {}]
+        if {$lk ne "" && [llength $sids]} {
+            if {!$on} {
+                $self Lk session subscribe $lk $sids 0
+                $self Flush $jid
+            } elseif {![dict getdef [dict get $Sess $jid] deaf 0] && [$self IdentityLive $jid $identity]
+                    && ![dict exists [dict get $Sess $jid unsubscribed] $identity]} {
+                set sids [$self Gated $jid $identity $sids]
+                if {[llength $sids]} {
+                    $self Lk session subscribe $lk $sids 1
+                    $self Flush $jid
+                }
+            }
         }
         $self Touch $jid
         return

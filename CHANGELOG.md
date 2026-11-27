@@ -18,6 +18,14 @@
   stamp on `<gone/>`); tags-0.md §3e.
 - TagFilter `description`: a workspace's one-line description, kept
   through the wire, at most 200 characters.
+- `muxvoice set_listen -jid C -occupant_id ID -enabled B` (new): "mute
+  for me" in a MUX voice channel's call. One participant's sound
+  (microphone and their screen's sound) unsubscribed at the SFU for us
+  alone; nobody is told, nothing goes on the XMPP wire. Tracks of theirs
+  that come later stay off, as do an undeafen and a watch of their
+  screen (its video alone). On again, subscribed unless deafened or an
+  unwatched screen's. Kept across a full SFU rejoin, cleared when the
+  call ends; `GroupcallState.listen_off` lists the occupant ids.
 
 ## 1.3.0-rc6 — 2026-11-27
 
