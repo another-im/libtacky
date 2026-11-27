@@ -16297,7 +16297,9 @@ tacky::type tacky_message {
         # A sender whose client marks mentions has said whom it names: our
         # nick in its text is no mention of us (libtacky#55).
         if {[llength $mentions]} { return 0 }
-        return [nick_addressed_in $nick $body]
+        set present {}
+        catch {set present [dict keys [$client muc OccupantsOf [jid norm $room]]]}
+        return [nick_addressed_in $nick $body $present]
     }
 
     # Whether a room message's XEP-0461 reply id is the room's stanza-id of
@@ -16548,12 +16550,28 @@ proc SignalPeer {jid} {
 # characters, so a nick that starts or ends with punctuation ("[bot]",
 # "a.") is found as much as a word is. Links are taken out first, so
 # "https://example.com/@nick" and "https://example.com/nick-bridge" name
-# nobody.
-proc nick_addressed_in {nick body} {
+# nobody. An "@nick" where a longer nick of $others (the room's present
+# occupants) is written whole -- "@ann.bee", "@Ann-Marie", "@Ann Bee" for
+# "ann" -- names that one, not us.
+proc nick_addressed_in {nick body {others {}}} {
     if {$nick eq ""} { return 0 }
     regsub -all -nocase {(?:[a-z][a-z0-9+.-]*://|www\.|xmpp:|mailto:)\S+} $body { } body
     set quoted [regsub -all {\W} $nick {\\&}]
-    if {[regexp -nocase -- "(?:^|\\W)@${quoted}(?=\\W|$)" $body]} { return 1 }
+    set longer {}
+    foreach o $others {
+        if {[string length $o] > [string length $nick]
+                && [string equal -nocase -length [string length $nick] $o $nick]} {
+            lappend longer [regsub -all {\W} $o {\\&}]
+        }
+    }
+    foreach {whole at} [regexp -all -inline -indices -nocase -- "(?:^|\\W)(@${quoted})(?=\\W|$)" $body] {
+        set rest [string range $body [lindex $at 0] end]
+        set theirs 0
+        foreach q $longer {
+            if {[regexp -nocase -- "^@${q}(?=\\W|$)" $rest]} { set theirs 1; break }
+        }
+        if {!$theirs} { return 1 }
+    }
     return [regexp -nocase -- "^\\s*${quoted}\\s*\[:,\]" $body]
 }
 
