@@ -578,6 +578,107 @@ namespace eval ::test::muc_rejoin {
             pmArrived $r "pm by muc pm"
         } -result {1 {{{} {}}}}
 
+    # The app's path (interop #52, comment 3512): the host holds no send of
+    # its own; it calls `message send` (or `message retry`, the failed row's
+    # Retry) when the user presses Send, and that may be just as a fresh
+    # session comes up -- the account's <State> connected, while the room
+    # is still marked joined by the session gone. An in-process host hears
+    # the <State> before the modules have the session's <Ready> ("now"); an
+    # app over IPC answers a turn later ("later"). Either way the PM waits
+    # for the rejoin.
+    proc atConnected {how cmd} {
+        variable ME
+        tacky listen -tag pvconn conn <State> -acc $ME -state connected \
+            [list ::test::muc_rejoin::AtConnected $how $cmd]
+    }
+    proc AtConnected {how cmd args} {
+        tacky unlisten pvconn
+        if {$how eq "now"} {
+            uplevel #0 $cmd
+        } else {
+            after 0 $cmd
+        }
+    }
+
+    # The link down for a fresh session; $cmd issued at its <State> connected.
+    proc freshWithSendAt {how cmd} {
+        variable proxy
+        variable ME
+        until {[dict get [[c $ME] conn status] unacked] == 0} 15000 "acknowledged"
+        stallNextResume
+        $proxy down
+        $proxy kill
+        until {[[c $ME] conn state] ne "connected"} 15000
+        atConnected $how $cmd
+        sleep 500
+        $proxy up
+        until {[[c $ME] conn state] eq "connected"} 30000
+        unstall
+        dict get [[c $ME] conn status] link resumed
+    }
+
+    foreach how {now later} {
+        test muc-rejoin-pm-at-connected-fresh-$how "a private message sent as a fresh session comes up ($how), the room still marked joined by the old one: it waits for the rejoin and reaches the occupant, its row sent (interop #52)" \
+            {*}$common -body [string map [list @H@ $how] {
+                variable ME
+                set r [room pmconn]
+                set norm [jid norm $r]
+                bookmarkIn $r me
+                set resumed [freshWithSendAt @H@ \
+                    [list tacky message send -acc $ME -chat $norm/owner -body "pm at connected @H@"]]
+                list [pmArrived $r "pm at connected @H@"] $resumed
+            }] -result {{1 {{{} {}}}} 0}
+    }
+
+    # The owner sets who may send private messages in $room (allowpm):
+    # `none`, or `anyone` (Prosody's word for it is `visitor`, its
+    # restrict_pm ignoring any other).
+    proc allowPm {room who} {
+        variable OWNER
+        if {$who eq "anyone" && [info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) eq "prosody"} {
+            set who visitor
+        }
+        lassign [call [c $OWNER] muc get_config -jid $room] ok form
+        if {$ok ne "ok"} { error "no configuration form for $room: $form" }
+        lassign [call [c $OWNER] muc set_config -jid $room \
+            -form [::tacky::forms::apply $form [list muc#roomconfig_allowpm $who]]] ok err
+        if {$ok ne "ok"} { error "$room: allowpm $who not set: $err" }
+    }
+
+    # Retry on a PM the room refused, pressed as a fresh session comes up:
+    # through the gate as a first send is (rejoin, then the PM).
+    foreach how {now later} {
+        test muc-rejoin-pm-retry-at-connected-fresh-$how "Retry on a refused private message pressed as a fresh session comes up ($how): it waits for the rejoin and reaches the occupant (interop #52)" \
+            {*}$common -body [string map [list @H@ $how] {
+                variable ME
+                variable OWNER
+                set r [room pmretry]
+                set norm [jid norm $r]
+                bookmarkIn $r me
+                allowPm $norm none
+                [c $ME] message send -chat $norm/owner -body "pm retried @H@"
+                until {[lindex [pmRows $ME $norm/owner "pm retried @H@"] 0 0] eq "failed"} 15000 "refused"
+                allowPm $norm anyone
+                set id ""
+                foreach m [[c $ME] message messagestore rows $norm/owner] {
+                    if {[dict get $m body] eq "pm retried @H@"} { set id [dict get $m id] }
+                }
+                set resumed [freshWithSendAt @H@ \
+                    [list tacky message retry -acc $ME -chat $norm/owner -id $id]]
+                set got [pmArrived $r "pm retried @H@"]
+                if {[lindex $got 0] != 1} {
+                    puts stderr "retried PM $id not delivered; the wire:"
+                    foreach e $::test::muc_rejoin::Console {
+                        lassign $e t dir xml
+                        if {[string first "pm retried" $xml] >= 0 || [regexp {^<(presence|resume|resumed|failed|enable|enabled)} $xml]} {
+                            puts stderr "  $t $dir [string range $xml 0 700]"
+                        }
+                    }
+                }
+                list $got $resumed
+            }] -result {{1 {{{} {}}}} 0}
+    }
+
     # The link down for longer than a join may wait for its room: the join
     # asked meanwhile is not the room's to answer until the link is back.
     foreach {tag fresh} {resumed 0 fresh 1} {

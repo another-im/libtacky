@@ -5506,6 +5506,58 @@ test muc-held-pm-of-the-old-session-waits-for-the-room \
         list [expr {$before eq ""}] $joins $n
     } -result {1 1 1}
 
+# interop #52, comment 3512: the session's <State> connected reaches the
+# host before the modules hear the stream's <Ready>, so a send made on it
+# found the room still marked joined by the session gone, and its private
+# message went ahead of the rejoin.
+test muc-pm-at-connected-before-ready-waits-for-the-room \
+    {a private message sent on <State> connected of a fresh stream, before <Ready>, is not written then: it goes once the room has us on the new stream} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        muc_join room@muc.example.com me
+        c.conn fire_state waiting
+        c.conn clear
+        set ::pm_early ""
+        c bus subscribe pmtest conn:<State> {apply {{args} {
+            if {[dict get $args -state] ne "connected"} return
+            c bus unsubscribe pmtest
+            c message send -chat room@muc.example.com/bob -body "psst"
+            set ::pm_early [muc_pm_sent room@muc.example.com/bob]
+        }}}
+        muc_stream_up 0
+        update
+        set before [muc_pm_sent room@muc.example.com/bob]
+        catch {muc_info_answer room@muc.example.com $::muc_features}
+        set joins [muc_join_presences room@muc.example.com me]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list [expr {$::pm_early eq ""}] [expr {$before eq ""}] [expr {$joins > 0}] \
+            [expr {[muc_pm_sent room@muc.example.com/bob] ne ""}] \
+            [muc_pm_row room@muc.example.com/bob]
+    } -result {1 1 1 1 {pending {}}}
+
+test muc-pm-at-connected-before-resumed-goes-once-resumed \
+    {a private message sent on <State> connected of a resumed stream, before <Resumed>, goes once the stream says it resumed, the room still ours} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        muc_join room@muc.example.com me
+        c.conn fire_state waiting
+        c.conn clear
+        set ::pm_early ""
+        c bus subscribe pmtest conn:<State> {apply {{args} {
+            if {[dict get $args -state] ne "connected"} return
+            c bus unsubscribe pmtest
+            c message send -chat room@muc.example.com/bob -body "psst"
+            set ::pm_early [muc_pm_sent room@muc.example.com/bob]
+        }}}
+        muc_stream_up 1
+        update
+        list [expr {$::pm_early eq ""}] [expr {[muc_pm_sent room@muc.example.com/bob] ne ""}] \
+            [muc_join_presences room@muc.example.com me]
+    } -result {1 1 0}
+
 test muc-pm-makes-a-row \
     {muc pm sends as message send does: an id, a row in the room/nick chat} \
     {*}$muc_common \

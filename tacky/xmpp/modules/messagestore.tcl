@@ -130,6 +130,15 @@ tacky::type tacky_messagestore {
     # The faults logged already, once each per store: a broken row is read
     # again by every page and chat-list update it is on.
     variable FaultsSaid {}
+    # own_id -> when a failed row of ours was set going again (retryPending,
+    # the user's Retry), microseconds. A copy of it the archive or a carbon
+    # hands back stamped before that is of the attempt that failed -- a
+    # server keeps the refused one in our archive (ejabberd and Prosody
+    # store a room's refused private message, interop #52) -- and confirms
+    # nothing: the row waits for this attempt's own ack or copy. Memory
+    # only, ResentMax at most (the oldest go). Since 1.3.0.
+    variable Resent {}
+    typevariable ResentMax 256
 
     constructor args {
         $self configurelist $args
@@ -458,7 +467,10 @@ tacky::type tacky_messagestore {
                     continue
                 }
                 if {$dupTs ne ""} {
-                    if {$status eq "pending"} {
+                    if {$status eq "pending" && [$self EarlierAttempt [dict get $m own_id] \
+                            [dict get $m timestamp]]} {
+                        set hadRealOverlap 1
+                    } elseif {$status eq "pending"} {
                         set newTs [ConfirmPending $db $account $jid $dupTs \
                             [dict get $m timestamp] [dict get $m server_id] \
                             [dict get $m occupant_id]]
@@ -2977,6 +2989,9 @@ tacky::type tacky_messagestore {
                 }
             }
             if {$dupTs eq ""} { return [dict create verdict new] }
+            if {$status eq "pending" && [$self EarlierAttempt $ownId $timestamp]} {
+                return [dict create verdict duplicate stored_ts $dupTs sid_filled 0 sealed 0]
+            }
             if {$status ne "pending"} {
                 # A room's own copy ($fromRoom: its reflection, its archive;
                 # never our account's copy, whose stanza-id is no room's
@@ -5022,9 +5037,27 @@ tacky::type tacky_messagestore {
     # Back to pending with the failure cleared, for a retry.
     method retryPending {chatJid ts} {
         set ts [Int $ts]
+        set oid [$db onecolumn {SELECT own_id FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND server_status='failed'}]
         $db eval {UPDATE chat_message SET server_status='pending', fail_reason='', fail_text=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        if {$oid ne ""} {
+            dict unset Resent $oid
+            dict set Resent $oid [tacky::clock microseconds]
+            if {[dict size $Resent] > $ResentMax} {
+                set Resent [dict remove $Resent [lindex [dict keys $Resent] 0]]
+            }
+        }
         return
+    }
+
+    # Whether a copy of our send $ownId stamped $ts is of an attempt from
+    # before the row was last set going again (Resent).
+    method EarlierAttempt {ownId ts} {
+        if {$ownId eq "" || ![dict exists $Resent $ownId]} { return 0 }
+        if {![string is entier -strict $ts]} { return 0 }
+        expr {$ts < [dict get $Resent $ownId]}
     }
 
     # A failed row's words (fail_text, the row's `error`) set or replaced:
