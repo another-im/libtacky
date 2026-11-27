@@ -3144,6 +3144,40 @@ tacky::type tacky_muc {
         if {![string is boolean -strict $opts(-continue)]} {
             error "muc direct_invite: -continue is true or false, not \"$opts(-continue)\""
         }
+        # A MUX room or channel (mux-0 §5.3) lets in whoever brings a
+        # token of it and nobody else: a private room's channels answer a
+        # stranger item-not-found ("No such room", the user's friend on
+        # 0.9.0-beta12 invited to an MLS channel with no token). An
+        # invitation to one without a password carries a single-use token
+        # made for it here, scoped to the channel when it is one; the
+        # invitee's accept_invite redeems it by the room's native join and
+        # then joins the channel (its MLS group by its own external commit).
+        if {$opts(-password) eq "" && [$client has mux] && [set r [$self MuxRoomOf $room]] ne ""} {
+            set inv [list -room $r -uses 1]
+            if {$r ne $room} { lappend inv -channel $room }
+            set again [array get opts]
+            $client mux invite {*}$inv \
+                -command [list apply {{self again invite} {
+                    dict set again -password [dict get $invite token]
+                    $self direct_invite {*}$again
+                }} $self $again] \
+                -onerror [list apply {{self again room text} {
+                    # No token ours to make (a member a room does not let
+                    # invite): the invitation as it is, the room's to admit.
+                    jlog warn "muc direct_invite: no invite token for $room ($text); invited without one"
+                    dict set again -password ""
+                    $self DirectInviteSend {*}$again
+                }} $self $again $room]
+            return
+        }
+        $self DirectInviteSend {*}[array get opts]
+    }
+
+    # direct_invite's stanza, its password (a MUX token) already settled.
+    method DirectInviteSend {args} {
+        array set opts {-reason "" -password "" -continue 0 -thread ""}
+        array set opts $args
+        set room [jid norm $opts(-jid)]
         set attrs [list -jid $room]
         if {$opts(-password) ne ""} { lappend attrs -password $opts(-password) }
         if {$opts(-reason) ne ""} { lappend attrs -reason $opts(-reason) }
@@ -3157,7 +3191,12 @@ tacky::type tacky_muc {
         # instead (ours files its own words: message.tcl InviteBody).
         set body "[jid norm [jid bare [$client cget -jid]]] invites you to the room $room"
         if {$opts(-reason) ne ""} { append body " ($opts(-reason))" }
-        $client write [j message -to $opts(-to) {
+        # An id and an origin-id: the copy our archive and our other
+        # devices' carbons keep is then known as ours (message.tcl
+        # ExtractEnvelopeIds), never an invitation to us.
+        set id [new_wire_id]
+        $client write [j message -to $opts(-to) -id $id {
+            j origin-id -ns urn:xmpp:sid:0 -id $id
             j x -ns jabber:x:conference {*}$attrs
             j body -body $body
             j fallback -ns urn:xmpp:fallback:0 -for jabber:x:conference
@@ -3208,6 +3247,19 @@ tacky::type tacky_muc {
             set AcceptedInvites($room) $before
         }
         if {$password eq ""} {
+            # A MUX room or channel (known, or a channel's shape: room.chan@
+            # service) is no XEP-0045 room to bookmark blindly: a private
+            # room's channel answers a non-member "No such room", and the
+            # bookmark was dropped again at once (the user's friend on
+            # 0.9.0-beta12, invited with no token). Its room's native join
+            # first; then the channel.
+            if {[$client has mux] && ([$self MuxShaped $room]
+                    || (![catch {$client mux ChannelOf $room} ch] && $ch ne ""))} {
+                $client iq request -type get -to $room \
+                    -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                    -command [mymethod AcceptInviteAs $room [dict get $invite room] ""]
+                return
+            }
             $client bookmarks item -jid [dict get $invite room] -autojoin 1
             return
         }
@@ -3245,6 +3297,13 @@ tacky::type tacky_muc {
                 && [regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $room -> rlocal domain]} {
             set r [jid norm $rlocal@$domain]
             jlog inform "muc: the invite to $room: its info was refused ([dict get [stanza_error $stanza] condition]); asking whether it is a channel of the MUX room $r"
+            if {$password eq ""} {
+                # No token to show: the room's native join as we are (a
+                # member already, or an open room) is the only way in; a
+                # refusal is said (mux <JoinRefused>), nothing bookmarked.
+                $self AcceptChannelInvite $room $jid "" $r ""
+                return
+            }
             $client mux preview -room $room -token $password \
                 -command [mymethod AcceptChannelInvite $room $jid $password $r] \
                 -onerror [list apply {{client jid password room text} {
@@ -3260,12 +3319,14 @@ tacky::type tacky_muc {
         # added to an MLS channel otherwise.
         if {![catch {$client mux NoMucFace $room} nf] && $nf} {
             set r [$client mux RoomOf $room]
-            $client mux join -room $r -token $password -subscriptions [list $room all] \
-                -command [list apply {{client c r joined} {
-                    catch {$client bookmarks item -jid $r -autojoin 1 -password ""}
-                    if {[$client has mls]} { catch {$client mls channel_join -jid $c} }
-                }} $client $room $r] \
-                -onerror [mymethod AcceptInviteRefused $room]
+            $self AcceptChannelInvite $room $jid $password $r ""
+            return
+        }
+        # A plain channel of a MUX room known as one: the room's native
+        # join with the token first, then the channel as a room.
+        if {[$client has mux] && ![catch {$client mux ChannelOf $room} ch] && $ch ne ""
+                && [dict get $ch room] ne $room} {
+            $self AcceptChannelInvite $room $jid $password [dict get $ch room] ""
             return
         }
         if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
@@ -3287,13 +3348,58 @@ tacky::type tacky_muc {
     method AcceptChannelInvite {c jid password r preview} {
         jlog inform "muc: the invite to $c is to a channel of the MUX room $r: joining the room"
         $client mux join -room $r -token $password -subscriptions [list $c all] \
-            -command [list apply {{client c r joined} {
-                catch {$client bookmarks item -jid $r -autojoin 1 -password ""}
-                if {[$client has mls] && [catch {$client mls channel_join -jid $c} err]} {
-                    jlog warn "muc: the invite to $c: its MLS group was not joined: $err"
-                }
-            }} $client $c $r] \
+            -command [mymethod AcceptedRoomOf $c $r] \
             -onerror [mymethod AcceptInviteRefused $c]
+    }
+
+    # The room R of channel C joined natively for an invitation to C: the
+    # room bookmarked, then C as its room's list says it is -- an MLS one
+    # by its group (this device's external commit), any other as a room
+    # (its bookmark with autojoin). A plain channel was handed to mls
+    # channel_join too, which failed it, and was never joined.
+    method AcceptedRoomOf {c r joined} {
+        catch {$client bookmarks item -jid $r -autojoin 1 -password ""}
+        if {[catch {$client mux channels -room $r \
+                -command [mymethod AcceptedChannelListed $c] \
+                -onerror [list apply {{self c args} { $self AcceptedChannelListed $c {} }} $self $c]} err]} {
+            $self AcceptedChannelListed $c {}
+        }
+    }
+
+    method AcceptedChannelListed {c items} {
+        set mls -1
+        foreach it $items {
+            if {[catch {jid norm [dict get $it jid]} j] || $j ne $c} continue
+            set mls [expr {[dict getdef $it mls 0] ? 1 : 0}]
+        }
+        # Not in the list read (or none read): MLS when the channel is known
+        # as one with no XEP-0045 face, else joined as a room.
+        if {$mls < 0} { set mls [expr {![catch {$client mux NoMucFace $c} nf] && $nf}] }
+        if {$mls} {
+            if {[$client has mls] && [catch {$client mls channel_join -jid $c} err]} {
+                jlog warn "muc: the invite to $c: its MLS group was not joined: $err"
+            }
+            return
+        }
+        catch {$client bookmarks item -jid $c -autojoin 1 -password ""}
+    }
+
+    # The MUX room JID belongs to (itself for a room), "" for none known:
+    # by what mux learnt, else by a channel's shape under a room known as
+    # MUX (a channel just made, not listed yet).
+    method MuxRoomOf {jid} {
+        if {![catch {$client mux ChannelOf $jid} ch] && $ch ne ""} { return [dict get $ch room] }
+        if {[regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $jid -> rlocal domain]
+                && ![catch {jid norm $rlocal@$domain} r]
+                && ![catch {$client mux IsMuxRoom $r} isMux] && $isMux} {
+            return $r
+        }
+        return ""
+    }
+
+    # A channel's JID by its shape (mux-0 §2: room.chan@service).
+    method MuxShaped {jid} {
+        regexp {^[^.@/]+\.[^.@/]+@[^@/]+$} $jid
     }
 
     method AcceptInviteRefused {room text} {

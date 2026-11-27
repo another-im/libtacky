@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `muc direct_invite` to a MUX room or channel with no password carries a
+  single-use token of the room (`mux invite`, scoped to the channel when it
+  is one): an invitation made nobody a member, and a private room's channel
+  answered the invitee "No such room". The invitation has an id and an
+  origin-id; one of ours read back from the archive with none (sent before)
+  is ours, no longer an invitation to us notified after a restart.
+  `muc accept_invite` of a MUX channel joins its room natively (a refusal
+  is `mux <JoinRefused>`, nothing bookmarked), then the channel: an MLS one
+  by its group, a plain one by its bookmark (lane MJ).
 - A subscription request from a room or channel of ours (a MUX room's or
   channel's JID the account learnt, a room we are in, joining or subscribed
   to) is never a contact request: no `subscription_request` notice, and
