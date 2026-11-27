@@ -175,6 +175,10 @@ tacky::type tacky_mls_channel {
     # channel -> {command ...}: who waits for the group to be ready (a
     # voice call, §12.4), told 1 once it is, 0 when it fails.
     variable Waiters {}
+    # channel -> {epoch devices} last said in a <ChannelStatus>: a commit
+    # that leaves the state ready (someone joined or left) is said too, or
+    # a host kept the old epoch and devices until it asked again.
+    variable Told {}
     # channel -> {{JID FRAME-KEY} ...}: keys whose occupant id the list
     # read so far does not name, looked at again once it is read anew.
     variable KeysWaiting {}
@@ -772,6 +776,7 @@ tacky::type tacky_mls_channel {
             dict unset Waiters $c
             foreach w $ws { catch {{*}$w $ok} }
         }
+        dict set Told $c [list [dict get $st epoch] [dict get $st devices]]
         set args {}
         dict for {k x} $st { lappend args -$k $x }
         $client emit mls <ChannelStatus> {*}$args
@@ -1231,7 +1236,11 @@ tacky::type tacky_mls_channel {
         } elseif {$state eq "compromised"} {
             dict unset KeysOut $c
         }
-        if {$state ne $was || $state ne "ready"} { $self Tell $c }
+        # Ready before and after: said when the group itself changed (a
+        # member's join or leave moved the epoch), so the host's devices
+        # and epoch follow without a restart (lane FX-B).
+        if {$state ne $was || $state ne "ready"
+                || [dict getdef $Told $c {}] ne [list $epoch [expr {[llength [tacky::mls::call leaves $d $g]] / 3}]]} { $self Tell $c }
     }
 
     # The voice frame keys queued while the group was verifying (M5).

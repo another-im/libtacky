@@ -8,6 +8,10 @@
   maker of a new channel (no bookmark, no history yet) lost its row at once
   and the app could not open it until a restart read the whole list again
   (lane FX-B).
+- `mls <ChannelStatus>` is said when a commit moves an MLS channel's epoch
+  or devices while it stays `ready` (another device joined or left): a
+  host kept the old epoch and devices count, its sheet one device short,
+  until it asked again or restarted (lane FX-B).
 - `muc direct_invite` to a MUX room or channel with no password carries a
   single-use token of the room (`mux invite`, scoped to the channel when it
   is one): an invitation made nobody a member, and a private room's channel

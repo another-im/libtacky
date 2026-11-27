@@ -975,6 +975,25 @@ test mlsc-fxb-a-joined-channel-keeps-its-row {an MLS channel this device made an
         list $::fxb_said [dict getdef $entry mux_mls ""] $listed
     } -result [list [list item $CH?join] 1 1]
 
+test mlsc-fxb-a-join-that-leaves-us-ready-is-said {another device's join moves the group's epoch and devices while this device stays ready: a <ChannelStatus> says the new epoch and devices (a host kept the old ones, its sheet one device short, until a restart; lane FX-B)} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set o777 [mlsc_other 777]
+        set peer [mlsc_peer $o777]
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_settle
+        set ::fxb_st {}
+        $::_client bus subscribe ::fxb_probe mls:<ChannelStatus> [list apply {{args} {
+            lappend ::fxb_st [list [dict get $args -state] [dict get $args -epoch] [dict get $args -devices]]
+        }}]
+        mlsc_peer_joins $peer
+        mlsc_until {[dict get [mlsc_status] devices] == 2}
+        mlsc_settle
+        catch {$::_client bus unsubscribe ::fxb_probe}
+        lindex $::fxb_st end
+    } -result {ready 1 2}
+
 test mlsc-mc-a-join-refused-with-mls-requires-joins-the-group {a channel not known as MLS yet (a fresh device) joined as a room: the service's not-acceptable with <requires/> naming only MLS, which we have, joins the group instead, and no muc <Error> reaches the host (lane MC)} \
     -constraints mls {*}$mlsc_env -body {
         mlsc_up
