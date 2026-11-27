@@ -2976,6 +2976,7 @@
         "chat_accounts": {"type": "map<list<jid>>", "doc": "The accounts a chat of `chats` was picked on: chat bare JID (as in `chats`) to account bare JIDs; a chat named here is shown only on those accounts' rows, a chat not named on every account's. Every key must be in `chats` (`tags set` refuses one that is not); an empty list is no entry. Synced as `<chat acc='...'/>`; a version before 1.3.0 ignores it (the chat on every account) and drops it when it saves the tag again. Since 1.3.0."},
         "chats": {"type": "list<jid>", "doc": "Chats always shown, whatever the selectors say: bare JIDs, lowercased, a room without its `?join`. A tag with chats and no selector shows these alone. Since 1.2.0; an older version keeps the key and ignores it."},
         "color": {"type": "string", "doc": "A workspace's colour, a palette name: `blue`, `green`, `teal`, `purple`, `pink`, `red`, `orange` or `grey` (the host picks the shade for its theme). Since 1.3.0-rc1; an older version keeps the key and ignores it."},
+        "description": {"type": "string", "doc": "A workspace's description, one line the host draws under its name: blanks folded to one space, at most 200 characters (`set` refuses more). Since 1.3.0-rc7; an older version keeps the key and ignores it."},
         "domains": {"type": "list<string>", "doc": "A selector: only chats whose JID's domain is one of these (lowercased, no `@`); `*.example.org` takes example.org and its subdomains. Synced as one `<domains/>` element, the domains between spaces. Since 1.3.0-rc1; an older version keeps the key and ignores it."},
         "exclude": {"type": "list<jid>", "doc": "Chats never shown, a chosen one or one the selectors pick: bare JIDs, lowercased, a room without its `?join`. Since 1.2.0; an older version keeps the key and ignores it."},
         "exclude_accounts": {"type": "map<list<jid>>", "doc": "The same as `chat_accounts` for `exclude`: an excluded chat named here is left out only on those accounts' rows. Every key must be in `exclude`. Synced as `<exclude acc='...'/>`; a version before 1.3.0 ignores it (the chat left out on every account) and drops it when it saves the tag again. Since 1.3.0."},
@@ -3167,6 +3168,14 @@
         "serial": {"type": "int", "required": true, "doc": "Its number within the instance, from 1 in arrival order (local, not the sender's)."},
         "summary": {"type": "string", "required": true, "doc": "Since 1.2.0. The summary, '' when none."},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "Since 1.2.0. When it was filed: the message's stamp."}
+      }
+    },
+    "WorkspaceKinds": {
+      "doc": "Which kinds of auto workspace are made (`workspaces auto`, since 1.3.0-rc7).",
+      "kind": "object",
+      "fields": {
+        "accounts": {"type": "bool", "required": true, "doc": "A workspace for each account."},
+        "rooms": {"type": "bool", "required": true, "doc": "A workspace for each MUX room joined."}
       }
     },
     "XepSupport": {
@@ -14704,6 +14713,16 @@
           "args": {},
           "reply": "string"
         },
+        "auto": {
+          "kind": "request",
+          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Which kinds of auto workspace `ensure` makes: one for each MUX room joined (`rooms`), one for each account (`accounts`); both off until a device turns one on. The list's switch, synced beside the tags (newest choice wins), so every device makes the same ones; told as `<Changed>`. Turning a kind on lets each workspace of that kind the user deleted before be made again; turning it off removes nothing (the host takes away the ones the user never changed). Without arguments it only answers.",
+          "since": "1.3.0-rc7",
+          "args": {
+            "accounts": {"type": "bool", "required": false, "doc": "A workspace for each account."},
+            "rooms": {"type": "bool", "required": false, "doc": "A workspace for each MUX room joined."}
+          },
+          "reply": "WorkspaceKinds"
+        },
         "dismiss": {
           "kind": "request",
           "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Never make the auto workspace `auto` again (`ensure` answers '' for it from now on, on every device: synced as `<gone/>` beside the tags), and remove the tag that has it if there is one. Refused for a key that is no `account <acc>` or `room <acc> <room>`.",
@@ -14715,7 +14734,7 @@
         },
         "ensure": {
           "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
+          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, or its kind is switched off (`auto`, since 1.3.0-rc7: both kinds off until a device turns one on), then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
           "since": "1.3.0-rc1",
           "args": {
             "auto": {"type": "string", "required": true, "doc": "`account <acc>` or `room <acc> <room>`."},
@@ -15231,6 +15250,16 @@
           "args": {},
           "reply": "string"
         },
+        "auto": {
+          "kind": "request",
+          "doc": "Which kinds of auto workspace `ensure` makes: one for each MUX room joined (`rooms`), one for each account (`accounts`); both off until a device turns one on. The list's switch, synced beside the tags (newest choice wins), so every device makes the same ones; told as `<Changed>`. Turning a kind on lets each workspace of that kind the user deleted before be made again; turning it off removes nothing (the host takes away the ones the user never changed). Without arguments it only answers.",
+          "since": "1.3.0-rc7",
+          "args": {
+            "accounts": {"type": "bool", "required": false, "doc": "A workspace for each account."},
+            "rooms": {"type": "bool", "required": false, "doc": "A workspace for each MUX room joined."}
+          },
+          "reply": "WorkspaceKinds"
+        },
         "dismiss": {
           "kind": "request",
           "doc": "Never make the auto workspace `auto` again (`ensure` answers '' for it from now on, on every device: synced as `<gone/>` beside the tags), and remove the tag that has it if there is one. Refused for a key that is no `account <acc>` or `room <acc> <room>`.",
@@ -15242,7 +15271,7 @@
         },
         "ensure": {
           "kind": "request",
-          "doc": "The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
+          "doc": "The id of the auto workspace `auto`: the custom tag whose TagFilter.auto it is, made when there is none -- named `name`, with `filter` (as `set` takes it), its id `t` and the first 8 hex digits of the SHA-1 of the key, so two devices make one -- unless the user removed or dismissed it before, or its kind is switched off (`auto`, since 1.3.0-rc7: both kinds off until a device turns one on), then ''. With `id`, a custom tag that has no `auto` takes this one instead of a new tag being made.",
           "since": "1.3.0-rc1",
           "args": {
             "auto": {"type": "string", "required": true, "doc": "`account <acc>` or `room <acc> <room>`."},

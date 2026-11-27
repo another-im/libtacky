@@ -455,10 +455,12 @@ tacky::type ::tacky::core::wire::jsonify_type {
         tags/set                tag
         tags/order              {list tag}
         tags/match              {list tag_match}
+        tags/auto               {dict {rooms bool accounts bool}}
         workspaces/list         {list tag}
         workspaces/set          tag
         workspaces/order        {list tag}
         workspaces/match        {list tag_match}
+        workspaces/auto         {dict {rooms bool accounts bool}}
         workspaces/pin          {list tag_match}
         workspaces/unpin        {list tag_match}
         workspaces/move         {list tag_match}
