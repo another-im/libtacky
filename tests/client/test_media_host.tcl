@@ -50,6 +50,14 @@ test media-host-createPeer-carries-ice-servers \
         set ::host_cmds
     } -result {{-op createPeer -pc p2 -iceServers stun:stun.example.com:3478}}
 
+test media-host-createPeer-says-an-encrypted-calls-pc \
+    {createPeer -e2ee 1 (a pc of a call whose frames are encrypted) reaches the app as -e2ee 1; -e2ee 0 says nothing} \
+    {*}$host_env -body {
+        ::tacky::media createPeer p2 -command host_pc_sink -sfu publisher -e2ee 1
+        ::tacky::media createPeer p3 -command host_pc_sink -sfu subscriber -e2ee 0
+        set ::host_cmds
+    } -result {{-op createPeer -pc p2 -iceServers {} -sfu publisher -e2ee 1} {-op createPeer -pc p3 -iceServers {} -sfu subscriber}}
+
 test media-host-sdp-goes-out-typed {an SDP command names its own type} \
     {*}$host_env -body {
         ::tacky::media setRemoteDescription p1 -sdp "v=0" -type offer

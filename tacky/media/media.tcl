@@ -182,7 +182,11 @@
 #     ;# events need beyond the API (see media_remote.tcl); one ignores
 #     ;# what it does not know. -sfu publisher|subscriber (since 1.3.0)
 #     ;# names an SFU call's leg for the host and the page (createPeer's
-#     ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it
+#     ;# `sfu`, <MediaOpen>'s -sfu); the native backends ignore it.
+#     ;# -e2ee 1 (since 1.3.0): the pc is of a call whose frames are
+#     ;# encrypted, so a pc whose frame hook never came must not carry
+#     ;# media (createPeer's `e2ee`, <MediaOpen>'s -e2ee); the native
+#     ;# backends ignore it
 #   tacky::media closePeer  <pc>
 #   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
 #   tacky::media removeTrack <pc> <track>

@@ -4853,6 +4853,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "data": {"type": "bool"},
+            "e2ee": {"type": "bool", "doc": "Since 1.3.0. Present and true for a pc of a call whose frames are encrypted (an SFU call's leg in an encrypted MatrixRTC call or MUX voice channel): its <MediaFrameTransform> comes before its first <MediaRemote>, and the page must fail a pc that has none by then (calls media_failed) rather than send or play its media in the clear. Absent otherwise."},
             "ice_servers": {"type": "list<IceServer>"},
             "participant": {"type": "jid", "doc": "For a group-call leg, the participant's full JID; absent otherwise."},
             "relay_only": {"type": "bool", "doc": "Since 1.2.13. Present and true under the installation setting `ice_relay_only`: the page opens its RTCPeerConnection with iceTransportPolicy 'relay', so only TURN-relayed candidates are gathered, sent and used and the peer learns no address of this device; it must not retry without the policy or without the servers (ice_servers then lists TURN services alone, at least one). Absent otherwise."},
@@ -8296,6 +8297,7 @@
           "doc": "A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering.",
           "since": "0.18.0-alpha1",
           "args": {
+            "e2ee": {"type": "bool", "doc": "createPeer: present and true for a pc of a call whose frames are encrypted (an SFU call's leg in an encrypted MatrixRTC call or MUX voice channel); the app must not let it carry media without the frame hook it is given (setFrameTransform or setFrameCryptor). Absent otherwise. Since 1.3.0."},
             "enabled": {"type": "bool", "doc": "setFrameCryptor: encrypt or decrypt, or pass frames unchanged. Since 1.3.0."},
             "failureTolerance": {"type": "int", "doc": "openKeyRing: failures before a key is invalid, -1 never. Since 1.3.0."},
             "iceServers": {"type": "list<string>"},

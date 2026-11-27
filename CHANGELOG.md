@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- An encrypted SFU call (MatrixRTC, a MUX voice channel with mls or
+  pairwise frame E2EE) whose frame transform or cryptor will not take on
+  our publisher, the subscriber, or a camera or screen added later fails
+  with `<Warning>` `-code no-e2ee` before that sender is offered or
+  announced to the SFU; it went on, and the microphone, camera or screen
+  went to the SFU in the clear while the call said it was encrypted. Each
+  pc of such a call is created `-e2ee 1` (tacky::media createPeer), which
+  the page's `<MediaOpen>` and the host's `createPeer` now carry as
+  `e2ee`, so a page or app can fail a pc whose frame hook never came
+  instead of taking it for a clear one.
+- webrtc backend: closing a pc stops its senders before it lets go of the
+  frame transform; frames encoded between the two left unencrypted.
+
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
   groups go to the account's private list, sealed on our own node

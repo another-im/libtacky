@@ -8,7 +8,7 @@
 #
 #   calls <MediaOpen>      -sid $sid -role offer|answer -video 0|1
 #                          -ice_servers {{urls u username n credential c} ...}
-#                          ?-sfu publisher|subscriber?
+#                          ?-sfu publisher|subscriber? ?-e2ee 1?
 #     -> role offer:  build a pc, add the local media, make an offer and
 #                     report it with `calls local_description`
 #     -> role answer: build a pc, add the local media, wait for <MediaRemote>
@@ -16,6 +16,10 @@
 #        add the local media send-only and nothing comes back; subscriber:
 #        add no local media and receive every track the server's offers
 #        bring (a recvonly line each, renegotiated as they come)
+#     -> -e2ee 1 (since 1.3.0): the pc is of a call whose frames are
+#        encrypted; its <MediaFrameTransform> comes before its first
+#        <MediaRemote>, and a pc that has none by then must fail rather
+#        than send or play in the clear
 #   calls <MediaRemote>    -sid $sid -sdp $sdp -type offer|answer
 #     -> apply it; for an offer, make the answer and report it. Mid-call
 #        (since 1.2.0) an offer is the peer adding or removing a
@@ -268,7 +272,7 @@ proc ::tacky::media::remote::PayloadTypes {} {
 proc ::tacky::media::remote::CreatePeer {h args} {
     variable Peer
     set opts [dict merge {-ice-servers {} -sid "" -emit "" -video 0
-                          -room "" -participant "" -data 0 -sfu "" -relay-only 0} $args]
+                          -room "" -participant "" -data 0 -sfu "" -relay-only 0 -e2ee 0} $args]
     if {[dict get $opts -sid] eq "" || [dict get $opts -emit] eq ""} {
         error "remote media backend: createPeer needs -sid and -emit"
     }
@@ -282,6 +286,7 @@ proc ::tacky::media::remote::CreatePeer {h args} {
         participant [dict get $opts -participant] \
         sfu         [expr {[dict get $opts -sfu] in {publisher subscriber} ? [dict get $opts -sfu] : ""}] \
         relay       [expr {[dict get $opts -relay-only] ? 1 : 0}] \
+        e2ee        [expr {[dict get $opts -e2ee] ? 1 : 0}] \
         opened      0 \
         pending     {}]
     return
@@ -659,6 +664,7 @@ proc ::tacky::media::remote::OpenAs {h role} {
     } else {
         set sfu {}
         if {[dict get $Peer($h) sfu] ne ""} { set sfu [list -sfu [dict get $Peer($h) sfu]] }
+        if {[dict get $Peer($h) e2ee]} { lappend sfu -e2ee 1 }
         Event $h <MediaOpen> -role $role -video [dict get $Peer($h) video] \
             -ice_servers $servers {*}$sfu {*}$relay
     }
