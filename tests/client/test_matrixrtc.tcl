@@ -510,6 +510,25 @@ test matrixrtc-a-state-not-from-the-gateway-is-dropped \
 
 # ---- ringing -------------------------------------------------------------------------
 
+test matrixrtc-a-memberships-own-figures-are-clamped-to-its-event \
+    {a generation A membership claiming created_ts 1 and expires 10^15 is taken as created no earlier than four hours before its event and living no longer than four hours after it; a generation B one's sticky_ms past an hour is an hour; a ring's lifetime past two minutes is two minutes} \
+    -body {
+        set M ::tacky::xmpp::matrix
+        set ts 1800000000000
+        set c [${M}::jobj application [${M}::jstr m.call] call_id [${M}::jstr ""] device_id [${M}::jstr DEV] \
+            created_ts [${M}::jint 1] expires [${M}::jint 1000000000000000]]
+        set m [::mxr::P MemberOfA [::mxr::evA @a:x _@a:x_DEV $c $ts] $ts]
+        set a [list [expr {[dict get $m created] - $ts}] [expr {[dict get $m expires_at] - $ts}] \
+            [dict get [::mxr::P MemberOfA [::mxr::evA @a:x _@a:x_DEV $c $ts] [expr {$ts + 14400000}]] live]]
+        set cb [${M}::jobj slot_id [${M}::jstr m.call#ROOM] member [${M}::jobj user_id [${M}::jstr @a:x] \
+            device_id [${M}::jstr DEV] id [${M}::jstr m1] membership [${M}::jstr join]] sticky_key [${M}::jstr m1]]
+        set evb [dict create type m.rtc.member id \$y room !r:x sender @a:x ts $ts state_key "" \
+            sticky_ms 1000000000000 recv $ts content $cb]
+        lappend a [expr {[dict get [::mxr::P MemberOfB $evb $ts 1] expires_at] - $ts}]
+        set r [::mxr::P RingOf [${M}::jobj notification_type [${M}::jstr ring] lifetime [${M}::jint 10000000000]] $ts]
+        lappend a [expr {[dict get $r deadline] - $ts}]
+    } -result {-14400000 14400000 0 3600000 120000}
+
 test matrixrtc-bobs-ring-is-a-call-invite-row-and-rings \
     {a ring from bob while his membership is live writes the chat's call-invite row (kind call, room the chat, id <room>#m.call, pending) and groupcall <Invited> with -kind matrixrtc; the same ring again writes nothing; groupcall in_call on the chat is 0 and status counts bob} \
     {*}$::mxr::env -body {
@@ -1173,6 +1192,62 @@ test matrixrtc-crossing-a-third-members-ring-does-not-take-our-legacy-call \
         list [::mxr::legacySent m.call.hangup] [lmap e [calls_events] { lindex $e 0 }] \
             [llength [::mxr::ev <Invited>]] [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::sends $::mxr::A]]
     } -result {{} <Outgoing> 1 0 0}
+
+test matrixrtc-a-ring-answered-on-another-device-of-ours-stops-here \
+    {bob rings, then our own membership from another device of ours appears in the call: the ring's row reads elsewhere (never missed) and the DM is no longer busy with it} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        set before [list [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] [c matrixrtc Busy $::mxg::BOBJID]]
+        set dev OTHERDEV9
+        set mc [::mxg::M jobj application [::mxg::M jstr m.call] call_id [::mxg::M jstr ""] \
+            scope [::mxg::M jstr m.room] device_id [::mxg::M jstr $dev] membershipID [::mxg::M jstr "$::mxg::ME:$dev"] \
+            created_ts [::mxg::M jint [clock milliseconds]] expires [::mxg::M jint 14400000] \
+            foci_preferred [::mxg::M jarr [::mxg::M jobj type [::mxg::M jstr livekit] \
+                livekit_service_url [::mxg::M jstr https://rtc.matrix.org/livekit/jwt]]]]
+        ::mxr::roomEvent $::mxg::BOBJID $::mxr::A $::mxg::ME $mc -state_key "_$::mxg::ME\_$dev"
+        list $before [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] [c matrixrtc Busy $::mxg::BOBJID]
+    } -result {{{{}} 1} elsewhere 0}
+
+test matrixrtc-old-generation-b-events-are-dropped \
+    {generation B events whose stickiness ended over an hour ago are dropped as the next one comes; at most EV_MAX are kept, the oldest received going first} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set M ::tacky::xmpp::matrix
+        set now [clock milliseconds]
+        set mk {apply {{M i recv} {
+            set c [${M}::jobj slot_id [${M}::jstr m.call#ROOM] member [${M}::jobj user_id [${M}::jstr @x$i:x] \
+                device_id [${M}::jstr D] id [${M}::jstr m$i] membership [${M}::jstr join]] sticky_key [${M}::jstr m$i]]
+            dict create type m.rtc.member id \$e$i room "" sender @x$i:x ts $recv state_key "" \
+                sticky_ms 3600000 recv $recv content $c
+        }}}
+        foreach i {1 2 3} { c matrixrtc TakeEvent $::mxg::BOBJID [{*}$mk $M $i [expr {$now - 3 * 3600000}]] state }
+        c matrixrtc TakeEvent $::mxg::BOBJID [{*}$mk $M 4 $now] state
+        set a [dict size [dict get [set [c matrixrtc info vars Ev]] $::mxg::BOBJID]]
+        set ::tacky::xmpp::client::matrixrtc::EV_MAX 2
+        foreach i {5 6} { c matrixrtc TakeEvent $::mxg::BOBJID [{*}$mk $M $i [expr {$now + $i}]] state }
+        set ::tacky::xmpp::client::matrixrtc::EV_MAX 1024
+        lappend a [lsort [dict keys [dict get [set [c matrixrtc info vars Ev]] $::mxg::BOBJID]]]
+    } -result {1 {B|@x5:x|m5 B|@x6:x|m6}}
+
+test matrixrtc-a-call-key-sent-again-before-the-join-is-held-once \
+    {a live member's key for one index sent five times before our JoinResponse is held once, the last one} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        set M ::tacky::xmpp::matrix
+        foreach n {1 2 3 4 5} {
+            set k [${M}::jobj index [${M}::jint 0] key [${M}::jstr [${M}::b64 [string repeat [format %c [expr {64 + $n}]] 32]]]]
+            c matrixrtc OnKey $::mxg::BOB BOBPHONEAA [${M}::jobj room_id [${M}::jstr $room] media_key $k \
+                member [${M}::jobj claimed_device_id [${M}::jstr BOBPHONEAA]] device_id [${M}::jstr BOBPHONEAA]]
+        }
+        set p [dict get [set [c matrixrtc info vars Sess]] $::mxg::BOBJID pending_keys]
+        list [llength $p] [lindex $p end]
+    } -result [list 3 [string repeat E 32]]
 
 test matrixrtc-a-pending-ring-is-missed-when-its-lifetime-runs-out \
     {a ring's row still pending past its lifetime and the clock slack reads missed} \
