@@ -44,11 +44,32 @@ if 0 {
     channel's own MLS group (mlschannel.tcl): the group joined first, our
     key 0 out before we publish, our key again when a leaf is added, a new
     one when a leaf is removed and every ROTATE_MS, a SelfRemove last on
-    leaving (NewKey, SendKey, OnFrameKey, OnGroupChange, VoiceKeys). Any
-    other mode, or a device without MLS or a frame hook, is refused with a
-    <Warning> (code no-e2ee), as an encrypted MatrixRTC call is on a
-    backend without the frame hook: never
-    joined in the clear. The SFU's URL must be wss: and public, unless the
+    leaving (NewKey, SendKey, OnFrameKey, OnGroupChange, VoiceKeys).
+
+    A channel whose voice#e2ee is `pairwise` (since 1.3.0-rc7, mux-voice-0
+    §9.1: a room without MLS) runs the same cryptor and key policy, its
+    keys sent to each participant alone: an X25519 key pair of ours per
+    call, its public half in our <join/> (<key pub/>) and so in our
+    occupancy item, where we read everyone else's; each frame key of ours
+    sealed per participant (AES-256-GCM under HKDF-SHA256 of the X25519
+    secret, the channel, both public keys and the direction bound:
+    ::tacky::muxvoice::wrap / unwrap) and sent as <keys index><key
+    to/></keys> to the channel, which relays each <key/> to its
+    participant stamped with our occupant id (SendPairwise, OnKeys); a
+    newcomer, or one whose public key changed, gets our current key, a
+    participant gone makes a new one (PairwiseSync, from Moved). The
+    service never holds a key. The call's code (`keys` sas on <State>) is
+    the seven SAS emoji over every participant's public key, ours
+    included: the same for everyone in the call unless someone's key was
+    swapped on the way.
+
+    Any other mode, or a device without MLS (an mls channel) or a frame
+    hook, is refused with a <Warning> (code no-e2ee), as an encrypted
+    MatrixRTC call is on a backend without the frame hook: never joined in
+    the clear; a <join/> answer naming another mode than the one we asked
+    for (none for pairwise: a downgrade) is refused the same way.
+
+    The SFU's URL must be wss: and public, unless the
     installation's matrix_rtc_private_focus is 1 (a test rig), as for a
     Matrix call's focus, which also lets a private or loopback host be
     reached over plain ws: (a public ws: never).
@@ -116,6 +137,13 @@ if 0 {
                                             "" for none
     ::tacky::muxvoice::answer IQ        -> {url U token T identity I expires US
                                             e2ee E} of a <join/> result
+    ::tacky::muxvoice::pubkey ITEM      -> the participant's X25519 public key
+                                            (32 bytes) from its <key pub/>, ""
+    ::tacky::muxvoice::wrap PRIV OURS THEIRS CHANNEL FROM TO INDEX KEY
+                                        -> base64 of IV || AES-256-GCM(KEY)
+    ::tacky::muxvoice::unwrap PRIV OURS THEIRS CHANNEL FROM TO INDEX B64
+                                        -> KEY (error when it does not open)
+    ::tacky::muxvoice::code PUBS        -> seven SAS emoji indices over PUBS
 }
 
 namespace eval ::tacky {}
@@ -143,6 +171,12 @@ namespace eval ::tacky::xmpp::client::muxvoice {
     # first: an MLS application message through the service).
     variable ROTATE_MS 3600000
     variable USE_DELAY_MS 1000
+    # Pairwise frame keys (§9.1): <key/>s per <keys/> IQ; keys whose
+    # sender's occupancy item (its public key) has not come yet, how many
+    # are held and how long.
+    variable KEYS_PER_IQ 50
+    variable HELD_KEYS 64
+    variable HELD_MS 30000
 }
 namespace eval ::tacky::muxvoice {
     variable NS https://ns.another.im/mux/voice/0
@@ -231,6 +265,66 @@ proc ::tacky::muxvoice::answer {iq} {
         e2ee [dict getdef $a e2ee none]
 }
 
+# -- pairwise frame keys (mux-voice-0 §9.1, since 1.3.0-rc7) -------------------
+
+# A participant item's X25519 public key: <key pub='BASE64'/> in its
+# <participant/>, 32 bytes; "" for none or a malformed one.
+proc ::tacky::muxvoice::pubkey {item} {
+    variable NS
+    set p [lindex [xsearch $item participant -ns $NS] 0]
+    if {$p eq ""} { return "" }
+    set b [xsearch $p key -ns $NS -get @pub]
+    if {$b eq "" || [string length $b] > 64 || [catch {binary decode base64 -strict $b} pub]
+            || [string length $pub] != 32} {
+        return ""
+    }
+    return $pub
+}
+
+# The key that seals FROM's frame keys to TO in CHANNEL: HKDF-SHA256 over
+# the X25519 secret, its info binding the channel and both public keys in
+# the direction of the message (the sender's first), so a key sealed one
+# way never opens as the other's or another channel's.
+proc ::tacky::muxvoice::WrapKey {priv ours theirs channel sending} {
+    set secret [::tacky::crypto::x25519 $priv $theirs]
+    lassign [expr {$sending ? [list $ours $theirs] : [list $theirs $ours]}] from to
+    set info "another.im voice frame key 0\x00[encoding convertto utf-8 $channel]\x00$from$to"
+    return [::tacky::crypto::hkdf "" $secret $info 32]
+}
+
+proc ::tacky::muxvoice::Aad {channel from to index} {
+    encoding convertto utf-8 "$channel\x00$from\x00$to\x00$index"
+}
+
+# Our frame KEY at INDEX sealed for TO (occupant id) whose public key is
+# THEIRS, FROM our occupant id: base64 of a random 12-byte IV and the
+# AES-256-GCM sealing (tag appended), the occupant ids and the index its AAD.
+proc ::tacky::muxvoice::wrap {priv ours theirs channel from to index key} {
+    set k [WrapKey $priv $ours $theirs $channel 1]
+    set iv [::tacky::crypto::random 12]
+    set sealed [::tacky::crypto::aead_seal $k $iv [Aad $channel $from $to $index] $key]
+    return [binary encode base64 $iv$sealed]
+}
+
+# The frame key FROM (public key THEIRS) sealed to us (TO, public key
+# OURS); an error when it does not open or is no 32-byte key.
+proc ::tacky::muxvoice::unwrap {priv ours theirs channel from to index b64} {
+    if {[catch {binary decode base64 -strict $b64} raw] || [string length $raw] < 12 + 16 + 32} {
+        error "a frame key that is no sealed key"
+    }
+    set k [WrapKey $priv $ours $theirs $channel 0]
+    set key [::tacky::crypto::aead_open $k [string range $raw 0 11] [Aad $channel $from $to $index] \
+        [string range $raw 12 end]]
+    if {[string length $key] != 32} { error "a frame key of [string length $key] bytes" }
+    return $key
+}
+
+# The call's code: the SAS emoji (sas.tcl) over every participant's public
+# key, ours included, so everyone in the call sees the same seven.
+proc ::tacky::muxvoice::code {pubs} {
+    calls_sas {*}[lmap p [lsort -unique $pubs] { binary encode hex $p }]
+}
+
 tacky::type tacky_muxvoice {
     option -client -readonly yes
     variable client
@@ -281,6 +375,9 @@ tacky::type tacky_muxvoice {
     variable Info {}
     # channel JID -> occupant id -> participant dict (the occupancy node).
     variable Members {}
+    # channel JID -> occupant id -> its X25519 public key (its item's
+    # <key pub/>, a pairwise channel's), for those whose item has one.
+    variable Pubs {}
     # channel JID -> occupant id -> nick, every participant seen there
     # while in its call (a member who left is named on <PeerLeft>).
     variable Seen {}
@@ -386,7 +483,7 @@ tacky::type tacky_muxvoice {
     # and sent in the voice channel's group before anything is published,
     # the keys that came before set.
     method JoinE2ee {jid e me} {
-        if {![dict exists $Calls $jid] || ![dict getdef [dict get $Calls $jid] mls 0]} {
+        if {[$self ModeOf $jid] eq "none"} {
             dict set Sess $jid e2ee none
             return 1
         }
@@ -424,6 +521,7 @@ tacky::type tacky_muxvoice {
         set key [::tacky::crypto::random 32]
         set index [expr {$index % 256}]
         dict set Sess $jid keys $index $key
+        dict set Sess $jid key_last $index
         dict set Sess $jid key_made [tacky::clock milliseconds]
         $self E2ee set_key $jid [$self SelfId $jid] $index $key
         $self SendKey $jid $index
@@ -440,10 +538,16 @@ tacky::type tacky_muxvoice {
         $self E2ee use_key $jid [$self SelfId $jid] $index
     }
 
-    # Our key INDEX in the voice channel's group, under our occupant id.
+    # Our key INDEX in the voice channel's group, under our occupant id; in
+    # a pairwise channel sealed to every participant whose key we know.
     method SendKey {jid index} {
         set key [dict getdef [dict get $Sess $jid keys] $index ""]
         if {$key eq ""} return
+        if {[$self ModeOf $jid] eq "pairwise"} {
+            dict set Sess $jid sent_to {}
+            $self SendPairwise $jid $index ""
+            return
+        }
         if {[catch {$client mls SendFrameKey $jid [$self SelfId $jid] $index $key} err]} {
             jlog warn "muxvoice: $jid: our frame key $index was not sent: $err"
         }
@@ -484,8 +588,8 @@ tacky::type tacky_muxvoice {
     method VoiceKeys {jid} {
         set jid [jid norm $jid]
         if {![dict exists $Sess $jid]} {
-            set mls [expr {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]}]
-            return [dict create jid $jid state [expr {$mls ? "waiting" : "none"}] index -1 missing {} error ""]
+            set enc [expr {[$self ModeOf $jid] ne "none"}]
+            return [dict create jid $jid state [expr {$enc ? "waiting" : "none"}] index -1 missing {} error ""]
         }
         set s [dict get $Sess $jid]
         if {[dict get $s e2ee] eq "none"} {
@@ -500,6 +604,185 @@ tacky::type tacky_muxvoice {
         set state [expr {[dict get $s key_index] < 0 ? "waiting"
             : [llength $missing] ? "partial" : "ready"}]
         dict create jid $jid state $state index [dict get $s key_index] missing $missing error ""
+    }
+
+    # The frame encryption our call in JID runs: mls, pairwise (as the
+    # channel's disco#info said at the join) or none.
+    method ModeOf {jid} {
+        if {![dict exists $Calls $jid]} { return none }
+        set c [dict get $Calls $jid]
+        if {[dict getdef $c mls 0]} { return mls }
+        if {[dict getdef $c pairwise 0]} { return pairwise }
+        return none
+    }
+
+    # The keys as <State> gives them (GroupcallKeys): VoiceKeys, and in a
+    # pairwise call the code over every participant's public key we hold
+    # (ours included) and whose are still unknown.
+    method KeysView {jid} {
+        set v [dict remove [$self VoiceKeys $jid] jid error]
+        dict set v mode [$self ModeOf $jid]
+        if {[dict get $v mode] eq "pairwise" && [dict exists $Calls $jid kp]} {
+            set me [$self SelfKey $jid]
+            set pubs [list [lindex [dict get $Calls $jid kp] 1]]
+            set unknown {}
+            foreach {k m} [$self Live $jid] {
+                if {$k eq $me} continue
+                set p [dict getdef [dict getdef $Pubs $jid {}] $k ""]
+                if {$p eq ""} { lappend unknown $k } else { lappend pubs $p }
+            }
+            set sas [::tacky::muxvoice::code $pubs]
+            dict set v sas $sas
+            dict set v sas_emoji [calls_sas_emoji $sas]
+            dict set v sas_names [calls_sas_names $sas]
+            dict set v unknown $unknown
+        }
+        return $v
+    }
+
+    # Our key INDEX sealed to each participant whose public key we hold
+    # (ONLY: those alone, "" every one), in <keys/> IQs to the channel,
+    # KEYS_PER_IQ <key/>s each; whom it went to is kept (sent_to: their
+    # key and the index), so PairwiseSync knows who lacks it.
+    method SendPairwise {jid index only} {
+        if {![dict exists $Sess $jid] || ![dict exists $Calls $jid kp]} return
+        set key [dict getdef [dict get $Sess $jid keys] $index ""]
+        if {$key eq ""} return
+        lassign [dict get $Calls $jid kp] priv ours
+        set me [$self SelfKey $jid]
+        set pubs [dict getdef $Pubs $jid {}]
+        set out {}
+        foreach {k m} [$self Live $jid] {
+            if {$k eq $me || ![dict exists $pubs $k]} continue
+            if {$only ne "" && $k ni $only} continue
+            set theirs [dict get $pubs $k]
+            if {[catch {::tacky::muxvoice::wrap $priv $ours $theirs $jid $me $k $index $key} w]} {
+                jlog warn "muxvoice: $jid: our frame key $index not sealed to $k: $w"
+                continue
+            }
+            lappend out $k $w
+            dict set Sess $jid sent_to $k [list $theirs $index]
+        }
+        if {![llength $out] || ![$client iq IsLive]} return
+        set n [V KEYS_PER_IQ]
+        for {set i 0} {$i < [llength $out]} {incr i [expr {2 * $n}]} {
+            set part [lrange $out $i [expr {$i + 2 * $n - 1}]]
+            $client iq request -type set -to $jid -payload [j keys -ns $NS -index $index {
+                foreach {k w} $part { j key -to $k -body $w }
+            }] -command [mymethod OnKeysSent $jid $index [dict keys $part]]
+        }
+    }
+
+    # A <keys/> refused: those it named lack our key; they are sealed to
+    # again on the next change of the members (or of our key).
+    method OnKeysSent {jid index ks stanza} {
+        if {[xsearch $stanza -get @type] eq "result" || ![dict exists $Sess $jid]} return
+        jlog warn "muxvoice: $jid: our frame key $index was refused: [stanza_error_text $stanza]"
+        foreach k $ks {
+            if {[lindex [dict getdef [dict get $Sess $jid sent_to] $k {}] 1] == $index} {
+                dict unset Sess $jid sent_to $k
+            }
+        }
+    }
+
+    # The members changed in a pairwise call: one we had given our key to
+    # gone, a new key of ours (index + 1, sent to everyone left); else our
+    # current key to everyone new or whose public key changed (a new
+    # device of theirs, whose own keys start again); and keys held for a
+    # sender whose public key had not come yet opened.
+    method PairwiseSync {jid} {
+        if {![dict exists $Sess $jid] || [$self ModeOf $jid] ne "pairwise"} return
+        set s [dict get $Sess $jid]
+        if {[dict get $s e2ee] in {"" none}} return
+        set last [dict getdef $s key_last -1]
+        if {$last < 0} return
+        set me [$self SelfKey $jid]
+        set live [dict keys [dict create {*}[$self Live $jid]]]
+        set pubs [dict getdef $Pubs $jid {}]
+        set gone 0
+        dict for {k v} [dict getdef $s sent_to {}] {
+            if {$k ni $live} {
+                set gone 1
+                dict unset Sess $jid sent_to $k
+            } elseif {[dict exists $pubs $k] && [lindex $v 0] ne [dict get $pubs $k]} {
+                # Their new key pair: what they sent under the old is void.
+                dict unset Sess $jid got_keys $k
+                dict unset Sess $jid peer_keys $k
+            }
+        }
+        $self HeldKeys $jid
+        if {$gone} {
+            $self NewKey $jid [expr {$last + 1}]
+            return
+        }
+        set due {}
+        foreach k $live {
+            if {$k eq $me || ![dict exists $pubs $k]} continue
+            if {[dict getdef [dict get $Sess $jid sent_to] $k {}] ne [list [dict get $pubs $k] $last]} {
+                lappend due $k
+            }
+        }
+        if {[llength $due]} { $self SendPairwise $jid $last $due }
+    }
+
+    # A <keys/> the channel relayed (§9.1): from the channel of our
+    # pairwise call (its bare JID alone), naming its sender's occupant id
+    # and holding the <key/> sealed to us. Opened with the sender's public
+    # key from its occupancy item; one whose item has not come yet is
+    # held (HELD_KEYS at most, HELD_MS long) until it does.
+    method OnKeys {stanza ks} {
+        set from [xsearch $stanza -get @from]
+        if {$from eq "" || [catch {jid norm $from} from] || [jid resource $from] ne ""} return
+        if {![dict exists $Sess $from] || [$self ModeOf $from] ne "pairwise"} {
+            jlog inform "muxvoice: frame keys from $from, no pairwise call of ours: dropped"
+            return
+        }
+        set sender [xsearch $ks -get @from]
+        set index [xsearch $ks -get @index]
+        set me [$self SelfKey $from]
+        if {$sender eq "" || [string length $sender] > 256 || $sender eq $me
+                || ![string is entier -strict $index] || $index < 0 || $index > 255} {
+            jlog inform "muxvoice: $from: a malformed frame key: dropped"
+            return
+        }
+        set k ""
+        foreach n [xsearch $ks key] {
+            if {[xsearch $n -get @to] in [list $me ""]} { set k $n; break }
+        }
+        if {$k eq ""} return
+        set held [dict getdef [dict get $Sess $from] held_keys {}]
+        lappend held [list [tacky::clock milliseconds] $sender $index [xsearch $k -get body] ""]
+        dict set Sess $from held_keys [lrange $held end-[expr {[V HELD_KEYS] - 1}] end]
+        $self HeldKeys $from
+    }
+
+    # Every held key whose sender's public key we hold now, opened; one
+    # that does not open under it is held on (a rejoin's new key can come
+    # before the item saying the new public key) and tried again under the
+    # next public key; those older than HELD_MS dropped.
+    method HeldKeys {jid} {
+        if {![dict exists $Sess $jid] || ![dict exists $Calls $jid kp]} return
+        lassign [dict get $Calls $jid kp] priv ours
+        set me [$self SelfKey $jid]
+        set now [tacky::clock milliseconds]
+        set pubs [dict getdef $Pubs $jid {}]
+        set keep {}
+        foreach h [dict getdef [dict get $Sess $jid] held_keys {}] {
+            lassign $h at sender index b64 tried
+            set fresh [expr {$now - $at < [V HELD_MS]}]
+            set pub [dict getdef $pubs $sender ""]
+            if {$pub eq "" || $pub eq $tried} {
+                if {$fresh} { lappend keep $h }
+                continue
+            }
+            if {[catch {::tacky::muxvoice::unwrap $priv $ours $pub $jid $sender $me $index $b64} key]} {
+                jlog inform "muxvoice: $jid: a frame key from $sender did not open: $key"
+                if {$fresh} { lappend keep [lreplace $h 4 4 $pub] }
+                continue
+            }
+            $self OnFrameKey $jid $sender $index $key
+        }
+        if {[dict exists $Sess $jid]} { dict set Sess $jid held_keys $keep }
     }
 
     method SessJoined {jid} {}
@@ -574,13 +857,16 @@ tacky::type tacky_muxvoice {
         set info [dict getdef [dict getdef $Info $jid {}] info {}]
         dict set st voice $voice
         dict set st e2ee [dict getdef $info e2ee none]
+        if {[dict exists $Sess $jid] && [dict get $Sess $jid e2ee] ni {"" none}} {
+            dict set st keys [$self KeysView $jid]
+        }
         return $st
     }
 
     # The SFU asked for a full rejoin: a new token from a new <join/>.
     method FetchToken {jid} {
         set n [dict get $Sess $jid gen_n]
-        $client iq request -type set -to $jid -payload [$self JoinPayload] \
+        $client iq request -type set -to $jid -payload [$self JoinPayload $jid] \
             -command [mymethod OnToken $jid $n]
     }
 
@@ -739,11 +1025,16 @@ tacky::type tacky_muxvoice {
         }
         set before [$self Keys $jid]
         set m {}
+        set pubs {}
         foreach i [lrange [xsearch $stanza pubsub items item] 0 [expr {$MAX_ITEMS - 1}]] {
             set p [::tacky::muxvoice::participant $i]
-            if {$p ne ""} { dict set m [dict get $p occupant_id] $p }
+            if {$p eq ""} continue
+            dict set m [dict get $p occupant_id] $p
+            set pub [::tacky::muxvoice::pubkey $i]
+            if {$pub ne ""} { dict set pubs [dict get $p occupant_id] $pub }
         }
         dict set Members $jid $m
+        dict set Pubs $jid $pubs
         $self Moved $jid $before
         if {$cmd ne ""} { {*}$cmd [$self Rows $jid] }
     }
@@ -754,11 +1045,12 @@ tacky::type tacky_muxvoice {
         set jid [Bare [xsearch $stanza -get @from]]
         set before [$self Keys $jid]
         set m [dict getdef $Members $jid {}]
+        set pubs [dict getdef $Pubs $jid {}]
         foreach ev [xsearch $stanza event -ns ${NS_PUBSUB}#event] {
             foreach sub [dict get $ev children] {
                 if {[xsearch $sub -get @node] ne $NODE} continue
                 switch -- [dict get $sub tag] {
-                    purge - delete { set m {} }
+                    purge - delete { set m {}; set pubs {} }
                     items {
                         foreach i [dict get $sub children] {
                             switch -- [dict get $i tag] {
@@ -768,8 +1060,17 @@ tacky::type tacky_muxvoice {
                                     if {![dict exists $m [dict get $p occupant_id]]
                                             && [dict size $m] >= $MAX_ITEMS} continue
                                     dict set m [dict get $p occupant_id] $p
+                                    set pub [::tacky::muxvoice::pubkey $i]
+                                    if {$pub ne ""} {
+                                        dict set pubs [dict get $p occupant_id] $pub
+                                    } else {
+                                        dict unset pubs [dict get $p occupant_id]
+                                    }
                                 }
-                                retract { dict unset m [xsearch $i -get @id] }
+                                retract {
+                                    dict unset m [xsearch $i -get @id]
+                                    dict unset pubs [xsearch $i -get @id]
+                                }
                             }
                         }
                     }
@@ -777,6 +1078,7 @@ tacky::type tacky_muxvoice {
             }
         }
         dict set Members $jid $m
+        dict set Pubs $jid $pubs
         $self Moved $jid $before
     }
 
@@ -800,6 +1102,7 @@ tacky::type tacky_muxvoice {
                 }
             }
             $self Resubscribe $jid
+            $self PairwiseSync $jid
             if {[$self ServerMuted $jid] && ![dict get $Sess $jid muted]} {
                 catch {$self SetMute -jid $jid -enabled 1}
             }
@@ -898,7 +1201,7 @@ tacky::type tacky_muxvoice {
             return
         }
         set e2ee [dict get $info e2ee]
-        if {$e2ee ni {none mls}} {
+        if {$e2ee ni {none mls pairwise}} {
             $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ($e2ee)"
             return
         }
@@ -914,6 +1217,16 @@ tacky::type tacky_muxvoice {
             $client mls VoiceGroup $jid [mymethod VoiceGroupReady $jid $n]
             return
         }
+        if {$e2ee eq "pairwise"} {
+            # Keys sealed to each participant (§9.1): our key pair for this
+            # call, its public half in the <join/>. No frame hook, no join.
+            if {![$self FrameCapable]} {
+                $self Failed $jid no-e2ee "this device cannot encrypt this voice channel's media"
+                return
+            }
+            dict set Calls $jid pairwise 1
+            dict set Calls $jid kp [::tacky::crypto::generate_keypair]
+        }
         $self JoinNow $jid $n
     }
 
@@ -928,16 +1241,22 @@ tacky::type tacky_muxvoice {
 
     method JoinNow {jid n} {
         $self Watch $jid
-        $client iq request -type set -to $jid -payload [$self JoinPayload] \
+        $client iq request -type set -to $jid -payload [$self JoinPayload $jid] \
             -command [mymethod OnJoinAnswer $jid $n]
     }
 
     # The voice <join/>: with MUX's <guest/> for an anonymous account
-    # (mux-0.md 8.1, since 1.3.0-rc1).
-    method JoinPayload {} {
+    # (mux-0.md 8.1, since 1.3.0-rc1), and our public key in a pairwise
+    # channel (§9.1, since 1.3.0-rc7; a rejoin keeps the call's key pair).
+    method JoinPayload {{jid ""}} {
         set g ""
         catch {set g [$client GuestMark]}
-        return [j join -ns $NS { if {$g ne ""} { j #as-is $g } }]
+        set pub ""
+        if {$jid ne "" && [dict exists $Calls $jid kp]} { set pub [binary encode base64 [lindex [dict get $Calls $jid kp] 1]] }
+        return [j join -ns $NS {
+            if {$g ne ""} { j #as-is $g }
+            if {$pub ne ""} { j key -pub $pub }
+        }]
     }
 
     method OnJoinAnswer {jid n stanza} {
@@ -957,7 +1276,7 @@ tacky::type tacky_muxvoice {
             state joining gen A video $video ours [dict get $c ours] \
             focus [dict create gen A livekit_service_url $url alias ""] jwt "" sfu "" \
             member_id "" delay_id "" event_id "" created [tacky::clock milliseconds] \
-            since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} \
+            since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} key_last -1 sent_to {} held_keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb [dict get $c verb] sid "" \
             camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
@@ -990,8 +1309,14 @@ tacky::type tacky_muxvoice {
         if {$a eq "" || [dict get $a token] eq "" || [dict get $a identity] eq ""} {
             return [list error "the voice channel gave no token" ""]
         }
-        set mlsCall [expr {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]}]
-        if {!([dict get $a e2ee] eq "none" || ([dict get $a e2ee] eq "mls" && $mlsCall))} {
+        # The mode we joined for, and no other: an answer saying none to a
+        # pairwise or mls join is a downgrade, one saying more than we
+        # asked for a call we have no keys for.
+        set want [$self ModeOf $jid]
+        if {[dict get $a e2ee] ne $want} {
+            if {$want ne "none"} {
+                return [list error "the voice channel no longer encrypts its media as it said ([dict get $a e2ee])" no-e2ee]
+            }
             return [list error "the voice channel encrypts its media in a way this device cannot yet" no-e2ee]
         }
         set private [expr {![catch {tacky_setting_get $client matrix_rtc_private_focus 0} v] && $v eq "1"}]
@@ -1069,6 +1394,11 @@ tacky::type tacky_muxvoice {
     # =====================================================================
 
     method OnMessage {stanza} {
+        set ks [lindex [xsearch $stanza keys -ns $NS] 0]
+        if {$ks ne ""} {
+            $self OnKeys $stanza $ks
+            return 1
+        }
         set mv [lindex [xsearch $stanza moved -ns $NS] 0]
         if {$mv eq ""} { return 0 }
         set from [xsearch $stanza -get @from]
@@ -1130,6 +1460,7 @@ tacky::type tacky_muxvoice {
         if {![$self InCallOrAsking $jid]} {
             set before [$self Keys $jid]
             dict unset Members $jid
+            dict unset Pubs $jid
             if {[llength $before]} { $self Moved $jid $before }
         }
         $self Reply [dict get $o -command] ""

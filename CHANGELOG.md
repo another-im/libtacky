@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+Host-visible
+- A MUX voice channel outside MLS is end-to-end encrypted when the
+  service says `voice#e2ee` `pairwise` (mux-voice-0 §9.1, the service's
+  new default): the same LiveKit frame cryptor as an MLS channel, each
+  frame key sealed to each participant (an X25519 key pair per call, its
+  public half in our `<join/>` and our occupancy item; HKDF-SHA256,
+  AES-256-GCM) and relayed by the channel through `<keys/>`, which the
+  service cannot read. A newcomer gets our current key, someone who held
+  it leaving makes a new one. `<State>` of an encrypted voice call carries
+  `keys` (GroupcallKeys: `state`, `missing`, `unknown`, and `sas`,
+  `sas_emoji`, `sas_names`: the call's seven-emoji code over every
+  participant's public key, the same on every screen unless a key was
+  swapped on the way). A `<join/>` answer naming another mode than the
+  channel's disco#info (none for pairwise or mls) is refused as a
+  downgrade, `<Warning>` code `no-e2ee`; a device without a frame hook is
+  refused a pairwise channel the same way, never joined in the clear.
+
 ## 1.3.0-rc6 — 2026-11-27
 
 The 1.3 line's sixth release candidate: an encrypted file's upload slot
