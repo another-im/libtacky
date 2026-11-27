@@ -151,11 +151,22 @@ namespace eval ::test::appearance {
         return $out
     }
 
-    # Every publish $acc wrote since its ring started: {node access_model}
+    # The elements of $pairs (wire's) naming $pattern, on stderr for the
+    # log (the wire format the spec shows, as a real server got it).
+    proc show {what pairs pattern} {
+        foreach {d xml} $pairs {
+            if {[string match *$pattern* $xml]} {
+                puts stderr "appearance wire $what $d: [string range $xml 0 1500]"
+            }
+        }
+    }
+
+    # Every publish written in $pairs (wire's): {node access_model}
     # each ("" for no publish-options access model).
-    proc publishes {acc} {
+    proc publishes {pairs} {
         set out {}
-        foreach {d xml} [wire $acc out] {
+        foreach {d xml} $pairs {
+            if {$d ne "out"} continue
             if {![regexp {<publish\s+node=['"]([^'"]+)['"]} $xml -> node]} continue
             set model ""
             regexp {var=['"]pubsub#access_model['"][^>]*>\s*<value>([^<]*)</value>} $xml -> model
@@ -195,6 +206,15 @@ namespace eval ::test::appearance {
         tacky profilestyle get -acc $B -jid $A
     }
 
+    # B's own presence again: the server echoes it, so B's ring holds what
+    # came in (the check that the ring was listening at all).
+    proc nudgeB {} {
+        variable B
+        tacky presence set -acc $B -show away
+        tacky presence set -acc $B -show available
+        pause 1000
+    }
+
     proc cleanup {} { down }
 
     set common {
@@ -211,8 +231,11 @@ namespace eval ::test::appearance {
             ring $A
             wait_call tacky chats set_style -acc $A -color #f5a9d0 -wallpaper plain
             pause 2000
-            set out [lmap {d x} [wire $A out] {set x}]
+            set pairs [wire $A out]
+            show sync $pairs $::test::appearance::NS_CSTYLE
+            set out [lmap {d x} $pairs {set x}]
             set pstyle [llength [lsearch -all -glob $out *$NS_PSTYLE*]]
+            set sealed [expr {[llength [lsearch -all -glob $out *$::test::appearance::NS_CSTYLE*]] > 0}]
             set open [lsearch -all -inline [access_models $out] open]
             wait_call tacky profilestyle refresh -acc $B -jid $A
             set bsees [seenByB]
@@ -220,8 +243,8 @@ namespace eval ::test::appearance {
             upA2
             until {[dict getdef [::test::appearance::default] color ""] eq "#f5a9d0"}
             set told [expr {[llength $::test::appearance::Told] > 0}]
-            list $pstyle $open $bsees [default] $told
-        } -result {0 {} {} {wallpaper plain color #f5a9d0} 1}
+            list $sealed $pstyle $open $bsees [default] $told
+        } -result {1 0 {} {} {wallpaper plain color #f5a9d0} 1}
 
     test appearance-int-publish-flag-syncs \
         {the publish switch set on A1 is read on A2; it is a flag only: still no profile style and nothing open on the wire} \
@@ -231,14 +254,17 @@ namespace eval ::test::appearance {
             ring $A
             wait_call tacky chats set_style -acc $A -publish 1
             pause 2000
-            set out [lmap {d x} [wire $A out] {set x}]
+            set pairs [wire $A out]
+            show sync $pairs $::test::appearance::NS_CSTYLE
+            set out [lmap {d x} $pairs {set x}]
             set pstyle [llength [lsearch -all -glob $out *$NS_PSTYLE*]]
+            set sealed [expr {[llength [lsearch -all -glob $out *$::test::appearance::NS_CSTYLE*]] > 0}]
             set open [lsearch -all -inline [access_models $out] open]
             down
             upA2
             until {[dict getdef [::test::appearance::default] publish 0] == 1}
-            list $pstyle $open [default]
-        } -result {0 {} {wallpaper plain color #f5a9d0 publish 1}}
+            list $sealed $pstyle $open [default]
+        } -result {1 0 {} {wallpaper plain color #f5a9d0 publish 1}}
 
     test appearance-int-publish-on \
         {with the switch on the host publishes: B hears A's accent and image background by +notify, fetches the wallpaper's bytes once A is shown; access open goes only on the two profile-style nodes} \
@@ -265,8 +291,10 @@ namespace eval ::test::appearance {
             set before [tacky profilestyle wallpaper -acc $B -hash $hash]
             tacky profilestyle visible -acc $B -jid $A
             until {[tacky profilestyle wallpaper -acc $::test::appearance::B -hash $hash] ne ""}
+            set pairs [wire $A]
+            show publish $pairs $NS_PSTYLE
             set open {}
-            foreach p [publishes $A] {
+            foreach p [publishes $pairs] {
                 if {[lindex $p 1] eq "open"} { lappend open [lindex $p 0] }
             }
             list [dict get $st accent] [dict get $st background] [string length $before] \
@@ -285,6 +313,7 @@ namespace eval ::test::appearance {
             wait_call tacky profilestyle withdraw -acc $A
             until {[::test::appearance::seenByB] eq ""}
             set wire [wire $A out]
+            show withdraw $wire $NS_PSTYLE
             set deletes {}
             foreach {d xml} $wire {
                 if {[regexp {<delete\s+node=['"]([^'"]+)['"]} $xml -> node]} { lappend deletes $node }
@@ -304,6 +333,7 @@ namespace eval ::test::appearance {
             ring $B
             wait_call tacky chats set_style -acc $A -jid $B -look own -accent #80cbc4
             pause 2000
+            nudgeB
             set inB [lmap {d x} [wire $B in] {set x}]
             down
             upA2
@@ -318,6 +348,7 @@ namespace eval ::test::appearance {
             set two [chat $B]
             wait_call tacky chats set_style -acc $A -jid $B -look ""
             pause 2000
+            nudgeB
             lappend inB {*}[lmap {d x} [wire $B in] {set x}]
             down
             upA2
