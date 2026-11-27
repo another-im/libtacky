@@ -2165,6 +2165,30 @@ proc mam_invite_result {id {kind invite} {qid ""}} {
     }
 }
 
+# The user, 2026-11-27 (0.9.0-beta12): after a restart her phone notified
+# "ann@another.im invites you to the room ..." in the chat of each person
+# she had invited: our own XEP-0249 invitation, sent with no id before
+# 1.3.0-rc7, came back in the account archive's catch-up and was filed as
+# one to us. Ours it is: outgoing, our words, no pending invitation.
+test message-catchup-own-direct-invite-is-ours \
+    {catch-up files our own direct invitation (from a device of ours, no id) as outgoing, never as one to us} \
+    {*}$msg_common \
+    -body {
+        msg_catchup [dict create complete 1 messages [list [j result -ns urn:xmpp:mam:2 -id own-inv {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
+                j message -from $::acc/desk -to bob@example.com {
+                    j x -ns jabber:x:conference -jid room.chan@mux.example.com -password tok
+                    j body -body "$::acc invites you to the room room.chan@mux.example.com"
+                    j fallback -ns urn:xmpp:fallback:0 -for jabber:x:conference
+                }
+            }
+        }]]]
+        set m [lindex [msg_store_latest bob@example.com] end]
+        list [dict get $m is_outgoing] [dict get $m content body] \
+            [llength [msg_store_latest room.chan@mux.example.com?join]]
+    } -result {1 {Invitation to the room room.chan@mux.example.com} 0}
+
 # Filed by its sender, a relayed invite in the archive became a 1:1 chat
 # with the room, beside the room's real `?join` chat.
 test message-catchup-invite-to-room \

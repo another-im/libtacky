@@ -9,6 +9,12 @@
 # joins its group by external commit and has its row; each reads the
 # other (the user, 2026-11-27 on 0.9.0-beta11: "when I create MLS channel --
 # I can't join and can't see it").
+# Lane MJ (0.9.0-beta12, 2026-11-27): the creator's own commit echoed back
+# live and from the archive, a second device of hers (case 2), a member
+# making the group first (3), three members, two at once, and the
+# creator's restart (4); an invitation from the channel's chat, which
+# made nobody a member of the room and was refused "No such room", and
+# our own invitation read back after a restart as one to us (5).
 #
 # Needs a MUX component on the rig's component port: MUX_E2E=1 and
 # XMPP_COMPONENT_DOMAIN served by mux (tests/servers/with_mux.sh starts the
@@ -150,6 +156,252 @@ namespace eval ::test::mux_mls_create_int {
     } -cleanup {
         server_tacky_destroy
     } -match glob -result {ready ready 2 * * 1}
+
+    # A second session of htdev outside tacky's account table (another
+    # device of the creator's account: its own OMEMO and MLS device).
+    variable Twin ""
+    proc twin {} {
+        variable HOST
+        variable Twin
+        set dir [file tempdir tacky-muxmls-twin]
+        set Twin [tacky_client [namespace current]::twin2 -username htdev \
+            -password htdevpass -host $HOST -resource twin-[clock microseconds] -owner ::tacky \
+            -cache-dir [file join $dir cache] -data-dir [file join $dir data] \
+            -store-path [file join $dir htdev.db] -rawkey [string repeat t 32] \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $Twin connect
+        waitUntil {[jid resource [$Twin cget -jid]] ne "" && [$Twin conn isReady]}
+        waitUntil {[$Twin omemo device_id] != 0}
+        return $Twin
+    }
+    proc tstate {ch} { variable Twin; dict getdef [$Twin mls channel_status -jid $ch] state "" }
+    proc tsaid {chat} {
+        variable Twin
+        lmap m [dict get [$Twin message messagestore get latest $chat 200] messages] { ::test::helpers::msgText $m }
+    }
+
+    test mux-mls-create-2 {the creator's other device makes the group first; the creator's external commit comes back to it live and from the archive; it reads and writes, as does its other device} -constraints {muxRig mlsBuilt} -setup {
+        bringUp
+    } -body {
+        variable A
+        variable B
+        variable NSM
+        set svc $::env(XMPP_COMPONENT_DOMAIN)
+        set t [twin]
+        set made [mux $A create -service $svc -name "Loves you" -template private-group -join_model invite]
+        set room [dict get $made room]
+        tacky bookmarks item -acc $A -jid $room -autojoin 1
+        waitUntil {[dict getdef [row $A $room] room_state ""] eq "joined"}
+        set ch [dict get [lindex [dict get [mux $A create_channel -room $room -slug mlsochka -name mlsochka -kind text \
+            -requires [list $NSM]] channels] 0] jid]
+        # The other device is first in (its app joined the new channel).
+        $t mls channel_join -jid $ch
+        if {[catch {waitUntil {[::test::mux_mls_create_int::tstate $ch] eq "ready"} 60000} err]} { error "twin: $err; [$t mls channel_status -jid $ch]" }
+        # The creator's app: createChannel's join.
+        tacky mls channel_join -acc $A -jid $ch
+        if {[catch {waitUntil {[::test::mux_mls_create_int::state $A $ch] eq "ready"} 60000} err]} { error "$err; [dump $A $ch]" }
+        # Its own commit's echo and the archive walk are through: still in.
+        settle 5000
+        # Joined again (openChannel, a rule's join): both devices stay in.
+        tacky mls channel_join -acc $A -jid $ch
+        settle 5000
+        set chat $ch?join
+        tacky message send -acc $A -chat $chat -body "from the desk"
+        if {[catch {waitUntil {"from the desk" in [::test::mux_mls_create_int::tsaid $chat]} 30000} err]} { error "twin never read: $err; [tsaid $chat]; A [status $A $ch]; twin [$t mls channel_status -jid $ch]" }
+        $t message send -chat $chat -body "from the phone"
+        if {[catch {waitUntil {"from the phone" in [::test::mux_mls_create_int::said $A $chat]} 30000} err]} { error "desk never read: $err; [said $A $chat]; A [status $A $ch]" }
+        list [state $A $ch] [tstate $ch] [dict get [status $A $ch] devices] [expr {[row $A $ch] ne ""}]
+    } -cleanup {
+        variable Twin
+        catch {$Twin destroy}
+        set Twin ""
+        server_tacky_destroy
+    } -result {ready ready 2 1}
+
+    test mux-mls-create-3 {a member makes the group first; the creator joins by external commit} -constraints {muxRig mlsBuilt} -setup {
+        bringUp
+    } -body {
+        variable A
+        variable B
+        variable NSM
+        set svc $::env(XMPP_COMPONENT_DOMAIN)
+        set made [mux $A create -service $svc -name "Loves you" -template private-group -join_model invite]
+        set room [dict get $made room]
+        tacky bookmarks item -acc $A -jid $room -autojoin 1
+        waitUntil {[dict getdef [row $A $room] room_state ""] eq "joined"}
+        set inv [mux $A invite -room $room]
+        mux $B join -room $room -token [dict get $inv token] -nick mlsb
+        tacky bookmarks item -acc $B -jid $room -autojoin 1
+        set ch [dict get [lindex [dict get [mux $A create_channel -room $room -slug mlsochka -name mlsochka -kind text \
+            -requires [list $NSM]] channels] 0] jid]
+        tacky mls channel_join -acc $B -jid $ch
+        if {[catch {waitUntil {[::test::mux_mls_create_int::state $B $ch] eq "ready"} 60000} err]} { error "B: $err; [dump $B $ch]" }
+        tacky mls channel_join -acc $A -jid $ch
+        if {[catch {waitUntil {[::test::mux_mls_create_int::state $A $ch] eq "ready"} 60000} err]} { error "$err; [dump $A $ch]" }
+        settle 8000
+        set chat $ch?join
+        tacky message send -acc $A -chat $chat -body "from the creator"
+        if {[catch {waitUntil {"from the creator" in [::test::mux_mls_create_int::said $B $chat]} 30000} err]} { error "B never read: $err; A [status $A $ch]; B [status $B $ch]" }
+        tacky message send -acc $B -chat $chat -body "from the member"
+        if {[catch {waitUntil {"from the member" in [::test::mux_mls_create_int::said $A $chat]} 30000} err]} { error "A never read: $err; A [status $A $ch]" }
+        list [state $A $ch] [state $B $ch] [dict get [status $A $ch] devices] [dict get [status $B $ch] devices]
+    } -cleanup {
+        server_tacky_destroy
+    } -result {ready ready 2 2}
+
+    variable R romeo@example.local
+    variable J juliet@example.local
+    variable O omemoa@example.local
+
+    proc bringUpMany {} {
+        variable HOST
+        variable A
+        variable R
+        variable J
+        variable O
+        variable TIMEOUT
+        server_tacky
+        foreach acc [list $A $R $J $O] {
+            set u [jid username $acc]
+            tacky account add -acc $acc -password ${u}pass -domain $HOST -username $u
+            tacky account enable -acc $acc
+        }
+        wait_events [lmap acc [list $A $R $J $O] { list message <CatchupDone> -acc $acc -jid "" }] $TIMEOUT
+        foreach acc [list $A $R $J $O] { waitUntil {[[c $acc] omemo device_id] != 0} }
+    }
+
+    proc ready {acc ch} {
+        if {[catch {waitUntil {[::test::mux_mls_create_int::state $acc $ch] eq "ready"} 90000} err]} { error "$acc: $err; [dump $acc $ch]" }
+    }
+    proc reads {acc chat body} {
+        if {[catch {waitUntil {$body in [::test::mux_mls_create_int::said $acc $chat]} 60000} err]} {
+            error "$acc never read '$body': [said $acc $chat]; [status $acc [regsub {\?join$} $chat {}]]"
+        }
+    }
+
+    test mux-mls-create-4 {the creator and three members: two join at once, one later; everyone reads everyone, and again after the creator's restart} -constraints {muxRig mlsBuilt} -setup {
+        bringUpMany
+    } -body {
+        variable A
+        variable R
+        variable J
+        variable O
+        variable NSM
+        set svc $::env(XMPP_COMPONENT_DOMAIN)
+        set made [mux $A create -service $svc -name "Loves you" -template private-group -join_model invite]
+        set room [dict get $made room]
+        tacky bookmarks item -acc $A -jid $room -autojoin 1
+        waitUntil {[dict getdef [row $A $room] room_state ""] eq "joined"}
+        foreach acc [list $R $J] {
+            set inv [mux $A invite -room $room]
+            mux $acc join -room $room -token [dict get $inv token] -nick [jid username $acc]
+            tacky bookmarks item -acc $acc -jid $room -autojoin 1
+        }
+        set ch [dict get [lindex [dict get [mux $A create_channel -room $room -slug mlsochka -name mlsochka -kind text \
+            -requires [list $NSM]] channels] 0] jid]
+        set chat $ch?join
+        tacky mls channel_join -acc $A -jid $ch
+        ready $A $ch
+        # Two members at once.
+        tacky mls channel_join -acc $R -jid $ch
+        tacky mls channel_join -acc $J -jid $ch
+        ready $R $ch
+        ready $J $ch
+        # One later.
+        set inv [mux $A invite -room $room]
+        mux $O join -room $room -token [dict get $inv token] -nick omemoa
+        tacky bookmarks item -acc $O -jid $room -autojoin 1
+        tacky mls channel_join -acc $O -jid $ch
+        ready $O $ch
+        settle 3000
+        foreach acc [list $A $R $J $O] {
+            set line "from [jid username $acc]"
+            tacky message send -acc $acc -chat $chat -body $line
+            foreach other [list $A $R $J $O] {
+                if {$other ne $acc} { reads $other $chat $line }
+            }
+        }
+        # The creator restarts.
+        tacky account disable -acc $A
+        settle 1000
+        tacky account enable -acc $A
+        wait_events [list [list message <CatchupDone> -acc $A -jid ""]] 30000
+        ready $A $ch
+        tacky message send -acc $A -chat $chat -body "back again"
+        foreach other [list $R $J $O] { reads $other $chat "back again" }
+        tacky message send -acc $R -chat $chat -body "welcome back"
+        reads $A $chat "welcome back"
+        lmap acc [list $A $R $J $O] { list [state $acc $ch] [dict get [status $acc $ch] devices] }
+    } -cleanup {
+        server_tacky_destroy
+    } -result {{ready 4} {ready 4} {ready 4} {ready 4}}
+
+    # ACC's newest room invitation from FROM: {id content is_outgoing}, or "".
+    proc inviteRow {acc from} {
+        set out ""
+        foreach m [dict get [[c $acc] message messagestore get latest $from 50] messages] {
+            if {[dict getdef [dict getdef $m content {}] type ""] eq "invite"} {
+                set out [list [dict get $m id] [dict get $m content] [dict get $m is_outgoing]]
+            }
+        }
+        return $out
+    }
+
+    # The user's friend on 0.9.0-beta12 (2026-11-27): invited to the
+    # creator's MLS channel from its chat (the app's room invite: muc
+    # direct_invite, no password), their device was refused "No such room"
+    # by the channel for disco, presence and the archive -- the invitation
+    # made nobody a member of the room -- and the bookmark went again. And
+    # after a restart the creator's phone notified her own invitations as
+    # ones to her. Now the invitation carries a token of the room scoped to
+    # the channel; accepting it joins the room natively and then the group;
+    # the archive's copy of our own invitation is ours.
+    test mux-mls-create-5 {an invitation to an MLS channel from its chat lets the invitee into the room and the group; our own invitation stays ours after a restart} -constraints {muxRig mlsBuilt} -setup {
+        bringUpMany
+    } -body {
+        variable A
+        variable R
+        variable J
+        variable NSM
+        set svc $::env(XMPP_COMPONENT_DOMAIN)
+        set made [mux $A create -service $svc -name "Loves you" -template private-group -join_model invite]
+        set room [dict get $made room]
+        tacky bookmarks item -acc $A -jid $room -autojoin 1
+        waitUntil {[dict getdef [row $A $room] room_state ""] eq "joined"}
+        set ch [dict get [lindex [dict get [mux $A create_channel -room $room -slug mlsochka -name mlsochka -kind text \
+            -requires [list $NSM]] channels] 0] jid]
+        set plain [dict get [lindex [dict get [mux $A create_channel -room $room -slug talk -name talk -kind text] channels] 0] jid]
+        set chat $ch?join
+        tacky mls channel_join -acc $A -jid $ch
+        ready $A $ch
+        # The app's invite from the channel's chat: a direct invitation, no password.
+        tacky muc direct_invite -acc $A -jid $ch -to $R
+        tacky muc direct_invite -acc $A -jid $plain -to $J
+        if {[catch {waitUntil {[::test::mux_mls_create_int::inviteRow $R $A] ne ""} 30000} err]} { error "romeo got no invitation: $err" }
+        if {[catch {waitUntil {[::test::mux_mls_create_int::inviteRow $J $A] ne ""} 30000} err]} { error "juliet got no invitation: $err" }
+        tacky muc accept_invite -acc $R -chat $A -id [lindex [inviteRow $R $A] 0]
+        tacky muc accept_invite -acc $J -chat $A -id [lindex [inviteRow $J $A] 0]
+        ready $R $ch
+        if {[catch {waitUntil {[dict getdef [::test::mux_mls_create_int::row $J $plain] room_state ""] eq "joined"} 30000} err]} {
+            error "juliet not in the plain channel: $err; [row $J $plain]"
+        }
+        tacky message send -acc $A -chat $chat -body "hi romeo"
+        reads $R $chat "hi romeo"
+        tacky message send -acc $R -chat $chat -body "hi ann"
+        reads $A $chat "hi ann"
+        # The creator restarts: her own invitations come back in her
+        # archive's catch-up as hers, not as ones to her.
+        tacky account disable -acc $A
+        settle 1000
+        tacky account enable -acc $A
+        wait_events [list [list message <CatchupDone> -acc $A -jid ""]] 30000
+        settle 2000
+        set mine [inviteRow $A $R]
+        list [lindex $mine 2] [string match "Invitation to the room*" [dict getdef [lindex $mine 1] body ""]] [state $R $ch] \
+            [dict getdef [row $J $plain] room_state ""]
+    } -cleanup {
+        server_tacky_destroy
+    } -result {1 1 ready joined}
 }
 
 namespace delete ::test::mux_mls_create_int

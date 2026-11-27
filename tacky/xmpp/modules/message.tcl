@@ -15509,6 +15509,18 @@ tacky::type tacky_message {
             set rawFrom [xsearch $msgNode -get @from]
             if {$rawFrom ne "" && [jid bare $rawFrom] eq [jid bare [$client cget -jid]]} {
                 set ownId [xsearch $msgNode -get @id]
+                # One of ours sent with no id (a direct invitation before
+                # 1.3.0-rc7 had none) is ours all the same: its origin-id,
+                # else the archive's id, so it is never filed as come to us
+                # (the user, 2026-11-27: after a restart the phone notified
+                # "ann invites you to the room ..." for each of her own
+                # invitations, from the archive's copies).
+                # Only a device's (a resource): what our server sends from
+                # the bare JID (PEP events) is no message of ours.
+                if {$ownId eq "" && [jid resource $rawFrom] ne ""} {
+                    set ownId $originId
+                    if {$ownId eq "" && $serverId ne ""} { set ownId archive:$serverId }
+                }
             } else {
                 set ownId ""
             }
