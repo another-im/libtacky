@@ -1223,4 +1223,196 @@ test muxvoice-leaving-an-mls-channel-self-removes-last {leaving an MLS voice cal
         set r
     } -result [list 1 [list $VC]]
 
+# -- pairwise frame keys (mux-voice-0 §9.1, since 1.3.0-rc7) -------------------------
+#
+# The component's side faked: the info form says pairwise, <join/> echoes
+# it and keeps our public key (::pk(mine)), the items carry each
+# participant's <key pub/> (bob's and carol's key pairs made here), <keys/>
+# is answered and recorded. The frame E2EE stubs are the MLS section's.
+
+proc pk_item {occ nick pub} {
+    j item -id $occ {
+        j participant -ns $::NS -nick $nick -since 2026-11-22T10:00:00Z {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+            if {$pub ne ""} { j key -ns $::NS -pub [binary encode base64 $pub] }
+        }
+    }
+}
+
+proc pk_setup {} {
+    set ::vk(sent) {}
+    set ::vk(e2ee) {}
+    set ::vk(left) {}
+    set ::vk(ready) 1
+    set ::E2EE pairwise
+    set ::pk(answer) pairwise
+    set ::pk(mine) ""
+    set ::pk(bob) [::tacky::crypto::generate_keypair]
+    set ::pk(carol) [::tacky::crypto::generate_keypair]
+    set ::pk(occ-bob) $::pk(bob)
+    on join {apply {{iq p} {
+        set ::pk(mine) [binary decode base64 [xsearch $p key -get @pub]]
+        ok [j join -ns $::NS -url $::URL -token JWT-V -identity $::ME \
+            -expires 2026-11-22T10:10:00Z -e2ee $::pk(answer)]
+    }}}
+    on pubsub:items {apply {{iq p} {
+        ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node $::NODE {
+                j #as-is [pk_item $::ME me $::pk(mine)]
+                j #as-is [pk_item occ-bob bob [lindex $::pk(bob) 1]]
+            }
+        }]
+    }}}
+    on keys {apply {{iq p} { ok }}}
+}
+
+# The <key/>s sealed to OCC in every <keys/> we sent: {index key} each, opened
+# with OCC's private key.
+proc pk_got {occ} {
+    set out {}
+    foreach iq [dict getdef $::seen keys {}] {
+        set ks [Payload $iq]
+        foreach k [xsearch $ks key] {
+            if {[xsearch $k -get @to] ne $occ} continue
+            set index [xsearch $ks -get @index]
+            lappend out [list $index [::tacky::muxvoice::unwrap [lindex $::pk($occ) 0] [lindex $::pk($occ) 1] \
+                $::pk(mine) $::VC $::ME $occ $index [xsearch $k -get body]]]
+        }
+    }
+    return $out
+}
+
+# A <keys/> the channel relays from OCC: its KEY at INDEX sealed to us.
+proc pk_relay {occ index key {from ""}} {
+    if {$from eq ""} { set from $::VC }
+    set w [::tacky::muxvoice::wrap [lindex $::pk($occ) 0] [lindex $::pk($occ) 1] $::pk(mine) \
+        $::VC $occ $::ME $index $key]
+    c.conn feed [j message -from $from -to user@test.example.com/res -type headline {
+        j keys -ns $::NS -from $occ -index $index { j key -to $::ME -body $w }
+    }]
+    pump
+}
+
+test muxvoice-pairwise-keys-seal-one-way-only \
+    {wrap/unwrap: a frame key sealed from A to B opens with B's private key and A's public one; not as B's to A, not in another channel, not under another index or recipient; pubkey reads a 32-byte <key pub/> and nothing else; the code is the same whatever the order of the keys} \
+    -body {
+        lassign [::tacky::crypto::generate_keypair] ap apub
+        lassign [::tacky::crypto::generate_keypair] bp bpub
+        set k [string repeat K 32]
+        set w [::tacky::muxvoice::wrap $ap $apub $bpub ch@x occ-a occ-b 3 $k]
+        set r [list [expr {[::tacky::muxvoice::unwrap $bp $bpub $apub ch@x occ-a occ-b 3 $w] eq $k}]]
+        foreach bad [list \
+                [list $ap $apub $bpub ch@x occ-a occ-b 3] \
+                [list $bp $bpub $apub other@x occ-a occ-b 3] \
+                [list $bp $bpub $apub ch@x occ-a occ-b 4] \
+                [list $bp $bpub $apub ch@x occ-a occ-c 3]] {
+            lappend r [catch {::tacky::muxvoice::unwrap {*}$bad $w}]
+        }
+        set ok [j item -id o { j participant -ns $::NS { j key -ns $::NS -pub [binary encode base64 $apub] } }]
+        set short [j item -id o { j participant -ns $::NS { j key -ns $::NS -pub [binary encode base64 abc] } }]
+        lappend r [expr {[::tacky::muxvoice::pubkey $ok] eq $apub}] [::tacky::muxvoice::pubkey $short] \
+            [::tacky::muxvoice::pubkey [item o n]]
+        set c1 [::tacky::muxvoice::code [list $apub $bpub]]
+        lappend r [expr {$c1 eq [::tacky::muxvoice::code [list $bpub $apub]]}] [llength $c1] \
+            [expr {$c1 ne [::tacky::muxvoice::code [list $apub [lindex [::tacky::crypto::generate_keypair] 1]]]}]
+    } -result {1 1 1 1 1 1 {} {} 1 7 1}
+
+test muxvoice-a-pairwise-join-carries-our-key-and-seals-key-0-to-each-participant \
+    {a pairwise channel: <join/> carries our X25519 public key; at the JoinResponse our cryptor opens, key 0 is set and taken, and sealed to bob (his item's key) in a <keys index=0/> IQ to the channel that bob's private key opens; the state's keys say pairwise, partial (bob's key missing) and a seven-emoji code over both keys} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        set st [lindex [c groupcall get -jid $VC] 0]
+        set keys [dict get $st keys]
+        set got [pk_got occ-bob]
+        set r [list [string length $::pk(mine)] [dict get $st e2ee] [lsearch -all -inline -index 0 $::vk(e2ee) use_key] \
+            [llength $got] [lindex $got 0 0] [expr {[lindex $got 0 1] ne "" && [string length [lindex $got 0 1]] == 32}] \
+            [xsearch [asked keys] -get @to] [dict get $keys mode] [dict get $keys state] [dict get $keys missing] \
+            [expr {[dict get $keys sas] eq [::tacky::muxvoice::code [list $::pk(mine) [lindex $::pk(bob) 1]]]}] \
+            [llength [dict get $keys sas_emoji]] $::vk(sent)]
+        vk_cleanup
+        set r
+    } -result [list 32 pairwise [list [list use_key $ME 0]] 1 0 1 $VC pairwise partial occ-bob 1 7 {}]
+
+test muxvoice-a-relayed-key-is-opened-with-the-senders-item-key \
+    {a <keys/> from the channel naming occ-bob opens with bob's item key and is set for occ-bob (the call ready); one from another JID, or under a key we cannot open, is dropped} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        pk_relay occ-bob 0 [string repeat k 32] someone@else.example
+        set before [expr {[list set_key occ-bob 0] in $::vk(e2ee)}]
+        # Carol is no participant: her item never came, so her key is held.
+        pk_relay carol 0 [string repeat c 32]
+        set held [expr {[list set_key carol 0] in $::vk(e2ee)}]
+        pk_relay occ-bob 0 [string repeat k 32]
+        set st [lindex [c groupcall get -jid $VC] 0]
+        set r [list $before $held [expr {[list set_key occ-bob 0] in $::vk(e2ee)}] [dict get $st keys state]]
+        vk_cleanup
+        set r
+    } -result {0 0 1 ready}
+
+test muxvoice-a-key-held-until-its-senders-item-comes \
+    {a key from a participant whose item has not come yet is held, and set once the item with its public key arrives} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        set ::pk(occ-carol) $::pk(carol)
+        pk_relay occ-carol 0 [string repeat c 32]
+        set before [expr {[list set_key occ-carol 0] in $::vk(e2ee)}]
+        c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NODE { j #as-is [pk_item occ-carol carol [lindex $::pk(carol) 1]] }
+            }
+        }]
+        pump
+        set r [list $before [expr {[list set_key occ-carol 0] in $::vk(e2ee)}]]
+        vk_cleanup
+        set r
+    } -result {0 1}
+
+test muxvoice-a-newcomer-gets-our-key-and-a-leaver-makes-a-new-one \
+    {carol's item arriving seals our current key (0) to her alone; her retraction makes key 1, sealed to bob (not carol), and taken a second later} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        set ::pk(occ-carol) $::pk(carol)
+        set n0 [nasked keys]
+        c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NODE { j #as-is [pk_item occ-carol carol [lindex $::pk(carol) 1]] }
+            }
+        }]
+        pump
+        set toCarol [lmap k [xsearch [Payload [asked keys]] key] { xsearch $k -get @to }]
+        set n1 [nasked keys]
+        notify $VC {} occ-carol
+        after 1100 {set ::vk(t) 1}
+        vwait ::vk(t)
+        set last [Payload [asked keys]]
+        set r [list $n0 [expr {$n1 - $n0}] $toCarol [xsearch $last -get @index] \
+            [lmap k [xsearch $last key] { xsearch $k -get @to }] [lmap g [pk_got occ-bob] { lindex $g 0 }] \
+            [lsearch -all -inline -index 0 $::vk(e2ee) use_key]]
+        vk_cleanup
+        set r
+    } -result [list 1 1 occ-carol 1 occ-bob {0 1} [list [list use_key $ME 0] [list use_key $ME 1]]]
+
+test muxvoice-a-pairwise-answer-saying-none-is-a-downgrade-and-refused \
+    {the disco#info says pairwise, the <join/> answer none: refused no-e2ee, the SFU never dialled; a device without a frame hook is refused before any <join/>} \
+    {*}$vc_env -body {
+        pk_setup
+        set ::pk(answer) none
+        c groupcall join -jid $VC
+        pump
+        set r [list [dict get [lindex [emitted <Warning>] 0] -code] [llength $::vc::ws::Conns] [c groupcall in_call -jid $VC]]
+        set ::_emitted {}
+        set ::pk(answer) pairwise
+        set n [nasked join]
+        unset ::vk(ready)
+        c groupcall join -jid $VC
+        pump
+        lappend r [dict get [lindex [emitted <Warning>] 0] -code] [expr {[nasked join] - $n}]
+        vk_cleanup
+        set r
+    } -result {no-e2ee 0 0 no-e2ee 0}
+
 cleanupTests

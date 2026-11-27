@@ -103,11 +103,19 @@ tacky::type::macro livekit_engine {ns} {
     # not open (keys before the JoinResponse are kept by OnKey) is logged.
     method E2ee {verb jid args} {
         if {[dict exists $Sess $jid] && [dict get $Sess $jid e2ee] eq "none"} { return 1 }
-        if {[catch {::tacky::media::e2ee::$verb $jid {*}$args} err]} {
+        if {[catch {::tacky::media::e2ee::$verb [$self E2eeId $jid] {*}$args} err]} {
             jlog warn "[$self LogTag]: $jid: frame e2ee $verb: $err"
             return 0
         }
         return 1
+    }
+
+    # The frame E2EE session of our call in JID (tacky::media::e2ee's S):
+    # the account's bare JID beside the call's, so two accounts of one
+    # process in the same call each have their own keys (since 1.3.0-rc7;
+    # the call's JID alone before).
+    method E2eeId {jid} {
+        return "[jid norm [jid bare [$client cget -jid]]] $jid"
     }
 
     # Our own participant id in the SFU's room (the JoinResponse's).
@@ -485,7 +493,7 @@ tacky::type::macro livekit_engine {ns} {
             if {[dict getdef $e type ""] ne "undecryptable"} continue
             set who [dict getdef $e participant ""]
             if {$who eq ""} continue
-            catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
+            catch {::tacky::media::e2ee::frame_state [$self E2eeId $jid] [dict create type frameCryptorState \
                 track "" participant $who state decryptionFailed]}
         }
         if {![dict exists $Sess $jid]} return
@@ -494,7 +502,7 @@ tacky::type::macro livekit_engine {ns} {
                 dict unset Sess $jid key_wait $who
             } elseif {$now - $since >= [V KEY_WAIT_MS]} {
                 dict unset Sess $jid key_wait $who
-                catch {::tacky::media::e2ee::frame_state $jid [dict create type frameCryptorState \
+                catch {::tacky::media::e2ee::frame_state [$self E2eeId $jid] [dict create type frameCryptorState \
                     track "" participant $who state missingKey]}
             }
         }
@@ -677,7 +685,7 @@ tacky::type::macro livekit_engine {ns} {
                 }
             }
             frameCryptorState {
-                catch {::tacky::media::e2ee::frame_state $jid $ev}
+                catch {::tacky::media::e2ee::frame_state [$self E2eeId $jid] $ev}
             }
         }
         $self Flush $jid
@@ -1227,7 +1235,7 @@ tacky::type::macro livekit_engine {ns} {
         # The frame hooks off before the pcs close; the adapter's close
         # releases the hooks' contexts and frees our cryptor.
         if {[dict getdef $s e2ee ""] ne ""} {
-            catch {::tacky::media::e2ee::close $jid}
+            catch {::tacky::media::e2ee::close [$self E2eeId $jid]}
         } elseif {[dict get $s cryptor] ne ""} {
             catch {$self Lk cryptor free [dict get $s cryptor]}
         }
