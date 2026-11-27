@@ -98,7 +98,7 @@ fn join_and_subscriber_offer() {
         kind: "offer".into(),
         sdp: "v=0 sub".into(),
         id: 4,
-        mid_to_track_id: vec![("0".into(), "TR_b".into())],
+        mid_to_track_id: [("0".into(), "TR_b".into())].into_iter().collect(),
     };
     s.feed(&SignalResponse::Offer(offer.clone()).encode(), 1100).unwrap();
     assert_eq!(events(&mut s), [Event::Offer(offer)]);

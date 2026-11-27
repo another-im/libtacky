@@ -126,6 +126,11 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # DEFAULT_EXPIRE_DURATION), and how long before its end ours is sent
     # again (delayed leave or not).
     variable EXPIRES_MS 14400000
+    # A membership's created_ts is taken within this of its event's
+    # server time (the sender's clock may be off), and no membership lives
+    # past EXPIRES_MS from its event: a member's own figures name neither
+    # the oldest member (whose focus is chosen) nor a life without end.
+    variable CLOCK_SLACK_MS 300000
     variable REFRESH_HEADROOM_MS 5000
     # The delayed leave (js-sdk's defaults): its delay, and how often it is
     # pushed back.
@@ -136,8 +141,14 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # Our ring's lifetime, and the clock slack a ring's deadline gets.
     variable RING_LIFETIME_MS 30000
     variable RING_SLACK_MS 20000
-    # A ring without a lifetime rings this long.
+    # A ring without a lifetime rings this long, and none longer than
+    # RING_MAX_MS.
     variable RING_DEFAULT_MS 30000
+    variable RING_MAX_MS 120000
+    # Generation B events kept per chat: a membership whose stickiness ran
+    # out an hour ago is dropped, and at most EV_MAX are kept (the oldest
+    # received go first).
+    variable EV_MAX 1024
     # The JWT service: deadline and answer size.
     variable HTTP_TIMEOUT_MS 10000
     variable HTTP_MAX 16384
@@ -497,10 +508,13 @@ tacky::type tacky_matrixrtc {
                 || [J jval $c scope] ni {"" m.room}} { return "" }
         set d [J jval $c device_id]
         if {$d ne "" && $d ne $dev} { return "" }
+        set ts [dict get $ev ts]
         set created [J jval $c created_ts]
-        if {![string is wide -strict $created]} { set created [dict get $ev ts] }
+        if {![string is wide -strict $created]} { set created $ts }
+        set created [expr {max($ts - [V EXPIRES_MS], min($created, $ts + [V CLOCK_SLACK_MS]))}]
         set exp [J jval $c expires]
         if {![string is wide -strict $exp] || $exp <= 0} { set exp [V EXPIRES_MS] }
+        set exp [expr {min($exp, $ts + [V EXPIRES_MS] - $created)}]
         set foci {}
         foreach f [J jlist [J jget $c foci_preferred]] {
             if {[J jval $f type] ne "livekit"} continue
@@ -530,6 +544,7 @@ tacky::type tacky_matrixrtc {
         if {[J jval $c slot_id] ne [V SLOT] || [J jval $c application type] ni {"" m.call}} { return "" }
         set sticky [dict get $ev sticky_ms]
         if {![string is wide -strict $sticky]} { set sticky 0 }
+        set sticky [expr {min($sticky, [V STICKY_MS])}]
         set until [expr {[dict get $ev recv] + $sticky}]
         set join [expr {[J jval $c member membership] eq "join"}]
         set transports {}
@@ -726,6 +741,7 @@ tacky::type tacky_matrixrtc {
         if {[string is wide -strict $sent] && $sent > 0 && $sent < $start} { set start $sent }
         set life [J jval $content lifetime]
         if {![string is wide -strict $life] || $life <= 0} { set life [V RING_DEFAULT_MS] }
+        set life [expr {min($life, [V RING_MAX_MS])}]
         set intent [J jval $content call_intent]
         if {$intent eq ""} { set intent [J jval $content m.call.intent] }
         dict create ring [expr {$type eq "ring"}] deadline [expr {$start + $life}] \
@@ -988,6 +1004,7 @@ tacky::type tacky_matrixrtc {
             }
             set before [$self LiveKeys $jid]
             dict set Ev $jid $key $ev
+            if {$type ne [V T_MEMBER_A]} { $self PruneEv $jid }
             $self OwnEcho $jid $ev
             $self MembersMoved $jid $before
         } elseif {$type in [V T_SLOT]} {
@@ -1001,6 +1018,30 @@ tacky::type tacky_matrixrtc {
     }
 
     method LiveKeys {jid} { dict keys [dict create {*}[$self Live $jid]] }
+
+    # The chat's generation B events bounded: each join of a member is an
+    # entry of its own (a fresh sticky key), so entries whose stickiness
+    # ended more than an hour ago go (neither live nor newer than anything
+    # live), then the oldest received beyond EV_MAX.
+    method PruneEv {jid} {
+        set now [tacky::clock milliseconds]
+        set keep {}
+        dict for {k ev} [dict get $Ev $jid] {
+            if {[string match B|* $k]} {
+                set sticky [dict get $ev sticky_ms]
+                if {![string is wide -strict $sticky]} { set sticky 0 }
+                set until [expr {[dict get $ev recv] + min($sticky, [V STICKY_MS])}]
+                if {$until + 3600000 < $now} continue
+            }
+            dict set keep $k $ev
+        }
+        set b [lmap k [dict keys $keep] { if {![string match B|* $k]} continue; set k }]
+        if {[llength $b] > [V EV_MAX]} {
+            set aged [lsort -integer -index 0 [lmap k $b { list [dict get $keep $k recv] $k }]]
+            foreach e [lrange $aged 0 end-[V EV_MAX]] { dict unset keep [lindex $e 1] }
+        }
+        dict set Ev $jid $keep
+    }
 
     # A matrix-e2e event matrix.tcl opened that is ours (a ring or a
     # decline inside Megolm).
@@ -1060,9 +1101,20 @@ tacky::type tacky_matrixrtc {
                 if {[dict get $s state] eq "joined"} { $self PolicyMembership $jid }
             }
         } else {
-            # Out of the call: a call with nobody left in it is over.
+            # Out of the call: a call with nobody left in it is over; one
+            # another device of ours is in was answered there (its ring
+            # here stops, never missed).
             set others [lsearch -all -inline -not -exact $after $own]
-            if {![llength $others]} { $self SettleRows $jid ended }
+            if {![llength $others]} {
+                $self SettleRows $jid ended
+            } elseif {[dict exists $Ringing $jid]} {
+                foreach {k m} $live {
+                    if {[dict get $m user] eq $me && [dict get $m device] ne $dev} {
+                        $self SettleRows $jid elsewhere
+                        break
+                    }
+                }
+            }
         }
         if {$before ne $after} {
             set others [lsearch -all -inline -not -exact $after $own]
@@ -1844,8 +1896,14 @@ tacky::type tacky_matrixrtc {
         }
         set identity [IdentityOf $m]
         if {[dict getdef [dict get $Sess $jid] e2ee ""] eq ""} {
-            # Before the JoinResponse: set once the frame E2EE is open.
-            dict set Sess $jid pending_keys [list {*}[dict get $Sess $jid pending_keys] $identity $index $key]
+            # Before the JoinResponse: set once the frame E2EE is open; one
+            # key per sender and index (a resend replaces it).
+            set held {}
+            foreach {i x k} [dict get $Sess $jid pending_keys] {
+                if {$i eq $identity && $x == $index} continue
+                lappend held $i $x $k
+            }
+            dict set Sess $jid pending_keys [list {*}$held $identity $index $key]
         } else {
             $self E2ee set_key $jid $identity $index $key
             $self KeyCame $jid $identity

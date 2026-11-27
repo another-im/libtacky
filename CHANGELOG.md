@@ -39,6 +39,18 @@
   microphone muted at the SFU while the app showed it on. The socket a
   resume leaves (a ping timeout, a failed pc, the SFU's RESUME) is closed
   instead of left open until the server dropped it.
+- MatrixRTC: a ring answered on another device of ours stops ringing here
+  and its row reads `elsewhere`; it rang to its end and was filed missed.
+  A ring rings two minutes at most, whatever lifetime it claims; a
+  membership's `created_ts` and `expires` are bounded by its event's own
+  time (no earlier than four hours before it, no life past four hours
+  after it) and a generation B membership's stickiness by an hour, so a
+  member's figures no longer make it the oldest (whose focus is chosen)
+  or a member for ever. Old generation B events are dropped (1024 kept
+  per chat at most), and a call key sent again before our join is held
+  once.
+- tacky-livekit: an SFU description's track map decodes in O(n log n);
+  one with many entries froze the event loop (quadratic).
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its
