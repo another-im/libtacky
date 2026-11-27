@@ -457,10 +457,6 @@ tacky::type bareconn {
     option -ondisconnect -default ""
     option -onstanza -default ""
     option -ondebugstanza -default ""
-    # Accepted for compatibility; the stream header is Rust's business now
-    # and nothing observes it from Tcl.
-    option -header-command -default ""
-    option -footer-command -default ""
     # Extra trust anchors, PEM files; see the header.
     option -tls-ca -default ""
     # The certificates the user accepted although they do not verify, and

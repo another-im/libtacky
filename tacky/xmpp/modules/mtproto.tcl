@@ -232,10 +232,6 @@ proc ::tacky::xmpp::client::mtproto::media_name {media mime} {
     return file[expr {$ext eq "" ? ".bin" : $ext}]
 }
 
-proc ::tacky::xmpp::client::mtproto::is_url {url} {
-    string match -nocase mtproto:* $url
-}
-
 # An mtproto: url is mtproto:<file id>/<chat tag>/<name>, the tag the first
 # 16 hex digits of the chat JID's SHA-1 (chat_tag): two chats' files of one
 # Telegram id are two urls, two references, two cached files (AUDIT

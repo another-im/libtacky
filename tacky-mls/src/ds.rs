@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 
 use openmls::messages::group_info::{GroupInfo, VerifiableGroupInfo};
+#[cfg(feature = "testing")]
 use openmls::schedule::PreSharedKeyId;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
 use openmls::prelude::*;
@@ -368,6 +369,8 @@ impl Device {
     /// A plain Remove proposal of this device's own leaf (RFC 9420
     /// §12.1.3). Not a way to leave a service's group: it dies with its
     /// epoch and no external commit takes it up; [`Device::self_remove`] is.
+    /// For the suites only (feature `testing`).
+    #[cfg(feature = "testing")]
     pub fn self_remove_plain(&self, group_id: &[u8]) -> Result<Vec<u8>, Error> {
         self.with(group_id, |g| g.leave_group(&self.provider, &self.signer).map_err(err("leaving")))?
             .tls_serialize_detached()
@@ -386,7 +389,8 @@ impl Device {
     /// group context extensions without external_senders, `psk` carries an
     /// external PreSharedKey, `swap:IDENTITY` puts another identity in this
     /// device's leaf by its update path. Pending; with the GroupInfo after.
-    #[doc(hidden)]
+    /// Feature `testing` only.
+    #[cfg(feature = "testing")]
     pub fn commit_hostile(&self, group_id: &[u8], what: &str) -> Result<(Vec<u8>, Vec<u8>), Error> {
         let bundle = self.with(group_id, |group| {
             let mut builder = group.commit_builder().consume_proposal_store(false).force_self_update(true);
@@ -476,8 +480,8 @@ impl Device {
     /// [`Service::add`] is a hostile service's): `external_senders`
     /// replaced by `senders` (a GroupContextExtensions proposal) when
     /// given, else a path whose new leaf states `identity`. Pending, as
-    /// [`Device::commit`]'s.
-    #[doc(hidden)]
+    /// [`Device::commit`]'s. Feature `testing` only.
+    #[cfg(feature = "testing")]
     pub fn commit_forbidden(&self, group_id: &[u8], senders: Option<&[(Vec<u8>, Vec<u8>)]>, identity: Option<&[u8]>) -> Result<Vec<u8>, Error> {
         let bundle = self.with(group_id, |group| {
             let mut builder = group.commit_builder().force_self_update(true);
