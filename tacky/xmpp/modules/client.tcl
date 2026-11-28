@@ -928,7 +928,7 @@ tacky::type tacky_client {
 
     # Which module keeps the chat JID as a private chat of its own -- `otr`
     # (an OTR v3 secret chat, keyed by the peer's full JID) or `mtproto` (an
-    # MTProto secret chat, <peer>@D/e2e-<id>) -- or "" for an ordinary
+    # MTProto secret chat, <peer>+e2e-<id>@D) -- or "" for an ordinary
     # chat. Every place that would read a JID with a resource as a room's
     # PM, or would sync, back up, index or preview a chat, asks this.
     method privateChat {jid} {
@@ -1099,7 +1099,7 @@ tacky::type tacky_client {
     method ToMtprotoChat {stanza} {
         if {$mtproto eq ""} { return 0 }
         set to [dict getdef [dict get $stanza attrs] to ""]
-        if {![string match */e2e-* $to] && ![string match */mtproto-* $to]} { return 0 }
+        if {![string match *+e2e-*@* $to] && ![string match */mtproto-* $to]} { return 0 }
         expr {[$self privateChat $to] eq "mtproto"}
     }
 

@@ -1527,13 +1527,17 @@ file fingerprint), `tacky/xmpp/mtproto.tcl` (`tacky::xmpp::mtproto`: TL
 layer 144, peers from 73, sequence numbers with Resend, re-keying, TTL;
 no XMPP, its state a dict the caller stores; the emojiSecret table is
 there) and `tacky/xmpp/modules/mtproto.tcl`, the chat: the wire is
-`https://ns.another.im/mtproto-e2e/0` (docs/protocol/mtproto-e2e-0.md), iqs between
+`https://ns.another.im/mtproto-e2e/1` (docs/protocol/mtproto-e2e-1.md over
+-0.md's iqs), iqs between
 the owning device's full JID and the gateway, so nothing reaches an archive,
-a carbon or an offline store; a chat's JID is `<peer>@D/e2e-<id>`, its row
+a carbon or an offline store; a chat's JID is a bare JID of its own at the
+gateway, `<peer>+e2e-<id>@D` (version 0's `<peer>@D/e2e-<id>` renamed once
+at the store's open, storage.tcl MigrateMtprotoJids), so a push, a
+notification, a read state and a block are the chat's by bare JID; its row
 `kind mtproto`. `client privateChat JID` names the module that keeps a
 private chat (`otr`, `mtproto` or ""): message.tcl, chatlist, author,
 chatsync, notify and backup ask it instead of `otr isSecretChat`, and
-mtproto answers for every `e2e-` JID of a transport's user (`Claims`), a
+mtproto answers for every `+e2e-` JID of a transport's user (`Claims`), a
 chat another device owns too, so nothing is ever sent to one in clear. The
 engine's state, the module's bookkeeping (gateway seq, pending sends, each
 message's date and TTL) are one blob in `mtproto_chat`, file keys in

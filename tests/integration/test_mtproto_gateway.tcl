@@ -1,5 +1,5 @@
-# Telegram secret chats (https://ns.another.im/mtproto-e2e/0, docs/protocol/
-# mtproto-e2e-0.md) against a real server: a gateway in the test itself
+# Telegram secret chats (https://ns.another.im/mtproto-e2e/1, docs/protocol/
+# mtproto-e2e-1.md) against a real server: a gateway in the test itself
 # serves on the rig's component listener as component.example.local
 # (helpers.tcl: server_component), identity gateway/telegram, and stands in
 # for Telegram and for its user Alice's app at once: it answers dh-config with
@@ -21,7 +21,7 @@ package require tacky::xmpp::mtproto
 
 namespace eval ::test::mtg_int {
 
-    variable NS https://ns.another.im/mtproto-e2e/0
+    variable NS https://ns.another.im/mtproto-e2e/1
     variable HOST "example.local"
     variable TIMEOUT 15000
     variable ROMEO "romeo@example.local"
@@ -62,8 +62,9 @@ namespace eval ::test::mtg_int {
         return ""
     }
     proc child {node} { lindex [dict get $node children] 0 }
+    proc chatJid {id} { return alice+e2e-$id@[gw] }
     proc chatOf {to} {
-        if {[regexp {/e2e-([0-9]+)$} $to -> id]} { return $id }
+        if {[regexp {^alice\+e2e-([0-9]+)@} $to -> id]} { return $id }
         return ""
     }
 
@@ -78,7 +79,7 @@ namespace eval ::test::mtg_int {
             set n [expr {[dict get $c seq] + 1}]
             dict set Chats($id) seq $n
             set tag [expr {[dict getdef $b service 1] ? "service" : "message"}]
-            set node [j iq -type set -to [dict get $c owner] -from [alice]/e2e-$id {
+            set node [j iq -type set -to [dict get $c owner] -from [chatJid $id] {
                 j $tag -ns $NS -seq $n -random_id [dict get $b random_id] -date [clock seconds] -qts $n {
                     j data -body [binary encode base64 [dict get $b data]]
                 }
@@ -148,7 +149,7 @@ namespace eval ::test::mtg_int {
                     -date [clock seconds] -state waiting -admin me]
                 # Alice's app accepts at once.
                 set d [::tacky::xmpp::mtproto::describe $e]
-                tacky::xmpp::component request $h [j iq -type set -to [attr $req from] -from [alice]/e2e-$id {
+                tacky::xmpp::component request $h [j iq -type set -to [attr $req from] -from [chatJid $id] {
                     j state -ns $NS -kind ready -g_a_or_b [binary encode base64 [dict get $e g_a]] \
                         -key_fingerprint [dict get $d fp] -date [clock seconds]
                 }] -command [list apply {{args} {}}]
@@ -212,11 +213,11 @@ namespace eval ::test::mtg_int {
         set e [::tacky::xmpp::mtproto::create -role creator -p $P -g 3 \
             -random [::tacky::crypto::random 256]]
         set Chats($id) [dict create owner $Device engine $e seq 0 texts {} state waiting]
-        tacky::xmpp::component request $C [j iq -type set -to $Device -from [alice]/e2e-$id {
+        tacky::xmpp::component request $C [j iq -type set -to $Device -from [chatJid $id] {
             j offer -ns $NS -id $id -access_hash 88 -admin 5 -date [clock seconds] \
                 -g_a [binary encode base64 [dict get $e g_a]]
         }] -command [list apply {{args} {}}]
-        return [alice]/e2e-$id
+        return [chatJid $id]
     }
 
     proc onPresence {h node} {
@@ -365,7 +366,7 @@ namespace eval ::test::mtg_int {
             $acc message send -chat $chat -body "wherefore art thou"
             set back [until { bodies $acc $chat } [list "wherefore art thou" "echo: wherefore art thou"]]
             set gw [string map {. \\.} $::test::server::COMPONENT_DOMAIN]
-            list [regexp "^alice@$gw/e2e-\[0-9\]+\$" $chat] $st \
+            list [regexp "^alice\\+e2e-\[0-9\]+@$gw\$" $chat] $st \
                 [expr {$mine eq $hers && $mine ne ""}] [dict get $Chats($id) texts] $back \
                 [dict get [lindex [$acc message messagestore rows $chat] 0] encryption]
         } -result [list 1 ready 1 {{wherefore art thou}} \
@@ -404,14 +405,17 @@ namespace eval ::test::mtg_int {
             set acc [tacky client $ROMEO]
             set ::test::mtg_int::nudged ""
             set tag [tacky listen mtproto <Nudge> [list apply {{a} { set ::test::mtg_int::nudged [dict get $a -chat] }}]]
-            tacky::xmpp::component send $C [j message -type chat -to $ROMEO -from [alice] -id nudge1 {
+            tacky::xmpp::component send $C [j message -type chat -to $ROMEO -from [chatJid 4999] -id nudge1 {
                 j body -body "New message in your Telegram secret chat"
-                j notice -ns $NS -chat 4999
+                j nick -ns http://jabber.org/protocol/nick -body "\U1F512 Alice"
+                j notice -ns $NS
+                j store -ns urn:xmpp:hints
             }]
-            set got [until { set ::test::mtg_int::nudged } [alice]/e2e-4999]
+            set got [until { set ::test::mtg_int::nudged } [chatJid 4999]]
             tacky unlisten $tag
-            list $got [llength [$acc message messagestore rows [alice]]]
-        } -result [list alice@$::test::server::COMPONENT_DOMAIN/e2e-4999 0]
+            list $got [llength [$acc message messagestore rows [chatJid 4999]]] \
+                [llength [$acc message messagestore rows [alice]]]
+        } -result [list alice+e2e-4999@$::test::server::COMPONENT_DOMAIN 0 0]
 
     componentDown
 }

@@ -104,6 +104,16 @@ Removed (breaking)
   key in the store and on PEP is left as it is, read by nothing.
 
 Host-visible
+- A Telegram secret chat relayed by a gateway is a bare JID of its own,
+  `<peer>+e2e-<C>@<gateway>`, no longer a resource of the contact
+  (`<peer>@<gateway>/e2e-<C>`): https://ns.another.im/mtproto-e2e/1,
+  docs/protocol/mtproto-e2e-1.md. ChatEntry `jid`, every `mtproto` verb's
+  `-chat` and the events name it; the gateway's nudge comes from it, so a
+  push, a notification, an unread count, a block and the archive are the
+  secret chat's by its JID alone. The store renames a chat of version 0
+  once when it opens (rows, files, messages, settings); an old nudge in
+  the archive is still no row. A gateway speaking only version 0 offers
+  no secret chat.
 - **Breaking: one sync store and shared items replace the feature nodes.**
   Module `sync` (docs/protocol/sync-0.md): a host's key/value entries for
   the account's own devices (`set`, `get`, `delete`, `list` by pages,

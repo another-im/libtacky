@@ -1,8 +1,8 @@
 # tacky_mtproto - Telegram-style secret chats (MTProto 2.0 end-to-end) over a
 # gateway, for one account: the XMPP side of tacky::xmpp::mtproto
 # (tacky/xmpp/mtproto.tcl, the protocol in Tcl over tacky-crypto's
-# primitives), the twin of otr.tcl. The wire is https://ns.another.im/mtproto-e2e/0
-# (docs/protocol/mtproto-e2e-0.md): every relay stanza is an iq between this
+# primitives), the twin of otr.tcl. The wire is https://ns.another.im/mtproto-e2e/1
+# (docs/protocol/mtproto-e2e-1.md, over -0.md's iqs): every relay stanza is an iq between this
 # device's full JID and the entity that serves the contact (the gateway),
 # so nothing of a secret chat enters an archive, a carbon or an offline
 # store; the gateway is a courier of DH halves and ciphertext and never holds
@@ -11,8 +11,10 @@
 # feature.
 #
 # A secret chat is a chat of its own beside the contact's ordinary one: its
-# chat JID is a resource of the contact, <peer>@D/e2e-<chat_id> (Telegram's
-# int32 chat id), its chat-list row `kind mtproto` with `peer` the contact.
+# chat JID is a bare JID of its own at the gateway, <peer>+e2e-<chat_id>@D
+# (Telegram's int32 chat id; version 0's <peer>@D/e2e-<chat_id> is renamed
+# by storage.tcl MigrateMtprotoJids), its chat-list row `kind mtproto` with
+# `peer` the contact.
 # One device owns it (Telegram's own rule): the device that sent the request
 # or whose accept won. It is this device's alone: the key, the counters and
 # the rows live in the account's store (the main tier), the rows never in a
@@ -68,7 +70,7 @@
 #      is not ready, or not ours, stores its row failed (fail_reason mtproto).
 #   2. Only the owner sends, reads and accepts; an iq from the gateway for a
 #      chat this device does not hold is answered not-acceptable <not-owner/>.
-#      Every iq must come from <peer>@D/e2e-<n> of a transport's user.
+#      Every iq must come from <peer>+e2e-<n>@D of a transport's user.
 #   3. An offer is a pending row the user accepts or declines; offers are
 #      bounded (3 per contact, 32 in all, the oldest dropped here only).
 #   4. A gateway delivery (<message>, <service>) is answered only after the
@@ -113,7 +115,9 @@
 #      (both modes), nothing is trusted by itself.
 
 namespace eval ::tacky::xmpp::client::mtproto {
-    variable NS https://ns.another.im/mtproto-e2e/0
+    variable NS https://ns.another.im/mtproto-e2e/1
+    # Version 0's, for its nudges still in an archive (NoticeChat).
+    variable NS0 https://ns.another.im/mtproto-e2e/0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
     variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     # The notification text of a secret chat's message (notify.tcl).
@@ -422,13 +426,13 @@ tacky::type tacky_mtproto {
     method isChat {jid} { dict exists $Chats $jid }
 
     # Whether the JID has the shape of a Telegram secret chat of a gateway's
-    # user (<peer>@D/e2e-<n>), held here or not: `client privateChat` names
+    # user (<peer>+e2e-<n>@D), held here or not: `client privateChat` names
     # this module for it, so nothing is ever sent to one in clear, a chat
     # another device owns included.
     #
     # The shape alone is not enough: the bare JID
     # must be a transport's user and no room we know (a room at a gateway's
-    # domain whose occupant's nick is e2e-5 is a room's private chat), and
+    # domain named like a chat, room+e2e-5@D, is a room), and
     # its domain must carry the feature: a domain whose disco#info said it
     # does not is no secret chat's; one not asked yet still is, so a send
     # is refused rather than put in the clear before the answer.
@@ -456,6 +460,18 @@ tacky::type tacky_mtproto {
     }
 
     method chats_local {} { dict keys $Chats }
+
+    # The contact of a chat JID of ours or of a secret chat's shape (a
+    # gateway's chat is a bare JID of its own, not the contact's), or "".
+    method PeerOf {jid} {
+        if {[dict exists $Chats $jid]} { return [dict get $Chats $jid peer] }
+        if {[dict exists $Elsewhere $jid]} { return [dict get $Elsewhere $jid peer] }
+        set p [ParseChat $jid]
+        if {[llength $p]} { return [lindex $p 0] }
+        set d [ParseDirect $jid]
+        if {[llength $d]} { return [lindex $d 0] }
+        return ""
+    }
 
     method entryState {jid} {
         set c [dict get $Chats $jid]
@@ -499,17 +515,22 @@ tacky::type tacky_mtproto {
         expr {[dict getdef $DomainFeat [jid domain $bare] 0] == 1}
     }
 
-    # The chat JID of <peer>@D and Telegram's chat id.
-    proc ChatJid {peer chatId} { return $peer/e2e-$chatId }
+    # The chat JID of <peer>@D and Telegram's chat id: a bare JID of its
+    # own at the gateway, <peer>+e2e-<C>@D (mtproto-e2e-1.md, "The chat's
+    # JID").
+    proc ChatJid {peer chatId} {
+        return [jid username $peer]+e2e-$chatId@[jid domain $peer]
+    }
 
-    # {peer chat_id} of a chat JID, or {} when it is none.
+    # {peer chat_id} of a chat JID, or {} when it is none: a bare JID whose
+    # localpart ends in +e2e-<C>, the peer's localpart before it.
     proc ParseChat {jid} {
-        if {[catch {jid resource $jid} res] || ![regexp {^e2e-(-?[0-9]{1,11})$} $res -> id]} {
+        if {[catch {jid explode $jid e}] || $e(resource) ne ""
+                || ![regexp {^(.+)\+e2e-(-?[0-9]{1,11})$} $e(username) -> local id]} {
             return {}
         }
-        set bare [jid bare $jid]
-        if {[string first @ $bare] < 0} { return {} }
-        list [jid norm $bare] $id
+        if {[catch {jid norm $local@$e(domain)} peer]} { return {} }
+        list $peer $id
     }
 
     method OwnResource {} {
@@ -2181,23 +2202,35 @@ tacky::type tacky_mtproto {
     # The secret chat a gateway's nudge names, or "" for a message that is
     # none: only a non-groupchat message from a transport's user carries
     # one, so a contact or a room occupant cannot hide a message others
-    # see behind a <notice/>.
+    # see behind a <notice/>. A nudge of version 1 comes from the chat's
+    # own JID (mtproto-e2e-1.md, "The nudge"); one of version 0 from the
+    # contact, the chat its <notice chat='C'/> (an old one in the archive).
     method NoticeChat {stanza} {
         # The element first: the setting is a store read, and nearly no
         # message carries one (every archived result asks, message.tcl
         # SecretArchived).
         set n [xsearch $stanza notice -ns $::tacky::xmpp::client::mtproto::NS -get node]
+        set v0 [expr {$n eq ""}]
+        if {$v0} {
+            set n [xsearch $stanza notice -ns $::tacky::xmpp::client::mtproto::NS0 -get node]
+        }
         if {$n eq "" || [xsearch $stanza -get @type] eq "groupchat"} { return "" }
         if {![$self Enabled]} { return "" }
-        set chat [xsearch $n -get @chat]
         set raw [xsearch $stanza -get @from]
-        if {![regexp {^-?[0-9]{1,11}$} $chat] || ![jid valid $raw]} { return "" }
+        if {![jid valid $raw]} { return "" }
         set from [jid norm [jid bare $raw]]
         if {[string first @ $from] < 0
                 || [catch {$client roster transportUser $from} t] || !$t} {
             return ""
         }
-        ChatJid $from $chat
+        if {$v0} {
+            set chat [xsearch $n -get @chat]
+            if {![regexp {^-?[0-9]{1,11}$} $chat]} { return "" }
+            return [ChatJid $from $chat]
+        }
+        set p [ParseChat $from]
+        if {![llength $p]} { return "" }
+        ChatJid {*}$p
     }
 
     # =====================================================================

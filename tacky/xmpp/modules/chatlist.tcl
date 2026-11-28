@@ -1086,6 +1086,11 @@ tacky::type tacky_chatlist {
         set private [$client privateChat $chatJid]
         set since 0
         set peer [jid norm [jid bare $chatJid]]
+        # A gateway's secret chat is a bare JID of its own: its contact is
+        # the module's (mtproto.tcl PeerOf).
+        if {$private eq "mtproto" && ![catch {$client mtproto PeerOf $chatJid} p] && $p ne ""} {
+            set peer $p
+        }
         set entry [$self RosterEntry $peer]
         dict set entry jid $chatJid
         dict set entry source [expr {$private eq "mtproto" ? "mtproto" : "secret"}]

@@ -15474,7 +15474,7 @@ tacky::type tacky_message {
 
     #
     # An MTProto secret chat (mtproto.tcl) is a private chat
-    # too, keyed <peer>@D/e2e-<id>: `send`, a retry, `send_file` (its own
+    # too, keyed <peer>+e2e-<id>@D: `send`, a retry, `send_file` (its own
     # encrypted files), `retract`, `mark_displayed` (the read to the peer,
     # the self-destruct timers) and `chat_state` (typing) go to it, and
     # `edit`, reactions, forwards and albums are refused {MTPROTO REFUSED

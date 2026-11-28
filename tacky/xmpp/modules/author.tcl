@@ -131,6 +131,11 @@ tacky::type tacky_author {
             set myBare [jid bare [$client cget -jid]]
             dict set d $myBare [$self ResolveBareName $myBare]
             set peerBare [jid norm [jid bare $chatJid]]
+            # A Telegram secret chat's own JID is not its author's.
+            if {[$client privateChat $chatJid] eq "mtproto"
+                    && ![catch {$client mtproto PeerOf $chatJid} p] && $p ne ""} {
+                set peerBare $p
+            }
             dict set d $peerBare [$self ResolveBareName $peerBare]
         }
         return $d

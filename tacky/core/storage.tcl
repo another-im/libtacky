@@ -1005,7 +1005,7 @@ set ::tacky::core::storage::STICKER_SQL {
 # MTProto secret chats (modules/mtproto.tcl), made in place
 # like the sticker tables, with no version step: a store an older build
 # opens keeps them unread. One row per chat of this device (its JID
-# <peer>@D/e2e-<chat_id>), the engine's state and the module's bookkeeping
+# <peer>+e2e-<chat_id>@D), the engine's state and the module's bookkeeping
 # as one blob (a Tcl dict string's UTF-8), replaced whole on every change;
 # one row per file a message brought or we sent, by its chat and the network's
 # file id (by the id alone, one chat's reference could replace
@@ -1174,6 +1174,10 @@ namespace eval ::tacky::core::storage {
     # JidKey's answers during one MigrateJids: a store names a few hundred
     # JIDs in a hundred thousand places, and stringprep is Tcl's work.
     variable JidMemo {}
+    # During MigrateMtprotoJids, the renames JidKey answers instead
+    # (old -> new), every other key itself.
+    variable JidRename ""
+    variable MTPROTO1_MARK {storage mtproto_e2e_1}
 }
 
 # The key $s as JIDs are prepared, or $s when it is no JID (an occupant id,
@@ -1181,6 +1185,8 @@ namespace eval ::tacky::core::storage {
 # case, the resource and a room's ?join as written.
 proc ::tacky::core::storage::JidKey {s} {
     variable JidMemo
+    variable JidRename
+    if {$JidRename ne ""} { return [dict getdef $JidRename $s $s] }
     if {[dict exists $JidMemo $s]} { return [dict get $JidMemo $s] }
     if {$s eq "" || ![jid valid $s] || [catch {jid norm $s} n]} { set n $s }
     dict set JidMemo $s $n
@@ -1259,6 +1265,53 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
         foreach {r n} $ids { RekeyRow $db chat_reader reader $r $n kept }
     }
     MigrateModuleState $db
+}
+
+# A Telegram secret chat's JID was a resource of the contact,
+# <peer>@D/e2e-<C>, under https://ns.another.im/mtproto-e2e/0; since
+# version 1 it is a bare JID of its own, <peer>+e2e-<C>@D
+# (docs/protocol/mtproto-e2e-1.md, "From version 0"). Every key of such a
+# chat, in every table and module state MigrateJids walks, is renamed once
+# by the same machinery, JidKey answering the renames, and the file marked
+# (app_state MTPROTO1_MARK). The chats are those mtproto_chat lists and those
+# messages of the mtproto encryption name.
+proc ::tacky::core::storage::MigrateMtprotoJids {db} {
+    variable MTPROTO1_MARK
+    variable JidRename
+    lassign $MTPROTO1_MARK mm mk
+    if {[$db exists {SELECT 1 FROM app_state WHERE module = $mm AND key = $mk}]} return
+    if {[info commands ::jid] eq ""} { package require tacky::xmpp }
+    set old {}
+    if {[HasColumn $db mtproto_chat chat_jid]} {
+        lappend old {*}[$db eval {SELECT DISTINCT chat_jid FROM mtproto_chat}]
+    }
+    foreach t {chat_message message_archive} {
+        if {[HasColumn $db $t encryption]} {
+            lappend old {*}[$db eval "SELECT DISTINCT chat_jid FROM \"$t\" WHERE encryption = 'mtproto'"]
+        }
+    }
+    set map {}
+    foreach j [lsort -unique $old] {
+        set n [MtprotoJid1 $j]
+        if {$n ne ""} { dict set map $j $n }
+    }
+    if {[dict size $map]} {
+        set JidRename $map
+        try {
+            MigrateJidsOnce $db
+        } finally {
+            set JidRename ""
+        }
+    }
+    $db eval {INSERT OR REPLACE INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
+}
+
+# The version 1 JID of a version 0 chat JID <peer>@D/e2e-<C>, or "".
+proc ::tacky::core::storage::MtprotoJid1 {j} {
+    if {![regexp {^([^@/]+)@([^@/]+)/e2e-(-?[0-9]{1,11})$} $j -> local domain id]} { return "" }
+    set n $local+e2e-$id@$domain
+    if {![jid valid $n]} { return "" }
+    return $n
 }
 
 # MigrateJids again over a store this build wrote but filled with rows from
@@ -1873,6 +1926,9 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             variable JID_MARK
             lassign $JID_MARK mm mk
             $db eval {INSERT INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
+            variable MTPROTO1_MARK
+            lassign $MTPROTO1_MARK mm mk
+            $db eval {INSERT INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
             MarkLine $db
             $db eval "PRAGMA user_version = $SCHEMA_VERSION"
         }
@@ -2078,6 +2134,11 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             # next open trying again, rather than every open failing.
             if {[catch {$db transaction { MigrateJids $db }} err]} {
                 set msg "storage: the JIDs of $path were not prepared, the store opens unmigrated: $err"
+                if {[catch {jlog error $msg}]} { puts stderr $msg }
+            }
+            # The Telegram secret chats' JIDs of version 0 renamed, once.
+            if {[catch {$db transaction { MigrateMtprotoJids $db }} err]} {
+                set msg "storage: the secret chats of $path were not renamed: $err"
                 if {[catch {jlog error $msg}]} { puts stderr $msg }
             }
         }
