@@ -303,6 +303,12 @@ proc ds_run {} {
                 if {$::ds(refuse) ne ""} {
                     set cond [lindex $::ds(refuse) 0]
                     set ::ds(refuse) [lrange $::ds(refuse) 1 end]
+                    # "COND|TEXT": refused for its rate (type wait) with the service's words.
+                    if {[string first | $cond] > 0} {
+                        lassign [split $cond |] cond text
+                        ds_error $st $cond [j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text] wait
+                        continue
+                    }
                     ds_error $st $cond [j epoch -ns $::NS1 -body $::ds(epoch)]
                     continue
                 }
@@ -1334,6 +1340,27 @@ test mlsc-a7-a-conflict-is-tried-again-after-the-services-rate {a join refused f
         mlsc_until {[dict get [mlsc_status] state] eq "ready"}
         expr {[lindex $::ds(commit_at) 1] - [lindex $::ds(commit_at) 0] >= 2000}
     } -result 1
+
+test mlsc-rfv-a-refused-join-keeps-the-services-words {a join the service refuses for its rate (resource-constraint, type wait, "Too many joins; try again in a minute") goes again after the back-off (the pace queue's); meanwhile VoiceRefusal says the service's words (a voice call whose wait gives up says them); once a join goes through they are gone and the waiting call hears 1} \
+    -constraints mls {*}$mlsc_env -body {
+        set back $::tacky_mls_channel::RATE_BACKOFF_MS
+        set ::tacky_mls_channel::RATE_BACKOFF_MS 1500
+        try {
+            mlsc_up
+            set peer [mlsc_peer [mlsc_other 777]]
+            mlsc_peer_creates $peer
+            set ::ds(refuse) [list "resource-constraint|Too many joins; try again in a minute"]
+            set ::mlsc_ready {}
+            set before [$::_client mls VoiceRefusal $CH]
+            $::_client mls VoiceGroup $CH [list apply {{ok} { lappend ::mlsc_ready $ok }}]
+            mlsc_until {[$::_client mls VoiceRefusal $CH] ne ""}
+            set during [list [$::_client mls VoiceRefusal $CH] [dict get [mlsc_status] state] $::mlsc_ready]
+            mlsc_until {[dict get [mlsc_status] state] eq "ready" && [llength $::mlsc_ready]}
+            list $before {*}$during [llength [mlsc_written commit $NS1]] [$::_client mls VoiceRefusal $CH] $::mlsc_ready
+        } finally {
+            set ::tacky_mls_channel::RATE_BACKOFF_MS $back
+        }
+    } -result {{} {Too many joins; try again in a minute} joining {} 2 {} 1}
 
 # ---- the REVIEW-01 fixes (J2-N1, J2-N2, J2-N7) ------------------------------------------
 

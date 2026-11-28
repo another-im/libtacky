@@ -1132,6 +1132,9 @@ tacky::type tacky_mls {
     # muxvoice's: the voice channel's group ready (joined first), our frame
     # key sent in it.
     method VoiceGroup {c command} { $Ds WhenReady $c $command }
+    # Why the voice channel's group did not take our join: the service's
+    # words, "" when it did not refuse (VoiceGroup's 0 then is our own).
+    method VoiceRefusal {c} { $Ds JoinRefusal $c }
     method SendFrameKey {c identity index key} { $Ds SendFrameKey $c $identity $index $key }
 
     # The MUX channels with MLS this account knows (chatlist).
