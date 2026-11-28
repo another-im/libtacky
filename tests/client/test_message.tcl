@@ -91,10 +91,107 @@ proc mam_result_with {id stamp msgNode} {
     }
 }
 
-# Helper: drive one account-catchup page as a whole run. A result with no RSM
-# `first` has no cursor to page from, so it settles the run on its own.
+# Helper: a catch-up run, on the wire, whose forward walk brings the rows of
+# $mamResult (a dict: `messages`, result nodes; `complete`; or `error`). A
+# connect's run: the stream up (again, when it was), the peek answered as
+# the archive's start, then the walk asked from the anchor answered with
+# the rows. The account's anchor is a row of an earlier session at the
+# start of 1970 (msg_anchor), stored once. `complete` 0: the run ends short
+# of now (the walk's next page and its retry time out). `error`: the walk's
+# page times out (its one retry left unanswered).
+proc msg_anchor {} {
+    if {[llength [msg_store_latest anchor@example.com]]} return
+    $::_client message messagestore store [list [msg_msg chat_jid anchor@example.com \
+        from_jid anchor@example.com/x timestamp 1000000 server_id anchor-s0 body anchor]]
+}
 proc msg_catchup {mamResult} {
-    $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 $mamResult
+    # The run the test's own connect started, while its query is out;
+    # else a connect of its own.
+    set iq [msg_last_account_query]
+    if {$iq eq "" || [msg_answered $iq]} {
+        msg_anchor
+        if {[$::_client conn connected_since] != 0} {
+            $::_client conn fire_interrupted "connection reset"
+        }
+        msg_ready
+    }
+    # The peek (a query with <before/>) finds nothing new: an empty page,
+    # the archive's start not claimed, and the walk follows; the walk's
+    # query has no <before/>.
+    for {set n 0} {$n < 4} {incr n} {
+        set iq [msg_last_account_query]
+        if {![mam_iq_has_rsm $iq before] || [msg_is_first_walk $iq]} break
+        msg_mam_finish $iq {} false
+        update
+        if {[msg_last_account_query] eq $iq} { error "msg_catchup: no walk followed the peek" }
+    }
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    if {[dict exists $mamResult error]} {
+        # The archive keeps failing: the page and its one retry time out,
+        # and the run settles short.
+        for {set n 0} {$n < 4} {incr n} {
+            msg_mam_fail $iq remote-server-timeout
+            update
+            set next [msg_last_account_query]
+            if {$next eq $iq} break
+            set iq $next
+        }
+        return
+    }
+    set results [lmap rn [dict getdef $mamResult messages {}] {
+        dict set rn attrs queryid $qid
+        set rn
+    }]
+    set complete [dict getdef $mamResult complete 1]
+    msg_mam_finish $iq $results [expr {$complete ? "true" : "false"}]
+    update
+    if {!$complete} {
+        for {set n 0} {$n < 4} {incr n} {
+            set next [msg_last_account_query]
+            if {$next eq $iq} break
+            set iq $next
+            msg_mam_fail $iq remote-server-timeout
+            update
+        }
+    }
+}
+
+# Helper: whether the account query $iq is a new account's first walk: it
+# pages back from now and starts FirstWalkWindowUs (30 days) ago, where a
+# peek starts just before the anchor of an earlier session.
+proc msg_is_first_walk {iq} {
+    set start [xsearch [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0] x field]
+    set from ""
+    foreach f $start {
+        if {[xsearch $f -get @var] eq "start"} { set from [xsearch $f value -get body] }
+    }
+    if {$from eq ""} { return 0 }
+    expr {[ParseTimestamp $from] >= [tacky::clock microseconds] - 31 * 86400 * 1000000}
+}
+
+# Helper: how many rows the store holds, the anchor's aside.
+proc msg_rows_beside_anchor {} {
+    llength [lmap r [$::_client message messagestore rows] {
+        if {[dict get $r chat_jid] eq "anchor@example.com"} continue
+        set r
+    }]
+}
+
+# Helper: whether the MAM query $iq was answered by these helpers.
+set ::_msgAnswered {}
+proc msg_answered {iq} {
+    dict exists $::_msgAnswered [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+}
+
+# Helper: the latest query of the account's own archive (no `to`).
+proc msg_last_account_query {} {
+    set found ""
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne "" && [xsearch $stanza -get @to] eq ""} {
+            set found $stanza
+        }
+    }
+    return $found
 }
 
 # Helper: extract the MAM queryid from the last written IQ
@@ -182,6 +279,7 @@ proc msg_catchup_finish_short {results} {
 # Helper: answer a MAM query IQ with a stanza error of $condition.
 proc msg_mam_fail {iqStanza condition} {
     set iqId [dict get $iqStanza attrs id]
+    dict set ::_msgAnswered [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid] 1
     set finAttrs [list -type error -id $iqId]
     set queriedTo [xsearch $iqStanza -get @to]
     if {$queriedTo ne ""} { lappend finAttrs -from $queriedTo }
@@ -253,6 +351,7 @@ proc msg_written_messages {} {
 proc msg_mam_finish {iqStanza results {complete true}} {
     set iqId [dict get $iqStanza attrs id]
     set qid [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid]
+    dict set ::_msgAnswered $qid 1
     set queriedTo [xsearch $iqStanza -get @to]
     set archive [expr {$queriedTo ne "" ? $queriedTo : "user@test.example.com"}]
     set finAttrs [list -type result -id $iqId]
@@ -2128,7 +2227,7 @@ test message-catchup-displayless-confirms-send \
 # with the archive's stamp it would be on the page. Where it sits in the
 # archive is unknown, and so is what follows it: its bracket stays.
 test message-catchup-floor-spares-a-bracket-beside-a-row-it-skipped \
-    {a catchup page keeps the bracket above a row inside its span it did not bring} \
+    {a connect's peek page keeps the bracket above a row inside its span it did not bring} \
     {*}$msg_common \
     -body {
         # alice's newest sits above the page floor, bob's below it.
@@ -2137,18 +2236,31 @@ test message-catchup-floor-spares-a-bracket-beside-a-row-it-skipped \
         msg_store [list [msg_msg chat_jid bob@example.com \
             from_jid bob@example.com/phone \
             timestamp 1704067100000000 server_id sb1 body old-bob]]
-        $::_client message PlaceReconnectHoles
-        # The floor is bob's 00:00:00 message; nothing in the page dedups.
-        msg_catchup [dict create complete 1 messages [list \
-            [mam_result id sb2 from bob@example.com \
+        # The account's anchor, carol's, newer than both.
+        msg_store [list [msg_msg chat_jid carol@example.com \
+            from_jid carol@example.com/pc \
+            timestamp 1704067240000000 server_id sc1 body anchor]]
+        # A connect whose run stops short of now: each chat is bracketed.
+        msg_ready
+        msg_catchup_stop_short
+        set bracketed [list [llength [$::_client message messagestore hole list alice@example.com]] \
+            [llength [$::_client message messagestore hole list bob@example.com]]]
+        # The next connect: its peek page's floor is bob's 00:00:00
+        # message, and the page lacks alice's newest: nothing in it dedups.
+        $::_client conn fire_interrupted "connection reset"
+        msg_ready
+        set peek [msg_last_account_query]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [list \
+            [mam_result id sb2 queryid $qid from bob@example.com \
                 stamp 2024-01-01T00:00:00Z body new-bob] \
-            [mam_result id sa2 from alice@example.com \
-                stamp 2024-01-01T00:01:00Z body new-alice]]]
-        list alice [llength [$::_client message messagestore hole list \
+            [mam_result id sa2 queryid $qid from alice@example.com \
+                stamp 2024-01-01T00:01:00Z body new-alice]] false
+        list $bracketed alice [llength [$::_client message messagestore hole list \
                 alice@example.com]] \
              bob [llength [$::_client message messagestore hole list \
                 bob@example.com]]
-    } -result {alice 1 bob 1}
+    } -result {{1 1} alice 1 bob 1}
 
 # A room-relayed invite as the account archive holds it: from the room's bare
 # JID, with the person who asked inside <invite>.
@@ -2308,7 +2420,7 @@ test message-catchup-decline-dropped {catch-up drops a relayed decline} \
     -body {
         msg_catchup [dict create messages \
             [list [mam_invite_result arch-dec decline]] complete 1]
-        llength [$::_client message messagestore rows]
+        msg_rows_beside_anchor
     } -result 0
 
 # notify alerts off <CatchupDone>, so a run that emitted per page would alert
@@ -2365,14 +2477,14 @@ test message-catchup-resends-row-inside-archive-span \
         msg_store [list [msg_msg chat_jid alice@example.com body "stranded" \
             from_jid $acc own_id oid-inside server_status pending \
             encryption "" timestamp $::inside_2025]]
-        set before [llength [$::_client conn get_written]]
+        set before [msg_written_messages]
         # Archive floor is 2024; the row sits above it and was not echoed.
         msg_catchup [dict create complete 0 messages [list \
             [mam_result id arch-a from bob@example.com to $acc \
                 body "other" stamp 2024-01-01T00:00:00Z]]]
         set r [msg_row {own_id oid-inside}]
         list status [dict get $r server_status] reason [dict get $r fail_reason] \
-            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+            wrote [expr {[msg_written_messages] > $before}]
     } -result {status pending reason {} wrote 1}
 
 test message-catchup-fails-row-predating-archive \
@@ -2382,13 +2494,13 @@ test message-catchup-fails-row-predating-archive \
         msg_store [list [msg_msg chat_jid alice@example.com body "ancient" \
             from_jid $acc own_id oid-old server_status pending \
             encryption "" timestamp 1000000]]
-        set before [llength [$::_client conn get_written]]
+        set before [msg_written_messages]
         msg_catchup [dict create complete 0 messages [list \
             [mam_result id arch-b from bob@example.com to $acc \
                 body "other" stamp 2024-01-01T00:00:00Z]]]
         set r [msg_row {own_id oid-old}]
         list status [dict get $r server_status] reason [dict get $r fail_reason] \
-            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+            wrote [expr {[msg_written_messages] > $before}]
     } -result {status failed reason delivery wrote 0}
 
 # complete=1 means the page IS the whole archive, so nothing falls outside
@@ -2416,11 +2528,11 @@ test message-catchup-error-retries-without-failing \
         msg_store [list [msg_msg chat_jid alice@example.com body "ancient" \
             from_jid $acc own_id oid-err server_status pending \
             encryption "" timestamp 1000000]]
-        set before [llength [$::_client conn get_written]]
+        set before [msg_written_messages]
         msg_catchup [dict create error timeout]
         set r [msg_row {own_id oid-err}]
         list status [dict get $r server_status] reason [dict get $r fail_reason] \
-            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+            wrote [expr {[msg_written_messages] > $before}]
     } -result {status pending reason {} wrote 1}
 
 # The floor must come from EVERY archived item, not just the citizens the
@@ -2476,7 +2588,7 @@ test message-catchup-confirmed-row-not-resent-or-failed \
         msg_store [list [msg_msg chat_jid alice@example.com body "landed" \
             from_jid $acc own_id oid-conf2 server_status pending \
             encryption "" timestamp 1000000]]
-        set before [llength [$::_client conn get_written]]
+        set before [msg_written_messages]
         msg_catchup [dict create complete 0 messages [list \
             [mam_result id arch-g from $acc to alice@example.com \
                 origin_id oid-conf2 body "landed" stamp 2024-06-01T00:00:00Z] \
@@ -2484,7 +2596,7 @@ test message-catchup-confirmed-row-not-resent-or-failed \
                 body "other" stamp 2024-01-01T00:00:00Z]]]
         set r [msg_row {own_id oid-conf2}]
         list status [dict get $r server_status] reason [dict get $r fail_reason] \
-            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+            wrote [expr {[msg_written_messages] > $before}]
     } -result {status {} reason {} wrote 0}
 
 # The account archive holds no room traffic, so the floor can say nothing
@@ -13204,7 +13316,10 @@ test message-first-walk-double-ready-walks-once {a second <Ready> inside the fir
 
 # Every chat JID a row is stored under, sorted and unique.
 proc msg_chat_jids {} {
-    lsort -unique [lmap row [$::_client message messagestore rows] { dict get $row chat_jid }]
+    lsort -unique [lmap row [$::_client message messagestore rows] {
+        if {[dict get $row chat_jid] eq "anchor@example.com"} continue
+        dict get $row chat_jid
+    }]
 }
 
 # interop #52 (ejabberd, comment 3468): the room refuses our private
