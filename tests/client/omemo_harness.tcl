@@ -50,6 +50,8 @@ tacky::type omemo_test_client {
     variable Emitted {}
     variable Delivered {}
     variable Features {}
+    variable PeerFeatures {}
+    variable Subs {}
     variable PubsubHandlers
 
     # -store shares a store between two clients (a "restart").
@@ -109,7 +111,30 @@ tacky::type omemo_test_client {
     }
     # What tacky_pubsub asks of its client: no roster here.
     method kind {} { return component }
-    method caps {cmd feat} { lappend Features $feat }
+    method caps {cmd args} {
+        switch -- $cmd {
+            peerHas {
+                # What a test said a peer's caps resolved to (peer_features).
+                lassign $args jid wanted
+                if {![dict exists $PeerFeatures $jid]} { return 0 }
+                foreach f $wanted {
+                    if {$f ni [dict get $PeerFeatures $jid]} { return 0 }
+                }
+                return 1
+            }
+            default { lappend Features [lindex $args 0] }
+        }
+    }
+    # A peer's resolved caps, for caps peerHas; a roster subscription, for
+    # roster subscription (none set: no roster here, as before).
+    method peer_features {jid features} { dict set PeerFeatures $jid $features }
+    method set_subscription {jid sub} { dict set Subs $jid $sub }
+    method roster {cmd args} {
+        if {$cmd ne "subscription"} { error "omemo_test_client: no roster $cmd" }
+        set jid [dict get $args -jid]
+        if {![dict exists $Subs $jid]} { error "omemo_test_client: no roster" }
+        return [dict get $Subs $jid]
+    }
     method message {cmd stanza} { lappend Delivered $stanza }
 
     # ---- the inbound side of client.tcl's dispatch, reduced ----

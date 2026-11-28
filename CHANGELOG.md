@@ -33,6 +33,19 @@ Host-visible
   `jitter_ms`, `rtt_ms` and the received video's frames, size and rate
   (libtackymedia keeps none: -1); the binding asks a 1.6 library for the
   1.6 struct, and `tacky::media stats` answers the binding's dict.
+- A contact's first OMEMO message is no longer lost when the device list
+  we hold for them is older than their device. A live one-to-one key
+  exchange from a device the sender's list does not name waits for the
+  list read again (XEP-0384 §6) and is read once it is in: opened when the
+  fresh list names the device, refused as `unlisted` as before when it
+  still does not, or after `UNLISTED_HOLD_MS` (10 s) with no answer;
+  messages held meanwhile keep their order. Before, the message became
+  the "[OMEMO] Message from a device the sender does not list" row and
+  only the next one read: what a user met writing to an account that had
+  never signed in, whose list read as no node. A list read that way is no
+  longer taken for long, either: it is read again when the contact's caps
+  carry an OMEMO device list `+notify` (at its presence, or once they
+  resolve) or when the subscription becomes mutual.
 
 ## 1.3.0-rc7 — 2026-11-28
 
