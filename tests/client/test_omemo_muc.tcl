@@ -498,6 +498,49 @@ test omemo-muc-mux-channel-followed-over-mucsub-alone-is-encrypted {a MUX channe
             [::t::keyed $s]
     } -result {0 complete 11}
 
+test omemo-muc-mux-channel-with-the-native-join-alone-is-followed-and-encrypted {a send to a MUX channel known from its room (the native join and subscription alone: no XEP-0045 join, no MUC/Sub event yet) follows the channel, asks what it is and its member lists, and goes out encrypted (interop IO-2)} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE member $::t::ROMEO owner]
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text]
+        c message send -chat $::t::ROOM?join -body "native only"
+        ::t::settle
+        set held [llength [::t::sent]]
+        set q ""
+        foreach st [c conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::t::ROOM
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+        }
+        c conn feed [j iq -type result -from $::t::ROOM -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Lab
+                foreach f [list https://ns.another.im/mux/0 {*}$::t::PRIVATE] { j feature -var $f }
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
+                    j field -var room { j value -body lab-r@chat.capulet.lit }
+                    j field -var kind { j value -body text }
+                }
+            }
+        }]
+        ::t::settle
+        list $held [expr {$q ne ""}] [llength [::t::sent]] [::t::keyed [lindex [::t::sent] end]]
+    } -result {0 1 1 11}
+
+test omemo-muc-mux-channel-copy-names-its-sender-by-item {a channel's copy of a message whose occupant-id this client never paired with a JID is read as the member its muc#user item names (the service's mark, interop IO-1); one naming no member is not decrypted} \
+    {*}$::t::common -body {
+        ::t::channelRoom
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        set item [j x -ns http://jabber.org/protocol/muc#user { j item -jid $::t::ROMEO }]
+        c conn feed [::t::groupchat $h $::t::ROMEO ghost occ-unpaired "by item" v2 "" [list $item]]
+        ::t::settle
+        set bad [j x -ns http://jabber.org/protocol/muc#user { j item -jid stranger@evil.lit }]
+        c conn feed [::t::groupchat $h $::t::ROMEO ghost2 occ-unpaired2 "by a stranger" v2 "" [list $bad]]
+        ::t::settle
+        list [expr {"by item" in [::t::bodies]}] [expr {"by a stranger" in [::t::bodies]}]
+    } -result {1 0}
+
 test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to, is named a guest, is never asked about as a new device; the mark goes when an item without it comes, and a member's undecided device is still left out} \
     {*}$::t::common -body {
         set G 7777777777777777@guest.capulet.lit

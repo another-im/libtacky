@@ -1620,6 +1620,20 @@ tacky::type tacky_muc {
               && ![catch {$client mux IsOmemoChannel $roomJid} c] && $c}
     }
 
+    # A MUX channel we write to with no XEP-0045 join (the native join's
+    # subscription alone: interop IO-2): followed as a MUC/Sub room, its
+    # disco#info asked (then its member lists, NoteRoomFeatures), or its
+    # lists asked again when it is followed already.
+    method FollowChannel {roomJid} {
+        if {[catch {jid norm $roomJid} roomJid]} return
+        if {[$self MembersHome $roomJid] eq ""} {
+            if {[info exists Hidden($roomJid)]} return
+            $self SubRoom $roomJid
+            return
+        }
+        $self FetchMembers $roomJid
+    }
+
     # The owner, admin and member lists, asked together (`members`): of a
     # room we are in, or of a MUX channel we follow over MUC/Sub alone.
     method FetchMembers {roomJid} {

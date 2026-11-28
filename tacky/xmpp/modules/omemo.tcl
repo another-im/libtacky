@@ -6796,8 +6796,9 @@ tacky::type tacky_omemo {
     # the room vouches for occupant-ids only if the message's id is the
     # presence's (another is a nick that changed hands, or history). Then, and
     # for the archive, by the occupant-id alone. Never by an archived
-    # message's nick, nor by anything the occupant wrote (a muc#user <item/>,
-    # the envelope's <from/>, which is checked against this).
+    # message's nick, nor by anything the occupant wrote (the envelope's
+    # <from/>, which is checked against this); a MUX channel's own
+    # muc#user <item/> last (ChannelItemSender).
     method RoomSender {room stanza isMam} {
         set from [xsearch $stanza -get @from]
         if {![jid valid $from]} { return "" }
@@ -6814,11 +6815,29 @@ tacky::type tacky_omemo {
                 return [jid norm [jid bare [dict get $occ jid]]]
             }
         }
-        if {$occId eq ""} { return "" }
-        if {![catch {$client muc my_occupant_id -jid $room} mine] && $mine ne "" && $mine eq $occId} {
-            return $accountJid
+        if {$occId ne ""} {
+            if {![catch {$client muc my_occupant_id -jid $room} mine] && $mine ne "" && $mine eq $occId} {
+                return $accountJid
+            }
+            set known [$self OccupantJid $room $occId]
+            if {$known ne ""} { return $known }
         }
-        return [$self OccupantJid $room $occId]
+        return [$self ChannelItemSender $room $stanza]
+    }
+
+    # A MUX channel's archived or MUC/Sub copy of a message names its
+    # sender's real JID in a muc#user <item jid/> the service puts there
+    # (the OM round's IO-1: it strips any the sender wrote, as ejabberd's
+    # MUC does for its archive): taken only in a channel, only when no
+    # occupant-id this client paired with a JID named someone, and only for
+    # a member of the channel (its member list). "" otherwise.
+    method ChannelItemSender {room stanza} {
+        if {![$self IsChannel $room]} { return "" }
+        set j [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid]
+        if {$j eq "" || [catch {jid norm [jid bare $j]} j] || ![jid valid $j]} { return "" }
+        if {$j eq $accountJid} { return $j }
+        if {![dict exists [dict get [$self MemberList $room] members] $j]} { return "" }
+        return $j
     }
 
     # One room message's <encrypted/> through DoDecrypt as its sender: the
@@ -6930,6 +6949,11 @@ tacky::type tacky_omemo {
         # here, its disco#info to come) waits for it: it is encrypted
         # whatever it turns out to be.
         if {$reasons eq "unknown" && [$self IsChannel $room]} {
+            # Not joined as XEP-0045 does (the native join alone): followed,
+            # so it is asked what it is.
+            if {[catch {$client muc is_joined -jid $room} joined] || !$joined} {
+                catch {$client muc FollowChannel $room}
+            }
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "the channel $room has not said who reads it yet"
         }
@@ -6948,10 +6972,12 @@ tacky::type tacky_omemo {
         if {$list in {none pending}} {
             # Asked of a room we are in, and of a MUX channel followed over
             # MUC/Sub alone (muc FetchMembers takes either).
-            if {$list eq "none"
-                    && ((![catch {$client muc is_joined -jid $room} joined] && $joined)
-                        || [$self IsChannel $room])} {
-                catch {$client muc FetchMembers $room}
+            if {$list eq "none"} {
+                if {![catch {$client muc is_joined -jid $room} joined] && $joined} {
+                    catch {$client muc FetchMembers $room}
+                } elseif {[$self IsChannel $room]} {
+                    catch {$client muc FollowChannel $room}
+                }
             }
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "the member list of $room is not in yet"
