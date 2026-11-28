@@ -323,24 +323,63 @@ proc ::tacky::muxvoice::Aad {channel from to index} {
 # Our frame KEY at INDEX sealed for TO (occupant id) whose public key is
 # THEIRS, FROM our occupant id: base64 of a random 12-byte IV and the
 # AES-256-GCM sealing (tag appended), the occupant ids and the index its AAD.
-proc ::tacky::muxvoice::wrap {priv ours theirs channel from to index key} {
+# BINDING (since the OM round, mux-voice-omemo-0 in libtacky's
+# docs/protocol): our OMEMO binding (binding_encode) sealed after the key,
+# in a channel whose members see each other's JIDs; "" for none.
+proc ::tacky::muxvoice::wrap {priv ours theirs channel from to index key {binding ""}} {
     set k [WrapKey $priv $ours $theirs $channel 1]
     set iv [::tacky::crypto::random 12]
-    set sealed [::tacky::crypto::aead_seal $k $iv [Aad $channel $from $to $index] $key]
+    set sealed [::tacky::crypto::aead_seal $k $iv [Aad $channel $from $to $index] $key$binding]
     return [binary encode base64 $iv$sealed]
 }
 
 # The frame key FROM (public key THEIRS) sealed to us (TO, public key
 # OURS); an error when it does not open or is no 32-byte key.
 proc ::tacky::muxvoice::unwrap {priv ours theirs channel from to index b64} {
+    lindex [open_key $priv $ours $theirs $channel $from $to $index $b64] 0
+}
+
+# unwrap's {KEY BINDING}: BINDING the bytes sealed after the key, "" for
+# none (a sender without OMEMO binding, mux-voice-0 §9.1 as before).
+proc ::tacky::muxvoice::open_key {priv ours theirs channel from to index b64} {
     if {[catch {binary decode base64 -strict $b64} raw] || [string length $raw] < 12 + 16 + 32} {
         error "a frame key that is no sealed key"
     }
     set k [WrapKey $priv $ours $theirs $channel 0]
-    set key [::tacky::crypto::aead_open $k [string range $raw 0 11] [Aad $channel $from $to $index] \
+    set plain [::tacky::crypto::aead_open $k [string range $raw 0 11] [Aad $channel $from $to $index] \
         [string range $raw 12 end]]
-    if {[string length $key] != 32} { error "a frame key of [string length $key] bytes" }
-    return $key
+    if {[string length $plain] < 32} { error "a frame key of [string length $plain] bytes" }
+    list [string range $plain 0 31] [string range $plain 32 end]
+}
+
+# -- the OMEMO binding of a call key (mux-voice-omemo-0, the OM round) ---------
+
+# What an OMEMO identity signs to bind a call's X25519 public key PUB, its
+# occupant id OID in CHANNEL, to the device DEV of the bare JID JID.
+proc ::tacky::muxvoice::binding_bytes {channel oid pub jid dev} {
+    return "[encoding convertto utf-8 "another.im voice omemo 0\x00$channel\x00$oid\x00"]$pub[encoding convertto utf-8 "\x00$jid\x00$dev"]"
+}
+
+# The binding sealed after a frame key: version 1, the JID's length (two
+# bytes, big-endian) and UTF-8, the device id (four bytes), the 64-byte
+# signature.
+proc ::tacky::muxvoice::binding_encode {jid dev sig} {
+    set j [encoding convertto utf-8 $jid]
+    if {[string length $j] > 3071 || [string length $sig] != 64} { error "no binding of $jid" }
+    return "\x01[binary format SI [string length $j] $dev]$j$sig"
+}
+
+# binding_encode's {jid J device D sig SIG}, "" for none or nonsense.
+proc ::tacky::muxvoice::binding_parse {b} {
+    if {[string length $b] < 1 + 2 + 4 + 64 || [string index $b 0] ne "\x01"} { return "" }
+    if {[binary scan $b @1SuIu n dev] != 2} { return "" }
+    if {$n < 3 || [string length $b] != 7 + $n + 64} { return "" }
+    if {[catch {encoding convertfrom -profile strict utf-8 [string range $b 7 [expr {6 + $n}]]} jid]
+            || [catch {jid norm $jid} norm] || $norm ne $jid || ![jid valid $jid]
+            || [jid resource $jid] ne "" || $dev <= 0} {
+        return ""
+    }
+    dict create jid $jid device $dev sig [string range $b end-63 end]
 }
 
 # The call's code: the SAS emoji (sas.tcl) over every participant's public
@@ -711,8 +750,89 @@ tacky::type tacky_muxvoice {
             dict set v sas_emoji [calls_sas_emoji $sas]
             dict set v sas_names [calls_sas_names $sas]
             dict set v unknown $unknown
+            if {[$self BindsOmemo $jid]} {
+                set rows {}
+                set all 1
+                foreach {k m} [$self Live $jid] {
+                    if {$k eq $me} continue
+                    set b [$self Vouch $jid $k]
+                    lappend rows $b
+                    if {[dict get $b verify] ne "ok" || [dict get $b trust] ne "trusted"} { set all 0 }
+                }
+                dict set v omemo $rows
+                dict set v authenticated [expr {$all && [llength $rows] > 0}]
+            }
         }
         return $v
+    }
+
+    # -- the OMEMO binding of our call key (mux-voice-omemo-0) -------------------
+
+    # Whether call keys in JID are bound to OMEMO identities: a channel whose
+    # members see each other's JIDs (its disco#info at the join: members only
+    # and non-anonymous), and not a guest's call (a guest's identity is the
+    # session's own and vouches for nothing: SAS alone, as in the lobby).
+    method BindsOmemo {jid} {
+        if {![dict getdef [dict getdef $Info $jid {}] private 0]} { return 0 }
+        if {![catch {$client anonymous} anon] && $anon} { return 0 }
+        expr {[$client has omemo]}
+    }
+
+    # Our binding for the key pair OURS under occupant id ME in JID (made
+    # once a key pair and id: {me pub bytes} in Calls' bind), "" for none.
+    method OwnBinding {jid me ours} {
+        if {$me eq "" || ![$self BindsOmemo $jid]} { return "" }
+        set c [dict getdef [dict get $Calls $jid] bind {}]
+        if {$c ne "" && [lindex $c 0] eq $me && [lindex $c 1] eq $ours} { return [lindex $c 2] }
+        set blob ""
+        catch {
+            set mine [$client bare]
+            set dev [$client omemo VoiceDevice]
+            if {$dev eq ""} { error "no OMEMO device" }
+            set signed [$client omemo VoiceSign [::tacky::muxvoice::binding_bytes $jid $me $ours $mine $dev]]
+            if {$signed ne ""} {
+                set blob [::tacky::muxvoice::binding_encode [dict get $signed jid] \
+                    [dict get $signed device] [dict get $signed sig]]
+            }
+        }
+        dict set Calls $jid bind [list $me $ours $blob]
+        return $blob
+    }
+
+    # A sender's binding, sealed after their key under their public key
+    # PUB: kept (Sess bindings), its verdict asked again (Vouch).
+    method TakeBinding {jid sender pub blob} {
+        if {![dict exists $Sess $jid] || ![$self BindsOmemo $jid]} return
+        set b [::tacky::muxvoice::binding_parse $blob]
+        if {$blob ne "" && $b eq ""} {
+            jlog warn "muxvoice: $jid: $sender's OMEMO binding is malformed: ignored"
+        }
+        if {$b eq ""} {
+            dict unset Sess $jid bindings $sender
+            return
+        }
+        dict set b pub $pub
+        dict set Sess $jid bindings $sender $b
+    }
+
+    # A participant's binding as KeysView gives it (GroupcallKeyBinding):
+    # verify none (no binding came: SAS alone vouches for them), or the
+    # signature's ok, bad or unknown (the device's key not held yet: its
+    # bundles are asked and the state is told again), with the device's
+    # trust. A binding over another public key than theirs now is none.
+    method Vouch {jid k} {
+        set out [dict create occupant_id $k jid "" device 0 verify none trust "" verified 0]
+        set b [dict getdef [dict getdef [dict get $Sess $jid] bindings {}] $k {}]
+        set pub [dict getdef [dict getdef $Pubs $jid {}] $k ""]
+        if {$b eq "" || $pub eq "" || [dict get $b pub] ne $pub} { return $out }
+        dict set out jid [dict get $b jid]
+        dict set out device [dict get $b device]
+        set bytes [::tacky::muxvoice::binding_bytes $jid $k $pub [dict get $b jid] [dict get $b device]]
+        if {[catch {$client omemo VoiceVouch [dict get $b jid] [dict get $b device] $bytes \
+                [dict get $b sig] [mymethod Touch $jid]} r]} {
+            return [dict set out verify unknown]
+        }
+        return [dict merge $out $r]
     }
 
     # Our key INDEX sealed to each participant whose public key we hold
@@ -726,12 +846,13 @@ tacky::type tacky_muxvoice {
         lassign [dict get $Calls $jid kp] priv ours
         set me [$self SelfKey $jid]
         set pubs [dict getdef $Pubs $jid {}]
+        set binding [$self OwnBinding $jid $me $ours]
         set out {}
         foreach {k m} [$self Live $jid] {
             if {$k eq $me || ![dict exists $pubs $k]} continue
             if {$only ne "" && $k ni $only} continue
             set theirs [dict get $pubs $k]
-            if {[catch {::tacky::muxvoice::wrap $priv $ours $theirs $jid $me $k $index $key} w]} {
+            if {[catch {::tacky::muxvoice::wrap $priv $ours $theirs $jid $me $k $index $key $binding} w]} {
                 jlog warn "muxvoice: $jid: our frame key $index not sealed to $k: $w"
                 continue
             }
@@ -858,11 +979,13 @@ tacky::type tacky_muxvoice {
                 if {$fresh} { lappend keep $h }
                 continue
             }
-            if {[catch {::tacky::muxvoice::unwrap $priv $ours $pub $jid $sender $me $index $b64} key]} {
-                jlog inform "muxvoice: $jid: a frame key from $sender did not open: $key"
+            if {[catch {::tacky::muxvoice::open_key $priv $ours $pub $jid $sender $me $index $b64} opened]} {
+                jlog inform "muxvoice: $jid: a frame key from $sender did not open: $opened"
                 if {$fresh} { lappend keep [lreplace $h 4 4 $pub] }
                 continue
             }
+            lassign $opened key binding
+            $self TakeBinding $jid $sender $pub $binding
             $self OnFrameKey $jid $sender $index $key
         }
         if {[dict exists $Sess $jid]} { dict set Sess $jid held_keys $keep }
@@ -1061,7 +1184,11 @@ tacky::type tacky_muxvoice {
         if {[xsearch $stanza -get @type] ne "result"} { return "" }
         set info [::tacky::muxvoice::info [lindex [xsearch $stanza query -ns $NS_INFO] 0]]
         if {$info eq ""} { return "" }
-        dict set Info $jid [dict create info $info at [tacky::clock milliseconds]]
+        # Whether its members see each other's JIDs (a MUX channel: members
+        # only and non-anonymous): only then is a call key bound to OMEMO.
+        set features [xsearch $stanza query -ns $NS_INFO feature -gather @var]
+        dict set Info $jid [dict create info $info at [tacky::clock milliseconds] \
+            private [expr {"muc_membersonly" in $features && "muc_nonanonymous" in $features}]]
         # The room is the channel's own service's: another domain's claim
         # is not believed.
         set room [dict get $info room]

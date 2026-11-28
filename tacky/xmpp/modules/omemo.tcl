@@ -1407,6 +1407,9 @@ tacky::type tacky_omemo {
     variable GatewayOf {}
     # The bare JIDs the last encrypt_message left out (last_left_out).
     variable LastLeftOut {}
+    # {jid device} -> when a call key's binding last had that device's
+    # bundles asked (VoiceVouch), at most once a minute.
+    variable VoiceAsked {}
     # While message.tcl files an archive page (its PageMemo): room JID ->
     # IsRoom's answer for PmRoom, once a page rather than once a result
     # (PmRoom asks for every 1:1 message from a full JID, a bookmark read
@@ -1882,10 +1885,12 @@ tacky::type tacky_omemo {
         set Connected 1
         set Retired 0
         set accountJid [$client bare]
-        # An anonymous account (account add -anonymous)
-        # is a guest's session: no identity is made and no device
-        # published, and every chat goes in the clear (IsEnabled).
-        if {![catch {$client anonymous} anon] && $anon} return
+        # An anonymous account (account add -anonymous) is a guest's
+        # session. Since the OM round (2026-11-28) it has OMEMO for the
+        # session: an identity in its throwaway store, its device list and
+        # bundle on its PEP (pubsub lets these alone out), so it reads and
+        # writes a MUX channel, which is always encrypted; every other chat
+        # of a guest stays in the clear (IsEnabled).
         $self NoteWatching
         $self HandOverRoomMemory
         if {![$self LoadAccount]} {
@@ -4644,6 +4649,51 @@ tacky::type tacky_omemo {
         return ok
     }
 
+    # A MUX voice call's binding of our call key to this device's identity
+    # (muxvoice, mux-voice-omemo-0): {jid J device D sig SIG}, $bytes signed
+    # as `sign` does (XEdDSA under the 0.3 form of the identity, the form
+    # every device's row keeps); "" without an identity.
+    # This device's id for a call key's binding, "" without an identity.
+    method VoiceDevice {} {
+        if {!$HaveExtension || $Keys eq "" || $accountJid eq ""} { return "" }
+        return $Device
+    }
+
+    method VoiceSign {bytes} {
+        if {!$HaveExtension || $Keys eq "" || $accountJid eq ""} { return "" }
+        if {[catch {$self sign $bytes} sig]} { return "" }
+        dict create jid $accountJid device $Device sig $sig
+    }
+
+    # What $jid/$dev's signature over a call key ($bytes) is worth:
+    # {verify ok|bad|unknown trust T verified 0|1}, T the device's trust
+    # (trusted, undecided, untrusted, compromised; "" for a device we hold
+    # no key of) and verified 1 for a device the user checked (trusted, not
+    # by blind trust). A device whose key we lack has its bundles asked
+    # ($then, with no arguments, hears when one came).
+    method VoiceVouch {jid dev bytes sig {then ""}} {
+        if {!$HaveExtension || $Keys eq ""} {
+            return [dict create verify unknown trust "" verified 0]
+        }
+        set v [$self verify $jid $dev $bytes $sig]
+        if {$v eq "unknown"} {
+            set now [tacky::clock milliseconds]
+            if {$jid ne $accountJid && $now - [dict getdef $VoiceAsked [list $jid $dev] -60000] >= 60000} {
+                dict set VoiceAsked [list $jid $dev] $now
+                foreach p {v2 legacy} {
+                    catch {$self FetchBundle $jid $dev $p \
+                        [list apply {{then args} { if {$then ne ""} { catch {{*}$then} } }} $then]}
+                }
+            }
+            return [dict create verify unknown trust "" verified 0]
+        }
+        set row [$self Row $jid $dev]
+        set trust [dict getdef $row trust ""]
+        if {$jid eq $accountJid && $dev == $Device} { set trust trusted }
+        set verified [expr {$v eq "ok" && $trust eq "trusted" && ![dict getdef $row blind 0]}]
+        dict create verify $v trust $trust verified $verified
+    }
+
     # A device of $jid claims $key, not its pin, while blind trust still
     # decides for $jid (on, no device of $jid verified): taken, as
     # Conversations does. A device the user never looked at (undecided,
@@ -6391,6 +6441,8 @@ tacky::type tacky_omemo {
         if {$room eq "" || [jid resource $jid] ne ""} { return 0 }
         if {[dict exists $Rooms $room]} { return 1 }
         if {![catch {$client muc IsKnown $room} known] && $known} { return 1 }
+        # A MUX channel known from its room's node, never joined yet.
+        if {[$self IsChannel $room]} { return 1 }
         if {![catch {$client bookmarks Row $room} bm] && $bm ne ""} { return 1 }
         # One followed over MUC/Sub alone: a private message to its occupant is
         # no contact's full JID, to be parked for OMEMO keys the room has none of.
@@ -6457,6 +6509,13 @@ tacky::type tacky_omemo {
         return $reasons
     }
 
+    # Whether $room is a MUX channel other than a room's lobby (mux
+    # IsOmemoChannel; the OM round's ruling, 2026-11-28): an OMEMO room
+    # that cannot be switched off, whose sends never go in the clear.
+    method IsChannel {room} {
+        expr {[$client has mux] && ![catch {$client mux IsOmemoChannel $room} c] && $c}
+    }
+
     # Whether a gateway serves $room, as last known (RoomGateway).
     method IsGatewayRoom {room} {
         expr {[$self GatewayMemory $room] eq "1"}
@@ -6467,6 +6526,10 @@ tacky::type tacky_omemo {
     # known is the conversation its members expect to be private.
     method IsRoomEnabled {room} {
         if {!$HaveExtension} { return 0 }
+        # A MUX channel is always encrypted, whatever was chosen or what it
+        # says of itself (PlanRoom fails its sends closed when it cannot
+        # be): no switch, never the clear.
+        if {[$self IsChannel $room]} { return 1 }
         if {[llength [$self RoomReasons $room]]} { return 0 }
         set v [$self ExplicitChoice $room]
         expr {$v eq "" ? 1 : $v}
@@ -6845,6 +6908,13 @@ tacky::type tacky_omemo {
         }
         $self RequireOwnListed
         set reasons [$self RoomReasons $room]
+        # A MUX channel that has not said what it is yet (never joined
+        # here, its disco#info to come) waits for it: it is encrypted
+        # whatever it turns out to be.
+        if {$reasons eq "unknown" && [$self IsChannel $room]} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                "the channel $room has not said who reads it yet"
+        }
         if {[llength $reasons]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                 "$room cannot use OMEMO ([join $reasons {, }])"
@@ -6977,6 +7047,7 @@ tacky::type tacky_omemo {
         set reasons [$self RoomReasons $room]
         set st [expr {[dict exists $Rooms $room] ? [dict get $Rooms $room] : {}}]
         set enabled [$self IsRoomEnabled $room]
+        set channel [$self IsChannel $room]
         # Those needing attention first, each part by JID: RoomMembers comes
         # sorted, so a stable split is that order (a comparison per pair, a
         # Tcl lambda each, was most of a big room's status).
@@ -6995,7 +7066,8 @@ tacky::type tacky_omemo {
             eligible    [expr {![llength $reasons]}] \
             reasons     $reasons \
             enabled     $enabled \
-            offered     [expr {$enabled || ![llength $reasons]}] \
+            offered     [expr {!$channel && ($enabled || ![llength $reasons])}] \
+            channel     $channel \
             member_list [$self RoomMemberList $room] \
             members     $members \
             attention   $attention \
@@ -7910,7 +7982,10 @@ tacky::type tacky_omemo {
     # switch is left alone, so the default comes back with the ratchet.
     method IsEnabled {peerJid} {
         if {!$HaveExtension} { return 0 }
-        if {![catch {$client anonymous} anon] && $anon} { return 0 }
+        # A guest: OMEMO in a MUX channel alone (always on there).
+        if {![catch {$client anonymous} anon] && $anon} {
+            return [expr {[$self IsRoom $peerJid] && [$self IsChannel [roomOf $peerJid]]}]
+        }
         # A room: eligible, then on unless switched off.
         if {[$self IsRoom $peerJid]} {
             return [$self IsRoomEnabled [roomOf $peerJid]]
@@ -7974,6 +8049,7 @@ tacky::type tacky_omemo {
         if {!$HaveExtension} { return 0 }
         if {[$self IsRoom $chatJid]} {
             set room [roomOf $chatJid]
+            if {[$self IsChannel $room]} { return 0 }
             return [expr {"gateway" in [$self RoomReasons $room]
                           && [$self ExplicitChoice $room] eq ""}]
         }
@@ -7991,6 +8067,7 @@ tacky::type tacky_omemo {
     #   room_not_eligible  a room that is not members-only and non-anonymous,
     #                      or that a gateway serves
     #   unavailable        this build has no OMEMO
+    #   channel            on, always: a MUX channel (IsChannel), no switch
     # with its recipients' versions (ChatProfiles).
     method ChatState {jid} {
         set isRoom [$self IsRoom $jid]
@@ -8008,6 +8085,8 @@ tacky::type tacky_omemo {
         set out [dict create jid $chat]
         if {!$HaveExtension} {
             set reason unavailable
+        } elseif {$isRoom && [$self IsChannel $chat]} {
+            set reason channel
         } elseif {$enabled} {
             set reason [expr {$explicit ? "explicit" : "default"}]
         } elseif {$isRoom && $supports ne "yes"} {
@@ -8185,6 +8264,14 @@ tacky::type tacky_omemo {
         if {[$self IsRoom $peerJid]} {
             set room [roomOf $peerJid]
             set reasons [$self RoomReasons $room]
+            # A MUX channel is always encrypted: there is nothing to switch.
+            if {[$self IsChannel $room]} {
+                if {!$v} {
+                    return -code error -errorcode [list OMEMO CHANNEL_ENCRYPTED] \
+                        "This channel is end-to-end encrypted ($room); OMEMO cannot be switched off"
+                }
+                return 1
+            }
             # A XEP-0369 channel (mix.tcl): OMEMO is not offered there.
             if {$v && "mix" in $reasons} {
                 return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \

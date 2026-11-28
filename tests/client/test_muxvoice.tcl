@@ -203,7 +203,8 @@ proc voice_defaults {} {
         if {$to ni [list $::VC $::VC2]} { return {error item-not-found} }
         ok [j query -ns http://jabber.org/protocol/disco#info {
             j identity -category conference -type audio-video -name Lounge
-            foreach f [list $::M2 $::NS urn:xmpp:occupant-id:0 urn:xmpp:spaces:0] { j feature -var $f }
+            foreach f [list $::M2 $::NS urn:xmpp:occupant-id:0 urn:xmpp:spaces:0 \
+                    {*}[expr {[info exists ::PRIV] ? $::PRIV : {}}]] { j feature -var $f }
             j #as-is [form ${::M2}#channel [list kind voice room $::ROOM]]
             j #as-is [form ${::NS}#info [list voice#room $::ROOM voice#transport livekit \
                 voice#participants 2 voice#max 25 voice#video 1 voice#screen 1 voice#stage 0 voice#e2ee $::E2EE]]
@@ -1425,6 +1426,20 @@ proc pk_got {occ} {
     return $out
 }
 
+# What was sealed after each key to OCC (its OMEMO binding, "" for none).
+proc pk_bindings {occ} {
+    set out {}
+    foreach iq [dict getdef $::seen keys {}] {
+        set ks [Payload $iq]
+        foreach k [xsearch $ks key] {
+            if {[xsearch $k -get @to] ne $occ} continue
+            lappend out [lindex [::tacky::muxvoice::open_key [lindex $::pk($occ) 0] [lindex $::pk($occ) 1] \
+                $::pk(mine) $::VC $::ME $occ [xsearch $ks -get @index] [xsearch $k -get body]] 1]
+        }
+    }
+    return $out
+}
+
 # A <keys/> the channel relays from OCC: its KEY at INDEX sealed to us.
 proc pk_relay {occ index key {from ""}} {
     if {$from eq ""} { set from $::VC }
@@ -1459,6 +1474,70 @@ test muxvoice-pairwise-keys-seal-one-way-only \
         lappend r [expr {$c1 eq [::tacky::muxvoice::code [list $bpub $apub]]}] [llength $c1] \
             [expr {$c1 ne [::tacky::muxvoice::code [list $apub [lindex [::tacky::crypto::generate_keypair] 1]]]}]
     } -result {1 1 1 1 1 1 {} {} 1 7 1}
+
+test muxvoice-an-omemo-binding-rides-sealed-after-the-key \
+    {wrap with a binding: open_key gives the key and the binding, unwrap the key alone; a key sealed without one opens with none; binding_parse reads binding_encode's and refuses nonsense; binding_bytes covers the channel, occupant id, key, JID and device} \
+    -body {
+        lassign [::tacky::crypto::generate_keypair] ap apub
+        lassign [::tacky::crypto::generate_keypair] bp bpub
+        set k [string repeat K 32]
+        set sig [string repeat S 64]
+        set b [::tacky::muxvoice::binding_encode alice@x.example 4242 $sig]
+        set w [::tacky::muxvoice::wrap $ap $apub $bpub ch@x occ-a occ-b 3 $k $b]
+        lassign [::tacky::muxvoice::open_key $bp $bpub $apub ch@x occ-a occ-b 3 $w] key bind
+        set plain [::tacky::muxvoice::wrap $ap $apub $bpub ch@x occ-a occ-b 3 $k]
+        set r [list [expr {$key eq $k}] [expr {[::tacky::muxvoice::unwrap $bp $bpub $apub ch@x occ-a occ-b 3 $w] eq $k}] \
+            [dict get [::tacky::muxvoice::binding_parse $bind] jid] [dict get [::tacky::muxvoice::binding_parse $bind] device] \
+            [expr {[dict get [::tacky::muxvoice::binding_parse $bind] sig] eq $sig}] \
+            [lindex [::tacky::muxvoice::open_key $bp $bpub $apub ch@x occ-a occ-b 3 $plain] 1]]
+        foreach bad [list "" "\x02[string range $b 1 end]" [string range $b 0 end-1] \
+                [::tacky::muxvoice::binding_encode alice@x.example/res 1 $sig] \
+                [::tacky::muxvoice::binding_encode alice@x.example 0 $sig]] {
+            lappend r [::tacky::muxvoice::binding_parse $bad]
+        }
+        set one [::tacky::muxvoice::binding_bytes ch@x occ-a $apub alice@x.example 1]
+        foreach other [list [::tacky::muxvoice::binding_bytes ch2@x occ-a $apub alice@x.example 1] \
+                [::tacky::muxvoice::binding_bytes ch@x occ-b $apub alice@x.example 1] \
+                [::tacky::muxvoice::binding_bytes ch@x occ-a $bpub alice@x.example 1] \
+                [::tacky::muxvoice::binding_bytes ch@x occ-a $apub bob@x.example 1] \
+                [::tacky::muxvoice::binding_bytes ch@x occ-a $apub alice@x.example 2]] {
+            lappend r [expr {$one ne $other}]
+        }
+        set r
+    } -result {1 1 alice@x.example 4242 1 {} {} {} {} {} {} 1 1 1 1 1}
+
+test muxvoice-a-private-channel-names-each-participants-omemo-binding \
+    {a pairwise call in a channel whose members see each other's JIDs: the state's keys list each participant's binding (none until one came; one over bob's own key named, its device unknown here, so not authenticated); a channel that hides JIDs lists none; a binding over another key than the item's counts for none} \
+    {*}$vc_env -body {
+        pk_setup
+        set ::PRIV {muc_membersonly muc_nonanonymous}
+        joined
+        set k0 [dict get [lindex [c groupcall get -jid $VC] 0] keys]
+        set before [list [dict get $k0 omemo] [dict get $k0 authenticated]]
+        c muxvoice TakeBinding $VC occ-bob [lindex $::pk(bob) 1] \
+            [::tacky::muxvoice::binding_encode bob@test.example.com 77 [string repeat s 64]]
+        set k1 [dict get [lindex [c groupcall get -jid $VC] 0] keys]
+        set row [lindex [dict get $k1 omemo] 0]
+        c muxvoice TakeBinding $VC occ-bob [lindex $::pk(carol) 1] \
+            [::tacky::muxvoice::binding_encode bob@test.example.com 77 [string repeat s 64]]
+        set k2 [dict get [lindex [c groupcall get -jid $VC] 0] keys]
+        set r [list $before [dict get $row jid] [dict get $row device] [dict get $row verify] \
+            [dict get $k1 authenticated] [dict get [lindex [dict get $k2 omemo] 0] verify]]
+        vk_cleanup
+        unset ::PRIV
+        set r
+    } -result {{{{occupant_id occ-bob jid {} device 0 verify none trust {} verified 0}} 0} bob@test.example.com 77 unknown 0 none}
+
+test muxvoice-an-open-channel-binds-no-omemo \
+    {a pairwise call in a channel that does not say it is members-only and non-anonymous (a lobby-like one): no binding sent or listed, the code alone} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        set keys [dict get [lindex [c groupcall get -jid $VC] 0] keys]
+        set r [list [dict exists $keys omemo] [dict exists $keys authenticated] [pk_bindings occ-bob]]
+        vk_cleanup
+        set r
+    } -result {0 0 {{}}}
 
 test muxvoice-a-pairwise-join-carries-our-key-and-seals-key-0-to-each-participant \
     {a pairwise channel: <join/> carries our X25519 public key; at the JoinResponse our cryptor opens, key 0 is set and taken, and sealed to bob (his item's key) in a <keys index=0/> IQ to the channel that bob's private key opens; the state's keys say pairwise, partial (bob's key missing) and a seven-emoji code over both keys} \

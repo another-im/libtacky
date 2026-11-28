@@ -778,6 +778,19 @@
         "url": {"type": "string", "required": true, "doc": "The SFU's (or the JWT service's) URL."}
       }
     },
+    "GroupcallKeyBinding": {
+      "doc": "Since 1.3.0. One participant's call key as their OMEMO identity vouches for it, on GroupcallKeys.omemo: the X25519 key their frame keys are sealed under, signed by an OMEMO device of theirs together with the channel and their occupant id, the signature sealed with their key to us (docs/protocol/mux-voice-omemo-0.md).",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "occupant_id": {"type": "string", "required": true, "doc": "The participant (their occupant id in the call)."},
+        "jid": {"type": "string", "required": true, "doc": "The bare JID the binding names, \"\" for none."},
+        "device": {"type": "int", "required": true, "doc": "The OMEMO device id that signed, 0 for none."},
+        "verify": {"type": "string", "required": true, "doc": "`none` (no binding came: a guest, an older client, or no key from them yet), `ok` (the signature verifies under the identity key we hold for that device), `bad` (it does not: a key swapped on the way, or a device whose identity changed since we pinned it), `unknown` (we hold no key for that device yet: its bundles are asked and <State> tells again)."},
+        "trust": {"type": "string", "required": true, "doc": "The device's trust as `omemo trust_list` gives it (trusted, undecided, untrusted, compromised), \"\" with no key held."},
+        "verified": {"type": "bool", "required": true, "doc": "`verify` ok and the device trusted by the user's own check (not by blind trust)."}
+      }
+    },
     "GroupcallKeys": {
       "doc": "Since 1.3.0-rc7. An encrypted MUX voice call's frame keys, on its <State> (`keys`).",
       "kind": "object",
@@ -790,7 +803,9 @@
         "sas_emoji": {"type": "list<string>", "doc": "Pairwise: the code as emoji."},
         "sas_names": {"type": "list<string>", "doc": "Pairwise: the code's emoji names."},
         "state": {"type": "string", "required": true, "doc": "As MlsVoiceKeys.state: `waiting` (our key not out yet), `partial` (some participants' keys have not come: nothing of theirs plays), `ready` (every participant's key here: the call is end-to-end encrypted)."},
-        "unknown": {"type": "list<string>", "doc": "Pairwise: the occupant ids of the participants whose public key has not come (their occupancy item has none yet); they get our key once it does."}
+        "unknown": {"type": "list<string>", "doc": "Pairwise: the occupant ids of the participants whose public key has not come (their occupancy item has none yet); they get our key once it does."},
+        "omemo": {"type": "list<GroupcallKeyBinding>", "doc": "Since 1.3.0, pairwise in a MUX channel whose members see each other's JIDs (not a room's lobby, not a guest's own call): each other participant's call key as their OMEMO identity vouches for it (libtacky's docs/protocol/mux-voice-omemo-0.md). Absent elsewhere: the code (`sas`) alone vouches there."},
+        "authenticated": {"type": "bool", "doc": "Since 1.3.0, with `omemo`: every other participant's call key is signed by an OMEMO device of theirs this account trusts (`verify` ok, `trust` trusted): the call is authenticated without comparing the code. False while anyone's is not (a guest's, a device without the binding, an untrusted or unknown one): compare the code with them."}
       }
     },
     "GroupcallLevel": {
@@ -2185,7 +2200,7 @@
         "legacy_jids": {"type": "list<jid>", "required": true, "doc": "Since 1.0.0-beta2. The recipients (the peer, or members of a room) with a usable device that speaks OMEMO 0.3 alone (on a 0.3 device list and not on their OMEMO 2 one), sorted; whatever the mode, so under `modern` these are the ones not reached. Empty when there are none."},
         "peer_supports": {"type": "string", "required": true, "doc": "`yes`: the peer announces an OMEMO device, or has had one on record here (once seen with OMEMO a peer keeps the default on, so a withheld list cannot turn the chat to plaintext); `no`: every device list we speak is known and empty (no node, a server without PEP, a gateway's transport JID); `unknown`: a list is still to come (prepare_chat fetches them). For a room: `yes` when it is eligible (members-only, non-anonymous), `unknown` while it has not said, `no` otherwise."},
         "profiles": {"type": "list<string>", "required": true, "doc": "Since 1.0.0-beta2. The OMEMO versions a message to the chat would be written in now, best first: `v2` (OMEMO 2), `legacy` (OMEMO 0.3), both (a chat whose recipients' devices are mixed gets the double envelope), or none while no device of theirs can be written to (lists still to come, none trusted, a chat without OMEMO). From the recipients' devices alone -- the peer's, or every member's of a room; our own other devices are not counted -- each usable for a send (trusted, or undecided under blind trust) under the best version its lists name that the chat's `mode` allows. Whether the chat is encrypted at all is `enabled`."},
-        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible` (a room that is not members-only and non-anonymous, or that a gateway serves), `unavailable` (this build has no OMEMO)."}
+        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible` (a room that is not members-only and non-anonymous, or that a gateway serves), `unavailable` (this build has no OMEMO), `channel` (since 1.3.0: on, always: a MUX channel, OmemoRoomStatus.channel)."}
       }
     },
     "OmemoMemberKeys": {
@@ -2228,12 +2243,13 @@
       "kind": "object",
       "fields": {
         "attention": {"type": "int", "required": true, "doc": "How many of `members` need attention (OmemoMemberKeys.attention)."},
+        "channel": {"type": "bool", "required": true, "doc": "Since 1.3.0: a MUX channel (not a room's lobby): always encrypted, whatever was chosen or what it says of itself, with no switch (`offered` false; set_enabled off is refused); a send that cannot be encrypted fails or waits, never goes in the clear (one written before the channel said what it is waits for that)."},
         "eligible": {"type": "bool", "required": true, "doc": "Whether the room can use OMEMO: `reasons` is empty."},
         "enabled": {"type": "bool", "required": true, "doc": "Whether messages to the room are encrypted: eligible, and not switched off (is_enabled with the room's JID answers the same). On by default, as a 1:1 chat is."},
         "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
         "member_list": {"type": "string", "required": true, "doc": "What the member list is made of: `complete` (the room's owner, admin and member lists, asked at the join, kept current by its presences and affiliation changes), `partial` (one or two of those lists refused: the members in them are missing unless seen in the room), `presence` (all refused: only the members seen in the room are known, and a member who never came in is not encrypted to), `pending` (being asked), `none` (not asked: not joined this connection, or not eligible)."},
         "members": {"type": "list<OmemoMemberKeys>", "required": true, "doc": "Each member a message is encrypted to besides our own devices -- every owner, admin and member -- with their keys counted: those needing attention first, then by JID. Only the room's word makes someone a member; an occupant with no affiliation is never one. Until 1.0.0-beta2 this was the members' bare JIDs (list<jid>); each JID is now the entry's `jid`."},
-        "offered": {"type": "bool", "required": true, "doc": "Whether there is a switch to show: the room can use OMEMO, or it is on and can be switched off."},
+        "offered": {"type": "bool", "required": true, "doc": "Whether there is a switch to show: the room can use OMEMO, or it is on and can be switched off; never for a MUX channel (`channel`)."},
         "profile": {"type": "string", "required": true, "doc": "The OMEMO version the last message went out under, `v2` or `legacy`; empty before one has."},
         "reasons": {"type": "list<string>", "required": true, "doc": "Why the room cannot use OMEMO, empty when it can: `unknown` (the room has not said what it is: never joined, or its disco#info unanswered), `not_members_only` (anyone may join, so the readers are not known), `anonymous` (the room does not give its occupants' real JIDs), `gateway` (a gateway serves it, its service's disco naming a gateway identity: the gateway could not read an encrypted message, so OMEMO is impossible there and cannot be switched on), `mix` (since 1.3.0: a XEP-0369 channel, where OMEMO is not offered). From the room's disco#info this connection, else from what it said last time, so a message written to a private room before the join is encrypted and waits for the join."},
         "unreachable": {"type": "list<OmemoUnreachableMember>", "required": true, "doc": "The members the last send left out, or who stopped it when it reached no other member (as <MembersUnreachable> told); empty once a message has gone out to every member."},
@@ -11211,7 +11227,7 @@
             "name": {"type": "string", "doc": "Its name; the slug when empty."},
             "position": {"type": "int", "doc": "Its place; after the last when absent."},
             "privacy": {"type": "string", "doc": "inherit (default), hats or explicit."},
-            "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The feature vars a client needs to join it (mux-0 7.1): https://ns.another.im/mls/1 for an MLS text channel (refused on a public channel), https://ns.another.im/mux-megolm/0 for a Megolm channel (since 1.3.0-rc7: a Matrix room on the gateway, made by the service; never public, not with MLS). A channel with requirements has no XEP-0045 face."},
+            "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The feature vars a client needs to join it (mux-0 7.1): https://ns.another.im/mls/1 for an MLS text channel (refused on a public channel), https://ns.another.im/mux-megolm/0 for a Megolm channel (since 1.3.0-rc7: a Matrix room on the gateway, made by the service; never public, not with MLS). A channel with requirements has no XEP-0045 face. Since 1.3.0 MLS and Megolm channels are off: a list naming either is refused (errorcode TACKY MUX ENCRYPTION_OFF) before anything is sent; every channel but the lobby is an OMEMO channel."},
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
             "slug": {"type": "string", "required": true, "doc": "Its address within the room."}
           },
@@ -11549,7 +11565,7 @@
             "name": {"type": "string", "doc": "A new name."},
             "position": {"type": "int", "doc": "A new place."},
             "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
-            "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The channel's requirements, the whole list (empty: none); adding https://ns.another.im/mls/1 turns MLS on (mls channel_enable does it)."},
+            "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The channel's requirements, the whole list (empty: none); adding https://ns.another.im/mls/1 turns MLS on (mls channel_enable does it). Since 1.3.0 a list naming MLS or Megolm is refused (errorcode TACKY MUX ENCRYPTION_OFF): those channels are off."},
             "slug": {"type": "string", "doc": "A new address (a rename: the old JID redirects)."}
           },
           "reply": "string",
@@ -12133,7 +12149,7 @@
         },
         "set_enabled": {
           "kind": "request",
-          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken. Since 1.0.0-beta4 the choice goes to the account's other devices (pte_seal), and one made there arrives as <Enabled> and <ChatState>.",
+          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken. Since 1.0.0-beta4 the choice goes to the account's other devices (pte_seal), and one made there arrives as <Enabled> and <ChatState>. Since 1.3.0 a MUX channel (OmemoRoomStatus.channel) is always encrypted: switching it off is refused (errorcode OMEMO CHANNEL_ENCRYPTED), switching it on answers true and changes nothing.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
