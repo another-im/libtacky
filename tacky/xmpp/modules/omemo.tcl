@@ -6848,16 +6848,25 @@ tacky::type tacky_omemo {
 
     # A MUX channel's archived or MUC/Sub copy of a message names its
     # sender's real JID in a muc#user <item jid/> the service puts there
-    # (the OM round's IO-1: it strips any the sender wrote, as ejabberd's
-    # MUC does for its archive): taken only in a channel, only when no
-    # occupant-id this client paired with a JID named someone, and only for
-    # a member of the channel (its member list). "" otherwise.
+    # (the OM round's IO-1; the service strips any the sender wrote, before
+    # relaying and archiving: mux b211480): taken in a channel when no
+    # occupant-id this client paired with a JID named someone. The
+    # service's word as its member lists and presences are: not checked
+    # against the member list as it is now, which at a catch-up is not in
+    # yet, or no longer names someone who wrote while we were away and
+    # left since (interop IO-3: a third-party member's message filed
+    # unreadable). The pairing with the copy's occupant-id is kept, where
+    # the room vouches for occupant ids, for the next copy and for a call
+    # key's binding (MuxOccupantJid).
     method ChannelItemSender {room stanza} {
         if {![$self IsChannel $room]} { return "" }
         set j [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid]
         if {$j eq "" || [catch {jid norm [jid bare $j]} j] || ![jid valid $j]} { return "" }
-        if {$j eq $accountJid} { return $j }
-        if {![dict exists [dict get [$self MemberList $room] members] $j]} { return "" }
+        set occId [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        if {$occId ne "" && $j ne $accountJid
+                && ![catch {$client muc TrustsOccupantId $room} vouched] && $vouched} {
+            catch {$self LearnOccupant $room $occId $j}
+        }
         return $j
     }
 
