@@ -25,10 +25,19 @@ proc notify_incoming {body {id m1}} {
 }
 
 # Helper: an inbound room message from another occupant.
+# A body that opens with "me" or "@me" (our nick in these tests) marks
+# that span as a XEP-0372 mention of room/me, as a client's picker sends
+# it: our nick in plain text is no mention (libtacky#55).
 proc notify_room_message {room nick body {id r1}} {
+    set end 0
+    if {[regexp {^@?me(?=\W|$)} $body m]} { set end [string length $m] }
     $::_client conn feed [j message -type groupchat -id $id \
         -from $room/$nick {
             j body -body $body
+            if {$end} {
+                j reference -ns urn:xmpp:reference:0 -type mention -begin 0 -end $end \
+                    -uri xmpp:$room/me
+            }
         }]
 }
 

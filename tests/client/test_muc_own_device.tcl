@@ -108,13 +108,21 @@ test mod-other-device-under-another-nick-is-ours-by-occupant-id \
     } -result {1 0 0}
 
 test mod-stranger-under-our-old-nick-is-not-ours \
-    {someone else under the nick we left, with another occupant id, is not us} \
+    {someone else under the nick we left, with another occupant id, is not us; naming our nick in the text is a mention only with muc_legacy_mentions on} \
     {*}$mod_common -body {
         mod_join new occ-me $FEATURES
         mod_presence old 0 occ-other
         mod_message old occ-other m1 "new, hello"
-        mod_row "new, hello"
-    } -result {0 1 1}
+        set off [mod_row "new, hello"]
+        tacky setting set -key muc_legacy_mentions -value 1
+        try {
+            mod_message old occ-other m2 "new, hello again"
+            set on [mod_row "new, hello again"]
+        } finally {
+            tacky setting set -key muc_legacy_mentions -value ""
+        }
+        list $off $on
+    } -result {{0 1 0} {0 2 1}}
 
 # XEP-0421 §7: an id counts only once the room's disco#info announced the
 # feature (the protocol audit of 2026-11-19, PA1 #10; before, our own

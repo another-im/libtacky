@@ -5368,25 +5368,40 @@ proc msg_room_says {nick body} {
     return [msg_mention_at room@muc.example.com?join $ts]
 }
 
-test message-mention-nick-match {a room message addressing our nick is flagged; one that only names it is not (since 1.3.0, libtacky#55)} \
+# Our nick in the text counts only with muc_legacy_mentions on (libtacky#55,
+# the user's ruling of 2026-11-28).
+proc msg_legacy_mentions {script} {
+    tacky setting set -key muc_legacy_mentions -value 1
+    try {
+        uplevel 1 $script
+    } finally {
+        tacky setting set -key muc_legacy_mentions -value ""
+    }
+}
+
+test message-mention-nick-match {our nick in a room message's text is no mention by default; with muc_legacy_mentions on it is, however it stands (libtacky#55)} \
     {*}$msg_common \
     -body {
         msg_muc_join room@muc.example.com bob
-        list [msg_room_says alice "bob: ping"] [msg_room_says alice "hi @BOB"] [msg_room_says alice "hi BOB"]
-    } -result {1 1 0}
+        set off [list [msg_room_says alice "bob: ping"] [msg_room_says alice "hi @BOB"] [msg_room_says alice "hi BOB"]]
+        msg_legacy_mentions {
+            set on [list [msg_room_says alice "bob: pong"] [msg_room_says alice "bye @BOB"] [msg_room_says alice "bye BOB"]]
+        }
+        list $off $on
+    } -result {{0 0 0} {1 1 1}}
 
 test message-mention-word-boundary {a longer word containing the nick is not a mention} \
     {*}$msg_common \
     -body {
         msg_muc_join room@muc.example.com bob
-        msg_room_says alice "bobby was here"
+        msg_legacy_mentions { msg_room_says alice "bobby was here" }
     } -result {0}
 
 test message-mention-nick-is-literal {regex characters in a nick match literally} \
     {*}$msg_common \
     -body {
         msg_muc_join room@muc.example.com a.b
-        list [msg_room_says alice "axb: hello"] [msg_room_says alice "a.b: hello"]
+        msg_legacy_mentions { list [msg_room_says alice "axb: hello"] [msg_room_says alice "a.b: hello"] }
     } -result {0 1}
 
 test message-mention-own-message-never {our own room message never mentions us} \
@@ -5406,17 +5421,19 @@ test message-mention-direct-chat-never {a 1:1 message is never a mention} \
         msg_mention_at alice@example.com $ts
     } -result {0}
 
-test message-mention-set-on-mam-path {the flag is stamped on the MAM path too} \
+test message-mention-set-on-mam-path {the flag is stamped on the MAM path too (muc_legacy_mentions on)} \
     {*}$msg_common \
     -body {
         msg_ready
         msg_muc_join room@muc.example.com bob
         set iq [mam_iq_to room@muc.example.com]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
-        msg_mam_finish $iq [list \
-            [mam_result id r9 queryid $qid \
-                from room@muc.example.com/alice type groupchat \
-                body "bob: from the archive" stamp 2024-01-01T10:00:00Z]]
+        msg_legacy_mentions {
+            msg_mam_finish $iq [list \
+                [mam_result id r9 queryid $qid \
+                    from room@muc.example.com/alice type groupchat \
+                    body "bob: from the archive" stamp 2024-01-01T10:00:00Z]]
+        }
         set res [$::_client message messagestore get latest room@muc.example.com?join]
         set ts [dict get [lindex [dict get $res messages] end] timestamp]
         msg_mention_at room@muc.example.com?join $ts

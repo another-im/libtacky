@@ -433,6 +433,39 @@ test push-mute-quiet-chats-go-on-apushQuiet \
             [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
     } -result {0 {alice@example.com {busy@conf.example.com bob}} - -}
 
+# libtacky#55 (since 1.3.0): muc_legacy_mentions on tells mod_apush to
+# count our nick in a room's text too, as apushNickMentions "1"; off, the
+# field is left out. Setting it enables the targets again.
+test push-mute-legacy-mentions-go-as-apushNickMentions \
+    {an apush target's enable carries apushNickMentions 1 only while muc_legacy_mentions is 1, and turning it on or off enables the target again; a caller may not set it; a target that declined the lists never gets it} \
+    {*}$mute_common -body {
+        set owner [$::_client cget -owner]
+        $::_client conn clear
+        apush_target tok
+        set off [mute_field [lindex [mute_enables] end 1] apushNickMentions]
+        try {
+            $::_client conn clear
+            $owner setting set -key muc_legacy_mentions -value 1
+            mute_await 1 "the enable with apushNickMentions"
+            set on [mute_field [lindex [mute_enables] end 1] apushNickMentions]
+            $::_client push set_target -serviceJid push.example.org -node tok2 -muteLists 0 \
+                -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=}
+            set declined [lmap e [mute_enables] {
+                if {[lindex $e 0] ne "tok2"} continue
+                mute_field [lindex $e 1] apushNickMentions
+            }]
+            $::_client conn clear
+            $owner setting set -key muc_legacy_mentions -value ""
+            mute_await 1 "the enable without apushNickMentions"
+            set again [mute_field [lindex [mute_enables] end 1] apushNickMentions]
+        } finally {
+            $owner setting set -key muc_legacy_mentions -value ""
+        }
+        set refused [catch {$::_client push set_target -serviceJid push.example.org -node tok3 \
+            -options {pushModule exampleIOSprod apushNickMentions 1}}]
+        list $off $on $declined $again $refused
+    } -result {- 1 - - 1}
+
 # A workspace of one MUX room alone holds every channel of the room, as the
 # host shows it (tags.tcl SingleMux): its setting reaches each by push.
 proc mute_mux_room {room channels} {

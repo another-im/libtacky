@@ -69,7 +69,11 @@ if 0 {
         "<bare-jid>", or "<room-bare-jid> <nick>" for a room, per chat that
         is quiet (notify set -quiet 1: pushed, marked silent unless it
         mentions us), each at most 1000 entries, latest mutes first, and
-        any one left out when it is empty. A caller may not set them
+        any one left out when it is empty; and (since 1.3.0, libtacky#55)
+        apushNickMentions "1" while the installation setting
+        muc_legacy_mentions is on, for mod_apush to count our nick in a
+        room's readable text as a mention (without it only an explicit
+        mention or a reply is one), left out otherwise. A caller may not set them
         itself, but may decline them: set_target -muteLists 0 (default 1)
         keeps the target's enables free of these fields, now, after every
         reconnect (it is stored with the target) and when the lists change
@@ -157,6 +161,8 @@ tacky::type tacky_push {
     # The fields the module fills on an apush target's enable, never the
     # caller's.
     typevariable MUTE_FIELDS {apushMuted apushMentionsOnly apushQuiet}
+    # The flag the module adds beside them when muc_legacy_mentions is on.
+    typevariable NICK_FIELD apushNickMentions
     # The fields the server writes itself (mod_apush), never the caller's.
     typevariable SERVER_FIELDS {apushAccount apushResource}
     typevariable MUTE_CAP 1000
@@ -441,6 +447,9 @@ tacky::type tacky_push {
                 set vals [dict getdef $lists $key {}]
                 if {[llength $vals]} { lappend multi $var_ $vals }
             }
+            # muc_legacy_mentions on: the server counts our nick in a room's
+            # text as a mention too (apushNickMentions, libtacky#55).
+            if {[dict getdef $lists nick 0]} { lappend optList $NICK_FIELD 1 }
         }
         set payload [j enable {*}$attrs {
             if {[llength $optList] > 0 || [llength $multi] > 0} {
@@ -604,7 +613,7 @@ tacky::type tacky_push {
             return [dict create muted {} mentions {} quiet {}]
         }
         return [dict create muted [dict get $lists muted] mentions [dict get $lists mentions] \
-            quiet [dict getdef $lists quiet {}]]
+            quiet [dict getdef $lists quiet {}] nick [dict getdef $lists nick 0]]
     }
 
     # Declares a target this device wants registered, persistently. Sends its
@@ -994,7 +1003,10 @@ tacky::type tacky_push {
             }
         }
         $self ArmUntil $next $now
-        set lists [dict create muted [Latest $muted] mentions [Latest $mentions] quiet [Latest $quiet]]
+        set nick 0
+        catch {set nick [expr {[tacky_setting_get $client muc_legacy_mentions 0] eq "1"}]}
+        set lists [dict create muted [Latest $muted] mentions [Latest $mentions] quiet [Latest $quiet] \
+            nick $nick]
         $self KeepLists $lists
         return $lists
     }
@@ -1108,7 +1120,7 @@ tacky::type tacky_push {
             if {$var_ eq "FORM_TYPE"} {
                 return "-options must not set FORM_TYPE"
             }
-            if {$var_ in $MUTE_FIELDS} {
+            if {$var_ in $MUTE_FIELDS || $var_ eq $NICK_FIELD} {
                 return "-options must not set $var_ (the push module fills it)"
             }
             if {$var_ in $SERVER_FIELDS} {

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- A room message mentions us only when its sender marked it so
+  (XEP-0372 reference, XEP-0513 mention) or it replies to a message of
+  ours: our nick in the text no longer counts at all (the user's ruling
+  of 2026-11-28, issue #55), so `mentions_me`, `unread_mentions` and the
+  notifications follow only explicit mentions. The new installation
+  setting `muc_legacy_mentions` (`1`; unset is `0`) brings the old rule
+  back: our nick as a whole word anywhere in the text, caseless, never
+  inside a link or a code span, nor where a longer present nick is
+  written whole (`nick_named_in`; `nick_addressed_in` is gone). While it
+  is on, every apush target's enable carries `apushNickMentions` `1`, for
+  mod_apush to read a room's body it can read the same way; off, the
+  server too counts explicit mentions and replies only.
 - `push decrypt_envelope` names mod_apush's `mention`, `silent` and
   `quiet` flags in `PushEnvelope` and sends them as JSON booleans; they
   crossed as the string "true" before. `mention` marks a room's push that
