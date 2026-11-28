@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Drafts for a new own device: when a device of ours becomes a recipient
+  (trusted, or taken by blind trust), only each chat's current draft here
+  is sealed again for it, once per device. A draft cleared here whose
+  retraction never reached the server is not brought back, a newer draft
+  here goes up in place of the node's older one, and a newer edit or a
+  clear that crossed the copy on the server is put right once it is up
+  (`chatsync ResealDraft`, the new `current` hook of `pte_seal
+  resealable`). A device whose drafts, mute list or pins on the server
+  are sealed to other devices only reads those nodes again after 10 s,
+  30 s, 2 and 10 min, as the synced lists do, so a fresh login reads the
+  drafts written before it even when the copy's event is missed.
 - An MLS voice channel whose service refuses our join of its group (the
   rate of external joins, a ban) is a `<Warning>` with code `e2ee-refused`
   and the service's own words as `reason` ("Too many joins; try again in a

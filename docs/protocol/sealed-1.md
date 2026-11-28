@@ -228,9 +228,15 @@ recipients plus the devices it was sealed to before whose keys still verify
 and that are not untrusted or compromised, signed by this device. The
 jitter lets one device do it and the others find it done.
 
+A node's owner can keep the last word on its items (`resealable`'s
+`current`): the drafts are sealed again only when the item is the chat's
+current draft here, and a change that crossed the copy is put right after
+it ([drafts-0.md §5](drafts-0.md#5-processing)).
+
 The new device hears of that copy as the node's event. Since an event can
-be missed, a synced list (`tacky_pte_list`) whose read found its item
-sealed to other devices only fetches the node again 10 s, 30 s, 2 and
+be missed, a synced list (`tacky_pte_list`), and since 1.3.0 the drafts,
+the mute list and the pins (`chatsync.tcl:Refetch`), whose read found an
+item sealed to other devices only fetch the node again 10 s, 30 s, 2 and
 10 min later (`REFETCH_MS`, once each a connection), until a read opens it.
 
 ## 6. Business rules

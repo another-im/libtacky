@@ -197,6 +197,8 @@ tacky::type omemo_fake_server {
     # the error $condition; and the owner deletes and retractions done, in
     # order: {jid delete node} or {jid retract node itemId}.
     method refuse {node condition} { dict set Refused $node $condition }
+    # `refuse` undone: sets on $node are answered again.
+    method accept {node} { dict unset Refused $node }
     method removals {} { return $Removals }
     variable Refused {}
     # ejabberd 1: a node it does not have is answered as ejabberd 26.09

@@ -17,7 +17,19 @@
 # account's (a list newer than theirs, which the others would take its few
 # entries as the whole of): a chat muted or pinned there meanwhile
 # is held, and goes up over the account's list once that list is read here,
-# its other chats kept.
+# its other chats kept. Since an event can be missed, a read that found one
+# of the three sealed to other devices only reads that node again after
+# pte_seal's REFETCH_MS (Refetch).
+#
+# The drafts are sealed again for a new own device (trusted, or taken by
+# blind trust; one untrusted gets nothing) only as the chat's current draft
+# here (ResealDraft, pte_seal's resealable hook): a draft cleared here is
+# never brought back for it, a newer one here goes up in the node's item's
+# place under its own stamp, and once the copy is up a change that crossed
+# it (another device's newer draft, a clear here or elsewhere) is put right:
+# the newer draft up again, or the item retracted again. pte_seal makes it
+# once per new device (reseal_covered) and one pass for devices that come
+# together.
 #
 # Read, never written: a mute list or pins in clear (a device without OMEMO;
 # while no sealed one has been read or written here), and the sealed <draft
@@ -265,6 +277,16 @@ tacky::type tacky_chatsync {
     # each would be opened, stored and told in turn though every one but
     # the last is gone at once.
     variable DraftQueue {}
+    # A read that found an item sealed to other devices of ours only (this
+    # one joined later) reads its node again after pte_seal's REFETCH_MS,
+    # once each a connection, in case the copy another device seals again
+    # for this one comes with no event (Refetch); the timer and the tries.
+    variable RefetchToken ""
+    variable Refetches 0
+    # chat -> the stamp of the draft pte_seal just sealed again, waiting
+    # for the burst that may hold the chat's newer draft or retraction to
+    # settle (ResealDraft sealed).
+    variable Resealed {}
 
     # -- chat styles (https://ns.another.im/chatstyle/0) --
     typevariable NS_STYLE https://ns.another.im/chatstyle/0
@@ -320,6 +342,8 @@ tacky::type tacky_chatsync {
         $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
         $client bus subscribe $self omemo:<SelfReady> [mymethod OnSelfReady]
         $client bus subscribe $self <Settling> [mymethod OnSettling]
+        $client bus subscribe $self <Disconnect> [mymethod OnDown]
+        $client bus subscribe $self <Interrupted> [mymethod OnDown]
         # A pin's message stored after the pin (live, a catch-up's or a
         # history page, the archive asked by id) tells the chat's pins
         # again; one still missing once a sync settles is asked for.
@@ -328,7 +352,7 @@ tacky::type tacky_chatsync {
         # pte_seal seals their items again for an own device that joins.
         $client pte_seal resealable $NS_MUTE 1
         $client pte_seal resealable $NS_PINS 1
-        $client pte_seal resealable $NS_DRAFT max
+        $client pte_seal resealable $NS_DRAFT max usable usable [mymethod ResealDraft]
         # The chat styles: a synced list of pte_seal's (always sealed, read
         # under -signer verified, as the pinned chats are).
         $client pte_seal sync chatstyle -node $NS_STYLE -what "chat styles" \
@@ -344,6 +368,7 @@ tacky::type tacky_chatsync {
 
     destructor {
         tacky::clock after cancel $RereadToken
+        tacky::clock after cancel $RefetchToken
         tacky::clock after cancel $FetchToken
         catch {$client pubsub unhandler $NS_MUTE}
         catch {$client pubsub unhandler $NS_DRAFT}
@@ -430,6 +455,9 @@ tacky::type tacky_chatsync {
         dict set NodeState $NS_PINS pending
         tacky::clock after cancel $RereadToken
         set RereadToken ""
+        tacky::clock after cancel $RefetchToken
+        set RefetchToken ""
+        set Refetches 0
         set KeptItems {}
         set KeptDrafts {}
         # An anonymous account has no chat state of its own in PEP (since
@@ -442,6 +470,31 @@ tacky::type tacky_chatsync {
         # last session ended before it came, or failed).
         tacky::clock after cancel $FetchToken
         set FetchToken [tacky::clock after idle [mymethod FetchMissing]]
+    }
+
+    method OnDown {args} {
+        tacky::clock after cancel $RefetchToken
+        set RefetchToken ""
+    }
+
+    # The nodes fetched again a while after a read found an item sealed to
+    # other devices of ours only; nothing once a read opened it.
+    method ScheduleRefetch {} {
+        if {$RefetchToken ne ""} return
+        set delays $::xmpp::client::pte_seal::REFETCH_MS
+        if {$Refetches >= [llength $delays]} return
+        set RefetchToken [tacky::clock after [lindex $delays $Refetches] [mymethod Refetch]]
+        incr Refetches
+    }
+
+    method Refetch {} {
+        set RefetchToken ""
+        if {[dict getdef $NodeState $NS_MUTE ""] eq "unreadable"} { $self Read $NS_MUTE OnMuteResult }
+        if {[dict getdef $NodeState $NS_PINS ""] eq "unreadable"} { $self Read $NS_PINS OnPinsResult }
+        if {$DraftsUnread} {
+            set KeptDrafts {}
+            $self Read $NS_DRAFT OnDraftResult
+        }
     }
 
     method Read {node handler} {
@@ -1154,6 +1207,7 @@ tacky::type tacky_chatsync {
         if {[catch {$client pte_seal openPte $node [xsearch $itemNode -get @id] $enc} r opts]} {
             if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {
                 jlog debug "chatsync: $what on the server is not readable here: $r"
+                if {![$client pte_seal sealedToMe $sealed]} { $self ScheduleRefetch }
                 # Its signing device, for UnreadableSigner.
                 set by [xsearch [lindex [xsearch $sealed sig] 0] -get @by]
                 if {![::xmpp::client::pte_seal::isDeviceId $by]} { set by "" }
@@ -2054,7 +2108,12 @@ tacky::type tacky_chatsync {
         }
         $self SaveDraft $jid
         $client emit chats <Draft> -jid $jid -text "" -ts 0
-        if {!$retract || [$self Secret $jid]} return
+        if {!$retract} return
+        $self RetractDraft $jid
+    }
+
+    method RetractDraft {jid} {
+        if {[$self Secret $jid]} return
         # A server without PEP holds no draft to retract.
         if {[$client pubsub pep] eq "unsupported"} return
         $client iq request -type set -command [mymethod OnPublishResult "retract $jid"] -payload \
@@ -2120,6 +2179,59 @@ tacky::type tacky_chatsync {
                 $self ApplyDraftItem [lindex $entry 1]
             } else {
                 $self ClearDraft $jid 0
+            }
+        }
+        set resealed $Resealed
+        set Resealed {}
+        dict for {jid ts} $resealed { $self ResealDraft sealed $jid $ts }
+    }
+
+    # pte_seal's word with the owner of the drafts node when it seals the
+    # node's items again for a new own device (resealable's current): only
+    # the chat's current draft here goes up again, under its own stamp.
+    #
+    # check: the item at $ts is sealed again when it is the draft this
+    # device holds for the chat (one newer than ours that opens is applied
+    # first, under ApplyDraftItem's rules). A draft cleared here since, or
+    # one emptied, is not: it never comes back for the new device. A newer
+    # one here goes up in its place, sealed to every device of ours now.
+    #
+    # sealed: the copy is up. A change that crossed it (a newer draft of
+    # another device, which the copy went over on the server; a clear here
+    # or elsewhere, which it undid) is put right: the newer draft up again,
+    # or the item retracted again. A burst still settling may hold that
+    # change, so the look waits for it.
+    method ResealDraft {verb jid ts args} {
+        if {![IsChatJid $jid] || [$self Secret $jid]} { return 0 }
+        switch -- $verb {
+            check {
+                if {[dict exists $Cleared $jid] && [dict get $Cleared $jid] >= $ts} { return 0 }
+                if {![dict exists $Drafts $jid] || [dict get $Drafts $jid ts] < $ts} {
+                    $self ApplyDraftItem [lindex $args 1]
+                }
+                if {![dict exists $Drafts $jid]} { return 0 }
+                set d [dict get $Drafts $jid]
+                if {[dict get $d ts] == $ts} { return 1 }
+                if {[dict get $d ts] > $ts} {
+                    $self PublishDraft $jid [dict get $d ts] [dict get $d text]
+                }
+                return 0
+            }
+            sealed {
+                if {[dict exists $DraftQueue $jid]} {
+                    dict set Resealed $jid $ts
+                    return
+                }
+                if {![dict exists $Drafts $jid]} {
+                    jlog debug "chatsync: draft for $jid was cleared while it was sealed again; retracted again"
+                    $self RetractDraft $jid
+                    return
+                }
+                set d [dict get $Drafts $jid]
+                if {[dict get $d ts] > $ts} {
+                    jlog debug "chatsync: draft for $jid changed while it was sealed again; the newer one goes up again"
+                    $self PublishDraft $jid [dict get $d ts] [dict get $d text]
+                }
             }
         }
     }
@@ -2192,6 +2304,7 @@ tacky::type tacky_chatsync {
                 jlog debug "chatsync: draft for $jid not readable here: $text"
                 set DraftsUnread 1
                 dict set KeptDrafts $jid $itemNode
+                if {![$client pte_seal sealedToMe $draftNode]} { $self ScheduleRefetch }
             }
             return
         }
