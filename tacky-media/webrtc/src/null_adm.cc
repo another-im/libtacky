@@ -115,6 +115,8 @@ class NullAdm : public AudioDeviceModule {
 
  private:
     static constexpr uint32_t kRate = 48000;
+    // M_PI is POSIX, not C++: MinGW's <cmath> has none without _USE_MATH_DEFINES.
+    static constexpr double kPi = 3.14159265358979323846;
     static constexpr size_t kFrame = kRate / 100;  // 10 ms, mono, 16 bit
 
     static int32_t Name(char* name, char* guid) {
@@ -139,7 +141,7 @@ class NullAdm : public AudioDeviceModule {
                 if (tone_hz_ > 0) {
                     for (size_t i = 0; i < kFrame; i++, phase_++) {
                         silence[i] = static_cast<int16_t>(
-                            8192.0 * std::sin(2.0 * M_PI * tone_hz_ * static_cast<double>(phase_) / kRate));
+                            8192.0 * std::sin(2.0 * kPi * tone_hz_ * static_cast<double>(phase_) / kRate));
                     }
                     phase_ %= kRate;
                 }
