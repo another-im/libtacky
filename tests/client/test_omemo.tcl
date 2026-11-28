@@ -53,6 +53,7 @@ proc ::test::omemo::cleanup {} {
     set ::xmpp::client::omemo::LIST_RETRY_MS 5000
     set ::xmpp::client::omemo::HEAL_WINDOW_MS 60000
     set ::xmpp::client::omemo::PROVISIONAL_MAX 8
+    set ::xmpp::client::omemo::UNLISTED_HOLD_MS 10000
     set ::xmpp::client::omemo::SPK_FORGET_DELAY_MS 300000
 }
 
@@ -2702,6 +2703,104 @@ test omemo-key-exchange-from-an-unlisted-device-is-not-read {a key exchange from
             [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy]]
     } -result {{{[OMEMO] Message from a device the sender does not list}} unlisted 4242 {} 1}
 
+test omemo-first-key-exchange-of-an-account-that-never-signed-in-is-read {juliet writes to romeo before his account ever signed in (his list read as no node, so empty); he signs in, lists his device and writes: his first message, a key exchange from a device the list we hold does not name, waits for the list read again and is read, no placeholder} \
+    {*}$common -body {
+        ::test::omemo::up
+        # Nothing of romeo's on the server yet: the list reads as no node.
+        ::test::omemo::warm
+        set before [c omemo device_list -jid $::test::omemo::ROMEO]
+        # Romeo signs in: his list and bundle go up, and he writes.
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet legacy
+        c clear
+        c feed [::test::omemo::romeoSends hello legacy]
+        set held [::test::omemo::bodies]
+        ::test::omemo::settle
+        c feed [::test::omemo::romeoSends again legacy]
+        ::test::omemo::settle
+        list $before $held [::test::omemo::bodies] [c events <DecryptFailed>] \
+            [c omemo device_list -jid $::test::omemo::ROMEO] \
+            [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy]]
+    } -result {{} {} {hello again} {} 4242 1}
+
+test omemo-unlisted-key-exchange-waits-and-still-fails-when-the-list-does-not-name-it {a key exchange from an unlisted device waits for the list read again, and is refused as before when the fresh list still leaves the device out; messages held meanwhile are read in order} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 5151]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        $::R2 set_device_list $::test::omemo::ROMEO legacy {5151}
+        c clear
+        c feed [::test::omemo::romeoSends one legacy $::R2]
+        c feed [::test::omemo::romeoSends two legacy $::R2]
+        set held [::test::omemo::bodies]
+        ::test::omemo::settle
+        list $held [llength [::test::omemo::bodies]] \
+            [lmap e [c events <DecryptFailed>] { dict get $e -reason }] \
+            [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy]]
+    } -result {{} 2 {unlisted unlisted} 1}
+
+test omemo-a-device-added-after-its-list-was-read-is-read-at-once {a list read before the sender added a device: the new device's first key exchange waits for the list read again, which names it now, and is read} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 5151]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        $::R2 set_device_list $::test::omemo::ROMEO legacy {5151}
+        # Romeo's new device lists itself after juliet read his list.
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy {4242 5151}]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 5151] current \
+            [::xmpp::client::omemo::bundleToNode [$::R2 bundle legacy]]
+        c clear
+        c feed [::test::omemo::romeoSends hi legacy $::R2]
+        ::test::omemo::settle
+        list [::test::omemo::bodies] [c events <DecryptFailed>] [::test::omemo::romeoDevices]
+    } -result {hi {} {4242 5151}}
+
+test omemo-list-read-absent-is-read-again-on-omemo-caps-or-a-mutual-subscription {a list read as no node is read again once the contact's caps carry a device list +notify (resolved, or known at an available presence), or the subscription becomes mutual; once per absent read, and never for a list that was there} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::warm
+        set node [::xmpp::client::omemo::devicesNode legacy]
+        set rj $::test::omemo::ROMEO
+        set n0 [::test::omemo::fetchesOf $rj $node]
+        # Caps without OMEMO: nothing read.
+        c peer_features $rj {urn:xmpp:jingle:1}
+        c bus publish <CapsResolved> -jid $rj/garden
+        ::test::omemo::settle
+        set n1 [::test::omemo::fetchesOf $rj $node]
+        # Caps with a device list +notify: read again, once.
+        c peer_features $rj [list ${node}+notify]
+        c bus publish <CapsResolved> -jid $rj/garden
+        c bus publish <CapsResolved> -jid $rj/phone
+        ::test::omemo::settle
+        set n2 [::test::omemo::fetchesOf $rj $node]
+        # Still no node: absent again; an available presence whose caps
+        # (known already) carry it reads it again too.
+        c bus publish <Presence> [j presence -from $rj/garden]
+        ::test::omemo::settle
+        set n2p [::test::omemo::fetchesOf $rj $node]
+        # Absent again, and a mutual subscription reads it.
+        c set_subscription $rj both
+        c bus publish roster:<Changed> -action update -jid $rj
+        ::test::omemo::settle
+        set n3 [::test::omemo::fetchesOf $rj $node]
+        # Now romeo lists a device: a list that is there is not read again.
+        ::test::omemo::romeoOffers legacy
+        c bus publish roster:<Changed> -action update -jid $rj
+        ::test::omemo::settle
+        set n4 [::test::omemo::fetchesOf $rj $node]
+        c bus publish roster:<Changed> -action update -jid $rj
+        c bus publish <CapsResolved> -jid $rj/garden
+        ::test::omemo::settle
+        list [expr {$n1 - $n0}] [expr {$n2 - $n1}] [expr {$n2p - $n2}] [expr {$n3 - $n2p}] \
+            [expr {$n4 - $n3}] [expr {[::test::omemo::fetchesOf $rj $node] - $n4}] \
+            [c omemo device_list -jid $rj]
+    } -result {0 1 1 1 1 0 4242}
+
 test omemo-key-exchange-read-before-the-list-is-provisional {a key exchange read before the sender's list is known makes its device known until the list comes: then a device the list does not name is forgotten, its session with it, and one it names stays} \
     {*}$common -body {
         ::test::omemo::up
@@ -2718,9 +2817,10 @@ test omemo-key-exchange-read-before-the-list-is-provisional {a key exchange read
             [[c store] module_get [c account_id] omemo session/legacy/$::test::omemo::ROMEO/5151]
     } -result {{one two} {4242 5151} 4242 {}}
 
-test omemo-provisional-devices-are-bounded {while a sender's list is unknown no more than PROVISIONAL_MAX of its devices are made known by key exchanges; the next is not read} \
+test omemo-provisional-devices-are-bounded {while a sender's list is unknown no more than PROVISIONAL_MAX of its devices are made known by key exchanges; the next is not read (once its wait for the list, which nobody answers here, is over)} \
     {*}$common -body {
         set ::xmpp::client::omemo::PROVISIONAL_MAX 1
+        set ::xmpp::client::omemo::UNLISTED_HOLD_MS 50
         ::test::omemo::up
         srv mute [::xmpp::client::omemo::devicesNode legacy]
         ::test::omemo::learnsJulietWithPrekey $::R 0
@@ -2730,8 +2830,10 @@ test omemo-provisional-devices-are-bounded {while a sender's list is unknown no 
         c feed [::test::omemo::romeoSends one]
         c feed [::test::omemo::romeoSends two legacy $::R2]
         ::test::omemo::settle
-        list [::test::omemo::bodies] [::test::omemo::romeoDevices]
-    } -result {{one {[OMEMO] Message from a device the sender does not list}} 4242}
+        set during [::test::omemo::bodies]
+        ::test::omemo::pause 120
+        list $during [::test::omemo::bodies] [::test::omemo::romeoDevices]
+    } -result {one {one {[OMEMO] Message from a device the sender does not list}} 4242}
 
 # The same message with no key in it marked a key exchange: to a reader with
 # no session with its sender, a message on a session it never had.
