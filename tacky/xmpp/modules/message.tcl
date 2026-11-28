@@ -415,6 +415,36 @@ tacky::type tacky_message {
     variable BookmarksSeen 0
     # The first walk's wait for the bookmarks, while it runs.
     variable FirstWalkTimer ""
+    # The gap between the account run's newest page and our initial
+    # presence (AskGap). The run's queries go out at the <Ready>, ahead of
+    # the initial presence (client.tcl InitialPresence), and the server
+    # reads one stream's stanzas in order: the newest page is cut before
+    # the session is available, and what the server archives between the
+    # two is delivered neither live (no available resource) nor by the
+    # page (cut before it came); without an offline store, nowhere at all
+    # (the GTK client's check, 2026-11-28: one of 120 messages a contact
+    # wrote across the reconnect, never stored). So a run whose newest
+    # page was asked before our own presence came back from the server
+    # asks once more, after the newest archive id it saw, once it has.
+    #   PresenceSeen  1 once the server has reflected this stream's initial
+    #                 presence (or GapWaitMs passed, or the stream resumed:
+    #                 the session stayed available), 0 from a fresh <Ready>
+    #   TopAskedSeen  PresenceSeen as it was when the run's latest query
+    #                 that reaches up to now went out
+    #   GapAfter      the newest archive id the run's pages brought
+    #   GapHeld       {acc complete reason} of a settle waiting for the gap
+    #   GapTimer      the wait for the reflection, at most GapWaitMs
+    variable PresenceSeen 1
+    variable TopAskedSeen 1
+    variable GapAfter ""
+    variable GapHeld ""
+    variable GapTimer ""
+    variable GapPages 0
+    typevariable GapWaitMs 5000
+    # 0 asks no gap query: the unit suites' mock server reflects no
+    # presence and answers each query by hand (tests/client/helpers.tcl);
+    # the gap's own cases there turn it back on.
+    typevariable GapCheck 1
     # The first walk's first page, answered while the wait ran: {acc page
     # mamResult}, processed when the wait ends (FirstWalkWaitOver).
     variable FirstWalkHeld ""
@@ -635,7 +665,7 @@ tacky::type tacky_message {
         # Every message and presence holds the offline and resume windows
         # open (OfflineWindowTick).
         $client bus subscribe $self <Message>    [mymethod NoteInbound]
-        $client bus subscribe $self <Presence>   [mymethod NoteInbound]
+        $client bus subscribe $self <Presence>   [mymethod OnPresenceIn]
         # A resumed stream is a reconnect too (LIVENESS.md §4): the server
         # may have let the session go while we were away, and even one it
         # kept has the archive to answer for the gap; a resume with nothing
@@ -698,6 +728,7 @@ tacky::type tacky_message {
         if {$OfflineTimer ne ""} { tacky::clock after cancel $OfflineTimer }
         if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
         if {$SignalTimer ne ""} { tacky::clock after cancel $SignalTimer }
+        if {$GapTimer ne ""} { catch {tacky::clock after cancel $GapTimer} }
         catch {tacky::clock after cancel $CaptionLook}
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
@@ -738,6 +769,10 @@ tacky::type tacky_message {
         set SessionStartUs [tacky::clock microseconds]
         set DropUs ""
         set ResumeFloorUs ""
+        # Not available at our bare JID until the initial presence, written
+        # after this <Ready>, is the server's (AskGap).
+        $self GapReset
+        set PresenceSeen 0
         set floor [$self StoredActivity]
         set OfflineFloorUs [expr {$floor eq "" ? $SessionStartUs - $OfflineFloorBoundUs : $floor}]
         set HeardFloorUs [$self HeardFloor]
@@ -800,6 +835,8 @@ tacky::type tacky_message {
         # What the server queued for us while the link was down comes now,
         # under its own <delay/> (LiveStamp).
         $self NoteActivity 1
+        # The session stayed available on the server: no gap.
+        $self GapReset
         set ResumeFloorUs $DropUs
         set HeardFloorUs [$self HeardFloor]
         set DropUs ""
@@ -900,6 +937,9 @@ tacky::type tacky_message {
         if {$jid eq ""} {
             set RunCounts {}
             set WalkComplete 0
+            set GapAfter ""
+            set GapHeld ""
+            set TopAskedSeen 1
         }
         $client emit message <CatchupStarted> -jid $jid
         return 1
@@ -1325,6 +1365,7 @@ tacky::type tacky_message {
         }
         set AccountArchive 1
         $self ArchivedCalls $mamResult
+        $self NoteGapAfter $acc $mamResult
         set ids [dict create]
         foreach resultNode [dict get $mamResult messages] {
             dict set ids [xsearch $resultNode -get @id] 1
@@ -1964,6 +2005,12 @@ tacky::type tacky_message {
     # first id). Asked again
     # with the same $acc, it asks for the same page: the retry.
     method CatchupQuery {acc page {command ""}} {
+        # A query that reaches up to now (a forward page, or a newest page
+        # with no `before` cursor) asked before our presence is back
+        # leaves a gap above it (AskGap).
+        if {[$self CatchupMode $acc] eq "forward" || [dict getdef $acc before ""] eq ""} {
+            set TopAskedSeen $PresenceSeen
+        }
         if {[$self CatchupMode $acc] eq "peek"} {
             if {$command eq ""} { set command [mymethod OnPeek $acc $page] }
             set q [list -max $PeekPageMax -before [dict getdef $acc before ""]]
@@ -2115,6 +2162,7 @@ tacky::type tacky_message {
         }
 
         set AccountArchive 1
+        $self NoteGapAfter $acc $mamResult
         $self ArchivedCalls $mamResult [expr {$mode eq "forward"
             && ![dict get $mamResult complete] && [dict getdef $mamResult last ""] ne ""}]
         # A forward walk decides on the next page from the <fin/> alone and
@@ -2227,6 +2275,7 @@ tacky::type tacky_message {
     # Close the whole run at once: one <CatchupDone> per chat carrying every
     # page's share, so notify doesn't alert per page and re-alert on the next.
     method SettleCatchup {acc complete {reason ""}} {
+        if {[$self HoldForGap $acc $complete $reason]} return
         set forward [expr {[$self CatchupMode $acc] eq "forward"}]
         set peekHoles [dict getdef $acc peekHoles {}]
         # A walk that reached the peek's page is complete whatever the
@@ -3323,6 +3372,8 @@ tacky::type tacky_message {
         $self NoteActivity 1
         $self NoteLinkHeard
         $self CloseOfflineWindow
+        # A settle waiting for the gap is the drop's to settle (SettleStale).
+        $self GapReset
         set JoinHistory {}
         # The next session asks again (a room's or the server's software may
         # have changed); what was taken on trust from this one stays.
@@ -4659,6 +4710,132 @@ tacky::type tacky_message {
 
     method NoteInbound {args} {
         set LastInboundMs [tacky::clock milliseconds]
+    }
+
+    # A presence in: the window's clock (NoteInbound), and our own initial
+    # presence reflected by the server, from which on the session is
+    # available and everything sent to it comes live (AskGap).
+    method OnPresenceIn {stanza args} {
+        $self NoteInbound
+        if {$PresenceSeen} return
+        if {[xsearch $stanza -get @type] ne ""} return
+        if {[catch {expr {[jid norm [xsearch $stanza -get @from]] eq [jid norm [$client cget -jid]]}} own]
+                || !$own} return
+        $self GapPresenceSeen
+    }
+
+    method GapReset {} {
+        set PresenceSeen 1
+        set GapHeld ""
+        if {$GapTimer ne ""} {
+            tacky::clock after cancel $GapTimer
+            set GapTimer ""
+        }
+    }
+
+    method GapPresenceSeen {} {
+        set PresenceSeen 1
+        if {$GapTimer ne ""} {
+            tacky::clock after cancel $GapTimer
+            set GapTimer ""
+        }
+        if {$GapHeld ne ""} { $self AskGap }
+    }
+
+    # Whether the settle of the account run waits for the gap query
+    # (GapHeld): the run's newest page was asked before the server had our
+    # presence. It is asked once the presence is back (GapPresenceSeen), or
+    # after GapWaitMs without it (a server that does not reflect it), and
+    # its rows are filed as a walk's page, inside the same bracket: one
+    # <CatchupDone> per chat counts them with the run's.
+    method HoldForGap {acc complete reason} {
+        if {!$GapCheck || $TopAskedSeen || $reason ne "" || ![dict exists $acc run]
+                || ![$self CatchupCurrent "" [dict get $acc run]]
+                || [dict getdef $acc noArchive 0]} { return 0 }
+        set GapHeld [list $acc $complete $reason]
+        set GapPages 0
+        if {$PresenceSeen} {
+            $self AskGap
+        } elseif {$GapTimer eq ""} {
+            set GapTimer [tacky::clock after $GapWaitMs [mymethod GapPresenceSeen]]
+        }
+        return 1
+    }
+
+    # The newest archive id a page of the run brought, for the gap query:
+    # a forward page's last, or the last of a newest page (no `before`).
+    method NoteGapAfter {acc mamResult} {
+        set last [dict getdef $mamResult last ""]
+        if {$last eq ""} return
+        if {[$self CatchupMode $acc] eq "forward" || [dict getdef $acc before ""] eq ""} {
+            set GapAfter $last
+        }
+    }
+
+    # The gap query: the account archive after the newest id the run saw
+    # (else the run's own cursor or start bound), forward to its end. What
+    # the run stored already, and what came live since, are duplicates.
+    method AskGap {} {
+        lassign $GapHeld acc complete reason
+        set after $GapAfter
+        if {$after eq ""} { set after [dict getdef $acc after ""] }
+        if {$after eq ""} { set after [dict getdef $acc anchorSid ""] }
+        set q [list -max $ForwardPageMax]
+        if {$after ne ""} {
+            lappend q -after $after
+        } else {
+            set start [dict getdef $acc start ""]
+            if {$start eq ""} { set start [$self PeekStart $acc] }
+            if {$start eq ""} {
+                # Nothing to ask from: the run had no cursor at all.
+                set GapHeld ""
+                set TopAskedSeen 1
+                $self SettleCatchup $acc $complete $reason
+                return
+            }
+            lappend q -start $start
+        }
+        set TopAskedSeen 1
+        $client mam query {*}$q -command [mymethod OnGap [dict get $acc run] $after]
+    }
+
+    method OnGap {run after mamResult} {
+        if {![$self CatchupCurrent "" $run] || $GapHeld eq ""} return
+        lassign $GapHeld acc complete reason
+        if {[dict exists $mamResult error]} {
+            # What the gap holds is unknown: a forward run is settled as
+            # one that stopped short (a `newer` hole above its top, the
+            # frontier kept), so the next connect walks it.
+            jlog warn "catch-up: the gap query after '$after' failed; settling short"
+            set GapHeld ""
+            if {[$self CatchupMode $acc] eq "forward"} { set complete 0 }
+            $self SettleCatchup $acc $complete $reason
+            return
+        }
+        $self ArchivedCalls $mamResult
+        $messagestore transaction {
+            lassign [$self CatchupPage $mamResult "" "" 0 ""] pageCounts - - pageTop
+        }
+        # The page's counts and top join the run's; not its floor or its
+        # oldest rows, which speak for the run's own span (RetryPending,
+        # the floor holes).
+        set counts [dict get $acc counts]
+        dict for {jid n} $pageCounts { dict incr counts $jid $n }
+        dict set acc counts $counts
+        set top [dict getdef $acc top ""]
+        if {$pageTop ne "" && ($top eq "" || $pageTop > $top)} { dict set acc top $pageTop }
+        set RunCounts $counts
+        set last [dict getdef $mamResult last ""]
+        incr GapPages
+        if {![dict get $mamResult complete] && $last ne "" && $last ne $after
+                && $GapPages < $MaxForwardPages} {
+            set GapAfter $last
+            set GapHeld [list $acc $complete $reason]
+            $self AskGap
+            return
+        }
+        set GapHeld ""
+        $self SettleCatchup $acc $complete $reason
     }
 
     # The window's timer: it ends the window once the stream has been quiet

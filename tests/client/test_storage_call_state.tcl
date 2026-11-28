@@ -57,6 +57,9 @@ set callstate_env {
         lassign [callstate_dirs] cfg data cache
         tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
+        # The mock server reflects no presence: no gap query (message.tcl
+        # AskGap), as in the fixtures (helpers.tcl).
+        set ::tacky_message::GapCheck 0
     }
     -cleanup {
         catch {t destroy}
@@ -64,6 +67,7 @@ set callstate_env {
         mockconn::uninstall
         catch {rename ::tacky {}}
         jlog configure -logproc ""
+        set ::tacky_message::GapCheck 1
         file delete -force $cfg
     }
 }
@@ -457,6 +461,7 @@ set tiers_env {
         lassign [callstate_dirs] cfg data cache
         tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
+        set ::tacky_message::GapCheck 0
         set K1 [::tacky::core::keyring::random 32]
         set K2 [::tacky::core::keyring::random 32]
         callstate_account alice@example.com
@@ -471,6 +476,7 @@ set tiers_env {
         mockconn::uninstall
         catch {rename ::tacky {}}
         jlog configure -logproc ""
+        set ::tacky_message::GapCheck 1
         file delete -force $cfg
     }
 }

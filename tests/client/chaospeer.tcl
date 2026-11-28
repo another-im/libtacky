@@ -294,6 +294,12 @@ tacky::type chaospeer {
                 && [dict get $node attrs type] in {get set}} {
             $self AnswerIq $node
         }
+        # A broadcast presence (no `to`, no type) comes back to the
+        # session that sent it, as a server reflects one (RFC 6121 4.2.2).
+        if {[dict get $node tag] eq "presence" && ![dict exists $node attrs to]
+                && ![dict exists $node attrs type]} {
+            $peer send-stanza "<presence from='[$self full]' to='[$self full]'/>"
+        }
     }
 
     method AnswerIq {node} {

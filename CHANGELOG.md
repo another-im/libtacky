@@ -47,6 +47,15 @@ Host-visible
   longer taken for long, either: it is read again when the contact's caps
   carry an OMEMO device list `+notify` (at its presence, or once they
   resolve) or when the subscription becomes mutual.
+- A message archived across a reconnect is no longer lost. The account
+  catch-up's queries go out at `<Ready>`, ahead of our initial presence,
+  so a message the server archived after the newest page was cut but
+  before the session was available came neither live nor on the page.
+  A run whose latest query went out before the server reflected our
+  initial presence now waits for that reflection (5 s at most without
+  one), then asks the archive once more after the newest id its pages
+  brought; the answer is filed inside the same run and counted in its
+  `<CatchupDone>`. A resumed stream and a room ask nothing more.
 
 ## 1.3.0-rc7 — 2026-11-28
 

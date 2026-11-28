@@ -556,7 +556,8 @@ namespace eval ::test::catchup_rooms {
         }
         puts "$label: $streams stream(s); $results archive results, $bytes bytes, of them the rooms' $roomResults / $roomBytes; $peeks peeks ($bounded bounded), $walks walks; $replay replayed; $joins joins ($noHistory without history); asked: $asked"
         dict create results $results bytes $bytes roomResults $roomResults roomBytes $roomBytes \
-            peeks $peeks bounded $bounded walks $walks replay $replay joins $joins noHistory $noHistory
+            peeks $peeks bounded $bounded walks $walks replay $replay joins $joins noHistory $noHistory \
+            asked $asked
     }
 
     set common {
@@ -645,9 +646,13 @@ namespace eval ::test::catchup_rooms {
             # earlier cases wrote their 1:1 backlogs minutes ago, inside the
             # five minutes below the anchor, so the page here is full where
             # an account's is a few rows.
+            # The one query with an <after/> is the account's gap query
+            # after its peek's newest row, once our presence is back
+            # (message.tcl AskGap); no room walks.
+            set roomWalks [llength [lsearch -all -glob [lsearch -all -inline -not -exact [dict get $t asked] walk:] walk:*]]
             list [expr {$roomResults < 40}] [expr {$roomBytes < 60000}] [expr {$peeks == 6 && $bounded == 6}] \
-                $walks $replay [expr {$joins == 5 && $noHistory == 5}] [verify]
-        } -result {1 1 1 0 0 1 {}}
+                $walks $roomWalks $replay [expr {$joins == 5 && $noHistory == 5}] [verify]
+        } -result {1 1 1 1 0 0 1 {}}
 
     # The same short absence, ended by a disable with each room's join still
     # unacknowledged (written raw, no <history/>, as an older join was): the

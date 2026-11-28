@@ -807,17 +807,27 @@ namespace eval ::test::catchup_hist {
     # while ordering by sentDate, so in one run of three the peek's page
     # brought a message the store already had and the run counted 31 rows
     # for 30; the store stayed whole (verify), but this case counts.
+    # The one query after the peek is the gap's, once the server has our
+    # initial presence (message.tcl AskGap): after the page's newest id,
+    # not the anchor's.
     test catchup-hist-peek-closes-the-gap \
-        {an absence of fewer messages than the peek's page takes exactly one archive query, no walk (no RSM <after> on the wire), and the store ends whole} \
+        {an absence of fewer messages than the peek's page takes the peek and the gap query after its newest row once our presence is back, no walk from the anchor, and the store ends whole} \
         {*}$common -constraints {withServer lane_F1 notOpenfire} -body {
             set senders [start 3]
             fill [concat {*}[lmap u $senders { list $u 10 plain }]]
             arm
             comeBack
             set qs [accountQueries]
-            list [llength $qs] [llength [lsearch -all -inline -not -index 1 $qs ""]] \
+            set newest {0 ""}
+            foreach chat [array names Sent] {
+                set m [lindex [tagged $chat] end]
+                if {[dict get $m timestamp] > [lindex $newest 0]} {
+                    set newest [list [dict get $m timestamp] [dict getdef $m server_id ""]]
+                }
+            }
+            list [llength $qs] [lindex $qs 0 1] [expr {[lindex $qs 1 1] eq [lindex $newest 1]}] \
                 [lindex $Run(ends) end 0] [verify]
-        } -result {1 0 30 {}}
+        } -result {2 {} 1 30 {}}
 
     # A drop while the peek's page is being filed: the next stream's walk
     # starts from the walk's frontier -- the anchor stored before the peek
@@ -1201,4 +1211,50 @@ namespace eval ::test::catchup_hist {
             set twice [dict keys [dict filter $late script {k v} { expr {$v > 1} }]]
             list [lsort -unique $early] $twice [verify {catchup0 catchup1}]
         } -result {{} {} {}}
+
+    # == 9. Messages in flight across the reconnect ===========================
+
+    # $n plain messages from sender $u, one every $gapMs on the event
+    # loop from now on, the recipient signing in again meanwhile: some land
+    # before the run's newest page, some between it and the server's
+    # taking our initial presence (AskGap), the rest live.
+    proc trickle {u n gapMs} {
+        variable HOST
+        variable ME
+        variable Sent
+        variable Tag
+        set ::test::catchup_hist::trickled 0
+        for {set i 0} {$i < $n} {incr i} {
+            set body "$Tag $u $i"
+            set id $Tag-$u-$i
+            lappend Sent($u@$HOST) $body
+            after [expr {$i * $gapMs}] [list apply {{u body id} {
+                [tacky client $u@$::test::catchup_hist::HOST] conn writeImmediate [j message -type chat \
+                        -to $::test::catchup_hist::ME -id $id {
+                    j body -body $body
+                    j origin-id -ns urn:xmpp:sid:0 -id $id
+                }]
+                incr ::test::catchup_hist::trickled
+            }} $u $body $id]
+        }
+    }
+
+    # GTK-A's check (2026-11-28): a contact's 120 messages written back to
+    # back while the account signs in again; one archived after the run's
+    # newest page was cut and before the server had our presence was
+    # delivered neither live nor by the page, and never stored.
+    test catchup-hist-messages-in-flight-across-the-reconnect-are-all-stored \
+        {120 messages a contact writes while the account signs in again, some before the run's newest page, some after it and before the server has our presence, some live, are all stored once each, in order} \
+        {*}$common -constraints withServer -body {
+            set senders [start 1]
+            arm
+            trickle catchup0 120 2
+            after 40 [list tacky account enable -acc $ME]
+            awaitComplete
+            wait_value ::test::catchup_hist::trickled 120 $TIMEOUT
+            flush [list catchup0@$HOST]
+            flush [list $ME]
+            catch {waitUntil {[llength [tagged catchup0@$HOST]] >= 120} 10000}
+            verify
+        } -result {}
 }
