@@ -11,7 +11,8 @@ Host-visible
   path left the pc running, the microphone capturing and both sides
   sending for minutes after both showed the call as over.
 - A call the peer turns away because it is in another call (its XEP-0353
-  `<reject/>` or its session-terminate naming `<busy/>`) ends with outcome
+  `<reject/>` or its session-terminate naming `<busy/>`, a Matrix peer's
+  `m.call.hangup` with `user_busy`) ends with outcome
   `busy` on the caller, in `calls <Ended>` and the chat's call row, instead
   of `declined` (reason `busy`), so a host can say the peer is busy.
   `calls <Ended>` and `<Failed>` declare their `sid`, `direction` and

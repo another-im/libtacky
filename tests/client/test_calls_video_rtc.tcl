@@ -782,8 +782,13 @@ test video-rtc-stats-of-a-live-call-both-ways {calls stats on each side of a liv
         set r {}
         foreach cl {c c2} {
             set st [$cl.calls stats -sid $sid]
+            # On datachannel the caller meets the callee's checks before its
+            # trickled host candidate, so that pair's remote side is prflx:
+            # the same loopback host, learnt from the check.
+            set rtype [dict getdef $st remote_candidate_type ""]
+            if {[tacky_native_backend] ne "webrtc" && $rtype eq "prflx"} { set rtype host }
             set row [list [dict get $st backend] [dict get $st state] [dict getdef $st connection ""] \
-                [dict getdef $st local_candidate_type ""] [dict getdef $st remote_candidate_type ""] \
+                [dict getdef $st local_candidate_type ""] $rtype \
                 [dict getdef $st transport ""]]
             if {[tacky_native_backend] eq "webrtc"} {
                 foreach k {audio_level_sent audio_level_received} {
