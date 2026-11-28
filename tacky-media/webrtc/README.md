@@ -33,6 +33,11 @@ Both keep the header; where the header leaves room, this one does:
   `tacky_media_set_local_description` for its answer) and no `sdpSanitize`
   (`TACKY_MEDIA_FLAG_SANITIZE_SDP` is accepted and changes nothing), and no
   `dataBackpressure` (below). `tacky_media_status.name` is `webrtc`.
+- ABI 1.7: `tacky_media_pc_stats` also fills the loss (inbound
+  packetsLost summed, and remote-inbound's for ours), the inbound audio's
+  jitter, the round trip (the selected pair's currentRoundTripTime, else
+  RTCP's) and the video frames encoded and decoded with the largest
+  received picture's size and rate, all from the same GetStats.
 - ABI 1.6: `frameTransform` (`src/transform.cc`: a
   `FrameTransformerInterface` on every sender and receiver of a pc once a
   transform is set, each frame through the caller's function under the

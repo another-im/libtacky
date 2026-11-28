@@ -2254,6 +2254,10 @@ int tacky_media_pc_stats(tacky_media_pc *pc, tacky_media_stats *out, size_t size
     s.rtp_packets_sent = s.rtp_bytes_sent = -1;
     s.rtp_packets_received = s.rtp_bytes_received = -1;
     s.audio_level_sent = s.audio_level_received = -1;   /* not measured */
+    /* ABI 1.7: rtc-ma and rtc-mv keep no RTCP reports nor frame counts. */
+    s.rtp_packets_lost = s.rtp_remote_packets_lost = -1;
+    s.jitter_ms = s.rtt_ms = -1;
+    s.video_frames_sent = s.video_frames_received = -1;
     memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
     PC_LEAVE(TACKY_MEDIA_OK);
 }

@@ -154,7 +154,7 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.6 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.7 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
@@ -329,6 +329,15 @@ test tackymedia-close-peer-frees-the-id {a closed pc's id is free at once, and t
     rtc close-peer $h p
     list [catch {rtc stats $h p}] [dict get [rtc status $h] peers] [catch {rtc create-peer $h p}]
 } -cleanup { rtc close $h } -result {1 0 0}
+
+test tackymedia-stats-abi-1-7 {stats carries ABI 1.7's loss, jitter, round trip and video fields; libtackymedia keeps none of them (-1, and no picture)} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    set st [rtc stats $h p]
+    lmap k {rtpPacketsLost rtpRemotePacketsLost jitterMs rttMs videoFramesSent videoFramesReceived
+            videoWidthReceived videoHeightReceived videoFpsReceived} {dict get $st $k}
+} -cleanup { rtc close $h } -result {-1 -1 -1.0 -1.0 -1 -1 0 0 0.0}
 
 test tackymedia-add-track {add-track: the kinds and directions by name, a name twice taken} -setup {
     set h [rtc open -command ev]
@@ -831,14 +840,14 @@ test tackymedia-frame-transform-webrtc {a call over libwebrtc with a toy frame c
     unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO)
 } -result {1 1 0 1 1 0 0}
 
-test tackymedia-capabilities-webrtc {libtackymedia_webrtc declares ABI 1.6's flags} -constraints webrtcLib -setup {
+test tackymedia-capabilities-webrtc {libtackymedia_webrtc is ABI 1.7 and declares 1.6's flags} -constraints webrtcLib -setup {
     set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
     set h [rtc open -command ev -lib $::WEBRTC]
 } -body {
     set c [rtc capabilities $h]
     list [dict get [rtc status $h] abi] [dict get $c multiReceive] [dict get $c recvonlyOffer] \
         [dict get $c sendonly] [dict get $c frameTransform]
-} -cleanup { rtc close $h } -result {1.6 1 1 1 1}
+} -cleanup { rtc close $h } -result {1.7 1 1 1 1}
 
 # -- the test hooks -------------------------------------------------------------
 
