@@ -706,6 +706,9 @@ tacky::type tacky_calls {
     #   unanswered   outgoing, and the peer never answered
     #   declined     incoming: we declined (reason other_device: another
     #                device of ours did); outgoing: the peer declined
+    #   busy         outgoing: the peer turned it away because it was in
+    #                another call (its <reject/> or session-terminate
+    #                named <busy/>; since 1.3.0, declined before)
     #   failed       media or negotiation failed, here or at the peer (a
     #                terminate or finish naming one of FAULTS), or the
     #                stream went away
@@ -3063,9 +3066,9 @@ tacky::type tacky_calls {
         }
         # Caller side: callee declined our propose, or lost it to the
         # tie-break of proposes that crossed (their own rings instead).
-        # Its <reason/> may say more: <busy/> is a decline by a callee in
-        # another call, <timeout/> a ring that ran out there, which nobody
-        # declined.
+        # Its <reason/> may say more: <busy/> a callee in another call
+        # (outcome busy, since 1.3.0; declined before), <timeout/> a ring
+        # that ran out there, which nobody declined.
         if {$state eq "proposed" && [dict get $call initiator]} {
             if {![$self PeerMatches $sid $from]} return
             set child [xsearch $stanza reject -ns urn:xmpp:jingle-message:0 -get node]
@@ -3074,7 +3077,7 @@ tacky::type tacky_calls {
                 return
             }
             switch -- [lindex [xsearch $child reason * -get tag] 0] {
-                busy    { $self Finish $sid declined busy }
+                busy    { $self Finish $sid busy busy }
                 timeout { $self Finish $sid unanswered timeout }
                 default { $self Finish $sid declined }
             }
@@ -3411,7 +3414,7 @@ tacky::type tacky_calls {
                     } elseif {$why eq "timeout"} {
                         dict set e end [list unanswered timeout $at]
                     } elseif {$why eq "busy"} {
-                        dict set e end [list declined busy $at]
+                        dict set e end [list busy busy $at]
                     } else {
                         dict set e end [list declined "" $at]
                     }
@@ -4909,6 +4912,8 @@ tacky::type tacky_calls {
         }
         set ifUnanswered [expr {[dict get $Calls $sid initiator] ? "declined" : "missed"}]
         if {$reason in {decline busy}} { set ifUnanswered declined }
+        # A callee in another call: busy, for the caller (since 1.3.0).
+        if {$reason eq "busy" && [dict get $Calls $sid initiator]} { set ifUnanswered busy }
         $self Finish $sid [$self Outcome $sid $ifUnanswered] $reason
     }
 

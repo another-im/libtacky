@@ -10,6 +10,12 @@ Host-visible
   terminated first, so the peer's side ends at once too. Before, such a
   path left the pc running, the microphone capturing and both sides
   sending for minutes after both showed the call as over.
+- A call the peer turns away because it is in another call (its XEP-0353
+  `<reject/>` or its session-terminate naming `<busy/>`) ends with outcome
+  `busy` on the caller, in `calls <Ended>` and the chat's call row, instead
+  of `declined` (reason `busy`), so a host can say the peer is busy.
+  `calls <Ended>` and `<Failed>` declare their `sid`, `direction` and
+  `outcome` in the schema.
 
 ## 1.3.0-rc7 — 2026-11-28
 

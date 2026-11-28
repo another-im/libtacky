@@ -2411,8 +2411,10 @@ Events:
     calls <ConferenceInfo> {acc: jid, info: ConferenceInfo, sid: string}
     calls <Encryption> {acc: jid, device?: int, encryption?: string, fingerprint?: string,
                         sid?: string, trust?: string}
-    calls <Ended> {acc: jid, duration_ms?: int, video?: bool}
-    calls <Failed> {acc: jid, duration_ms?: int, reason?: string, video?: bool}
+    calls <Ended> {acc: jid, direction?: string, duration_ms?: int, outcome?: string, sid?: string,
+                   video?: bool}
+    calls <Failed> {acc: jid, direction?: string, duration_ms?: int, outcome?: string,
+                    reason?: string, sid?: string, video?: bool}
     calls <Incoming> {acc: jid, from?: jid, sid?: string, video?: bool}
     calls <MediaAddScreen> {acc: jid, sid: string, audio?: bool} dynamic
     calls <MediaAddVideo> {acc: jid, sid: string}               dynamic
