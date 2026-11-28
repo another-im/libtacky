@@ -433,7 +433,7 @@ namespace eval ::test::mls_int {
             # Named in Cyrillic (libtacky#39): the reader takes the name
             # from the envelope, and the server never sees it.
             set name "\u0424\u043e\u0442\u043e-[clock microseconds].png"
-            set p [file join $dir $name]
+            set p [file join $dir mlsfile-[clock microseconds].png]
             set f [open $p wb]; puts -nonewline $f $plain; close $f
             set var [namespace current]::arrived
             set $var ""
@@ -441,7 +441,7 @@ namespace eval ::test::mls_int {
                 set m [dict get $ev -message]
                 if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
             }} $var]]
-            tacky message send_file -acc $A -chat ${ROOM}?join -path $p
+            tacky message send_file -acc $A -chat ${ROOM}?join -path $p -name $name
             wait_var $var 60000
             tacky unlisten $tag
             tacky setting set -key file_never_plain -value ""

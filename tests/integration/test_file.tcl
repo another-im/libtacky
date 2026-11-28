@@ -13,6 +13,12 @@ package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
 
+# FILE_MATCH (LIBTACKY_RUN_ARGS="-e FILE_MATCH=...") runs only the tests
+# it names (a tcltest -match pattern list).
+if {[info exists ::env(FILE_MATCH)] && $::env(FILE_MATCH) ne ""} {
+    ::tcltest::configure -match $::env(FILE_MATCH)
+}
+
 namespace eval ::test::file_int {
 
     variable HOST "example.local"
@@ -377,11 +383,21 @@ namespace eval ::test::file_int {
             variable TIMEOUT
             set rc [tacky client $ROMEO]
             set jc [tacky client $JULIET]
-            foreach {c peer} [list $rc $JULIET $jc $ROMEO] {
-                set var [namespace current]::prepped
-                set $var 0
-                $c omemo prepare_chat -jid $peer -command [list apply {{var args} { set $var 1 }} $var]
-                if {![set $var]} { wait_var $var $TIMEOUT }
+            # Each side until it lists the other's device (a fresh rig's
+            # accounts publish theirs just after the connect).
+            foreach {c peer other} [list $rc $JULIET $jc $jc $ROMEO $rc] {
+                set want [$other omemo device_id]
+                set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+                while 1 {
+                    set var [namespace current]::prepped
+                    set $var 0
+                    $c omemo prepare_chat -jid $peer -command [list apply {{var args} { set $var 1 }} $var]
+                    if {![set $var]} { wait_var $var $TIMEOUT }
+                    if {$want in [$c omemo device_list -jid $peer]} break
+                    if {[clock milliseconds] > $deadline} { error "no OMEMO device $want of $peer listed" }
+                    set t [namespace current]::tick
+                    set $t 0; after 300 [list set $t 1]; vwait $t
+                }
                 $c omemo set_enabled -jid $peer -value 1
             }
             set dir [file join [::tcltest::temporaryDirectory] file-int-omemo-uni-[pid]]
@@ -399,7 +415,15 @@ namespace eval ::test::file_int {
             $rc conn console_backlog 2000
             $rc conn console 1
             $rc message send_file -chat $JULIET -path $p -name $name
-            wait_var $var $TIMEOUT
+            if {[catch {wait_var $var $TIMEOUT} err]} {
+                tacky unlisten $tag
+                puts "omemo-unicode: nothing arrived ($err); romeo's row: [lindex [$rc message messagestore rows $JULIET] end]"
+                puts "omemo-unicode: juliet's last row: [lindex [$jc message messagestore rows $ROMEO] end]"
+                foreach e [$rc conn console 1] {
+                    if {[string match <message* [dict get $e xml]]} { puts "omemo-unicode wire: [string range [dict get $e xml] 0 600]" }
+                }
+                error $err
+            }
             tacky unlisten $tag
             set slot ""
             foreach e [$rc conn console 1] {

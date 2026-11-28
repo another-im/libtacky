@@ -17,7 +17,9 @@
   session's line a fresh stream held for an autojoin room's rejoin (muc
   HeldSends) goes the same way: failed with the refusal when the rejoin is
   refused, never written to the room unjoined when the 30 s hold lapses,
-  and one write per id when it is retried meanwhile. A room we are in, one
+  and one write per id when it is retried meanwhile; a line queued while
+  no stream was up is held for the rejoin as a private message is (sm.tcl
+  HoldRoomPms), not written ahead of it. A room we are in, one
   neither joined nor bookmarked here and a MUC/Sub subscription are
   written to as before.
 - MUX and MLS channels (interop #57): a MUX service's own
