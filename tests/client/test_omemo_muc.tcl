@@ -527,6 +527,32 @@ test omemo-muc-mux-channel-with-the-native-join-alone-is-followed-and-encrypted 
         list $held [expr {$q ne ""}] [llength [::t::sent]] [::t::keyed [lindex [::t::sent] end]]
     } -result {0 1 1 11}
 
+test omemo-muc-mux-channel-that-never-answers-fails-the-send {a send to a channel that never says what it is (its disco#info unanswered) waits CHANNEL_WAIT_MS, then fails `encrypt` and is never written in the clear; one written after that fails at once} \
+    {*}$::t::common -body {
+        ::t::up
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text]
+        tacky::clock freeze
+        try {
+            c message send -chat $::t::ROOM?join -body "into the void"
+            ::t::settle
+            set waiting [dict get [lindex [::t::rows] end] server_status]
+            tacky::clock advance [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS - 1000}]
+            ::t::settle
+            set still [dict get [lindex [::t::rows] end] server_status]
+            tacky::clock advance 1000
+            ::t::settle
+            set row [lindex [::t::rows] end]
+            c message send -chat $::t::ROOM?join -body "again"
+            ::t::settle
+            set row2 [lindex [::t::rows] end]
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list [expr {$waiting ne "failed"}] [expr {$still ne "failed"}] \
+            [dict get $row server_status] [dict get $row fail_reason] \
+            [dict get $row2 server_status] [llength [::t::sent]]
+    } -result {1 1 failed encrypt failed 0}
+
 test omemo-muc-mux-channel-copy-names-its-sender-by-item {a channel's copy of a message whose occupant-id this client never paired with a JID is read as the member its muc#user item names (the service's mark, interop IO-1); one naming no member is not decrypted} \
     {*}$::t::common -body {
         ::t::channelRoom

@@ -827,6 +827,17 @@ tacky::type tacky_muxvoice {
         if {$b eq "" || $pub eq "" || [dict get $b pub] ne $pub} { return $out }
         dict set out jid [dict get $b jid]
         dict set out device [dict get $b device]
+        # The binding must name whom the channel says holds that occupant
+        # id (its presences' real JID): a trusted member's valid binding put
+        # on another's slot (the service's key in Alice's place, signed by a
+        # colluding member) is no one's. Unknown: none; another: bad.
+        set real ""
+        catch {set real [$client omemo MuxOccupantJid [$self RoomOfChannel $jid] $k]}
+        if {$real eq ""} { return $out }
+        if {$real ne [dict get $b jid]} {
+            jlog warn "muxvoice: $jid: $k's call key is bound to [dict get $b jid], the channel says $real: not vouched for"
+            return [dict set out verify bad]
+        }
         set bytes [::tacky::muxvoice::binding_bytes $jid $k $pub [dict get $b jid] [dict get $b device]]
         if {[catch {$client omemo VoiceVouch [dict get $b jid] [dict get $b device] $bytes \
                 [dict get $b sig] [mymethod Touch $jid]} r]} {

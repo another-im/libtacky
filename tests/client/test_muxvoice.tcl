@@ -1507,26 +1507,35 @@ test muxvoice-an-omemo-binding-rides-sealed-after-the-key \
     } -result {1 1 alice@x.example 4242 1 {} {} {} {} {} {} 1 1 1 1 1}
 
 test muxvoice-a-private-channel-names-each-participants-omemo-binding \
-    {a pairwise call in a channel whose members see each other's JIDs: the state's keys list each participant's binding (none until one came; one over bob's own key named, its device unknown here, so not authenticated); a channel that hides JIDs lists none; a binding over another key than the item's counts for none} \
+    {a pairwise call in a channel whose members see each other's JIDs: the state's keys list each participant's binding: none until one came, and none while the room's channels never paired the occupant id with a JID; one over bob's own key naming the JID the channel pairs with his occupant id is weighed (its device unknown here, so not authenticated); one naming another member than the channel's (a member's binding on someone else's slot) is bad; one over another key than the item's counts for none} \
     {*}$vc_env -body {
         pk_setup
         set ::PRIV {muc_membersonly muc_nonanonymous}
         joined
+        set TXT proj.general@mux.test.example.com
+        c mux KeepChannel $TXT [list room $::ROOM kind text]
         set k0 [dict get [lindex [c groupcall get -jid $VC] 0] keys]
         set before [list [dict get $k0 omemo] [dict get $k0 authenticated]]
+        set sig [string repeat s 64]
         c muxvoice TakeBinding $VC occ-bob [lindex $::pk(bob) 1] \
-            [::tacky::muxvoice::binding_encode bob@test.example.com 77 [string repeat s 64]]
+            [::tacky::muxvoice::binding_encode bob@test.example.com 77 $sig]
+        set unpaired [dict get [lindex [dict get [dict get [lindex [c groupcall get -jid $VC] 0] keys] omemo] 0] verify]
+        c omemo LearnOccupant $TXT occ-bob bob@test.example.com
         set k1 [dict get [lindex [c groupcall get -jid $VC] 0] keys]
         set row [lindex [dict get $k1 omemo] 0]
-        c muxvoice TakeBinding $VC occ-bob [lindex $::pk(carol) 1] \
-            [::tacky::muxvoice::binding_encode bob@test.example.com 77 [string repeat s 64]]
+        c muxvoice TakeBinding $VC occ-bob [lindex $::pk(bob) 1] \
+            [::tacky::muxvoice::binding_encode mallory@test.example.com 78 $sig]
         set k2 [dict get [lindex [c groupcall get -jid $VC] 0] keys]
-        set r [list $before [dict get $row jid] [dict get $row device] [dict get $row verify] \
-            [dict get $k1 authenticated] [dict get [lindex [dict get $k2 omemo] 0] verify]]
+        c muxvoice TakeBinding $VC occ-bob [lindex $::pk(carol) 1] \
+            [::tacky::muxvoice::binding_encode bob@test.example.com 77 $sig]
+        set k3 [dict get [lindex [c groupcall get -jid $VC] 0] keys]
+        set r [list $before $unpaired [dict get $row jid] [dict get $row device] [dict get $row verify] \
+            [dict get $k1 authenticated] [dict get [lindex [dict get $k2 omemo] 0] verify] [dict get $k2 authenticated] \
+            [dict get [lindex [dict get $k3 omemo] 0] verify]]
         vk_cleanup
         unset ::PRIV
         set r
-    } -result {{{{occupant_id occ-bob jid {} device 0 verify none trust {} verified 0}} 0} bob@test.example.com 77 unknown 0 none}
+    } -result {{{{occupant_id occ-bob jid {} device 0 verify none trust {} verified 0}} 0} none bob@test.example.com 77 unknown 0 bad 0 none}
 
 test muxvoice-an-open-channel-binds-no-omemo \
     {a pairwise call in a channel that does not say it is members-only and non-anonymous (a lobby-like one): no binding sent or listed, the code alone} \

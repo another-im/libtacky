@@ -16,8 +16,14 @@ Host-visible
   errorcode `OMEMO CHANNEL_ENCRYPTED`, `OmemoRoomStatus.channel` is true
   and `offered` false (no switch to show), `OmemoChatState.reason` is
   `channel`. A send never goes in the clear: one written before the
-  channel described itself waits for that, one to a channel its service
-  does not make private (a service not migrated yet) fails `encrypt`. A
+  channel described itself waits for that (30 s at most, CHANNEL_WAIT_MS:
+  a channel that never says what it is or who reads it fails its sends
+  `encrypt` from then on), one to a channel its service does not make
+  private (a service not migrated yet) fails `encrypt`. A channel joined
+  natively alone (no XEP-0045 join) is followed for its disco#info and
+  member lists; an archived or MUC/Sub copy whose occupant id was never
+  paired with a JID is read as the member the service's muc#user item
+  names. A
   member without an OMEMO device (a guest without a bundle) is left out
   and named, as in any OMEMO room (`unreachable`, `omemo_left_out`). The
   lobby stays as it was: semi-anonymous, in the clear.
@@ -47,7 +53,9 @@ Host-visible
   groupcall `<State>`'s `keys` gains `omemo` (GroupcallKeyBinding per
   participant: verify none, ok, bad or unknown, the device's trust,
   verified) and `authenticated` (every other participant's key signed by
-  a device this account trusts: no code to compare). In a lobby-like
+  a device this account trusts: no code to compare). A binding counts only
+  when its JID is the one the room's channels pair with that participant's
+  occupant id: another JID is `bad`, none known is `none`. In a lobby-like
   channel, and in a guest's own call, the code alone vouches, as before.
 
 ## 1.3.0-rc7 — 2026-11-28

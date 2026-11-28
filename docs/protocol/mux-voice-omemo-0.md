@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/mux-voice-omemo/0`, an identifier only: nothing of this namespace is on the wire. The binding travels inside the sealed `<key/>` of a pairwise call (the MUX service's docs/protocol/mux-voice-0.md §9.1), which the service relays without reading. |
 | **Status** | Implemented, client side (WIP). features.md: not listed |
 | **Since** | libtacky v1.3.0 (branch feat/om-mux-omemo, the OM round of 2026-11-28; not yet in a tag) |
-| **Code** | `tacky/xmpp/modules/muxvoice.tcl` (`binding_bytes`, `binding_encode`, `binding_parse`, `wrap`, `open_key`, `BindsOmemo`, `OwnBinding`, `TakeBinding`, `Vouch`, `KeysView`), `tacky/xmpp/modules/omemo.tcl` (`VoiceDevice`, `VoiceSign`, `VoiceVouch`) |
+| **Code** | `tacky/xmpp/modules/muxvoice.tcl` (`binding_bytes`, `binding_encode`, `binding_parse`, `wrap`, `open_key`, `BindsOmemo`, `OwnBinding`, `TakeBinding`, `Vouch`, `KeysView`), `tacky/xmpp/modules/omemo.tcl` (`VoiceDevice`, `VoiceSign`, `VoiceVouch`, `MuxOccupantJid`) |
 | **Depends on** | XEP-0384 (the device identity and its XEdDSA signature, as OMEMO 0.3 signs its signed pre-key), the MUX voice channel's pairwise mode (mux-voice-0 §9.1) |
 
 ## 1. Purpose
@@ -52,16 +52,22 @@ know the binding takes the first 32 bytes as before.
 The receiver R opens the `<key/>` under S's public key `P'` as the occupancy
 item gives it, takes the 32-byte key, and parses what follows (anything that
 is not a version-1 binding of a valid bare JID and a device id > 0 is
-ignored, logged). It then rebuilds `signed` with `P'` and S's occupant id as
-the call knows them, and verifies `sig` under the identity key it holds for
-`J`/`D` (a key it lacks: the device's bundles are asked, at most once a
+ignored, logged). It then checks that `J` is the real bare JID the channel
+says holds S's occupant id: the presences of the room's channels pair an
+occupant id with a real JID (a MUX room's occupant ids are the same in all
+its channels), and the binding must name exactly that JID. With no such
+pairing known the verdict is `none`; with another JID it is `bad` (a
+trusted member's valid binding put on someone else's slot, the service's
+key in their place, must not vouch for it). Then it rebuilds `signed` with
+`P'` and S's occupant id as the call knows them, and verifies `sig` under
+the identity key it holds for `J`/`D` (a key it lacks: the device's bundles are asked, at most once a
 minute, and the call's state told again). Because the signature covers `P`,
 a service that swapped S's public key for its own cannot pass S's binding
 on: it does not verify under `P'`, and it cannot make one of its own.
 
 Each participant's verdict is on groupcall `<State>`'s `keys.omemo`
 (GroupcallKeyBinding: `verify` none, ok, bad or unknown, with the device's
-trust); `keys.authenticated` is true when every other participant's
+trust; none and bad never count); `keys.authenticated` is true when every other participant's
 binding verifies under a device this account trusts. The frame key is used
 whatever the verdict (a `bad` one may be a peer whose identity changed
 since we pinned it): the host shows the call as unauthenticated and offers

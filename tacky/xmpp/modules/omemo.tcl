@@ -422,6 +422,9 @@ namespace eval ::xmpp::client::omemo {
     # How long an empty device list of a room member stands before a send
     # to the room asks it again (PlanRoom).
     variable EMPTY_LIST_RECHECK_MS 30000
+    # How long a MUX channel's sends wait for its disco#info and member
+    # lists before they fail (PlanRoom ChannelWait).
+    variable CHANNEL_WAIT_MS 30000
     # Minimum interval between heals of one peer device, kept across
     # reconnects (HealAt), so two confused clients cannot re-key in a loop;
     # and how many devices may be inside their window at once.
@@ -1410,6 +1413,9 @@ tacky::type tacky_omemo {
     variable GatewayOf {}
     # The bare JIDs the last encrypt_message left out (last_left_out).
     variable LastLeftOut {}
+    # MUX channel -> {since MS timer TOKEN}: the first of its sends that
+    # waited for what it is or who reads it (ChannelWait).
+    variable ChannelWaits {}
     # member JID -> when PlanRoom last asked again the device lists of a
     # room member who listed none (EMPTY_LIST_RECHECK_MS).
     variable EmptyListAsked {}
@@ -6782,6 +6788,21 @@ tacky::type tacky_omemo {
         }
     }
 
+    # The real bare JID a channel of the MUX room $muxRoom paired with the
+    # occupant id $occId (a room's occupant ids are the same in all its
+    # channels, the MUX design §3.2): from the presences of its channels
+    # we are in or have kept occupant ids of; "" when none did (muxvoice
+    # Vouch: a call key's binding names whom).
+    method MuxOccupantJid {muxRoom occId} {
+        if {$occId eq ""} { return "" }
+        foreach r [lsort -unique [concat [dict keys $Rooms] [dict keys $OccupantJids]]] {
+            if {[catch {$client mux RoomOf $r} owner] || $owner ne $muxRoom || ![$self IsChannel $r]} continue
+            set j [$self OccupantJid $r $occId]
+            if {$j ne ""} { return $j }
+        }
+        return ""
+    }
+
     method OccupantJid {room occId} {
         if {![dict exists $OccupantJids $room $occId]} {
             set v [$self RoomMemory occ/$room/$occId]
@@ -6954,8 +6975,7 @@ tacky::type tacky_omemo {
             if {[catch {$client muc is_joined -jid $room} joined] || !$joined} {
                 catch {$client muc FollowChannel $room}
             }
-            return -code error -errorcode TACKY_OMEMO_NOT_READY \
-                "the channel $room has not said who reads it yet"
+            $self ChannelWait $room "the channel $room has not said who reads it yet"
         }
         if {[llength $reasons]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
@@ -6964,6 +6984,9 @@ tacky::type tacky_omemo {
         # Never encrypted before the room's service has said whether it is a
         # gateway (RoomGateway, asked when the room described itself).
         if {[$self GatewayMemory $room] eq ""} {
+            if {[$self IsChannel $room]} {
+                $self ChannelWait $room "whether a gateway serves $room is not known yet"
+            }
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "whether a gateway serves $room is not known yet"
         }
@@ -6979,9 +7002,13 @@ tacky::type tacky_omemo {
                     catch {$client muc FollowChannel $room}
                 }
             }
+            if {[$self IsChannel $room]} {
+                $self ChannelWait $room "the member list of $room is not in yet"
+            }
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "the member list of $room is not in yet"
         }
+        $self ChannelWaitDone $room
         set members [$self RoomMembers $room]
         set unknown 0
         foreach jid [list $accountJid {*}$members] {
@@ -7070,6 +7097,33 @@ tacky::type tacky_omemo {
         $self RoomLeftOut $room $left 0
         return -code error -errorcode {TACKY_OMEMO_TERMINAL MEMBERS} \
             "not sent to $room: no usable OMEMO device for [join [dict keys $left] {, }]"
+    }
+
+    # A MUX channel's sends wait for what it is and who reads it (its
+    # disco#info, whether a gateway serves it, its member lists) for
+    # CHANNEL_WAIT_MS at most from the first send that waited: then the
+    # room is woken, and that send and every later one fail (`encrypt`,
+    # TERMINAL ROOM) until the channel answers, rather than stay parked
+    # with nothing said. Raises NOT_READY with $why while the time runs.
+    method ChannelWait {room why} {
+        set now [tacky::clock milliseconds]
+        if {![dict exists $ChannelWaits $room]} {
+            dict set ChannelWaits $room [dict create since $now \
+                timer [tacky::clock after $::xmpp::client::omemo::CHANNEL_WAIT_MS [mymethod WakeRoom $room]]]
+        }
+        if {$now - [dict get $ChannelWaits $room since] >= $::xmpp::client::omemo::CHANNEL_WAIT_MS} {
+            jlog warn "OMEMO $room: $why after [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS / 1000}] s; not sent"
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
+                "not sent to $room: the channel did not say who reads it ($why)"
+        }
+        return -code error -errorcode TACKY_OMEMO_NOT_READY $why
+    }
+
+    # The channel answered: the next wait starts afresh.
+    method ChannelWaitDone {room} {
+        if {![dict exists $ChannelWaits $room]} return
+        catch {tacky::clock after cancel [dict get $ChannelWaits $room timer]}
+        dict unset ChannelWaits $room
     }
 
     # A send that went out: under which profile, and whom it left out.
