@@ -794,3 +794,71 @@ test strangers-call-door-closed-files-no-archived-call \
             }] 3600]]
         list $shut [st_rows stranger@example.org]
     } -result {0 1}
+
+# A fresh stream's catch-up reads its first archive page before the
+# session's roster fetch answers (the Slint lane's rig, 2026-11-28): a
+# propose from a contact added while this device was off the stream was
+# judged on the roster as stored, a stranger's, and rang nowhere. Such a
+# propose waits for the fetch (calls AwaitRoster, from <Ready>), and what
+# comes after it waits behind it.
+proc st_arc_propose {from sid {ageS 5}} {
+    st_archived [j message -type chat -from $from -to $::acc {
+        j propose -ns urn:xmpp:jingle-message:0 -id $sid {
+            j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+        }
+    }] $ageS
+}
+
+test strangers-call-archived-propose-waits-for-the-roster \
+    {after a fresh <Ready>, an archived propose from a JID the stored roster does not list waits for the roster fetch; the fetch lists them as a contact and the call rings, with no <Blocked>} \
+    {*}$st_common -body {
+        st_closed
+        $::_client calls AwaitRoster
+        $::_client calls ObserveArchive [list [st_arc_propose new@example.org/pc st-r1]]
+        set before [list [st_events <Incoming>] [st_blocked] [llength [$::_client calls list]]]
+        $::_client roster StoreItem [j item -jid new@example.org -subscription both]
+        $::_client emit roster <Changed> -action clear
+        list $before [st_events <Incoming>] [st_blocked] [st_ringing_sent]
+    } -result {{0 {} 0} 1 {} 1}
+
+test strangers-call-held-propose-reads-what-came-behind-it-in-order \
+    {a live retract that came while the archived propose waited for the roster is read after it: the call is missed, nothing left ringing} \
+    {*}$st_common -body {
+        st_closed
+        $::_client calls AwaitRoster
+        $::_client calls ObserveArchive [list [st_arc_propose new@example.org/pc st-r2]]
+        $::_client conn feed [j message -type chat -from new@example.org/pc -to $::acc {
+            j retract -ns urn:xmpp:jingle-message:0 -id st-r2
+        }]
+        $::_client roster StoreItem [j item -jid new@example.org -subscription both]
+        $::_client emit roster <Changed> -action clear
+        list [llength [$::_client calls list]] [st_blocked]
+    } -result {0 {}}
+
+test strangers-call-held-propose-is-judged-when-the-roster-never-comes \
+    {no roster answer within ROSTER_WAIT_MS: the waiting propose is judged on the stored roster, a stranger's, and told as <Blocked>} \
+    {*}$st_common -body {
+        st_closed
+        set wait $::tacky_calls::ROSTER_WAIT_MS
+        set ::tacky_calls::ROSTER_WAIT_MS 50
+        try {
+            $::_client calls AwaitRoster
+            $::_client calls ObserveArchive [list [st_arc_propose stranger@example.org/pc st-r3]]
+            set before [st_blocked]
+            after 300 {set ::st_tick 1}
+            vwait ::st_tick
+            list $before [st_events <Incoming>] [st_blocked]
+        } finally {
+            set ::tacky_calls::ROSTER_WAIT_MS $wait
+        }
+    } -result {{} 0 stranger@example.org}
+
+test strangers-call-contact-propose-does-not-wait-for-the-roster \
+    {a propose from a contact the stored roster lists rings at once, roster fetch or not} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
+        $::_client calls AwaitRoster
+        $::_client calls ObserveArchive [list [st_arc_propose friend@example.org/pc st-r4]]
+        list [st_events <Incoming>] [st_blocked]
+    } -result {1 {}}
