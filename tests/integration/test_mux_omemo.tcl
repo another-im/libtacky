@@ -79,7 +79,7 @@ namespace eval ::test::mux_omemo_int {
         tacky account enable -acc $acc
         catch {[c $acc] conn console_backlog 400}
         wait_events [list [list message <CatchupDone> -acc $acc -jid ""]] $TIMEOUT
-        waitUntil {[c $acc] omemo device_id] ne ""}
+        waitUntil {[tacky omemo device_id -acc $acc] ne ""}
     }
 
     proc bringUp {} {
@@ -126,14 +126,23 @@ namespace eval ::test::mux_omemo_int {
 
     proc status {acc chan} { tacky omemo room_status -acc $acc -jid $chan }
 
-    # Whether ACC's room status for CHAN lists every JID of WHO as a member
-    # with a device, the list complete.
+    # Whether ACC's room status for CHAN lists every JID of WHO as a member,
+    # the list complete (their bundles come with the first send's plan).
     proc readyFor {acc chan who} {
         set st [status $acc $chan]
         if {[dict get $st member_list] ne "complete"} { return 0 }
-        set have [lmap m [dict get $st members] { if {[dict get $m keys] > 0} { dict get $m jid } else continue }]
+        set have [lmap m [dict get $st members] { dict get $m jid }]
         foreach w $who { if {$w ni $have} { return 0 } }
         return 1
+    }
+
+    # Wait for readyFor, saying the status when it never comes.
+    proc waitReady {acc chan who {ms 30000}} {
+        if {[catch {waitUntil "\[[list readyFor $acc $chan $who]\]" $ms} err]} {
+            set st [status $acc $chan]
+            error "$err; $acc's status of $chan: [dict filter $st key member_list reasons channel] members\
+                [lmap m [dict get $st members] { dict filter $m key jid keys guest }]"
+        }
     }
 
     # ACC's stored rows of CHAN whose body is BODY.
@@ -188,8 +197,10 @@ namespace eval ::test::mux_omemo_int {
     } -body {
         variable R; variable J
         lassign [roomWithChannel] room chan
-        waitUntil {[readyFor $R $chan [list $J]]}
+        waitReady $R $chan [list $J]
         tacky omemo set_mode -acc $R -jid $chan -mode legacy
+        # Juliet's 0.3 bundle is fetched by the first legacy send's plan.
+        settle 3000
         say $R $chan "legacy one"
         waitUntil {[llength [rowsWith $J $chan "legacy one"]] == 1}
         set x [lastSent $R $chan]
@@ -204,11 +215,14 @@ namespace eval ::test::mux_omemo_int {
     } -body {
         variable R; variable J; variable TIMEOUT
         lassign [roomWithChannel] room chan
-        waitUntil {[readyFor $R $chan [list $J]]}
+        waitReady $R $chan [list $J]
         tacky account disable -acc $J
         settle 1500
         say $R $chan "while away"
-        waitUntil {[llength [rowsWith $R $chan "while away"]] == 1 && [dict get [lindex [rowsWith $R $chan "while away"] 0] server_status] ni {"" pending}} 20000
+        waitUntil {[llength [rowsWith $R $chan "while away"]] == 1} 20000
+        if {[catch {waitUntil {[dict get [lindex [rowsWith $R $chan "while away"] 0] server_id] ne ""} 20000}]} {
+            error "not sent: [lindex [rowsWith $R $chan "while away"] 0]"
+        }
         tacky account enable -acc $J
         wait_events [list [list message <CatchupDone> -acc $J -jid ""]] $TIMEOUT
         waitUntil {[llength [rowsWith $J $chan "while away"]] == 1} 40000
@@ -222,7 +236,7 @@ namespace eval ::test::mux_omemo_int {
     } -body {
         variable R; variable J
         lassign [roomWithChannel] room chan
-        waitUntil {[readyFor $R $chan [list $J]]}
+        waitReady $R $chan [list $J]
         set jdev [tacky omemo device_id -acc $J]
         say $R $chan "before"
         waitUntil {[llength [rowsWith $J $chan "before"]] == 1}
@@ -230,7 +244,10 @@ namespace eval ::test::mux_omemo_int {
         call [c $J] mux leave -room $room
         waitUntil {$J ni [lmap m [dict get [status $R $chan] members] { dict get $m jid }]} 20000
         say $R $chan "after"
-        waitUntil {[llength [rowsWith $R $chan after]] == 1 && [dict get [lindex [rowsWith $R $chan after] 0] server_status] ni {"" pending}} 20000
+        waitUntil {[llength [rowsWith $R $chan after]] == 1} 20000
+        if {[catch {waitUntil {[dict get [lindex [rowsWith $R $chan after] 0] server_id] ne ""} 20000}]} {
+            error "not sent: [lindex [rowsWith $R $chan after] 0]"
+        }
         settle 3000
         list $before [expr {$jdev in [keyedDevices [lastSent $R $chan]]}] [llength [rowsWith $J $chan "after"]]
     } -cleanup {
@@ -270,7 +287,7 @@ namespace eval ::test::mux_omemo_int {
         if {[lindex $g 0] ne "ok"} { error "guest join: $g" }
         tacky muc join -acc $ANON -jid $chan
         waitUntil {[joined $ANON $chan]}
-        waitUntil {[readyFor $R $chan [list $J $gjid]]} 40000
+        waitReady $R $chan [list $J $gjid] 40000
         set mk [lsearch -inline -index 1 [lmap m [dict get [status $R $chan] members] { list [dict get $m guest] [dict get $m jid] }] $gjid]
         say $R $chan "hello visitor"
         waitUntil {[llength [rowsWith $ANON $chan "hello visitor"]] == 1}
@@ -295,6 +312,8 @@ namespace eval ::test::mux_omemo_int {
     } -body {
         variable R; variable J; variable REMOTE; variable TIMEOUT
         set remy remy@$REMOTE
+        # The peer rig's own CA, trusted beside the first rig's.
+        tacky setting set -key tls_ca_file -value $::env(E2E_REMOTE_CA)
         tacky account add -acc $remy -password remypass -domain $REMOTE -username remy \
             -host 127.0.0.1 -port $::env(E2E_REMOTE_PORT)
         tacky account enable -acc $remy

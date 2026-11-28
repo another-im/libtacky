@@ -419,6 +419,9 @@ namespace eval ::xmpp::client::omemo {
     # last_active moves only by this much: it is a "last used" time, and a
     # chat must not rewrite the device's row with every message.
     variable ACTIVE_STEP 3600
+    # How long an empty device list of a room member stands before a send
+    # to the room asks it again (PlanRoom).
+    variable EMPTY_LIST_RECHECK_MS 30000
     # Minimum interval between heals of one peer device, kept across
     # reconnects (HealAt), so two confused clients cannot re-key in a loop;
     # and how many devices may be inside their window at once.
@@ -1407,6 +1410,9 @@ tacky::type tacky_omemo {
     variable GatewayOf {}
     # The bare JIDs the last encrypt_message left out (last_left_out).
     variable LastLeftOut {}
+    # member JID -> when PlanRoom last asked again the device lists of a
+    # room member who listed none (EMPTY_LIST_RECHECK_MS).
+    variable EmptyListAsked {}
     # {jid device} -> when a call key's binding last had that device's
     # bundles asked (VoiceVouch), at most once a minute.
     variable VoiceAsked {}
@@ -6963,12 +6969,30 @@ tacky::type tacky_omemo {
         }
         set left [dict create]
         set reach {}
+        set refetched 0
+        set now [tacky::clock milliseconds]
         foreach m $members {
             set any 0
             foreach p $ps {
                 if {[llength [dict getdef $Lists [list $m $p] {}]]} { set any 1 }
             }
+            # An empty list read earlier may be stale: a room's member is
+            # seldom a roster contact, whose list changes would reach us
+            # (+notify needs a subscription), and a member who signed in
+            # after we read theirs (a fresh guest, a new install) is
+            # listed now. Asked again once per EMPTY_LIST_RECHECK_MS before
+            # they are left out; the send waits for the answer.
+            if {!$any && $now - [dict getdef $EmptyListAsked $m -1000000000] >= $::xmpp::client::omemo::EMPTY_LIST_RECHECK_MS} {
+                dict set EmptyListAsked $m $now
+                foreach p $ps { $self FetchDevicelist $m $p }
+                set refetched 1
+                continue
+            }
             if {$any} { lappend reach $m } else { dict set left $m no_devices }
+        }
+        if {$refetched} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                "device lists of $room's members without devices asked again"
         }
         # A room of us alone is planned for our own devices.
         if {[llength $reach] || ![llength $members]} {

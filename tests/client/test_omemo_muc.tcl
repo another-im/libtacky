@@ -458,6 +458,18 @@ test omemo-muc-mux-channel-member-without-keys-is-left-out {a channel member wit
             [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
     } -result {1 1234567890123456@guest.capulet.lit {{jid 1234567890123456@guest.capulet.lit reason no_devices}}}
 
+test omemo-muc-empty-member-list-is-asked-again-before-a-send {a member whose device list was empty when read (not a contact: no +notify of a change) has it asked again by the next send, which waits for it and reaches the device listed since} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member $::t::MERC member]
+        ::t::join $::t::PRIVATE {}
+        set before [lindex [lsearch -inline -index 1 [lmap m [dict get [c omemo room_status -jid $::t::ROOM] members] { list [dict get $m keys] [dict get $m jid] }] $::t::MERC] 0]
+        ::t::device $::t::MERC 21; ::t::publish $::t::MERC v2 {21}
+        set s [::t::say "you are listed now"]
+        list $before [::t::keyed $s] [dict get [lindex [::t::rows] end] omemo_left_out]
+    } -result {0 {11 21} {}}
+
 test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to, is named a guest, is never asked about as a new device; the mark goes when an item without it comes, and a member's undecided device is still left out} \
     {*}$::t::common -body {
         set G 7777777777777777@guest.capulet.lit
