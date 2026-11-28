@@ -16,7 +16,13 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
-run_args=(--network host)
+# In a rig's own pod (with_pod.sh) the suite joins it instead, allowed to
+# shape the pod's traffic (NET_ADMIN, for tc), and is told so.
+if [ -n "${RIG_POD-}" ]; then
+  run_args=(--pod "$RIG_POD" --cap-add NET_ADMIN -e RIG_POD="$RIG_POD")
+else
+  run_args=(--network host)
+fi
 for v in XMPP_SERVER SPOOF_SSL_CERT XMPP_CONNECT_HOST XMPP_PORT XMPP_HTTP_PORT \
          XMPP_COMPONENT_PORT XMPP_COMPONENT_SECRET XMPP_COMPONENT_DOMAIN XMPP_UPLOAD_PORT XMPP_PROXY65_PORT XMPP_S2S_PORT XMPP_DOMAIN \
          OMEMO_BOT_JID OMEMO_BOT_PASSWORD OMEMO_BOT_CONTAINER \

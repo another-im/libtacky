@@ -723,7 +723,7 @@ fi
 
 "$CTR" run -d \
   --name "${CONTAINER_NAME}" \
-  --network host \
+  $(lib_net_args) \
   -e ERL_DIST_PORT="${ERL_DIST_PORT}" \
   -v "${TEST_DIR}/conf/ejabberd.yml":/opt/ejabberd/conf/ejabberd.yml:ro \
   -v "${TEST_DIR}/certs":/opt/ejabberd/certs:ro \

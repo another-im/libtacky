@@ -28,7 +28,7 @@ mkdir -p "$(dirname "$log")"
 # engine leaves an empty file where it mounted it, taken away at the end).
 mounted=$old/tests/integration/test_zz_crossversion_peer.tcl
 [ -e "$mounted" ] && { echo "crossversion.sh: $mounted is in the way" >&2; exit 2; }
-( cd "$old" && LIBTACKY_RUN_ARGS="-v $here/tests/servers/crossversion/peer.tcl:/src/tests/integration/test_zz_crossversion_peer.tcl:ro" \
+( cd "$old" && LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-v $here/tests/servers/crossversion/peer.tcl:/src/tests/integration/test_zz_crossversion_peer.tcl:ro" \
     tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -integration integration/test_zz_crossversion_peer.tcl ) >"$log" 2>&1 &
 peer=$!
 

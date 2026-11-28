@@ -4,6 +4,8 @@
 # runs on that release's library and helpers). Juliet signs in and obeys
 # romeo's chat lines:
 #   cx:call 0|1   -- call romeo (voice | video)
+#   cx:dump       -- print her stream as her console holds it (the MAM
+#                    pages left out) into the peer's log
 #   cx:quit       -- end this suite (as does romeo's presence with the
 #                    status cx:quit, which no OMEMO session can hold up)
 # Every call that rings at her is accepted after 1.5 s (romeo sees
@@ -59,6 +61,16 @@ namespace eval ::cxpeer {
                     tell "cx:ev <StartError> - $err"
                 }
             }
+            cx:dump {
+                # The stream as juliet's side wrote and read it, for the
+                # run's log.
+                if {![catch {[tacky client $JULIET] conn console 1} lines]} {
+                    foreach e $lines {
+                        if {[string match "*urn:xmpp:mam:2*" [dict get $e xml]]} continue
+                        puts "CXPEERWIRE [dict get $e ts] [dict get $e dir] [string range [dict get $e xml] 0 400]"
+                    }
+                }
+            }
             cx:quit { set done 1 }
         }
     }
@@ -76,6 +88,7 @@ test cx-peer {a call peer on another release} -constraints {withServer} -body {
     }
     tacky listen -tag cx message <New> -acc $J ::cxpeer::onMessage
     tacky listen -tag cx roster <Subscribe> -acc $J ::cxpeer::onSubscribe
+    catch {[tacky client $J] conn console_backlog 20000}
     puts "CXPEER ready"
     set deadline [expr {[clock seconds] + 600}]
     while {!$::cxpeer::done && [clock seconds] < $deadline} {
