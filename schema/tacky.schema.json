@@ -11655,7 +11655,7 @@
         },
         "set_deafen": {
           "kind": "request",
-          "doc": "Hear nobody in the voice channel we are in, or hear them again: every participant's audio unsubscribed at the SFU (no bandwidth spent on it), and said in our <state/> so the others see it. The microphone is set_mute's. An error outside a voice call.",
+          "doc": "Hear nobody in the voice channel we are in, or hear them again: every participant's audio unsubscribed at the SFU (no bandwidth spent on it), and said in our <state/> so the others see it. Since 1.3.0-rc7 deafened is muted too (mux-voice-0's <self-mute/><self-deaf/>): the microphone goes off with the deafen (set_mute), and the undeafen puts it back as it was before, left off when it was muted then or a moderator holds it. An error outside a voice call.",
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

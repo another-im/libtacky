@@ -1661,16 +1661,22 @@ tacky::type tacky_mls_channel {
         }
         dict set Reported $c {}
         $self Recount $c
-        $self GroupChanged $c $before
+        $self GroupChanged $c $before $external
     }
 
     # A commit changed the group's leaves: a voice channel's publishers
     # send their key again (one added) or a new one (one removed), §12.2.
-    method GroupChanged {c before} {
+    # EXTERNAL: the commit was an external one, a device's join. A device
+    # joining again (out of a voice call and back in) takes the place of
+    # its own old leaf under the same credential and signature key, so the
+    # leaves read the same before and after; it is still one added, which
+    # holds none of our keys.
+    method GroupChanged {c before {external 0}} {
         if {![$self Has $c]} return
         set after [lmap {i id k} [tacky::mls::call leaves [$mls Device] [$self GroupId $c]] { set id }]
         set added [lmap id $after { if {$id in $before} continue; set id }]
         set removed [lmap id $before { if {$id in $after} continue; set id }]
+        if {$external eq "1" && ![llength $added]} { set added [list rejoined] }
         if {![llength $added] && ![llength $removed]} return
         catch {$client muxvoice OnGroupChange $c [llength $added] [llength $removed]}
     }

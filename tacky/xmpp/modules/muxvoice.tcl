@@ -93,7 +93,9 @@ if 0 {
         muxvoice unwatch -jid C             -> ""
         muxvoice channel -jid C             -> MuxVoiceInfo: its #info form
         muxvoice set_deafen -jid C -enabled B  -> "": nobody's sound reaches
-            us (their audio unsubscribed at the SFU), said in <state/>
+            us (their audio unsubscribed at the SFU), said in <state/>;
+            deafened is muted too (since 1.3.0-rc7), the undeafen puts the
+            microphone back as it was
         muxvoice set_listen -jid C -occupant_id ID -enabled B  -> "": one
             participant's sound off (B 0) or on again for us alone (since
             1.3.0-rc7, "mute for me"): their audio unsubscribed at the SFU,
@@ -195,6 +197,10 @@ namespace eval ::tacky::xmpp::client::muxvoice {
     variable KEYS_PER_IQ 50
     variable HELD_KEYS 64
     variable HELD_MS 30000
+    # A <moved/> that comes this long after the SFU ended our call there
+    # (LiveKit's RemoveParticipant can overtake the component's headline)
+    # is still followed.
+    variable MOVED_GRACE_MS 5000
 }
 namespace eval ::tacky::muxvoice {
     variable NS https://ns.another.im/mux/voice/0
@@ -405,6 +411,9 @@ tacky::type tacky_muxvoice {
     # channel JID -> our call before and while the SFU holds it: {state
     # asking|joined video V ours O identity ID muted M deaf D hand H gen N}
     variable Calls {}
+    # channel JID -> {at MS video V}: our call there that the SFU ended
+    # (not our leave), for a <moved/> arriving after it (MOVED_GRACE_MS).
+    variable Ended {}
     # channel JID -> {mode M room R}: the strongest frame encryption the
     # channel was seen with (mls or pairwise; none is no pin), and its room,
     # kept in the account's store (module_state muxvoice/pin:<channel>).
@@ -610,6 +619,18 @@ tacky::type tacky_muxvoice {
     # until our cryptor is open.
     method OnFrameKey {jid identity index key} {
         if {![dict exists $Sess $jid]} {
+            # Our device is in the voice channel's group before our <join/>
+            # is answered (VoiceGroupReady, then JoinNow): a member's key
+            # sent on our leaf's add can come in between, and nobody sends
+            # it again. Kept for the call (HELD_KEYS at most) and set at
+            # the JoinResponse (OnJoinAnswer).
+            if {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]} {
+                set early [dict getdef [dict get $Calls $jid] early_keys {}]
+                if {[llength $early] < 3 * [V HELD_KEYS]} {
+                    dict set Calls $jid early_keys [list {*}$early $identity $index $key]
+                }
+                return
+            }
             jlog inform "muxvoice: a frame key for $jid, a call we are not in: dropped"
             return
         }
@@ -870,6 +891,12 @@ tacky::type tacky_muxvoice {
 
     method LeaveDone {jid s reason} {
         set mls [expr {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]}]
+        if {$reason ne "left" && [dict exists $Calls $jid]} {
+            dict set Ended $jid [dict create at [tacky::clock milliseconds] \
+                video [dict getdef [dict get $Calls $jid] video 0]]
+        } else {
+            dict unset Ended $jid
+        }
         dict unset Calls $jid
         dict unset Seen $jid
         # An MLS call: out of the voice channel's group last (mls-1 §12.4,
@@ -1368,6 +1395,8 @@ tacky::type tacky_muxvoice {
             speakers {} mutes {} level_timer "" level_sent "" \
             screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} listen_off {} \
             watch {} watch_told {} screen_sids {} gated {} screen_last {}]
+        foreach {identity index key} [dict getdef $c early_keys {}] { $self OnFrameKey $jid $identity $index $key }
+        dict unset Calls $jid early_keys
         $self Touch $jid
         if {[dict get $c ours]} {
             $client emit groupcall <Started> -jid $jid -chat $jid -kind $KIND -focus [$self FocusView $jid]
@@ -1526,15 +1555,25 @@ tacky::type tacky_muxvoice {
         set mv [lindex [xsearch $stanza moved -ns $NS] 0]
         if {$mv eq ""} { return 0 }
         set from [xsearch $stanza -get @from]
-        # Only the channel of our call, from its bare JID, moves us.
-        if {$from eq "" || [catch {jid norm $from} from] || [jid resource $from] ne ""
-                || ![$self InCallOrAsking $from]} {
+        # Only the channel of our call, from its bare JID, moves us; or
+        # the channel of a call the SFU ended a moment ago (the removal
+        # overtook this headline).
+        if {$from eq "" || [catch {jid norm $from} from] || [jid resource $from] ne ""} {
+            return 1
+        }
+        set video 0
+        if {[$self InCallOrAsking $from]} {
+            if {[dict exists $Sess $from]} { set video [dict get $Sess $from video] }
+            dict unset Ended $from
+            $self LeaveVerb -jid $from
+        } elseif {[dict exists $Ended $from]
+                && [tacky::clock milliseconds] - [dict get $Ended $from at] <= [V MOVED_GRACE_MS]} {
+            set video [dict get $Ended $from video]
+            dict unset Ended $from
+        } else {
             return 1
         }
         set to [xsearch $mv -get @to]
-        set video 0
-        if {[dict exists $Sess $from]} { set video [dict get $Sess $from video] }
-        $self LeaveVerb -jid $from
         set by [xsearch $mv -get @by]
         set acc [jid norm [jid bare [$client cget -jid]]]
         if {$to ne "" && ![catch {jid norm $to} to] && [jid valid $to] && [jid resource $to] eq ""
@@ -1613,6 +1652,22 @@ tacky::type tacky_muxvoice {
         $self SetDeafen -jid $jid -enabled $on
         if {[dict get $Calls $jid deaf] == $on} return
         dict set Calls $jid deaf $on
+        # Deafened is muted too (mux-voice-0 §5.2's <self-mute/><self-deaf/>):
+        # the microphone goes off with the deafen, and the undeafen puts it
+        # back as it was (left off when it was muted before). One <state/>
+        # either way: SetMute's MuteChanged sends it, else we do.
+        set muted [dict get $Sess $jid muted]
+        if {$on} {
+            dict set Calls $jid muted_before_deaf $muted
+            if {!$muted} {
+                $self SetMute -jid $jid -enabled 1
+                return
+            }
+        } else {
+            set before [dict getdef [dict get $Calls $jid] muted_before_deaf 1]
+            dict unset Calls $jid muted_before_deaf
+            if {!$before && $muted && ![catch {$self SetMute -jid $jid -enabled 0}]} return
+        }
         $self SendVoiceState $jid
         $self Touch $jid
         return

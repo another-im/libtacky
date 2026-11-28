@@ -1069,6 +1069,27 @@ test mlsc-a-frame-key-is-taken-only-for-its-senders-occupant-id {a voice channel
         list $::mlsc_keys [llength [lmap r [mlsc_rows] { if {[dict get $r encryption] ne "mls"} continue; set r }]]
     } -result [list [list [list $CH occ1 3]] 0]
 
+tacky::type::method tacky_muxvoice OnGroupChange {jid added removed} { lappend ::mlsc_changes [list $jid $added $removed] }
+
+test mlsc-a-device-joining-again-is-one-added-for-the-voice-keys {interop #57 ("Waiting for keys"): a device that leaves a voice channel's group and joins it again by external commit takes its old leaf's place under the same credential and signature key, so the leaves read the same before and after; the external commit still tells muxvoice one added (its members send their key again), and a commit that changes no leaf tells nothing} \
+    -constraints mls {*}$mlsc_env -body {
+        set ::mlsc_changes {}
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        mlsc_peer_creates $peer
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] in {ready compromised}}
+        mlsc_follow [list $peer]
+        mlsc_settle
+        set ::mlsc_changes {}
+        set dso [$::_client mls Ds]
+        set g [$dso GroupId $CH]
+        set before [lmap {i id k} [tacky::mls::call leaves [$::_client mls Device] $g] { set id }]
+        $dso GroupChanged $CH $before 1
+        $dso GroupChanged $CH $before 0
+        set ::mlsc_changes
+    } -result [list [list $CH 1 0]]
+
 
 # -- the A7 review's client fixes ----------------------------------------------------
 

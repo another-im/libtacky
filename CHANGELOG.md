@@ -47,6 +47,33 @@
   the subscription of a MUX room of another server it knows from an event
   of it, asking that service, as it does for our own domain's services.
 
+- MUX voice channels (lane IS-E, interop #57): in an MLS voice channel
+  a member's frame key that arrives after our device joined the voice
+  channel's group but before our `<join/>` is answered is kept and set at
+  the JoinResponse. It was dropped as a key for a call we are not in, and
+  since nobody sends it again that member stayed missing for the whole
+  call (the host's "Waiting for keys", the other side encrypted).
+  And a device that leaves a voice call and joins it again takes its old
+  leaf's place under the same credential and signature key, so the leaves
+  read the same before and after its external commit: the members took it
+  for no change and sent it no key, and it stayed at "Waiting for keys"
+  after every rejoin. An external commit is now always one added for the
+  voice keys (mlschannel GroupChanged).
+- MUX voice channels (lane IS-E, interop #57): `muxvoice set_deafen`
+  mutes too, as mux-voice-0's `<self-mute/><self-deaf/>` has it: the
+  microphone goes off with the deafen in the same `<state/>`, and the
+  undeafen puts it back as it was (left muted when it was muted before or
+  a moderator holds it). It sent `<self-deaf/>` alone and left the
+  microphone open. A `<moved/>` that arrives up to `MOVED_GRACE_MS` (5 s)
+  after the SFU ended our call there (LiveKit's removal can overtake the
+  service's headline) is still followed; it was dropped.
+- MUX voice channels (lane IS-E, FX leftovers in livekit.tcl): a
+  subscribed track whose LiveKit source the SFU has not named yet waits
+  for the ParticipantUpdate (HOLD_MS at most, then played as before), so a
+  shared screen that comes first is no longer filed as a camera (no
+  `<StreamWatch>`) and its sound no longer plays unwatched as a
+  microphone; a track reported again while held is held once, and an
+  audio track already playing for that participant is not attached again.
 - The "Publish appearance" flag (`chats set_style -publish`) is its own
   sealed synced item, `https://ns.another.im/style-publish/0`
   (docs/protocol/style-publish-0.md), with its own stamp: the newest
