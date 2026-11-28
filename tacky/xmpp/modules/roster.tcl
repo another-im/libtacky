@@ -1293,7 +1293,7 @@ tacky::type tacky_roster {
     #   the session only, and a second ask while one is out waits for it.
     #   Offline the answer is at once kind unknown, reason offline.
     variable Identified {}
-    typevariable IDENTIFY_TIMEOUT_MS 15000
+    typevariable IDENTIFY_TIMEOUT_MS 5000
     typevariable IDENTIFY_KEEP_MS 600000
     typevariable IDENTIFY_KEEP_UNREACHABLE_MS 30000
     method identify {args} {

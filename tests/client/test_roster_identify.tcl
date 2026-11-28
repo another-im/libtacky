@@ -280,6 +280,13 @@ test roster-identify-no-answer-at-all-is-unreachable \
         got kind reason
     } -result {unreachable remote-server-timeout}
 
+test roster-identify-bounds \
+    {each disco#info is bounded at 5 s; an unreachable answer is kept 30 s, others 10 minutes} \
+    -body {
+        list $::tacky_roster::IDENTIFY_TIMEOUT_MS \
+            $::tacky_roster::IDENTIFY_KEEP_UNREACHABLE_MS $::tacky_roster::IDENTIFY_KEEP_MS
+    } -result {5000 30000 600000}
+
 # -- kept answers --------------------------------------------------------------
 
 test roster-identify-an-answer-is-kept \
