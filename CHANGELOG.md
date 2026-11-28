@@ -120,6 +120,15 @@
   `MuxRoom.mls` (always 0; a channel's `mls` now comes from its
   requirements only, the old `mls` attribute and form field are not
   read). Store migrations 1->5 are kept (lane FR2).
+- Calls: a call from a contact added while this device was off the stream
+  (the roster changed on the server meanwhile) rings when the device comes
+  back during the ring, or is logged missed after it, with
+  `messages_from_strangers`/`calls_from_strangers` at 0. The catch-up's
+  first archive page came before the session's roster fetch answered,
+  and the propose was judged on the roster as stored, a stranger's: it
+  was dropped as `<Blocked>`, rang nowhere and logged nothing. A propose
+  the stored roster would turn away now waits for the fetch (at most
+  5 s), and the JMI messages after it wait behind it.
 - MUX Megolm channels: a device that never joined the MUX room itself (a
   member's second device) asks the room's own `<permissions/>` when the
   room lists a Megolm channel, once a stream and on a fresh stream, and

@@ -123,7 +123,13 @@
 # dropped before anything goes back: no <ringing/>, which would tell the
 # caller this device is online and its full JID, no <reject/>, no <Incoming>,
 # no missed-call row; it is told as message <Blocked> -from $bare -reason
-# stranger, as a message is. The setting is read at each propose.
+# stranger, as a message is. The setting is read at each propose. On a
+# fresh stream the roster is the one the session fetches: a propose the
+# stored roster would turn away -- from the catch-up's archive, which
+# answers first, or live -- waits for that fetch, at most ROSTER_WAIT_MS,
+# and every JMI message of a call not held here waits behind it, read
+# after it in order (AwaitRoster, Deferred). A contact added while this
+# device was off the stream rings; one still unknown is a stranger.
 #
 # Both sides:
 #   <- <jingle action=session-terminate> -> destroy media + pc
@@ -442,6 +448,20 @@ tacky::type tacky_calls {
     variable HeldProposes [dict create]
     variable HeldTimer ""
     typevariable HELD_PROPOSE_MS 3000
+    # From a fresh <Ready> until that session's roster fetch lands (roster
+    # <Changed> -action clear, or <Unavailable>), or ROSTER_WAIT_MS: the
+    # catch-up's archive pages (ObserveArchive) and the JMI messages of
+    # calls this device does not hold (OnMessage), kept in the order they
+    # came, {archive results more} | {message stanza}. The catch-up's
+    # first page comes before the roster's answer, and the stranger rule
+    # (HandleJmiPropose) read on the roster stored at the last session
+    # turned away a contact added while this device was off the stream
+    # (a call from them rang nowhere and logged nothing). Only in the full
+    # tier: the call tier has no stranger rule.
+    variable RosterPending 0
+    variable Deferred {}
+    variable DeferTimer ""
+    typevariable ROSTER_WAIT_MS 5000
 
     constructor args {
         $self configurelist $args
@@ -453,6 +473,10 @@ tacky::type tacky_calls {
         $client caps addFeature $::coin::NS_COIN
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
         $client bus subscribe $self <Closing> [mymethod OnClosing]
+        if {[$client has message]} {
+            $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
+            $client bus subscribe $self roster:<Unavailable> [mymethod ReleaseDeferred]
+        }
 
         foreach feature [calls_features [::tacky::media capabilities]] {
             $client caps addFeature $feature
@@ -2692,6 +2716,13 @@ tacky::type tacky_calls {
             set child [xsearch $stanza $action -ns $ns -get node]
             if {$child eq ""} continue
             set sid [xsearch $child -get @id]
+            # Behind the archive pages waiting for the roster (Deferred),
+            # in the order it came.
+            if {$RosterPending && ![dict exists $Calls $sid]
+                    && ([llength $Deferred] || [$self NeedsRoster $stanza])} {
+                lappend Deferred [list message $stanza]
+                return 1
+            }
             set from [xsearch $stanza -get @from]
             set to [xsearch $stanza -get @to]
             set myJid [$client cget -jid]
@@ -3101,6 +3132,10 @@ tacky::type tacky_calls {
     # proceed at the next page's head does not flash the call screen and a
     # <ringing/> to the caller.
     method ObserveArchive {results {more 0}} {
+        if {$RosterPending && ([llength $Deferred] || [$self PageNeedsRoster $results])} {
+            lappend Deferred [list archive $results $more]
+            return
+        }
         set myJid [$client cget -jid]
         if {$myJid eq ""} return
         set myBare [jid bare $myJid]
@@ -5012,6 +5047,70 @@ tacky::type tacky_calls {
         # The call tier measures the server's clock itself (the full
         # tier's message module does it at its own <Ready>).
         if {![$client has message]} { $self LearnCallTierOffset }
+        $self AwaitRoster
+    }
+
+    # Whether a JMI message's propose would be turned away as a stranger's
+    # on the roster as stored: only that waits for the session's fetch,
+    # and what comes after it waits behind it (Deferred), so that a
+    # retract or another device's answer is read after its propose.
+    method NeedsRoster {msg} {
+        if {[xsearch $msg propose -ns urn:xmpp:jingle-message:0 -get node] eq ""} { return 0 }
+        set from [xsearch $msg -get @from]
+        if {![jid valid $from] || [jid matches-bare $from [$client cget -jid]]} { return 0 }
+        expr {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked] && $blocked}
+    }
+
+    method PageNeedsRoster {results} {
+        foreach node $results {
+            set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
+            if {$fwd eq ""} continue
+            set msg [lindex [xsearch $fwd message] 0]
+            if {$msg eq "" || [xsearch $msg -get @type] eq "groupchat"} continue
+            if {[xsearch $msg propose -ns urn:xmpp:jingle-message:0 -get node] eq ""} continue
+            set msg [$client ingressAddresses $msg]
+            if {$msg ne "" && [$self NeedsRoster $msg]} { return 1 }
+        }
+        return 0
+    }
+
+    # A fresh stream's roster fetch (roster.tcl OnReady) is on its way:
+    # a propose that would judge a caller by the stored roster waits for
+    # it (Deferred). An anonymous account fetches none.
+    method AwaitRoster {} {
+        if {![$client has message]} return
+        if {![catch {$client anonymous} anon] && $anon} return
+        if {$DeferTimer ne ""} { tacky::clock after cancel $DeferTimer }
+        set RosterPending 1
+        set DeferTimer [tacky::clock after $ROSTER_WAIT_MS [mymethod ReleaseDeferred]]
+    }
+
+    method OnRosterChanged {args} {
+        if {[dict getdef $args -action ""] eq "clear"} { $self ReleaseDeferred }
+    }
+
+    # The roster is in (or will not come this session): what waited is
+    # read now, in its order.
+    method ReleaseDeferred {args} {
+        if {$DeferTimer ne ""} {
+            tacky::clock after cancel $DeferTimer
+            set DeferTimer ""
+        }
+        if {!$RosterPending} return
+        set RosterPending 0
+        set deferred $Deferred
+        set Deferred {}
+        foreach d $deferred {
+            set rest [lassign $d kind]
+            if {[catch {
+                switch -- $kind {
+                    archive { $self ObserveArchive {*}$rest }
+                    message { $self OnMessage {*}$rest }
+                }
+            } err]} {
+                jlog warn "calls: a JMI message held for the roster not read: $err"
+            }
+        }
     }
 
     method SendTerminate {sid peer reason {text ""}} {

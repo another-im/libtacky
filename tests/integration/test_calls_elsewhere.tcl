@@ -318,4 +318,158 @@ namespace eval ::test::calls_elsewhere_int {
                 set ::tacky_calls::RING_TIMEOUT_MS $ring
             }
         } -result {{{declined in other_device}} 0}
+
+    # Juliet with no device on the stream at all (the anotherim-slint
+    # Android lane, 2026-11-28: a propose sent while the callee was offline
+    # never became <Incoming> after it came back): the propose went to her
+    # bare JID with no resource to route it to, so the archive (and, where
+    # the server keeps one, offline storage) is the only place it is. Her
+    # next session either rings it, if the caller still rings, or logs it
+    # missed with notify <MissedCall>, if the caller gave up.
+    variable Missed {}
+    proc onMissed {argsL} {
+        variable Missed
+        lappend Missed [list [dict get $argsL -sid] [dict get $argsL -reason]]
+    }
+
+    proc julietOff {} {
+        variable JULIET
+        variable ROMEO
+        tacky account disable -acc $JULIET
+        waitUntil {![[tacky client $ROMEO] presence is_online -jid $::test::calls_elsewhere_int::JULIET]} 10000
+    }
+
+    proc julietOn {} {
+        variable JULIET
+        variable Missed {}
+        tacky listen -tag calls_offline notify <MissedCall> -acc $JULIET \
+            ::test::calls_elsewhere_int::onMissed
+        tacky account enable -acc $JULIET
+    }
+
+    set offline {
+        -constraints withServer
+        -setup { ::test::calls_elsewhere_int::setup }
+        -cleanup {
+            catch {tacky unlisten calls_offline}
+            ::test::calls_elsewhere_int::cleanup
+        }
+    }
+
+    test calls-elsewhere-int-callee-offline-rings-when-it-comes-back \
+        {Juliet offline on every device when Romeo calls; she connects while he still rings: her session rings the call (<Incoming>), and her decline reaches Romeo} \
+        {*}$offline -body {
+            variable ROMEO
+            variable JULIET
+            julietOff
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            settle 1500
+            julietOn
+            waitUntil {$::test::calls_elsewhere_int::IncomingSid eq $sid} 20000
+            tacky calls reject -acc $JULIET -sid $sid
+            waitUntil {![holds [tacky client $ROMEO] $sid]} 10000
+            list [holds [tacky client $JULIET] $sid] [rows [tacky client $JULIET] $ROMEO $sid]
+        } -result {0 {{declined in}}}
+
+    test calls-elsewhere-int-callee-offline-caller-gave-up-is-missed \
+        {Juliet offline on every device when Romeo calls and hangs up; her next session logs a missed call (row and notify <MissedCall> retracted), ringing nothing} \
+        {*}$offline -body {
+            variable ROMEO
+            variable JULIET
+            julietOff
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            settle 1500
+            tacky calls hangup -acc $ROMEO -sid $sid
+            settle 1000
+            julietOn
+            set j [tacky client $JULIET]
+            waitUntil {[llength [rows [tacky client $JULIET] $ROMEO $sid]]} 20000
+            waitUntil {[llength $::test::calls_elsewhere_int::Missed]} 5000
+            list [rows $j $ROMEO $sid] [holds $j $sid] \
+                [expr {$::test::calls_elsewhere_int::IncomingSid eq $sid}] \
+                $::test::calls_elsewhere_int::Missed
+        } -match glob -result [list {{missed in}} 0 0 "{* retracted}"]
+
+    test calls-elsewhere-int-callee-offline-past-the-ring-is-missed \
+        {Juliet offline longer than a ring; Romeo's call rang out unanswered: her next session logs it missed (the row; no notify <MissedCall> for history older than a ring), ringing nothing} \
+        {*}$offline -body {
+            variable ROMEO
+            variable JULIET
+            set ring $::tacky_calls::RING_TIMEOUT_MS
+            set ::tacky_calls::RING_TIMEOUT_MS 2000
+            try {
+                julietOff
+                set sid [tacky calls start -acc $ROMEO -to $JULIET]
+                waitUntil {![holds [tacky client $ROMEO] $sid]} 10000
+                settle 1500
+                julietOn
+                set j [tacky client $JULIET]
+                waitUntil {[llength [rows [tacky client $JULIET] $ROMEO $sid]]} 20000
+                # History, older than a ring: a row, no alert (ObserveArchive).
+                settle 1000
+                list [rows $j $ROMEO $sid] [holds $j $sid] \
+                    [expr {$::test::calls_elsewhere_int::IncomingSid eq $sid}] \
+                    [llength $::test::calls_elsewhere_int::Missed]
+            } finally {
+                set ::tacky_calls::RING_TIMEOUT_MS $ring
+            }
+        } -result {{{missed in}} 0 0 0}
+
+    # As a host runs it: strangers are not let ring (messages_from_strangers
+    # unset reads as 0, anotherim-js's default), so a propose read from the
+    # archive must find its caller in the roster.
+    proc api {cmd json} {
+        package require http
+        set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
+            ? $::env(XMPP_HTTP_PORT) : 5280}]
+        set tok [::http::geturl http://127.0.0.1:$port/api/$cmd \
+            -type application/json -query $json -timeout 20000]
+        try {
+            set code [::http::ncode $tok]
+            set body [::http::data $tok]
+        } finally {
+            ::http::cleanup $tok
+        }
+        if {$code != 200} { error "$cmd: HTTP $code: [string range $body 0 300]" }
+        return $body
+    }
+
+    test calls-elsewhere-int-callee-offline-a-contact-rings-with-strangers-off \
+        {strangers off, Romeo and Juliet mutual contacts: Juliet offline when Romeo calls, she connects while he still rings: her session rings the call} \
+        {*}$offline -body {
+            variable ROMEO
+            variable JULIET
+            server_befriend $ROMEO $JULIET
+            tacky setting set -key messages_from_strangers -value 0
+            julietOff
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            settle 1500
+            julietOn
+            waitUntil {$::test::calls_elsewhere_int::IncomingSid eq $sid} 20000
+            tacky calls reject -acc $JULIET -sid $sid
+            rows [tacky client $JULIET] $ROMEO $sid
+        } -result {{declined in}}
+
+    # A contact the server added while the callee was off the stream (the
+    # Slint lane's rig_call: ejabberd's add_rosteritem both ways, then the
+    # call): the roster the session fetches says so, and the archived
+    # propose read beside it must not be judged on the roster as it was.
+    test calls-elsewhere-int-callee-offline-a-contact-added-while-off-rings \
+        {strangers off; while Juliet is offline the server makes her and Romeo mutual contacts and Romeo calls; she connects while he still rings: her session rings the call} \
+        {*}$offline -constraints {withServer notProsody notMongoose notOpenfire} -body {
+            variable ROMEO
+            variable JULIET
+            server_unfriend $ROMEO $JULIET
+            tacky setting set -key messages_from_strangers -value 0
+            julietOff
+            foreach {u p} {juliet romeo romeo juliet} {
+                api add_rosteritem [format {{"localuser":"%s","localhost":"example.local","user":"%s","host":"example.local","nick":"%s","groups":[],"subs":"both"}} $u $p $p]
+            }
+            set sid [tacky calls start -acc $ROMEO -to $JULIET]
+            settle 1500
+            julietOn
+            waitUntil {$::test::calls_elsewhere_int::IncomingSid eq $sid} 20000
+            tacky calls reject -acc $JULIET -sid $sid
+            rows [tacky client $JULIET] $ROMEO $sid
+        } -result {{declined in}}
 }
