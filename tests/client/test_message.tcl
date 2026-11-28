@@ -106,6 +106,24 @@ proc msg_rows_beside_anchor {} {
 # Helper: the latest query of the account's own archive (no `to`).
 proc msg_last_account_query {} { tacky_account_query }
 
+# Helper: where the next connect's run starts, {PEEK_START WALK_AFTER}: the
+# link drops; the next session's peek starts AnchorMarginUs before its
+# anchor (the frontier a walk left, or the store's newest row once a
+# complete walk has cleared it), finds nothing new, and the walk's <after/>
+# is the id it walks on from. The walk is left unanswered.
+proc msg_next_walk_after {} {
+    $::_client conn fire_interrupted "connection reset"
+    msg_ready
+    set iq [msg_last_account_query]
+    set start ""
+    if {[mam_iq_has_rsm $iq before]} {
+        set start [mam_iq_field $iq start]
+        msg_mam_finish $iq {} false
+        set iq [msg_last_account_query]
+    }
+    list $start [mam_iq_rsm $iq after]
+}
+
 # Helper: extract the MAM queryid from the last written IQ
 proc mam_queryid {} {
     set written [$::_client conn get_written]
@@ -6275,6 +6293,7 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
 test message-muc-catchup-room-without-archive-places-no-hole {a room whose archive is refused as a service it does not have walks no further and places no hole} \
     {*}$msg_common \
     -body {
+        tacky_runs_listen
         msg_store [list \
             [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
                 from_jid room@muc.example.com/alice server_id old1 body old]]
@@ -6284,13 +6303,14 @@ test message-muc-catchup-room-without-archive-places-no-hole {a room whose archi
         set asked [msg_mam_query_count]
         msg_mam_fail [mam_iq_to room@muc.example.com] feature-not-implemented
         list [expr {[msg_mam_query_count] - $asked}] \
-            [expr {[$::_client message CatchupRun room@muc.example.com?join] ne ""}] \
+            [tacky_run_open room@muc.example.com?join] \
             [llength [$::_client message messagestore hole list room@muc.example.com?join]]
     } -result {0 0 0}
 
 test message-muc-catchup-unknown-id-after-a-peek-starts-from-the-archive-start {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
     {*}$msg_common \
     -body {
+        tacky_runs_listen
         msg_store [list \
             [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
                 from_jid room@muc.example.com/alice server_id gone body old]]
@@ -6304,7 +6324,7 @@ test message-muc-catchup-unknown-id-after-a-peek-starts-from-the-archive-start {
         msg_mam_fail [msg_room_walk_iq room@muc.example.com] item-not-found
         set again [msg_last_mam_iq]
         list [expr {[msg_mam_query_count] - $asked}] \
-            [expr {[$::_client message CatchupRun room@muc.example.com?join] ne ""}] \
+            [tacky_run_open room@muc.example.com?join] \
             [llength [$::_client message messagestore hole list room@muc.example.com?join]] \
             [mam_iq_has_rsm $again before] [mam_iq_has_rsm $again after] [expr {[mam_iq_field $again start] ne ""}]
     } -result {1 1 1 0 0 0}
@@ -12641,9 +12661,9 @@ test message-catchup-resume-mid-walk-continues-after-the-last-page {a resume mid
         set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
         msg_mam_finish $walk [msg_peek_rows $qid {
             {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] true
-        list $resumedAfter [$::_client message WalkFrontier get] \
+        list $resumedAfter [msg_next_walk_after] \
             [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
-    } -result {s1 {} {anchor one nine}}
+    } -result {s1 {2024-01-01T11:04:00Z s1} {anchor one nine}}
 
 test message-catchup-peek-answered-after-a-drop-is-dropped {the peek of a run a drop settled stores nothing when it answers under the next run} \
     {*}$msg_common -body {
@@ -12692,8 +12712,8 @@ test message-catchup-walk-reaching-the-peek-is-complete {a walk the server would
         tacky unlisten peekdone
         list [msg_mam_query_count] $::_events [$::_client message walkComplete] \
             [llength [$::_client message messagestore hole list alice@example.com]] \
-            [$::_client message WalkFrontier get]
-    } -result {3 {alice@example.com:1 :1} 1 0 {}}
+            [msg_next_walk_after]
+    } -result {3 {alice@example.com:1 :1} 1 0 {2024-01-01T11:00:00Z s0}}
 
 test message-catchup-short-walk-brackets-no-peek-chat {a walk that stops short below the peek brackets the chats it reached and leaves the peek's chats to their own holes} \
     {*}$msg_common -body {
@@ -12713,9 +12733,9 @@ test message-catchup-short-walk-brackets-no-peek-chat {a walk that stops short b
         tacky unlisten peekdone
         list $::_events [$::_client message messagestore hole list alice@example.com] \
             [llength [$::_client message messagestore hole list bob@example.com]] \
-            [lindex [$::_client message WalkFrontier get] 1]
+            [msg_next_walk_after]
     } -result [list {alice@example.com:1 bob@example.com:1 :2:repeating-last} \
-        [list [expr {[ParseTimestamp 2024-01-01T11:05:00Z] - 1}]] 1 b1]
+        [list [expr {[ParseTimestamp 2024-01-01T11:05:00Z] - 1}]] 1 {2024-01-01T10:25:00Z b1}]
 
 # Helper: the peek's result nodes of our own device: a message of ours to
 # $to with a body, or a bodyless one (a marker, a receipt) with none.
@@ -12801,9 +12821,9 @@ test message-catchup-peek-reaches-the-anchor-on-a-later-page {the peek's second 
             {s1 bob@example.com 2024-01-01T10:00:00Z one}}] false
         tacky unlisten peekdone
         list [msg_mam_query_count] $::_events [$::_client message walkComplete] \
-            [$::_client message WalkFrontier get] \
-            [llength [$::_client message messagestore hole list alice@example.com]]
-    } -result {2 {alice@example.com:1 bob@example.com:1 :2} 1 {} 0}
+            [llength [$::_client message messagestore hole list alice@example.com]] \
+            [msg_next_walk_after]
+    } -result {2 {alice@example.com:1 bob@example.com:1 :2} 1 0 {2024-01-01T11:25:00Z s1}}
 
 test message-muc-catchup-forward-stops-on-a-repeating-last {a room's forward walk whose archive answers the same last id again settles short with the reason and the bracket after the room's newest} \
     {*}$msg_common -body {
@@ -14042,13 +14062,12 @@ test message-catchup-peek-page-holes-and-frontier-are-one-commit \
             mock_rename ::tacky_message PlacePeekHoles.real PlacePeekHoles
         }
         set stored [llength [msg_store_latest alice@example.com 10]]
-        set frontier [lindex [$::_client message WalkFrontier get] 1]
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
-        list $stored $frontier [mam_iq_rsm [msg_last_mam_iq] after] \
+        list $stored [mam_iq_rsm [msg_last_mam_iq] after] \
             [llength [$::_client message messagestore hole list alice@example.com]]
-    } -result {1 s0 s0 0}
+    } -result {1 s0 0}
 
 # Helper: run $body while a second connection to the account's file holds
 # its write lock (a `storage export` beside the live connection), the
@@ -14105,7 +14124,6 @@ test message-catchup-busy-store-takes-the-page-back-and-walks-it-again \
             mock_rename ::tacky_messagestore store.real store
         }
         set kept [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
-        set frontier [lindex [$::_client message WalkFrontier get] 1]
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
@@ -14117,13 +14135,14 @@ test message-catchup-busy-store-takes-the-page-back-and-walks-it-again \
             {s2 alice@example.com 2024-01-01T11:02:00Z two}
             {s3 alice@example.com 2024-01-01T11:03:00Z three}
             {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] true
-        list $raised $err $kept $frontier $after \
+        list $raised $err $kept $after \
             [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
-    } -result {1 {database is locked} nine s0 s0 {anchor one two three nine}}
+    } -result {1 {database is locked} nine s0 {anchor one two three nine}}
 
 test message-catchup-frontier-walk-takes-back-the-anchors-bracket \
     {a run anchored at the frontier (a drop mid-walk) that completes takes back the bracket an earlier run left after the anchor the peek started from, as a run anchored there would} \
     {*}$msg_common -body {
+        tacky_runs_listen
         set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
         msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id s0 body anchor]]
         msg_store [list [msg_msg timestamp [expr {$t0 - 3600000000}] chat_jid bob@example.com \
@@ -14148,11 +14167,11 @@ test message-catchup-frontier-walk-takes-back-the-anchors-bracket \
         set cursor [mam_iq_rsm $walk2 after]
         set qid [xsearch $walk2 query -ns urn:xmpp:mam:2 -get @queryid]
         msg_mam_finish $walk2 [msg_peek_rows $qid {{b5 bob@example.com 2024-01-01T11:05:00Z five}}] true
-        list $cursor [$::_client message CatchupRun ""] \
+        list $cursor [tacky_run_open ""] \
             [$::_client message messagestore hole list alice@example.com] \
             [$::_client message messagestore hole list bob@example.com] \
-            [$::_client message WalkFrontier get]
-    } -result {b2 {} {} {} {}}
+            [msg_next_walk_after]
+    } -result {b2 0 {} {} {2024-01-01T11:00:00Z b2}}
 
 test message-catchup-short-run-brackets-at-its-top \
     {a run that stops short brackets every chat above the run's top, not at the chat's own newest below it; the next complete walk, anchored at the top, takes every bracket back} \
@@ -14183,8 +14202,8 @@ test message-catchup-short-run-brackets-at-its-top \
         list [expr {$short eq [list [list [expr {$top + 1}]] [list [expr {$top + 1}]]]}] $cursor \
             [llength [$::_client message messagestore hole list alice@example.com]] \
             [llength [$::_client message messagestore hole list bob@example.com]] \
-            [$::_client message WalkFrontier get]
-    } -result {1 a1 0 0 {}}
+            [msg_next_walk_after]
+    } -result {1 a1 0 0 {2024-01-01T09:57:00Z a1}}
 
 test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
     {a frontier left by a drop mid-walk is cleared by the next complete walk even when that run's peek errored; the connect after it anchors at the newest citizen} \
@@ -14209,25 +14228,41 @@ test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
         msg_mam_finish $walk2 [msg_peek_rows $qid {
             {s3 alice@example.com 2024-01-01T10:03:00Z three}
             {s5 alice@example.com 2024-01-01T11:05:00Z five}}] true
-        set frontier [$::_client message WalkFrontier get]
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
         # The anchor is the newest citizen, s5; the walk after a peek that
         # did not reach it goes on from s3, the newest row ReorderMarginUs
         # below it (StartWalk).
-        list $cursor2 $frontier [mam_iq_rsm [msg_last_mam_iq] after]
-    } -result {s2 {} s3}
+        list $cursor2 [mam_iq_rsm [msg_last_mam_iq] after]
+    } -result {s2 s3}
 
 test message-catchup-refused-frontier-is-rewritten-at-the-start \
-    {a stored frontier stamped above every stored row (its rows gone) is refused as the anchor and rewritten as the run's own, so live rows that later rise above it cannot make it the next run's anchor} \
+    {a frontier whose rows are gone is refused as the anchor and rewritten as the run's own, so a live row that later rises above it does not make the next run start after it} \
     {*}$msg_common -body {
         set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
         msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id s0 body anchor]]
-        $::_client message WalkFrontier set bob@example.com gone [expr {$t0 + 3600000000}]
+        # A walk the link cuts after a page of bob's: the frontier is his
+        # row. Then his chat is cleared: no row stands at the frontier.
         msg_ready
-        expr {[$::_client message WalkFrontier get] eq [list alice@example.com s0 $t0 $t0]}
-    } -result 1
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {{gone bob@example.com 2024-01-01T10:00:00Z later}}] false
+        $::_client conn fire_interrupted "connection reset"
+        tacky message clear_history -acc $::acc -chat bob@example.com
+        # The next connect walks from alice's row, the store's newest.
+        msg_ready
+        msg_peek_empty
+        set first [mam_iq_rsm [msg_last_mam_iq] after]
+        # A live row newer than all of it, and the link cut before that
+        # walk ends: the connect after it still walks from alice's row.
+        $::_client conn feed [j message -type chat -id l1 -from carol@example.com/pc {
+            j stanza-id -ns urn:xmpp:sid:0 -id live1 -by $::acc
+            j body -body "live"
+        }]
+        list $first [lindex [msg_next_walk_after] 1]
+    } -result {s0 s0}
 
 test message-catchup-refused-frontier-keeps-its-origin \
     {a refused frontier's origin (where the walks since the last complete one began proving the archive) is kept when it is rewritten, so the complete end still takes back the brackets those walks left (the review's L-RVL1)} \
@@ -14243,6 +14278,7 @@ test message-catchup-refused-frontier-keeps-its-origin \
 test message-room-peek-answered-after-a-leave-settles \
     {the answer to a room's peek after the room was left settles the room's bracket with nothing, rather than raise and leave the room syncing until the next stream} \
     {*}$msg_common -body {
+        tacky_runs_listen
         msg_room_with_cursor r1@muc.example.com c1
         msg_ready
         msg_catchup_finish {}
@@ -14251,9 +14287,8 @@ test message-room-peek-answered-after-a-leave-settles \
         $::_client emit muc <Left> -jid r1@muc.example.com
         set err [catch {msg_mam_finish $peek [list [mam_result id p1 from r1@muc.example.com/bob \
             type groupchat body new stamp 2024-01-01T11:00:00Z]] false} msg]
-        list $err [$::_client message CatchupRun r1@muc.example.com?join] \
-            [$::_client message Quiet r1@muc.example.com?join] [msg_room_walks]
-    } -result {0 {} 0 {}}
+        list $err [tacky_run_open r1@muc.example.com?join] [msg_room_walks]
+    } -result {0 0 {}}
 
 test message-room-peek-is-read-ahead-of-its-turn \
     {a room's peek (its newest page at the join, read before the room's walk brings the older rows) hands its OMEMO rows to the ratchet as the account's peek does, in mode peek} \
@@ -14401,6 +14436,7 @@ test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
 test message-room-walk-frontier-unknown-to-the-archive-starts-from-the-archive-start \
     {item-not-found on the id a room's walk continues after falls back to the archive's start, as the account's walk does} \
     {*}$msg_common -body {
+        tacky_runs_listen
         msg_room_with_cursor r1@muc.example.com c1
         msg_ready
         msg_catchup_finish {}
@@ -14412,7 +14448,7 @@ test message-room-walk-frontier-unknown-to-the-archive-starts-from-the-archive-s
         set again [msg_last_mam_iq]
         list [xsearch $again -get @to] [mam_iq_has_rsm $again after] \
             [expr {[mam_iq_field $again start] ne ""}] \
-            [expr {[$::_client message CatchupRun r1@muc.example.com?join] ne ""}]
+            [tacky_run_open r1@muc.example.com?join]
     } -result {r1@muc.example.com 0 0 1}
 
 # A room's newest row moderated (XEP-0425) or retracted: the archive
@@ -14424,6 +14460,7 @@ test message-room-walk-frontier-unknown-to-the-archive-starts-from-the-archive-s
 test message-room-walk-anchor-moderated-walks-after-the-row-before \
     {item-not-found on a room's newest stored id walks after the newest stored row half an hour or more below it, not from the archive's start} \
     {*}$msg_common -body {
+        tacky_runs_listen
         set t0 [expr {[clock scan 2024-01-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]
         msg_store [list \
             [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
@@ -14446,7 +14483,7 @@ test message-room-walk-anchor-moderated-walks-after-the-row-before \
             type groupchat body new stamp 2024-01-01T11:00:00Z]] true
         list $first [xsearch $again -get @to] [mam_iq_rsm $again after] \
             [expr {[mam_iq_field $again start] ne ""}] \
-            [expr {[$::_client message CatchupRun r1@muc.example.com?join] ne ""}] \
+            [tacky_run_open r1@muc.example.com?join] \
             [llength [$::_client message messagestore hole list r1@muc.example.com?join]]
     } -result {c1 r1@muc.example.com c0 0 0 0}
 
@@ -14475,6 +14512,7 @@ test message-room-walk-anchor-and-the-rows-before-unknown-starts-from-the-archiv
 test message-catchup-anchor-gone-walks-after-the-stored-row-before \
     {item-not-found on the account's anchor walks after the chat's stored row before it, sweeping from that row} \
     {*}$msg_common -body {
+        tacky_runs_listen
         set t1 [ParseTimestamp 2024-01-01T09:00:00Z]
         msg_store [list \
             [msg_msg timestamp [expr {$t1 - 3600000000}] chat_jid alice@example.com \
@@ -14493,7 +14531,7 @@ test message-catchup-anchor-gone-walks-after-the-stored-row-before \
         # The walk starts after s0, the newest row ReorderMarginUs below the
         # anchor (StartWalk); refused, the anchor is tried next.
         list $first [mam_iq_rsm $again after] [mam_iq_field $again start] \
-            [expr {[$::_client message CatchupRun ""] ne ""}] \
+            [tacky_run_open ""] \
             [expr {[msg_row {body one}] ne ""}]
     } -result {s0 gone {} 0 1}
 
@@ -14555,6 +14593,7 @@ test message-room-left-forgets-the-walk-frontier \
 test message-catchup-walk-row-under-a-peek-row-at-the-same-stamp \
     {two archived rows at one microsecond, the newer stored first by the peek's page and the older brought by the walk: the older is stored below it and the chat reads in the archive's order} \
     {*}$msg_common -body {
+        tacky_runs_listen
         msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
         msg_ready
         set peek [msg_last_mam_iq]
@@ -14575,9 +14614,9 @@ test message-catchup-walk-row-under-a-peek-row-at-the-same-stamp \
         # sweeps it).
         list [lmap m $rows {dict get $m content body}] \
             [lmap m $rows {expr {[dict get $m timestamp] - $t}}] \
-            [lmap m $rows {dict get $m server_id}] [$::_client message CatchupRun ""] \
+            [lmap m $rows {dict get $m server_id}] [tacky_run_open ""] \
             [$::_client message messagestore hole list alice@example.com]
-    } -result {{anchor older newer} {-7500000000 -1000 0} {s0 s1 s2} {} {}}
+    } -result {{anchor older newer} {-7500000000 -1000 0} {s0 s1 s2} 0 {}}
 
 # ---- an MDS fetch refused ----------------------------------------------------
 

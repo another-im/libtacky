@@ -663,3 +663,24 @@ proc tacky_room_query {room} {
     }
     return $found
 }
+
+# The catch-up runs a host sees: from tacky_runs_listen on, each
+# message <CatchupStarted> and <CatchupDone> by its -jid ("" for the
+# account's archive, a room's chat jid for its own).
+proc tacky_runs_listen {} {
+    catch {tacky unlisten tackyruns}
+    set ::_tackyRuns {}
+    tacky listen -tag tackyruns message <CatchupStarted> \
+        {apply {{ev} { lappend ::_tackyRuns [list started [dict get $ev -jid]] }}}
+    tacky listen -tag tackyruns message <CatchupDone> \
+        {apply {{ev} { lappend ::_tackyRuns [list done [dict get $ev -jid]] }}}
+}
+
+# 1 while a run of $jid's archive has started and not yet been told done.
+proc tacky_run_open {jid} {
+    set open 0
+    foreach e $::_tackyRuns {
+        if {[lindex $e 1] eq $jid} { set open [expr {[lindex $e 0] eq "started"}] }
+    }
+    return $open
+}
