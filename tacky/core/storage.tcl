@@ -1646,6 +1646,19 @@ proc ::tacky::core::storage::HasCodec {db} {
     expr {[$db eval {PRAGMA cipher_version}] ne ""}
 }
 
+# Whether this process's sqlite3 package carries the codec, asked of a
+# connection to nothing (HasCodec over :memory:). The web build's worker
+# links sqlite3 without it, so a store there can be opened only unkeyed.
+proc ::tacky::core::storage::CodecPresent {} {
+    set db [namespace current]::codecprobe
+    sqlite3 $db :memory:
+    try {
+        return [HasCodec $db]
+    } finally {
+        $db close
+    }
+}
+
 # The `PRAGMA <prefix>key = ...` statement for a raw key or a passphrase.
 # A raw key must be exactly 32 bytes: SQLCipher derives from any other
 # length as if it were a passphrase. An empty passphrase is no key at all

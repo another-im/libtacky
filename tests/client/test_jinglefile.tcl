@@ -708,6 +708,33 @@ test jinglefile-initiate-shape {the session-initiate carries the description and
         [expr {[xsearch $desc file hash -get body] eq [lindex [::ftt::sha sha-256 [::ftt::read_file $path]] 1]}]
 } -match glob -result {ft-* ft-* 0 initiator pic.png 50000 image/png 5000 abcd actpass 0 sha-256 1}
 
+# libtacky#39: a host keeps the bytes under a name of its own (the app's
+# shell writes "______.png" for a Cyrillic name); the direct offer, the
+# sender's row and the receiver's row carry the user's -name.
+test jinglefile-offer-keeps-a-unicode-name {send_file -name "\u0424\u043e\u0442\u043e.png" of a file kept as ______.png offers that name in the session-initiate, and both rows show it} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file ______.png 20000]
+    set tap $::tacky_tap_offers
+    set ::tacky_tap_offers 0
+    c message send_file -chat $::ftt::RBARE -path $path -name "\u0424\u043e\u0442\u043e.png"
+    ::ftt::pump
+    set sid [lindex [::ftt::sids c] 0]
+    mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
+    ::ftt::pump
+    set ::tacky_tap_offers $tap
+    ::ftt::accept_offer
+    set jg [lindex [::ftt::jingles c session-initiate] 0]
+    set offered [xsearch $jg content description file name -get body]
+    set catt [lindex [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] attachments] 0]
+    set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [expr {$offered eq "\u0424\u043e\u0442\u043e.png"}] \
+        [expr {[dict get $catt name] eq "\u0424\u043e\u0442\u043e.png"}] \
+        [expr {[dict get $datt name] eq "\u0424\u043e\u0442\u043e.png"}] \
+        [string first _ $offered]
+} -result {1 1 1 -1}
+
 test jinglefile-send-and-receive {a file crosses the data channel, both rows have it, the announcement goes out} \
     {*}$::ftt::common -body {
     ::ftt::contacts

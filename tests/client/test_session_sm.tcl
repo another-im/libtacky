@@ -908,6 +908,24 @@ test sm-nb-a-room-pm-written-while-down-is-held {a room private message written 
     list [string match *id='p2'* $w] [string match *id='m2'* $w] [rejoins_of [rig::notable]]
 } -result {0 1 a@muc.example.test/nurse}
 
+# FX's leftover of interop #52 (since 1.3.0): a room's line written while
+# no stream is up went first thing on the fresh stream, ahead of the
+# rejoin; it is held with the room's private messages now.
+test sm-is-a-room-line-written-while-down-is-held {a groupchat line to a room written while no stream is up waits for the room module on a fresh session; a chat message queued beside it goes} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    rig::wire
+    drop
+    tacky::xmpp::session::send $S [j message -type groupchat -to a@muc.example.test -id g2 { j body -body hi }]
+    tacky::xmpp::session::send $S [rig::msg m3]
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [string match *id='g2'* $w] [string match *id='m3'* $w] [rejoins_of [rig::notable]]
+} -result {0 1 a@muc.example.test}
+
 test sm-nb-a-resume-writes-the-room-pm {a resumed stream writes a room private message queued while down: the session is still in the room} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     rig::wire

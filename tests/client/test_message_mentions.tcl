@@ -167,8 +167,9 @@ test mentions-nick-in-text-counts-only-where-it-addresses-us \
             "@max look" "  Max: look" "max, look" "hey @Max!"
             "Privet, Max" "see https://example.com/max-bridge" "see https://social.example/@max"
             "www.example.com/@max" "mail max@example.com" "Maximum: no" "Max"
+            "xmpp:room@muc.example.com/max" "xmpp:max@example.com?message" "https://example.com/max-bridge @max"
         } { nick_addressed_in Max $body }
-    } -result {1 1 1 1 0 0 0 0 0 0 0}
+    } -result {1 1 1 1 0 0 0 0 0 0 0 0 0 1}
 
 # An "@nick" that is the start of a longer present nick written whole
 # names that occupant: the longest nick at the spot wins.
@@ -236,8 +237,13 @@ proc mn_join_room {room nick args} {
     array set o [list -occ occ-me -role participant \
         -features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}]
     array set o $args
-    $::_client conn configure -bound-jid user@test.example.com/res
-    $::_client conn fire_ready 0
+    # One stream for every room of the test: a second <Ready> is a fresh
+    # stream, and a room joined on the one before is no room we are in
+    # (muc LineGate joins it again before a line goes).
+    if {[catch {$::_client conn connected_since} up] || $up == 0} {
+        $::_client conn configure -bound-jid user@test.example.com/res
+        $::_client conn fire_ready 0
+    }
     $::_client muc join -jid $room -nick $nick
     foreach st [$::_client conn get_written] {
         if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $room

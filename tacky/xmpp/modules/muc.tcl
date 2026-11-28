@@ -427,8 +427,8 @@ tacky::type tacky_muc {
     # before the modules' <Ready>, so a send the host makes on it would
     # find the rooms as the old session left them, a room marked joined
     # by a stream gone and its private message written ahead of the
-    # rejoin. PmGate's asks in that gap wait
-    # in GateLater ({room onOk onFail} each) and are asked again once the
+    # rejoin. PmGate's and LineGate's asks in that gap wait in GateLater
+    # ({room onOk onFail gate ?replay?} each) and are asked again once the
     # stream has settled the rooms (FlushGateLater).
     variable LinkGap 0
     variable GateLater {}
@@ -747,26 +747,34 @@ tacky::type tacky_muc {
         }
     }
 
-    # The old session's private message through the message module's gate
-    # (message PmReplay): written once we are in the room, or its row
-    # failed not-in-room when we cannot be. One with no row of its own (a
-    # chat state) is written once we are in, or as it is.
+    # The old session's message held for the room, through the message
+    # module's gate (message PmReplay): a private message's (PmGate) or a
+    # groupchat line's (LineGate, as a replay: never written to a room
+    # that does not have us). Written once we are in the room, or its row
+    # failed not-in-room when we cannot be. A private one with no row of
+    # its own (a chat state) is written once we are in, or as it is; such
+    # a groupchat one once we are in, else dropped.
     method ReplayPm {room node} {
         if {[$client has message]
                 && ![catch {$client message PmReplay $node} took] && $took} return
         set w [list $client write $node]
-        if {[$self PmGate $room $w [list apply {{w args} { {*}$w }} $w]] ne "wait"} {
+        set go [list apply {{w args} { {*}$w }} $w]
+        if {[jid resource [xsearch $node -get @to]] eq ""} {
+            if {[$self LineGate $room $go {} 1] eq "go"} { {*}$w }
+            return
+        }
+        if {[$self PmGate $room $w $go] ne "wait"} {
             {*}$w
         }
     }
 
     # The room's held messages written (OnFreshStream): at its
-    # self-presence on this session, or when HeldSendMs passed without one
-    # (the room refuses then, and the rows fail as they did unheld). A
-    # private message goes through the gate either way (ReplayPm): at the
+    # self-presence on this session, or when HeldSendMs passed without
+    # one. Each goes through its gate either way (ReplayPm): at the
     # self-presence it is written at once, after the lapse it waits for
     # the join or fails with it, never written to a room that does not
-    # have us.
+    # have us -- a private message (PmGate) and, since 1.3.0, a groupchat
+    # line (LineGate) alike.
     method FlushHeldSends {room} {
         tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
         dict unset HeldSendTimers $room
@@ -774,57 +782,40 @@ tacky::type tacky_muc {
         set nodes $HeldSends($room)
         unset HeldSends($room)
         foreach node $nodes {
-            if {[jid resource [xsearch $node -get @to]] ne ""} {
-                $self ReplayPm $room $node
-            } else {
-                $client write $node
-            }
+            $self ReplayPm $room $node
         }
     }
 
     # The room will not have us (its join refused, given up unanswered, or
     # the room gone: not a stay of ours ending, which bookmarks rejoins):
-    # the old session's private messages held for its
-    # self-presence fail now, not-in-room with the refusal's words (message
-    # PmDropped), and leave the queue. The room's groupchat lines stay
-    # held.
+    # the old session's messages held for its self-presence -- private
+    # messages and, since 1.3.0, groupchat lines -- fail now, not-in-room
+    # with the refusal's words (message PmDropped), and leave the queue.
     method FailHeldPms {room text} {
         if {![info exists HeldSends($room)]} return
-        set keep {}
-        set pms {}
-        foreach node $HeldSends($room) {
-            if {[jid resource [xsearch $node -get @to]] eq ""} {
-                lappend keep $node
-            } else {
-                lappend pms $node
-            }
-        }
-        if {![llength $pms]} return
-        if {[llength $keep]} {
-            set HeldSends($room) $keep
-        } else {
-            unset HeldSends($room)
-            tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
-            dict unset HeldSendTimers $room
-        }
-        jlog inform "$room: [llength $pms] private message(s) of the old session not sent: $text"
+        set nodes $HeldSends($room)
+        unset HeldSends($room)
+        tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
+        dict unset HeldSendTimers $room
+        jlog inform "$room: [llength $nodes] message(s) of the old session not sent: $text"
         if {![$client has message]} return
-        foreach node $pms {
+        foreach node $nodes {
             if {[catch {$client message PmDropped $node $text} err]} {
-                jlog warn "$room: a held private message not failed: $err"
+                jlog warn "$room: a held message not failed: $err"
             }
         }
     }
 
     # A send of $oid made again (message PmHeld: a retry, RetryPending)
-    # takes the place of the old session's copy held for the room: one
-    # write per id, whichever path gets to the room first.
+    # takes the place of the old session's copy held for the room, a
+    # private message's or a groupchat line's: one write per id, whichever
+    # path gets to the room first.
     method TakeHeldPm {room oid} {
         if {$oid eq "" || [catch {jid norm [jid bare $room]} room]
                 || ![info exists HeldSends($room)]} return
         set keep {}
         foreach node $HeldSends($room) {
-            if {[jid resource [xsearch $node -get @to]] ne "" && [xsearch $node -get @id] eq $oid} continue
+            if {[xsearch $node -get @id] eq $oid} continue
             lappend keep $node
         }
         if {[llength $keep]} {
@@ -3041,7 +3032,7 @@ tacky::type tacky_muc {
         # Connected again, the rooms not settled yet (LinkGap): asked again
         # once they are.
         if {$LinkGap} {
-            lappend GateLater [list $roomJid $onOk $onFail]
+            lappend GateLater [list $roomJid $onOk $onFail PmGate]
             return wait
         }
         # A join answers its -command with its result: $onOk takes none.
@@ -3087,6 +3078,71 @@ tacky::type tacky_muc {
         return wait
     }
 
+    # A groupchat line of ours (message PmHeld, since 1.3.0): a room takes
+    # one only from an occupant, so a line goes once this client is in the
+    # room, never while a join of the room is out -- before, a line typed
+    # or retried then went at once and again from the fresh stream's hold
+    # (interop #52's leftover). Answered:
+    #   go      in the room on this stream, or no live stream (the
+    #           session queues it), or a MUX room or channel this module
+    #           has not joined (mux's own, replay or not), or a room
+    #           neither joined nor bookmarked here, or one we are
+    #           subscribed to over MUC/Sub (the room answers, as before)
+    #           unless $replay
+    #   wait    a join is out, or one is made now -- under the nick of a
+    #           stay marked joined from a stream gone, else the bookmark's
+    #           (never created: JoinIfExists) -- and $onOk is called once
+    #           we are in, $onFail with the join's refusal ("Disconnected"
+    #           when the stream went first)
+    #   refuse  we are on our way out of the room
+    #   absent  $replay (the old session's line, muc HeldSends) and no
+    #           join of the room here: it is not written unjoined
+    method LineGate {roomJid onOk onFail {replay 0}} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return go }
+        if {[catch {$client conn connected_since} since] || $since == 0} { return go }
+        if {$LinkGap} {
+            lappend GateLater [list $roomJid $onOk $onFail LineGate $replay]
+            return wait
+        }
+        set ok [list apply {{cmd args} { {*}$cmd }} $onOk]
+        if {![info exists Rooms($roomJid)]} {
+            # A MUX room or channel this module has no join of (mux joins
+            # natively; an MLS channel has no XEP-0045 face at all, mux-0
+            # 7.1): not ours to gate, written as before.
+            if {[$client has mux] && ![catch {$client mux ChannelOf $roomJid} ch] && $ch ne ""} {
+                return go
+            }
+            # A bookmarked room we are not in (its join refused before, a
+            # retry now): joined under the bookmark's nick first, as PmGate
+            # does. A MUC/Sub subscription posts without a join.
+            set bm ""
+            catch {set bm [$client bookmarks Row $roomJid]}
+            if {$bm eq "" || [dict get $bm nick] eq "" || [$self Subscribed $roomJid]} {
+                return [expr {$replay ? "absent" : "go"}]
+            }
+            jlog inform "$roomJid: joined to send a line (this client is not in the room)"
+            set pw [dict get $bm password]
+            set pw [expr {$pw ne "" ? [list -password $pw] : {}}]
+            $self JoinIfExists -jid $roomJid -nick [dict get $bm nick] {*}$pw \
+                -command $ok -onerror $onFail
+            return wait
+        }
+        set r $Rooms($roomJid)
+        if {[dict get $r leaving]} { return refuse }
+        if {[dict get $r joined] && [dict getdef $r stream -1] == $StreamSerial} {
+            return go
+        }
+        if {![dict get $r joined]} {
+            lappend JoinCallbacks($roomJid) [list $ok $onFail]
+            return wait
+        }
+        set pw [lindex [dict getdef $r enter {}] 0]
+        set pw [expr {$pw ne "" ? [list -password $pw] : {}}]
+        $self JoinIfExists -jid $roomJid -nick [dict get $r nick] {*}$pw \
+            -command $ok -onerror $onFail
+        return wait
+    }
+
     # The stream that came back said whether it resumed (OnResumed) or is
     # fresh (OnFreshStream): the gates asked in the gap are asked again at
     # idle, with StreamSerial telling the stays of this stream from those
@@ -3104,10 +3160,12 @@ tacky::type tacky_muc {
         set asks $GateLater
         set GateLater {}
         foreach ask $asks {
-            lassign $ask roomJid onOk onFail
-            switch -- [$self PmGate $roomJid $onOk $onFail] {
+            lassign $ask roomJid onOk onFail gate
+            if {$gate eq ""} { set gate PmGate }
+            switch -- [$self $gate $roomJid $onOk $onFail {*}[lrange $ask 4 end]] {
                 go { {*}$onOk }
-                refuse { {*}$onFail "You left this room" }
+                refuse { if {$onFail ne ""} { {*}$onFail "You left this room" } }
+                absent { if {$onFail ne ""} { {*}$onFail "You are not in this room" } }
             }
         }
     }
@@ -3120,7 +3178,7 @@ tacky::type tacky_muc {
         set asks $GateLater
         set GateLater {}
         foreach ask $asks {
-            catch {{*}[lindex $ask 2] "Disconnected"}
+            if {[lindex $ask 2] ne ""} { catch {{*}[lindex $ask 2] "Disconnected"} }
         }
     }
 

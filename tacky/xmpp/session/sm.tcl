@@ -917,9 +917,7 @@ proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}
         if {$tag eq "presence" && ![dict exists $attrs to]} continue
         if {$tag eq "iq" && [dict getdef $attrs type ""] in {get set}
                 && [dict exists $answered [dict getdef $attrs id ""]]} continue
-        if {$holdJoins && $tag eq "message" && ([RoomPm $node]
-                || ([dict getdef $attrs type ""] eq "groupchat"
-                    && [dict getdef $attrs to ""] ne "" && [string first / [dict get $attrs to]] < 0))} {
+        if {$holdJoins && $tag eq "message" && ([RoomPm $node] || [RoomLine $node])} {
             lappend roomSends $e
             continue
         }
@@ -959,23 +957,31 @@ proc ::tacky::xmpp::session::sm::RoomPm {node} {
 }
 
 # What the host queued while no stream was up ($pending, {node op} pairs),
-# on a fresh session of a client: its rooms' private messages (RoomPm) are
-# taken out and handed up with the rejoins, as FreshReplay's are, for the
-# room module to write once this session is in the room; the rest stays
-# queued: written while the link was down, it would go out first thing
-# on the new stream, ahead of the rejoin, and the room refuse it.
+# on a fresh session of a client: its rooms' private messages (RoomPm)
+# and, since 1.3.0, its rooms' lines (RoomLine) are taken out and handed
+# up with the rejoins, as FreshReplay's are, for the room module to write
+# once this session is in the room; the rest stays queued: written while
+# the link was down, it would go out first thing on the new stream,
+# ahead of the rejoin, and the room refuse it.
 # Returns {pending held}.
 proc ::tacky::xmpp::session::sm::HoldRoomPms {pending} {
     set keep {}
     set held {}
     foreach e $pending {
-        if {[RoomPm [lindex $e 0]]} {
+        if {[RoomPm [lindex $e 0]] || [RoomLine [lindex $e 0]]} {
             lappend held $e
         } else {
             lappend keep $e
         }
     }
     return [list $keep $held]
+}
+
+# Whether $node is a room's line: a groupchat message to a bare JID.
+proc ::tacky::xmpp::session::sm::RoomLine {node} {
+    set attrs [dict get $node attrs]
+    expr {[dict get $node tag] eq "message" && [dict getdef $attrs type ""] eq "groupchat"
+        && [dict getdef $attrs to ""] ne "" && [string first / [dict get $attrs to]] < 0}
 }
 
 # join for a directed available presence to room/nick carrying XEP-0045's

@@ -5678,6 +5678,174 @@ test muc-held-pm-goes-once-when-the-room-takes-us-late \
         list [muc_pm_writes room@muc.example.com/bob] [lindex [muc_pm_row room@muc.example.com/bob] 0]
     } -result {1 pending}
 
+# FX's leftover of interop #52 (since 1.3.0): a GROUPCHAT line the old
+# session wrote to an autojoin room, held by the fresh stream for the
+# rejoin, is gated as its private message is (muc LineGate): written once
+# at the 110, failed not-in-room with the room's words when the rejoin is
+# refused, never written to the room unjoined when the hold lapses.
+proc muc_held_line_setup {} {
+    c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+    muc_join room@muc.example.com me
+    c message send -chat room@muc.example.com?join -body "hello all"
+    set node [muc_line_sent room@muc.example.com]
+    c.conn clear
+    c.conn set_rejoins [list $node]
+    muc_stream_up 0
+    muc_room_there room@muc.example.com
+    return $node
+}
+proc muc_line_sent {room} {
+    set sent ""
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $room
+                && [xsearch $w -get @type] eq "groupchat"} { set sent $w }
+    }
+    return $sent
+}
+proc muc_line_writes {room} {
+    set n 0
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $room
+                && [xsearch $w -get @type] eq "groupchat"} { incr n }
+    }
+    return $n
+}
+
+test muc-held-line-of-an-autojoin-room-fails-when-the-rejoin-is-refused \
+    {the old session's groupchat line held for an autojoin room's rejoin fails not-in-room with the room's words when the room refuses the join, and is never written} \
+    {*}$muc_common \
+    -body {
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} {
+            if {[dict get $ev -jid] ne "room@muc.example.com?join"} return
+            lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] [dict getdef $ev -error ""]
+        }}}
+        tacky::clock freeze
+        muc_held_line_setup
+        set joins [muc_join_presences room@muc.example.com me]
+        muc_refuse_join room@muc.example.com me registration-required "Members only"
+        update
+        set row [muc_pm_row room@muc.example.com?join]
+        tacky::clock advance 31000
+        list $joins $row $::st [muc_line_writes room@muc.example.com]
+    } -result {1 {failed not-in-room} {failed not-in-room {Members only}} 0}
+
+test muc-held-line-goes-once-at-the-rejoin \
+    {the old session's groupchat line held for an autojoin room goes once at the rejoin's 110} \
+    {*}$muc_common \
+    -body {
+        muc_held_line_setup
+        set before [muc_line_writes room@muc.example.com]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list $before [muc_line_writes room@muc.example.com] [lindex [muc_pm_row room@muc.example.com?join] 0]
+    } -result {0 1 pending}
+
+test muc-held-line-retried-while-the-rejoin-is-out-is-written-once \
+    {the user's retry of the held groupchat line while bookmarks' rejoin is still out is not written then, and takes the held copy's place: one write at the 110} \
+    {*}$muc_common \
+    -body {
+        muc_held_line_setup
+        set id [dict get [lindex [c message messagestore rows room@muc.example.com?join] end] id]
+        c message retry -chat room@muc.example.com?join -id $id
+        update
+        set early [muc_line_writes room@muc.example.com]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list $early [muc_line_writes room@muc.example.com] [muc_join_presences room@muc.example.com me]
+    } -result {0 1 1}
+
+test muc-held-line-is-not-written-unjoined-when-the-hold-lapses \
+    {the old session's groupchat line held for an autojoin room is not written to the room when HeldSendMs passes with no self-presence: it waits for the join, and fails not-in-room when the join gets no answer} \
+    {*}$muc_common \
+    -body {
+        set oldMono $::tacky_muc::MonoCmd
+        set ::tacky_muc::MonoCmd {tacky::clock milliseconds}
+        try {
+            tacky::clock freeze
+            muc_held_line_setup
+            tacky::clock advance 31000
+            set at30 [list [muc_line_writes room@muc.example.com] [lindex [muc_pm_row room@muc.example.com?join] 0]]
+            tacky::clock advance 100000
+            list $at30 [muc_line_writes room@muc.example.com] [muc_pm_row room@muc.example.com?join]
+        } finally {
+            set ::tacky_muc::MonoCmd $oldMono
+        }
+    } -result {{0 pending} 0 {failed not-in-room}}
+
+test muc-held-line-goes-once-when-the-room-takes-us-late \
+    {the old session's groupchat line whose hold lapsed before the room answered goes once, at the 110} \
+    {*}$muc_common \
+    -body {
+        tacky::clock freeze
+        muc_held_line_setup
+        tacky::clock advance 31000
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        list [muc_line_writes room@muc.example.com] [lindex [muc_pm_row room@muc.example.com?join] 0]
+    } -result {1 pending}
+
+test muc-line-typed-while-the-join-is-out-waits-for-it \
+    {a groupchat line sent while our join of the room is out is written once the room has us, not before; one sent while the join is refused fails not-in-room with the room's words, unwritten} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        c muc join -jid room@muc.example.com -nick me
+        catch {muc_info_answer room@muc.example.com $::muc_features}
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "early"
+        update
+        set early [muc_line_writes room@muc.example.com]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        update
+        set in [muc_line_writes room@muc.example.com]
+        c muc join -jid other@muc.example.com -nick me
+        catch {muc_info_answer other@muc.example.com $::muc_features}
+        c.conn clear
+        c message send -chat other@muc.example.com?join -body "too early"
+        update
+        muc_refuse_join other@muc.example.com me registration-required "Members only"
+        update
+        list $early $in [muc_line_writes other@muc.example.com] [muc_pm_row other@muc.example.com?join]
+    } -result {0 1 0 {failed not-in-room}}
+
+# IS review: a MUX channel is mux's (its native join, no XEP-0045 face
+# for an MLS channel): muc LineGate never joins it nor holds its line,
+# and the old session's line held for it goes when the hold lapses.
+test muc-line-to-a-mux-channel-is-mux's \
+    {a line to a MUX channel muc has no join of goes at once, with no muc join, even bookmarked; the old session's line held for it on a fresh stream goes once when the hold lapses, its row not failed} \
+    {*}$muc_common \
+    -body {
+        set ch secure@mux.example.com
+        c mux KeepChannel $ch [dict create room proj@mux.example.com kind text requires {https://ns.another.im/mls/0}]
+        c bookmarks item -jid $ch -autojoin 1 -nick me
+        tacky::clock freeze
+        muc_stream_up 0
+        c.conn clear
+        c message send -chat $ch?join -body "to the channel"
+        update
+        set now [list [muc_line_writes $ch] [muc_join_presences $ch me]]
+        set node [muc_line_sent $ch]
+        c.conn clear
+        c.conn set_rejoins [list $node]
+        muc_stream_up 0
+        tacky::clock advance 31000
+        update
+        list $now [muc_line_writes $ch] [muc_join_presences $ch me] [lindex [muc_pm_row $ch?join] 0]
+    } -result {{1 0} 1 0 pending}
+
+test muc-line-to-a-joined-room-and-to-no-room-goes-at-once \
+    {a groupchat line to a room we are in goes at once, and one to a room with no join of ours goes as before (the room answers)} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        muc_join room@muc.example.com me
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "hi"
+        c message send -chat elsewhere@muc.example.com?join -body "hi"
+        list [muc_line_writes room@muc.example.com] [muc_line_writes elsewhere@muc.example.com]
+    } -result {1 1}
+
 # interop #52, comment 3512: the session's <State> connected reaches the
 # host before the modules hear the stream's <Ready>, so a send made on it
 # found the room still marked joined by the session gone, and its private

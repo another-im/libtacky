@@ -9962,8 +9962,8 @@ tacky::type tacky_message {
     # would be refused again on every retry and every reconnect, so the row
     # fails with fail_reason too-large instead of staying pending.
     method WriteOrFail {chatJid oid stanza} {
-        # A room's private message waits until this client is in the room
-        # (PmHeld).
+        # A room's private message, and since 1.3.0 a groupchat line, waits
+        # until this client is in the room (PmHeld).
         if {[$self PmHeld $chatJid $oid $stanza]} return
         # A silent row's every stanza carries the marker (SilentEl): the
         # first send's, a retry's, an upload's.
@@ -9996,25 +9996,41 @@ tacky::type tacky_message {
     # kept here, off the wire, until the room has us (PmIn, which writes
     # it) or will not (PmOut). 1 when it was kept or failed, 0 to write it.
     # A row sent again while it waits (RetryPending, FlushHeld) replaces
-    # the kept stanza and waits with it.
-    method PmHeld {chatJid oid stanza} {
-        if {[string first / $chatJid] < 0 || [IsRoomChatJid $chatJid]
-                || ![$client has muc]} { return 0 }
+    # the kept stanza and waits with it. Since 1.3.0 a groupchat line
+    # (ROOM?join) is kept the same way while a join of the room is out
+    # (muc LineGate): written once at the room's self-presence, failed
+    # not-in-room with the room's refusal; $replay (the old session's
+    # line, PmReplay) is never written to a room with no join of ours.
+    method PmHeld {chatJid oid stanza {replay 0}} {
+        if {![$client has muc]} { return 0 }
+        set line [IsRoomChatJid $chatJid]
+        if {$line} {
+            set room [regsub {\?join$} $chatJid {}]
+        } elseif {[string first / $chatJid] < 0} {
+            return 0
+        } else {
+            set room [jid bare $chatJid]
+        }
         if {[dict exists $PmPass $oid]} {
             dict unset PmPass $oid
             return 0
         }
         # The old session's copy held for the room (muc HeldSends) gives way
         # to this send: one write per id.
-        catch {$client muc TakeHeldPm [jid bare $chatJid] $oid}
+        catch {$client muc TakeHeldPm $room $oid}
         set waiting [dict exists $PmWaiting $oid]
         dict set PmWaiting $oid [list $chatJid $stanza]
         if {$waiting} {
             $self ClearWired $oid
             return 1
         }
-        set gate [$client muc PmGate [jid bare $chatJid] \
-            [mymethod PmIn $oid] [mymethod PmOut $oid]]
+        if {$line} {
+            set gate [$client muc LineGate $room \
+                [mymethod PmIn $oid] [mymethod PmOut $oid] $replay]
+        } else {
+            set gate [$client muc PmGate $room \
+                [mymethod PmIn $oid] [mymethod PmOut $oid]]
+        }
         switch -- $gate {
             go {
                 dict unset PmWaiting $oid
@@ -10023,6 +10039,12 @@ tacky::type tacky_message {
             refuse {
                 dict unset PmWaiting $oid
                 $self MarkOutgoingFailed $chatJid $oid not-in-room 0 "You left this room"
+                return 1
+            }
+            absent {
+                dict unset PmWaiting $oid
+                $self ClearWired $oid
+                $self MarkOutgoingFailed $chatJid $oid not-in-room 0 "You are not in this room"
                 return 1
             }
         }
@@ -10055,15 +10077,16 @@ tacky::type tacky_message {
     # PmHeld as a send of ours is, so it goes once we are in the room, or
     # its row fails not-in-room when we cannot be. 1 when it was taken
     # (written, kept or failed), 0 when no pending row of ours has its id
-    # (muc writes it then).
+    # (muc writes it then). Since 1.3.0 a groupchat line the same way
+    # (PmHeld's LineGate, as a replay).
     method PmReplay {node} {
         set oid [xsearch $node -get @id]
         if {$oid eq ""} { return 0 }
         set chats [$messagestore pendingChatsOf $oid]
         if {[llength $chats] != 1} { return 0 }
         set chatJid [lindex $chats 0]
-        if {[string first / $chatJid] < 0 || [IsRoomChatJid $chatJid]} { return 0 }
-        if {[$self PmHeld $chatJid $oid $node]} { return 1 }
+        if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} { return 0 }
+        if {[$self PmHeld $chatJid $oid $node 1]} { return 1 }
         $self MarkWired $oid
         $client write $node
         return 1
@@ -10080,7 +10103,7 @@ tacky::type tacky_message {
         set chats [$messagestore pendingChatsOf $oid]
         if {[llength $chats] != 1} return
         set chatJid [lindex $chats 0]
-        if {[string first / $chatJid] < 0 || [IsRoomChatJid $chatJid]} return
+        if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} return
         $self MarkOutgoingFailed $chatJid $oid not-in-room 0 $text
     }
 
