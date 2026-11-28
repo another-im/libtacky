@@ -26,6 +26,9 @@ the device.
 - A plaintext `<draft xmlns='https://ns.another.im/drafts/0'/>` item is no longer read
   (`ApplyDraftItem`; logged once a connection): the server could have
   written it.
+- Since 1.3.0 a draft is sealed again for a new own device only as the
+  chat's current draft here (§5), and a device the drafts are not sealed
+  to reads the node again a while later.
 
 ## 3. Wire format
 
@@ -104,6 +107,22 @@ Reader (`ApplyDraftItem`), on the read and on events:
 
 A retraction event clears that chat's draft locally; a purge or delete event
 clears every draft locally. Neither publishes anything.
+
+Sealing again for a new own device ([sealed-1.md §5.4](sealed-1.md#54-sealing-again-for-a-new-device),
+`chatsync.tcl:ResealDraft`): when a device of ours becomes a recipient (its
+key in and OMEMO encrypting to it: trusted, or taken by blind trust), each
+draft item on the node that lacks its key is published again under its own
+stamp, once per new device, only when it is the chat's current draft here:
+
+- a draft cleared here not older than the item, or an empty one, is left;
+- a draft newer here goes up in the item's place, under its own stamp;
+- once the copy is up, a change that crossed it is put right: a newer
+  draft here (another device's, applied meanwhile) goes up again, and a
+  draft cleared meanwhile, here or elsewhere, is retracted again.
+
+A device whose read found drafts sealed to other devices only reads the
+node again 10 s, 30 s, 2 and 10 min later, until they open, in case the
+copy's event never comes.
 
 ## 6. Business rules
 

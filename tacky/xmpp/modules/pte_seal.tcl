@@ -100,6 +100,12 @@
 #   device that left the recipients and comes back is sealed to again.
 #   Once the user has verified a device of ours, blind trust no longer
 #   covers the others: a new device is then sealed to only once trusted.
+#   A node's owner may hold the newer truth of an item (chatsync.tcl's
+#   drafts, kept per chat with their stamps): it declares a -current
+#   command, asked before an item goes up again (`check`: 1 to seal it
+#   again, 0 to leave it; the owner may put its own newer copy up instead)
+#   and told once the copy is up (`sealed`), so it can mend a change made
+#   while the pass ran (a newer edit or a clear the copy went over).
 #
 #   https://ns.another.im/drafts/1, the first <draft/> envelope (the same cipher,
 #   "https://ns.another.im/drafts/1" in the associated data, the signature and the key
@@ -170,8 +176,10 @@
 #   $client pte_seal publish $name          (the list $name to its node)
 #   $client pte_seal want $name             (a -lazy list read now, once a session)
 #   $client pte_seal nodeTs $name           (the newest stamp its node showed)
-#   $client pte_seal resealable $node $maxItems ?signer? ?recipients?
-#       (its items sealed again for a new recipient; `sync` declares its own)
+#   $client pte_seal resealable $node $maxItems ?signer? ?recipients? ?current?
+#       (its items sealed again for a new recipient; `sync` declares its own;
+#       current: {*}$current check $id $ts $text $itemNode -> 0|1 before,
+#       {*}$current sealed $id $ts once the copy is up)
 
 tacky::type tacky_pte_seal {
     option -client -readonly yes
@@ -650,8 +658,9 @@ tacky::type tacky_pte_seal {
     # sealed again, as they are, when an own device becomes a recipient;
     # read under $signer (openSealed's). The synced lists are declared by
     # `sync`, chatsync.tcl declares its nodes.
-    method resealable {node maxItems {signer usable} {recipients usable}} {
-        dict set Resealable $node [dict create max $maxItems signer $signer recipients $recipients]
+    method resealable {node maxItems {signer usable} {recipients usable} {current ""}} {
+        dict set Resealable $node [dict create max $maxItems signer $signer recipients $recipients \
+            current $current]
     }
 
     method OnResumed {args} {
@@ -800,6 +809,10 @@ tacky::type tacky_pte_seal {
         if {[catch {$self openSealed [list $node $id] $ts $sealed [dict get $spec signer]} text]} {
             return 0
         }
+        # The owner's word: what it no longer holds as current (cleared,
+        # or newer here) does not go up again.
+        set current [dict getdef $spec current ""]
+        if {$current ne "" && ![{*}$current check $id $ts $text $itemNode]} { return 0 }
         set h [$self OmemoHandle]
         set acc [$h account_jid]
         set recipients [$self SealRecipients $rule]
@@ -813,12 +826,16 @@ tacky::type tacky_pte_seal {
         set item [::xmpp::client::pte::wrap [jid bare $acc] $NS_SEALED1 \
             [::xmpp::client::pte_seal::seal [list $node $id] $ts $text $recipients $h $NS_SEALED1]]
         $client pubsub publishPrivate $node [j item -id $id { j #as-is $item }] \
-            [::xmpp::client::pte_seal::privateOptions [dict get $spec max]] [mymethod OnResealPublished $node]
+            [::xmpp::client::pte_seal::privateOptions [dict get $spec max]] \
+            [mymethod OnResealPublished $node $current $id $ts]
         return 1
     }
 
-    method OnResealPublished {node stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} return
+    method OnResealPublished {node current id ts stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} {
+            if {$current ne ""} { {*}$current sealed $id $ts }
+            return
+        }
         jlog inform "pte_seal: an item of $node could not be sealed again:\
             [::xmpp::client::pte_seal::errorCondition $stanza]"
     }
