@@ -120,11 +120,11 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,249 | 4,359 | 99.7 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,530 | 1,073 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 128,216 | 221,313 | 98.8 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,861 | 7,762 | -- |
-| **total** (without *everything else*) | Tcl 134,986 · C/C++ 25,860 · Rust 26,685 | | **187,531** | **265,754** | Tcl 98.8 % procs · Rust 98.6 % lines · C 97.2 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 128,518 | 222,392 | 96.6 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,861 | 7,809 | -- |
+| **total** (without *everything else*) | Tcl 135,288 · C/C++ 25,860 · Rust 26,685 | | **187,833** | **266,833** | Tcl 96.7 % procs · Rust 98.6 % lines · C 97.3 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-28 at commit `74d0534d`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-28 at commit `a5c12d68`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -163,13 +163,15 @@ On 1.3.0-rc3 (2026-11-24) the new suite test_tags (the workspaces list
 between two devices of one account, 3 cases) and test_chat_unread ran
 on one rig each: Prosody 4 passed, 0 failed; ejabberd 4, 0.
 
-On 1.3.0-rc7 (2026-11-28) test_mls, test_muc_rejoin, test_mucsub,
-test_file, test_muc_readers, test_flaky_send, test_chatstyle, test_tags,
+On 1.3.0-rc7 (2026-11-28, the re-cut with OMEMO MUX channels, built
+WITH_MLS=0) test_mls, test_muc_rejoin, test_mucsub, test_file,
+test_muc_readers, test_flaky_send, test_chatstyle, test_tags,
 test_profilestyle, test_mute_sync, test_catchup_rooms and test_identify
-ran on one rig each, with the OMEMO echo bot: Prosody 84 passed, 0
-failed, 16 skipped; ejabberd 99, 0, 1 skipped. test_mux_create (2 cases)
-and test_mux_mls_create (6) passed on ejabberd with the mux component of
-mux main c6ba356 (0.2.0-rc1's tree).
+ran on one rig each, with the OMEMO echo bot (test_mls skips: no
+tacky::mls): Prosody 77 passed, 0 failed, 23 skipped; ejabberd 92, 0, 8
+skipped. test_mux_create (2 cases) and test_mux_omemo (6 of 7, the s2s
+case skipped) passed on ejabberd with the mux component of 0.2.0-rc1's
+tree.
 
 On 1.3.0-rc6 (2026-11-27) test_mls, test_muc_rejoin, test_mucsub,
 test_file, test_muc_readers, test_flaky_send and test_chatstyle ran on
@@ -223,14 +225,14 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-187,531 lines of code, 265,754 lines of tests (32,916 of them integration suites), 14,333 test cases. Coverage: Tcl 98.8 % procs · Rust 98.6 % lines · C 97.2 % lines (`make coverage-all` on 2026-11-28 at commit `74d0534d`).
+187,833 lines of code, 266,833 lines of tests (33,203 of them integration suites), 14,359 test cases. Coverage: Tcl 96.7 % procs · Rust 98.6 % lines · C 97.3 % lines (`make coverage-all` on 2026-11-28 at commit `a5c12d68`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 323 | 10809 |
-| Tacky integration suites (tests/integration, need a server) | 119 | 692 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 323 | 10828 |
+| Tacky integration suites (tests/integration, need a server) | 120 | 699 |
 | Rust: tacky-core | 67 | 517 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 15 | 102 |
@@ -242,7 +244,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 32 | 1767 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
-| **total** | **661** | **14333** |
+| **total** | **662** | **14359** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last

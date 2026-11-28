@@ -99,6 +99,7 @@ resolve).
 | test_mute_sync.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_mux_create.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_mux_mls_create.tcl | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 |
+| test_mux_omemo.tcl | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 |
 | test_mux_subreq.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_oauth.tcl | 12 | 8 / 4 / 0 | 4 / 8 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | 12 / 0 / 0 |
 | test_omemo.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -142,7 +143,7 @@ resolve).
 | test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 | 4 / 0 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_webxdc.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| **total** | **692** | **452 / 51 / 189** | **481 / 14 / 197** | **392 / 120 / 180** | **393 / 121 / 178** | **494 / 0 / 198** |
+| **total** | **699** | **452 / 51 / 196** | **481 / 14 / 204** | **392 / 120 / 187** | **393 / 121 / 185** | **494 / 0 / 205** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -154,12 +155,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-11-28 at commit `74d0534d` by tests/servers/sharded.sh: Prosody 1 rig, ejabberd 1 rig.
+Measured on 2026-11-28 at commit `a5c12d68` by tests/servers/sharded.sh: Prosody 1 rig, ejabberd 1 rig.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 84 | 0 | 16 |
-| ejabberd | 99 | 0 | 1 |
+| Prosody | 77 | 0 | 23 |
+| ejabberd | 92 | 0 | 8 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -170,7 +171,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_file.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_identify.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_mls.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
+| test_mls.tcl | 0 / 0 / 7 (mlsBuilt 7) | 0 / 0 / 7 (mlsBuilt 7) |
 | test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 |
 | test_mucsub.tcl | 0 / 0 / 14 (notProsody 14) | 14 / 0 / 0 |
@@ -178,9 +179,16 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_profilestyle.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_tags.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 
-Skipped on every rig measured (1):
+Skipped on every rig measured (8):
 
 - `test_chatstyle.tcl` chatstyle-int-picture-travels (Prosody: personalStorageService; ejabberd: personalStorageService)
+- `test_mls.tcl` mls-int-a-device-away-during-the-enable-joins-from-the-archives (Prosody: mlsBuilt; ejabberd: mlsBuilt)
+- `test_mls.tcl` mls-int-a-device-that-left-and-came-back-is-added-again (Prosody: mlsBuilt; ejabberd: mlsBuilt)
+- `test_mls.tcl` mls-int-a-file-goes-up-encrypted-and-only-inside (Prosody: mlsBuilt; ejabberd: mlsBuilt)
+- `test_mls.tcl` mls-int-a-key-package-item-is-readable-by-a-non-contact (Prosody: mlsBuilt; ejabberd: mlsBuilt)
+- `test_mls.tcl` mls-int-a-new-device's-hello-is-answered-once (Prosody: mlsBuilt; ejabberd: mlsBuilt)
+- `test_mls.tcl` mls-int-enable-the-room-relays-the-commit-and-both-read (Prosody: mlsBuilt; ejabberd: mlsBuilt)
+- `test_mls.tcl` mls-int-the-member's-early-hello-takes-nobody-out-after-the-idle-time (Prosody: mlsBuilt; ejabberd: mlsBuilt)
 
 Failed in this run: none.
 <!-- /stats:rigs-measured -->

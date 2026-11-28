@@ -2,10 +2,19 @@
 
 ## Unreleased
 
-MUX channels are OMEMO channels (the user's ruling of 2026-11-28, the OM
-round): MLS and Megolm channels are off, every channel but a room's lobby
-is members-only, non-anonymous and end-to-end encrypted with OMEMO, and a
-voice call there binds its keys to the members' OMEMO identities.
+## 1.3.0-rc7 — 2026-11-28
+
+The 1.3 line's seventh release candidate: MUX channels are OMEMO
+channels (the user's ruling of 2026-11-28: MLS and Megolm channels off,
+every channel but a room's lobby members-only, non-anonymous and end to
+end encrypted with OMEMO, guests encrypted to), MUX voice channels end to
+end encrypted (pairwise frame keys bound to the members' OMEMO
+identities, pinned against a downgrade, "mute for me"), the API freeze
+clean-up (22 internal verbs and three dead fields gone), workspaces only
+the user makes, the account's own appearance, room mentions only when
+marked (issue #55), a PNG thumbnail for Dino (interop #66), and the fixes
+of the review rounds and of interop #39, #52 and #57. WITH_MLS is 0 by
+default.
 
 Host-visible
 - A MUX channel (a channel of a MUX room other than its lobby, known from
@@ -57,19 +66,6 @@ Host-visible
   when its JID is the one the room's channels pair with that participant's
   occupant id: another JID is `bad`, none known is `none`. In a lobby-like
   channel, and in a guest's own call, the code alone vouches, as before.
-
-## 1.3.0-rc7 — 2026-11-28
-
-The 1.3 line's seventh release candidate: MUX channels in Megolm (a
-channel as a Matrix room on the account's own gateway), MUX voice
-channels end to end encrypted outside MLS too (pairwise frame keys,
-pinned against a downgrade, "mute for me"), the API freeze clean-up (22
-internal verbs and three dead fields gone), workspaces only the user
-makes, the account's own appearance, room mentions only when marked
-(issue #55), a PNG thumbnail for Dino (interop #66), and the fixes of
-the review rounds and of interop #39, #52 and #57.
-
-Host-visible
 - A room message mentions us only when its sender marked it so
   (XEP-0372 reference, XEP-0513 mention) or it replies to a message of
   ours: our nick in the text no longer counts at all (the user's ruling
