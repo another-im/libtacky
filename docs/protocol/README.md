@@ -101,6 +101,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/mux/perm/0` | A MUX room's permissions: the catalogue, a member's own permissions, a channel's overwrites (module `mux`) | Implemented, client side (WIP) | v1.3.0 | the MUX service's docs/protocol/mux-perm-0.md |
 | `https://ns.another.im/mux/policy/0` | A MUX service's creation policy form, read by `mux services` | Implemented, client side (WIP) | v1.3.0 | the MUX service's docs/protocol/mux-policy-0.md |
 | `https://ns.another.im/mux/voice/0` | A MUX voice channel: its `#info` form, the `<join/>` token for its LiveKit SFU, the occupancy node `#participants`, `<state/>`, `<moderate/>`, `<leave/>`, the `<moved/>` notice, XEP-0482's `<voice/>` invite child and (since 1.3.0-rc7) the pairwise frame keys: `<key pub/>` in `<join/>` and the item, `<keys/>` (module `muxvoice`, groupcall's verbs on the channel) | Implemented, client side (WIP) | v1.3.0-beta6 | the MUX service's docs/protocol/mux-voice-0.md |
+| `https://ns.another.im/mux-voice-omemo/0` | A pairwise MUX voice call's X25519 key bound to its owner's OMEMO identity in a channel whose members see each other's JIDs: a signature by the OMEMO device sealed after each frame key, so a trusted OMEMO identity authenticates the call without the code; no element on the wire (an identifier inside the sealed key) | Implemented, client side (WIP) | v1.3.0 | [mux-voice-omemo-0.md](mux-voice-omemo-0.md) |
 
 ## Test-only
 

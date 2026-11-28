@@ -131,6 +131,9 @@
 #   $client muc OccupantFeatures $room $nick
 #     ;# {known {feature ...}} as the occupant's caps resolve, or unknown
 #     ;# (no caps named, not resolved, nobody under that nick)
+#   $client muc IsGuest $room $realBareJid
+#     ;# 1 when a MUX room marked them a guest (<guest xmlns='https://ns.another.im/mux/0'/>
+#     ;# in their item: presence, muc#admin lists), since the OM round
 #   $client muc IsHidden $room
 #   $client muc MemberList $room
 #     ;# {list L members {bareJid affiliation ...}}: who reads a private
@@ -177,6 +180,9 @@ tacky::type tacky_muc {
     # live traffic takes over while we are joined (the service stops the
     # events then).
     variable SubRooms -array {}
+    # roomJid -> {realBareJid 1 ..}: the members a MUX room marked as
+    # guests (NoteGuest).
+    variable Guests -array {}
     # room -> 1 while the disco#info SubRoom asked of it is unanswered, and
     # room -> the commands held for its answer (HoldForSubRoomInfo).
     variable SubInfoPending -array {}
@@ -523,6 +529,7 @@ tacky::type tacky_muc {
         foreach room [array names SubRooms] {
             dict set SubRooms($room) occupants {}
             dict set SubRooms($room) members {}
+            dict set SubRooms($room) memberList none
             dict set SubRooms($room) asked 0
             dict set SubRooms($room) info [dict create fetched 0 features {} name "" form {}]
         }
@@ -1593,8 +1600,8 @@ tacky::type tacky_muc {
             if {$changed} { $self EmitMembers $roomJid }
             return
         }
-        if {$home eq "Rooms" && [dict get $room joined]
-                && [dict get $room memberList] eq "none"} {
+        if {[dict getdef $room memberList none] eq "none"
+                && (($home eq "Rooms" && [dict get $room joined]) || [$self SubChannel $roomJid])} {
             $self FetchMembers $roomJid
         }
         set changed 0
@@ -1604,32 +1611,68 @@ tacky::type tacky_muc {
         if {$changed} { $self EmitMembers $roomJid }
     }
 
-    # The owner, admin and member lists, asked together (`members`).
+    # A MUX channel followed over MUC/Sub alone (SubRooms, not joined):
+    # its service answers a member's muc#admin lists in or out of the
+    # channel (the OM round's contract 3), so its readers are known for
+    # OMEMO without a join.
+    method SubChannel {roomJid} {
+        expr {[$self MembersHome $roomJid] eq "SubRooms" && [$client has mux]
+              && ![catch {$client mux IsOmemoChannel $roomJid} c] && $c}
+    }
+
+    # A MUX channel we write to with no XEP-0045 join (the native join's
+    # subscription alone: interop IO-2): followed as a MUC/Sub room, its
+    # disco#info asked (then its member lists, NoteRoomFeatures), or its
+    # lists asked again when it is followed already.
+    method FollowChannel {roomJid} {
+        if {[catch {jid norm $roomJid} roomJid]} return
+        if {[$self MembersHome $roomJid] eq ""} {
+            if {[info exists Hidden($roomJid)]} return
+            $self SubRoom $roomJid
+            return
+        }
+        $self FetchMembers $roomJid
+    }
+
+    # The owner, admin and member lists, asked together (`members`): of a
+    # room we are in, or of a MUX channel we follow over MUC/Sub alone.
     method FetchMembers {roomJid} {
-        if {[$self MembersHome $roomJid] ne "Rooms"} return
-        if {[dict get $Rooms($roomJid) memberList] eq "pending"} return
+        set home [$self MembersHome $roomJid]
+        if {$home ne "Rooms" && ![$self SubChannel $roomJid]} return
+        upvar 0 ${home}($roomJid) room
+        if {[dict getdef $room memberList none] eq "pending"} return
         set serial [incr MemberSerial]
-        dict set Rooms($roomJid) memberList pending
-        dict set Rooms($roomJid) memberSerial $serial
+        dict set room memberList pending
+        dict set room memberSerial $serial
         if {[catch {
             $self members -jid $roomJid -withrefused 1 \
                 -command [mymethod OnMembers $roomJid $serial] \
                 -onerror [mymethod OnMembersRefused $roomJid $serial]
         } err]} {
             jlog warn "$roomJid: the member list could not be asked: $err"
-            dict set Rooms($roomJid) memberList presence
+            dict set room memberList presence
         }
         $self EmitMembers $roomJid
     }
 
+    # The entry of $roomJid the member lists asked under $serial are for
+    # (Rooms or SubRooms), "" when it is gone or was asked again since.
+    method MembersAsked {roomJid serial} {
+        set home [$self MembersHome $roomJid]
+        if {$home eq ""} { return "" }
+        upvar 0 ${home}($roomJid) room
+        expr {[dict getdef $room memberSerial 0] == $serial ? $home : ""}
+    }
+
     method OnMembers {roomJid serial items {refused 0}} {
         # A reply to a join we have since left or redone.
-        if {![info exists Rooms($roomJid)]
-                || [dict get $Rooms($roomJid) memberSerial] != $serial} return
+        set home [$self MembersAsked $roomJid $serial]
+        if {$home eq ""} return
+        upvar 0 ${home}($roomJid) room
         foreach it $items {
             $self SetMember $roomJid [dict get $it jid] [dict get $it affiliation]
         }
-        dict set Rooms($roomJid) memberList [expr {$refused ? "partial" : "complete"}]
+        dict set room memberList [expr {$refused ? "partial" : "complete"}]
         if {$refused} {
             jlog inform "$roomJid: $refused of the 3 affiliation lists refused;\
                 members are also those its presences show"
@@ -1640,11 +1683,12 @@ tacky::type tacky_muc {
     # All three lists refused (a member may not see them in every room): the
     # members are those seen in the room, as in Conversations.
     method OnMembersRefused {roomJid serial text} {
-        if {![info exists Rooms($roomJid)]
-                || [dict get $Rooms($roomJid) memberSerial] != $serial} return
+        set home [$self MembersAsked $roomJid $serial]
+        if {$home eq ""} return
+        upvar 0 ${home}($roomJid) room
         jlog inform "$roomJid: the member list was refused ($text);\
             members are those its presences show"
-        dict set Rooms($roomJid) memberList presence
+        dict set room memberList presence
         $self EmitMembers $roomJid
     }
 
@@ -1764,7 +1808,7 @@ tacky::type tacky_muc {
             return
         }
         set tag [incr MembersSerial]
-        set MembersPending($tag) [dict create left 3 items {} error "" \
+        set MembersPending($tag) [dict create left 3 items {} error "" room $roomJid \
             command $opts(-command) onerror $opts(-onerror) \
             withrefused $opts(-withrefused)]
         foreach affil {owner admin member} {
@@ -1794,6 +1838,7 @@ tacky::type tacky_muc {
                         || $affil ni {owner admin member}} continue
                 dict lappend st items [dict create jid [jid norm [jid bare $jid_]] \
                     affiliation $affil nick [xsearch $it -get @nick]]
+                $self NoteGuest [dict get $st room] $jid_ [IsGuestItem $it]
             }
         }
         if {[dict get $st left] > 0} {
@@ -5367,6 +5412,7 @@ tacky::type tacky_muc {
             }
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
+        $self NoteGuestItem $roomJid $mucX
         $self MavStanza $roomJid $stanza
 
         # Our own occupant-id is stable across nick changes, so capture it
@@ -5479,6 +5525,7 @@ tacky::type tacky_muc {
             return
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
+        $self NoteGuestItem $roomJid $mucX
         if {!$known} {
             dict set HereSince($roomJid) $nick [tacky::clock microseconds]
         } elseif {[dict get $Rooms($roomJid) joined]
@@ -7033,6 +7080,50 @@ tacky::type tacky_muc {
     # The occupant_id kept here is the stanza's, vouched for or not; what
     # leaves the module passes Shown, which withholds it unless the room
     # vouches (TrustsOccupantId).
+    # -- guests of a MUX channel (the OM round's G2, 2026-11-28) -------------
+    #
+    # A MUX service marks a guest (an anonymous account, mux guests.tcl) in
+    # the item of its presence and of the muc#admin lists with
+    # <guest xmlns='https://ns.another.im/mux/0'/>; that marker alone makes
+    # a member a guest (a JID that looks anonymous does not). Kept per room
+    # by real bare JID (Guests), for omemo: a guest's device is encrypted to
+    # without the user's say, and named as a guest's.
+
+    proc IsGuestItem {item} {
+        expr {[llength [xsearch $item guest -ns https://ns.another.im/mux/0]] > 0}
+    }
+
+    method NoteGuestItem {roomJid mucX} {
+        set item [lindex [xsearch $mucX item] 0]
+        if {$item eq ""} return
+        $self NoteGuest $roomJid [xsearch $item -get @jid] [IsGuestItem $item]
+    }
+
+    method NoteGuest {roomJid real guest} {
+        if {$real eq "" || [catch {jid norm [jid bare $real]} real] || ![jid valid $real]} return
+        if {$guest} {
+            dict set Guests($roomJid) $real 1
+        } elseif {[info exists Guests($roomJid)]} {
+            dict unset Guests($roomJid) $real
+        }
+    }
+
+    # Whether the room marked $real a guest (NoteGuest).
+    method IsGuest {roomJid real} {
+        if {[catch {jid norm $roomJid} roomJid] || [catch {jid norm [jid bare $real]} real]} { return 0 }
+        expr {[info exists Guests($roomJid)] && [dict exists $Guests($roomJid) $real]}
+    }
+
+    # Whether a room we hold marked $real a guest (omemo Usable asks it
+    # for every device it weighs: only rooms that marked someone are read).
+    method IsGuestAnywhere {real} {
+        if {[catch {jid norm [jid bare $real]} real]} { return 0 }
+        foreach roomJid [array names Guests] {
+            if {[dict exists $Guests($roomJid) $real] && [$self MembersHome $roomJid] ne ""} { return 1 }
+        }
+        return 0
+    }
+
     method ParseItem {mucX nick stanza} {
         set role [xsearch $mucX item -get @role]
         set affiliation [xsearch $mucX item -get @affiliation]

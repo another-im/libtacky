@@ -583,8 +583,11 @@ tacky::type tacky_pubsub {
 
     method publishItem {node item fields command {live ""}} {
         # An anonymous account publishes nothing to its PEP, whatever asks
-        # (since 1.3.0-rc1): the server would keep it for the session.
-        if {![catch {$client anonymous} anon] && $anon} {
+        # (since 1.3.0-rc1): the server would keep it for the session. Its
+        # OMEMO device list and bundle alone go (since the OM round,
+        # 2026-11-28): a guest in a MUX channel, always encrypted, reads
+        # and writes there only with them.
+        if {![catch {$client anonymous} anon] && $anon && ![OmemoNode $node]} {
             $self Refuse $command not-allowed "An anonymous account publishes nothing"
             return
         }
@@ -599,6 +602,14 @@ tacky::type tacky_pubsub {
         }
         $self SendPublish $node $item $fields \
             [mymethod OnOptionsPublished $node $item $fields 0 $command $live]
+    }
+
+    # Whether $node is one of OMEMO's public nodes (either profile's
+    # device list or a bundle): what an anonymous account still publishes.
+    proc OmemoNode {node} {
+        expr {$node in {eu.siacs.conversations.axolotl.devicelist urn:xmpp:omemo:2:devices
+                        urn:xmpp:omemo:2:bundles}
+              || [string match eu.siacs.conversations.axolotl.bundles:* $node]}
     }
 
     method publishPrivate {node item fields command {live ""}} {

@@ -217,7 +217,7 @@
 # 26.09), else RFC 6120 SASL and the bind (ejabberd 26.09 offers SASL2 only
 # to a stream naming a user); never FAST (sasl.tcl). The server may well let
 # a guest publish to its PEP for the session (ejabberd purges it at logout);
-# the client publishes nothing: a host's call that would (push set_target,
+# the client publishes nothing but OMEMO's device list and bundle: a host's call that would (push set_target,
 # vcard set_nick, avatar publish, nick publish) is refused with errorcode
 # {TACKY ANONYMOUS} (tacky_client RefuseAnonymous), and pubsub refuses any
 # other publish to its PEP.
@@ -228,7 +228,9 @@
 # accounts.db, its client's store is a temporary file under a random key
 # deleted with the client (as the call tier's), and `remove` (the guest's
 # logout) forgets it all; a process that ends forgets it too. Its client
-# publishes no OMEMO device and encrypts nothing, reads no roster and no
+# publishes an OMEMO device for the session alone (its device list and
+# bundle, since the OM round of 2026-11-28: a MUX channel is always
+# encrypted) and encrypts nothing but a MUX channel's messages, reads no roster and no
 # bookmarks, walks no archive of the account and registers no push; the
 # nick is every room join's (muc join, mux join) when the host names
 # none, and every join of a MUX room (native, voice, or a channel joined

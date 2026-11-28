@@ -32,10 +32,11 @@ TACKY_DIR ?= .
 #                   error. WITH_LIVEKIT=1 WITH_MATRIXRTC=0 keeps the LiveKit
 #                   client (MUX voice channels) without Matrix calls.
 #   WITH_MLS        MLS (RFC 9420) for group chats (since 1.3.0): tacky-mls,
-#                   ext/mls. On by default since 1.3.0-rc1, in every build
-#                   (native, Android, iOS, Windows and the browser's, which
-#                   takes OpenMLS's `js` feature on wasm32): an MLS channel
-#                   of a MUX service is unreadable without it.
+#                   ext/mls. On by default from 1.3.0-rc1, off by default
+#                   since the OM round (2026-11-28: MUX channels are OMEMO
+#                   channels); WITH_MLS=1 builds it in every lane (native,
+#                   Android, iOS, Windows and the browser's, which takes
+#                   OpenMLS's `js` feature on wasm32).
 #
 # A protocol at 0 is not built at all: its crate is not compiled, its
 # binding not built (and its _build/ext/ directory removed, so nothing on
@@ -68,8 +69,10 @@ $(error WITH_OPENPGP=$(WITH_OPENPGP): 1 builds OpenPGP, 0 leaves it out)
 endif
 TACKY_CRYPTO_FEATURES := $(if $(filter 1,$(WITH_OPENPGP)),,--no-default-features --features capi)
 # MLS (RFC 9420) for group chats: tacky-mls over OpenMLS, ext/mls; on in
-# every build since 1.3.0-rc1 (WITH_MLS=0 leaves it out).
-WITH_MLS       ?= 1
+# every build from 1.3.0-rc1, off by default since the OM round
+# (2026-11-28, the user's ruling: MLS off for now, MUX channels are OMEMO
+# channels); WITH_MLS=1 builds it.
+WITH_MLS       ?= 0
 PROTOCOLS_KNOWN := omemo olm otr mtproto livekit matrixrtc mls
 $(foreach p,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC MLS,$(if $(filter-out 0 1,$(WITH_$(p))),\
     $(error WITH_$(p)=$(WITH_$(p)): 1 builds the protocol, 0 leaves it out)))

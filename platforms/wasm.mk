@@ -518,7 +518,7 @@ $(OUT_HDRS): $(TCL_LIB) $(NOTIFY)/tclemnotify.h $(WASM_BUILD)/protocols.stamp
 	  echo ' * protocols this browser build carries (protocols.mk), so a worker registers'; \
 	  echo ' * the Inits and links the archives of these and no others. */'; \
 	  echo '#ifndef TACKY_BUILD_H'; echo '#define TACKY_BUILD_H'; \
-	  $(foreach p,omemo olm otr mtproto livekit matrixrtc,echo '#define TACKY_BUILD_$(call proto-upper,$(p)) $(if $(filter $(p),$(WASM_PROTOCOLS)),1,0)';) \
+	  $(foreach p,omemo olm otr mtproto livekit matrixrtc mls,echo '#define TACKY_BUILD_$(call proto-upper,$(p)) $(if $(filter $(p),$(WASM_PROTOCOLS)),1,0)';) \
 	  echo '#define TACKY_BUILD_PROTOCOLS "$(WASM_PROTOCOLS)"'; echo '#endif'; } > $(@D)/tacky_build.h
 	touch $@
 

@@ -97,19 +97,28 @@ test anonymous-ready-tells-the-assigned-jid {at the server's bind, account <Read
         list $ready [$c cget -jid] $accs
     } -result {{{-acc example.com -jid 4f2a9c@example.com -full 4f2a9c@example.com/r1 -nick Guest -guest 1}} 4f2a9c@example.com/r1 example.com}
 
-test anonymous-session-reads-and-publishes-nothing-of-the-account {a ready anonymous session asks for no roster, no bookmarks, no archive of the account and no read positions, registers no push and publishes no OMEMO device (nor any key), and its OMEMO is off for every chat} \
+test anonymous-session-reads-and-publishes-nothing-of-the-account {a ready anonymous session asks for no roster, no bookmarks, no archive of the account and no read positions, registers no push, publishes nothing to its PEP but its OMEMO device list and bundle (since 1.3.0, the OM round: a MUX channel is always encrypted), and its OMEMO is off for every chat but a MUX channel} \
     {*}$guest_env -body {
         set c [guest_up]
         update
         set ns [written_ns $c]
         set bad {}
         foreach n {jabber:iq:roster urn:xmpp:bookmarks:1 storage:bookmarks jabber:iq:private urn:xmpp:mam:2
-                   urn:xmpp:push:0 urn:xmpp:mds:displayed:0 eu.siacs.conversations.axolotl urn:xmpp:omemo:2
-                   http://jabber.org/protocol/pubsub} {
+                   urn:xmpp:push:0 urn:xmpp:mds:displayed:0} {
             if {$n in $ns} { lappend bad $n }
         }
-        list $bad [$c omemo IsEnabled friend@example.org] [$c omemo IsEnabled room@conference.example.com]
-    } -result {{} 0 0}
+        set published {}
+        foreach st [$c.conn get_written] {
+            foreach node [xsearch $st pubsub publish -gather @node] {
+                if {![string match urn:xmpp:omemo:2:* $node] && ![string match eu.siacs.conversations.axolotl.* $node]} {
+                    lappend published $node
+                }
+            }
+        }
+        $c mux KeepChannel team.dev@mux.example.com [dict create room team@mux.example.com kind text]
+        list $bad $published [$c omemo IsEnabled friend@example.org] [$c omemo IsEnabled room@conference.example.com] \
+            [$c omemo IsEnabled team.dev@mux.example.com] [$c omemo IsEnabled team@mux.example.com]
+    } -result {{} {} 0 0 1 0}
 
 test anonymous-room-joins-take-the-nick {a muc join that names no nick goes in under the anonymous account's, one that names a nick under that; setting the nick moves the next join} \
     {*}$guest_env -body {

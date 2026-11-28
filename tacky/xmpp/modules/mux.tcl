@@ -151,6 +151,9 @@ if 0 {
         $client mux JoinedRoom $room        -> {nick N occupant_id ID} of our
             native join this session, {} for none
         $client mux RoomOf $jid             -> the room a channel belongs to
+        $client mux IsOmemoChannel $jid     -> 1 for a known channel that is
+            not the lobby and has no requirements: an OMEMO channel (omemo
+            keeps it encrypted, no switch; since the OM round, 2026-11-28)
         $client mux KeepChannel $jid $ch    -> a channel's {room R kind K}
             kept (muxvoice, from a voice channel's disco#info)
         $client mux MegolmOf M / MegolmRooms / MegolmInviter FROM /
@@ -951,6 +954,20 @@ tacky::type tacky_mux {
         expr {$c ne "" && [llength [dict getdef $c requires {}]] > 0}
     }
 
+    # Whether $jid is a MUX channel that is an OMEMO channel (the OM
+    # round's ruling, 2026-11-28): a channel of a room as learnt
+    # (ChannelOf: its disco#info, the room's space node), not the room's
+    # own JID (the lobby, semi-anonymous and in the clear), with no
+    # requirements (an MLS or Megolm channel of a service not yet
+    # migrated has no XEP-0045 face). Its chat is always encrypted
+    # (omemo IsRoomEnabled): no switch, and never a send in the clear.
+    method IsOmemoChannel {jid} {
+        if {[catch {jid norm [jid bare [regsub {\?join$} $jid ""]]} jid]} { return 0 }
+        set c [$self ChannelOf $jid]
+        if {$c eq "" || [dict get $c room] eq $jid} { return 0 }
+        expr {![llength [dict getdef $c requires {}]]}
+    }
+
     method IsMuxRoom {room} {
         if {[catch {jid norm $room} room]} { return 0 }
         set c [$self ChannelOf $room]
@@ -990,15 +1007,19 @@ tacky::type tacky_mux {
         set jid [dict get $c jid]
         set keep [$self ChannelOf $jid]
         if {$keep ne "" && [dict get $keep room] ne $room} { set keep "" }
-        if {$keep eq "" && [dict get $c kind] ne "voice" && ![llength [dict get $c requires]]
-                && [dict get $c category] eq ""} {
-            return
-        }
+        # Every channel is kept (since the OM round, 2026-11-28): a text
+        # channel known from the node is an OMEMO channel before its first
+        # join (IsOmemoChannel), so nothing written to it before goes in the
+        # clear.
         if {$keep eq ""} { set keep [dict create room $room kind [dict get $c kind]] }
         if {[dict get $c kind] eq "voice"} { dict set keep kind voice }
         if {[llength [dict get $c requires]]} {
             dict set keep requires [dict get $c requires]
-            if {[dict get $c mls]} { dict set keep mls 1 }
+            if {[dict get $c mls]} { dict set keep mls 1 } else { dict unset keep mls }
+        } else {
+            # Requirements the service dropped (its MLS and Megolm channels
+            # migrated to OMEMO ones) go here too.
+            set keep [dict remove $keep requires mls]
         }
         # A Megolm channel's Matrix room, as the room's own node names it
         # (since 1.3.0-rc7; Missing and the Megolm joins read it).
@@ -1189,6 +1210,7 @@ tacky::type tacky_mux {
         # What a client needs to join it (since 1.3.0-rc1, mux-0 7.1):
         # feature vars, https://ns.another.im/mls/1 for an MLS text
         # channel (refused on a public channel).
+        OffRequirements create_channel [dict get $o -requires]
         if {[llength [dict get $o -requires]]} { lappend values requires [dict get $o -requires] }
         set form [Submit ${NS}#channelconfig $values]
         $self Ask set $room [j create-channel -ns $NS { j #as-is $form }] \
@@ -1198,6 +1220,19 @@ tacky::type tacky_mux {
                 jid-malformed "A channel's address is letters a-z, digits, _ and -"
                 forbidden "We may not manage this room's channels"
             }
+    }
+
+    # MLS and Megolm channels are off (the OM round's ruling, 2026-11-28:
+    # every channel but the lobby is an OMEMO one): a -requires naming
+    # either is refused before anything is sent. The modules stay, for a
+    # channel a service has not migrated yet.
+    proc OffRequirements {verb req} {
+        foreach f $req {
+            if {$f in [list $::tacky::mux::NS_MLS $::tacky::mux::NS_MM]} {
+                return -code error -errorcode {TACKY MUX ENCRYPTION_OFF} \
+                    "mux $verb: MLS and Megolm channels are off; a channel is end-to-end encrypted with OMEMO"
+            }
+        }
     }
 
     method update_room {args} {
@@ -1238,6 +1273,7 @@ tacky::type tacky_mux {
         # XEP-0045 occupant out (MLS turned on), an empty list ends them.
         if {[dict exists $args -requires]} {
             set req [dict get $o -requires]
+            OffRequirements update_channel $req
             lappend values requires [expr {[llength $req] ? $req : [list ""]}]
         }
         # Whether members' verified devices may hand each other the

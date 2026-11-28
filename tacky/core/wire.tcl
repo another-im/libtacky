@@ -304,8 +304,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         tune        {active bool length int rating int received int}
         location    {active bool lat double lon double accuracy double timestamp int received int}
         omemo_trust {device int active bool profiles list downgrade bool first_seen int last_active int resource_seen int verified bool}
-        omemo_room_status {eligible bool enabled bool offered bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}} unreachable_sent bool}
-        omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool}
+        omemo_room_status {eligible bool enabled bool offered bool channel bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}} unreachable_sent bool}
+        omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool guest bool}
         muc_person  {present bool self bool caps {dict {kick bool ban bool make_moderator bool revoke_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool make_member bool make_admin bool make_owner bool unsubscribe bool}} keys omemo_member_keys hats {list hat} also list subscribed bool sender bool left int}
         omemo_own_device {device int this bool lists list bundles list last_active int resource_seen int}
         omemo_chat_state {enabled bool explicit bool profiles {list string} legacy_jids {list string}}
@@ -586,7 +586,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/participants  {list {dict {audio bool video bool preparing bool}}}
         groupcall/list          {list {dict {hosted bool count int video bool preview {dict {}} focus {dict {}}}}}
         groupcall/in_call       bool
-        groupcall/get           {list {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}}
+        groupcall/get           {list {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}}
         caps/server_features    list
         caps/server_identities  {list {dict {}}}
         author/get              {dict {}}
@@ -846,7 +846,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}
-        groupcall/<State>       {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}
+        groupcall/<State>       {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}
         groupcall/<Started>     {dict {focus {dict {}}}}
         groupcall/<Joined>      {dict {focus {dict {}}}}
         groupcall/<AudioLevels> {dict {self double levels {list {dict {level double}}}}}

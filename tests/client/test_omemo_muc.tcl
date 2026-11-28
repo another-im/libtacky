@@ -27,6 +27,7 @@ namespace eval ::t {
     # The room's affiliation lists: {jid affiliation ...}; `refuse` answers
     # every list forbidden.
     variable MEMBERS {}
+    variable GUESTS {}
     variable refuse 0
     # The room's service's identities (answerService), or silent.
     variable SERVICE {conference text}
@@ -82,7 +83,12 @@ proc ::t::answerAdmin {} {
         c conn feed [j iq -type result -id $id -from $ROOM {
             j query -ns http://jabber.org/protocol/muc#admin {
                 foreach {jid affil} $MEMBERS {
-                    if {$affil eq $want} { j item -affiliation $affil -jid $jid }
+                    if {$affil ne $want} continue
+                    if {$jid in $::t::GUESTS} {
+                        j item -affiliation $affil -jid $jid { j guest -ns https://ns.another.im/mux/0 }
+                    } else {
+                        j item -affiliation $affil -jid $jid
+                    }
                 }
             }
         }]
@@ -299,6 +305,7 @@ set ::t::common [tacky_env \
         omemo_fake_server create srv
         omemo_client_probe create probe -client c
         set ::t::MEMBERS {}
+        set ::t::GUESTS {}
         set ::t::refuse 0
         set ::t::SERVICE {conference text}
         set ::t::hold 0
@@ -343,6 +350,264 @@ proc ::t::leave {} {
     c conn feed [presence juliet $JFULL owner occ-juliet 1 unavailable]
     settle
 }
+
+# -- MUX channels (the OM round, 2026-11-28) ----------------------------------
+
+# Join ROOM as a MUX channel of the room LOBBY (its disco#info naming the
+# MUX feature and its #channel form), with FEATURES beside; LOBBY ROOM
+# itself makes it the room's lobby.
+proc ::t::joinChannel {features occupants {lobby lab-r@chat.capulet.lit}} {
+    variable ROOM; variable JFULL
+    c muc join -jid $ROOM -nick juliet
+    set q ""
+    foreach st [c conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $ROOM
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    c conn feed [j iq -type result -from $ROOM -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Lab
+            foreach f [list https://ns.another.im/mux/0 {*}$features] { j feature -var $f }
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
+                j field -var room { j value -body $lobby }
+                j field -var kind { j value -body text }
+            }
+        }
+    }]
+    foreach o $occupants {
+        lassign $o nick real affil occ
+        c conn feed [presence $nick $real $affil $occ]
+    }
+    c conn feed [presence juliet $JFULL owner occ-juliet 1]
+    settle
+}
+
+proc ::t::channelRoom {{features ""}} {
+    variable ROMEO; variable MERC; variable PRIVATE; variable JBARE
+    if {$features eq ""} { set features $PRIVATE }
+    up
+    device $ROMEO 11; device $MERC 21
+    publish $ROMEO v2 {11}
+    publish $MERC v2 {21}
+    set ::t::MEMBERS [list $JBARE owner $ROMEO member $MERC member]
+    joinChannel $features [list [list romeo $ROMEO/garden member occ-romeo]]
+}
+
+test omemo-muc-mux-channel-is-always-encrypted {a MUX channel is an OMEMO room with no switch: on, refused when switched off, told as a channel} \
+    {*}$::t::common -body {
+        ::t::channelRoom
+        set st [c omemo room_status -jid $::t::ROOM]
+        set r [catch {c omemo set_enabled -jid $::t::ROOM -value 0} err opts]
+        set on [c omemo set_enabled -jid $::t::ROOM -value 1]
+        list [dict get $st channel] [dict get $st enabled] [dict get $st offered] \
+            [c omemo is_enabled -jid $::t::ROOM] $r [lrange [dict get $opts -errorcode] 0 1] $on \
+            [dict get [c omemo chat_state -jid $::t::ROOM] reason] \
+            [llength [xsearch [::t::say "to the channel"] encrypted]]
+    } -result {1 1 0 1 1 {OMEMO CHANNEL_ENCRYPTED} 1 channel 1}
+
+test omemo-muc-mux-channel-ignores-an-old-off-switch {a channel switched off before it was known as one (a setting kept, or synced from another device) is encrypted all the same} \
+    {*}$::t::common -body {
+        c setting set -key omemo.enabled.$::t::ROOM -value 0
+        ::t::channelRoom
+        set s [::t::say "still sealed"]
+        list [c omemo is_enabled -jid $::t::ROOM] [llength [xsearch $s encrypted]] \
+            [expr {[xsearch $s body -get body] eq "still sealed"}]
+    } -result {1 1 0}
+
+test omemo-muc-mux-channel-of-an-open-service-fails-closed {a channel its service does not make private (a service not yet migrated) fails its send rather than writing it in the clear} \
+    {*}$::t::common -body {
+        ::t::channelRoom {http://jabber.org/protocol/muc muc_open muc_semianonymous}
+        set s [::t::say "never plain"]
+        set row [lindex [::t::rows] end]
+        list [c omemo is_enabled -jid $::t::ROOM] $s [dict get $row server_status] [dict get $row fail_reason]
+    } -result {1 {} failed encrypt}
+
+test omemo-muc-mux-channel-not-yet-known-waits {a send to a channel known from its room's node, before its disco#info said who reads it, waits instead of going in the clear} \
+    {*}$::t::common -body {
+        ::t::up
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text]
+        c message send -chat $::t::ROOM?join -body "early"
+        ::t::settle
+        set row [lindex [::t::rows] end]
+        list [c omemo is_enabled -jid $::t::ROOM] [llength [::t::sent]] [dict get $row encryption] \
+            [expr {[dict get $row server_status] ne "failed"}] \
+            [dict get [c omemo room_status -jid $::t::ROOM] reasons]
+    } -result {1 0 omemo 1 unknown}
+
+test omemo-muc-mux-lobby-stays-in-the-clear {a MUX room's lobby (its own JID) is no channel: semi-anonymous, in the clear, switch refused as for any open room} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::joinChannel {http://jabber.org/protocol/muc muc_open muc_semianonymous} {} $::t::ROOM
+        set s [::t::say "hello lobby"]
+        list [c omemo is_enabled -jid $::t::ROOM] [dict get [c omemo room_status -jid $::t::ROOM] channel] \
+            [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {0 0 0 {hello lobby}}
+
+test omemo-muc-mux-channel-member-without-keys-is-left-out {a channel member with no OMEMO device (a guest without a bundle) is left out and named, the others get the send, as in any OMEMO room} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11
+        ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member 1234567890123456@guest.capulet.lit member]
+        ::t::joinChannel $::t::PRIVATE {}
+        set s [::t::say "hi guest"]
+        list [llength [xsearch $s encrypted]] [dict get [lindex [::t::rows] end] omemo_left_out] \
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+    } -result {1 1234567890123456@guest.capulet.lit {{jid 1234567890123456@guest.capulet.lit reason no_devices}}}
+
+test omemo-muc-empty-member-list-is-asked-again-before-a-send {a member whose device list was empty when read (not a contact: no +notify of a change) has it asked again by the next send, which waits for it and reaches the device listed since} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member $::t::MERC member]
+        ::t::join $::t::PRIVATE {}
+        set before [lindex [lsearch -inline -index 1 [lmap m [dict get [c omemo room_status -jid $::t::ROOM] members] { list [dict get $m keys] [dict get $m jid] }] $::t::MERC] 0]
+        ::t::device $::t::MERC 21; ::t::publish $::t::MERC v2 {21}
+        set s [::t::say "you are listed now"]
+        list $before [::t::keyed $s] [dict get [lindex [::t::rows] end] omemo_left_out]
+    } -result {0 {11 21} {}}
+
+test omemo-muc-mux-channel-followed-over-mucsub-alone-is-encrypted {a MUX channel followed over MUC/Sub without a join (the native subscription alone) has its member lists asked once it described itself, and a send to it goes out encrypted to its members (interop IO-2)} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE member $::t::ROMEO owner]
+        c muc SubRoom $::t::ROOM
+        set q ""
+        foreach st [c conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::t::ROOM
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+        }
+        c conn feed [j iq -type result -from $::t::ROOM -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Lab
+                foreach f [list https://ns.another.im/mux/0 {*}$::t::PRIVATE] { j feature -var $f }
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
+                    j field -var room { j value -body lab-r@chat.capulet.lit }
+                    j field -var kind { j value -body text }
+                }
+            }
+        }]
+        ::t::settle
+        set s [::t::say "over mucsub"]
+        list [c muc is_joined -jid $::t::ROOM] [dict get [c omemo room_status -jid $::t::ROOM] member_list] \
+            [::t::keyed $s]
+    } -result {0 complete 11}
+
+test omemo-muc-mux-channel-with-the-native-join-alone-is-followed-and-encrypted {a send to a MUX channel known from its room (the native join and subscription alone: no XEP-0045 join, no MUC/Sub event yet) follows the channel, asks what it is and its member lists, and goes out encrypted (interop IO-2)} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE member $::t::ROMEO owner]
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text]
+        c message send -chat $::t::ROOM?join -body "native only"
+        ::t::settle
+        set held [llength [::t::sent]]
+        set q ""
+        foreach st [c conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::t::ROOM
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+        }
+        c conn feed [j iq -type result -from $::t::ROOM -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Lab
+                foreach f [list https://ns.another.im/mux/0 {*}$::t::PRIVATE] { j feature -var $f }
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
+                    j field -var room { j value -body lab-r@chat.capulet.lit }
+                    j field -var kind { j value -body text }
+                }
+            }
+        }]
+        ::t::settle
+        list $held [expr {$q ne ""}] [llength [::t::sent]] [::t::keyed [lindex [::t::sent] end]]
+    } -result {0 1 1 11}
+
+test omemo-muc-mux-channel-that-never-answers-fails-the-send {a send to a channel that never says what it is (its disco#info unanswered) waits CHANNEL_WAIT_MS, then fails `encrypt` and is never written in the clear; one written after that fails at once} \
+    {*}$::t::common -body {
+        ::t::up
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text]
+        tacky::clock freeze
+        try {
+            c message send -chat $::t::ROOM?join -body "into the void"
+            ::t::settle
+            set waiting [dict get [lindex [::t::rows] end] server_status]
+            tacky::clock advance [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS - 1000}]
+            ::t::settle
+            set still [dict get [lindex [::t::rows] end] server_status]
+            tacky::clock advance 1000
+            ::t::settle
+            set row [lindex [::t::rows] end]
+            c message send -chat $::t::ROOM?join -body "again"
+            ::t::settle
+            set row2 [lindex [::t::rows] end]
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list [expr {$waiting ne "failed"}] [expr {$still ne "failed"}] \
+            [dict get $row server_status] [dict get $row fail_reason] \
+            [dict get $row2 server_status] [llength [::t::sent]]
+    } -result {1 1 failed encrypt failed 0}
+
+test omemo-muc-mux-channel-copy-names-its-sender-by-item {a channel's copy of a message whose occupant-id this client never paired with a JID is read as the member its muc#user item names (the service's mark, interop IO-1); one naming no member is not decrypted} \
+    {*}$::t::common -body {
+        ::t::channelRoom
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        set item [j x -ns http://jabber.org/protocol/muc#user { j item -jid $::t::ROMEO }]
+        c conn feed [::t::groupchat $h $::t::ROMEO ghost occ-unpaired "by item" v2 "" [list $item]]
+        ::t::settle
+        set bad [j x -ns http://jabber.org/protocol/muc#user { j item -jid stranger@evil.lit }]
+        c conn feed [::t::groupchat $h $::t::ROMEO ghost2 occ-unpaired2 "by a stranger" v2 "" [list $bad]]
+        ::t::settle
+        list [expr {"by item" in [::t::bodies]}] [expr {"by a stranger" in [::t::bodies]}]
+    } -result {1 0}
+
+test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to, is named a guest, is never asked about as a new device; the mark goes when an item without it comes, and a member's undecided device is still left out} \
+    {*}$::t::common -body {
+        set G 7777777777777777@guest.capulet.lit
+        ::t::up
+        c omemo set_blind_trust -value 0
+        ::t::device $G 31; ::t::device $::t::MERC 21
+        ::t::publish $G v2 {31}; ::t::publish $::t::MERC v2 {21}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::MERC member $G member]
+        set ::t::GUESTS [list $G]
+        ::t::joinChannel $::t::PRIVATE {}
+        c conn feed [j presence -from $::t::ROOM/visitor {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-g
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -jid $G/web { j guest -ns https://ns.another.im/mux/0 }
+            }
+        }]
+        ::t::settle
+        set s [::t::say "hello guest"]
+        set keys [::t::keyed $s]
+        set st [c omemo room_status -jid $::t::ROOM]
+        set guestRow [lsearch -inline -index 1 [lmap m [dict get $st members] { list [dict get $m guest] [dict get $m jid] }] $G]
+        set newDev [lmap e [::t::events <NewDevice>] { dict get $e -jid }]
+        c conn feed [::t::presence visitor $G/web member occ-g]
+        ::t::settle
+        list $keys [dict get [lindex [::t::rows] end] omemo_left_out] $guestRow \
+            [expr {$G in $newDev}] [c muc IsGuest $::t::ROOM $G]
+    } -result [list 31 $::t::MERC [list 1 7777777777777777@guest.capulet.lit] 0 0]
+
+test omemo-muc-voice-binding-signs-and-vouches {a call key's binding is signed by this device and vouched for under its own key (ok, trusted); a tampered one is bad; a device whose key is not held is unknown} \
+    {*}$::t::common -body {
+        ::t::up
+        set dev [c omemo VoiceDevice]
+        set bytes "another.im voice omemo 0 test"
+        set signed [c omemo VoiceSign $bytes]
+        set ok [c omemo VoiceVouch $::t::JBARE $dev $bytes [dict get $signed sig]]
+        set bad [c omemo VoiceVouch $::t::JBARE $dev "$bytes!" [dict get $signed sig]]
+        set unknown [c omemo VoiceVouch $::t::ROMEO 99 $bytes [dict get $signed sig]]
+        list [expr {$dev > 0}] [dict get $signed jid] [expr {[dict get $signed device] == $dev}] \
+            [string length [dict get $signed sig]] [dict get $ok verify] [dict get $ok trust] \
+            [dict get $bad verify] [dict get $unknown verify]
+    } -result [list 1 $::t::JBARE 1 64 ok trusted bad unknown]
 
 # -- Eligibility --------------------------------------------------------------
 
