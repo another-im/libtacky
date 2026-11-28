@@ -402,6 +402,111 @@ namespace eval ::test::mux_mls_create_int {
     } -cleanup {
         server_tacky_destroy
     } -result {1 1 ready joined}
+
+    # A second session of ACC's account outside tacky's account table: its
+    # own OMEMO and MLS device.
+    variable Twins {}
+    proc twinOf {acc} {
+        variable HOST
+        variable Twins
+        set u [jid username $acc]
+        set dir [file tempdir tacky-muxmls-twin-$u]
+        set t [tacky_client [namespace current]::twin_$u[incr [namespace current]::Seq] -username $u \
+            -password ${u}pass -host $HOST -resource twin-[clock microseconds] -owner ::tacky \
+            -cache-dir [file join $dir cache] -data-dir [file join $dir data] \
+            -store-path [file join $dir $u.db] -rawkey [string repeat t 32] \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        lappend Twins $t
+        $t connect
+        waitUntil {[jid resource [$t cget -jid]] ne "" && [$t conn isReady]}
+        waitUntil {[$t omemo device_id] != 0}
+        return $t
+    }
+
+    # ACC's trust_list rows of JID's device DEV: {active trust}, "" for none.
+    proc trustRow {acc jid dev} {
+        foreach r [wait_call tacky omemo trust_list -acc $acc -jid $jid] {
+            if {[dict get $r device] == $dev} { return [list [dict get $r active] [dict get $r trust]] }
+        }
+        return ""
+    }
+
+    # Interop #57 (run 201129, mls1-vm-2): with blind trust off, a member
+    # who is no contact of ours joined the channel and signed in a second
+    # device; our gate held our sends for it (untrusted), but only the
+    # device's bundle was fetched, never the member's device list, so the
+    # Review sheet showed the device as not active with no trust choice and
+    # no <NewDevice> was told; only opening the 1:1 chat with the member read
+    # the list. Now the gate reads the member's list itself: the device is
+    # active, told, and trusting it releases the channel. The 1:1 chat with
+    # the member is never opened here.
+    test mux-mls-create-6 {with blind trust off, a non-contact member's devices that join the channel (the first, then a second) are active in the member's trust list and told as <NewDevice> without the 1:1 chat opened; trusting each releases the channel} -constraints {muxRig mlsBuilt} -setup {
+        bringUp
+        variable A
+        [c $A] omemo set_blind_trust -value 0
+        set ::test::mux_mls_create_int::told {}
+        tacky listen -tag mux-mls-6 omemo <NewDevice> -acc $A [list apply {{ev} {
+            lappend ::test::mux_mls_create_int::told [list [dict get $ev -jid] [dict get $ev -device]]
+        }}]
+    } -body {
+        variable A
+        variable B
+        variable NSM
+        variable told
+        set svc $::env(XMPP_COMPONENT_DOMAIN)
+        if {[tacky roster subscription -acc $A -jid $B] in {to both}} {
+            error "$B is a contact of $A: the case needs a member who is none"
+        }
+        set made [mux $A create -service $svc -name "Strangers" -template private-group -join_model invite]
+        set room [dict get $made room]
+        tacky bookmarks item -acc $A -jid $room -autojoin 1
+        waitUntil {[dict getdef [row $A $room] room_state ""] eq "joined"}
+        set ch [dict get [lindex [dict get [mux $A create_channel -room $room -slug sealed -name sealed -kind text \
+            -requires [list $NSM]] channels] 0] jid]
+        tacky mls channel_join -acc $A -jid $ch
+        ready $A $ch
+        set inv [mux $A invite -room $room]
+        mux $B join -room $room -token [dict get $inv token] -nick mlsb
+        tacky bookmarks item -acc $B -jid $room -autojoin 1
+        set devB [[c $B] omemo device_id]
+        tacky mls channel_join -acc $B -jid $ch
+        # B's first device: A's gate holds A's sends for it.
+        if {[catch {waitUntil {[::test::mux_mls_create_int::state $A $ch] eq "untrusted"} 60000} err]} { error "first: $err; [dump $A $ch]" }
+        if {[catch {waitUntil {[lindex [::test::mux_mls_create_int::trustRow $A $B $devB] 0] eq "1"} 30000} err]} {
+            error "first device never active: $err; [trustRow $A $B $devB]"
+        }
+        waitUntil {[list $B $devB] in $::test::mux_mls_create_int::told} 10000
+        set first [trustRow $A $B $devB]
+        [c $A] omemo trust -jid $B -device $devB -state trusted
+        ready $A $ch
+        # B signs in a second device, which joins the channel.
+        set t [twinOf $B]
+        set devT [$t omemo device_id]
+        $t mls channel_join -jid $ch
+        if {[catch {waitUntil {[::test::mux_mls_create_int::state $A $ch] eq "untrusted"} 60000} err]} { error "second: $err; [dump $A $ch]" }
+        if {[catch {waitUntil {[lindex [::test::mux_mls_create_int::trustRow $A $B $devT] 0] eq "1"} 30000} err]} {
+            error "second device never active: $err; [trustRow $A $B $devT]"
+        }
+        waitUntil {[list $B $devT] in $::test::mux_mls_create_int::told} 10000
+        set second [trustRow $A $B $devT]
+        [c $A] omemo trust -jid $B -device $devT -state trusted
+        ready $A $ch
+        set chat $ch?join
+        tacky message send -acc $A -chat $chat -body "to both of mlsb's"
+        reads $B $chat "to both of mlsb's"
+        if {[catch {waitUntil {"to both of mlsb's" in [lmap m [dict get [$t message messagestore get latest $chat 200] messages] {
+                ::test::helpers::msgText $m }]} 60000} err]} { error "second device never read: $err" }
+        # Never through the 1:1 chat: no row of it.
+        list $first $second [state $A $ch] [dict get [status $A $ch] devices] [expr {[row $A $B] eq ""}]
+    } -cleanup {
+        variable A
+        variable Twins
+        tacky unlisten mux-mls-6
+        catch {[c $A] omemo set_blind_trust -value 1}
+        foreach t $Twins { catch {$t destroy} }
+        set Twins {}
+        server_tacky_destroy
+    } -result {{1 undecided} {1 undecided} ready 3 1}
 }
 
 namespace delete ::test::mux_mls_create_int
