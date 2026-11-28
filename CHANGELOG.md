@@ -2,23 +2,18 @@
 
 ## Unreleased
 
-- A reply whose words open with a quote of where the answered message
-  begins no longer shows that quote under its banner: the sender left it
-  unmarked (no XEP-0428), or put it in a second time after the quote it
-  marked. `reply::echo_len` measures it (the `>` lines, one level off,
-  white space collapsed, cut short or re-wrapped or nested), the message
-  and a correction carrying `<reply/>` lose it, its span joins the
-  stripped ranges so mentions still land, and `reply_fallback` is set. A
-  quote of anything else stays the sender's words.
-- A file `file_never_plain` uploads encrypted in a chat without OMEMO
-  or MLS now carries a tiny thumbnail: the host's `thumb-png` when it is
-  at most 32 px a side and 2 KiB (`thumb_tiny_parts`), inline in a
-  sourceless XEP-0385 SIMS with the picture's width and height, the
-  name, size and type beside it only as `legacy_file_metadata` allows.
-  The aesgcm:// key goes in the clear in that message anyway, so the
-  picture tells nobody anything new; never the JPEG thumbnail, the hash
-  or a source. Our reader draws it (blurred, the host's choice) until
-  the file is fetched; Dino keeps to the body as before.
+## 1.3.0-rc7 — 2026-11-28
+
+The 1.3 line's seventh release candidate: MUX channels in Megolm (a
+channel as a Matrix room on the account's own gateway), MUX voice
+channels end to end encrypted outside MLS too (pairwise frame keys,
+pinned against a downgrade, "mute for me"), the API freeze clean-up (22
+internal verbs and three dead fields gone), workspaces only the user
+makes, the account's own appearance, room mentions only when marked
+(issue #55), a PNG thumbnail for Dino (interop #66), and the fixes of
+the review rounds and of interop #39, #52 and #57.
+
+Host-visible
 - A room message mentions us only when its sender marked it so
   (XEP-0372 reference, XEP-0513 mention) or it replies to a message of
   ours: our nick in the text no longer counts at all (the user's ruling
@@ -31,6 +26,82 @@
   is on, every apush target's enable carries `apushNickMentions` `1`, for
   mod_apush to read a room's body it can read the same way; off, the
   server too counts explicit mentions and replies only.
+- `push decrypt_envelope` names mod_apush's `mention`, `silent` and
+  `quiet` flags in `PushEnvelope` and sends them as JSON booleans; they
+  crossed as the string "true" before. `mention` marks a room's push that
+  mentions or replies to us, and a room on mentions only is pushed for
+  those alone (libtacky#58).
+- API freeze clean-up (the user accepted the break, 2026-11-28; no host
+  called any of it): the 22 internal schema verbs that only named the Tcl
+  behind a front verb are gone from the schema and every binding --
+  `chatsync clear_style draft drafts mute pin_message pinned_messages
+  set_style style styles unmute unpin_message` (use `chats *`), `disco
+  describe` (`disco info`), `mix describe destroy_channel` (`mix info`,
+  `mix destroy`), `search gateway_prompt gateway_register
+  gateway_registration gateway_translate gateway_unregister resolve`
+  (`gateway *`), `storage destroy_store lock_info` (`storage destroy`,
+  `storage info`); the Tcl methods behind them are internal (capitalised).
+  Dead wire fields gone: `MuxInvite.landing_url` (the service never sends
+  it since mux 0.2), `MuxChannelInfo.slow_mode` (always 0, no setting),
+  `MuxRoom.mls` (always 0; a channel's `mls` now comes from its
+  requirements only, the old `mls` attribute and form field are not
+  read). Store migrations 1->5 are kept (lane FR2).
+- Workspaces are the user's alone (lane WE; the user, 2026-11-27: "a
+  workspace exists only because the user created it"): nothing makes one
+  by itself any more. `tags`/`workspaces` `ensure` and `dismiss` are gone
+  (and the unreleased `auto` switch with `<auto_workspaces/>` and
+  `<back/>`). New `workspaces enabled ?-on B?`: the one Workspaces switch,
+  synced beside the tags as `<switch/>`, newest choice winning; never set,
+  it reads on while the list has a workspace the user made with a colour
+  or a symbol (an older version's own, kept by `migrate` or not, and 0.8's
+  tags do not count: an upgrade from 0.8 starts off), else off; off,
+  no workspace's notification setting goes into the push mute lists. New
+  `workspaces migrate -remove L -keep L`: the workspaces an older version
+  made by itself (`auto` room or account) that the host judged untouched
+  go, the others become ordinary workspaces; both keys are written
+  `<gone/>` (stamped), so an older device neither makes them again nor
+  takes a kept one away. Removing such a workspace in any way (`-gone 0`
+  too, the sweep) writes its key gone. tags-0.md §3e.
+- The people directory (`tackyd directory`) advertises and takes the
+  listing namespace's first name `urn:tacky:directory:0` beside
+  `https://ns.another.im/directory/0`, so libtacky 1.2.x hosts (the 0.8
+  apps) can still list and unlist themselves by iq; since 1.3.0-beta4 it
+  refused them. A server's directory built from a libtacky before 1.3
+  takes the old name only: rebuild it from this release, as for
+  mod_schedule, mod_apush, mod_client_access and apushd.
+- MUX voice channels (lane FR2-V, FR review R4-V3): a channel's frame
+  encryption is pinned. The strongest `voice#e2ee` a channel was seen
+  with (mls > pairwise > none) is kept in the account's store, and a
+  later join that would be weaker (above all a service now saying none)
+  is refused with groupcall `<Warning>` code `e2ee-downgrade` and
+  `pinned`, nothing sent to the channel; it joined in the clear before.
+  `groupcall join -allow_downgrade 1` joins anyway on the user's explicit
+  choice and pins the weaker mode; a stronger one seen later is the pin.
+  The pin goes with the channel's removal, our leave of its room, or the
+  room's destruction (mux-voice-0 §9).
+- `cover` and `profilestyle` take a picture's type from an allowlist:
+  image/png, image/jpeg, image/webp, image/gif. A contact's other type
+  (image/svg+xml, which can carry script, or `image/x;anything`) reaches
+  the host as "" (it sniffs the bytes), and `publish -type` refuses it
+  (errorcode TYPE). Any `image/*` passed before.
+
+- An MLS voice channel whose service refuses our join of its group (the
+  rate of external joins, a ban) is a `<Warning>` with code `e2ee-refused`
+  and the service's own words as `reason` ("Too many joins; try again in a
+  minute"), no longer `no-e2ee` "the voice channel's encryption could not
+  be set up" after the 20 s wait (`mls VoiceRefusal`, the channel's last
+  refusal until a join goes through).
+
+Added
+- A file `file_never_plain` uploads encrypted in a chat without OMEMO
+  or MLS now carries a tiny thumbnail: the host's `thumb-png` when it is
+  at most 32 px a side and 2 KiB (`thumb_tiny_parts`), inline in a
+  sourceless XEP-0385 SIMS with the picture's width and height, the
+  name, size and type beside it only as `legacy_file_metadata` allows.
+  The aesgcm:// key goes in the clear in that message anyway, so the
+  picture tells nobody anything new; never the JPEG thumbnail, the hash
+  or a source. Our reader draws it (blurred, the host's choice) until
+  the file is fetched; Dino keeps to the body as before.
 - `send_file` and `send_album`'s files take `thumb-png`: a second, small
   thumbnail the host made, a `data:image/png` of at most 64 px a side and
   8 KiB. Wherever the share sends a thumbnail (in the clear or inside the
@@ -38,13 +109,140 @@
   XEP-0447 metadata names that PNG first, then the JPEG ones as before:
   Dino 0.5 draws only a PNG `data:` thumbnail, the first it reads
   (interop#66). Our reader draws the largest inline thumbnail of several,
-  so the JPEG still wins here.
-- `push decrypt_envelope` names mod_apush's `mention`, `silent` and
-  `quiet` flags in `PushEnvelope` and sends them as JSON booleans; they
-  crossed as the string "true" before. `mention` marks a room's push that
-  mentions or replies to us, and a room on mentions only is pushed for
-  those alone (libtacky#58).
-- Drafts for a new own device: when a device of ours becomes a recipient
+  so the JPEG still wins here.- `roster identify` waits at most 5 s for an address's disco#info (was
+  15 s); remote-server-timeout and the 30 s unreachable are unchanged.
+- `roster identify -account A -jid J` (new): what an address is before it
+  is added as a contact or its link opened (AddressIdentity: kind invalid,
+  unreachable, service, room, gateway, user or unknown, with protocol,
+  `mux_room`, name), from the domain's and the bare JID's disco#info asked
+  through the account's own server, kept ten minutes. `roster add` now
+  refuses an address with a space, a resource or an empty localpart,
+  sending nothing.
+- MUX Megolm channels (`https://ns.another.im/mux-megolm/0`, the MUX
+  component's mux-megolm-0.md): a channel whose `requires` names it is a
+  Matrix room on the account's own gateway. `MuxChannel` gains `megolm`,
+  `matrix_jid`, `matrix_room`, `matrix_alias`; the room's row
+  (`matrix_jid?join`) `mux_room`, `mux_channel`, `mux_megolm`. The device
+  advertises the feature with Matrix's, joins the room once a MUX room we
+  are in lists it (the gateway's invite taken up with no request), leaves
+  it with the MUX room, and reads the channel's archive after each join
+  through the matrix module's archive path (results from anyone but the
+  room's occupants dropped, a replay no second row). A room on another
+  gateway is unsupported (`requires` names the feature). New verbs `mux
+  megolm_invite`, `megolm_remove`, `megolm_members` (lane MG-LT).
+- MUX Megolm channels: a device that never joined the MUX room itself (a
+  member's second device) asks the room's own `<permissions/>` when the
+  room lists a Megolm channel, once a stream and on a fresh stream, and
+  joins the channel's Matrix room when they name it with an affiliation;
+  it listed the channel and never joined (lane MG-L2).
+- MUX Megolm channels: the creator of a MUX room is its member from the
+  create's answer on, and so is a device the room's `<permissions/>` name
+  with an affiliation: their Megolm channels' rooms are joined (the
+  creator's device kept the mirror's invite as a row and never joined),
+  and an invite to the room kept as a row before goes once it is joined
+  (lane MG-DV).
+- A MUX voice channel outside MLS is end-to-end encrypted when the
+  service says `voice#e2ee` `pairwise` (mux-voice-0 §9.1, the service's
+  new default): the same LiveKit frame cryptor as an MLS channel, each
+  frame key sealed to each participant (an X25519 key pair per call, its
+  public half in our `<join/>` and our occupancy item; HKDF-SHA256,
+  AES-256-GCM) and relayed by the channel through `<keys/>`, which the
+  service cannot read. A newcomer gets our current key, someone who held
+  it leaving makes a new one. `<State>` of an encrypted voice call carries
+  `keys` (GroupcallKeys: `state`, `missing`, `unknown`, and `sas`,
+  `sas_emoji`, `sas_names`: the call's seven-emoji code over every
+  participant's public key, the same on every screen unless a key was
+  swapped on the way). A `<join/>` answer naming another mode than the
+  channel's disco#info (none for pairwise or mls) is refused as a
+  downgrade, `<Warning>` code `no-e2ee`; a device without a frame hook is
+  refused a pairwise channel the same way, never joined in the clear.
+- `muxvoice set_listen -jid C -occupant_id ID -enabled B` (new): "mute
+  for me" in a MUX voice channel's call. One participant's sound
+  (microphone and their screen's sound) unsubscribed at the SFU for us
+  alone; nobody is told, nothing goes on the XMPP wire. Tracks of theirs
+  that come later stay off, as do an undeafen and a watch of their
+  screen (its video alone). On again, subscribed unless deafened or an
+  unwatched screen's. Kept across a full SFU rejoin, cleared when the
+  call ends; `GroupcallState.listen_off` lists the occupant ids.
+- Profile style (lane AP): a `background` word on `<style/>` (`pattern`,
+  `plain`, `image`, `none`; `profilestyle publish -background`, `get`
+  answers it; a wallpaper without one reads as `image`, as older
+  publishers wrote). New `profilestyle withdraw`: an empty style at
+  access open, so contacts drop theirs, then XEP-0060 owner deletes of the
+  `#wallpaper` data node and the style node; our copy forgotten. The
+  profile style is now only the optional public copy of the account's
+  appearance; `access private` is deprecated, still read
+  (profile-style-0.md §1, §6, §8 Privacy).
+- New `profilestyle <Failed>` (`op` publish or withdraw, `condition`,
+  `error`): a refusal of either, beside its `-onerror`; `refresh` with our
+  own JID reads back what our node holds (profile-style-0.md §4).
+- `bookmarks set_groups` takes a room listed with no bookmark (an MLS
+  channel of a MUX room, joined by its group and never bookmarked): its
+  groups go to the account's private list, sealed on our own node
+  `https://ns.another.im/folders/0` as the pins are, so every device of
+  the account has them, and the room's row carries them as `groups` (a
+  workspace's `groups` rule takes it). It was refused "no bookmark"; a
+  room neither bookmarked nor listed still is (folders-0 section 3; lane
+  CG).
+- TagFilter `description`: a workspace's one-line description, kept
+  through the wire, at most 200 characters.
+- Empty workspaces go (tags-0.md §3f): soon after a chat stops being
+  one of the list's (its row gone, closed, a room or a MUX room left,
+  destroyed, a ban) or an account is removed here, every workspace that
+  shows no chat is removed, synced as any removal (an older version's
+  own one as deleted, so it does not come back). Kept: Default; one of rules that may take
+  a chat yet (a selector, a roster group still there, a room's headings,
+  every chat of accounts still here); one that may show chats of an
+  account this device cannot read or names chats it has no row for; one
+  changed in the last 24 hours that never had a chat. The one in front
+  gives way to Default. New `workspaces sweep` (a host's sweep at start)
+  and `workspaces <Swept> -removed` (told on the device that removed them
+  alone), type WorkspaceGone (lane WC).
+- `muc direct_invite` to a MUX room or channel with no password carries a
+  single-use token of the room (`mux invite`, scoped to the channel when it
+  is one): an invitation made nobody a member, and a private room's channel
+  answered the invitee "No such room". The invitation has an id and an
+  origin-id; one of ours read back from the archive with none (sent before)
+  is ours, no longer an invitation to us notified after a restart.
+  `muc accept_invite` of a MUX channel joins its room natively (a refusal
+  is `mux <JoinRefused>`, nothing bookmarked), then the channel: an MLS one
+  by its group, a plain one by its bookmark (lane MJ).
+- Account appearance (lane AP): the account's default chat style is the
+  account's own appearance, synced sealed to its own OMEMO devices only.
+  Its `color` is the account's accent (the UI tint while the account is in
+  focus, its marks among the user's accounts, what is published when the
+  user switches publishing on); its `wallpaper` and picture its
+  background. New `chats set_style -publish 0|1` on the default only: the
+  host's "Publish appearance" switch, a synced flag, off by default;
+  libtacky publishes nothing because of it. New `chats set_style -look
+  theirs|default|own|""` on a chat only (`theirs` refused on a room or a
+  room's private chat): which look the chat takes; an entry holding only
+  a look is kept, synced and counted. `ChatStyle` carries `publish` and
+  `look` (chatstyle-0.md §3, the host's rule when `look` is absent).
+
+Fixed
+- A reply whose words open with a quote of where the answered message
+  begins no longer shows that quote under its banner: the sender left it
+  unmarked (no XEP-0428), or put it in a second time after the quote it
+  marked. `reply::echo_len` measures it (the `>` lines, one level off,
+  white space collapsed, cut short or re-wrapped or nested), the message
+  and a correction carrying `<reply/>` lose it, its span joins the
+  stripped ranges so mentions still land, and `reply_fallback` is set. A
+  quote of anything else stays the sender's words.
+- A room whose missed lines are many (2000 in the rig) comes back whole
+  at catch-up: `<Confirmed>` carries the server's id and is told again
+  when the room's reflection fills it in after the stream-management ack.
+- The WebRTC media backend builds for Windows again (MinGW): the test
+  tone of its null audio device no longer uses `M_PI`.
+- A device of the account whose seal key's PEP event never reached this
+  one (a loaded server) is sealed to all the same: an own device trusted
+  here, its OMEMO identity in, whose key is missing has the keys node
+  https://ns.another.im/drafts-keys/0 read again 5 s later, and 15 s and
+  45 s after that while it is still missing (at most three reads a
+  connection), and every synced item goes up sealed to it then. Before,
+  nothing this device synced (a workspace, pins, drafts) reached that
+  device until its next sign-in (pte_seal.tcl AskMissingKeys; the rig's
+  test_tags.tcl failure of 2026-11-28).- Drafts for a new own device: when a device of ours becomes a recipient
   (trusted, or taken by blind trust), only each chat's current draft here
   is sealed again for it, once per device. A draft cleared here whose
   retraction never reached the server is not brought back, a newer draft
@@ -55,25 +253,19 @@
   are sealed to other devices only reads those nodes again after 10 s,
   30 s, 2 and 10 min, as the synced lists do, so a fresh login reads the
   drafts written before it even when the copy's event is missed.
-- An MLS voice channel whose service refuses our join of its group (the
-  rate of external joins, a ban) is a `<Warning>` with code `e2ee-refused`
-  and the service's own words as `reason` ("Too many joins; try again in a
-  minute"), no longer `no-e2ee` "the voice channel's encryption could not
-  be set up" after the 20 s wait (`mls VoiceRefusal`, the channel's last
-  refusal until a join goes through).
+- Calls: a call from a contact added while this device was off the stream
+  (the roster changed on the server meanwhile) rings when the device comes
+  back during the ring, or is logged missed after it, with
+  `messages_from_strangers`/`calls_from_strangers` at 0. The catch-up's
+  first archive page came before the session's roster fetch answered,
+  and the propose was judged on the roster as stored, a stranger's: it
+  was dropped as `<Blocked>`, rang nowhere and logged nothing. A propose
+  the stored roster would turn away now waits for the fetch (at most
+  5 s), and the JMI messages after it wait behind it.
 - An OpenPGP (XEP-0374) message no longer fails to go about one time in
   128: a padding length drawn as 0 asked tacky::crypto::random for no
   bytes, an error (tacky::xmpp::chatmail::ox Rpad; seen as an intermittent
   test_ox374.tcl failure of the full unit run).
-- A device of the account whose seal key's PEP event never reached this
-  one (a loaded server) is sealed to all the same: an own device trusted
-  here, its OMEMO identity in, whose key is missing has the keys node
-  https://ns.another.im/drafts-keys/0 read again 5 s later, and 15 s and
-  45 s after that while it is still missing (at most three reads a
-  connection), and every synced item goes up sealed to it then. Before,
-  nothing this device synced (a workspace, pins, drafts) reached that
-  device until its next sign-in (pte_seal.tcl AskMissingKeys; the rig's
-  test_tags.tcl failure of 2026-11-28).
 - A guest (anonymous account) starts where the build's sqlite3 has no
   SQLCipher codec -- the web build's worker: its throwaway store, and the
   call tier's, open unkeyed there (`tacky_throwaway_key`,
@@ -118,7 +310,6 @@
   `ready` with `untrusted` devices until the next commit). mucsub learns
   the subscription of a MUX room of another server it knows from an event
   of it, asking that service, as it does for our own domain's services.
-
 - MUX voice channels (lane IS-E, interop #57): in an MLS voice channel
   a member's frame key that arrives after our device joined the voice
   channel's group but before our `<join/>` is answered is kept and set at
@@ -164,16 +355,6 @@
   a stamp older than any explicit flip. `clear_style` of the default
   leaves the flag. The API is unchanged (`ChatStyle.publish` on the
   default, `chats <ChatStyles>` when another device's flag moves it).
-- MUX voice channels (lane FR2-V, FR review R4-V3): a channel's frame
-  encryption is pinned. The strongest `voice#e2ee` a channel was seen
-  with (mls > pairwise > none) is kept in the account's store, and a
-  later join that would be weaker (above all a service now saying none)
-  is refused with groupcall `<Warning>` code `e2ee-downgrade` and
-  `pinned`, nothing sent to the channel; it joined in the clear before.
-  `groupcall join -allow_downgrade 1` joins anyway on the user's explicit
-  choice and pins the weaker mode; a stronger one seen later is the pin.
-  The pin goes with the channel's removal, our leave of its room, or the
-  room's destruction (mux-voice-0 §9).
 - MatrixRTC calls and MUX voice channels (lane FR2-V): a camera, shared
   screen or screen sound added to an encrypted call under way whose frame
   transform is refused now stays out alone, never announced or offered,
@@ -183,36 +364,6 @@
   turned off and held back: no later offer of that publisher is made (a
   later camera or screen is refused in words). The microphone and the
   camera at the join still fail the call closed (no-e2ee).
-
-- API freeze clean-up (the user accepted the break, 2026-11-28; no host
-  called any of it): the 22 internal schema verbs that only named the Tcl
-  behind a front verb are gone from the schema and every binding --
-  `chatsync clear_style draft drafts mute pin_message pinned_messages
-  set_style style styles unmute unpin_message` (use `chats *`), `disco
-  describe` (`disco info`), `mix describe destroy_channel` (`mix info`,
-  `mix destroy`), `search gateway_prompt gateway_register
-  gateway_registration gateway_translate gateway_unregister resolve`
-  (`gateway *`), `storage destroy_store lock_info` (`storage destroy`,
-  `storage info`); the Tcl methods behind them are internal (capitalised).
-  Dead wire fields gone: `MuxInvite.landing_url` (the service never sends
-  it since mux 0.2), `MuxChannelInfo.slow_mode` (always 0, no setting),
-  `MuxRoom.mls` (always 0; a channel's `mls` now comes from its
-  requirements only, the old `mls` attribute and form field are not
-  read). Store migrations 1->5 are kept (lane FR2).
-- Calls: a call from a contact added while this device was off the stream
-  (the roster changed on the server meanwhile) rings when the device comes
-  back during the ring, or is logged missed after it, with
-  `messages_from_strangers`/`calls_from_strangers` at 0. The catch-up's
-  first archive page came before the session's roster fetch answered,
-  and the propose was judged on the roster as stored, a stranger's: it
-  was dropped as `<Blocked>`, rang nowhere and logged nothing. A propose
-  the stored roster would turn away now waits for the fetch (at most
-  5 s), and the JMI messages after it wait behind it.
-- MUX Megolm channels: a device that never joined the MUX room itself (a
-  member's second device) asks the room's own `<permissions/>` when the
-  room lists a Megolm channel, once a stream and on a fresh stream, and
-  joins the channel's Matrix room when they name it with an affiliation;
-  it listed the channel and never joined (lane MG-L2).
 - Matrix (lane MG-DV): a room's member list follows a Matrix user's join
   or leave at once (a MUC presence asks the room's `<room-info/>` again,
   once for a burst), with `<Members>`; it changed only at our next send.
@@ -222,31 +373,6 @@
   read even when its PEP event is missed: a second device linked to the
   first stayed without the Matrix cross-signing seeds and was never
   cross-signed.
-- MUX Megolm channels: the creator of a MUX room is its member from the
-  create's answer on, and so is a device the room's `<permissions/>` name
-  with an affiliation: their Megolm channels' rooms are joined (the
-  creator's device kept the mirror's invite as a row and never joined),
-  and an invite to the room kept as a row before goes once it is joined
-  (lane MG-DV).
-- MUX Megolm channels (`https://ns.another.im/mux-megolm/0`, the MUX
-  component's mux-megolm-0.md): a channel whose `requires` names it is a
-  Matrix room on the account's own gateway. `MuxChannel` gains `megolm`,
-  `matrix_jid`, `matrix_room`, `matrix_alias`; the room's row
-  (`matrix_jid?join`) `mux_room`, `mux_channel`, `mux_megolm`. The device
-  advertises the feature with Matrix's, joins the room once a MUX room we
-  are in lists it (the gateway's invite taken up with no request), leaves
-  it with the MUX room, and reads the channel's archive after each join
-  through the matrix module's archive path (results from anyone but the
-  room's occupants dropped, a replay no second row). A room on another
-  gateway is unsupported (`requires` names the feature). New verbs `mux
-  megolm_invite`, `megolm_remove`, `megolm_members` (lane MG-LT).
-- The people directory (`tackyd directory`) advertises and takes the
-  listing namespace's first name `urn:tacky:directory:0` beside
-  `https://ns.another.im/directory/0`, so libtacky 1.2.x hosts (the 0.8
-  apps) can still list and unlist themselves by iq; since 1.3.0-beta4 it
-  refused them. A server's directory built from a libtacky before 1.3
-  takes the old name only: rebuild it from this release, as for
-  mod_schedule, mod_apush, mod_client_access and apushd.
 - A workspace of one MUX room alone (its lobby or channels, an address
   pattern hitting that room, no category rules) set to Off or Mentions
   now applies that setting to every channel of the room in the push
@@ -296,7 +422,6 @@
   once.
 - tacky-livekit: an SFU description's track map decodes in O(n log n);
   one with many entries froze the event loop (quadratic).
-
 - `profilestyle withdraw` never widens a node: a private style is withdrawn
   by the two owner deletes alone, and a public (or unknown) one is emptied
   by a publish without publish-options, so the node keeps its access
@@ -308,14 +433,6 @@
   background set to pattern, plain or none) deletes the wallpaper's data
   node after the style; the last picture stayed readable there at access
   open until the switch went off.
-- New `profilestyle <Failed>` (`op` publish or withdraw, `condition`,
-  `error`): a refusal of either, beside its `-onerror`; `refresh` with our
-  own JID reads back what our node holds (profile-style-0.md §4).
-- `cover` and `profilestyle` take a picture's type from an allowlist:
-  image/png, image/jpeg, image/webp, image/gif. A contact's other type
-  (image/svg+xml, which can carry script, or `image/x;anything`) reaches
-  the host as "" (it sniffs the bytes), and `publish -type` refuses it
-  (errorcode TYPE). Any `image/*` passed before.
 - Our own nick in `muc join`, and a nick at the MUC service (a joiner's,
   a nick change, an occupant the backend names), is held to PRECIS once
   what stringprep maps to nothing (RFC 3454 B.1: U+FE0F, U+200D, U+200C,
@@ -371,36 +488,6 @@
   clients could republish against each other. A peer's every announced
   key is read (at most 8): a message signed by any of them is signed by
   that peer, and `ox send` encrypts to all of them (lane FR-PLT).
-
-- `bookmarks set_groups` takes a room listed with no bookmark (an MLS
-  channel of a MUX room, joined by its group and never bookmarked): its
-  groups go to the account's private list, sealed on our own node
-  `https://ns.another.im/folders/0` as the pins are, so every device of
-  the account has them, and the room's row carries them as `groups` (a
-  workspace's `groups` rule takes it). It was refused "no bookmark"; a
-  room neither bookmarked nor listed still is (folders-0 section 3; lane
-  CG).
-- Account appearance (lane AP): the account's default chat style is the
-  account's own appearance, synced sealed to its own OMEMO devices only.
-  Its `color` is the account's accent (the UI tint while the account is in
-  focus, its marks among the user's accounts, what is published when the
-  user switches publishing on); its `wallpaper` and picture its
-  background. New `chats set_style -publish 0|1` on the default only: the
-  host's "Publish appearance" switch, a synced flag, off by default;
-  libtacky publishes nothing because of it. New `chats set_style -look
-  theirs|default|own|""` on a chat only (`theirs` refused on a room or a
-  room's private chat): which look the chat takes; an entry holding only
-  a look is kept, synced and counted. `ChatStyle` carries `publish` and
-  `look` (chatstyle-0.md §3, the host's rule when `look` is absent).
-- Profile style (lane AP): a `background` word on `<style/>` (`pattern`,
-  `plain`, `image`, `none`; `profilestyle publish -background`, `get`
-  answers it; a wallpaper without one reads as `image`, as older
-  publishers wrote). New `profilestyle withdraw`: an empty style at
-  access open, so contacts drop theirs, then XEP-0060 owner deletes of the
-  `#wallpaper` data node and the style node; our copy forgotten. The
-  profile style is now only the optional public copy of the account's
-  appearance; `access private` is deprecated, still read
-  (profile-style-0.md §1, §6, §8 Privacy).
 - A private message the old session wrote to an autojoin room, held by a
   fresh session for the rejoin, fails `not-in-room` with the room's words
   when the room refuses that rejoin (members-only meanwhile:
@@ -454,38 +541,12 @@
   before their frame hooks are cleared, so no frame on its way out leaves
   in the clear. `TACKY_MEDIA_WEBRTC_TONE_AUDIO=HZ` (a test rig's: a tone
   instead of the microphone, logged as a warning) (lanes CE, FX-A).
-
-- `muc direct_invite` to a MUX room or channel with no password carries a
-  single-use token of the room (`mux invite`, scoped to the channel when it
-  is one): an invitation made nobody a member, and a private room's channel
-  answered the invitee "No such room". The invitation has an id and an
-  origin-id; one of ours read back from the archive with none (sent before)
-  is ours, no longer an invitation to us notified after a restart.
-  `muc accept_invite` of a MUX channel joins its room natively (a refusal
-  is `mux <JoinRefused>`, nothing bookmarked), then the channel: an MLS one
-  by its group, a plain one by its bookmark (lane MJ).
 - A subscription request from a room or channel of ours (a MUX room's or
   channel's JID the account learnt, a room we are in, joining or subscribed
   to) is never a contact request: no `subscription_request` notice, and
   roster <Subscribe> says `preauth` 1, `reason` `room`; a MUX one is approved
   unasked, which ends the server's pending request repeated at every sign-in
   (lane SR).
-- Workspaces are the user's alone (lane WE; the user, 2026-11-27: "a
-  workspace exists only because the user created it"): nothing makes one
-  by itself any more. `tags`/`workspaces` `ensure` and `dismiss` are gone
-  (and the unreleased `auto` switch with `<auto_workspaces/>` and
-  `<back/>`). New `workspaces enabled ?-on B?`: the one Workspaces switch,
-  synced beside the tags as `<switch/>`, newest choice winning; never set,
-  it reads on while the list has a workspace the user made with a colour
-  or a symbol (an older version's own, kept by `migrate` or not, and 0.8's
-  tags do not count: an upgrade from 0.8 starts off), else off; off,
-  no workspace's notification setting goes into the push mute lists. New
-  `workspaces migrate -remove L -keep L`: the workspaces an older version
-  made by itself (`auto` room or account) that the host judged untouched
-  go, the others become ordinary workspaces; both keys are written
-  `<gone/>` (stamped), so an older device neither makes them again nor
-  takes a kept one away. Removing such a workspace in any way (`-gone 0`
-  too, the sweep) writes its key gone. tags-0.md §3e.
 - Workspaces no longer vanish between devices (lane WD; the user,
   2026-11-27: "in beta12 workspaces are disappearing too"). The sweep of
   empty workspaces takes a chat named by hand for gone only once this
@@ -495,43 +556,6 @@
   the empty sweep) is written as gone, stamped, so a version before
   1.3.0-rc7 does not make it again at each start for this one to take
   away again.
-- TagFilter `description`: a workspace's one-line description, kept
-  through the wire, at most 200 characters.
-- Empty workspaces go (tags-0.md §3f): soon after a chat stops being
-  one of the list's (its row gone, closed, a room or a MUX room left,
-  destroyed, a ban) or an account is removed here, every workspace that
-  shows no chat is removed, synced as any removal (an older version's
-  own one as deleted, so it does not come back). Kept: Default; one of rules that may take
-  a chat yet (a selector, a roster group still there, a room's headings,
-  every chat of accounts still here); one that may show chats of an
-  account this device cannot read or names chats it has no row for; one
-  changed in the last 24 hours that never had a chat. The one in front
-  gives way to Default. New `workspaces sweep` (a host's sweep at start)
-  and `workspaces <Swept> -removed` (told on the device that removed them
-  alone), type WorkspaceGone (lane WC).
-- `muxvoice set_listen -jid C -occupant_id ID -enabled B` (new): "mute
-  for me" in a MUX voice channel's call. One participant's sound
-  (microphone and their screen's sound) unsubscribed at the SFU for us
-  alone; nobody is told, nothing goes on the XMPP wire. Tracks of theirs
-  that come later stay off, as do an undeafen and a watch of their
-  screen (its video alone). On again, subscribed unless deafened or an
-  unwatched screen's. Kept across a full SFU rejoin, cleared when the
-  call ends; `GroupcallState.listen_off` lists the occupant ids.
-- A MUX voice channel outside MLS is end-to-end encrypted when the
-  service says `voice#e2ee` `pairwise` (mux-voice-0 §9.1, the service's
-  new default): the same LiveKit frame cryptor as an MLS channel, each
-  frame key sealed to each participant (an X25519 key pair per call, its
-  public half in our `<join/>` and our occupancy item; HKDF-SHA256,
-  AES-256-GCM) and relayed by the channel through `<keys/>`, which the
-  service cannot read. A newcomer gets our current key, someone who held
-  it leaving makes a new one. `<State>` of an encrypted voice call carries
-  `keys` (GroupcallKeys: `state`, `missing`, `unknown`, and `sas`,
-  `sas_emoji`, `sas_names`: the call's seven-emoji code over every
-  participant's public key, the same on every screen unless a key was
-  swapped on the way). A `<join/>` answer naming another mode than the
-  channel's disco#info (none for pairwise or mls) is refused as a
-  downgrade, `<Warning>` code `no-e2ee`; a device without a frame hook is
-  refused a pairwise channel the same way, never joined in the clear.
 
 ## 1.3.0-rc6 — 2026-11-27
 
