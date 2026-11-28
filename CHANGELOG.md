@@ -19,8 +19,11 @@
   refused, never written to the room unjoined when the 30 s hold lapses,
   and one write per id when it is retried meanwhile; a line queued while
   no stream was up is held for the rejoin as a private message is (sm.tcl
-  HoldRoomPms), not written ahead of it. A room we are in, one
-  neither joined nor bookmarked here and a MUC/Sub subscription are
+  HoldRoomPms), not written ahead of it. Like a private message, a line
+  to a room that is bookmarked but not joined now makes a join of it
+  first. A room we are in, one neither joined nor bookmarked here, a
+  MUC/Sub subscription and a MUX room or channel the muc module has no
+  join of (mux joins natively; an MLS channel has no XEP-0045 face) are
   written to as before.
 - MUX and MLS channels (interop #57): a MUX service's own
   headlines are no stranger's: the new room's space node, published before

@@ -3084,9 +3084,11 @@ tacky::type tacky_muc {
     # or retried then went at once and again from the fresh stream's hold
     # (interop #52's leftover). Answered:
     #   go      in the room on this stream, or no live stream (the
-    #           session queues it), or a room neither joined nor
-    #           bookmarked here, or one we are subscribed to over MUC/Sub
-    #           (the room answers, as before) unless $replay
+    #           session queues it), or a MUX room or channel this module
+    #           has not joined (mux's own, replay or not), or a room
+    #           neither joined nor bookmarked here, or one we are
+    #           subscribed to over MUC/Sub (the room answers, as before)
+    #           unless $replay
     #   wait    a join is out, or one is made now -- under the nick of a
     #           stay marked joined from a stream gone, else the bookmark's
     #           (never created: JoinIfExists) -- and $onOk is called once
@@ -3104,6 +3106,12 @@ tacky::type tacky_muc {
         }
         set ok [list apply {{cmd args} { {*}$cmd }} $onOk]
         if {![info exists Rooms($roomJid)]} {
+            # A MUX room or channel this module has no join of (mux joins
+            # natively; an MLS channel has no XEP-0045 face at all, mux-0
+            # 7.1): not ours to gate, written as before.
+            if {[$client has mux] && ![catch {$client mux ChannelOf $roomJid} ch] && $ch ne ""} {
+                return go
+            }
             # A bookmarked room we are not in (its join refused before, a
             # retry now): joined under the bookmark's nick first, as PmGate
             # does. A MUC/Sub subscription posts without a join.

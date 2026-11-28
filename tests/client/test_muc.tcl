@@ -5809,6 +5809,31 @@ test muc-line-typed-while-the-join-is-out-waits-for-it \
         list $early $in [muc_line_writes other@muc.example.com] [muc_pm_row other@muc.example.com?join]
     } -result {0 1 0 {failed not-in-room}}
 
+# IS review: a MUX channel is mux's (its native join, no XEP-0045 face
+# for an MLS channel): muc LineGate never joins it nor holds its line,
+# and the old session's line held for it goes when the hold lapses.
+test muc-line-to-a-mux-channel-is-mux's \
+    {a line to a MUX channel muc has no join of goes at once, with no muc join, even bookmarked; the old session's line held for it on a fresh stream goes once when the hold lapses, its row not failed} \
+    {*}$muc_common \
+    -body {
+        set ch secure@mux.example.com
+        c mux KeepChannel $ch [dict create room proj@mux.example.com kind text requires {https://ns.another.im/mls/0}]
+        c bookmarks item -jid $ch -autojoin 1 -nick me
+        tacky::clock freeze
+        muc_stream_up 0
+        c.conn clear
+        c message send -chat $ch?join -body "to the channel"
+        update
+        set now [list [muc_line_writes $ch] [muc_join_presences $ch me]]
+        set node [muc_line_sent $ch]
+        c.conn clear
+        c.conn set_rejoins [list $node]
+        muc_stream_up 0
+        tacky::clock advance 31000
+        update
+        list $now [muc_line_writes $ch] [muc_join_presences $ch me] [lindex [muc_pm_row $ch?join] 0]
+    } -result {{1 0} 1 0 pending}
+
 test muc-line-to-a-joined-room-and-to-no-room-goes-at-once \
     {a groupchat line to a room we are in goes at once, and one to a room with no join of ours goes as before (the room answers)} \
     {*}$muc_common \
