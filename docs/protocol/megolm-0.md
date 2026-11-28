@@ -1,0 +1,561 @@
+# https://ns.another.im/megolm/0 — Olm and Megolm over XMPP
+
+Status: Draft (branch feat/megolm-0; replaces
+[matrix-e2e-0.md](matrix-e2e-0.md), which retires). Code:
+`tacky/xmpp/modules/matrix.tcl` (the device; the module keeps its name),
+`tacky/xmpp/megolm.tcl` (the pure rules of this document: ids, items,
+bindings; no XMPP), `tacky/xmpp/matrix.tcl` (the Matrix JSON, no XMPP),
+`tacky::olm` (Olm, Megolm, SAS and Ed25519 over vodozemac, `ext/olm`).
+
+One protocol for every Megolm chat of an account: a 1:1 chat, a XEP-0045
+room, a MUX channel, a MUX voice call's frame keys, and — when the server
+runs a Matrix gateway — a Matrix user or room. The cryptography and every
+signed object are Matrix's (spec.matrix.org v1.19, "End-to-End
+Encryption": `m.olm.v1.curve25519-aes-sha2`, `m.megolm.v1.aes-sha2`,
+cross-signing, `m.sas.v1`), byte for byte, so that a gateway can hand them
+to the Matrix federation without re-signing anything. The transport is
+XMPP's: public keys in the user's PEP, to-device messages as `<message/>`
+between accounts, room events as an element of a chat's `<message/>`.
+
+Two XMPP accounts need **no Matrix server and no gateway** for any of it.
+A gateway, where a server has one, only translates transport (§10): it
+reads the same PEP items, moves the same to-device and room payloads, holds
+no private key and decrypts nothing.
+
+Megolm's known limits are accepted: no post-compromise security inside a
+session (rotation bounds it, §7), a sender can equivocate between members,
+the server sees membership and traffic shape. MLS is not part of this.
+
+## 1. Identities
+
+### 1.1 The user id (decision 1)
+
+Every signed object names a Matrix user id, so it is fixed by the JID
+alone and never told by a server. For the bare JID `L@D` (after RFC 7622
+preparation: `L` case-folded, `D` lower case):
+
+    user_id = "@" enc(L) ":" ace(D)
+
+- `ace(D)` is `D` with every label in its A-label form (RFC 5891); an IP
+  literal or a domain with a port has no user id.
+- `enc(L)` keeps the bytes `a-z 0-9 . _ - / +` of `L`'s UTF-8 and writes
+  every other byte, `=` included, as `=` and two lower-case hex digits
+  (the "=xx" form of the Matrix appendix "Mapping from other character
+  sets"; the JID is already case-folded, so its `_` escape for capitals is
+  never needed and `_` stands for itself). The mapping is injective.
+- A user id over 255 bytes has no devices here: nothing is published for
+  such an account and nothing is sent to it.
+
+The reverse, for a user id that came off the wire, is used only to check:
+`@l:d` is the bare JID whose user id is `@l:d`; nothing is decoded and
+trusted on its own.
+
+**A gateway that federates the server's users MUST use this id**: its
+Matrix server name is the XMPP domain (delegation by `.well-known` or SRV
+puts the federation endpoint elsewhere), and its localpart is `enc(L)`.
+That is what lets federation be switched on later for devices that signed
+their keys before it existed.
+
+A Matrix user of another server, `@u:srv`, reached through the account's
+own gateway `G` (§10), is the JID `u%srv@G` (XEP-0106 escaping) and has
+the user id `@u:srv`. Only the gateway this account pinned (§10.1) maps
+that way; `x%y@Z` on any other domain is an ordinary JID with the user id
+of the rule above.
+
+### 1.2 The device id (decision 3)
+
+A device is one installation's stable resource on the account and its Olm
+account's Ed25519 key. Its id is computed, never drawn or assigned:
+
+    device_id = base32( SHA-256( "another.im megolm 0 device" 0x00
+                                 bareJID 0x00 resource 0x00 ed25519 ) )[0..15]
+
+(`bareJID` and `resource` as prepared UTF-8, `ed25519` the 32 raw bytes,
+RFC 4648 base32 upper case, the first sixteen characters: 80 bits.)
+
+- Anyone who holds a device's keys (§2) and sees a full JID of the account
+  (a presence, a non-anonymous room's occupant) can tell whether that
+  resource is that device, and nobody has to be told the resource.
+- A gateway binds a Matrix device to an XMPP session the same way, from
+  the PEP item and the session's JID, and stores nothing.
+- A reinstall has a new Ed25519 key, so a new device id even under the old
+  resource: peers see a new device, never "the key of a device changed".
+- A resource the server makes the device change (a bind conflict) moves
+  the device to a new id with the same keys: it publishes the new item and
+  retracts the old. A peer that finds a device gone and one with the same
+  Ed25519 key in the same item set carries its trust decision over.
+
+## 2. Public keys in PEP
+
+Node `https://ns.another.im/megolm/0` on the account, `pubsub#access_model`
+`open`, `pubsub#persist_items` true, `pubsub#max_items` `max` (a server
+that refuses `max` gets 64). A device advertises
+`https://ns.another.im/megolm/0+notify` and so learns of every change of
+its contacts' and its own items.
+
+### 2.1 A device's item (id = the device id)
+
+```xml
+<item id='MFRGGZDFMZTWQ2LK'>
+  <device xmlns='https://ns.another.im/megolm/0' id='MFRGGZDFMZTWQ2LK'>
+    <keys>{"algorithms":["m.olm.v1.curve25519-aes-sha2","m.megolm.v1.aes-sha2"],
+           "device_id":"MFRGGZDFMZTWQ2LK","user_id":"@ann:example.org",
+           "keys":{"curve25519:MFRGGZDFMZTWQ2LK":"…","ed25519:MFRGGZDFMZTWQ2LK":"…"},
+           "signatures":{"@ann:example.org":{"ed25519:MFRGGZDFMZTWQ2LK":"…","ed25519:SELFSIGNINGPUB":"…"}},
+           "unsigned":{"device_display_name":"…"}}</keys>
+    <fallback>{"signed_curve25519:AAAAAQ":{"key":"…","fallback":true,
+           "signatures":{"@ann:example.org":{"ed25519:MFRGGZDFMZTWQ2LK":"…"}}}}</fallback>
+    <omemo device='31415' sig='BASE64' ed-sig='BASE64'/>
+  </device>
+</item>
+```
+
+- `<keys/>` is Matrix's `DeviceKeys`, `<fallback/>` one `signed_curve25519`
+  fallback key as `/keys/upload` takes it. JSON crosses as character data;
+  every signature is over canonical JSON, which the verifier recomputes.
+- A reader takes a device only when: the item id, the `id` attribute and
+  `device_id` are one string; `user_id` is the user id of the JID whose
+  node it is (§1.1); the object's self-signature verifies under its own
+  Ed25519 key. It then knows the device as (user id, device id, Ed25519,
+  Curve25519). The fallback key is taken when its signature verifies
+  under that Ed25519 key.
+- A device whose Ed25519 key changed under its id cannot exist by §1.2:
+  an item whose id is not the id §1.2 gives for *some* resource cannot be
+  told from outside, so the rule a reader enforces is the weaker one it
+  can check — an id once seen with one Ed25519 key is never taken with
+  another (blocked until the user decides) — and the stronger one whenever
+  it learns the device's full JID (a live claim §4.2, a voice call §9):
+  the id must be §1.2's for that JID, else the device is refused.
+- `<omemo/>` is optional: §8.3.
+- The device replaces its fallback key after it was used (an inbound Olm
+  session made with it), keeping the private half of the previous one for
+  a day, and at least every seven days.
+
+### 2.2 The cross-signing item (id = `cross-signing`)
+
+```xml
+<item id='cross-signing'>
+  <cross-signing xmlns='https://ns.another.im/megolm/0'>
+    <master>{"user_id":"@ann:example.org","usage":["master"],"keys":{"ed25519:PUB":"PUB"},"signatures":{…}}</master>
+    <self-signing>{… "usage":["self_signing"] …}</self-signing>
+    <user-signing>{… "usage":["user_signing"] …}</user-signing>
+  </cross-signing>
+</item>
+```
+
+Matrix's `CrossSigningKey` objects. The self-signing and user-signing
+keys are taken only when signed by the master key of the same item. (A
+gateway serves `user_signing` to nobody but the account, as Matrix has
+it; in PEP it is public, which reveals nothing: it holds no signature of
+another user. The signatures we make over other users' master keys are
+never published in the open: §8.2.)
+
+### 2.3 Reading (`/keys/query`)
+
+One `pubsub` items request for the node of a bare JID answers what
+`/keys/query` answers for that user. A device reads a user's node before
+the first send to a chat with them, on the node's `+notify` event, when
+its copy is an hour old at a send, and for the unknown sender of an Olm
+message. `item-not-found` (or an empty node) is a user with no devices.
+An item gone from the node is a device gone (kept locally, marked gone;
+its Olm sessions stay until pruned).
+
+## 3. To-device messages
+
+What Matrix sends "to device" is a `<message/>` to the **bare JID** of the
+user, naming the device inside:
+
+```xml
+<message type='chat' to='bob@example.net' id='td-1'>
+  <to-device xmlns='https://ns.another.im/megolm/0' type='m.room.encrypted' txn='t8f3'>
+    <device id='GEZDGNBVGY3TQOJQ'>{"algorithm":"m.olm.v1.curve25519-aes-sha2","sender_key":"…","ciphertext":{…}}</device>
+    <device id='ONXW2ZJAMRSXM2LD'>{…}</device>
+  </to-device>
+  <store xmlns='urn:xmpp:hints'/>
+</message>
+```
+
+- The sending user is the stanza's `from`, bare, mapped by §1.1; the
+  sending device is whoever the Olm layer authenticates. A `<to-device/>`
+  names one `type` and carries one content object per device; `id='*'` is
+  every device of the account (only for the unencrypted types Matrix sends
+  so: `m.room_key_request`, a verification request). A stanza stays under
+  40000 bytes of JSON; more devices take more stanzas.
+- No `<body/>`. A `<to-device/>` to our own bare JID reaches our other
+  devices.
+- Why the bare JID: the server delivers it to the online resources
+  (delivery to the bare JID plus XEP-0280 carbons for the rest) and keeps
+  it in the account's XEP-0313 archive (`<store/>`), where a device that
+  was offline finds it at its catch-up, in order with the room events it
+  opens. A full JID would lose every message to a device that is offline,
+  and nothing in XMPP queues per resource. The cost is that each device
+  sees the envelopes of its siblings (ciphertext for another device id),
+  which it drops unread.
+- A device takes a `<device/>` child whose id is its own (or `*`), once:
+  a (sender bare JID, `txn`, device) triple seen before is dropped, as is
+  an Olm message that opens under no session a second time (an archive
+  copy of one taken live). It never takes a `<to-device/>` out of a
+  groupchat stanza, a MUC private message, or a carbon/archive wrapper
+  whose outer sender is not the account's own server.
+- Opening an Olm message, the checks on its plaintext (`sender`,
+  `recipient`, `keys.ed25519`, `recipient_keys.ed25519`), the unwedging
+  `m.dummy` and the types inside (`m.room_key`, `m.forwarded_room_key`,
+  `m.room_key.withheld`, `m.secret.*`, the RTC key of §9) are Matrix's
+  and unchanged from the matrix-e2e/0 device.
+
+## 4. One-time keys (decision 2)
+
+PEP has no atomic "take one": two claimers reading a pool item at once
+would both use the same one-time key, and the second Olm session would not
+open. So the open pool is never read by a client. Three ways, tried in
+this order by a device that needs an Olm session with device `DEV` of
+`bob@example.net`:
+
+### 4.1 The server's claim (atomic, the device may be offline)
+
+```xml
+<iq type='get' to='bob@example.net' id='c1'>
+  <claim xmlns='https://ns.another.im/megolm/0'><key device='GEZDGNBVGY3TQOJQ'/></claim>
+</iq>
+<iq type='result' …>
+  <claim xmlns='https://ns.another.im/megolm/0'>
+    <key device='GEZDGNBVGY3TQOJQ' id='signed_curve25519:AAAAHg' fallback='0'>{"key":"…","signatures":{…}}</key>
+  </claim>
+</iq>
+```
+
+An iq to a bare JID is answered by the account's server. A server with a
+claim service (the gateway module of §10, with or without federation)
+takes one item of the device's pool node, retracts it and answers it, one
+claim at a time per account; with the pool empty it answers the fallback
+key (`fallback='1'`), with no such device `<missing device/>`. It
+advertises `https://ns.another.im/megolm/0#claim` in the disco#info of
+the server and of every account's bare JID.
+
+The pool is the node `https://ns.another.im/megolm/0#otk` (open, persist,
+`max_items` `max`), one item per key, id `<device id>.<key id>`, payload
+`<key xmlns='…megolm/0' device='DEV' id='signed_curve25519:AAAAHg'>JSON</key>`.
+**A device publishes a pool only when its own server advertises the claim
+service**; without one a pool could only be misused. It keeps fifty keys
+there, counts its items at every connect and after every inbound session
+that used a one-time key (whose item it retracts if the claimer did not),
+and tops up under twenty-five.
+
+Any other server answers the iq `service-unavailable` (RFC 6121 §8.5.2.1.1),
+and the claimer goes on.
+
+### 4.2 The live claim (atomic, the device is online)
+
+The same `<claim/>` as an iq to the device's **full JID**, when the
+claimer knows one: a resource of the account whose device id by §1.2 is
+`DEV` (from presence, or a non-anonymous room). The device answers with a
+fresh one-time key it makes for that answer and never publishes (at most
+ten a minute per asking bare JID and a hundred unanswered-for at a time;
+over that, its fallback key). It answers a claim for itself only.
+
+### 4.3 The fallback key
+
+Else the fallback key of the device's item (§2.1). This is what Matrix
+does when a pool is empty: the first Olm message of several peers shares
+one key until the device replaces it (§2.1), so those first messages lose
+forward secrecy against a later theft of that one private key, for at most
+a day after its replacement. Every later message of the session is under
+the ratchet.
+
+**Why this and not the gateway retracting through privilege alone**: that
+would make first contact with an offline device depend on a gateway being
+installed, and the brief of this protocol is that it works with none.
+Privilege is used exactly where it is the right tool — the server's own
+claim service of §4.1, which is the same code path as the federation's
+`/keys/claim` — and the fallback key carries every other case, at the cost
+Matrix already accepts.
+
+## 5. Rooms
+
+A "room" is whatever shares one Megolm session per sender:
+
+| Chat | Members | `room_id` in the plaintext |
+|---|---|---|
+| 1:1 with `P` | the two bare JIDs | `!` b64u(SHA-256("another.im megolm 0 dm" 0x00 lesser 0x00 greater)) `:` ace(domain of lesser) |
+| XEP-0045 room `R` (members-only, non-anonymous) | the bare JIDs of its owner, admin and member lists | `!` b64u(SHA-256("another.im megolm 0 room" 0x00 R)) `:` ace(domain of R) |
+| MUX channel `C` in Megolm mode (§5.2) | the same lists, which the service answers for who sees the channel | as a XEP-0045 room, of `C` |
+| a chat at the pinned gateway `G` | `<room-info/>` (§10) | the Matrix room's own id |
+
+(`b64u` is unpadded URL-safe base64; `lesser`/`greater` the two bare JIDs
+in byte order.) A room that is anonymous or semi-anonymous, or open to
+non-members, has no Megolm: nobody could name the devices to give the key
+to. Its text stays as it is (plain, or XEP-0384 where that works).
+
+### 5.1 Is this chat Megolm?
+
+- A chat at the pinned gateway: when its room is encrypted (§10).
+- A MUX channel: when its item `requires` this namespace (§5.2). Never
+  the user's choice.
+- A 1:1 chat or a XEP-0045 room: when the user turned it on
+  (`matrix set_encrypted`), which needs every member to have at least one
+  device; the first Megolm event received in a chat that is none turns it
+  on there too. OMEMO stays the default end-to-end encryption between
+  XMPP accounts; this document adds a second one and removes none.
+- A chat once Megolm never goes plain on anyone's word: a send that cannot
+  be encrypted fails.
+
+### 5.2 A MUX channel's mode (decision 5, and the service's side)
+
+A MUX service's channels other than the lobby are members-only,
+non-anonymous rooms that refuse a body without OMEMO. Megolm is a second
+**channel mode**, chosen at creation and never changed, not a bypass of
+that rule:
+
+```xml
+<channel xmlns='https://ns.another.im/mux/0' kind='text' …>
+  <requires><feature var='https://ns.another.im/megolm/0'/></requires>
+  <megolm xmlns='https://ns.another.im/megolm/0' rotation_period_ms='604800000' rotation_period_msgs='100'/>
+</channel>
+```
+
+- In a channel that requires `https://ns.another.im/megolm/0` the service
+  refuses (`not-acceptable` + `<not-encrypted xmlns='…megolm/0'/>`) a
+  groupchat stanza that has a `<body/>` and no `<event
+  xmlns='…megolm/0' type='m.room.encrypted'/>`, and one that carries an
+  OMEMO `<encrypted/>`; in an OMEMO channel it keeps refusing a body
+  without OMEMO, a Megolm `<event/>` included. One channel, one mode. The
+  service parses nothing of the event.
+- Everything else of the channel is as an OMEMO channel's: the member
+  lists, the affiliation-change notices, the archive (the ciphertext, as
+  it came), MUC/Sub wake-ups.
+- `<megolm/>` carries the rotation periods (the defaults when absent).
+  With a `jid` attribute the channel's live traffic is a room at the
+  service's own gateway (the mirror of the retired
+  `https://ns.another.im/mux-megolm/0`, for Matrix guests): `jid`, `room`,
+  `alias` as there, under this namespace. Without it, which is the only
+  form a service without a gateway offers, events are groupchat stanzas
+  at `C` itself.
+- **Legacy XMPP clients** (XEP-0045 with or without OMEMO, no Megolm):
+  the lobby is theirs as before (in the clear, semi-anonymous) and so is
+  every OMEMO channel, where a device of this protocol speaks OMEMO to
+  them as it does today. A Megolm channel shows them its fallback body
+  and the XEP-0380 hint; they cannot post there (the service refuses
+  their plain or OMEMO body) and get no voice. A room that must keep
+  legacy members talking uses OMEMO channels; one that wants Matrix
+  guests or Megolm voice makes Megolm channels. Text only: there is no
+  bridge of ciphertext between the two modes, and no member ever
+  re-encrypts another's message.
+
+## 6. Room events
+
+```xml
+<message type='groupchat' to='team.dev@mux.example.org' id='a1b2'>
+  <body>Encrypted message</body>
+  <encryption xmlns='urn:xmpp:eme:0' namespace='https://ns.another.im/megolm/0' name='Megolm'/>
+  <event xmlns='https://ns.another.im/megolm/0' type='m.room.encrypted'>{"algorithm":"m.megolm.v1.aes-sha2","sender_key":"…","device_id":"…","session_id":"…","ciphertext":"…"}</event>
+  <origin-id xmlns='urn:xmpp:sid:0' id='a1b2'/>
+  <store xmlns='urn:xmpp:hints'/>
+</message>
+```
+
+`type='chat'` to the peer's bare JID in a 1:1 chat. The Megolm plaintext
+is Matrix's `{"type", "content", "room_id"}`, the content what a Matrix
+client writes for that type (`m.room.message` and its msgtypes,
+`m.reaction`, `m.sticker`, `m.location`, edits by `m.replace`, replies by
+`m.in_reply_to`), with `"net.process-one.xmpp-id"` the stanza's id.
+
+- **The event id.** Outside a gateway no server names an event, so the
+  event id is `$` followed by the stanza's origin-id, which the sender
+  knows as it writes and every reader derives. A reader checks that the
+  plaintext's `net.process-one.xmpp-id` is the stanza's origin-id (a
+  relabelled stanza is refused), and relations name events by that id. At
+  a gateway the id is the gateway's (`id` on the `<event/>`, and `<sent/>`
+  to the sender), §10.
+- **The sender** is the device whose Olm session brought the room key
+  (the trusted-session rule); the event's own `sender_key` and `device_id`
+  only pick among the bindings of one session id. The stanza's author —
+  the 1:1 peer's bare JID, the occupant's real JID in a non-anonymous
+  room, our own account for a carbon — must be the JID of that device's
+  user, else the event is refused. `room_id` must be the chat's (§5).
+- A Megolm index seen under another event id is a replay and dropped. An
+  event whose key is not here is a placeholder row, opened in place when
+  the key comes; `m.room_key_request` goes to our own verified devices
+  only, and is answered only to one.
+- **Retraction.** Outside a gateway: an `m.room.redaction` event inside
+  Megolm, `{"type":"m.room.redaction","content":{"redacts":"$id"},"room_id"}`,
+  applied only when its sender is the user who sent the event it names.
+  The row is retracted with its content kept as a revision; nothing is
+  deleted. A room's moderators use the room's own moderation (XEP-0425),
+  which the service applies to the stanza it archived.
+- **Files.** Matrix's `EncryptedFile` (AES-256-CTR, SHA-256 of the
+  ciphertext, the key as a JWK) in the event's content. Outside a gateway
+  its `url` is the `https:` URL of the ciphertext on the sender's XEP-0363
+  service; at a gateway it is the `mxc:` the gateway mints (§10).
+
+## 7. Sharing and rotating the room key (decision 4)
+
+Before a send the device reads the members (§5), reads their items (§2.3),
+makes sure of an Olm session with every device that has not had the
+current outbound session (§4), and sends each `m.room_key` inside Olm in
+`<to-device/>` stanzas, our own other devices included; a blocked device
+gets `m.room_key.withheld` `m.blacklisted`, one with no usable key
+`m.no_olm`. Then the event.
+
+- **No history for newcomers.** A device gets the session **at its
+  current index**: it opens what is sent from then on and nothing sent
+  before, whatever the room's archive hands it. There is no setting that
+  shares earlier keys with another user. (A new device of *our own*
+  account asks our verified devices, §6.)
+- **Rotation.** A new outbound session is made when: a member is no
+  longer a member (the affiliation change's notice, or a member list read
+  again that lacks them); a device we shared it with is gone from its
+  user's node; the user blocks a device that has it; the session is
+  `rotation_period_ms` old (7 days) or has sent `rotation_period_msgs`
+  (100) events. So someone who left reads nothing sent after the device
+  learned of it; what a sender wrote before its device saw the leave is
+  readable to them, as in Matrix.
+- A member list is read at the join and again on every affiliation notice
+  (XEP-0045 §9, status-less `<x xmlns='…muc#user'><item affiliation jid/>`)
+  and at a send when the copy is five minutes old in a room that sends no
+  such notices.
+
+## 8. Trust: one flow
+
+A device's trust is `verified`, `unverified` or `blocked`, and a chat
+shows attention when a member has a device that is neither verified nor
+blocked while the user has verified that member. Three things verify,
+and they feed one decision, so the user never verifies the same person
+twice:
+
+### 8.1 SAS
+
+`m.sas.v1` (seven emoji or three decimals; `hkdf-hmac-sha256.v2`),
+to-device (§3) or, in a 1:1 chat, as room events. A finished SAS verifies
+the device and, when the peer's master key was MACed, the user.
+
+### 8.2 Cross-signing
+
+A user whose master key the account verified has every device that its
+self-signing key signed verified. The account's own seeds travel between
+its verified devices sealed (`https://ns.another.im/sealed/1`) on the
+private node `https://ns.another.im/matrix-secrets/0`, and the master
+keys we verified, with our user-signing key's signatures, on
+`https://ns.another.im/matrix-verified/0` (both unchanged). The public
+halves are §2.2's item.
+
+### 8.3 The OMEMO binding
+
+A device that also has an OMEMO identity (XEP-0384) says so in its item,
+both ways:
+
+    sig    = XEdDSA( OMEMO identity key,
+                     "another.im megolm omemo 0" 0x00 bareJID 0x00 device_id 0x00 ed25519 )
+    ed-sig = Ed25519( device key,
+                     "another.im megolm omemo 0" 0x00 bareJID 0x00 decimal(omemo device) 0x00 omemo identity )
+
+(`ed25519` and `omemo identity` raw, 32 bytes; the identity in the
+Curve25519 form OMEMO 0.3 publishes.) When both verify — `sig` under the
+identity key the reader holds for that OMEMO device of that JID, `ed-sig`
+under the item's Ed25519 key — the two are one device, and a trust
+decision on either is a decision on both:
+
+- an OMEMO device the user verified (a fingerprint compared, a QR, a
+  device link) makes its Megolm device verified;
+- a finished SAS, or a cross-signing chain, makes the bound OMEMO device
+  verified;
+- `blocked` crosses the same way; blind trust (OMEMO's "trust on first
+  use") verifies nothing here.
+
+A binding that names an OMEMO device the reader does not know, or whose
+signature fails, is ignored and logged; it never lowers a decision. It is
+outside the signed Matrix JSON, so a gateway serves `<keys/>` untouched,
+and a Matrix user is verified by SAS or cross-signing as Matrix has it.
+
+## 9. Voice: a MUX voice channel as a MatrixRTC session
+
+A voice channel in Megolm mode (§5.2, `kind='voice'`) is a MatrixRTC
+session whose media runs through the service's LiveKit SFU, each
+participant encrypting its frames under a key of its own (MSC4143's
+`m.per_member`; the frame format and key policy of
+[matrix-rtc-0.md](matrix-rtc-0.md), `tacky-livekit`).
+
+- **Who is in the call** is the channel's occupancy, as the service
+  publishes it (mux-voice-0): each item gives the participant's real full
+  JID, hence its user id (§1.1) and device id (§1.2), which must be a
+  device of that user's node (§2.1) — the strong rule of §2.1 applies: an
+  occupant whose JID is not that device's is given no key.
+- **The frame keys.** A participant sends its key to every other
+  participant's device as `io.element.call.encryption_keys` (stable
+  `m.rtc.encryption_key`) inside Olm, in `<to-device/>` (§3), content
+  `{"keys":[{"index":N,"key":"b64u"}],"device_id","call_id":"","room_id",
+  "member":{"id","user_id","device_id"},"sent_ts"}`; `room_id` is the
+  channel's (§5). It makes a new key when a participant leaves (after the
+  key policy's delay) and sends its current key to one who joins. A key is
+  taken only from the Olm session of the device the occupancy names for
+  that participant.
+- **Authenticated** when every other participant's device is verified
+  (§8): Olm authenticates each key to its device, so there is no call
+  code to compare. With an unverified device the call runs and says so.
+  The pairwise mode of mux-voice-0 §9.1, with its OMEMO binding
+  ([mux-voice-omemo-0.md](mux-voice-omemo-0.md)), stays the mode of OMEMO
+  channels.
+- **Matrix participants** (Element Call), when the channel has a gateway
+  room (`<megolm jid/>`): the gateway carries the room's `m.rtc.member`
+  (MSC4143) and legacy `org.matrix.msc3401.call.member` events both ways
+  and the same to-device keys; both generations are read and the one the
+  room's other members use is written (matrix-rtc-0.md). A XEP-0045 or
+  OMEMO-only client gets no voice.
+
+## 10. A Matrix gateway (optional)
+
+A server's gateway `G` (disco identity `gateway/matrix`, feature
+`https://ns.another.im/megolm/0`) makes the server's users Matrix users
+(§1.1) and Matrix users JIDs (`u%srv@G`, rooms `!id%srv@G`,
+`#alias%srv@G`). It **translates** and nothing else:
+
+| Matrix federation | XMPP |
+|---|---|
+| `/user/keys/query`, `/user/devices` for a local user | the user's node (§2), read through XEP-0356 (`pubsub`/`iq` permission); the JSON as published |
+| `/user/keys/claim` for a local user | §4.1's claim service, retracting through the same privilege |
+| `m.device_list_update` EDU, outbound | a change of a local user's node |
+| a remote user's devices and cross-signing keys | `pubsub` items of the node `…megolm/0` at `u%srv@G`, items shaped as §2 (no `<omemo/>`), and its `+notify` event on a remote `m.device_list_update` |
+| `/user/keys/claim` for a remote device | §4.1's `<claim/>` to `u%srv@G` |
+| `m.direct_to_device` EDU | `<to-device/>` (§3) between `u%srv@G` and the local bare JID, each content object unchanged |
+| a PDU `m.room.encrypted` (and the forwarded plain set) | `<event/>` (§6) with `id room sender ts` set by the gateway; `<sent id event room/>` to the sender's devices |
+
+The gateway signs federation requests with the server's key; it never
+signs for a user and holds no device, one-time or cross-signing private
+key. What rooms need of a homeserver stays as iqs to `G` or the chat,
+under this namespace and otherwise as matrix-e2e/0 had them: `<room-info/>`,
+`<encryption/>`, `<redact/>`, `<event-id/>`, `<media-id/>`,
+`<media-fetch/>`, `<backup/>` (feature `…megolm/0#backup`), and the
+legacy VoIP gate `…megolm/0#calls`. **Gone**: `<device/>`, `<keys-upload/>`,
+`<signing-keys/>`, `<keys-query/>`, `<keys-claim/>`, `<to-device/>` as an
+iq, `<resume/>` and the gateway's per-device queue with `<devices-changed/>`,
+`<keys-count/>` and `<device-deleted/>` — PEP, §3 and §4 replace them, and
+the gateway has no per-device state left.
+
+### 10.1 Which gateway
+
+As before: the first Matrix gateway the account's server lists in its
+disco#items, pinned to the account once a chat through it exists. An
+`<event/>` with gateway attributes, a `<sent/>` and a `u%srv@…` mapping
+are honoured only for that domain.
+
+## 11. Migration from matrix-e2e/0
+
+- The device's Olm account, its Olm and Megolm sessions, its trust
+  decisions and its cross-signing seeds stay (the store's module `matrix`
+  rows). Its device id becomes §1.2's; devices it knew stay under the ids
+  they had until their users' nodes are read.
+- At the first connect on this version the device publishes §2, and stops
+  speaking matrix-e2e/0: it registers with no gateway and answers a
+  gateway's old queue iqs `feature-not-implemented`.
+- Stored and archived stanzas carrying `<event
+  xmlns='https://ns.another.im/matrix-e2e/0'/>` are read as before
+  (placeholders opened in place, archives decrypted); the old namespace is
+  never written.
+- A gateway of the old protocol and a device of the new one do not
+  interoperate: they are upgraded together (no deployment ran the old
+  gateway).
+
+## 12. Not here
+
+Key backup without a gateway (a homeserver function; `<backup/>` stays a
+gateway feature), sharing history with newcomers, Megolm in anonymous
+rooms, read receipts inside Megolm, post-compromise security (MLS).
