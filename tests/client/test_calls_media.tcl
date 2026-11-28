@@ -503,6 +503,23 @@ test media-callee-hangup-terminates-before-closing {the callee's hang-up after a
         media_terminates_at_close tk-hs1 { c.calls hangup -sid tk-hs1 }
     } -result {1 1}
 
+test media-any-end-closes-the-pc-and-terminates-first {a call that ends by a path that closes nothing itself (here other_device) still closes its pc in that instant, the session-terminate written first, so no media goes on after <Ended>} \
+    {*}$media_env -body {
+        media_callee tk-ae1
+        set pc [media_pc tk-ae1]
+        set r [media_terminates_at_close tk-ae1 { c.calls Finish tk-ae1 other_device }]
+        list $r [expr {[mockrtc::calls close-peer] eq [list [list $pc]]}] \
+            [dict exists [calls_state] tk-ae1] [lrange [lindex [calls_events] end] 0 4]
+    } -result {{1 1} 1 0 {<Ended> -sid tk-ae1 -outcome other_device}}
+
+test media-an-end-with-no-pc-sends-no-terminate {a call ended before it had a pc (a ring answered elsewhere) closes nothing and terminates nothing} \
+    {*}$media_env -body {
+        c.conn feed [calls_jmi_in propose tk-ae2 $::MEDIA_PEER]
+        c.conn clear
+        c.calls Finish tk-ae2 other_device
+        list [mockrtc::calls close-peer] [media_terminates tk-ae2]
+    } -result {{} 0}
+
 test media-failure-terminates-before-closing {a failed media path writes its session-terminate before the pc closes} \
     {*}$media_env -body {
         set sid [media_caller]

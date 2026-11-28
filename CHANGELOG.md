@@ -57,6 +57,13 @@ Host-visible
   when its JID is the one the room's channels pair with that participant's
   occupant id: another JID is `bad`, none known is `none`. In a lobby-like
   channel, and in a guest's own call, the code alone vouches, as before.
+- A one-to-one call's media goes the instant the call ends, whatever the
+  outcome: `calls.tcl` Finish closes the call's pc itself, before `<Ended>`
+  or `<Failed>`, and a session still open on the wire then (a path that
+  ended the call without a session-terminate, such as `other_device`) is
+  terminated first, so the peer's side ends at once too. Before, such a
+  path left the pc running, the microphone capturing and both sides
+  sending for minutes after both showed the call as over.
 
 ## 1.3.0-rc7 — 2026-11-28
 
