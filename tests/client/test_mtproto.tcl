@@ -1040,7 +1040,7 @@ test mtproto-a-secret-chats-draft-never-leaves-the-device \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         c conn clear
-        c chatsync draft -jid $cjid -text "secret draft"
+        c chatsync Draft -jid $cjid -text "secret draft"
         c chatlist pin -jid $cjid
         set written [::tacky::core::xml::write [j all {
             foreach s [c conn get_written] { j #as-is $s }

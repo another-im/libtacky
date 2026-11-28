@@ -22,6 +22,21 @@
   later camera or screen is refused in words). The microphone and the
   camera at the join still fail the call closed (no-e2ee).
 
+- API freeze clean-up (the user accepted the break, 2026-11-28; no host
+  called any of it): the 22 internal schema verbs that only named the Tcl
+  behind a front verb are gone from the schema and every binding --
+  `chatsync clear_style draft drafts mute pin_message pinned_messages
+  set_style style styles unmute unpin_message` (use `chats *`), `disco
+  describe` (`disco info`), `mix describe destroy_channel` (`mix info`,
+  `mix destroy`), `search gateway_prompt gateway_register
+  gateway_registration gateway_translate gateway_unregister resolve`
+  (`gateway *`), `storage destroy_store lock_info` (`storage destroy`,
+  `storage info`); the Tcl methods behind them are internal (capitalised).
+  Dead wire fields gone: `MuxInvite.landing_url` (the service never sends
+  it since mux 0.2), `MuxChannelInfo.slow_mode` (always 0, no setting),
+  `MuxRoom.mls` (always 0; a channel's `mls` now comes from its
+  requirements only, the old `mls` attribute and form field are not
+  read). Store migrations 1->5 are kept (lane FR2).
 - MUX Megolm channels: a device that never joined the MUX room itself (a
   member's second device) asks the room's own `<permissions/>` when the
   room lists a Megolm channel, once a stream and on a fresh stream, and
@@ -178,6 +193,13 @@
   seated under the occupant's nick with 210; it took the new nick unseen
   by the others, sent under two nicks, and left the old one bound after
   both sessions were gone (lane FR-PLT).
+- OpenPGP (XEP-0373/0374): our public-keys list keeps the keys other
+  clients of the account put there (Gajim's, Profanity's) and is written
+  again only when ours is missing from it, beside theirs; a list whose
+  newest key was another client's was replaced with ours alone, and two
+  clients could republish against each other. A peer's every announced
+  key is read (at most 8): a message signed by any of them is signed by
+  that peer, and `ox send` encrypts to all of them (lane FR-PLT).
 
 - `bookmarks set_groups` takes a room listed with no bookmark (an MLS
   channel of a MUX room, joined by its group and never bookmarked): its

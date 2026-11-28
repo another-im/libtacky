@@ -904,7 +904,7 @@ test mux-create-hat-without-a-result-form-answers-the-uri-asked-for \
 # -- invites -----------------------------------------------------------------------------
 
 test mux-invite-sends-the-extension-and-reads-the-token \
-    {invite sends XEP-0488's <request/> with MUX's <invite scope grant label><hat/></invite>, and answers the token, its link, landing page and expiry} \
+    {invite sends XEP-0488's <request/> with MUX's <invite scope grant label><hat/></invite>, and answers the token, its link and expiry} \
     {*}$m2_env -body {
         on request {apply {{iq p} {
             ok [j token -ns $::NS_TOKEN -delay 604800 -counter 5 -creator user@test.example.com -body Zk3v {

@@ -71,7 +71,7 @@ ARG_RES = [
     re.compile(r'\$a\(-([A-Za-z][A-Za-z0-9_-]*[A-Za-z0-9_])\)'),
 ]
 FORWARD_RE = re.compile(
-    r'\$(client|self|backend|\w+)\s+([a-z]\w*)(?:\s+([a-z]\w*))?\s+\{\*\}'
+    r'\$(client|self|backend|\w+)\s+([a-z]\w*)(?:\s+([A-Za-z]\w*))?\s+\{\*\}'
     r'(?:\$args|\[(?:dict\s+(?:set|remove|merge|replace)\s+\$?args|array\s+get\s+opts)[^\]]*\])')
 
 # A read of the caller's own -command or -onerror: out of the argument dict
@@ -311,6 +311,14 @@ class TclTree:
         def target(owner_type, holder, a, b):
             if holder == 'client' and b and (a, b) in verbs:
                 return verbs.get((a, b))
+            if holder == 'client' and b and b[:1].isupper():
+                # $client <module> <Internal> {*}$args: a capitalised
+                # method of the module's type, no wire verb of its own.
+                for _s, tt in self.modules.get(a, []):
+                    for macro, n, _a, text, _h in method_bodies(tt.body):
+                        if n == b:
+                            return {'answers': macro == 'tackymethod' or reads_command(text)}
+                return None
             if holder == 'client':
                 # A tacky_client method of its own (change_password, unregister).
                 return self.types['tacky_client'].methods.get(a)

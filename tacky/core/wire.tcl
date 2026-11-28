@@ -335,8 +335,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
         mux_room_item {}
         mux_megolm_member {local bool}
-        mux_channel_info {position int mls bool slow_mode int requires list megolm bool}
-        mux_room   {is_room bool members int online int mls bool channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
+        mux_channel_info {position int mls bool requires list megolm bool}
+        mux_room   {is_room bool members int online int channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
         mux_channel {position int mls bool autojoin bool requires list megolm bool}
         mux_created {channels {list mux_channel} invite mux_invite}
         mux_permissions {allow list until int hats {list hat}}
@@ -559,9 +559,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         chats/latest            list
         chats/drafts            {map {dict {ts int}}}
         chats/looking           bool
-        chatsync/pin_message    {list pinned_message}
-        chatsync/unpin_message  {list pinned_message}
-        chatsync/pinned_messages {list pinned_message}
         presence/get            presence
         presence/is_online      bool
         presence/idle           int
@@ -634,14 +631,10 @@ tacky::type ::tacky::core::wire::jsonify_type {
         disco/items             {list disco_item}
         gateway/resolve         gateway_target
         gateway/prompt          {dict {}}
-        search/gateway_prompt   {dict {}}
         gateway/translate       string
         gateway/registration    gateway_registration
         gateway/register        gateway_registration
         gateway/unregister      string
-        search/gateway_registration gateway_registration
-        search/gateway_register gateway_registration
-        search/gateway_unregister string
         roster/invite           string
         roster/invites          {list invite}
         roster/accept_invite    string
@@ -706,7 +699,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         push/support            {dict {tacky {list {dict {features list}}}}}
         push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string}}}
         storage/info            {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list}}
-        storage/lock_info       {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list}}
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/import          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/inspect_backup  {dict {version int created int entries int encrypted bool}}

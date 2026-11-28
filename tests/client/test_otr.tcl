@@ -483,7 +483,7 @@ test otr-forget-wipes-the-chat \
     {*}$::otrt::common -body {
         ::otrt::ake
         c message send -chat $::otrt::RFULL -body "erase me"
-        c chatsync draft -jid $::otrt::RFULL -text "half"
+        c chatsync Draft -jid $::otrt::RFULL -text "half"
         ::otrt::pump
         set ::_emitted {}
         c otr forget -jid $::otrt::RFULL
@@ -581,10 +581,10 @@ test otr-secret-chats-are-kept-out-of-every-sync \
     {*}$::otrt::common -body {
         ::otrt::ake
         c conn clear
-        c chatsync draft -jid $::otrt::RFULL -text "secret draft"
-        c chatsync mute -jid $::otrt::RFULL -muted 1
+        c chatsync Draft -jid $::otrt::RFULL -text "secret draft"
+        c chatsync Mute -jid $::otrt::RFULL -muted 1
         c chatlist pin -jid $::otrt::RFULL
-        c chatsync set_style -jid $::otrt::RFULL -wallpaper plain
+        c chatsync SetStyle -jid $::otrt::RFULL -wallpaper plain
         set written [::tacky::core::xml::write [j all {
             foreach s [c conn get_written] { j #as-is $s }
         }]]

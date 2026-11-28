@@ -84,7 +84,7 @@
 # both DEKs (SQLCipher zeroises its copy of the key as a connection closes).
 # While locked there is no store handle at all: `store` answers "" and every
 # module that would write is not installed, as tacky/xmpp/client/client.tcl's constructor gate
-# arranges; what the lock screen needs (`lock_info`) is read from the keyring
+# arranges; what the lock screen needs (`LockInfo`) is read from the keyring
 # file, never from the database.
 #
 # The autolock delay. Locking after inactivity is the host's job: it runs
@@ -779,7 +779,7 @@ tacky::type tacky_storage {
     # Read from the keyring file, so it answers in every state.
     #
     # On the wire this is `storage info`. snit reserves `info` for its own
-    # introspection on every instance, so the method is `lock_info` here and
+    # introspection on every instance, so the method is `LockInfo` here and
     # tacky_type routes `storage info` to it (see its component declaration).
     #
     # Since 1.0.4 it also says how the store is tiered: `split`, `tier`
@@ -789,7 +789,7 @@ tacky::type tacky_storage {
     # store not split are `slots` and `hardware`: there the one keyring is
     # both tiers'. `slots` and `hardware` stay the call keyring's, so a host
     # written before the split reads what it always read.
-    tackymethod lock_info {args} {
+    tackymethod LockInfo {args} {
         set li [$self KeyringInfo]
         set split [$self IsSplit]
         set mi [expr {$split ? [$self MainKeyringInfo] : $li}]
@@ -1385,7 +1385,7 @@ tacky::type tacky_storage {
     #
     # snit keeps `destroy` for its own instance method, as it keeps `info`,
     # so the wire name is routed to this one from tacky/xmpp/client/client.tcl.
-    tackymethod destroy_store {args} {
+    tackymethod DestroyStore {args} {
         if {$State eq "plaintext"} {
             error "storage is plaintext"
         }
@@ -1826,7 +1826,7 @@ tacky::type tacky_storage {
         if {$direction eq "decrypt"} {
             # The plaintext files are live; the keyrings that opened the
             # encrypted ones are the last thing to go, the main one first
-            # (destroy_store's order). A crash before these lines is caught
+            # (DestroyStore's order). A crash before these lines is caught
             # by the store, which drops a keyring found beside a file that
             # opens with no key.
             if {$options(-config-dir) ne ""} {

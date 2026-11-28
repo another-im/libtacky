@@ -439,7 +439,7 @@ tacky::type tacky_search {
 
     # `gateway resolve`: what a typed address means here. Pure: the roster is
     # not touched, and the answer is a dict whether or not it can be used.
-    tackymethod resolve {args} {
+    tackymethod Resolve {args} {
         set address [string trim [dict get $args -address]]
         set r [dict create kind unknown jid "" gateway "" label $address ok 0 error ""]
 
@@ -470,10 +470,10 @@ tacky::type tacky_search {
 
     typevariable NS_GATEWAY jabber:iq:gateway
 
-    method gateway_prompt {args} {
+    method GatewayPrompt {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        set opts(-onerror) [tacky_onerror $client search gateway_prompt \
+        set opts(-onerror) [tacky_onerror $client search GatewayPrompt \
                 $opts(-command) $opts(-onerror)]
         set gw [dict get $args -jid]
         $client iq request -type get -to $gw -payload [j query -ns $NS_GATEWAY] \
@@ -496,10 +496,10 @@ tacky::type tacky_search {
         }
     }
 
-    method gateway_translate {args} {
+    method GatewayTranslate {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        set opts(-onerror) [tacky_onerror $client search gateway_translate \
+        set opts(-onerror) [tacky_onerror $client search GatewayTranslate \
                 $opts(-command) $opts(-onerror)]
         set gw [dict get $args -jid]
         set address [string trim [dict get $args -address]]
@@ -567,10 +567,10 @@ tacky::type tacky_search {
     # request: the host asked telegram.another.im 22 times within 0.7 s
     # (an Android log of 2026-11-03, 06:25:57.9-58.6).
     variable RegAsking {}
-    method gateway_registration {args} {
+    method GatewayRegistration {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        set opts(-onerror) [tacky_onerror $client search gateway_registration \
+        set opts(-onerror) [tacky_onerror $client search GatewayRegistration \
                 $opts(-command) $opts(-onerror)]
         set gw [$self GatewayTarget registration [dict get $args -jid]]
         set first [expr {![dict exists $RegAsking $gw]}]
@@ -647,10 +647,10 @@ tacky::type tacky_search {
         return $out
     }
 
-    method gateway_register {args} {
+    method GatewayRegister {args} {
         array set opts {-command "" -onerror "" -values {}}
         array set opts $args
-        set opts(-onerror) [tacky_onerror $client search gateway_register \
+        set opts(-onerror) [tacky_onerror $client search GatewayRegister \
                 $opts(-command) $opts(-onerror)]
         set gw [$self GatewayTarget register [dict get $args -jid]]
         set form [::tacky::forms::apply [dict get $args -form] $opts(-values)]
@@ -724,10 +724,10 @@ tacky::type tacky_search {
         $client roster add -jid $gw {*}$nameArgs
     }
 
-    method gateway_unregister {args} {
+    method GatewayUnregister {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        set opts(-onerror) [tacky_onerror $client search gateway_unregister \
+        set opts(-onerror) [tacky_onerror $client search GatewayUnregister \
                 $opts(-command) $opts(-onerror)]
         set gw [$self GatewayTarget unregister [dict get $args -jid]]
         $client iq request -type set -to $gw -payload [j query -ns $NS_REGISTER { j remove }] \

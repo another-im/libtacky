@@ -87,9 +87,9 @@ test jsonify-mux-invites-uses-left-is-a-number {an invite's uses_left crosses as
         ::tacky::core::wire::jsonify convert mux/invites {{id a counter 0 uses 1 uses_left 0} {id b counter 0 uses 2}} string
     } -result {[{"id":"a","counter":0,"uses":1,"uses_left":0},{"id":"b","counter":0,"uses":2}]}
 
-test jsonify-storage-lock-info-is-an-object {lock_info, which storage info delegates to, crosses as the same object} \
+test jsonify-storage-lock-info-is-an-object {storage info (its LockInfo behind it) crosses as an object} \
     -body {
-        ::tacky::core::wire::jsonify convert storage/lock_info {status unlocked slots {} autolock 0 hardware {}} string
+        ::tacky::core::wire::jsonify convert storage/info {status unlocked slots {} autolock 0 hardware {}} string
     } -result {{"status":"unlocked","slots":[],"autolock":0,"hardware":[]}}
 
 test jsonify-events-without-a-reply-entry-are-typed \

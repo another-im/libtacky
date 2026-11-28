@@ -582,7 +582,7 @@ test closemain-closes-the-main-tier-and-rebuilds-call-clients \
         set before [list [t storage state] [callstate_tiers alice@example.com bob@example.com]]
         closetest_capture
         set r [t storage close_main]
-        list $before $r [t storage state] [t storage status] [dict get [t storage lock_info] tier] \
+        list $before $r [t storage state] [t storage status] [dict get [t storage LockInfo] tier] \
             [string length [t storage rawkey]] [expr {[t storage callkey] ne ""}] \
             [callstate_tiers alice@example.com bob@example.com] \
             [[t client alice@example.com] conn get_connects] \

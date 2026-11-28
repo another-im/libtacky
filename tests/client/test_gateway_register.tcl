@@ -1,6 +1,6 @@
 # Registering with a service, a gateway above all: XEP-0077 jabber:iq:register
-# towards a JID (search.tcl gateway_registration, gateway_register,
-# gateway_unregister) and XEP-0100 4.1 and 4.3's roster steps around it.
+# towards a JID (search.tcl GatewayRegistration, GatewayRegister,
+# GatewayUnregister) and XEP-0100 4.1 and 4.3's roster steps around it.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -176,7 +176,7 @@ tacky::type tacky_mucsub {
             Answer $opts(-command) [expr {$NS in [dict get $info features]}]
             return
         }
-        $client disco describe -jid $jid \
+        $client disco Describe -jid $jid \
             -command [list apply {{ns command info} {
                 if {$command ne ""} {
                     {*}$command [expr {$ns in [dict get $info features]}]

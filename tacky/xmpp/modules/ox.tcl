@@ -45,8 +45,9 @@
 # Internal (chatmail.tcl):
 #   fingerprint / public / secret   "" while there is no key here
 #   ensure CMD ?ONERROR?            CMD FPR once the key is here and published
-#   peer_key JID CMD                CMD {fpr F key BYTES} of JID's newest key
-#                                   from its PEP, or CMD ""
+#   peer_key JID CMD                CMD {fpr F key BYTES keys {BYTES ...}}:
+#                                   JID's newest key from its PEP and every
+#                                   one its list announces, or CMD ""
 #   Usable                          1 with OpenPGP built and a key here
 #
 # XEP-0374 (OpenPGP for XMPP Instant Messaging), the same key, over the
@@ -95,6 +96,8 @@ namespace eval ::tacky::xmpp::client::ox {
     variable CODE_ALPHABET 123456789ABCDEFGHIJKLMNPQRSTUVWXYZ
     # A peer's key list read once per this many seconds.
     variable PEER_TTL 3600
+    # A peer's keys read at most (XEP-0374: a list may announce several).
+    variable PEER_KEYS_MAX 8
     variable FALLBACK_BODY "Encrypted message (OpenPGP)"
 }
 
@@ -110,18 +113,25 @@ tacky::type tacky_ox {
     variable Key {}
     # 1 between <Ready> and <Disconnect>.
     variable Live 0
-    # The fingerprint PEP's list names, "" when none or not read yet; 1 once read.
+    # The fingerprint PEP's list names newest, "" when none or not read
+    # yet; 1 once read. PepList: every entry it names, {FPR DATE} each,
+    # newest first (another XEP-0373 client's key beside ours).
     variable PepFpr ""
+    variable PepList {}
     variable PepRead 0
     # Callbacks waiting for the key to be published ({cmd onerror} pairs).
     variable Waiting {}
     # 1 while a publish is out.
     variable Publishing 0
     variable SecretList ""
-    # bare JID -> {at SECONDS fpr F key BYTES}: XEP-0374 signers read from
-    # PEP; bare JID -> {STANZA ...} waiting for one.
+    # bare JID -> {at SECONDS fpr F key BYTES keys {BYTES ...}}: XEP-0374
+    # signers read from PEP (keys: every key the list announces);
+    # bare JID -> {STANZA ...} waiting for one.
     variable PeerKeys {}
     variable PeerWait {}
+    # token -> {cmd fprs left got}: a peer's key nodes being read.
+    variable PeerReads {}
+    variable PeerSerial 0
 
     constructor args {
         $self configurelist $args
@@ -230,41 +240,53 @@ tacky::type tacky_ox {
     }
 
     method OnList {cmd stanza} {
-        set fpr ""
+        set entries {}
         if {[xsearch $stanza -get @type] eq "result"} {
-            set fpr [ListFpr [xsearch $stanza pubsub items item public-keys-list -get node]]
+            set entries [ListEntries [xsearch $stanza pubsub items item public-keys-list -get node]]
         }
-        set PepFpr $fpr
+        $self TakeList $entries
+        {*}$cmd $PepFpr
+    }
+
+    method TakeList {entries} {
+        set PepList $entries
+        set PepFpr [lindex $entries 0 0]
         set PepRead 1
-        {*}$cmd $fpr
+    }
+
+    # Whether PEP's list, as last read, names $fpr.
+    method Listed {fpr} {
+        expr {$fpr in [lmap e $PepList { lindex $e 0 }]}
     }
 
     # The newest v4 fingerprint of a <public-keys-list/> ("" for none).
-    proc ListFpr {list} {
-        if {$list eq ""} { return "" }
-        set best ""
-        set bestDate ""
+    proc ListFpr {list} { lindex [ListEntries $list] 0 0 }
+
+    # Every valid entry of a <public-keys-list/>, {FPR DATE} each, newest
+    # first, one per fingerprint (XEP-0374: clients MUST expect several).
+    proc ListEntries {list} {
+        if {$list eq ""} { return {} }
+        set seen {}
+        set out {}
         foreach m [xsearch $list pubkey-metadata -gather node] {
             set f [string toupper [xsearch $m -get @v4-fingerprint]]
-            if {![regexp {^[0-9A-F]{40}$} $f]} continue
-            set d [xsearch $m -get @date]
-            if {$best eq "" || [string compare $d $bestDate] > 0} {
-                set best $f
-                set bestDate $d
-            }
+            if {![regexp {^[0-9A-F]{40}$} $f] || [dict exists $seen $f]} continue
+            dict set seen $f 1
+            lappend out [list $f [xsearch $m -get @date]]
         }
-        return $best
+        lsort -decreasing -index 1 $out
     }
 
     method OnListEvent {stanza} {
         set list [xsearch $stanza event items item public-keys-list -get node]
         if {$list eq ""} return
-        set PepFpr [ListFpr $list]
-        set PepRead 1
-        if {[dict size $Key] && $PepFpr ne [dict get $Key fpr] && [dict getdef $Key published 0]} {
+        $self TakeList [ListEntries $list]
+        if {[dict size $Key] && ![$self Listed [dict get $Key fpr]] && [dict getdef $Key published 0]} {
             # Our key off the list (another client replaced it): ours goes
-            # back on unless it was another of ours that published another
-            # key, which rule 1 keeps from happening.
+            # back on, beside the keys the list names, unless it was another
+            # of ours that published another key, which rule 1 keeps from
+            # happening. A list that names ours beside another client's
+            # newer one is left as it is.
             dict set Key published 0
             $self Save $Key
             $self Publish
@@ -278,7 +300,7 @@ tacky::type tacky_ox {
             return
         }
         if {[dict size $Key]} {
-            if {$fpr ne [dict get $Key fpr] || ![dict getdef $Key published 0]} {
+            if {![$self Listed [dict get $Key fpr]] || ![dict getdef $Key published 0]} {
                 $self Publish
             } else {
                 $self Done
@@ -402,11 +424,29 @@ tacky::type tacky_ox {
             $self FailWaiting "the OpenPGP key was not published: [stanza_error_text $stanza]"
             return
         }
+        # The list holds all of the account's keys (XEP-0373 4.2): read
+        # first, and published again with ours beside what it names.
+        $self ReadList [mymethod PublishList $fpr $date]
+    }
+
+    method PublishList {fpr date args} {
+        set entries [list [list $fpr $date]]
+        foreach e $PepList {
+            if {[lindex $e 0] ne $fpr} { lappend entries $e }
+        }
         set item [j item -id current {
             j public-keys-list -ns $::tacky::xmpp::client::ox::NS {
-                j pubkey-metadata -v4-fingerprint $fpr -date $date
+                foreach e $entries {
+                    lassign $e f d
+                    if {$d eq ""} {
+                        j pubkey-metadata -v4-fingerprint $f
+                    } else {
+                        j pubkey-metadata -v4-fingerprint $f -date $d
+                    }
+                }
             }
         }]
+        set PepList [lsort -decreasing -index 1 $entries]
         $client pubsub publishItem $::tacky::xmpp::client::ox::NODE_LIST $item \
             {pubsub#access_model open} [mymethod OnListPublished $fpr]
     }
@@ -421,7 +461,7 @@ tacky::type tacky_ox {
         if {![dict size $Key] || [dict get $Key fpr] ne $fpr} return
         dict set Key published 1
         $self Save $Key
-        set PepFpr $fpr
+        set PepFpr [lindex $PepList 0 0]
         set PepRead 1
         $self Emit
         # chatmail.tcl tells its gateways (<key/>).
@@ -476,7 +516,7 @@ tacky::type tacky_ox {
             error "a key that is not its fingerprint's"
         }
         $self Save [dict create fpr $fpr created [xsearch $n -get @created] public $pub secret $sec \
-            published [expr {$PepFpr eq $fpr}] stamp $ts]
+            published [$self Listed $fpr] stamp $ts]
         jlog inform "ox: took the account's OpenPGP key $fpr from a verified device"
         $self Emit
         if {![dict get $Key published]} { $self Publish } else { $client bus publish ox:<Published> -fpr $fpr }
@@ -603,8 +643,9 @@ tacky::type tacky_ox {
 
     # ------------------------------------------------------------ peers
 
-    # Another user's newest public key from their PEP:
-    # CMD {fpr F key BYTES}, or CMD "".
+    # Another user's public keys from their PEP: CMD {fpr F key BYTES keys
+    # {BYTES ...}} (fpr and key the newest that reads, keys every one the
+    # list announces that reads, at most PEER_KEYS_MAX), or CMD "".
     method peer_key {jid cmd} {
         set bare [jid norm [jid bare $jid]]
         $client iq request -type get -to $bare -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
@@ -613,21 +654,41 @@ tacky::type tacky_ox {
     }
 
     method OnPeerList {bare cmd stanza} {
-        set fpr [ListFpr [xsearch $stanza pubsub items item public-keys-list -get node]]
-        if {[xsearch $stanza -get @type] ne "result" || $fpr eq ""} { {*}$cmd ""; return }
-        $client iq request -type get -to $bare -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
-            j items -node $::tacky::xmpp::client::ox::NODE_LIST:$fpr -max_items 1
-        }] -command [mymethod OnPeerKey $fpr $cmd]
+        set fprs [lmap e [lrange [ListEntries [xsearch $stanza pubsub items item public-keys-list -get node]] \
+            0 [expr {$::tacky::xmpp::client::ox::PEER_KEYS_MAX - 1}]] { lindex $e 0 }]
+        if {[xsearch $stanza -get @type] ne "result" || ![llength $fprs]} { {*}$cmd ""; return }
+        set token [incr PeerSerial]
+        dict set PeerReads $token [dict create cmd $cmd fprs $fprs left [llength $fprs] got {}]
+        foreach fpr $fprs {
+            $client iq request -type get -to $bare -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
+                j items -node $::tacky::xmpp::client::ox::NODE_LIST:$fpr -max_items 1
+            }] -command [mymethod OnPeerKey $token $fpr]
+        }
     }
 
-    method OnPeerKey {fpr cmd stanza} {
+    method OnPeerKey {token fpr stanza} {
+        if {![dict exists $PeerReads $token]} return
+        set r [dict get $PeerReads $token]
         set d [xsearch $stanza pubsub items item pubkey data -get body]
-        if {$d eq "" || [catch {binary decode base64 -strict [string map {"\n" "" " " ""} $d]} k]
-                || ($Crypto && ([catch {::tacky::crypto::openpgp fingerprint $k} f] || [string toupper $f] ne $fpr))} {
-            {*}$cmd ""
+        if {$d ne "" && ![catch {binary decode base64 -strict [string map {"\n" "" " " ""} $d]} k]
+                && !($Crypto && ([catch {::tacky::crypto::openpgp fingerprint $k} f] || [string toupper $f] ne $fpr))} {
+            dict set r got $fpr $k
+        }
+        dict incr r left -1
+        if {[dict get $r left] > 0} {
+            dict set PeerReads $token $r
             return
         }
-        {*}$cmd [dict create fpr $fpr key $k]
+        dict unset PeerReads $token
+        set keys {}
+        set first ""
+        foreach f [dict get $r fprs] {
+            if {![dict exists $r got $f]} continue
+            if {$first eq ""} { set first $f }
+            lappend keys [dict get $r got $f]
+        }
+        if {$first eq ""} { {*}[dict get $r cmd] ""; return }
+        {*}[dict get $r cmd] [dict create fpr $first key [dict get $r got $first] keys $keys]
     }
 
     # ------------------------------------------------------------ XEP-0374
@@ -664,7 +725,7 @@ tacky::type tacky_ox {
         set e [dict getdef $PeerKeys $bare ""]
         if {$e eq "" || [dict get $e at] + $::tacky::xmpp::client::ox::PEER_TTL < [tacky::clock seconds]} { return {} }
         if {[dict get $e key] eq ""} { return {} }
-        list [dict get $e key]
+        dict getdef $e keys [list [dict get $e key]]
     }
 
     # The live chain: a 1:1 <openpgp/> (no <mail/>: chatmail.tcl's).
@@ -697,7 +758,8 @@ tacky::type tacky_ox {
     }
 
     method OnSignerKey {bare k} {
-        dict set PeerKeys $bare [dict create at [tacky::clock seconds] fpr [dict getdef $k fpr ""] key [dict getdef $k key ""]]
+        dict set PeerKeys $bare [dict create at [tacky::clock seconds] fpr [dict getdef $k fpr ""] \
+            key [dict getdef $k key ""] keys [dict getdef $k keys {}]]
         set waiting [dict getdef $PeerWait $bare {}]
         dict unset PeerWait $bare
         foreach s $waiting { $self Deliver $s [$self CachedKey $bare] }
@@ -789,7 +851,9 @@ tacky::type tacky_ox {
             if {$cmd ne ""} { {*}$cmd "" }
             return
         }
-        set el [$self signcrypt [list $bare] [::tacky::xmpp::chatmail::ox payload $body $url] [list [dict get $k key]]]
+        # XEP-0374: all of the peer's keys are used.
+        set el [$self signcrypt [list $bare] [::tacky::xmpp::chatmail::ox payload $body $url] \
+            [dict getdef $k keys [list [dict get $k key]]]]
         set id ox-[string range [binary encode hex [::tacky::crypto::random 8]] 0 15]
         $client write [j message -type chat -to $bare -id $id {
             j #as-is $el

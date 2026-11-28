@@ -190,6 +190,52 @@ test ox374-a-received-message-is-an-openpgp-row {
         [llength $rows] [string match *a.jpg* [dict get [lindex $rows 1] body]]
 } -result {1 urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)} {hello from dino} openpgp 1 2 1}
 
+# bob's list announces a second key, newer than the one his client signs
+# with (another client of his, one key per device): K2's node beside his.
+proc ::mf::secondKey {} {
+    set k [::tacky::crypto::openpgp keygen bob bob@example.org]
+    set f2 [string toupper [dict get $k fpr]]
+    set f1 [e ox fingerprint]
+    dict set ::mf::Pep bob@example.org urn:xmpp:openpgp:0:public-keys:$f2 [list 2030-01-01T00:00:00Z \
+        [j item -id 2030-01-01T00:00:00Z { j pubkey -ns urn:xmpp:openpgp:0 -date 2030-01-01T00:00:00Z {
+            j data -body [binary encode base64 [dict get $k public]] } }]]
+    dict set ::mf::Pep bob@example.org urn:xmpp:openpgp:0:public-keys [list current \
+        [j item -id current { j public-keys-list -ns urn:xmpp:openpgp:0 {
+            j pubkey-metadata -v4-fingerprint $f1 -date 2026-01-01T00:00:00Z
+            j pubkey-metadata -v4-fingerprint $f2 -date 2030-01-01T00:00:00Z } }]]
+    return $k
+}
+
+test ox374-a-signer-among-several-announced-keys-is-known {
+    bob's list announces two keys, the newer not the one his message is signed with: ann's device reads both and the row is signed by bob's key (XEP-0374: clients MUST expect several keys)
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    ::mf::secondKey
+    e ox send ann@example.net "from my older device"
+    ::mf::pump
+    set s [lindex [lindex $::mf::Dropped end] 1]
+    dict set s attrs from bob@example.org/dino
+    c conn feed $s
+    ::mf::pump
+    set r [::mf::last c bob@example.org]
+    list [dict get $r body] [expr {[dict get $r sender_fp] eq "pgp:[e ox fingerprint]"}]
+} -result {{from my older device} 1}
+
+test ox374-send-encrypts-to-every-announced-key {
+    ann's OX message to bob, whose list announces two keys, is encrypted to both: his client's key opens it, and the other key does too
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set k2 [::mf::secondKey]
+    c ox send bob@example.org "to all of bob"
+    ::mf::pump
+    set s [lindex [lindex $::mf::Dropped end] 1]
+    set ct [binary decode base64 [xsearch $s openpgp -ns urn:xmpp:openpgp:0 -get body]]
+    list [expr {![catch {::tacky::crypto::openpgp decrypt $ct -key [e ox secret]}]}] \
+        [expr {![catch {::tacky::crypto::openpgp decrypt $ct -key [dict get $k2 secret]}]}]
+} -result {1 1}
+
 test ox374-an-archived-message-opens {
     an archived OX message from bob (MAM) is opened as it is filed, its <time/> held to the archive's stamp
 } {*}$::mf::common -body {

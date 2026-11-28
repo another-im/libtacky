@@ -440,7 +440,7 @@ tacky::type tacky_mix {
         if {$command ne ""} { {*}$command [jid norm $given@$service] }
     }
 
-    method destroy_channel {args} {
+    method DestroyChannel {args} {
         array set opts [Opts {*}$args]
         set opts(-onerror) [tacky_onerror $client mix destroy $opts(-command) $opts(-onerror)]
         set channel [ChannelArg destroy $opts(-channel)]
@@ -464,7 +464,7 @@ tacky::type tacky_mix {
         {*}$command $items
     }
 
-    method describe {args} {
+    method Describe {args} {
         array set opts [Opts {*}$args]
         set opts(-onerror) [tacky_onerror $client mix info $opts(-command) $opts(-onerror)]
         set channel [ChannelArg info $opts(-channel)]
