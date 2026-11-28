@@ -2806,7 +2806,8 @@ XEP-0357 push targets this device wants registered with the account's server.
     push supported {acc: jid}                                   -> string
 
     PushEnvelope = {account: jid, kind: string, v: int, archive_id?: string, chat?: string,
-                    count?: int, id?: string, media?: [string], name?: string, nick?: string, ...}
+                    count?: int, id?: string, media?: [string], mention?: bool, name?: string,
+                    nick?: string, quiet?: bool, silent?: bool, ...}
     PushSupport = {standard: string, tacky: [PushService]}
     PushService = {features: [string], jid: jid}
 
@@ -2821,7 +2822,7 @@ XEP-0357 push targets this device wants registered with the account's server.
 
 Internal, the modules' own plumbing rather than an API: `encryption_public_key_base64`, `targets`.
 
-`PushEnvelope`: The summary sealed in an apush envelope (`push decrypt_envelope`), as anotherim-server's mod_apush writes it. `account`: The account the push is for. `archive_id`: A message: its archive id (XEP-0359 stanza-id), when it has one. `chat`: A message or a call: the chat, a bare JID, or room@service/nick for a room's private message. `count`: A message: how many from this chat the user was told of since they last wrote or read there. `id`: A message: its id; a call: the XEP-0353 session id. `kind`: `message`, `call` or `wake` (the server's keepalive, nothing to show). `media`: A call: `audio`, `video`. `name`: The user's roster name for the contact, else the sender's nick (XEP-0172); a room's name in the user's bookmarks. `nick`: A room's message: the occupant's nick. `v`: The summary's version, 2.
+`PushEnvelope`: The summary sealed in an apush envelope (`push decrypt_envelope`), as anotherim-server's mod_apush writes it. `account`: The account the push is for. `archive_id`: A message: its archive id (XEP-0359 stanza-id), when it has one. `chat`: A message or a call: the chat, a bare JID, or room@service/nick for a room's private message. `count`: A message: how many from this chat the user was told of since they last wrote or read there. `id`: A message: its id; a call: the XEP-0353 session id. `kind`: `message`, `call` or `wake` (the server's keepalive, nothing to show). `media`: A call: `audio`, `video`. `mention`: Since 1.3.0. A room's message that mentions us or replies to us (the server's reading: our nick in a body it can read, a XEP-0372 or XEP-0513 mention or a XEP-0461 reply in the clear); absent otherwise. A room on mentions only (apushMentionsOnly) is pushed for these alone, so its push is an alert. `name`: The user's roster name for the contact, else the sender's nick (XEP-0172); a room's name in the user's bookmarks. `nick`: A room's message: the occupant's nick. `quiet`: Since 1.3.0. A message from a chat on apushQuiet that does not mention us (silent is set with it); absent otherwise. `silent`: Since 1.3.0. A message to show with no sound and no banner: sent quietly (https://ns.another.im/silent/0, XEP-0334 no-notify) or from a quiet chat; absent otherwise. `v`: The summary's version, 2.
 
 `PushSupport`: Since 1.2.17. Push on the account (`push support`): standard XEP-0357 apart from our own App Servers. `standard`: urn:xmpp:push:0 on the account's bare JID, as `push supported` answers: `supported`, `unsupported`, or `unknown` until the server answered this session. `tacky`: The services the account's server lists (search's sweep, `search services`) whose features name https://ns.another.im/push/\*; \[\] when none or the sweep has not answered yet.
 

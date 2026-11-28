@@ -556,6 +556,16 @@ test push-decrypt-envelope-opens-a-call \
         list [dict get $s kind] [dict get $s id] [dict get $s media]
     } -result {call c1 {audio video}}
 
+test push-decrypt-envelope-opens-a-mention \
+    {a room's summary keeps mod_apush's mention, silent and quiet flags, typed as booleans on the wire} \
+    {*}$push_common \
+    -body {
+        package require tacky::core::wire
+        set s [c push decryptEnvelope [sealed_summary {{"v":2,"kind":"message","account":"user@test.example.com","chat":"room@muc.example.com","nick":"ann","count":1,"id":"m2","mention":true,"silent":true,"quiet":true}}]]
+        list [dict get $s mention] \
+            [::tacky::core::wire::jsonify convert push/decrypt_envelope $s]
+    } -result {true {{"v":2,"kind":"message","account":"user@test.example.com","chat":"room@muc.example.com","nick":"ann","count":1,"id":"m2","mention":true,"silent":true,"quiet":true}}}
+
 test push-decrypt-envelope-refuses-another-label \
     {an envelope sealed under fpush's old label (or any other purpose's) does not open as a push} \
     {*}$push_common \

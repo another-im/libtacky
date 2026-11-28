@@ -125,7 +125,10 @@ if 0 {
             (-envelope is base64 on the wire) -> the summary mod_apush
             sealed, as a dict: v (2), kind (message, call or wake), account,
             and as the kind has them chat, name, nick, count, id,
-            archive_id, media. An envelope that does not open is an error.
+            archive_id, media, and a room's message's mention (it mentions
+            or replies to us: a mentions-only room is pushed for these
+            alone), silent and quiet, each true or absent. An envelope that
+            does not open is an error.
         $client push decryptEnvelope $envelope
             -> the same dict. Raises a Tcl error (-errorcode {TACKY
             tacky::crypto ARG|CRYPTO ...}) on a malformed or forged envelope,
