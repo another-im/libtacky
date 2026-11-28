@@ -438,3 +438,103 @@ test reply-legacy-omemo-fallback-from-the-clear-is-read-as-a-quote \
             [llength [xsearch $v2 fallback -ns urn:xmpp:fallback:0]] \
             [string first outside [::tacky::core::xml::write $legacy]]
     } -result {hello 1 0 -1}
+
+# A quote of the replied-to message left at the start of a reply's words:
+# unmarked (a client without XEP-0428), or put in a second time after the
+# quote the sender marked (the owner's screenshot of 2026-11-28: the banner,
+# then the same Cyrillic line again as a quote over the answer).
+set ::echo_target "ну чёт любовь закончилась эта как только ты траповать начала, не в этом суть, сущность в том"
+
+test reply-echo-len-measures-a-quote-of-the-target's-start \
+    {echo_len: the leading > lines and one blank line after, in code points, when they quote where the target begins (cut short, re-wrapped, nested or not); 0 for any other quote, a quote not at the start, no target, or nothing left} \
+    -body {
+        set t $::echo_target
+        set lead "> ну чёт любовь закончилась эта как только ты траповать начала,\n"
+        list [expr {[reply::echo_len "${lead}ну и кстати раньше" $t] == [string length $lead]}] \
+            [reply::echo_len "> 👋 привет 🎉\n\nответ" "👋 привет 🎉 и ещё"] \
+            [reply::echo_len "> ну чёт любовь…\nда" $t] \
+            [reply::echo_len "> ну чёт любовь...\nда" $t] \
+            [reply::echo_len "> line one\n>line   two\nmine" "line one\nline two\nline three"] \
+            [reply::echo_len "> > older\n> target words\nmine" "target words"] \
+            [reply::echo_len "> something else\nmine" $t] \
+            [reply::echo_len "> чёт любовь\nmine" $t] \
+            [reply::echo_len "mine\n> ну чёт" $t] \
+            [reply::echo_len "> ну чёт\n\n" $t] \
+            [reply::echo_len "> ну чёт\nmine" ""] \
+            [reply::echo_len ">\nmine" $t]
+    } -result {1 14 17 19 23 25 0 0 0 0 0 0}
+
+# Our message q1 to alice, stored; alice's reply to it parsed as `body`
+# with the reply fallback span `fb` ({} for none; a pair of code points),
+# `decrypted` set when it came out of OMEMO. Answers {body reply_fallback}.
+proc echo_reply {body fb {decrypted 0}} {
+    if {[$::_client message messagestore count alice@example.com] == 0} {
+    $::_client message messagestore store [list [dict create timestamp 1000000 \
+        chat_jid alice@example.com from_jid $::acc body $::echo_target \
+        origin_id q1 own_id q1 server_id ""]]
+    }
+    set node [j message -type chat -id e1 -from alice@example.com/phone {
+        j body -body $body
+        j reply -ns urn:xmpp:reply:0 -to $::acc -id q1
+        if {$fb ne ""} {
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 {
+                j body -start [lindex $fb 0] -end [lindex $fb 1]
+            }
+        }
+    }]
+    if {$decrypted} { dict set node decrypted 1 }
+    set m [$::_client message ParseMessage $node -chat_jid alice@example.com \
+        -timestamp 2000000 -server_id ""]
+    list [dict get $m body] [dict getdef $m reply_fallback 0]
+}
+
+test reply-echo-a-second-quote-after-the-marked-one-goes \
+    {a reply whose marked quote (code points, Cyrillic) is followed by the start of the same message quoted again keeps only its answer, in the clear and out of OMEMO; a quote of something else after it stays} \
+    {*}$common -body {
+        set full "> $::echo_target\n"
+        set part "> ну чёт любовь закончилась эта как только ты траповать начала,\n"
+        set n [string length $full]
+        list [echo_reply "$full${part}ну и кстати раньше" [list 0 $n]] \
+            [echo_reply "$full${part}ну и кстати раньше" [list 0 $n] 1] \
+            [echo_reply "$full> про кошку\nну и кстати раньше" [list 0 $n]]
+    } -result [list {{ну и кстати раньше} 1} {{ну и кстати раньше} 1} \
+        [list "> про кошку\nну и кстати раньше" 1]]
+
+test reply-echo-an-unmarked-quote-of-the-target-goes \
+    {a reply with no fallback (an older client) loses a leading quote of where the answered message begins, cut short or whole, emoji and Cyrillic; one quoting anything else, or a reply to a message not here, is left whole for the host} \
+    {*}$common -body {
+        list [echo_reply "> ну чёт любовь закончилась…\nответ 🎉" ""] \
+            [echo_reply "> $::echo_target\n\nответ" ""] \
+            [echo_reply "> про кошку\nответ" ""]
+    } -result [list [list "ответ 🎉" 1] {ответ 1} [list "> про кошку\nответ" 0]]
+
+test reply-echo-a-marked-quote-in-code-points-with-emoji \
+    {a marked quote counted in code points over Cyrillic and emoji cuts exactly the quote} \
+    {*}$common -body {
+        set q "> 👋 ну чёт 🎉\n"
+        list [echo_reply "${q}ответ 🎉" [list 0 [string length $q]]] [string length $q]
+    } -result [list {{ответ 🎉} 1} 13]
+
+test reply-echo-offsets-map-back-to-the-body-as-sent \
+    {unmap_offset and add_range give the stripped quote's span in the body as sent; the words kept after an unmarked quote} \
+    {*}$common -body {
+        $::_client message messagestore store [list [dict create timestamp 1000000 \
+            chat_jid alice@example.com from_jid $::acc body "hi there" \
+            origin_id q1 own_id q1 server_id ""]]
+        set body "> hi there\nok $::acc"
+        set node [j message -type chat -id e2 -from alice@example.com/phone {
+            j body -body $body
+            j reply -ns urn:xmpp:reply:0 -to $::acc -id q1
+        }]
+        set ranges [reply::add_range {} 0 11]
+        list [reply::unmap_offset $ranges 0] [reply::unmap_offset {{0 4} {6 8}} 3] [reply::unmap_offset {{0 4} {6 8}} 1] \
+            [reply::add_range {{0 4}} 4 9] \
+            [dict get [$::_client message ParseMessage $node -chat_jid alice@example.com \
+                -timestamp 2000001 -server_id ""] body]
+    } -result [list 11 9 5 {{0 9}} "ok $::acc"]
+
+test reply-we-send-the-quote-end-in-code-points \
+    {our reply's fallback end counts code points over Cyrillic and emoji (the quote "> " line and its newline)} \
+    {*}$common -body {
+        list [reply::quote "👋 ну чёт 🎉"] [reply::quote "а\nб"]
+    } -result [list [list "> 👋 ну чёт 🎉\n" 13] [list "> а\n> б\n" 8]]

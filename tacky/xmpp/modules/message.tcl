@@ -7171,6 +7171,20 @@ tacky::type tacky_message {
             [dict getdef $row encryption ""]]
     }
 
+    # The text of the message a received reply answers, as a sender quotes
+    # it (its body, or a file's caption or name: BuildReplyTarget's
+    # quote), or "" while that message is not stored here.
+    method ReplyTargetText {chatJid replyId replyTo} {
+        set ts [$messagestore resolveReply $chatJid $replyId $replyTo]
+        if {$ts eq ""} { return "" }
+        set row [$self MessageRowAt $chatJid $ts]
+        if {$row eq "" || [dict getdef $row retracted 0]} { return "" }
+        set text [dict get $row body]
+        lassign [ReplyMedia $row [$messagestore captionText $chatJid $row]] kind words
+        if {$kind ne ""} { set text $words }
+        return $text
+    }
+
     # Whether a room's stanza-ids name its messages, for reply::pick_id:
     # 1 for a chat that is no room, SidTrust's 1, 0 or "" for one. A room
     # that vouches for none (a room keeping no archive) is answered by the
@@ -14950,6 +14964,16 @@ tacky::type tacky_message {
             }
         }
         if {$quick ne ""} { set body [string trimright $body] }
+        # A quote of the replied-to message left at the start, as in
+        # ParseMessage (reply::echo_len); not under spans, which index the
+        # words as they are.
+        if {$replyId ne "" && $quick eq "" && [dict getdef $columns spans ""] eq ""} {
+            set n [reply::echo_len $body [$self ReplyTargetText $chatJid $replyId $replyTo]]
+            if {$n > 0} {
+                set body [string range $body $n end]
+                set replyFallback 1
+            }
+        }
         set sender [$self resolveSender $chatJid $msgNode]
         if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
                 && [dict get $sender sender_id] eq ""} {
@@ -15737,6 +15761,20 @@ tacky::type tacky_message {
             # The caption is what is left above the url, without the line
             # break before it (trimmed at the end alone, so no offset moves).
             if {$oobFallback && [llength $fbRanges]} { set body [string trimright $body] }
+        }
+        # A quote of the replied-to message still at the start of what is
+        # left: one the sender did not mark (a client without XEP-0428),
+        # or put in a second time after the one it marked. The banner shows
+        # it, so it goes too, and only when it is where that message's text
+        # begins (reply::echo_len): any other quote is the sender's words.
+        if {$replyId ne "" && $quick eq "" && !$quoteOnly} {
+            set n [reply::echo_len $body [$self ReplyTargetText $chatJid $replyId $replyTo]]
+            if {$n > 0} {
+                set fbRanges [reply::add_range $fbRanges [reply::unmap_offset $fbRanges 0] \
+                    [expr {[reply::unmap_offset $fbRanges [expr {$n - 1}]] + 1}]]
+                set body [string range $body $n end]
+                set replyFallback 1
+            }
         }
         # XEP-0372 and XEP-0513 mentions, moved from the body as sent onto
         # the body kept.

@@ -8,6 +8,8 @@
 #   reply::map_offset ranges n    -> an offset into the body after stripping
 #   reply::quote_end body end     -> where a reply's quote ends, `end` read
 #                                     in the unit that closes a line
+#   reply::echo_len body target   -> length of a leading quote of `target`
+#                                     left in the body (unmarked, or twice)
 #   reply::quote quoteBody        -> {prefix len}  outgoing "> " quote + its
 #                                     codepoint length (the XEP-0428 fallback end)
 #   reply::pick_id isMuc serverId originId ownId ?roomStamps? ?settled?
@@ -17,7 +19,7 @@
 # strip_fallback removes it.
 
 namespace eval reply {
-    namespace export parse strip_fallback fallback_ranges fallback_explicit strip_ranges map_offset quote pick_id quote_lines quote_end
+    namespace export parse strip_fallback fallback_ranges fallback_explicit strip_ranges map_offset quote pick_id quote_lines quote_end echo_len unmap_offset add_range
 }
 
 # Extract {reply_id reply_to} from a <message> node, or {"" ""}.
@@ -158,6 +160,71 @@ proc reply::quote_lines {text} {
         set any 1
     }
     return $any
+}
+
+# How much of `body` is a quote of `target` (the replied-to message's
+# text) at its start, in code points: the `>` lines it opens with and the
+# one blank line after them, when what they quote, one `>` level and its
+# space taken off each line and whitespace collapsed, is where `target`
+# begins. A sender may have cut the quote short ("..." or "…" at its end)
+# and may have quoted the target's own quote too (nested `>` lines, tried
+# without them as well). 0 when the body opens with no such quote, when
+# the quote is of anything else (the sender's own words), when there is
+# no target text to hold it against, or when nothing would be left. This
+# is the quote a sender left unmarked, or put in a second time after the
+# one it marked: the reply's banner already shows it.
+proc reply::echo_len {body target} {
+    if {![regexp {^(?:>[^\n]*(?:\n|$))+\n?} $body lead]} { return 0 }
+    if {[string trim [string range $body [string length $lead] end]] eq ""} { return 0 }
+    set t [reply::Squash $target]
+    if {$t eq ""} { return 0 }
+    set all {}
+    set outer {}
+    foreach line [split [string trimright $lead \n] \n] {
+        regsub {^> ?} $line {} line
+        lappend all $line
+        if {[string index $line 0] ne ">"} { lappend outer $line }
+    }
+    foreach lines [list $all $outer] {
+        set q [reply::Squash [join $lines \n]]
+        regsub {\s*(?:…|\.\.\.)$} $q {} q
+        if {$q ne "" && [string equal -length [string length $q] $q $t]} {
+            return [string length $lead]
+        }
+    }
+    return 0
+}
+
+# Text with every run of whitespace one space, trimmed.
+proc reply::Squash {text} {
+    string trim [regsub -all {\s+} $text " "]
+}
+
+# Where an offset into a body with `ranges` (fallback_ranges) stripped
+# lies in the body as sent: map_offset turned back.
+proc reply::unmap_offset {ranges offset} {
+    foreach r $ranges {
+        lassign $r start end
+        if {$offset < $start} break
+        incr offset [expr {$end - $start}]
+    }
+    return $offset
+}
+
+# `ranges` with the span [start, end) of the body as sent added, sorted and
+# merged as fallback_ranges gives them.
+proc reply::add_range {ranges start end} {
+    set merged {}
+    foreach r [lsort -integer -index 0 [linsert $ranges end [list $start $end]]] {
+        lassign $r s e
+        if {[llength $merged] && $s <= [lindex $merged end 1]} {
+            set last [lindex $merged end]
+            lset merged end [list [lindex $last 0] [expr {max($e, [lindex $last 1])}]]
+        } else {
+            lappend merged $r
+        }
+    }
+    return $merged
 }
 
 # Drop the fallback span(s) from a body (fallback_ranges). The spans are

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A reply whose words open with a quote of where the answered message
+  begins no longer shows that quote under its banner: the sender left it
+  unmarked (no XEP-0428), or put it in a second time after the quote it
+  marked. `reply::echo_len` measures it (the `>` lines, one level off,
+  white space collapsed, cut short or re-wrapped or nested), the message
+  and a correction carrying `<reply/>` lose it, its span joins the
+  stripped ranges so mentions still land, and `reply_fallback` is set. A
+  quote of anything else stays the sender's words.
 - A file `file_never_plain` uploads encrypted in a chat without OMEMO
   or MLS now carries a tiny thumbnail: the host's `thumb-png` when it is
   at most 32 px a side and 2 KiB (`thumb_tiny_parts`), inline in a
