@@ -136,8 +136,10 @@
 #     under the identity OMEMO holds for that device of ours and OMEMO would
 #     encrypt to that device. Read on <Ready>, and kept in step by the
 #     node's PEP events after (a key in, a key retracted, the node purged or
-#     deleted: OnKeysEvent); this device's key is published after the node
-#     answers, or when OMEMO makes its identity
+#     deleted: OnKeysEvent), and read again a few times while an own device
+#     trusted here has no key in it (AskMissingKeys: an event missed);
+#     this device's key is published after the node answers, or when OMEMO
+#     makes its identity
 #     (omemo <IdentityReady>). The node is published XEP-0223 style
 #     (whitelist, persistent) and its namespace is in our caps with +notify,
 #     beside urn:xmpp:pte:0 and https://ns.another.im/sealed/1 (XEP-0477 §5: the wrapper
@@ -218,6 +220,10 @@ tacky::type tacky_pte_seal {
     variable Pass ""
     variable PassSerial 0
     variable Again 0
+    # device -> how often this connection read the keys node again for that
+    # own device (AskMissingKeys), and the read waiting out its delay.
+    variable KeysAsked {}
+    variable KeysToken ""
 
     constructor args {
         $self configurelist $args
@@ -242,6 +248,7 @@ tacky::type tacky_pte_seal {
     destructor {
         tacky::clock after cancel $CheckToken
         tacky::clock after cancel $ResealToken
+        tacky::clock after cancel $KeysToken
         dict for {name list} $Lists { catch {$list destroy} }
         catch {$client pubsub unhandler $NS_KEYS}
         catch {$client bus unsubscribe $self}
@@ -672,8 +679,11 @@ tacky::type tacky_pte_seal {
         set Up 0
         tacky::clock after cancel $CheckToken
         tacky::clock after cancel $ResealToken
+        tacky::clock after cancel $KeysToken
         set CheckToken ""
         set ResealToken ""
+        set KeysToken ""
+        set KeysAsked {}
         set Pass ""
         set Again 0
     }
@@ -699,6 +709,7 @@ tacky::type tacky_pte_seal {
     method CheckRecipients {} {
         set CheckToken ""
         if {!$Up} return
+        $self AskMissingKeys
         if {$Pass ne ""} {
             set Again 1
             return
@@ -720,6 +731,50 @@ tacky::type tacky_pte_seal {
         }
         lassign $::xmpp::client::pte_seal::RESEAL_JITTER_MS lo hi
         set ResealToken [tacky::clock after [expr {$lo + int(rand() * ($hi - $lo + 1))}] [mymethod Reseal]]
+    }
+
+    # An own device OMEMO would encrypt to (its identity in, trusted) whose
+    # seal key is not here: the key's PEP event never came (a loaded server,
+    # 2026-11-28: a device signed in beside another never got the other's
+    # key, so nothing it synced reached that device until its next
+    # <Ready>), or that device had not published it yet when the node was
+    # read. The keys node is read again for it, KEYS_REREAD_MS later and
+    # then three and nine times that while it is still missing, at most
+    # KEYS_REREADS times a connection (a client of the account that
+    # publishes no seal key, another OMEMO client, costs those reads); the
+    # answer is taken as the read at <Ready> is, and checked again.
+    method AskMissingKeys {} {
+        set h [$self OmemoHandle]
+        if {$h eq "" || $KeysToken ne ""} return
+        set acc [$h account_jid]
+        set own [$h device_id]
+        set tries -1
+        foreach row [$h trust_list -jid $acc] {
+            set dev [dict get $row device]
+            if {$dev == $own || [dict exists $DraftKeys $dev]} continue
+            if {[dict getdef $row fingerprint ""] eq "" || ![OwnDeviceTrusted $h $acc $dev]} continue
+            set n [dict getdef $KeysAsked $dev 0]
+            if {$n >= $::xmpp::client::pte_seal::KEYS_REREADS} continue
+            if {$tries < 0 || $n < $tries} { set tries $n }
+        }
+        if {$tries < 0} return
+        # Every missing device counts this read.
+        foreach row [$h trust_list -jid $acc] {
+            set dev [dict get $row device]
+            if {$dev == $own || [dict exists $DraftKeys $dev]} continue
+            if {[dict getdef $row fingerprint ""] eq "" || ![OwnDeviceTrusted $h $acc $dev]} continue
+            dict incr KeysAsked $dev
+        }
+        set ms [expr {$::xmpp::client::pte_seal::KEYS_REREAD_MS * 3 ** $tries}]
+        set KeysToken [tacky::clock after $ms [mymethod RereadKeys]]
+    }
+
+    method RereadKeys {} {
+        set KeysToken ""
+        if {!$Up} return
+        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node $NS_KEYS
+        }] -command [mymethod OnKeysResult]
     }
 
     method RecipientIds {{rule usable}} {
@@ -1245,6 +1300,10 @@ namespace eval ::xmpp::client::pte_seal {
     # The random delay, in milliseconds, before the items are sealed again
     # for a new recipient: {least most}. A test sets {0 0}.
     variable RESEAL_JITTER_MS {500 5000}
+    # The delay, in milliseconds, before the keys node is read again for an
+    # own device whose seal key is missing (AskMissingKeys). A test sets 0.
+    variable KEYS_REREAD_MS 5000
+    variable KEYS_REREADS 3
     # The delays, in milliseconds, of a synced list's fetches again after a
     # read found its item sealed to other devices of ours only (tacky_pte_list
     # ScheduleRefetch): one a connection each. A test sets them short.
