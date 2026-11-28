@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- The "Publish appearance" flag (`chats set_style -publish`) is its own
+  sealed synced item, `https://ns.another.im/style-publish/0`
+  (docs/protocol/style-publish-0.md), with its own stamp: the newest
+  explicit flip wins. It was a field of the whole chat styles list, so a
+  device that was offline could turn it back with an unrelated styles
+  edit on reconnect (finding R15-4; lane FR2-J). The styles list no
+  longer carries `publish`; a dev build's `publish='1'` there, or in the
+  store, is read once as the flag while no flag of its own is kept, with
+  a stamp older than any explicit flip. `clear_style` of the default
+  leaves the flag. The API is unchanged (`ChatStyle.publish` on the
+  default, `chats <ChatStyles>` when another device's flag moves it).
 - MUX voice channels (lane FR2-V, FR review R4-V3): a channel's frame
   encryption is pinned. The strongest `voice#e2ee` a channel was seen
   with (mls > pairwise > none) is kept in the account's store, and a

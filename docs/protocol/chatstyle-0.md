@@ -15,10 +15,10 @@ The look a user chose for a chat -- its wallpaper (a pattern, a plain
 colour, a picture or none), an accent colour, how far the wallpaper is
 dimmed and blurred -- and an account-wide default, the same on every
 device of the account. The default is also the account's own appearance:
-its accent (`color`), its background (`wallpaper`, `<image/>`), and
-whether the host publishes the two to contacts (`publish`). This node is
-the private source of truth for them; [profile-style-0.md](profile-style-0.md)
-is only their optional public copy.
+its accent (`color`) and its background (`wallpaper`, `<image/>`). This
+node is the private source of truth for them; [profile-style-0.md](profile-style-0.md)
+is only their optional public copy. Whether the host publishes that copy
+is a flag of its own, [style-publish-0.md](style-publish-0.md).
 
 - One list per account; a newer list replaces the older one whole.
 - The server must not read the list, plant or change a style, nor see the
@@ -33,8 +33,10 @@ is only their optional public copy.
 - `https://ns.another.im/chatstyle/0`: the only version (since 1.3.0). Always sealed
   under `https://ns.another.im/sealed/1`, read only when signed by this device or one
   the user verified. Since 1.3.0-rc7 the default's `color` is the
-  account's accent, and the default carries `publish`, a chat `look`: both
-  are new attributes that older readers leave out, so no version change.
+  account's accent, and a chat carries `look`: a new attribute that older
+  readers leave out, so no version change. The rc7 dev builds also put
+  `publish` on the default; it moved to its own node
+  ([style-publish-0.md](style-publish-0.md)) and is no longer written.
 
 ## 3. Wire format
 
@@ -50,7 +52,7 @@ The plaintext (the payload sealed into the item), built by
            type='image/jpeg' size='412033' width='1600' height='1200'
            hash='sha-256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='/>
   </chat>
-  <chat wallpaper='plain' color='#c9a0dc' label='Work' publish='1'/>
+  <chat wallpaper='plain' color='#c9a0dc' label='Work'/>
 </styles>
 ```
 
@@ -68,21 +70,17 @@ The plaintext (the payload sealed into the item), built by
   (the current account, the open chat's), the mark of its chats among the
   user's accounts (the label after a chat's name, the ring on its faces,
   the sending chip), and what goes public as the profile style's accent
-  when `publish` is on. Absent, the host uses its own default (blue). An
+  when the publish flag is on ([style-publish-0.md](style-publish-0.md)). Absent, the host uses its own default (blue). An
   older default may hold `accent` and no `color`: it is still read, and
   the host moves it to `color`. On a chat's entry it is left out.
 - `wallpaper` and `<image/>` on the account's default: the account's
   background, set by `set_style` without `-jid` exactly as for a chat
   (`-wallpaper`, `-image`); a chat without a look of its own is drawn on
   it.
-- `publish='1'`, on the account's default only (since 1.3.0-rc7): the host
-  publishes the account's accent and background as its profile style
-  (profile-style-0, access open) and keeps it in step; when the flag goes,
-  it withdraws that copy (`profilestyle withdraw`). Absent means off, the
-  default. libtacky never publishes on its own because of it: the flag is
-  the user's choice, synced among their devices so every device's switch
-  shows the same. Any other value is read as absent. Kept wherever `color`
-  and `label` are kept. On a chat's entry it is left out.
+- `publish='1'` on the account's default: written only by 1.3.0-rc7 dev
+  builds, never by this one. Read once as the publish flag while no flag
+  of its own is kept ([style-publish-0.md](style-publish-0.md) §5), and
+  otherwise ignored; on a chat's entry it is left out.
 - `look`, on a chat's entry only (since 1.3.0-rc7): which look the host
   draws the chat in. `theirs`: the contact's published profile style
   (profile-style-0), for one-to-one chats only; `default`: the account's
@@ -101,7 +99,7 @@ The plaintext (the payload sealed into the item), built by
   own derivation. At most 64 characters, one line: control characters
   and runs of white space read as one space, trimmed; a longer one is
   left out. The user's alone, never published to contacts (not even
-  with `publish`). On a chat's entry it is left out.
+  with the publish flag). On a chat's entry it is left out.
 - `<image/>`, at most one, with `wallpaper='image'`: `url` the picture's
   `aesgcm://` URL (XEP-0454: the `https://` URL it is fetched as, its
   fragment the hex IV and key), `type` `image/jpeg`, `image/png` or
@@ -187,6 +185,8 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 - At most 500 chats with a style of their own (the default not counted,
   an entry holding only `look` counted): the 501st is refused in words, a
   change to one of the 500 is not.
+- `set_style -publish` sets the flag of [style-publish-0.md](style-publish-0.md),
+  not this list: a call that changes only it sends no list.
 - `set_style` refuses in words, nothing changed: `-color`, `-label` or
   `-publish` with a `-jid`; `-look` without one; `-look theirs` on a room
   or a room's private chat; a `-look` out of `theirs`, `default`, `own`
@@ -211,8 +211,9 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
   chats have which style; from the storage service, that a file of N
   bytes was uploaded, its name `wallpaper.<ext>`. The key never leaves the
   sealed item.
-- The account's accent, background, `publish` flag and every chat's
-  `look` are inside the sealed item: the server cannot tell whether the
+- The account's accent, background and every chat's
+  `look` are inside the sealed item (the publish flag in its own,
+  style-publish-0.md): the server cannot tell whether the
   user publishes their appearance from this node (it sees the public
   profile-style node itself, of course, when the host publishes it), nor
   whose published look the user takes in which chat. Nothing of it is

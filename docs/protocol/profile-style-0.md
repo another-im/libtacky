@@ -37,8 +37,8 @@ which only the account's own OMEMO devices can open. That is their source
 of truth.
 
 This node is only their optional public copy. A host publishes it when
-the account's `publish` flag (the same default entry, the host's "Publish
-appearance" switch, off by default) is on, and keeps it in step with the
+the account's publish flag ([style-publish-0.md](style-publish-0.md),
+the host's "Publish appearance" switch, off by default) is on, and keeps it in step with the
 accent and background; when the flag goes off it calls `withdraw`, which
 leaves nothing of the style on the server. libtacky never publishes a
 profile style by itself.

@@ -25,6 +25,7 @@ namespace eval ::test::appearance {
     variable B appb@example.local
     variable NS_PSTYLE https://ns.another.im/profile-style/0
     variable NS_CSTYLE https://ns.another.im/chatstyle/0
+    variable NS_PUBFLAG https://ns.another.im/style-publish/0
     # A JPEG-headed wallpaper; the bytes are not decoded anywhere.
     variable JPEG "\xff\xd8\xff\xe0appearance[string repeat \x10\x20\x30\x40 500]"
     variable Ready 0
@@ -247,24 +248,25 @@ namespace eval ::test::appearance {
         } -result {1 0 {} {} {wallpaper plain color #f5a9d0} 1}
 
     test appearance-int-publish-flag-syncs \
-        {the publish switch set on A1 is read on A2; it is a flag only: still no profile style and nothing open on the wire} \
+        {the publish switch set on A1 is read on A2; it is a flag only, on its own sealed node: no chat styles list goes up for it, still no profile style and nothing open on the wire} \
         {*}$common -body {
-            variable A; variable NS_PSTYLE
+            variable A; variable NS_PSTYLE; variable NS_PUBFLAG
             upA1
             ring $A
             wait_call tacky chats set_style -acc $A -publish 1
             pause 2000
             set pairs [wire $A out]
-            show sync $pairs $::test::appearance::NS_CSTYLE
+            show sync $pairs $NS_PUBFLAG
             set out [lmap {d x} $pairs {set x}]
             set pstyle [llength [lsearch -all -glob $out *$NS_PSTYLE*]]
-            set sealed [expr {[llength [lsearch -all -glob $out *$::test::appearance::NS_CSTYLE*]] > 0}]
+            set sealed [expr {[llength [lsearch -all -regexp $out "<publish\\s+node=\['\"\]$NS_PUBFLAG\['\"\]"]] > 0}]
+            set list [llength [lsearch -all -regexp $out "<publish\\s+node=\['\"\]$::test::appearance::NS_CSTYLE\['\"\]"]]
             set open [lsearch -all -inline [access_models $out] open]
             down
             upA2
             until {[dict getdef [::test::appearance::default] publish 0] == 1}
-            list $sealed $pstyle $open [default]
-        } -result {1 0 {} {wallpaper plain color #f5a9d0 publish 1}}
+            list $sealed $list $pstyle $open [default]
+        } -result {1 0 0 {} {wallpaper plain color #f5a9d0 publish 1}}
 
     test appearance-int-publish-on \
         {with the switch on the host publishes: B hears A's accent and image background by +notify, fetches the wallpaper's bytes once A is shown; access open goes only on the two profile-style nodes} \
@@ -356,6 +358,36 @@ namespace eval ::test::appearance {
             set leaks [llength [concat [lsearch -all -glob $inB *$NS_CSTYLE*] [lsearch -all -glob $inB *$NS_PSTYLE*]]]
             list $one $two [chat $B] $leaks [expr {[llength $inB] > 0}]
         } -result {{accent #80cbc4 look own} {accent #80cbc4 look default} {accent #80cbc4} 0 1}
+
+    test appearance-int-publish-flag-race \
+        {R15-4 scenario B: A2, offline with the switch on, edits a chat after A1 turned it off; A2's newer chat styles list goes up and wins (A1 gets its edit), and the switch stays off on both} \
+        {*}$common -body {
+            variable A; variable A2; variable B; variable TIMEOUT
+            upA2
+            until {[dict getdef [::test::appearance::default] publish 0] == 1}
+            set h [[tacky client $A] conn Handle]
+            tacky account disable -acc $A
+            await_streams_closed [list $h] 10000
+            down
+            upA1
+            wait_call tacky chats set_style -acc $A -publish 0
+            pause 2000
+            set a1 [dict getdef [default] publish 0]
+            down
+            # A2 offline: its edit is stamped after A1's flip.
+            device $A2
+            pause 500
+            wait_call tacky chats set_style -acc $A -jid $B -accent #123456
+            tacky account enable -acc $A
+            wait_events [list [list conn <State> -acc $A -state connected]] $TIMEOUT
+            until {[dict getdef [::test::appearance::default] publish 0] == 0}
+            pause 3000
+            set a2 [list [dict getdef [default] publish 0] [dict getdef [chat $B] accent ""]]
+            down
+            upA1
+            until {[dict getdef [::test::appearance::chat $::test::appearance::B] accent ""] eq "#123456"}
+            list $a1 $a2 [dict getdef [default] publish 0]
+        } -result {0 {0 #123456} 0}
 }
 
 cleanupTests
