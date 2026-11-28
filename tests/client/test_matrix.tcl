@@ -1810,3 +1810,20 @@ test matrix-an-empty-encryption-answer-fails-a-new-dms-message \
         }]
         list $err $clear [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] server_status]
     } -result {0 {} failed}
+
+# The same for the registration: a <device/> set answered with an empty
+# result names no user id (OnRegistered's "answered no user id"), where
+# the absent node threw.
+test matrix-an-empty-device-answer-registers-nothing \
+    {the gateway answers the device's <device/> registration with an empty result: no error, the device stays unregistered} \
+    {*}$::mxg::common -body {
+        rename ::mxg::gw::device ::mxg::gw::device_real
+        proc ::mxg::gw::device {cl s q to} { ::mxg::answer $cl $s result }
+        try {
+            set err [catch { ::mxg::up c } msg]
+        } finally {
+            rename ::mxg::gw::device ""
+            rename ::mxg::gw::device_real ::mxg::gw::device
+        }
+        list $err [expr {[c matrix A registered] eq "1"}] [c matrix A mxid]
+    } -result {0 0 {}}

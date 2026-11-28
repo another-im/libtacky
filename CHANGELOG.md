@@ -78,7 +78,9 @@
   an empty result is taken as naming no room: `set_encrypted` says
   `<DecryptFailed>` -reason check and a new DM's first message fails,
   instead of a Tcl error in TakeRoomInfo (`key "attrs" not known`) that
-  left the message pending.
+  left the message pending. An empty answer to the device's `<device/>`
+  registration is one naming no user id: the device stays unregistered,
+  logged, instead of the same error.
 - The "Publish appearance" flag (`chats set_style -publish`) is its own
   sealed synced item, `https://ns.another.im/style-publish/0`
   (docs/protocol/style-publish-0.md), with its own stamp: the newest

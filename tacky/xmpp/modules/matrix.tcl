@@ -1106,7 +1106,8 @@ tacky::type tacky_matrix {
             return
         }
         set d [xsearch $answer device -ns $::tacky::xmpp::client::matrix::NS -get node]
-        set user [xsearch $d -get @user]
+        # An empty result (no <device/>) names no user, as one without it.
+        set user [expr {$d eq "" ? "" : [xsearch $d -get @user]}]
         if {![regexp {^@[^:]+:.+$} $user]} {
             jlog warn "matrix: $gw answered no user id"
             return
