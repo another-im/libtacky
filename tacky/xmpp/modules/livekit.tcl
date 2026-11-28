@@ -756,22 +756,42 @@ tacky::type::macro livekit_engine {ns} {
     # msid names LiveKit's participant sid|track sid).
     method OnTrack {jid ev} {
         set identity [$self TrackIdentity $jid $ev]
-        if {$identity eq "" || ![$self IdentityLive $jid $identity]} {
+        if {$identity eq "" || ![$self IdentityLive $jid $identity] || [$self SourceUnknown $jid $ev]} {
             # Its participant not known yet (the track can come before the
             # SFU's ParticipantUpdate or the member's membership, Matrix's
-            # or a voice channel's occupancy item): held, HOLD_MAX at most,
-            # until both are there or HOLD_MS ran out (RetryHeld). Someone
-            # with no membership (Live), or a track nobody's, is never
-            # played, never keyed (the subscription gate).
-            if {[llength [dict get $Sess $jid held]] >= [V HOLD_MAX]} {
+            # or a voice channel's occupancy item), or its source (camera
+            # or screen: the update naming the track not come yet): held,
+            # HOLD_MAX at most, until all are there or HOLD_MS ran out
+            # (RetryHeld). Someone with no membership (Live), or a track
+            # nobody's, is never played, never keyed (the subscription
+            # gate). The same track reported again while held (a
+            # renegotiation) is held once, as its latest report.
+            set track [dict getdef $ev track ""]
+            set held [lmap h [dict get $Sess $jid held] {
+                if {$track ne "" && [dict getdef [lindex $h 1] track ""] eq $track} continue
+                set h
+            }]
+            if {[llength $held] >= [V HOLD_MAX]} {
                 jlog inform "[$self LogTag]: a track of '$identity' in $jid's call not played: too many held"
                 return
             }
-            dict set Sess $jid held [linsert [dict get $Sess $jid held] end \
+            dict set Sess $jid held [linsert $held end \
                 [list [expr {[tacky::clock milliseconds] + [V HOLD_MS]}] $ev]]
             return
         }
         $self PlayTrack $jid $ev $identity
+    }
+
+    # 1 while the SFU has not said what a subscribed track shows: the
+    # offer's msid names a LiveKit track sid no ParticipantUpdate listed
+    # yet (TrackSource would take it for a camera, a shared screen's
+    # sound for a microphone). Only where a screen is watched by choice
+    # (SCREEN_OPT_IN, a voice channel's): there a screen taken for a
+    # camera is never watched and its sound plays unasked.
+    method SourceUnknown {jid ev} {
+        if {![V SCREEN_OPT_IN]} { return 0 }
+        set tsid [MsidTrack [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
+        expr {$tsid ne "" && ![dict exists [dict get $Sess $jid lktracks] $tsid]}
     }
 
     # The participant of a subscribed track: the subscriber offer's msid
@@ -807,9 +827,13 @@ tacky::type::macro livekit_engine {ns} {
                 && ![dict exists [dict get $Sess $jid key_wait] $identity]} {
             dict set Sess $jid key_wait $identity [tacky::clock milliseconds]
         }
+        # The same audio track of the same participant reported again (a
+        # renegotiation, a reused transceiver, a watched screen's sound
+        # replayed and then reported afresh) is attached once.
+        set again [expr {[dict getdef [dict get $Sess $jid track_ids] $track ""] eq $identity}]
         dict set Sess $jid track_ids $track $identity
         if {[dict get $ev kind] eq "audio"} {
-            $self MediaCatch $jid attachAudio $pc $track
+            if {!$again} { $self MediaCatch $jid attachAudio $pc $track }
         } else {
             # Their camera's stream or their shared screen's, as the SFU
             # named the track's source.
@@ -1054,7 +1078,10 @@ tacky::type::macro livekit_engine {ns} {
             lassign $h deadline ev
             if {![dict exists $Sess $jid] || [dict get $Sess $jid pcs] eq ""} return
             set identity [$self TrackIdentity $jid $ev]
-            if {$identity ne "" && [$self IdentityLive $jid $identity]} {
+            set live [expr {$identity ne "" && [$self IdentityLive $jid $identity]}]
+            # A source never named by its time is played as the SFU's
+            # default, a camera's (or a microphone's) track.
+            if {$live && (![$self SourceUnknown $jid $ev] || $now >= $deadline)} {
                 $self PlayTrack $jid $ev $identity
             } elseif {$now >= $deadline} {
                 jlog inform "[$self LogTag]: a track of '$identity', who is not in $jid's call, not played"

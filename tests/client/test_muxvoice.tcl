@@ -521,6 +521,29 @@ test muxvoice-mute-deafen-and-hand-say-our-whole-state \
             [dict get [lindex [c groupcall get -jid $VC] 0] voice self_deaf]
     } -result {{self-mute {self-mute self-deaf} {self-mute self-deaf hand} {self-mute hand}} {{lk1 TR-b 0}} {lk1 TR-b 1} 0}
 
+test muxvoice-deafen-mutes-too-and-the-undeafen-puts-the-microphone-back \
+    {set_deafen alone (the API, not the app's own mute first) sends <self-mute/><self-deaf/> in one <state/> and mutes the microphone; the undeafen sends an empty <state/> and opens it again; deafened while muted, the undeafen leaves it muted} \
+    {*}$vc_env -body {
+        joined
+        set n0 [llength [dict get $::seen state]]
+        c muxvoice set_deafen -jid $VC -enabled 1
+        pump
+        set v1 [dict get [lindex [c groupcall get -jid $VC] 0] voice]
+        c muxvoice set_deafen -jid $VC -enabled 0
+        pump
+        set v2 [dict get [lindex [c groupcall get -jid $VC] 0] voice]
+        c groupcall set_mute -jid $VC -enabled 1
+        pump
+        c muxvoice set_deafen -jid $VC -enabled 1
+        pump
+        c muxvoice set_deafen -jid $VC -enabled 0
+        pump
+        set v3 [dict get [lindex [c groupcall get -jid $VC] 0] voice]
+        set states [lmap s [lrange [dict get $::seen state] $n0 end] { lmap c [dict getdef [Payload $s] children {}] { dict get $c tag } }]
+        list $states [dict get $v1 self_mute] [dict get $v1 self_deaf] [dict get $v2 self_mute] [dict get $v2 self_deaf] \
+            [dict get $v3 self_mute] [dict get $v3 self_deaf]
+    } -result {{{self-mute self-deaf} {} self-mute {self-mute self-deaf} self-mute} 1 1 0 0 1 0}
+
 test muxvoice-moderate-sends-one-action-and-says-a-refusal-in-words \
     {moderate sends <moderate occupant-id/> with the action's element (server-mute value 0, ban until, move to, ban value 0, server-mute media screen); a refusal reaches -onerror in words} \
     {*}$vc_env -body {
@@ -596,6 +619,51 @@ test muxvoice-a-move-takes-us-to-the-other-channel \
         list $a [dict get $m -to] [dict get $m -by] [llength [emitted <Left>]] [xsearch [asked join] -get @to] \
             [c groupcall in_call -jid $VC] [c groupcall in_call -jid $VC2]
     } -result [list 0 $VC2 occ-mod 1 $VC2 0 1]
+
+test muxvoice-a-move-after-the-sfu-removed-us-is-still-followed \
+    {LiveKit's removal (Leave DISCONNECT) ends the call before the <moved/> headline comes: within MOVED_GRACE_MS the move is still <Moved> and a join of the channel named; past it, or after our own leave, it is not taken} \
+    {*}$vc_env -body {
+        joined
+        ::vc::sfu [dict create type Leave action DISCONNECT]
+        pump
+        set out [c groupcall in_call -jid $VC]
+        c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+            j moved -ns $::NS -to $::VC2 -by occ-mod
+        }]
+        pump
+        set m [lindex [emitted <Moved>] 0]
+        set r1 [list $out [dict get $m -to] [xsearch [asked join] -get @to] [c groupcall in_call -jid $VC2]]
+        # Our own leave: a late <moved/> does not take us anywhere.
+        c groupcall leave -jid $VC2
+        pump
+        set nj [nasked join]
+        c.conn feed [j message -from $VC2 -to user@test.example.com/res -type headline {
+            j moved -ns $::NS -to $::VC -by occ-mod
+        }]
+        pump
+        set r2 [list [llength [emitted <Moved>]] [expr {[nasked join] - $nj}]]
+        list $r1 $r2
+    } -result [list [list 0 $VC2 $VC2 1] {1 0}]
+
+test muxvoice-a-move-past-the-grace-after-the-sfu-removed-us-is-not-followed \
+    {a <moved/> later than MOVED_GRACE_MS after the SFU ended the call is dropped, as one with no call} \
+    {*}$vc_env -body {
+        set keep $::tacky::xmpp::client::muxvoice::MOVED_GRACE_MS
+        set ::tacky::xmpp::client::muxvoice::MOVED_GRACE_MS -1
+        try {
+            joined
+            ::vc::sfu [dict create type Leave action DISCONNECT]
+            pump
+            set nj [nasked join]
+            c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+                j moved -ns $::NS -to $::VC2 -by occ-mod
+            }]
+            pump
+            list [llength [emitted <Moved>]] [expr {[nasked join] - $nj}] [c groupcall in_call -jid $VC2]
+        } finally {
+            set ::tacky::xmpp::client::muxvoice::MOVED_GRACE_MS $keep
+        }
+    } -result {0 0 0}
 
 test muxvoice-an-invite-with-voice-is-a-call-row-naming-the-channel \
     {an XEP-0482 invite with <voice channel/> is a call_invite row with voice and room the channel, and joining from it goes to the channel's <join/>} \
@@ -849,6 +917,42 @@ test muxvoice-a-held-back-screen-plays-with-its-sound-once-watched \
         pump
         lappend a [llength [mockmedia::calls AttachAudio]] [llength [mockmedia::calls AttachVideoReceiver]] [watch_ev]
     } -result {1 0 2 1 {{bob 1 1 muxvoice}}}
+
+test muxvoice-a-track-reported-again-is-attached-once \
+    {FX leftover: bob's microphone come before the SFU named him and reported again while held (a renegotiation) is played once when he is named; reported again after it plays, it is not attached a second time (one AttachAudio for him beside our own microphone)} \
+    {*}$vc_env -body {
+        joined
+        set sub [lindex [mockmedia::calls CreatePeer] 0 0]
+        ::vc::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=audio 9 x 0\r\na=mid:2\r\na=msid:PA-b|TR-b TR-b\r\n"]
+        ::tacky::media::emit $sub track track tr2 kind audio mid 2
+        ::tacky::media::emit $sub track track tr2 kind audio mid 2
+        pump
+        set a [list [llength [mockmedia::calls AttachAudio]]]
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob 0]]]
+        lappend a [llength [mockmedia::calls AttachAudio]]
+        ::tacky::media::emit $sub track track tr2 kind audio mid 2
+        pump
+        lappend a [llength [mockmedia::calls AttachAudio]]
+    } -result {1 2 2}
+
+test muxvoice-a-screen-come-before-its-source-is-named-waits-for-it \
+    {FX leftover: bob's screen video and sound arriving before the ParticipantUpdate that names their LiveKit sids are not taken for his camera and microphone: held, then (named a screen) held back for a watch; watch_stream plays them as his screen, <StreamWatch> 1 with its stream, the sound attached once} \
+    {*}$vc_env -body {
+        joined [list [bob 0]]
+        set sub [lindex [mockmedia::calls CreatePeer] 0 0]
+        ::vc::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=video 9 x 0\r\na=mid:3\r\na=msid:PA-b|TS-b TS-b\r\nm=audio 9 x 0\r\na=mid:4\r\na=msid:PA-b|TSA-b TSA-b\r\n"]
+        ::tacky::media::emit $sub track track tr3 kind video mid 3
+        ::tacky::media::emit $sub track track tr4 kind audio mid 4
+        pump
+        set a [list [llength [mockmedia::calls AttachAudio]] [llength [mockmedia::calls AttachVideoReceiver]] [bob_row]]
+        ::vc::sfu [dict create type ParticipantUpdate participants [list [bob]]]
+        lappend a [llength [mockmedia::calls AttachAudio]] [llength [mockmedia::calls AttachVideoReceiver]]
+        c groupcall watch_stream -jid $VC -nick bob -enabled 1
+        pump
+        ::tacky::media::emit $sub track track tr4 kind audio mid 4
+        pump
+        lappend a [llength [mockmedia::calls AttachAudio]] [llength [mockmedia::calls AttachVideoReceiver]] [watch_ev] [bob_row]
+    } -result {1 0 {0 0} 1 0 2 1 {{bob 1 1 muxvoice}} {1 1}}
 
 test muxvoice-a-share-restarted-on-a-new-track-never-names-the-old-stream \
     {watched, unwatched, the share stopped (its track gone) and started on a new track: watching again names no stream until the new track plays, then <StreamWatch> 1 with the new one; a share stopped by a mute and started again on its own track shows the stream it had at once} \
