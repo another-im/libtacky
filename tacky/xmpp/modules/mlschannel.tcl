@@ -182,6 +182,10 @@ tacky::type tacky_mls_channel {
     # channel -> {command ...}: who waits for the group to be ready (a
     # voice call, §12.4), told 1 once it is, 0 when it fails.
     variable Waiters {}
+    # channel -> the service's words on the last refusal of our join (its
+    # group-info read or external commit), until a join goes through: a
+    # voice call that gave up waiting says them (JoinRefusal).
+    variable Refused {}
     # channel -> {epoch devices} last said in a <ChannelStatus>: a commit
     # that leaves the state ready (someone joined or left) is said too, or
     # a host kept the old epoch and devices until it asked again.
@@ -332,6 +336,10 @@ tacky::type tacky_mls_channel {
                 dict set Pace $q until [expr {[tacky::clock milliseconds] + $back}]
                 dict incr item tries
                 set c [dict get $item c]
+                # Its words kept for a voice call that stops waiting (JoinRefusal).
+                if {[dict get $item what] in {commit info}} {
+                    dict set Refused $c [$self Refusal $stanza "The channel did not take the join"]
+                }
                 if {[dict get $item tries] < $RATE_TRIES
                         && [dict get $item gen] == [dict getdef $Gen "$c [dict get $item what]" 0]} {
                     jlog inform "mls: $c: the service asked for a wait on our [dict get $item what] ($cond); again in $back ms"
@@ -1046,6 +1054,7 @@ tacky::type tacky_mls_channel {
                 $self Create $c
                 return
             }
+            dict set Refused $c [$self Refusal $stanza "The channel did not serve its group"]
             $self Fail $c "The channel's group was not served ($cond)"
             return
         }
@@ -1156,6 +1165,7 @@ tacky::type tacky_mls_channel {
         set cond [dict get [stanza_error $stanza] condition]
         catch {tacky::mls::call delete $d $g}
         $mls Save
+        if {$cond ne "conflict"} { dict set Refused $c [$self Refusal $stanza "The channel did not take the join"] }
         # The service counts every attempt (mls-1 §10a: one commit per
         # 2 s, 30 a minute): a conflict is tried again after RETRY_MS and
         # a bit; a rate refusal (resource-constraint, type wait) backs off.
@@ -1208,6 +1218,7 @@ tacky::type tacky_mls_channel {
     }
 
     method Joined {c} {
+        dict unset Refused $c
         # "Was MLS": a downgrade from now on needs the user (H3).
         $self Set $c pinned 1 removed 0
         # Its live wire is the room's subscription at level all (mls-1
@@ -1232,6 +1243,10 @@ tacky::type tacky_mls_channel {
         $self SaveChannels
         $self Walk $c
     }
+
+    # The service's words on the last refusal of our join of $c since the
+    # last one that went through ("" when none).
+    method JoinRefusal {c} { dict getdef $Refused $c "" }
 
     # The words of a refusal.
     method Refusal {stanza fallback} {
@@ -2022,6 +2037,7 @@ tacky::type tacky_mls_channel {
         dict lappend Waiters $c $command
         $self Later $READY_WAIT_MS [mymethod ReadyTimedOut $c $command]
         if {[$self Get $c state] ni {joining verifying}} {
+            dict unset Refused $c
             $self Discover $c [list apply {{self c isMls} {
                 if {$isMls} { $self Join $c } else { $self Tell $c }
             }} $self $c]

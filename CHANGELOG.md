@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An MLS voice channel whose service refuses our join of its group (the
+  rate of external joins, a ban) is a `<Warning>` with code `e2ee-refused`
+  and the service's own words as `reason` ("Too many joins; try again in a
+  minute"), no longer `no-e2ee` "the voice channel's encryption could not
+  be set up" after the 20 s wait (`mls VoiceRefusal`, the channel's last
+  refusal until a join goes through).
 - A guest (anonymous account) starts where the build's sqlite3 has no
   SQLCipher codec -- the web build's worker: its throwaway store, and the
   call tier's, open unkeyed there (`tacky_throwaway_key`,

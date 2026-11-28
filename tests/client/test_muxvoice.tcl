@@ -1247,6 +1247,7 @@ tacky::type::method tacky_mls VoiceGroup {c command} {
     if {![info exists ::vk(ready)]} { after 0 [list {*}$command 0]; return }
     after 0 [list {*}$command $::vk(ready)]
 }
+tacky::type::method tacky_mls VoiceRefusal {c} { expr {[info exists ::vk(refusal)] ? $::vk(refusal) : ""} }
 tacky::type::method tacky_mls SendFrameKey {c identity index key} {
     if {[info exists ::vk(down)]} { error "the voice channel's group is not ready" }
     lappend ::vk(sent) [list $c $identity $index [string length $key]]
@@ -1337,6 +1338,22 @@ test muxvoice-a-device-that-cannot-encrypt-never-joins-an-mls-channel {without M
         vk_cleanup
         set r
     } -result {no-e2ee 0 0}
+
+test muxvoice-a-join-the-service-refused-says-its-words {the voice channel's group not ready because the service refused our join of it (its rate): a <Warning> with code e2ee-refused and the service's words as reason, not no-e2ee; nothing joined} \
+    {*}$vc_env -body {
+        vk_setup
+        set ::vk(ready) 0
+        set ::vk(refusal) "Too many joins; try again in a minute"
+        c groupcall join -jid $VC
+        pump
+        after 50 {set ::vk(t) 1}
+        vwait ::vk(t)
+        pump
+        set w [lindex [emitted <Warning>] 0]
+        set r [list [dict get $w -code] [dict get $w -reason] [nasked join] [llength $::vc::ws::Conns]]
+        vk_cleanup
+        set r
+    } -result {e2ee-refused {Too many joins; try again in a minute} 0 0}
 
 test muxvoice-leaving-an-mls-channel-self-removes-last {leaving an MLS voice call: LiveKit and <leave/> first, then out of the voice channel's group} \
     {*}$vc_env -body {

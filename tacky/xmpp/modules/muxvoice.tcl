@@ -1345,6 +1345,14 @@ tacky::type tacky_muxvoice {
     method VoiceGroupReady {jid n ok} {
         if {![$self Asking $jid $n]} return
         if {!$ok} {
+            # The service refused our join of the group (a rate, a ban):
+            # its own words, not an encryption failure (since 1.3.0-rc7).
+            set why ""
+            catch {set why [$client mls VoiceRefusal $jid]}
+            if {$why ne ""} {
+                $self Failed $jid e2ee-refused $why
+                return
+            }
             $self Failed $jid no-e2ee "the voice channel's encryption could not be set up"
             return
         }
