@@ -701,3 +701,62 @@ test video-rtc-screen-unavailable {no desktop portal (this container has no sess
         if {0 in $waits} { lappend r [list timed-out $waits $w {*}[vc_diag]] }
         set r
     } -result {1 0 0 active}
+
+# -- An answer in the instant the ring is told, and media after the end ----
+
+# The pcs the process's media backend holds open now: both clients' calls
+# run on the one backend.
+proc vc_open_pcs {} {
+    return [dict get [::tacky::media::rtc::status $::tacky::media::native::B] peers]
+}
+
+# Romeo's host answers inside <Incoming> itself, before the propose's
+# handling has returned (a scripted peer answering after 0 ms; the G06
+# calls gate's peer, 2026-11-28).
+proc vc_answer_at_once {} {
+    oo::objdefine tacky method emit {module event args} {
+        lappend ::_emitted [list $module $event {*}$args]
+        if {$module eq "calls" && $event eq "<Incoming>"
+                && [dict get $args -acc] eq $::test::vc::RBARE} {
+            c2.calls accept -sid [dict get $args -sid]
+        }
+    }
+}
+
+test video-rtc-answer-in-the-instant-of-the-ring {romeo answers inside <Incoming>: the call connects both ways, nobody's call ends as answered elsewhere, and the hang-up leaves no pc open} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        vc_answer_at_once
+        set sid [c.calls start -to $R]
+        set waits [list [vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}]]
+        for {set i 0} {$i < 10} {incr i} { vc_pump }
+        set r [list up [vc_has $J <Ended>] [vc_has $J <Failed>] [vc_has $R <Ended>] [vc_has $R <Failed>] \
+            [vc_open_pcs] [dict get [lindex [c.calls list] 0] state] [dict get [lindex [c2.calls list] 0] state]]
+        c.calls hangup -sid $sid
+        lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+        lappend r [list ended [vc_get $J <Ended> -outcome] [vc_get $R <Ended> -outcome] [vc_open_pcs]]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {up 0 0 0 0 2 active active {ended ended ended 0}}
+
+test video-rtc-no-media-after-the-call-ends-here {a call that ends here with any outcome closes its pc in that instant and terminates a session still open: romeo's call ended as answered elsewhere sends nothing more, and juliet's ends with it} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        vc_answer_at_once
+        set sid [c.calls start -to $R]
+        set waits [list [vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}]]
+        set before [vc_open_pcs]
+        # An outcome whose path closes nothing itself (calls.tcl Finish):
+        # the pc goes all the same, before the host hears <Ended>.
+        c2.calls Finish $sid other_device
+        set r [list $before [vc_open_pcs] [vc_get $R <Ended> -outcome] [c2.calls list]]
+        # The session nobody had ended on the wire is terminated as the pc
+        # goes, so juliet's call ends at once too rather than on her
+        # consent checks' timeout, with her microphone running till then.
+        lappend waits [vc_wait {[vc_has $J <Ended>] || [vc_has $J <Failed>]} 5000]
+        lappend r [vc_get $J <Ended> -outcome] [vc_has $J <Failed>] [vc_open_pcs]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {2 1 other_device {} ended 0 0}

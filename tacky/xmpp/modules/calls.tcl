@@ -728,6 +728,20 @@ tacky::type tacky_calls {
 
     method Finish {sid outcome {reason ""} {event Ended}} {
         if {![dict exists $Calls $sid]} return
+        # Whatever the outcome, the media goes with the call, here, before
+        # the host is told (since 1.3.0): a pc left open past its call kept
+        # the microphone capturing and sending for minutes. The paths that
+        # end the session themselves (EndSession, a peer's terminate or
+        # finish, a media failure) closed it already; a pc still open here
+        # is a session nobody ended on the wire, so the peer is told first,
+        # terminate before close as EndSession does, or its side would run
+        # on until its consent checks gave up.
+        set call [dict get $Calls $sid]
+        if {[dict get $call pc] ne -1 && [dict get $call jingle]} {
+            $self SendTerminate $sid [dict get $call peer] \
+                [expr {$outcome eq "failed" ? "general-error" : "success"}]
+        }
+        $self TeardownMedia $sid
         set call [dict get $Calls $sid]
         set now [tacky::clock microseconds]
         set answered [dict get $call answered_ts]
