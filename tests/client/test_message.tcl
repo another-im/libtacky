@@ -3945,6 +3945,22 @@ test message-reply-author-muc {reply_author_jid keeps the room nick for MUC repl
         dict get $m reply_author_jid
     } -result {room@muc.example.com/bob}
 
+test message-reply-author-nickless-room-row {since 1.3.0-rc7 (interop #57, run 112837): a reply quoting a room row stored with no nick (a MUX channel of ours sent before the session's native join said our nick) names us by our bare JID; another's such row is named by the reply's to= when that has the nick} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid sec@mux.example.com?join from_jid sec@mux.example.com/ \
+                own_id o1 server_id s1 body kiwi] \
+            [msg_msg timestamp 110 chat_jid sec@mux.example.com?join from_jid sec@mux.example.com/ \
+                server_id s2 body pear] \
+            [msg_msg timestamp 200 chat_jid sec@mux.example.com?join from_jid sec@mux.example.com/ai3b \
+                server_id s3 body fig reply_id s1 reply_to sec@mux.example.com/vm-aim] \
+            [msg_msg timestamp 210 chat_jid sec@mux.example.com?join from_jid sec@mux.example.com/ai3b \
+                server_id s4 body plum reply_id s2 reply_to sec@mux.example.com/bob]]
+        set page [msg_history -chat sec@mux.example.com?join -limit 4]
+        lmap m [lrange $page 2 end] { list [dict get $m reply_author_jid] [dict get $m reply_body] }
+    } -result {{user@test.example.com kiwi} {sec@mux.example.com/bob pear}}
+
 test message-reply-author-direct {reply_author_jid is bare for 1:1 replies} \
     {*}$msg_common \
     -body {

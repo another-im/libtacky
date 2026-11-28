@@ -1386,6 +1386,55 @@ test mlsc-a-leaf-off-the-list-as-held-is-judged-on-the-list-read-again {a member
         }
     } -result {555 ready 0 compromised gone}
 
+# Interop #57 (run 201129, since 1.3.0-rc7): a member who is no contact
+# signs in a new device; only its bundle was fetched here, so the gate held
+# our sends for a device the Review sheet could not offer (not active).
+test mlsc-an-untrusted-member-device-off-the-list-held-is-listed {with blind trust off, a member's device whose bundle alone was fetched here (its member no contact, its list never read) holds our sends as untrusted and has its member's device list read, so the device is active and offered for a decision; trusting it releases the channel} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        $::_client omemo set_blind_trust -value 0
+        set peer [mlsc_peer [mlsc_other 777]]
+        $::_client omemo trust -jid $acc -device 777 -state trusted
+        set carol [mlsc_foreign carol@example.com 900 0]
+        catch {$::_client omemo FetchBundle carol@example.com 900 legacy}
+        mlsc_settle
+        mlsc_until {[$::_client omemo Fingerprint carol@example.com 900] ne ""}
+        set active {apply {{} { lmap d [$::_client omemo Devices carol@example.com] {
+            if {![dict get $d active]} continue; dict get $d device } }}}
+        set before [{*}$active]
+        lappend ::ds(members) carol@example.com
+        mlsc_peer_creates $peer
+        mlsc_peer_joins $carol 0
+        mlsc_follow [list $peer]
+        $::_client mls channel_join -jid $CH
+        mlsc_until_pep {[dict get [mlsc_status] state] in {untrusted ready compromised}}
+        mlsc_until_pep {[llength [{*}$active]] > 0}
+        set mid [list [dict get [mlsc_status] state] [{*}$active]]
+        $::_client omemo trust -jid carol@example.com -device 900 -state trusted
+        mlsc_settle
+        list $before {*}$mid [dict get [mlsc_status] state] [mlsc_removes_asked]
+    } -result {{} untrusted 900 ready 0}
+
+test mlsc-blind-trust-off-judges-the-channel-again {a channel ready under blind trust with a member's undecided device in it turns untrusted (our sends held) the moment blind trust is switched off, and ready again when it is switched back on} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        set peer [mlsc_peer [mlsc_other 777]]
+        set bob [mlsc_foreign bob@example.com 555]
+        lappend ::ds(members) bob@example.com
+        mlsc_peer_creates $peer
+        mlsc_peer_joins $bob 0
+        mlsc_follow [list $peer]
+        mlsc_ready_with [list $peer $bob]
+        mlsc_until_pep {[dict get [mlsc_status] state] in {ready compromised}}
+        set a [dict get [mlsc_status] state]
+        $::_client omemo set_blind_trust -value 0
+        mlsc_settle
+        set b [list [dict get [mlsc_status] state] [dict get [mlsc_status] untrusted]]
+        $::_client omemo set_blind_trust -value 1
+        mlsc_settle
+        list $a {*}$b [dict get [mlsc_status] state]
+    } -result {ready untrusted 2 ready}
+
 test mlsc-r1-n1-the-participant-list-is-read-whole {the participant list is read page by page (the service caps a page at 250): a member whose JID is on a later page is a member; while a page is still to come the leaf is unknown (verifying, nothing asked), never unvouched} \
     -constraints mls {*}$mlsc_env -body {
         mlsc_up
@@ -1534,6 +1583,36 @@ foreach dcase {connected-a-day control-a-new-session} {
             expr {[llength [mlsc_written commit $NS1]] - $n0}
         }] -result 1
 }
+
+# Interop #57 (run 113654, since 1.3.0-rc7): MLS turned on names its
+# occupant by nick, and our own as ours, never by the occupant id alone.
+proc mlsc_enabled {by} {
+    set id s[incr ::ds(seq)]
+    set m [j message -type groupchat -from $::CH -id f$id {
+        j mls -ns $::NS1 -type enabled -by $by
+        j stanza-id -ns urn:xmpp:sid:0 -by $::CH -id $id
+    }]
+    $::_client conn feed [ds_wrap $m]
+}
+
+test mlsc-turned-on-names-the-nick-and-ours {an `enabled` notice carries, beside the service's occupant id `by`, that occupant's `nick` from the participant list and `own` whether it is us; an occupant the list read so far does not name is read again first; one nobody names is filed with no nick} \
+    -constraints mls {*}$mlsc_env -body {
+        mlsc_up
+        $::_client mls channel_join -jid $CH
+        mlsc_until {[dict get [mlsc_status] state] eq "ready"}
+        mlsc_settle
+        # bob joins the room after our list was read: occ2 is new to us.
+        set ::ds(members) [list $::acc bob@example.com]
+        foreach by {occ2 occ1 occ9} {
+            mlsc_enabled $by
+            mlsc_settle
+        }
+        lmap r [mlsc_rows] {
+            set c [dict getdef $r content {}]
+            if {[dict getdef $c kind ""] ne "enabled"} continue
+            list [dict get $c by] [dict get $c nick] [dict get $c own]
+        }
+    } -result {{occ2 bob 0} {occ1 user 1} {occ9 {} 0}}
 
 tacky::type::method tacky_mls TestSelf {} { return $self }
 

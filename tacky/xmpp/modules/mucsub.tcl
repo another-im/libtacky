@@ -591,7 +591,8 @@ tacky::type tacky_mucsub {
     # sender's are dropped as before. 1 when the stanza was taken.
     method OnUnknown {room stanza} {
         set service [jid domain $room]
-        if {[jid username $room] eq "" || ![$self IsOurService $service]} { return 0 }
+        if {[jid username $room] eq ""
+                || (![$self IsOurService $service] && ![$self IsKnownMux $room])} { return 0 }
         if {![info exists Unknown($room)]} {
             set Unknown($room) [dict create at 0 asking 0 held {} over 0]
         }
@@ -617,6 +618,14 @@ tacky::type tacky_mucsub {
         }
         set Unknown($room) $u
         return 1
+    }
+
+    # A MUX room or channel we know (mux.tcl ChannelOf), on any server:
+    # its service answers MUC/Sub's subscriptions for the native join's
+    # subscription, which no connect's walk of our own services learns
+    # when the service is another server's (since 1.3.0-rc7).
+    method IsKnownMux {room} {
+        expr {[$client has mux] && ![catch {$client mux ChannelOf $room} c] && $c ne ""}
     }
 
     method IsOurService {service} {
