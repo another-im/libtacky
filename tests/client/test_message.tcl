@@ -189,13 +189,7 @@ proc msg_mam_query_count {} {
 # Helper: the most recently written MAM query IQ - the continuation a paging
 # run just asked for, where mam_catchup_iq keeps returning the first one.
 proc msg_last_mam_iq {} {
-    set found ""
-    foreach stanza [$::_client conn get_written] {
-        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""} {
-            set found $stanza
-        }
-    }
-    return $found
+    tacky_mam_last
 }
 
 # Helper: answer the catchup query, then end the run by giving its
@@ -208,27 +202,14 @@ proc msg_catchup_finish_short {results} {
 
 # Helper: answer a MAM query IQ with a stanza error of $condition.
 proc msg_mam_fail {iqStanza condition} {
-    set iqId [dict get $iqStanza attrs id]
-    dict set ::_tackyMamAnswered [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid] 1
-    set finAttrs [list -type error -id $iqId]
-    set queriedTo [xsearch $iqStanza -get @to]
-    if {$queriedTo ne ""} { lappend finAttrs -from $queriedTo }
-    $::_client iq feed [j iq {*}$finAttrs {
-        j error -type cancel {
-            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
-        }
-    }]
+    tacky_mam_fail $iqStanza $condition cancel
 }
 
 # Helper: end the account run under way short of now -- its latest page
 # errors, and so does the one retry; the peek's error before them starts
 # the walk, so each error is answered until no query follows it.
 proc msg_catchup_stop_short {} {
-    for {set n 0} {$n < 4} {incr n} {
-        set before [msg_mam_query_count]
-        msg_mam_fail [msg_last_mam_iq] remote-server-timeout
-        if {[msg_mam_query_count] == $before} return
-    }
+    tacky_mam_until_quiet msg_last_mam_iq {apply {{iq} { tacky_mam_fail $iq remote-server-timeout cancel }}}
 }
 
 # Helper: answer the peek (the newest page a run with an anchor asks for
@@ -279,39 +260,7 @@ proc msg_written_messages {} {
 # addressed to the room, so both its results and its fin must come back from
 # the room - mam drops mismatched results, and iq keys responses on from+id.
 proc msg_mam_finish {iqStanza results {complete true}} {
-    set iqId [dict get $iqStanza attrs id]
-    set qid [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid]
-    dict set ::_tackyMamAnswered $qid 1
-    set queriedTo [xsearch $iqStanza -get @to]
-    set archive [expr {$queriedTo ne "" ? $queriedTo : "user@test.example.com"}]
-    set finAttrs [list -type result -id $iqId]
-    if {$queriedTo ne ""} {
-        lappend finAttrs -from $queriedTo
-    }
-
-    foreach rn $results {
-        $::_client mam onResultMessage [j message -from $archive {
-            j #as-is $rn
-        }]
-    }
-
-    set first ""
-    set last ""
-    if {[llength $results] > 0} {
-        set first [xsearch [lindex $results 0] -get @id]
-        set last [xsearch [lindex $results end] -get @id]
-    }
-
-    $::_client iq feed [j iq {*}$finAttrs {
-        j fin -ns urn:xmpp:mam:2 -complete $complete {
-            j set -ns http://jabber.org/protocol/rsm {
-                if {$first ne ""} {
-                    j first -body $first
-                    j last -body $last
-                }
-            }
-        }
-    }]
+    tacky_mam_answer $iqStanza $results $complete
 }
 
 # Helper: number of MAM query IQs written so far (the fill loop issues one

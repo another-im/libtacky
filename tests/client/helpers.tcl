@@ -506,22 +506,39 @@ proc tacky_mam_rsm {iq which} {
     expr {[xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm $which] ne ""}
 }
 
-# The archive's answer to the MAM query $iq: $results (result nodes, their
-# queryid set here), then a <fin/> with their first and last ids.
-proc tacky_mam_answer {iq results {complete true}} {
+# The latest MAM query $client wrote, to any archive, "" when none.
+proc tacky_mam_last {{client ""}} {
+    if {$client eq ""} { set client $::_client }
+    set found ""
+    foreach st [$client conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set found $st }
+    }
+    return $found
+}
+
+# The archive's answer to the MAM query $iq: $results (result nodes, a
+# result's empty queryid set to the query's here), then a <fin/> with
+# their first and last ids. A room's archive answers from the room; the
+# account's from the bound bare JID ($::acc before a bind). $client is
+# ::_client unless given.
+proc tacky_mam_answer {iq results {complete true} {client ""}} {
+    if {$client eq ""} { set client $::_client }
     set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
     dict set ::_tackyMamAnswered $qid 1
     set to [xsearch $iq -get @to]
-    set archive [expr {$to ne "" ? $to : [jid bare [$::_client conn cget -bound-jid]]}]
+    set archive $to
+    set bound [$client conn cget -bound-jid]
+    if {$archive eq "" && $bound ne ""} { set archive [jid bare $bound] }
+    if {$archive eq ""} { set archive $::acc }
     set ids {}
     foreach rn $results {
-        dict set rn attrs queryid $qid
+        if {[dict getdef [dict get $rn attrs] queryid ""] eq ""} { dict set rn attrs queryid $qid }
         lappend ids [xsearch $rn -get @id]
-        $::_client mam onResultMessage [j message -from $archive { j #as-is $rn }]
+        $client mam onResultMessage [j message -from $archive { j #as-is $rn }]
     }
     set attrs [list -type result -id [dict get $iq attrs id]]
     if {$to ne ""} { lappend attrs -from $to }
-    $::_client iq feed [j iq {*}$attrs {
+    $client iq feed [j iq {*}$attrs {
         j fin -ns urn:xmpp:mam:2 -complete $complete {
             j set -ns http://jabber.org/protocol/rsm {
                 if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
@@ -531,16 +548,34 @@ proc tacky_mam_answer {iq results {complete true}} {
     update
 }
 
-# The archive failing the MAM query $iq for now.
-proc tacky_mam_fail {iq {condition remote-server-timeout}} {
+# The archive failing the MAM query $iq: a stanza error of $condition and
+# $type (wait: for now; cancel: for good).
+proc tacky_mam_fail {iq {condition remote-server-timeout} {type wait} {client ""}} {
+    if {$client eq ""} { set client $::_client }
     dict set ::_tackyMamAnswered [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid] 1
     set attrs [list -type error -id [dict get $iq attrs id]]
     set to [xsearch $iq -get @to]
     if {$to ne ""} { lappend attrs -from $to }
-    $::_client iq feed [j iq {*}$attrs {
-        j error -type wait { j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    $client iq feed [j iq {*}$attrs {
+        j error -type $type { j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
     }]
     update
+}
+
+# Answer with $answerCmd (called with the query appended) each query
+# $queryCmd returns while it is one not yet answered, until it returns ""
+# or one already answered: the run stops asking. A run still asking after
+# $limit answers is an error, not a silent stop.
+proc tacky_mam_until_quiet {queryCmd answerCmd {limit 8}} {
+    for {set n 0} {$n < $limit} {incr n} {
+        set iq [{*}$queryCmd]
+        if {$iq eq "" || [tacky_mam_answered $iq]} return
+        {*}$answerCmd $iq
+    }
+    set iq [{*}$queryCmd]
+    if {$iq ne "" && ![tacky_mam_answered $iq]} {
+        error "tacky_mam_until_quiet: still asking after $limit answers"
+    }
 }
 
 # Whether the account query $iq is a new account's first walk: it pages
@@ -584,31 +619,23 @@ proc tacky_catchup_run {mamResult} {
         }
         $::_client conn fire_ready 0
     }
-    for {set n 0} {$n < 4} {incr n} {
-        set iq [tacky_account_query]
-        if {![tacky_mam_rsm $iq before] || [tacky_is_first_walk $iq]} break
+    set iq [tacky_account_query]
+    if {$iq eq "" || [tacky_mam_answered $iq]} { error "tacky_catchup_run: the connect asked the account's archive nothing" }
+    for {set n 0} {[tacky_mam_rsm $iq before] && ![tacky_is_first_walk $iq]} {incr n} {
+        if {$n == 4} { error "tacky_catchup_run: still peeking after $n pages" }
         tacky_mam_answer $iq {} false
         if {[tacky_account_query] eq $iq} { error "tacky_catchup_run: no walk followed the peek" }
+        set iq [tacky_account_query]
     }
     if {[dict exists $mamResult error]} {
-        for {set n 0} {$n < 4} {incr n} {
-            tacky_mam_fail $iq
-            set next [tacky_account_query]
-            if {$next eq $iq} break
-            set iq $next
-        }
+        tacky_mam_until_quiet tacky_account_query tacky_mam_fail
         return
     }
     set complete [dict getdef $mamResult complete 1]
     tacky_mam_answer $iq [dict getdef $mamResult messages {}] [expr {$complete ? "true" : "false"}]
     # A walk the caller goes on with (tacky_catchup_walk) is left asking.
     if {!$complete && ![dict getdef $mamResult walkOn 0]} {
-        for {set n 0} {$n < 4} {incr n} {
-            set next [tacky_account_query]
-            if {$next eq $iq} break
-            set iq $next
-            tacky_mam_fail $iq
-        }
+        tacky_mam_until_quiet tacky_account_query tacky_mam_fail
     }
 }
 

@@ -69,7 +69,6 @@ proc pm_stamp {s} {
 
 # The session up, its account run still out (its query unanswered).
 proc pm_ready {} {
-    set ::pm::answered {}
     $::_client conn configure -bound-jid $::acc/res
     $::_client conn fire_ready 0
 }
@@ -84,47 +83,18 @@ proc pm_mam_iqs {} {
 
 # The archive answering the MAM query $iq with $results and a <fin/>.
 proc pm_answer {iq results {complete true}} {
-    lappend ::pm::answered [dict get $iq attrs id]
-    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
-    set to [xsearch $iq -get @to]
-    set from [expr {$to eq "" ? $::acc : $to}]
-    foreach rn $results {
-        dict set rn attrs queryid $qid
-        $::_client mam onResultMessage [j message -from $from { j #as-is $rn }]
-    }
-    set ids [lmap rn $results { xsearch $rn -get @id }]
-    set attrs [list -type result -id [dict get $iq attrs id]]
-    if {$to ne ""} { lappend attrs -from $to }
-    $::_client iq feed [j iq {*}$attrs {
-        j fin -ns urn:xmpp:mam:2 -complete $complete {
-            j set -ns http://jabber.org/protocol/rsm {
-                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
-            }
-        }
-    }]
-    update
+    tacky_mam_answer $iq $results $complete
 }
 
 # The archive refusing the MAM query $iq for now.
 proc pm_refuse {iq} {
-    lappend ::pm::answered [dict get $iq attrs id]
-    set attrs [list -type error -id [dict get $iq attrs id]]
-    set to [xsearch $iq -get @to]
-    if {$to ne ""} { lappend attrs -from $to }
-    $::_client iq feed [j iq {*}$attrs {
-        j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
-    }]
-    update
+    tacky_mam_fail $iq
 }
 
 # Answer the account run's queries with empty complete pages as they come,
 # until it asks nothing new: the run settles.
 proc pm_settle_account {} {
-    while 1 {
-        set iq [pm_account_iq]
-        if {$iq eq "" || [dict get $iq attrs id] in $::pm::answered} return
-        pm_answer $iq {}
-    }
+    tacky_mam_until_quiet pm_account_iq {apply {{iq} { pm_answer $iq {} }}}
 }
 
 # The account's anchor from an earlier session: alice's row at the start
@@ -176,16 +146,15 @@ proc pm_walks {} {
 # Answer each room walk as it is asked, oldest first, until none is
 # waiting: every walk ends with an empty complete page.
 proc pm_walk_all {} {
-    while 1 {
-        set next ""
-        foreach iq [pm_mam_iqs] {
-            if {[xsearch $iq -get @to] eq "" || [dict get $iq attrs id] in $::pm::answered} continue
-            set next $iq
-            break
-        }
-        if {$next eq ""} return
-        pm_answer $next {}
+    tacky_mam_until_quiet pm_next_room_query {apply {{iq} { pm_answer $iq {} }}} 100
+}
+
+# The oldest room query not yet answered, "" when none.
+proc pm_next_room_query {} {
+    foreach iq [pm_mam_iqs] {
+        if {[xsearch $iq -get @to] ne "" && ![tacky_mam_answered $iq]} { return $iq }
     }
+    return ""
 }
 
 proc pm_room_row {room ts} {

@@ -2095,24 +2095,7 @@ test omemo-client-ephemeral-a-sealed-negotiation-from-the-archive-is-applied \
 # The archive's answer to the last MAM query the client wrote: $results
 # (result nodes), then a <fin/>, complete or not.
 proc ::test::omemoclient::mamAnswer {results complete} {
-    set iq ""
-    foreach st [c conn get_written] {
-        if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set iq $st }
-    }
-    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
-    foreach rn $results {
-        dict set rn attrs queryid $qid
-        c conn feed [j message -from $::test::omemoclient::JBARE { j #as-is $rn }]
-    }
-    set ids [lmap rn $results { xsearch $rn -get @id }]
-    c conn feed [j iq -type result -id [dict get $iq attrs id] {
-        j fin -ns urn:xmpp:mam:2 -complete $complete {
-            j set -ns http://jabber.org/protocol/rsm {
-                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
-            }
-        }
-    }]
-    update
+    tacky_mam_answer [tacky_mam_last c] $results $complete c
 }
 
 # The link drops and comes back: the next session's run asks the newest

@@ -91,33 +91,14 @@ proc sealed_connect {} {
 
 # The last MAM query written.
 proc sealed_iq {} {
-    set found ""
-    foreach st [$::_client conn get_written] {
-        if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set found $st }
-    }
-    return $found
+    tacky_mam_last
 }
 
 # The archive answering the last MAM query with $results ({id stamp what}
 # each, sealed_result's), complete or not.
 proc sealed_answer {results complete {iq ""}} {
     if {$iq eq ""} { set iq [sealed_iq] }
-    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
-    set ids {}
-    foreach r $results {
-        set rn [sealed_result {*}$r]
-        dict set rn attrs queryid $qid
-        lappend ids [lindex $r 0]
-        $::_client mam onResultMessage [j message -from $::acc { j #as-is $rn }]
-    }
-    $::_client iq feed [j iq -type result -id [dict get $iq attrs id] {
-        j fin -ns urn:xmpp:mam:2 -complete $complete {
-            j set -ns http://jabber.org/protocol/rsm {
-                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
-            }
-        }
-    }]
-    update
+    tacky_mam_answer $iq [lmap r $results { sealed_result {*}$r }] $complete
 }
 
 # A connect's peek page holding $results, the walk not yet answered: a
@@ -137,26 +118,20 @@ proc sealed_is_walk {iq} {
 # Answer the peek's further pages empty, as the archive's start, until the
 # walk's query is the one out.
 proc sealed_to_walk {} {
-    for {set n 0} {$n < 4} {incr n} {
-        set iq [sealed_iq]
-        if {$iq eq "" || [sealed_is_walk $iq]} return
-        sealed_answer {} true $iq
-        if {[sealed_iq] eq $iq} return
-    }
+    tacky_mam_until_quiet sealed_peek_query {apply {{iq} { sealed_answer {} true $iq }}} 4
+    set iq [sealed_iq]
+    if {$iq eq "" || ![sealed_is_walk $iq]} { error "sealed_to_walk: no walk followed the peek" }
+}
+
+# The last MAM query while it is the peek's (not a walk's), else "".
+proc sealed_peek_query {} {
+    set iq [sealed_iq]
+    expr {$iq eq "" || [sealed_is_walk $iq] ? "" : $iq}
 }
 
 # The run under way ends short of now: each query errors until none follows.
 proc sealed_stop_short {} {
-    for {set n 0} {$n < 4} {incr n} {
-        set iq [sealed_iq]
-        $::_client iq feed [j iq -type error -id [dict get $iq attrs id] {
-            j error -type cancel {
-                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
-            }
-        }]
-        update
-        if {[sealed_iq] eq $iq} return
-    }
+    tacky_mam_until_quiet sealed_iq {apply {{iq} { tacky_mam_fail $iq remote-server-timeout cancel }}}
 }
 
 # The link drops and the next session starts its run.
