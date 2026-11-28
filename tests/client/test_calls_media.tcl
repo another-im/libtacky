@@ -1912,7 +1912,7 @@ test media-terminate-naming-a-fault-fails-the-call {every XEP-0166 fault on the 
         set out
     } -result {}
 
-test media-terminate-without-a-fault-is-not-a-failure {a session-terminate naming no fault ends the call as before: hung up once connected, declined before} \
+test media-terminate-without-a-fault-is-not-a-failure {a session-terminate naming no fault ends the call as before: hung up once connected, declined before (busy for busy)} \
     {*}$media_env -body {
         set out {}
         foreach reason {success decline busy cancel gone expired alternative-session} {
@@ -1924,7 +1924,7 @@ test media-terminate-without-a-fault-is-not-a-failure {a session-terminate namin
         mockrtc::fire [media_pc $sid] connectionState state connected
         media_terminate $sid success
         lappend out [lrange [media_last_end] 0 1]
-    } -result {{<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> ended}}
+    } -result {{<Ended> declined} {<Ended> declined} {<Ended> busy} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> ended}}
 
 # -- A gateway's SAS (calls.tcl, "A gateway's SAS") --
 

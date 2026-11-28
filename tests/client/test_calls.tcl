@@ -935,7 +935,7 @@ test calls-missed-through-a-proxy-goes-on-the-bus {a ring refused because the ac
         list $::missed [calls_state]
     } -result {{{-sid tk-mp1 -from peer@example.com -video 0 -reason proxy}} {}}
 
-test calls-peer-reject-reasons {the peer turning our propose down says why: busy is a decline, timeout nobody's answer} \
+test calls-peer-reject-reasons {the peer turning our propose down says why: busy is its own outcome, timeout nobody's answer} \
     {*}$calls_env -body {
         set out {}
         foreach reason {"" busy timeout decline} {
@@ -945,7 +945,14 @@ test calls-peer-reject-reasons {the peer turning our propose down says why: busy
                 [calls_logged_reason peer@example.com $sid]
         }
         set out
-    } -result {declined {} declined busy unanswered timeout declined {}}
+    } -result {declined {} busy busy unanswered timeout declined {}}
+
+test calls-peer-busy-is-its-own-outcome {a callee in another call turns our propose away with <busy/>: <Ended> outcome busy, and the chat's row reads busy, not declined} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in reject $sid $::PEER busy]
+        list [lindex [calls_events] end] [calls_logged peer@example.com] [calls_state]
+    } -match glob -result {{<Ended> -sid tk-* -outcome busy -direction out -duration_ms 0 -video 0} {{busy out 0 0 tk-*}} {}}
 
 test calls-answered-call-with-no-session-fails {a call we answered whose session-initiate never comes fails after the setup timeout, instead of staying proceeded} \
     {*}$calls_env -body {
@@ -1390,7 +1397,7 @@ test calls-sibling-outgoing-declined-is-logged {the peer's reject of our other d
         c.conn feed [calls_carbon received $m]
         set m [lindex [dict get [c message messagestore get latest peer@example.com] messages] end]
         list [calls_logged peer@example.com] [dict get $m content reason]
-    } -result {{{declined out 0 0 tk-sb3}} busy}
+    } -result {{{busy out 0 0 tk-sb3}} busy}
 
 test calls-sibling-retract-to-a-late-resource-does-not-end-the-call {our other device's retract to a second resource of the peer that proceeded late is not the call's end} \
     {*}$calls_env -body {

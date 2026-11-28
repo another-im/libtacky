@@ -57,6 +57,12 @@ Host-visible
   when its JID is the one the room's channels pair with that participant's
   occupant id: another JID is `bad`, none known is `none`. In a lobby-like
   channel, and in a guest's own call, the code alone vouches, as before.
+- A call the peer turns away because it is in another call (its XEP-0353
+  `<reject/>` or its session-terminate naming `<busy/>`) ends with outcome
+  `busy` on the caller, in `calls <Ended>` and the chat's call row, instead
+  of `declined` (reason `busy`), so a host can say the peer is busy.
+  `calls <Ended>` and `<Failed>` declare their `sid`, `direction` and
+  `outcome` in the schema.
 
 ## 1.3.0-rc7 — 2026-11-28
 
