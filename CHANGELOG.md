@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- MUX Megolm channels: a device that never joined the MUX room itself (a
+  member's second device) asks the room's own `<permissions/>` when the
+  room lists a Megolm channel, once a stream and on a fresh stream, and
+  joins the channel's Matrix room when they name it with an affiliation;
+  it listed the channel and never joined (lane MG-L2).
+- Matrix (lane MG-DV): a room's member list follows a Matrix user's join
+  or leave at once (a MUC presence asks the room's `<room-info/>` again,
+  once for a burst), with `<Members>`; it changed only at our next send.
+  A synced sealed list whose item is sealed to other devices of ours only
+  fetches the node again after 10 s, 30 s, 2 and 10 min (once each a
+  connection), so the copy another device seals again for this one is
+  read even when its PEP event is missed: a second device linked to the
+  first stayed without the Matrix cross-signing seeds and was never
+  cross-signed.
+- MUX Megolm channels: the creator of a MUX room is its member from the
+  create's answer on, and so is a device the room's `<permissions/>` name
+  with an affiliation: their Megolm channels' rooms are joined (the
+  creator's device kept the mirror's invite as a row and never joined),
+  and an invite to the room kept as a row before goes once it is joined
+  (lane MG-DV).
+- MUX Megolm channels (`https://ns.another.im/mux-megolm/0`, the MUX
+  component's mux-megolm-0.md): a channel whose `requires` names it is a
+  Matrix room on the account's own gateway. `MuxChannel` gains `megolm`,
+  `matrix_jid`, `matrix_room`, `matrix_alias`; the room's row
+  (`matrix_jid?join`) `mux_room`, `mux_channel`, `mux_megolm`. The device
+  advertises the feature with Matrix's, joins the room once a MUX room we
+  are in lists it (the gateway's invite taken up with no request), leaves
+  it with the MUX room, and reads the channel's archive after each join
+  through the matrix module's archive path (results from anyone but the
+  room's occupants dropped, a replay no second row). A room on another
+  gateway is unsupported (`requires` names the feature). New verbs `mux
+  megolm_invite`, `megolm_remove`, `megolm_members` (lane MG-LT).
 - The people directory (`tackyd directory`) advertises and takes the
   listing namespace's first name `urn:tacky:directory:0` beside
   `https://ns.another.im/directory/0`, so libtacky 1.2.x hosts (the 0.8

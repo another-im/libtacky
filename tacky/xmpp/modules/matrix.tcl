@@ -129,6 +129,7 @@
 
 namespace eval ::tacky::xmpp::client::matrix {
     variable NS https://ns.another.im/matrix-e2e/0
+    variable NS_MUX_MEGOLM https://ns.another.im/mux-megolm/0
     variable MODULE matrix
     variable NS_EME urn:xmpp:eme:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
@@ -539,13 +540,32 @@ tacky::type tacky_matrix {
     # Advertise).
     method Advertised {} { expr {[$self Enabled] && [$self HasGateway]} }
 
+    # With it, a MUX Megolm channel's feature (since 1.3.0-rc7,
+    # https://ns.another.im/mux-megolm/0: the MUX component's
+    # mux-megolm-0.md): its channels are Matrix rooms on this gateway, which
+    # this device joins (mux.tcl's Megolm channels).
     method Advertise {} {
         if {[$self Advertised]} {
             $client caps addFeature $::tacky::xmpp::client::matrix::NS
+            $client caps addFeature $::tacky::xmpp::client::matrix::NS_MUX_MEGOLM
         } else {
             $client caps removeFeature $::tacky::xmpp::client::matrix::NS
+            $client caps removeFeature $::tacky::xmpp::client::matrix::NS_MUX_MEGOLM
         }
         catch {$client matrixrtc Advertise}
+        catch {$client mux MegolmGatewayKnown}
+    }
+
+    # The account's own gateway: the one registered with, else the one
+    # ChooseGateway would take; "" for none yet (mux.tcl: a Megolm
+    # channel's room must be there).
+    method OwnGateway {} {
+        if {[$self A gw] ne ""} {
+            if {[catch {jid norm [$self A gw]} g]} { return "" }
+            return $g
+        }
+        if {![$self Advertised]} { return "" }
+        $self ChooseGateway
     }
 
     method EncryptDms {} {
@@ -723,12 +743,33 @@ tacky::type tacky_matrix {
                 $self Put megolm_out/$room $o
             }
         }
+        # The members asked again now, once for a burst of presences (a
+        # join's roster, a mass leave), so the room's member list follows a
+        # join or leave at once (TakeRoomInfo -> MembersMoved emits
+        # <Members>), not only at our next send (MG-DV: a Matrix user who
+        # joined was missing from the list until then).
+        if {$Live && ![dict exists $MembersDue $room]} {
+            dict set MembersDue $room 1
+            $self Later RefreshMembers [Bare $jid] $room
+        }
+    }
+
+    # room id -> 1 while a members refresh is due (OnRoomPresence)
+    variable MembersDue {}
+
+    method RefreshMembers {chat room} {
+        dict unset MembersDue $room
+        # Asked already since the presence (a send's Plan): nothing more.
+        if {!$Live || [dict exists $Fresh $room] || [dict exists $InfoOut $chat]} return
+        $self RoomInfo $chat [myproc Ignore]
     }
 
     method OnDisconnect {args} {
         set Live 0
         set Resumed 0
         set SendBusy [dict create]
+        set InfoOut {}
+        set MembersDue {}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
     }
 
@@ -2377,11 +2418,16 @@ tacky::type tacky_matrix {
     # The room of CHAT, asked of the gateway; CMD hears {ok ROOM} | {missing}
     # | {error TEXT}.
     method RoomInfo {chat cmd} {
+        dict incr InfoOut [Bare $chat]
         $self Iq get [Bare $chat] [j room-info -ns $::tacky::xmpp::client::matrix::NS] \
             [mymethod OnRoomInfo $chat $cmd]
     }
+    # bare chat -> <room-info/> iqs of it awaiting their answer
+    variable InfoOut {}
 
     method OnRoomInfo {chat cmd verdict answer} {
+        set b [Bare $chat]
+        if {[dict getdef $InfoOut $b 0] > 1} { dict incr InfoOut $b -1 } else { dict unset InfoOut $b }
         if {$verdict ne "ok"} {
             if {[lindex $answer 0] eq "item-not-found"} {
                 {*}$cmd missing

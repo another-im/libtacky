@@ -429,6 +429,32 @@ test matrix-audit-b5-a-leave-in-an-active-room-rotates-and-the-departed-get-no-k
             [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }]
     } -result {0 1 1 1 0 {one two}}
 
+test matrix-audit-mgdv-members-follow-a-join-and-a-leave-with-no-send \
+    {an encrypted room with bob: carol joins (the gateway's members change, MUC presence for her) and the device's member list names her at once, a <Members> event said so, with no send of ours; bob leaves and the list drops him the same way (MG-DV: the list followed only at our next send)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set carol @carol:matrix.org
+        set rjid !mem%matrix.org@mx.example
+        set room [::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join]]
+        c emit muc <Joined> -jid $rjid -nick juliet
+        ::mxg::pump
+        set names {}
+        lappend names [lsort [lmap m [c matrix members -jid $rjid] { dict get $m mxid }]]
+        set n [llength [::mxg::events matrix <Members>]]
+        set sent [llength [lmap x $::mxg::Events { if {[lindex $x 0] ne "message"} continue; set x }]]
+        dict set ::mxg::Rooms $room members [dict create $::mxg::ME join $::mxg::BOB join $carol join]
+        c emit muc <Presence> -jid $rjid -nick carol:matrix.org -occupant {}
+        ::mxg::pump
+        lappend names [lsort [lmap m [c matrix members -jid $rjid] { dict get $m mxid }]]
+        set told [expr {[llength [::mxg::events matrix <Members>]] > $n}]
+        dict set ::mxg::Rooms $room members [dict create $::mxg::ME join $::mxg::BOB leave $carol join]
+        c emit muc <Unavailable> -jid $rjid -nick bob:matrix.org -reason "" -codes {} -occupant {}
+        ::mxg::pump
+        lappend names [lsort [lmap m [c matrix members -jid $rjid] { dict get $m mxid }]]
+        list [string map [list $::mxg::ME ME $::mxg::BOB BOB $carol CAROL] $names] $told \
+            [expr {[llength [lmap x $::mxg::Events { if {[lindex $x 0] ne "message"} continue; set x }]] - $sent}]
+    } -result {{{BOB ME} {BOB CAROL ME} {CAROL ME}} 1 0}
+
 # ---- B6: the room key to many devices ------------------------------------------
 
 test matrix-audit-b6-a-room-key-for-eighty-devices-goes-in-several-iqs \
