@@ -3867,6 +3867,80 @@ test message-self-echo-confirms {1:1 self-echo confirms pending, emits Confirmed
              [dict get [lindex $patches 0] -server_status]
     } -result {1 {} 1 0 {}}
 
+# A room's reflection of a send of ours confirms it with the room's
+# stanza-id: the host names a reply's or a thread's root by it.
+test message-room-reflection-confirmed-carries-server-id \
+    {a room's reflection of our pending send is told as <Confirmed> with the room's stanza-id in server_id} \
+    {*}$msg_common \
+    -body {
+        $::_client conn configure -bound-jid user@test.example.com/res
+        msg_muc_join room1@muc.example.com me
+        $::_client omemo set_enabled -jid room1@muc.example.com -value 0
+        $::_client conn clear
+        tacky message send -acc $acc -chat room1@muc.example.com?join -body "to the room"
+        set sent [lindex [lmap w [$::_client conn get_written] {
+            if {[dict get $w tag] ne "message"} continue
+            set w
+        }] end]
+        set oid [xsearch $sent -get @id]
+        set ::patches {}
+        tacky listen -tag roomecho message <Confirmed> \
+            {apply {{ev} { lappend ::patches $ev }}}
+        $::_client conn feed [j message -type groupchat -id $oid -from room1@muc.example.com/me {
+            j body -body "to the room"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j stanza-id -ns urn:xmpp:sid:0 -by room1@muc.example.com -id SID-R
+        }]
+        tacky unlisten roomecho
+        set row [msg_row {chat_jid room1@muc.example.com?join kind message}]
+        list [llength $::patches] [dict get [lindex $::patches 0] -server_id] \
+            [expr {[dict get [lindex $::patches 0] -id] eq [dict get $row id]}] \
+            [dict get $row server_id]
+    } -result {1 SID-R 1 SID-R}
+
+# SM's ack confirms the row first, with no stanza-id to tell; the room's
+# reflection after it brings one, filled into the row, and tells it in a
+# second <Confirmed> naming the same row (the app's rooms gate, 2026-11-28:
+# its own room rows never learned their stanza-id, which threads are named
+# by).
+test message-room-ack-then-reflection-tells-server-id \
+    {SM acking our room send before its reflection: <Confirmed> without server_id at the ack, then <Confirmed> again for the same row with the room's stanza-id when the reflection fills it in} \
+    {*}$msg_common \
+    -body {
+        $::_client conn configure -bound-jid user@test.example.com/res
+        msg_muc_join room1@muc.example.com me
+        $::_client omemo set_enabled -jid room1@muc.example.com -value 0
+        $::_client conn clear
+        tacky message send -acc $acc -chat room1@muc.example.com?join -body "acked first"
+        set sent [lindex [lmap w [$::_client conn get_written] {
+            if {[dict get $w tag] ne "message"} continue
+            set w
+        }] end]
+        set oid [xsearch $sent -get @id]
+        set ::patches {}
+        tacky listen -tag roomecho message <Confirmed> \
+            {apply {{ev} { lappend ::patches $ev }}}
+        $::_client message OnSmAck -stanzas [list $sent]
+        set atAck [llength $::patches]
+        $::_client conn feed [j message -type groupchat -id $oid -from room1@muc.example.com/me {
+            j body -body "acked first"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j stanza-id -ns urn:xmpp:sid:0 -by room1@muc.example.com -id SID-A
+        }]
+        # The same reflection again (a rejoin's history) tells nothing more.
+        $::_client conn feed [j message -type groupchat -id $oid -from room1@muc.example.com/me {
+            j body -body "acked first"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j stanza-id -ns urn:xmpp:sid:0 -by room1@muc.example.com -id SID-A
+        }]
+        tacky unlisten roomecho
+        set row [msg_row {chat_jid room1@muc.example.com?join kind message}]
+        lassign $::patches ack fill
+        list $atAck [llength $::patches] [dict get $ack -server_id] [dict get $fill -server_id] \
+            [expr {[dict get $ack -id] eq [dict get $row id] && [dict get $fill -id] eq [dict get $row id]}] \
+            [dict get $row server_id]
+    } -result {1 2 {} SID-A 1 SID-A}
+
 # =============================================================================
 # History: local-first (no MAM)
 # =============================================================================

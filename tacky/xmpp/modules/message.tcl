@@ -3138,6 +3138,11 @@ tacky::type tacky_message {
                             }
                             duplicate {
                                 if {!$ownRow && ![dict getdef $r sealed 0]} { incr peerRows }
+                                # Told at the stamp the row has before a
+                                # relocation moves it.
+                                if {[dict getdef $r sid_filled 0]} {
+                                    $self TellServerId $chatJid [dict get $r stored_ts]
+                                }
                                 if {[dict getdef $r clock server] eq "server"} {
                                     $self Relocate $chatJid $r
                                 }
@@ -4766,11 +4771,16 @@ tacky::type tacky_message {
                     [list [dict get $verdict reconciled]]
             }
             duplicate {
+                # A room's reflection of ours that SM had confirmed first
+                # brought its stanza-id: told at the stamp the row has
+                # before a relocation moves it.
+                if {[dict getdef $verdict sid_filled 0]} {
+                    $self TellServerId $chatJid [dict get $verdict stored_ts]
+                }
                 # The server's copy of a row stored at a wake (its
                 # <delay/> trusted: the flush, the resumed queue).
                 if {[dict getdef $verdict delayed 0]} { $self Relocate $chatJid $verdict }
-                # A room's reflection of ours that SM had confirmed first:
-                # its stanza-id is in now, and what waited for it goes.
+                # Its stanza-id in, what waited for it goes.
                 if {[dict getdef $verdict sid_filled 0]} {
                     $self SendAttachTail $chatJid [dict get $verdict stored_ts]
                 }
@@ -4924,11 +4934,17 @@ tacky::type tacky_message {
     # server_status pending → '' (server has it) and captured server_id.
     # <Confirmed> always carries newtimestamp - equal to timestamp when the
     # stamp held, or the relocated server ts when it moved, so the GUI rekeys.
+    #
+    # -server_id is the stanza-id the row holds now: a room's reflection
+    # or the archive's copy brings it with the confirmation, an SM ack
+    # none (ConfirmOwnIds), and a room's copy that comes after the ack
+    # tells it then (TellServerId).
     method HandleConfirmation {chatJid confirmed} {
         foreach c $confirmed {
             $client emit message <Confirmed> -jid $chatJid \
                 -timestamp [dict get $c timestamp] \
-                -newtimestamp [dict get $c newtimestamp] -server_status ""
+                -newtimestamp [dict get $c newtimestamp] -server_status "" \
+                -server_id [$self ServerIdAt $chatJid [dict get $c newtimestamp]]
         }
         $self EmitTail $chatJid
         # A room's reflection gave a media row of ours the stanza-id its
@@ -4938,6 +4954,26 @@ tacky::type tacky_message {
             if {$ts eq ""} { set ts [dict get $c timestamp] }
             $self SendAttachTail $chatJid $ts
         }
+    }
+
+    # The stanza-id of the row at $ts, or "".
+    method ServerIdAt {chatJid ts} {
+        if {$ts eq ""} { return "" }
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq ""} { return "" }
+        dict getdef $row server_id ""
+    }
+
+    # A room's copy of a send of ours that SM confirmed first (the ack's
+    # <Confirmed> had no stanza-id) filled the row's stanza-id in
+    # (messagestore reconcile's sid_filled): <Confirmed> again, with it, so
+    # a host that names the row by it (a reply's, a thread's root) learns
+    # it as the store did.
+    method TellServerId {chatJid ts} {
+        set sid [$self ServerIdAt $chatJid $ts]
+        if {$sid eq ""} return
+        $client emit message <Confirmed> -jid $chatJid -timestamp $ts \
+            -newtimestamp $ts -server_status "" -server_id $sid
     }
 
     # =====================================================================
@@ -9177,7 +9213,8 @@ tacky::type tacky_message {
             # so newtimestamp == timestamp.
             $client emit message <Confirmed> -jid [dict get $c chat_jid] \
                 -timestamp [dict get $c timestamp] \
-                -newtimestamp [dict get $c timestamp] -server_status ""
+                -newtimestamp [dict get $c timestamp] -server_status "" \
+                -server_id [$self ServerIdAt [dict get $c chat_jid] [dict get $c timestamp]]
         }
     }
 

@@ -1379,7 +1379,7 @@ Events:
     message <CatchupStarted> {acc: jid, jid?: jid}
     message <ChatState> {acc: jid, jid?: jid, nick?: string, state?: string}
     message <Cleared> {acc: jid, jid?: jid}
-    message <Confirmed> {acc: jid, id?: string, jid?: jid, newtimestamp?: int,
+    message <Confirmed> {acc: jid, id?: string, jid?: jid, newtimestamp?: int, server_id?: string,
                          server_status?: string, timestamp?: int}
     message <Deleted> {acc: jid, ids: [string], jid: jid}
     message <EditRefused> {acc: jid, jid: jid, timestamp: timestamp_us, condition?: string,
@@ -1412,7 +1412,7 @@ Events:
 - `<CatchupStarted>`: A chat's catch-up started. With `jid` empty, the account's archive walk, a call-tier client's too since 1.1.9 (see `CatchupDone`).
 - `<ChatState>`: A contact's, a private message partner's or a room occupant's chat state (XEP-0085).
 - `<Cleared>`: A chat's history was cleared.
-- `<Confirmed>`: A pending send was confirmed; its stamp may have moved.
+- `<Confirmed>`: A pending send was confirmed; its stamp may have moved. Told again, with server_id, when a room's copy brings the stanza-id after the ack confirmed it.
 - `<Deleted>`: Since 1.2.0. Rows were deleted from this device's history (`message delete`), one event per call: a view drops each row of `ids`. Not told for a retraction (\<Retracted\>) or a cleared chat (\<Cleared\>).
 - `<EditRefused>`: Since 1.2.9. A correction of ours (`message edit`) came back refused, and the row is back to what it said before it (told as \<Edited\> first). A host says so: the edit was not sent.
 - `<Edited>`: A message was corrected.

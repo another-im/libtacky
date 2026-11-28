@@ -337,6 +337,7 @@ namespace eval ::test::catchup_rooms {
         set Wire {}
         array unset ::test::catchup_rooms::roomDone
         array unset ::test::catchup_rooms::roomStarted
+        array unset ::test::catchup_rooms::roomCount
         $c conn configure -onconsole ::test::catchup_rooms::OnWire
         $c conn console 1
         # A room's events name it as the chat list does (room?join) or
@@ -358,6 +359,7 @@ namespace eval ::test::catchup_rooms {
             if {$room in $::test::catchup_rooms::Rooms} {
                 lappend ::test::catchup_rooms::Wire [list done $room]
                 incr ::test::catchup_rooms::roomDone($room)
+                incr ::test::catchup_rooms::roomCount($room) [dict getdef $ev -count 0]
             }
         }}}]
         lappend Listeners [tacky listen message <CatchupStarted> -acc $ME {apply {{ev} {
@@ -384,6 +386,7 @@ namespace eval ::test::catchup_rooms {
             set ::test::catchup_rooms::accDone 0
             array unset ::test::catchup_rooms::roomDone
             array unset ::test::catchup_rooms::roomStarted
+            array unset ::test::catchup_rooms::roomCount
         }
     }
 
@@ -818,5 +821,26 @@ namespace eval ::test::catchup_rooms {
             }
             verify
         } -result {}
+
+    # What the rooms' <CatchupDone> counts added up to for $room in the
+    # last comeBack.
+    proc counted {room} {
+        expr {[info exists ::test::catchup_rooms::roomCount($room)]
+            ? $::test::catchup_rooms::roomCount($room) : 0}
+    }
+
+    # A big room's backlog (the app's rooms bench, 2026-11-28: 2000
+    # messages to a room while away): its newest page first, then its walk
+    # through the rest, page after page; the brackets' counts add up to
+    # every line, each stored once, none missing, no hole left.
+    test catchup-rooms-two-thousand-missed-lines-come-back \
+        {a room that got 2000 lines while the account was away: on the next connect every line is stored once and in order, the room's <CatchupDone> counts add up to 2000, and no hole is left} \
+        {*}$common -constraints {withServer notOpenfire} -body {
+            variable Rooms
+            setup {2000 0 0 0 0} 0
+            comeBack
+            set room [lindex $Rooms 0]
+            list [counted $room] [llength [::test::catchup_rooms::allRows [roomKey $room]]] [verify]
+        } -result {2000 2001 {}}
 
 }
