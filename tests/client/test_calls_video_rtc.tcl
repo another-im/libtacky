@@ -816,8 +816,6 @@ test video-rtc-media-comes-back-after-a-10s-outage {the call's UDP gone for 10 s
             [expr {[lindex $j 0] > $a + 80}] [expr {[lindex $r 0] > $b + 80}] \
             [expr {[lindex $j 1] > 0}] [expr {[lindex $r 1] > 0}] \
             [dict get [lindex [c.calls list] 0] state] [dict get [lindex [c2.calls list] 0] state]
-    } -cleanup {
-        catch {exec tc qdisc del dev lo root}
     } -result {<Warning> <Warning> {1 1} 0 0 1 1 1 1 1 1 active active}
 # -- An answer in the instant the ring is told, and media after the end ----
 
