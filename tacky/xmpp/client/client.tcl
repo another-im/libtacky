@@ -1348,7 +1348,8 @@ tacky::type tacky_type {
     # chats' sessions, `mtproto_enabled` advertises MTProto secret chats or
     # withdraws them, and the sessions take a new
     # `xml_console_backlog`, `software_info_public` publishes our XEP-0232
-    # form or withdraws it -- the clients that exist; one built later
+    # form or withdraws it, `muc_legacy_mentions` re-enables the apush
+    # targets -- the clients that exist; one built later
     # reads the setting itself.
     method SettingChanged {key value} {
         if {$key eq "keep_attachments_decrypted"} {
@@ -1397,6 +1398,13 @@ tacky::type tacky_type {
         if {$key eq "mail_enabled"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client chatmail OnSetting $key $value}
+            }
+        }
+        # `muc_legacy_mentions`: every apush target is enabled again with
+        # apushNickMentions or without it (push.tcl).
+        if {$key eq "muc_legacy_mentions"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client push MuteChanged}
             }
         }
         if {$key eq "xml_console_backlog"} {

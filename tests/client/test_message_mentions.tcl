@@ -146,80 +146,102 @@ test mentions-a-reference-with-a-uri-query-still-mentions-us \
     } -result {1 1 0}
 
 test mentions-nick-with-punctuation-at-its-ends-is-found \
-    {a nick that starts or ends with punctuation is addressed as a whole word; inside a longer word it is not} \
+    {a nick that starts or ends with punctuation is named as a whole word; inside a longer word it is not} \
     -body {
-        list [nick_addressed_in {[bot]} {hi @[bot], go}] \
-             [nick_addressed_in {a.} "@a. now"] \
-             [nick_addressed_in {-x-} "-x-: yes"] \
-             [nick_addressed_in {bob} "Bob!"] \
-             [nick_addressed_in {bob} "@bobby"] \
-             [nick_addressed_in {a.} "@ba.c"] \
-             [nick_addressed_in {[bot]} {x@[bot]y}]
-    } -result {1 1 1 0 0 0 0}
+        list [nick_named_in {[bot]} {hi @[bot], go}] \
+             [nick_named_in {a.} "ask a. now"] \
+             [nick_named_in {-x-} "-x-: yes"] \
+             [nick_named_in {bob} "Bob!"] \
+             [nick_named_in {bob} "@bobby"] \
+             [nick_named_in {a.} "ba.c"] \
+             [nick_named_in {[bot]} {x[bot]y}]
+    } -result {1 1 1 1 0 0 0}
 
-# libtacky#55 (since 1.3.0): with no mention marked, our nick counts only
-# where it addresses us -- "@nick", or opening the message before a colon
-# or comma -- and never inside a link.
-test mentions-nick-in-text-counts-only-where-it-addresses-us \
-    {"@max" and "Max:"/"max," at the start are addressed; "Privet, Max", a link with the nick in it, an address and "Maximum:" are not} \
+# libtacky#55, the user's ruling of 2026-11-28: with muc_legacy_mentions on
+# our nick counts as a whole word anywhere, caseless, but never inside a
+# link or a code span.
+test mentions-legacy-nick-anywhere-but-links-and-code \
+    {"Privet, Max", "@max", "Max:" and a bare address name us; a link with the nick in it, `max`, a ``` block and "Maximum" do not} \
     -body {
         lmap body {
-            "@max look" "  Max: look" "max, look" "hey @Max!"
-            "Privet, Max" "see https://example.com/max-bridge" "see https://social.example/@max"
-            "www.example.com/@max" "mail max@example.com" "Maximum: no" "Max"
-            "xmpp:room@muc.example.com/max" "xmpp:max@example.com?message" "https://example.com/max-bridge @max"
-        } { nick_addressed_in Max $body }
-    } -result {1 1 1 1 0 0 0 0 0 0 0 0 0 1}
+            "@max look" "  Max: look" "Privet, Max" "hey MAX!"
+            "see https://example.com/max-bridge" "see https://social.example/@max"
+            "www.example.com/max" "mail max@example.com" "Maximum: no" "Maxi"
+            "xmpp:room@muc.example.com/max" "run `max --help`" "```\nmax\n```"
+            "https://example.com/max-bridge, max" "`code` then max"
+        } { nick_named_in Max $body }
+    } -result {1 1 1 1 0 0 0 1 0 0 0 0 0 1 1}
 
-# An "@nick" that is the start of a longer present nick written whole
-# names that occupant: the longest nick at the spot wins.
-test mentions-at-nick-is-the-longest-present-nick-at-its-spot \
-    {"@ann.bee", "@Ann-Marie", "@Ann Bee" with those occupants present name them, not ann; "@ann, hi", "@ann.bee" with no ann.bee present and "@ann @ann.bee" still name ann} \
+# A spot where a longer present nick is written whole names that occupant:
+# the longest nick at the spot wins.
+test mentions-legacy-nick-is-the-longest-present-nick-at-its-spot \
+    {"ann.bee", "Ann-Marie", "Ann Bee" with those occupants present name them, not ann; "ann, hi", "ann.bee" with no ann.bee present and "ann.bee and ann" still name ann} \
     -body {
         set others {ann ann.bee Ann-Marie {Ann Bee} carol}
-        list [nick_addressed_in ann "@ann.bee can you look?" $others] \
-             [nick_addressed_in ann "@Ann-Marie ..." $others] \
-             [nick_addressed_in ann "@Ann Bee can you look?" $others] \
-             [nick_addressed_in ann "@ann, hi" $others] \
-             [nick_addressed_in ann "@ann.bee can you look?" {ann carol}] \
-             [nick_addressed_in ann "@ann.bee and @ann" $others] \
-             [nick_addressed_in ann "@ann.beetle" {ann ann.bee}]
+        list [nick_named_in ann "@ann.bee can you look?" $others] \
+             [nick_named_in ann "Ann-Marie ..." $others] \
+             [nick_named_in ann "Ann Bee can you look?" $others] \
+             [nick_named_in ann "ann, hi" $others] \
+             [nick_named_in ann "@ann.bee can you look?" {ann carol}] \
+             [nick_named_in ann "ann.bee and ann" $others] \
+             [nick_named_in ann "ann.beetle" {ann ann.bee}]
     } -result {0 0 0 1 1 1 1}
 
-test mentions-at-a-longer-occupant-nick-is-no-mention-of-us \
-    {in a room where ann.bee is present, a message that marks no mention and says "@ann.bee" does not mention us (ann); "@ann, hi" does} \
-    {*}$common -body {
-        mn_join room@muc.example.com ann
-        $::_client conn feed [j presence -from room@muc.example.com/ann.bee {
-            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
-        }]
-        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice { j body -body "@ann.bee can you look?" }]
-        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice { j body -body "@ann, hi" }]
-        lmap r [$::_client message messagestore rows room@muc.example.com?join] {
-            if {[dict get $r kind] ne "message"} continue
-            dict get $r mentions_me
-        }
-    } -result {0 1}
-
-test mentions-nick-in-text-beside-a-mention-of-another-is-none \
-    {a room message that marks a mention of someone else does not mention us by our nick in its text; one that marks none does} \
+# Unset (the default): our nick in the text is no mention at all, however
+# it is written; what the sender marked still is.
+test mentions-nick-in-text-is-none-by-default \
+    {with muc_legacy_mentions unset, "@me", "me: look" and "privet, me" in a room are no mention, a reference to our occupant is} \
     {*}$common -body {
         mn_join room@muc.example.com me
-        $::_client conn feed [j message -type groupchat -id nt1 -from room@muc.example.com/alice {
-            j body -body "@me and @bob"
-            j reference -ns urn:xmpp:reference:0 -type mention -begin 8 -end 12 -uri xmpp:room@muc.example.com/bob
-        }]
-        $::_client conn feed [j message -type groupchat -id nt2 -from room@muc.example.com/alice {
-            j body -body "@me and @bob"
-        }]
-        $::_client conn feed [j message -type groupchat -id nt3 -from room@muc.example.com/alice {
-            j body -body "privet, me"
+        foreach {id body} {d1 "@me look" d2 "me: look" d3 "privet, me"} {
+            $::_client conn feed [j message -type groupchat -id $id -from room@muc.example.com/alice {
+                j body -body $body
+            }]
+        }
+        $::_client conn feed [j message -type groupchat -id d4 -from room@muc.example.com/alice {
+            j body -body "@me look"
+            j reference -ns urn:xmpp:reference:0 -type mention -begin 0 -end 3 -uri xmpp:room@muc.example.com/me
         }]
         lmap r [$::_client message messagestore rows room@muc.example.com?join] {
             if {[dict get $r kind] ne "message"} continue
             dict get $r mentions_me
         }
-    } -result {0 1 0}
+    } -result {0 0 0 1}
+
+test mentions-legacy-nick-in-text-of-a-room \
+    {with muc_legacy_mentions 1, "privet, me" and "@me and @bob" (with a mention of bob marked) name us; a link with our nick, "@ann.bee" while ann.bee is present and a noping mention of us do not} \
+    {*}$common -body {
+        tacky setting set -key muc_legacy_mentions -value 1
+        try {
+            mn_join room@muc.example.com me
+            $::_client conn feed [j presence -from room@muc.example.com/me.bee {
+                j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+            }]
+            $::_client conn feed [j message -type groupchat -id l1 -from room@muc.example.com/alice {
+                j body -body "privet, me"
+            }]
+            $::_client conn feed [j message -type groupchat -id l2 -from room@muc.example.com/alice {
+                j body -body "@me and @bob"
+                j reference -ns urn:xmpp:reference:0 -type mention -begin 8 -end 12 -uri xmpp:room@muc.example.com/bob
+            }]
+            $::_client conn feed [j message -type groupchat -id l3 -from room@muc.example.com/alice {
+                j body -body "https://example.com/me-bridge"
+            }]
+            $::_client conn feed [j message -type groupchat -id l4 -from room@muc.example.com/alice {
+                j body -body "@me.bee can you look?"
+            }]
+            $::_client conn feed [j message -type groupchat -id l5 -from room@muc.example.com/alice {
+                j body -body "me, look"
+                j mention -ns urn:xmpp:mentions:0 -begin 0 -end 2 -jid user@test.example.com { j noping -ns urn:xmpp:mentions:0 }
+            }]
+            lmap r [$::_client message messagestore rows room@muc.example.com?join] {
+                if {[dict get $r kind] ne "message"} continue
+                dict get $r mentions_me
+            }
+        } finally {
+            tacky setting set -key muc_legacy_mentions -value ""
+        }
+    } -result {1 1 0 0 0}
 
 test mentions-reach-the-wire-as-numbers \
     {a row's mentions cross the JSON wire as objects with integer offsets} \

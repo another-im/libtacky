@@ -43,6 +43,20 @@ namespace eval ::test::muc_mention_int {
 
     proc cleanup {} { catch {tacky destroy} }
 
+    # romeo says $body in $room, waited for until juliet stored it; $picked
+    # 1 marks "@juliet" at its start as a mention, as the composer's picker
+    # does (an explicit XEP-0372/XEP-0513 mention).
+    proc say {room body {picked 0}} {
+        variable ROMEO
+        variable JULIET
+        set jc [tacky client $JULIET]
+        set extra {}
+        if {$picked} { set extra [list -mentions [list [dict create begin 0 end 7 uri xmpp:$room/juliet]]] }
+        tacky message send -acc $ROMEO -chat $room?join -body $body {*}$extra
+        waitUntil {[llength [lmap m [dict get [$jc message messagestore get latest $room?join] messages] {
+            if {[::test::helpers::msgText $m] ne $body} continue; set m }]] > 0} 10000
+    }
+
     proc settle {ms} {
         set v [namespace current]::settled
         set $v 0
@@ -156,11 +170,13 @@ namespace eval ::test::muc_mention_int {
         } -result {1 everyone 1 1}
 
     # libtacky#55 and #57 (since 1.3.0), through a real room: juliet's room
-    # at its default (mentions only) alerts on "@juliet" and on "juliet:"
-    # alone, never on "privet, juliet" or a link with her nick; made quiet,
-    # it alerts on everything, -quiet 1 but for the mention.
-    test muc-mention-int-addressed-nick-and-a-quiet-room \
-        {in the room at its default only the messages addressing juliet alert; quiet, every message alerts quietly and a mention loudly} \
+    # at its default (mentions only) alerts only on a mention romeo's client
+    # marked, never on her nick in the text ("privet, juliet", "@juliet",
+    # a link); with muc_legacy_mentions on her nick in the text alerts too,
+    # a link with it still not; made quiet, the room alerts on everything,
+    # -quiet 1 but for the mention.
+    test muc-mention-int-explicit-mentions-legacy-and-a-quiet-room \
+        {in the room at its default only a marked mention of juliet alerts; with muc_legacy_mentions her nick in the text does too, never in a link; quiet, every message alerts quietly and a mention loudly} \
         -constraints {withServer notOpenfire notMongoose} \
         -setup { ::test::muc_mention_int::setup } \
         -cleanup { ::test::muc_mention_int::cleanup } -body {
@@ -169,8 +185,9 @@ namespace eval ::test::muc_mention_int {
             set room "mq-[clock microseconds]@conference.example.local"
             set c [tacky client $ROMEO]
             set jc [tacky client $JULIET]
-            [$jc cget -owner] setting set -key notify_delay_ms -value 0
-            [$jc cget -owner] setting set -key notify_grace_ms -value 0
+            set owner [$jc cget -owner]
+            $owner setting set -key notify_delay_ms -value 0
+            $owner setting set -key notify_grace_ms -value 0
             $c muc join -jid $room -nick romeo
             waitUntil {[$c muc is_joined -jid $room]}
             wait_call $c muc create_instant -jid $room
@@ -183,23 +200,29 @@ namespace eval ::test::muc_mention_int {
                 lappend $v [list [dict get $a -body] [dict get $a -mention] [dict get $a -quiet]]
             }} $log]]
             try {
-                set n 0
                 foreach body {"privet, juliet" "see https://example.com/juliet-bridge" "@juliet look" "juliet: here"} {
-                    tacky message send -acc $ROMEO -chat $room?join -body $body
-                    incr n
-                    waitUntil {[llength [lmap m [dict get [$jc message messagestore get latest $room?join] messages] {
-                        if {[::test::helpers::msgText $m] ne $body} continue; set m }]] > 0} 10000
+                    say $room $body
                 }
+                say $room "@juliet picked" 1
+                waitUntil {[llength [set $log]] >= 1} 10000
                 set before [set $log]
                 set $log {}
-                tacky notify set -acc $JULIET -chat $room?join -muted 0 -quiet 1
-                foreach body {"good morning" "@juliet now"} {
-                    tacky message send -acc $ROMEO -chat $room?join -body $body
-                    waitUntil {[llength [lmap m [dict get [$jc message messagestore get latest $room?join] messages] {
-                        if {[::test::helpers::msgText $m] ne $body} continue; set m }]] > 0} 10000
+                $owner setting set -key muc_legacy_mentions -value 1
+                try {
+                    foreach body {"privet again, juliet" "see https://example.com/juliet-bridge/2"} {
+                        say $room $body
+                    }
+                    waitUntil {[llength [set $log]] >= 1} 10000
+                } finally {
+                    $owner setting set -key muc_legacy_mentions -value ""
                 }
+                set legacy [set $log]
+                set $log {}
+                tacky notify set -acc $JULIET -chat $room?join -muted 0 -quiet 1
+                say $room "good morning"
+                say $room "@juliet now" 1
                 waitUntil {[llength [set $log]] >= 2} 10000
-                list $before [set $log]
+                list $before $legacy [set $log]
             } finally { tacky unlisten $tag }
-        } -result {{{{@juliet look} 1 0} {{juliet: here} 1 0}} {{{good morning} 0 1} {{@juliet now} 1 0}}}
+        } -result {{{{@juliet picked} 1 0}} {{{privet again, juliet} 1 0}} {{{good morning} 0 1} {{@juliet now} 1 0}}}
 }
