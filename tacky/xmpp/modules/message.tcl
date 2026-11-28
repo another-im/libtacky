@@ -6237,11 +6237,20 @@ tacky::type tacky_message {
                 # An encrypted share without OMEMO (file_never_plain, since
                 # 1.2.9): the aesgcm:// body and OOB, and at most the
                 # metadata a legacy OMEMO share would carry beside its
-                # ciphertext (legacy_file_metadata) -- never the thumbnail,
-                # whose bytes are the picture, nor the plaintext's hash, nor
-                # a XEP-0447 or SIMS source repeating the key.
-                if {[$self LegacyFileMetadata]} {
-                    j #as-is [$self LegacySimsNode $share]
+                # ciphertext (legacy_file_metadata) and, since 1.3.0, the
+                # host's tiny PNG (thumb_tiny_parts: at most 32 px and 2 KiB)
+                # with the original's pixel size. The key travels in the
+                # clear in this same message, so a ~1 KB 32 px picture
+                # leaks nothing new. Never the JPEG thumbnail, whose bytes
+                # are the picture, nor the plaintext's hash, nor a XEP-0447
+                # or SIMS source repeating the key. As SIMS, sourceless, not
+                # a sourceless XEP-0447 (see `legacyOutside` above): Dino
+                # keeps to the body, our reader takes the body as its
+                # source (ExtractSimsAttachments) and the PNG as att.thumb.
+                set meta [$self LegacyFileMetadata]
+                set tiny [thumb_tiny_parts [dict getdef $share thumb_png ""]]
+                if {$meta || [llength $tiny]} {
+                    j #as-is [$self LegacySimsNode $share $meta $tiny]
                 }
             } elseif {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire} {
                 # `#as-is`, because `j` accumulates into its *caller's* frame:
@@ -6331,7 +6340,8 @@ tacky::type tacky_message {
     # The share's metadata beside a legacy ciphertext (BuildMessageStanza's
     # `legacyOutside`): XEP-0385 with the name, the size, the media type and
     # a note's <length/>, and nothing else -- no thumbnail (its bytes would
-    # be the picture in clear), no <sources/> (the source is the aesgcm://
+    # be the picture in clear; a share in the clear's tiny PNG, $tiny below,
+    # aside), no <sources/> (the source is the aesgcm://
     # body the ratchet covers; ExtractSimsAttachments takes it from there).
     # SIMS rather than XEP-0447 because a reader of that XEP treats any
     # <file-sharing/> as the share and, finding no source, shows nothing but
@@ -6426,8 +6436,16 @@ tacky::type tacky_message {
         expr {$encMode eq "" && ![$self MlsFiles $chatJid] ? $chatJid : ""}
     }
 
-    method LegacySimsNode {share} {
-        set share [dict merge {url "" name "" mime "" size "" duration 0 kind ""} $share]
+    # $meta 0 leaves the metadata out (an encrypted share in the clear
+    # with legacy_file_metadata off). $tiny, a {base64 width height} of
+    # thumb_tiny_parts, adds that PNG inline as the <file/>'s XEP-0264
+    # thumbnail, with the original's XEP-0446 <width/> and <height/> when
+    # the share knows them, so a reader draws the blurred preview in the
+    # bubble's real box: only for the share file_never_plain sends in a
+    # chat without OMEMO or MLS, whose key is in the clear beside it.
+    method LegacySimsNode {share {meta 1} {tiny {}}} {
+        set share [dict merge {url "" name "" mime "" size "" duration 0 kind "" \
+            width 0 height 0} $share]
         set name [dict get $share name]
         set mime [dict get $share mime]
         set size [dict get $share size]
@@ -6435,13 +6453,24 @@ tacky::type tacky_message {
         return [j reference -ns urn:xmpp:reference:0 -type data {
             j media-sharing -ns urn:xmpp:sims:1 {
                 j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
-                    if {$mime ne ""} { j media-type -body $mime }
-                    if {$name ne ""} { j name -body $name }
-                    if {[string is entier -strict $size]} { j size -body $size }
-                    if {[string is entier -strict $duration] && $duration > 0} {
-                        j length -body $duration
+                    if {$meta} {
+                        if {$mime ne ""} { j media-type -body $mime }
+                        if {$name ne ""} { j name -body $name }
+                        if {[string is entier -strict $size]} { j size -body $size }
+                        if {[string is entier -strict $duration] && $duration > 0} {
+                            j length -body $duration
+                        }
                     }
-                    if {[dict get $share kind] eq "animation"} { j #as-is [AnimationNode] }
+                    if {[llength $tiny]} {
+                        foreach key {width height} {
+                            set v [dict get $share $key]
+                            if {[string is entier -strict $v] && $v > 0} { j $key -body $v }
+                        }
+                        lassign $tiny pngB64 pngW pngH
+                        j thumbnail -ns urn:xmpp:thumbs:1 -uri "data:image/png;base64,$pngB64" \
+                            -media-type image/png -width $pngW -height $pngH
+                    }
+                    if {$meta && [dict get $share kind] eq "animation"} { j #as-is [AnimationNode] }
                 }
             }
         }]
@@ -6500,7 +6529,8 @@ tacky::type tacky_message {
         # The host's small PNG (thumb_png, thumb_png_parts) first, wherever
         # this share names a thumbnail at all: Dino 0.5 draws only a
         # data:image/png one, the first it reads (interop #66). Never where
-        # no thumbnail goes (an aesgcm:// share in the clear has none).
+        # no JPEG thumbnail goes: an aesgcm:// share in the clear carries
+        # only a tiny PNG, in SIMS (BuildMessageStanza, LegacySimsNode).
         set png {}
         if {$cid ne ""} {
             set png [thumb_png_parts [dict getdef $share thumb_png ""]]
@@ -9087,6 +9117,13 @@ tacky::type tacky_message {
             return
         }
         set att [lindex $atts 0]
+        # The host's small PNG (thumb_png) is no field of the host's view
+        # above; the stored row keeps it for this retry (SfsNode, and the
+        # tiny thumbnail of a share in the clear, LegacySimsNode).
+        set rawAtt [lindex [dict getdef [$messagestore rowAt $chatJid $ts] attachments {}] 0]
+        if {[catch {dict get $rawAtt thumb_png} png] == 0 && $png ne ""} {
+            dict set att thumb_png $png
+        }
         set path [dict get $att path]
         # Nothing to retry from: the bytes were uploaded by whoever sent this
         # and we never had a copy. Retrying would mark the row failed for a

@@ -4004,7 +4004,7 @@ test sfs-encrypted-share-names-the-png-first {inside the envelope the host PNG c
             [dict get $back thumb] [dict get $back thumb_width]
     } -result [list {image/png image/jpeg image/jpeg} 1 data:image/jpeg\;base64,[binary encode base64 [string repeat y 300]] 160]
 
-test sfs-png-only-where-a-thumbnail-goes {no thumbnail before means no PNG now: a share without a usable thumbnail, and an aesgcm:// share in the clear (file_never_plain), name none} \
+test sfs-png-only-where-a-thumbnail-goes {no thumbnail before means no PNG now in XEP-0447: a share without a usable thumbnail names none; an aesgcm:// share in the clear (file_never_plain) carries only the tiny PNG, in a sourceless SIMS, never the JPEG (since 1.3.0, test_never_plain)} \
     {*}$file_env -body {
         set url https://up.example/GET/pic.png
         set share [dict create url $url path "" type image name pic.png size 1 \
@@ -4019,8 +4019,11 @@ test sfs-png-only-where-a-thumbnail-goes {no thumbnail before means no PNG now: 
         set s2 [$::_client message BuildMessageStanza wire bob@example.com $aes o10 \
             chat bob@example.com "" "" "" 0 "" $aes $share2]
         list [llength [xsearch $s file-sharing -ns urn:xmpp:sfs:0 file thumbnail -ns urn:xmpp:thumbs:1]] \
-            [string match *urn:xmpp:thumbs:1* $s2] [string match *iVBORw0K* $s2]
-    } -result {0 0 0}
+            [llength [xsearch $s2 file-sharing -ns urn:xmpp:sfs:0]] \
+            [lmap t [xsearch $s2 reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1 \
+                file thumbnail -ns urn:xmpp:thumbs:1] { xsearch $t -get @media-type }] \
+            [string match *image/jpeg* $s2] [llength [xsearch $s2 data -ns urn:xmpp:bob]]
+    } -result {0 0 image/png 0 0}
 
 test message-sendfile-keeps-the-png-off-the-host-view {send_file -thumb-png is kept on the row for the wire and not handed back in Attachment} \
     {*}$file_env -body {

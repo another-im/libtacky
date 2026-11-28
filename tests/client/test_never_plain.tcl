@@ -1,9 +1,10 @@
 # file_never_plain (since 1.2.9): with the installation setting unset (on)
 # every file we upload is encrypted (XEP-0454) in a chat without OMEMO
 # too -- one-to-one, a room, a gateway's user -- and the share goes as its
-# aesgcm:// body and OOB alone: no thumbnail, no hash, no XEP-0447 or
-# SIMS source, the metadata only as legacy_file_metadata allows. At "0" a
-# plain chat uploads in the clear as before.
+# aesgcm:// body and OOB alone: no hash, no XEP-0447 or SIMS source, the
+# metadata only as legacy_file_metadata allows, and of thumbnails only the
+# host's tiny PNG (thumb-png of at most 32 px and 2 KiB, since 1.3.0) in a
+# sourceless SIMS. At "0" a plain chat uploads in the clear as before.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -187,5 +188,137 @@ test never-plain-received-plain-aesgcm-is-a-file {a plain message whose body and
         set row [np_row alice@example.com]
         expr {[dict get [lindex [dict get $row content attachments] 0] url] eq $url}
     } -result 1
+
+# ---- the tiny PNG thumbnail (since 1.3.0) ----
+#
+# The key is in the clear in the same message, so the host's tiny PNG (at
+# most 32 px a side and 2 KiB) rides along, inline in a sourceless SIMS
+# <file/> with the original's pixel size; never the JPEG, the hash, a BoB
+# or XEP-0447. Our reader takes the body as the source and the PNG as the
+# thumbnail.
+
+# A real 3x3 PNG (Dino's, interop 184517).
+set ::np_tiny {data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAA3NCSVQICAjb4U/gAAAAIUlEQVQImWPU1m4IYWAI+c/AwhDCAAEsDKEMDAwMDP8ZAEhTBC+NgREaAAAAAElFTkSuQmCC}
+# A PNG header of $w x $h and $pad bytes of padding after it.
+proc np_png {w h {pad 0}} {
+    set ihdr [binary format IuIuccccc $w $h 8 2 0 0 0]
+    set bytes "\x89PNG\r\n\x1a\n[binary format Iu 13]IHDR$ihdr[binary format Iu 0][string repeat x $pad]"
+    return "data:image/png;base64,[binary encode base64 $bytes]"
+}
+proc np_sims_file {stanza} {
+    xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1 \
+        file -get node
+}
+# What of a never_plain stanza's SIMS <file/> is seen: its child tags in
+# order, its thumbnails as {uri type w h}, and whether a JPEG, a BoB, a
+# hash, XEP-0447 or a <sources/> is anywhere.
+proc np_tiny_shape {stanza} {
+    set f [np_sims_file $stanza]
+    list [lmap c [dict get $f children] { dict get $c tag }] \
+        [lmap t [xsearch $f thumbnail -ns urn:xmpp:thumbs:1] {
+            list [string equal [xsearch $t -get @uri] $::np_tiny] [xsearch $t -get @media-type] \
+                [xsearch $t -get @width] [xsearch $t -get @height]
+        }] \
+        [string match *image/jpeg* $stanza] [string match *cid:* $stanza] \
+        [llength [xsearch $stanza data -ns urn:xmpp:bob]] \
+        [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
+        [llength [xsearch $f hash]] \
+        [llength [xsearch $stanza reference media-sharing sources]]
+}
+set ::np_jpeg "data:image/jpeg;base64,[binary encode base64 [string repeat j 200]]"
+
+test never-plain-tiny-thumb {a never_plain share in a plain chat carries the host's tiny PNG and the original's size alone in a sourceless SIMS (legacy_file_metadata unset): no name, size, type, JPEG, cid, BoB, hash, XEP-0447 or source} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        lassign [np_send bob@example.com aesgcm://up.example/pic.png#$::np_key \
+            -thumb $::np_jpeg -thumb-png $::np_tiny -width 640 -height 480] enc stanza row
+        list $enc {*}[np_tiny_shape $stanza] \
+            [string first $::np_key [::tacky::core::xml::write [np_sims_file $stanza]]]
+    } -result {1 {width height thumbnail} {{1 image/png 3 3}} 0 0 0 0 0 0 -1}
+
+test never-plain-tiny-thumb-legacy-metadata {with legacy_file_metadata 1 the SIMS carries the metadata and the tiny PNG, still no JPEG, hash or source} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        tacky setting set -key legacy_file_metadata -value 1
+        try {
+            lassign [np_send bob@example.com aesgcm://up.example/pic.png#$::np_key \
+                -thumb $::np_jpeg -thumb-png $::np_tiny -width 640 -height 480] enc stanza row
+        } finally {
+            tacky setting set -key legacy_file_metadata -value ""
+        }
+        list $enc {*}[np_tiny_shape $stanza]
+    } -result {1 {media-type name size width height thumbnail} {{1 image/png 3 3}} 0 0 0 0 0 0}
+
+test never-plain-tiny-thumb-refused {a PNG over 32 px a side or 2048 bytes, or a JPEG as thumb-png, sends no thumbnail and (legacy_file_metadata unset) no SIMS at all} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        lmap png [list [np_png 33 10] [np_png 10 33] [np_png 10 10 2100] $::np_jpeg] {
+            lassign [np_send bob@example.com aesgcm://up.example/pic.png#$::np_key \
+                -thumb $::np_jpeg -thumb-png $png -width 640 -height 480] enc stanza row
+            list [llength [xsearch $stanza reference]] [string match *thumbs:1* $stanza]
+        }
+    } -result {{0 0} {0 0} {0 0} {0 0}}
+
+test never-plain-tiny-thumb-limits {thumb_tiny_parts takes a PNG of 32 px and 2048 bytes, not one more} -body {
+    list [lrange [thumb_tiny_parts [np_png 32 32]] 1 2] \
+        [llength [thumb_tiny_parts [np_png 32 32 [expr {2048 - 33}]]]] \
+        [llength [thumb_tiny_parts [np_png 32 32 [expr {2049 - 33}]]]] \
+        [thumb_tiny_parts [np_png 33 1]] [thumb_tiny_parts ""]
+} -result {{32 32} 3 0 {} {}}
+
+test never-plain-tiny-thumb-read-back {our reader of such a stanza, live, keeps the aesgcm:// body as the source and the PNG as the thumbnail with its size and the original's} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        lassign [np_send bob@example.com aesgcm://up.example/pic.png#$::np_key \
+            -thumb $::np_jpeg -thumb-png $::np_tiny -width 640 -height 480] enc stanza row
+        set url aesgcm://up.example/pic.png#$::np_key
+        set a [lindex [ExtractAttachments $stanza $url] 0]
+        $::_client roster StoreItem [j item -jid alice@example.com -subscription both]
+        set in [dict replace $stanza attrs [dict create type chat from alice@example.com/phone id tiny1]]
+        $::_client conn feed $in
+        update
+        set got [lindex [dict get [np_row alice@example.com] content attachments] 0]
+        lmap x [list $a $got] {
+            list [expr {[dict get $x url] eq $url}] [expr {[dict get $x thumb] eq $::np_tiny}] \
+                [dict get $x thumb_width] [dict get $x thumb_height] \
+                [dict get $x width] [dict get $x height] [dict get $x type]
+        }
+    } -result {{1 1 3 3 640 480 image} {1 1 3 3 640 480 image}}
+
+test never-plain-tiny-thumb-retry {retry_upload of a failed never_plain file keeps thumb-png: the retried message carries the tiny PNG} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set path [np_file r.png]
+        $::_client conn clear
+        np_stub_uploads
+        try {
+            tacky message send_file -acc $acc -chat bob@example.com -path $path \
+                -thumb $::np_jpeg -thumb-png $::np_tiny -width 640 -height 480
+            {*}[dict get [lindex $::uploads 0] -onerror] "HTTP 500"
+            set ts [dict get [np_row bob@example.com] timestamp]
+            tacky message retry_upload -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts]
+            {*}[dict get [lindex $::uploads 1] -command] aesgcm://up.example/r.png#$::np_key
+            lrange [np_tiny_shape [lindex [np_messages] end]] 0 1
+        } finally {
+            np_unstub_uploads
+            file delete -force [file dirname $path]
+        }
+    } -result {{width height thumbnail} {{1 image/png 3 3}}}
+
+test never-plain-tiny-thumb-scheduled {a scheduled never_plain file (ScheduledWire from the held row) carries the tiny PNG too} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set url aesgcm://up.example/s.png#$::np_key
+        set att [ShareAttachment -url $url -name s.png -mime image/png -size 4 \
+            -thumb $::np_jpeg -thumb-width 160 -thumb-height 90 -thumb-png $::np_tiny \
+            -width 640 -height 480]
+        dict set att url $url
+        set row [dict create own_id sched1 origin_id sched1 body $url chat_jid bob@example.com \
+            attachments [list $att] encryption "" silent 0]
+        set s [$::_client message ScheduledWire bob@example.com $row]
+        set m [lindex [xsearch $s forwarded message -get node] 0]
+        if {$m eq ""} { set m $s }
+        lrange [np_tiny_shape $m] 0 3
+    } -result {{width height thumbnail} {{1 image/png 3 3}} 0 0}
 
 cleanupTests
