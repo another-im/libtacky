@@ -394,6 +394,19 @@ tacky::type tacky_calls {
     typevariable RESTART_WAIT_MS 10000
     typevariable MAX_ICE_RESTARTS 3
 
+    # After the media path was interrupted (the <Warning>), a pc that says
+    # connected again is not taken at its word where the backend counts the
+    # RTP it receives (webrtc): the call is <Active> again only once the
+    # peer's packets arrive, looked at every MEDIA_CHECK_MS. Connected with
+    # nothing arriving for MEDIA_RESUME_MS, the caller restarts ICE
+    # (RestartIce), and a call whose media has not come back
+    # MEDIA_DEAD_MS after the interruption fails (MediaFailed: the peer
+    # told, the media torn down, <Failed>), never left connected and
+    # silent.
+    typevariable MEDIA_CHECK_MS 500
+    typevariable MEDIA_RESUME_MS 3000
+    typevariable MEDIA_DEAD_MS 30000
+
     # Every action XEP-0166 §7.2 defines; anything else is bad-request.
     typevariable JINGLE_ACTIONS {
         content-accept content-add content-modify content-reject
@@ -2365,6 +2378,11 @@ tacky::type tacky_calls {
                 if {[dict get $Calls $sid answered_ts] eq ""} {
                     dict set Calls $sid answered_ts [tacky::clock microseconds]
                 }
+                # Back after an interruption: active once media flows.
+                if {[$self AwaitMedia $sid]} {
+                    dict set Calls $sid state connecting
+                    return
+                }
                 $client emit calls <Active> -sid $sid \
                     -since [dict get $Calls $sid answered_ts]
             }
@@ -2386,20 +2404,94 @@ tacky::type tacky_calls {
         }
     }
 
-    method MediaFailed {sid} {
+    method MediaFailed {sid {why "media path failed (ICE/DTLS)"}} {
         set call [dict get $Calls $sid]
         if {[dict get $call jingle]} {
             $self SendTerminate $sid [dict get $call peer] connectivity-error
         }
         $self TeardownMedia $sid
-        $self Finish $sid failed "media path failed (ICE/DTLS)" Failed
+        $self Finish $sid failed $why Failed
     }
 
     method WarnInterrupted {sid} {
         if {![dict exists $Calls $sid disconnect_timer]} return
         dict unset Calls $sid disconnect_timer
         $client emit calls <Warning> -sid $sid -reason "media path interrupted"
+        $self NoteInterrupted $sid
         $self RestartIce $sid
+    }
+
+    # The media path broke: from now on the call must show the peer's
+    # packets again to be <Active> (MediaCheck), and fails at MEDIA_DEAD_MS
+    # if it does not. Where the backend counts no RTP (-1: datachannel, the
+    # host app's, the page's) the pc's word is all there is.
+    method NoteInterrupted {sid} {
+        if {![dict exists $Calls $sid] || [dict exists $Calls $sid media_dead_timer]} return
+        set pc [dict get $Calls $sid pc]
+        if {$pc eq -1 || [::tacky::media rtpReceived $pc] < 0} return
+        dict set Calls $sid media_dead_timer \
+            [tacky::clock after $MEDIA_DEAD_MS [mymethod MediaDead $sid]]
+        dict set Calls $sid media_rx [::tacky::media rtpReceived $pc]
+    }
+
+    # The pc says connected after an interruption: <Active> waits for the
+    # peer's packets (MediaCheck); 1 while it does, 0 for a call that has
+    # nothing to wait for.
+    method AwaitMedia {sid} {
+        if {![dict exists $Calls $sid media_dead_timer]} { return 0 }
+        dict set Calls $sid media_connected_at [tacky::clock milliseconds]
+        if {![dict exists $Calls $sid media_check_timer]} {
+            dict set Calls $sid media_check_timer \
+                [tacky::clock after $MEDIA_CHECK_MS [mymethod MediaCheck $sid]]
+        }
+        return 1
+    }
+
+    method MediaCheck {sid} {
+        if {![dict exists $Calls $sid media_check_timer]} return
+        dict unset Calls $sid media_check_timer
+        set call [dict get $Calls $sid]
+        set pc [dict get $call pc]
+        if {$pc eq -1} return
+        set rx [::tacky::media rtpReceived $pc]
+        if {$rx > [dict get $call media_rx]} {
+            jlog inform "call $sid: the peer's media arrives again"
+            $self CancelMediaWatch $sid
+            dict set Calls $sid state active
+            $client emit calls <Active> -sid $sid -since [dict get $call answered_ts]
+            return
+        }
+        # Gone again meanwhile: the next connect looks anew.
+        if {![dict get $call media_up]} return
+        if {[tacky::clock milliseconds] - [dict get $call media_connected_at] >= $MEDIA_RESUME_MS} {
+            # Connected and silent: the path the agent kept carries nothing.
+            # A new one (an ICE restart, the caller's to start) is tried, and
+            # the wait starts over once it connects.
+            if {[$self RestartIce $sid]} {
+                jlog inform "call $sid: connected but no media for [expr {$MEDIA_RESUME_MS / 1000}] s; restarting ICE"
+                dict set Calls $sid media_connected_at [tacky::clock milliseconds]
+            }
+        }
+        dict set Calls $sid media_check_timer \
+            [tacky::clock after $MEDIA_CHECK_MS [mymethod MediaCheck $sid]]
+    }
+
+    # MEDIA_DEAD_MS after the interruption the peer's media has not come
+    # back: the call fails rather than stay up and silent.
+    method MediaDead {sid} {
+        if {![dict exists $Calls $sid media_dead_timer]} return
+        dict unset Calls $sid media_dead_timer
+        jlog inform "call $sid: no media [expr {$MEDIA_DEAD_MS / 1000}] s after the path broke; ending it"
+        $self CancelMediaWatch $sid
+        $self MediaFailed $sid "media did not come back after the path broke"
+    }
+
+    method CancelMediaWatch {sid} {
+        foreach k {media_dead_timer media_check_timer} {
+            if {![dict exists $Calls $sid $k]} continue
+            tacky::clock after cancel [dict get $Calls $sid $k]
+            dict unset Calls $sid $k
+        }
     }
 
     # Restart ICE on a call whose media path broke (RESTART_WAIT_MS): the
@@ -5138,6 +5230,7 @@ tacky::type tacky_calls {
         if {$reneg ne "" && [dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }
         $self CancelInterrupted $sid
         $self CancelRestartWait $sid
+        $self CancelMediaWatch $sid
         dict unset Calls $sid
     }
 

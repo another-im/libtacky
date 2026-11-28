@@ -1588,6 +1588,7 @@ test media-ice-restart-started-by-the-caller {on a backend with restartIce, a fa
             mockrtc::fire $pc connectionState state connected
             mockrtc::fire $pc connectionState state failed
             set local [lindex [mockrtc::calls set-local-description] end]
+            set restarted [mockrtc::calls restart-ice]
             set offer [string map {ice-ufrag:abc ice-ufrag:ours2 ice-pwd:xyzxyzxyzxyz ice-pwd:ourpw2ourpw2} $::MEDIA_OFFER_SDP]
             mockrtc::fire $pc localDescription sdp $offer sdpType offer
             set ti [media_jingle_sent]
@@ -1598,13 +1599,14 @@ test media-ice-restart-started-by-the-caller {on a backend with restartIce, a fa
             mockrtc::fire $pc connectionState state connected
         }
         set call [dict get [calls_state] $sid]
-        list [media_opt $local -type] [media_opt $local -ice-restart] \
+        list [media_opt $local -type] [expr {"-ice-restart" in $local}] \
+            [expr {$restarted eq [list [list $pc]]}] \
             $sent [xsearch $ti content transport -get {@ufrag @pwd}] \
             [media_opt $applied -type] \
             [expr {"a=ice-ufrag:newu" in [split [string map {"\r" ""} [media_opt $applied -sdp]] "\n"]}] \
             [dict get $call restarting] [dict exists $call restart_timer] \
             [lsearch -index 0 [calls_events] <Failed>] [lindex [calls_events] end 0]
-    } -result {offer 1 {{set transport-info}} {ours2 ourpw2ourpw2} answer 1 0 0 -1 <Active>}
+    } -result {offer 0 1 {{set transport-info}} {ours2 ourpw2ourpw2} answer 1 0 0 -1 <Active>}
 
 test media-ice-restart-that-does-not-reconnect-fails {a restart with no connect inside RESTART_WAIT_MS ends the call as a failed path does} \
     {*}$media_env -body {
@@ -1632,9 +1634,92 @@ test media-ice-restart-not-started-by-the-callee {the callee leaves the restart 
             mockrtc::fire [media_pc $sid] connectionState state failed
         }
         list [dict exists [calls_state] $sid] [lindex [calls_events] end 0] \
-            [llength [lmap c [mockrtc::calls set-local-description] {
-                if {[media_opt $c -ice-restart] ne 1} continue; set c }]]
+            [llength [mockrtc::calls restart-ice]]
     } -result {0 <Failed> 0}
+
+# -- After an interruption: <Active> again only with the peer's media --
+
+# The call's timers short, for the media watch (calls.tcl MediaCheck).
+proc media_watch_fast {script} {
+    set saved {}
+    foreach {v ms} {DISCONNECT_GRACE_MS 10 MEDIA_CHECK_MS 10 MEDIA_RESUME_MS 40
+                    MEDIA_DEAD_MS 400 RESTART_WAIT_MS 1000} {
+        lappend saved $v [set ::tacky_calls::$v]
+        set ::tacky_calls::$v $ms
+    }
+    try {
+        uplevel 1 $script
+    } finally {
+        foreach {v ms} $saved { set ::tacky_calls::$v $ms }
+    }
+}
+
+proc media_wait {ms} {
+    after $ms {set ::media_waited 1}
+    vwait ::media_waited
+}
+
+test media-reconnect-after-an-interruption-is-active-once-media-arrives {a path that broke and says connected again is <Active> only once the peer's RTP arrives: none meanwhile, the call connecting} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        mockrtc::stats $pc {rtpPacketsReceived 500}
+        mockrtc::fire $pc connectionState state connected
+        media_watch_fast {
+            mockrtc::fire $pc connectionState state disconnected
+            media_wait 30
+            set warned [lsearch -inline -index 0 [calls_events] <Warning>]
+            set n [llength [calls_events]]
+            mockrtc::fire $pc connectionState state connected
+            media_wait 30
+            set silent [lmap e [lrange [calls_events] $n end] {lindex $e 0}]
+            set state [dict get [lindex [c.calls list] 0] state]
+            mockrtc::stats $pc {rtpPacketsReceived 520}
+            media_wait 30
+        }
+        list [lindex $warned end] $silent $state [lindex [calls_events] end 0] \
+            [dict get [lindex [c.calls list] 0] state]
+    } -result {{media path interrupted} {} connecting <Active> active}
+
+test media-connected-and-silent-restarts-ice-then-fails {connected again after an interruption with no RTP arriving: the caller restarts ICE (on restartIce) after MEDIA_RESUME_MS, and with still none the call fails at MEDIA_DEAD_MS, the peer told and the pc closed, never active and silent} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        mockrtc::stats $pc {rtpPacketsReceived 500}
+        mockrtc::fire $pc connectionState state connected
+        media_with_restart {
+            media_watch_fast {
+                mockrtc::fire $pc connectionState state disconnected
+                media_wait 30
+                # The restart the interruption started is given up when
+                # the old path says connected by itself.
+                mockrtc::fire $pc connectionState state connected
+                set before [llength [mockrtc::calls restart-ice]]
+                media_wait 120
+                set after [llength [mockrtc::calls restart-ice]]
+                media_wait 400
+            }
+        }
+        list $before [expr {$after > $before}] [dict exists [calls_state] $sid] \
+            [lsearch -index 0 [lrange [calls_events] [lsearch -index 0 [calls_events] <Warning>] end] <Active>] \
+            [lindex [calls_events] end 0] [lindex [calls_events] end end] \
+            [expr {[mockrtc::calls close-peer] eq [list [list $pc]]}] \
+            [xsearch [media_jingle_sent] reason connectivity-error -get tag]
+    } -result {1 1 0 -1 <Failed> {media did not come back after the path broke} 1 connectivity-error}
+
+test media-interruption-on-a-backend-counting-no-rtp-is-as-before {a backend that counts no RTP (-1) takes the pc's connected at its word: <Active> at once} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        mockrtc::stats $pc {rtpPacketsReceived -1}
+        mockrtc::fire $pc connectionState state connected
+        media_watch_fast {
+            mockrtc::fire $pc connectionState state disconnected
+            media_wait 30
+            mockrtc::fire $pc connectionState state connected
+        }
+        list [lindex [calls_events] end 0] [dict get [lindex [c.calls list] 0] state]
+    } -result {<Active> active}
 
 # A transport-info whose transport names a ufrag but no pwd.
 proc media_ti_ufrag_only {sid ufrag} {

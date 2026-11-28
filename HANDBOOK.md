@@ -2577,6 +2577,20 @@ each leg's Jingle and the levels from the media: the webrtc backend
 measures them, the app and the page may report them (`media host_event`
 `audioLevel`, `calls audio_level`), and datachannel does not.
 
+### When the network drops
+
+When a call's media path breaks (ICE disconnected for 2 s), Tacky says so
+with `calls <Warning>` "media path interrupted". The caller then restarts
+ICE: new credentials go to the peer in a Jingle transport-info, and their
+candidates follow with a later generation (XEP-0176 §5.9). The callee
+follows the restart and answers with its own credentials. On the webrtc
+backend the call is `<Active>` again only once the peer's packets arrive,
+not when ICE merely says connected. If it connects with nothing arriving,
+the caller tries another restart. A call whose media has not come back 30
+seconds after the break fails: the peer gets a session-terminate, the
+media is closed, and the host hears `<Failed>`. Datachannel cannot restart
+ICE and counts no packets, so there a call lives or dies on its old path.
+
 ## groupcall
 
 Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's \<invite/\>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a \<Warning\>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries https://ns.another.im/matrix-rtc/0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get, since 1.3.0 set_mute, and set_screen_share for it alone; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.6); without them `start` and `join` refuse. Since 1.3.0-beta6 a MUX voice channel (a channel whose disco#info says https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md) is a group call the same way: its token from the channel (\<join/\>), its media on the LiveKit SFU the token names (the LiveKit client, tacky::livekit, as a MatrixRTC call's, without the MatrixRTC module: camera and screen share as there), its participants the channel's occupancy node, frame E2EE none (a channel that encrypts is refused); its events carry `kind` `muxvoice`, its \<State\> rows `voice` and `occupant_id`, and `invite` sends XEP-0482 with \<voice/\>. The voice-only verbs are module muxvoice's.
@@ -6818,8 +6832,9 @@ Capabilities (`tacky::media capabilities` -\> flag -\> 0\|1) let callers skip wh
                 ICE restart) the caller does not try
   restartIce    a caller may start a restart itself: setLocalDescription
                 -type offer -ice-restart 1 sets an offer under new ICE
-                credentials (the host app's restartIce(), opened with
-                -ice-restart 1); without it a call only follows the peer's
+                credentials (webrtc's tacky_media_restart_ice since 1.3.0;
+                the host app's restartIce(), opened with -ice-restart 1);
+                without it a call only follows the peer's
   renegotiate   a pc that is up renegotiates (since 1.2.0): it may
                 report a new local offer mid-call (a video content added
                 or stopped: the page's own, or a video track added and
@@ -6956,6 +6971,11 @@ Commands:
     ;# audio_level), as often as they like (four a second is plenty),
     ;# which is kept here and answered, never passed to the pc's caller
 
+  tacky::media rtpReceived <pc>  -> the RTP packets the pc received so far
+    ;# (since 1.3.0), every stream; -1 where the backend does not count
+    ;# them (datachannel, the host app's, the page's) or for a pc gone.
+    ;# What says media flows, where a connected state alone does not
+
   tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
     ;# those codecs first in the pc's next offer or answer; an empty list
     ;# is the backend's order again. A backend that cannot choose
@@ -7058,7 +7078,7 @@ event, to the pc's -command:
 
 Backends implement the same verbs, capitalised, behind their command prefix (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
-Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::removeTrack`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setScreenParent`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
+Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::removeTrack`, `tacky::media::rtpReceived`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setScreenParent`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
 
 ## tacky::media::native (tacky/media)
 
@@ -8043,6 +8063,9 @@ Any implementation of the header can sit behind it: the libtackymedia this exten
                                   over (`wayland:<handle>`, `x11:<XID>`,
                                   "" for none); nothing where the library
                                   has no tacky_media_set_screen_parent
+  tacky::media::rtc::restart-ice H PC  the next offer under new ICE
+                                  credentials; UNSUPPORTED where the
+                                  library has no tacky_media_restart_ice
   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
   tacky::media::rtc::test-camera H     -> dict open opens users preview
   tacky::media::rtc::test-screen H     -> dict open users
@@ -8059,7 +8082,7 @@ A refusal (a negative TACKY_MEDIA_E\_\*) is a Tcl error with -errorcode {TACKY t
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
 
-Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-codec-preference`, `tacky::media::rtc::set-frame-transform`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-screen-parent`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
+Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::restart-ice`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-codec-preference`, `tacky::media::rtc::set-frame-transform`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-screen-parent`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
 
 ## tacky::media::view (ext/media)
 

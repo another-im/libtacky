@@ -94,3 +94,17 @@ A Matrix call takes both from its server. A Muji call takes the mute from
 each leg's Jingle and the levels from the media: the webrtc backend
 measures them, the app and the page may report them (`media host_event`
 `audioLevel`, `calls audio_level`), and datachannel does not.
+
+### When the network drops
+
+When a call's media path breaks (ICE disconnected for 2 s), Tacky says so
+with `calls <Warning>` "media path interrupted". The caller then restarts
+ICE: new credentials go to the peer in a Jingle transport-info, and their
+candidates follow with a later generation (XEP-0176 §5.9). The callee
+follows the restart and answers with its own credentials. On the webrtc
+backend the call is `<Active>` again only once the peer's packets arrive,
+not when ICE merely says connected. If it connects with nothing arriving,
+the caller tries another restart. A call whose media has not come back 30
+seconds after the break fails: the peer gets a session-terminate, the
+media is closed, and the host hears `<Failed>`. Datachannel cannot restart
+ICE and counts no packets, so there a call lives or dies on its old path.
