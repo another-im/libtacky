@@ -69,6 +69,22 @@ check "a step's headers read as the step" \
 set gid [$CM groups newId]
 check "a group id and its Message-ID" {[$CM groups idOk $gid] && [$CM groups ofMsgid [$CM groups msgid example.org $gid]] eq $gid}
 
+puts "-- XEP-0374 padding"
+# A padding length drawn as 0 (a random byte of 0 or 201: 1 in 128) is no
+# padding; it once asked tacky::crypto::random for 0 bytes, and the send
+# failed.
+rename ::tacky::crypto::random ::rfls_random
+proc ::tacky::crypto::random {n} { if {$n == 1} { return \x00 }; ::rfls_random $n }
+set e [catch {${OX}::Rpad} pad]
+rename ::tacky::crypto::random {}
+rename ::rfls_random ::tacky::crypto::random
+check "a padding drawn as 0 bytes is empty" {!$e && $pad eq ""}
+set bad 0
+for {set i 0} {$i < 200} {incr i} {
+    if {![regexp {^[A-Za-z0-9]{0,200}$} [${OX}::Rpad]]} { incr bad }
+}
+check "a padding is 0 to 200 letters" {$bad == 0}
+
 set pgp [expr {[info commands ::tacky::crypto::openpgp] ne ""
     && ![catch {::tacky::crypto::openpgp available} a] && $a == 1}]
 if {!$pgp} {

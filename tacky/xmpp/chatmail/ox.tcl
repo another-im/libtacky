@@ -92,6 +92,8 @@ proc ::tacky::xmpp::chatmail::ox::scantime {s} {
 proc ::tacky::xmpp::chatmail::ox::Rpad {} {
     binary scan [::tacky::crypto::random 1] cu n
     set n [expr {$n % 201}]
+    # A draw of 0 is no padding (tacky::crypto::random takes 1 byte at least).
+    if {$n == 0} { return "" }
     set out ""
     set a ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
     foreach b [split [::tacky::crypto::random $n] ""] {

@@ -19,6 +19,10 @@
   minute"), no longer `no-e2ee` "the voice channel's encryption could not
   be set up" after the 20 s wait (`mls VoiceRefusal`, the channel's last
   refusal until a join goes through).
+- An OpenPGP (XEP-0374) message no longer fails to go about one time in
+  128: a padding length drawn as 0 asked tacky::crypto::random for no
+  bytes, an error (tacky::xmpp::chatmail::ox Rpad; seen as an intermittent
+  test_ox374.tcl failure of the full unit run).
 - A device of the account whose seal key's PEP event never reached this
   one (a loaded server) is sealed to all the same: an own device trusted
   here, its OMEMO identity in, whose key is missing has the keys node
