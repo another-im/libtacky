@@ -775,7 +775,7 @@ tacky::type tacky_muxvoice {
     method BindsOmemo {jid} {
         if {![dict getdef [dict getdef $Info $jid {}] private 0]} { return 0 }
         if {![catch {$client anonymous} anon] && $anon} { return 0 }
-        expr {[$client has omemo]}
+        expr {![catch {$client has omemo} o] && $o}
     }
 
     # Our binding for the key pair OURS under occupant id ME in JID (made

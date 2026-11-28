@@ -131,6 +131,9 @@
 #   $client muc OccupantFeatures $room $nick
 #     ;# {known {feature ...}} as the occupant's caps resolve, or unknown
 #     ;# (no caps named, not resolved, nobody under that nick)
+#   $client muc IsGuest $room $realBareJid
+#     ;# 1 when a MUX room marked them a guest (<guest xmlns='https://ns.another.im/mux/0'/>
+#     ;# in their item: presence, muc#admin lists), since the OM round
 #   $client muc IsHidden $room
 #   $client muc MemberList $room
 #     ;# {list L members {bareJid affiliation ...}}: who reads a private
@@ -177,6 +180,9 @@ tacky::type tacky_muc {
     # live traffic takes over while we are joined (the service stops the
     # events then).
     variable SubRooms -array {}
+    # roomJid -> {realBareJid 1 ..}: the members a MUX room marked as
+    # guests (NoteGuest).
+    variable Guests -array {}
     # room -> 1 while the disco#info SubRoom asked of it is unanswered, and
     # room -> the commands held for its answer (HoldForSubRoomInfo).
     variable SubInfoPending -array {}
@@ -1764,7 +1770,7 @@ tacky::type tacky_muc {
             return
         }
         set tag [incr MembersSerial]
-        set MembersPending($tag) [dict create left 3 items {} error "" \
+        set MembersPending($tag) [dict create left 3 items {} error "" room $roomJid \
             command $opts(-command) onerror $opts(-onerror) \
             withrefused $opts(-withrefused)]
         foreach affil {owner admin member} {
@@ -1794,6 +1800,7 @@ tacky::type tacky_muc {
                         || $affil ni {owner admin member}} continue
                 dict lappend st items [dict create jid [jid norm [jid bare $jid_]] \
                     affiliation $affil nick [xsearch $it -get @nick]]
+                $self NoteGuest [dict get $st room] $jid_ [IsGuestItem $it]
             }
         }
         if {[dict get $st left] > 0} {
@@ -5367,6 +5374,7 @@ tacky::type tacky_muc {
             }
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
+        $self NoteGuestItem $roomJid $mucX
         $self MavStanza $roomJid $stanza
 
         # Our own occupant-id is stable across nick changes, so capture it
@@ -5479,6 +5487,7 @@ tacky::type tacky_muc {
             return
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
+        $self NoteGuestItem $roomJid $mucX
         if {!$known} {
             dict set HereSince($roomJid) $nick [tacky::clock microseconds]
         } elseif {[dict get $Rooms($roomJid) joined]
@@ -7033,6 +7042,50 @@ tacky::type tacky_muc {
     # The occupant_id kept here is the stanza's, vouched for or not; what
     # leaves the module passes Shown, which withholds it unless the room
     # vouches (TrustsOccupantId).
+    # -- guests of a MUX channel (the OM round's G2, 2026-11-28) -------------
+    #
+    # A MUX service marks a guest (an anonymous account, mux guests.tcl) in
+    # the item of its presence and of the muc#admin lists with
+    # <guest xmlns='https://ns.another.im/mux/0'/>; that marker alone makes
+    # a member a guest (a JID that looks anonymous does not). Kept per room
+    # by real bare JID (Guests), for omemo: a guest's device is encrypted to
+    # without the user's say, and named as a guest's.
+
+    proc IsGuestItem {item} {
+        expr {[llength [xsearch $item guest -ns https://ns.another.im/mux/0]] > 0}
+    }
+
+    method NoteGuestItem {roomJid mucX} {
+        set item [lindex [xsearch $mucX item] 0]
+        if {$item eq ""} return
+        $self NoteGuest $roomJid [xsearch $item -get @jid] [IsGuestItem $item]
+    }
+
+    method NoteGuest {roomJid real guest} {
+        if {$real eq "" || [catch {jid norm [jid bare $real]} real] || ![jid valid $real]} return
+        if {$guest} {
+            dict set Guests($roomJid) $real 1
+        } elseif {[info exists Guests($roomJid)]} {
+            dict unset Guests($roomJid) $real
+        }
+    }
+
+    # Whether the room marked $real a guest (NoteGuest).
+    method IsGuest {roomJid real} {
+        if {[catch {jid norm $roomJid} roomJid] || [catch {jid norm [jid bare $real]} real]} { return 0 }
+        expr {[info exists Guests($roomJid)] && [dict exists $Guests($roomJid) $real]}
+    }
+
+    # Whether a room we hold marked $real a guest (omemo Usable asks it
+    # for every device it weighs: only rooms that marked someone are read).
+    method IsGuestAnywhere {real} {
+        if {[catch {jid norm [jid bare $real]} real]} { return 0 }
+        foreach roomJid [array names Guests] {
+            if {[dict exists $Guests($roomJid) $real] && [$self MembersHome $roomJid] ne ""} { return 1 }
+        }
+        return 0
+    }
+
     method ParseItem {mucX nick stanza} {
         set role [xsearch $mucX item -get @role]
         set affiliation [xsearch $mucX item -get @affiliation]

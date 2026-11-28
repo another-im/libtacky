@@ -783,12 +783,12 @@
       "kind": "object",
       "open": false,
       "fields": {
-        "occupant_id": {"type": "string", "required": true, "doc": "The participant (their occupant id in the call)."},
-        "jid": {"type": "string", "required": true, "doc": "The bare JID the binding names, \"\" for none."},
         "device": {"type": "int", "required": true, "doc": "The OMEMO device id that signed, 0 for none."},
-        "verify": {"type": "string", "required": true, "doc": "`none` (no binding came: a guest, an older client, or no key from them yet), `ok` (the signature verifies under the identity key we hold for that device), `bad` (it does not: a key swapped on the way, or a device whose identity changed since we pinned it), `unknown` (we hold no key for that device yet: its bundles are asked and <State> tells again)."},
+        "jid": {"type": "string", "required": true, "doc": "The bare JID the binding names, \"\" for none."},
+        "occupant_id": {"type": "string", "required": true, "doc": "The participant (their occupant id in the call)."},
         "trust": {"type": "string", "required": true, "doc": "The device's trust as `omemo trust_list` gives it (trusted, undecided, untrusted, compromised), \"\" with no key held."},
-        "verified": {"type": "bool", "required": true, "doc": "`verify` ok and the device trusted by the user's own check (not by blind trust)."}
+        "verified": {"type": "bool", "required": true, "doc": "`verify` ok and the device trusted by the user's own check (not by blind trust)."},
+        "verify": {"type": "string", "required": true, "doc": "`none` (no binding came: a guest, an older client, or no key from them yet), `ok` (the signature verifies under the identity key we hold for that device), `bad` (it does not: a key swapped on the way, or a device whose identity changed since we pinned it), `unknown` (we hold no key for that device yet: its bundles are asked and <State> tells again)."}
       }
     },
     "GroupcallKeys": {
@@ -796,16 +796,16 @@
       "kind": "object",
       "open": false,
       "fields": {
+        "authenticated": {"type": "bool", "doc": "Since 1.3.0, with `omemo`: every other participant's call key is signed by an OMEMO device of theirs this account trusts (`verify` ok, `trust` trusted): the call is authenticated without comparing the code. False while anyone's is not (a guest's, a device without the binding, an untrusted or unknown one): compare the code with them."},
         "index": {"type": "int", "required": true, "doc": "Our current key index (0..255), -1 before the first."},
         "missing": {"type": "list<string>", "required": true, "doc": "The occupant ids of the participants whose key has not come."},
         "mode": {"type": "string", "required": true, "doc": "`mls` or `pairwise`, as the call's `e2ee`."},
+        "omemo": {"type": "list<GroupcallKeyBinding>", "doc": "Since 1.3.0, pairwise in a MUX channel whose members see each other's JIDs (not a room's lobby, not a guest's own call): each other participant's call key as their OMEMO identity vouches for it (libtacky's docs/protocol/mux-voice-omemo-0.md). Absent elsewhere: the code (`sas`) alone vouches there."},
         "sas": {"type": "list<int>", "doc": "Pairwise: the call's code, seven indices into the SAS emoji (calls <Security>'s table) over every participant's public key, ours included: everyone in the call sees the same seven unless a key was swapped on the way, which reading them aloud finds. It changes when someone joins or leaves."},
         "sas_emoji": {"type": "list<string>", "doc": "Pairwise: the code as emoji."},
         "sas_names": {"type": "list<string>", "doc": "Pairwise: the code's emoji names."},
         "state": {"type": "string", "required": true, "doc": "As MlsVoiceKeys.state: `waiting` (our key not out yet), `partial` (some participants' keys have not come: nothing of theirs plays), `ready` (every participant's key here: the call is end-to-end encrypted)."},
-        "unknown": {"type": "list<string>", "doc": "Pairwise: the occupant ids of the participants whose public key has not come (their occupancy item has none yet); they get our key once it does."},
-        "omemo": {"type": "list<GroupcallKeyBinding>", "doc": "Since 1.3.0, pairwise in a MUX channel whose members see each other's JIDs (not a room's lobby, not a guest's own call): each other participant's call key as their OMEMO identity vouches for it (libtacky's docs/protocol/mux-voice-omemo-0.md). Absent elsewhere: the code (`sas`) alone vouches there."},
-        "authenticated": {"type": "bool", "doc": "Since 1.3.0, with `omemo`: every other participant's call key is signed by an OMEMO device of theirs this account trusts (`verify` ok, `trust` trusted): the call is authenticated without comparing the code. False while anyone's is not (a guest's, a device without the binding, an untrusted or unknown one): compare the code with them."}
+        "unknown": {"type": "list<string>", "doc": "Pairwise: the occupant ids of the participants whose public key has not come (their occupancy item has none yet); they get our key once it does."}
       }
     },
     "GroupcallLevel": {
@@ -2209,6 +2209,7 @@
       "fields": {
         "attention": {"type": "bool", "required": true, "doc": "A send leaves them out, or a key of theirs changed: the last one left them out (`reason`), none of their devices would be encrypted to (no key known, all distrusted, or undecided ones that blind trust does not cover), an undecided key would not be encrypted to (blind trust off, or beside a verified one), or a key is compromised."},
         "compromised": {"type": "int", "required": true, "doc": "How many of the keys are compromised."},
+        "guest": {"type": "bool", "required": true, "doc": "Since 1.3.0: a MUX room marked them a guest (an anonymous account, its item's <guest xmlns='https://ns.another.im/mux/0'/>): their always new devices are encrypted to without the user's say, never asked about as a member's new device (no <NewDevice>), whatever blind trust says."},
         "jid": {"type": "jid", "required": true, "doc": "The member's bare JID."},
         "keys": {"type": "int", "required": true, "doc": "How many keys: devices on their list whose key is known."},
         "reason": {"type": "string", "required": true, "doc": "Why the last send left them out (OmemoUnreachableMember.reason), or, when it reached no other member, why they stopped it; \"\" when it did not."},

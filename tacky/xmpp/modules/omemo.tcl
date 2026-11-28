@@ -3607,8 +3607,18 @@ tacky::type tacky_omemo {
             trusted { return 1 }
             untrusted - compromised { return 0 }
         }
+        # A guest's device (a MUX room's mark, IsGuest) is always new and
+        # never verified: encrypted to as it is, whatever blind trust says,
+        # so a guest never holds a channel up (the OM round's G2).
+        if {[$self IsGuest $jid]} { return 1 }
         if {$blind eq ""} { set blind [$self blind_trust] }
         expr {$blind && !$verified}
+    }
+
+    # Whether a MUX room we are in marked $jid a guest (muc IsGuest).
+    method IsGuest {jid} {
+        if {$jid eq "" || $jid eq $accountJid} { return 0 }
+        expr {![catch {$client muc IsGuestAnywhere $jid} g] && $g}
     }
 
     # Whether the user verified a device of $jid: one trusted blind does not
@@ -3659,6 +3669,8 @@ tacky::type tacky_omemo {
     # device, and blind trust not deciding for it.
     method DeviceWaits {jid dev} {
         if {$Keys eq "" || ($jid eq $accountJid && $dev == $Device)} { return 0 }
+        # A guest's device is no new device of a member's to ask about.
+        if {[$self IsGuest $jid]} { return 0 }
         set row [$self Row $jid $dev]
         if {$row eq "" || [dict get $row trust] ne "undecided"} { return 0 }
         expr {![$self blind_trust] || [$self AnyVerified $jid]}
@@ -6513,7 +6525,7 @@ tacky::type tacky_omemo {
     # IsOmemoChannel; the OM round's ruling, 2026-11-28): an OMEMO room
     # that cannot be switched off, whose sends never go in the clear.
     method IsChannel {room} {
-        expr {[$client has mux] && ![catch {$client mux IsOmemoChannel $room} c] && $c}
+        expr {![catch {$client has mux} m] && $m && ![catch {$client mux IsOmemoChannel $room} c] && $c}
     }
 
     # Whether a gateway serves $room, as last known (RoomGateway).
@@ -7086,7 +7098,7 @@ tacky::type tacky_omemo {
     # compromised.
     method MemberKeys {room member {blind ""}} {
         set k [dict create jid $member keys 0 trusted 0 undecided 0 \
-            untrusted 0 compromised 0]
+            untrusted 0 compromised 0 guest [$self IsGuest $member]]
         set usable 0
         set held 0
         if {$Keys ne ""} {

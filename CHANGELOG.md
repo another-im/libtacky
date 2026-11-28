@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+MUX channels are OMEMO channels (the user's ruling of 2026-11-28, the OM
+round): MLS and Megolm channels are off, every channel but a room's lobby
+is members-only, non-anonymous and end-to-end encrypted with OMEMO, and a
+voice call there binds its keys to the members' OMEMO identities.
+
+Host-visible
+- A MUX channel (a channel of a MUX room other than its lobby, known from
+  its disco#info or the room's channel list) is always encrypted with
+  OMEMO through the room path (member lists, affiliation notices, 321,
+  MAM): `omemo is_enabled` is true whatever was chosen before (a kept or
+  synced off switch is ignored), `set_enabled -value 0` is refused with
+  errorcode `OMEMO CHANNEL_ENCRYPTED`, `OmemoRoomStatus.channel` is true
+  and `offered` false (no switch to show), `OmemoChatState.reason` is
+  `channel`. A send never goes in the clear: one written before the
+  channel described itself waits for that, one to a channel its service
+  does not make private (a service not migrated yet) fails `encrypt`. A
+  member without an OMEMO device (a guest without a bundle) is left out
+  and named, as in any OMEMO room (`unreachable`, `omemo_left_out`). The
+  lobby stays as it was: semi-anonymous, in the clear.
+- Every channel the room's channel list names is kept (`mux ChannelOf`),
+  not only voice channels and those with a heading, so it is a channel
+  before its first join; requirements the service dropped (an MLS or
+  Megolm channel migrated to OMEMO) are forgotten, and the channel is an
+  OMEMO channel again with its XEP-0045 face.
+- `mux create_channel` and `mux update_channel` refuse a `-requires`
+  naming MLS (https://ns.another.im/mls/1) or Megolm
+  (https://ns.another.im/mux-megolm/0) before anything is sent (errorcode
+  `TACKY MUX ENCRYPTION_OFF`). The MLS and Megolm modules stay, for a
+  channel a service has not migrated yet. WITH_MLS is 0 by default
+  (protocols.mk): a build carries MLS only when made with WITH_MLS=1, and
+  `mls available` says false otherwise. In a WITH_MLS=1 build an MLS
+  channel the service migrated is held by MLS's downgrade lock until
+  `mls channel_unlock`, as before.
+- A guest's session (`account add -anonymous`) has OMEMO for the session:
+  an identity in its throwaway store, its OMEMO device list and bundle on
+  its PEP (the one publish an anonymous account still makes), and it
+  encrypts in a MUX channel; every other chat of a guest stays in the
+  clear.
+- A pairwise MUX voice call in a channel whose members see each other's
+  JIDs binds each member's X25519 call key to their OMEMO identity: an
+  XEdDSA signature by the OMEMO device over the channel, the occupant id
+  and the key, sealed after each frame key (docs/protocol/mux-voice-omemo-0.md).
+  groupcall `<State>`'s `keys` gains `omemo` (GroupcallKeyBinding per
+  participant: verify none, ok, bad or unknown, the device's trust,
+  verified) and `authenticated` (every other participant's key signed by
+  a device this account trusts: no code to compare). In a lobby-like
+  channel, and in a guest's own call, the code alone vouches, as before.
+
 ## 1.3.0-rc7 — 2026-11-28
 
 The 1.3 line's seventh release candidate: MUX channels in Megolm (a

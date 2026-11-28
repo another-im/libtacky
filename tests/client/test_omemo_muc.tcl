@@ -27,6 +27,7 @@ namespace eval ::t {
     # The room's affiliation lists: {jid affiliation ...}; `refuse` answers
     # every list forbidden.
     variable MEMBERS {}
+    variable GUESTS {}
     variable refuse 0
     # The room's service's identities (answerService), or silent.
     variable SERVICE {conference text}
@@ -82,7 +83,12 @@ proc ::t::answerAdmin {} {
         c conn feed [j iq -type result -id $id -from $ROOM {
             j query -ns http://jabber.org/protocol/muc#admin {
                 foreach {jid affil} $MEMBERS {
-                    if {$affil eq $want} { j item -affiliation $affil -jid $jid }
+                    if {$affil ne $want} continue
+                    if {$jid in $::t::GUESTS} {
+                        j item -affiliation $affil -jid $jid { j guest -ns https://ns.another.im/mux/0 }
+                    } else {
+                        j item -affiliation $affil -jid $jid
+                    }
                 }
             }
         }]
@@ -299,6 +305,7 @@ set ::t::common [tacky_env \
         omemo_fake_server create srv
         omemo_client_probe create probe -client c
         set ::t::MEMBERS {}
+        set ::t::GUESTS {}
         set ::t::refuse 0
         set ::t::SERVICE {conference text}
         set ::t::hold 0
@@ -450,6 +457,34 @@ test omemo-muc-mux-channel-member-without-keys-is-left-out {a channel member wit
         list [llength [xsearch $s encrypted]] [dict get [lindex [::t::rows] end] omemo_left_out] \
             [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
     } -result {1 1234567890123456@guest.capulet.lit {{jid 1234567890123456@guest.capulet.lit reason no_devices}}}
+
+test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to, is named a guest, is never asked about as a new device; the mark goes when an item without it comes, and a member's undecided device is still left out} \
+    {*}$::t::common -body {
+        set G 7777777777777777@guest.capulet.lit
+        ::t::up
+        c omemo set_blind_trust -value 0
+        ::t::device $G 31; ::t::device $::t::MERC 21
+        ::t::publish $G v2 {31}; ::t::publish $::t::MERC v2 {21}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::MERC member $G member]
+        set ::t::GUESTS [list $G]
+        ::t::joinChannel $::t::PRIVATE {}
+        c conn feed [j presence -from $::t::ROOM/visitor {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-g
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -jid $G/web { j guest -ns https://ns.another.im/mux/0 }
+            }
+        }]
+        ::t::settle
+        set s [::t::say "hello guest"]
+        set keys [::t::keyed $s]
+        set st [c omemo room_status -jid $::t::ROOM]
+        set guestRow [lsearch -inline -index 1 [lmap m [dict get $st members] { list [dict get $m guest] [dict get $m jid] }] $G]
+        set newDev [lmap e [::t::events <NewDevice>] { dict get $e -jid }]
+        c conn feed [::t::presence visitor $G/web member occ-g]
+        ::t::settle
+        list $keys [dict get [lindex [::t::rows] end] omemo_left_out] $guestRow \
+            [expr {$G in $newDev}] [c muc IsGuest $::t::ROOM $G]
+    } -result [list 31 $::t::MERC [list 1 7777777777777777@guest.capulet.lit] 0 0]
 
 test omemo-muc-voice-binding-signs-and-vouches {a call key's binding is signed by this device and vouched for under its own key (ok, trusted); a tampered one is bad; a device whose key is not held is unknown} \
     {*}$::t::common -body {
