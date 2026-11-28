@@ -26,14 +26,17 @@ set NS_SEALED1 https://ns.another.im/sealed/1
 set rs_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::rs_savedJitter $::xmpp::client::pte_seal::RESEAL_JITTER_MS
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
+    set ::rs_savedReread $::xmpp::client::pte_seal::KEYS_REREAD_MS
+    set ::xmpp::client::pte_seal::KEYS_REREAD_MS 0
     set ::rs_trust {}
     tacky listen omemo <TrustChanged> {apply {{ev} {
         lappend ::rs_trust [list [dict get $ev -jid] [dict get $ev -device] [dict get $ev -state]]
     }}}
 } -extra-cleanup {
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS $::rs_savedJitter
+    set ::xmpp::client::pte_seal::KEYS_REREAD_MS $::rs_savedReread
     ::drafts_h::cleanup
-    unset -nocomplain ::rs_savedJitter ::rs_trust
+    unset -nocomplain ::rs_savedJitter ::rs_savedReread ::rs_trust
 }]
 
 # $text sealed under https://ns.another.im/sealed/1 as item $itemId of $node, stamped
@@ -242,6 +245,37 @@ test pte-reseal-heals-at-ready {a key that arrived while this device was offline
         ::drafts_h::up $::_client $acc laptop
         lmap i [rs_items] { expr {888 in [lindex $i 1]} }
     } -result {1 1 1 1}
+
+# A seal key whose PEP event never came (a loaded ejabberd, 2026-11-28: the
+# rig suite test_tags.tcl's device B never became a recipient of device A,
+# so A's workspace never reached B): the device it belongs to, trusted and
+# its identity in, makes this device read the keys node again, once.
+test pte-reseal-key-event-missed-is-read-again {an own device trusted here whose seal key is on the node but never came as an event has the keys node read again KEYS_REREAD_MS later: the items are sealed to it then} \
+    {*}$rs_env -body {
+        set ::xmpp::client::pte_seal::KEYS_REREAD_MS 5000
+        tacky::clock freeze
+        try {
+            set phone [::drafts_h::other $acc 777]
+            set tablet [::drafts_h::other $acc 888]
+            ::drafts_h::publishKey $acc $phone
+            ::drafts_h::up $::_client $acc laptop
+            ::drafts_h::verify $::_client $acc $phone
+            ::drafts_h::settle $acc
+            set me [::drafts_h::self $::_client]
+            rs_seed $phone [list $me $phone] [expr {[clock microseconds] - 60000000}]
+            # On the node, and no event for it: a missed notification.
+            ::drafts_h::publishKey $acc $tablet
+            ::drafts_h::verify $::_client $acc $tablet
+            ::drafts_h::settle $acc
+            set before [lmap i [rs_items] { expr {888 in [lindex $i 1]} }]
+            tacky::clock advance 6000
+            ::drafts_h::settle $acc
+            list $before [lmap i [rs_items] { expr {888 in [lindex $i 1]} }] \
+                [rs_open $NS_MUTE current $tablet]
+        } finally {
+            tacky::clock thaw -drop
+        }
+    } -result [list {0 0 0 0} {1 1 1 1} [rs_mutes bob@example.com]]
 
 # ejabberd writes an error's <text/> ahead of its condition. A node never
 # published (the tags, the Matrix lists of an account without them) answers

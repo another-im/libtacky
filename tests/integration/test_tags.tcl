@@ -30,13 +30,27 @@ namespace eval ::test::tags_int {
         vwait $v
     }
 
+    # $script true within $ms; else an error saying what both devices'
+    # lists held then (a failure on a loaded rig says which side lagged).
     proc waitUntil {script {ms 30000}} {
         set deadline [expr {[clock milliseconds] + $ms}]
         while {[clock milliseconds] < $deadline} {
             if {[uplevel 1 [list expr $script]]} return
             settle 100
         }
-        error "never true within ${ms} ms: $script"
+        set held {}
+        foreach b {tacky ::tacky2} {
+            if {[info commands $b] ne "" && ![catch {names $b} n]} { lappend held "$b {$n}" }
+        }
+        error "never true within ${ms} ms: $script (held: [join $held {, }])"
+    }
+
+    # Whether client $c seals to own device $dev now: its seal key in and
+    # verified, the device trusted (pte_seal SealRecipients). A list sealed
+    # before that is unreadable on $dev until a reseal, which a loaded rig
+    # can delay past a wait.
+    proc sealsTo {c dev} {
+        expr {$dev in [$c pte_seal RecipientIds]}
     }
 
     # Whether own device $dev's key is in on client $c.
@@ -78,6 +92,7 @@ namespace eval ::test::tags_int {
         waitUntil {[keyIn $a $acc $devB] && [keyIn $b $acc $devA]}
         wait_call tacky omemo trust -acc $acc -jid $acc -device $devB -state trusted
         wait_call ::tacky2 omemo trust -acc $acc -jid $acc -device $devA -state trusted
+        waitUntil {[sealsTo $a $devB] && [sealsTo $b $devA]}
         settle 2000
         return [list $a $b]
     }

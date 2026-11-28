@@ -19,6 +19,15 @@
   minute"), no longer `no-e2ee` "the voice channel's encryption could not
   be set up" after the 20 s wait (`mls VoiceRefusal`, the channel's last
   refusal until a join goes through).
+- A device of the account whose seal key's PEP event never reached this
+  one (a loaded server) is sealed to all the same: an own device trusted
+  here, its OMEMO identity in, whose key is missing has the keys node
+  https://ns.another.im/drafts-keys/0 read again 5 s later, and 15 s and
+  45 s after that while it is still missing (at most three reads a
+  connection), and every synced item goes up sealed to it then. Before,
+  nothing this device synced (a workspace, pins, drafts) reached that
+  device until its next sign-in (pte_seal.tcl AskMissingKeys; the rig's
+  test_tags.tcl failure of 2026-11-28).
 - A guest (anonymous account) starts where the build's sqlite3 has no
   SQLCipher codec -- the web build's worker: its throwaway store, and the
   call tier's, open unkeyed there (`tacky_throwaway_key`,
