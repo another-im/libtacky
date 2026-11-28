@@ -117,6 +117,9 @@ namespace eval ::test::mux_omemo_int {
         foreach acc [list $R $J] {
             foreach x [list $room $chan] { waitUntil {[joined $acc $x]} }
         }
+        # The fresh accounts' OMEMO bundles are on their PEP a moment after
+        # their device ids (a send in between leaves the member out).
+        settle 2000
         return [list $room $chan]
     }
 
@@ -153,6 +156,16 @@ namespace eval ::test::mux_omemo_int {
         }
     }
 
+    # Wait for ACC's row of BODY in CHAN, saying what rows it has when it never comes.
+    proc waitRow {acc chan body {ms 30000}} {
+        if {[catch {waitUntil "\[llength \[[list rowsWith $acc $chan $body]\]\] == 1" $ms} err]} {
+            set rows [lmap r [[c $acc] message messagestore rows $chan?join] {
+                list [dict get $r body] [dict get $r encryption] [dict get $r unreadable] [dict get $r from_jid] [dict get $r notice]
+            }]
+            error "$err; $acc's rows of $chan: $rows"
+        }
+    }
+
     proc say {acc chan body} {
         tacky message send -acc $acc -chat $chan?join -body $body
     }
@@ -184,7 +197,7 @@ namespace eval ::test::mux_omemo_int {
         set st [status $R $chan]
         set refused [catch {tacky omemo set_enabled -acc $R -jid $chan -value 0}]
         say $R $chan "sealed one"
-        waitUntil {[llength [rowsWith $J $chan "sealed one"]] == 1}
+        waitRow $J $chan "sealed one"
         set row [lindex [rowsWith $J $chan "sealed one"] 0]
         list [dict get $st channel] [dict get $st enabled] [dict get $st offered] $refused \
             [dict get $row encryption] [tacky omemo is_enabled -acc $J -jid $chan]
@@ -202,7 +215,7 @@ namespace eval ::test::mux_omemo_int {
         # Juliet's 0.3 bundle is fetched by the first legacy send's plan.
         settle 3000
         say $R $chan "legacy one"
-        waitUntil {[llength [rowsWith $J $chan "legacy one"]] == 1}
+        waitRow $J $chan "legacy one"
         set x [lastSent $R $chan]
         list [dict get [lindex [rowsWith $J $chan "legacy one"] 0] encryption] \
             [string match *eu.siacs.conversations.axolotl* $x] [string match *urn:xmpp:omemo:2* $x]
@@ -219,13 +232,13 @@ namespace eval ::test::mux_omemo_int {
         tacky account disable -acc $J
         settle 1500
         say $R $chan "while away"
-        waitUntil {[llength [rowsWith $R $chan "while away"]] == 1} 20000
+        waitRow $R $chan "while away" 20000
         if {[catch {waitUntil {[dict get [lindex [rowsWith $R $chan "while away"] 0] server_id] ne ""} 20000}]} {
             error "not sent: [lindex [rowsWith $R $chan "while away"] 0]"
         }
         tacky account enable -acc $J
         wait_events [list [list message <CatchupDone> -acc $J -jid ""]] $TIMEOUT
-        waitUntil {[llength [rowsWith $J $chan "while away"]] == 1} 40000
+        waitRow $J $chan "while away" 40000
         dict get [lindex [rowsWith $J $chan "while away"] 0] encryption
     } -cleanup {
         server_tacky_destroy
@@ -239,12 +252,12 @@ namespace eval ::test::mux_omemo_int {
         waitReady $R $chan [list $J]
         set jdev [tacky omemo device_id -acc $J]
         say $R $chan "before"
-        waitUntil {[llength [rowsWith $J $chan "before"]] == 1}
+        waitRow $J $chan "before"
         set before [expr {$jdev in [keyedDevices [lastSent $R $chan]]}]
         call [c $J] mux leave -room $room
         waitUntil {$J ni [lmap m [dict get [status $R $chan] members] { dict get $m jid }]} 20000
         say $R $chan "after"
-        waitUntil {[llength [rowsWith $R $chan after]] == 1} 20000
+        waitRow $R $chan after 20000
         if {[catch {waitUntil {[dict get [lindex [rowsWith $R $chan after] 0] server_id] ne ""} 20000}]} {
             error "not sent: [lindex [rowsWith $R $chan after] 0]"
         }
@@ -290,9 +303,9 @@ namespace eval ::test::mux_omemo_int {
         waitReady $R $chan [list $J $gjid] 40000
         set mk [lsearch -inline -index 1 [lmap m [dict get [status $R $chan] members] { list [dict get $m guest] [dict get $m jid] }] $gjid]
         say $R $chan "hello visitor"
-        waitUntil {[llength [rowsWith $ANON $chan "hello visitor"]] == 1}
+        waitRow $ANON $chan "hello visitor"
         say $ANON $chan "hello from the guest"
-        waitUntil {[llength [rowsWith $R $chan "hello from the guest"]] == 1}
+        waitRow $R $chan "hello from the guest"
         set gdev [tacky omemo device_id -acc $ANON]
         set rows [list [dict get [lindex [rowsWith $ANON $chan "hello visitor"] 0] encryption] \
             [dict get [lindex [rowsWith $R $chan "hello from the guest"] 0] encryption] \
@@ -326,9 +339,9 @@ namespace eval ::test::mux_omemo_int {
         waitUntil {[joined $remy $chan]}
         waitUntil {[readyFor $R $chan [list $J $remy]] && [readyFor $remy $chan [list $R]]} 40000
         say $R $chan "over s2s"
-        waitUntil {[llength [rowsWith $remy $chan "over s2s"]] == 1}
+        waitRow $remy $chan "over s2s"
         say $remy $chan "back over s2s"
-        waitUntil {[llength [rowsWith $R $chan "back over s2s"]] == 1}
+        waitRow $R $chan "back over s2s"
         list [dict get [lindex [rowsWith $remy $chan "over s2s"] 0] encryption] \
             [dict get [lindex [rowsWith $R $chan "back over s2s"] 0] encryption]
     } -cleanup {
