@@ -56,6 +56,19 @@ Host-visible
   one), then asks the archive once more after the newest id its pages
   brought; the answer is filed inside the same run and counted in its
   `<CatchupDone>`. A resumed stream and a room ask nothing more.
+- libtackymedia_webrtc.so built on Rocky Linux 9 loads on every EL9
+  again: it links the system's shared unwinder, libgcc_s.so.1, instead of
+  the static libgcc_eh.a, whose EL9 build calls `_dl_find_object` (EL9
+  backports it into glibc 2.34 under the GLIBC_2.35 name), so the library
+  asked for GLIBC_2.35 and failed to load on Rocky 9.3's glibc. Its floor
+  is GLIBC_2.34. `make webrtc-el9` builds the EL9 lane's copy into
+  dist/el9/ from a build tree of its own, so the Debian
+  dist/libtackymedia_webrtc.so is left alone, with no Tcl binding, and
+  `webrtc` on a machine with no tcl.h builds the library and skips the
+  binding with a note. `webrtc-verify` refuses a floor above the building
+  machine's glibc (2.34 for webrtc-el9), test-media-webrtc refuses a
+  dist/el9 library above 2.34, and a new ctest throws a C++ exception
+  through a probe linked as the library is.
 
 ## 1.3.0-rc7 — 2026-11-28
 

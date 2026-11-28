@@ -227,6 +227,38 @@ test_a_skipped_suite_passes_and_fails_under_require() {
         echo "REQUIRE=1 let the skip pass"; return 1; fi
 }
 
+# A library calling _dl_find_object asks for GLIBC_2.35, as the webrtc
+# library did when it carried EL9's static libgcc_eh.a; one calling puts asks
+# for nothing above 2.2.5.
+glibc_probe_libs() {
+    mkdir -p "$tmp/new/webrtc" "$tmp/old/webrtc"
+    printf '#define _GNU_SOURCE\n#include <dlfcn.h>\nint tacky_media_probe(void *pc) { struct dl_find_object o; return _dl_find_object(pc, &o); }\n' \
+        > "$tmp/new.c"
+    printf '#include <stdio.h>\nint tacky_media_probe(void) { return puts("x"); }\n' > "$tmp/old.c"
+    cc -shared -fPIC -o "$tmp/new/webrtc/libtackymedia_webrtc.so" "$tmp/new.c" &&
+        cc -shared -fPIC -o "$tmp/old/webrtc/libtackymedia_webrtc.so" "$tmp/old.c"
+}
+
+test_an_el9_webrtc_library_needing_glibc_2_35_fails_the_media_suite() {
+    glibc_probe_libs || { echo "the probe libraries did not build"; return 1; }
+    if out=$($MAKE -s test-media-webrtc WEBRTC_EL9_SO="$tmp/new/webrtc/libtackymedia_webrtc.so" \
+            WEBRTC_SO=/nonexistent/libtackymedia_webrtc.so 2>&1); then
+        echo "a GLIBC_2.35 library passed: $out"; return 1; fi
+    case $out in *GLIBC_2.35*) ;; *) echo "the refusal does not name GLIBC_2.35: $out"; return 1 ;; esac
+    $MAKE -s test-media-webrtc WEBRTC_EL9_SO="$tmp/old/webrtc/libtackymedia_webrtc.so" \
+        WEBRTC_SO=/nonexistent/libtackymedia_webrtc.so >/dev/null 2>&1 || {
+        echo "a GLIBC_2.2.5 library was refused"; return 1; }
+}
+
+test_webrtc_verify_refuses_a_glibc_floor_above_its_maximum() {
+    glibc_probe_libs || { echo "the probe libraries did not build"; return 1; }
+    if out=$($MAKE -s -C tacky-media webrtc-verify BUILD_DIR="$tmp/new" WEBRTC_GLIBC_MAX=2.34 2>&1); then
+        echo "a GLIBC_2.35 library passed: $out"; return 1; fi
+    case $out in *"_dl_find_object (GLIBC_2.35)"*) ;; *) echo "the refusal does not name the symbol: $out"; return 1 ;; esac
+    $MAKE -s -C tacky-media webrtc-verify BUILD_DIR="$tmp/old" WEBRTC_GLIBC_MAX=2.34 >/dev/null 2>&1 || {
+        echo "a GLIBC_2.2.5 library was refused"; return 1; }
+}
+
 test_the_header_check_refuses_a_cbindgen_of_another_version() {
     printf '#!/bin/sh\necho "cbindgen 0.26.0"\n' > "$tmp/cbindgen"; chmod +x "$tmp/cbindgen"
     if $MAKE -s check-cbindgen CBINDGEN="$tmp/cbindgen" >/dev/null 2>&1; then

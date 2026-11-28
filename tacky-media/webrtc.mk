@@ -261,12 +261,27 @@ test-webrtc: webrtc lib
 	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/tacky_media -R _webrtc --output-on-failure -j $(JOBS)
 
 ## webrtc-verify: what libtackymedia_webrtc.so is: its exports (tacky_media_*
-##   alone), what it needs (no libstdc++, no libc++), its glibc floor
+##   alone), what it needs (no libstdc++, no libc++), its glibc floor (no
+##   higher than WEBRTC_GLIBC_MAX, by default the building machine's glibc)
+# The floor is held to the glibc the library was built on, because a
+# distribution can carry a newer symbol under its newer version name: EL9's
+# 2.34 has _dl_find_object as GLIBC_2.35, and its libgcc_eh.a calls it, which
+# is how a library built on Rocky 9 once asked for 2.35 and did not load on
+# Rocky 9.3. A release lane names its own floor (libtacky's webrtc-el9: 2.34).
+WEBRTC_GLIBC_MAX ?= $(shell getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p')
 webrtc-verify:
 	@so=$(WEBRTC_TREE)/$(WEBRTC_LIBNAME).so; file -L $$so; \
 	 echo "exported:"; nm -D --defined-only $$so | awk '{print "  " $$NF}' | sort; \
 	 echo "needs:"; readelf -d $$so | sed -n 's/.*(NEEDED).*\[\(.*\)\]/  \1/p'; \
-	 echo "glibc floor: $$(objdump -T $$so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"; \
+	 floor=$$(objdump -T $$so | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -Vu | tail -1); \
+	 echo "glibc floor: GLIBC_$$floor$(if $(WEBRTC_GLIBC_MAX), (at most $(WEBRTC_GLIBC_MAX)))"; \
+	 if [ -n "$(WEBRTC_GLIBC_MAX)" ] && [ "$$(printf '%s\n' "$$floor" "$(WEBRTC_GLIBC_MAX)" | sort -V | tail -1)" != "$(WEBRTC_GLIBC_MAX)" ]; then \
+	   echo "tacky-media: needs glibc above $(WEBRTC_GLIBC_MAX):"; \
+	   objdump -T $$so | awk '/GLIBC_[0-9]/ { v = $$0; sub(/.*GLIBC_/, "", v); sub(/[^0-9.].*/, "", v); print v, $$NF }' \
+	     | while read v sym; do \
+	       [ "$$(printf '%s\n' "$$v" "$(WEBRTC_GLIBC_MAX)" | sort -V | tail -1)" = "$(WEBRTC_GLIBC_MAX)" ] || echo "  $$sym (GLIBC_$$v)"; done; \
+	   exit 1; \
+	 fi; \
 	 ! nm -D --defined-only $$so | awk '{print $$NF}' | grep -v '^tacky_media_' | grep . \
 	   || { echo "tacky-media: exports beyond tacky_media_* (above)"; exit 1; }; \
 	 ! readelf -d $$so | grep -q 'NEEDED.*lib\(std\)\{0,1\}c++' \
