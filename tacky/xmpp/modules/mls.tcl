@@ -1411,6 +1411,31 @@ tacky::type tacky_mls {
     # was read again lately and still leaves it out.
     method Reread {jid dev command} {
         if {![$self Gone $jid $dev]} { return 0 }
+        $self ReadList $jid $dev $command
+    }
+
+    # Whether $jid's device $dev is not on $jid's device list as held here
+    # (never read, or read without it): a member who is no contact sends
+    # no +notify, and only a bundle of the device was fetched (since
+    # 1.3.0-rc7).
+    method Unlisted {jid dev} {
+        if {[catch {$client omemo Devices $jid} devices]} { return 0 }
+        foreach d $devices {
+            if {[dict get $d device] == $dev && [dict get $d active]} { return 0 }
+        }
+        return 1
+    }
+
+    # $jid's device list read for its device $dev, which the list held
+    # here does not name (Unlisted), so the device is listed and offered
+    # for a trust decision (an MLS channel's gate holding our sends for it,
+    # interop #57 run 201129); as Reread, at most once a LIST_REREAD_MS.
+    method ListFor {jid dev command} {
+        if {$jid eq "" || $jid eq [$self Me] || ![$self Unlisted $jid $dev]} { return 0 }
+        $self ReadList $jid $dev $command
+    }
+
+    method ReadList {jid dev command} {
         set k $jid/$dev
         set now [tacky::clock milliseconds]
         set commands [list $command]

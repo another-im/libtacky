@@ -212,6 +212,10 @@ tacky::type tacky_mls_channel {
         $client bus subscribe $self mux:<Left> [mymethod OnRoomLeft]
         # A trust decision changes what our own policy declines (H2).
         $client bus subscribe $self omemo:<TrustChanged> [mymethod OnTrustChanged]
+        # Blind trust switched decides the undecided devices anew (since
+        # 1.3.0-rc7: a channel stayed ready with untrusted devices in it
+        # until the next commit or trust change).
+        $client bus subscribe $self omemo:<BlindTrust> [mymethod OnTrustChanged]
         $self ArmTick
     }
 
@@ -606,6 +610,11 @@ tacky::type tacky_mls_channel {
             # sends no +notify), unpinned meanwhile.
             if {![$mls Gone $jid $dev]} {
                 set state untrusted
+                # A device its member's list as held here does not name
+                # (a member who is no contact, only the device's bundle
+                # fetched): the list read, so the device is offered for a
+                # decision where the gate sends the user (since 1.3.0-rc7).
+                $mls ListFor $jid $dev [mymethod LeafPinned $jid $dev]
             } elseif {[$mls Reread $jid $dev [mymethod LeafPinned $jid $dev]]} {
                 set state unpinned
             } else {
@@ -902,6 +911,66 @@ tacky::type tacky_mls_channel {
             -message [lindex [$client message messagestore get ids $chat $inserted] 0]
     }
 
+    # An `enabled` or `disabled` notice naming who did it (since
+    # 1.3.0-rc7): `by` the occupant id the service gives, `nick` that
+    # occupant's nick and `own` whether it is us, as the room's participant
+    # list (or our native join) says. One the list read so far does not
+    # name is filed once the room's list is read again, named or not.
+    method NoticeBy {c kind by} {
+        set who [$self ByWho $c $by]
+        if {$by eq "" || $who ne ""} {
+            $self Notice $c $kind [dict merge [dict create by $by nick "" own 0] $who]
+            return
+        }
+        set done [mymethod NoticeByRead $c $kind $by]
+        set fail [list apply {{done text} { {*}$done {} }} $done]
+        if {[catch {$self ReadPages $c {} "" $done $fail}]} { {*}$done {} }
+    }
+
+    method NoticeByRead {c kind by result} {
+        if {[llength [dict getdef $result participants {}]]} {
+            set room [$self Get $c room]
+            if {$room eq ""} { set room $c }
+            set known [expr {[info exists ::_mlsds_nicks($self,$room)] ? $::_mlsds_nicks($self,$room) : {}}]
+            set occs [dict getdef $Occupants $c {}]
+            foreach p [dict get $result participants] {
+                set occ [dict getdef $p occupant_id ""]
+                if {$occ eq ""} continue
+                if {[dict getdef $p nick ""] ne ""} { dict set known $occ [dict get $p nick] }
+                if {[dict exists $p jid]} { dict set occs $occ [dict get $p jid] }
+            }
+            set ::_mlsds_nicks($self,$room) $known
+            dict set Occupants $c $occs
+        }
+        set who [$self ByWho $c $by]
+        $self Notice $c $kind [dict merge [dict create by $by nick "" own 0] $who]
+    }
+
+    # {nick N own 0|1} for the occupant id $by in channel $c, "" when
+    # nothing here names it: our own native join's id, the participant
+    # list's JID (ours) and nick.
+    method ByWho {c by} {
+        if {$by eq ""} { return "" }
+        set own 0
+        if {![catch {$client mux OwnOccupantId $c} mine] && $mine ne "" && $mine eq $by} { set own 1 }
+        set jid [dict getdef [dict getdef $Occupants $c {}] $by ""]
+        if {$jid ne "" && ![catch {jid norm [jid bare $jid]} b] && $b eq [jid bare [$client cget -jid]]} {
+            set own 1
+        }
+        set room [$self Get $c room]
+        if {$room eq ""} { set room $c }
+        set nick ""
+        if {[info exists ::_mlsds_nicks($self,$room)]} {
+            set nick [dict getdef $::_mlsds_nicks($self,$room) $by ""]
+        }
+        if {$nick eq "" && $jid ne ""} { set nick [dict getdef [dict getdef $JidNicks $c {}] $jid ""] }
+        if {$nick eq "" && $own} {
+            catch {set nick [dict getdef [$client mux JoinedRoom $room] nick ""]}
+        }
+        if {!$own && $nick eq ""} { return "" }
+        dict create nick $nick own $own
+    }
+
     # The owner asks the service to remove a leaf (§5.4 <remove/>).
     method Remove {c leaf reason command onerror} {
         $self Paced handshake remove $c [j remove -ns $NS -leaf $leaf {
@@ -1049,7 +1118,7 @@ tacky::type tacky_mls_channel {
             }
         }
         dict for {c v} $Channels {
-            if {[dict get $v state] in {ready verifying compromised}} { catch {$self Recount $c} }
+            if {[dict get $v state] in {ready verifying compromised untrusted}} { catch {$self Recount $c} }
         }
         $self SettleHeld
     }
@@ -1505,12 +1574,12 @@ tacky::type tacky_mls_channel {
             }
             commit-needed { $self OnHint $c; return "" }
             enabled {
-                $self Notice $c enabled [dict create by [xsearch $m -get @by]]
+                $self NoticeBy $c enabled [xsearch $m -get @by]
                 if {!$isMam} { $self Discover $c [mymethod AfterEnabled $c] }
                 return ""
             }
             disabled {
-                $self Notice $c disabled [dict create by [xsearch $m -get @by]]
+                $self NoticeBy $c disabled [xsearch $m -get @by]
                 if {[$self Get $c pinned]} {
                     $self Lock $c off ""
                 } else {

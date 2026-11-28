@@ -782,3 +782,22 @@ test mucsub-unknown-room-event-of-another-domain-is-dropped \
         update idletasks
         list [llength $::ms_calls] [llength [ms_subscriptions_iqs]]
     } -result {0 0}
+
+test mucsub-unknown-room-event-of-a-known-remote-mux-room-asks-its-service \
+    {since 1.3.0-rc7: an event from a MUX room of another server that this account knows (the native join's MUC/Sub subscription, which no connect's walk learns) is held while that service is asked, and read once it lists the room} \
+    {*}$ms_common \
+    -body {
+        set far far@mux.elsewhere.example
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is [ms_rows {}] }
+        c mux KeepChannel $far [dict create room $far kind text]
+        c.conn clear
+        c.conn feed [ms_event $far messages \
+            [j message -type groupchat -from $far/x -id f1 { j body -body far }]]
+        update idletasks
+        set iq [lindex [ms_subscriptions_iqs] 0]
+        set to [xsearch $iq -get @to]
+        ms_result $iq { j #as-is [ms_rows [list far@mux.elsewhere.example hag messages]] }
+        list $to [c mucsub subscribed -jid $far] \
+            [lmap call $::ms_calls { xsearch [lindex $call 3] body -get body }]
+    } -result {mux.elsewhere.example 1 far}

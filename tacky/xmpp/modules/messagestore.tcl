@@ -3511,6 +3511,12 @@ tacky::type tacky_messagestore {
         return $out
     }
 
+    # The account's bare JID, "" for a store with no client (a fixture).
+    method OwnBare {} {
+        if {$options(-client) eq "" || [catch {jid bare [$options(-client) cget -jid]} b]} { return "" }
+        return $b
+    }
+
     method rowAt {chatJid ts} {
         set ts [Int $ts]
         lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
@@ -5316,7 +5322,22 @@ tacky::type tacky_messagestore {
                 if {$target ne ""} { dict set d reply_to_id [dict get $target id] }
                 set targetFrom [expr {$target eq "" ? "" : [dict get $target from_jid]}]
                 set targetBody [expr {$target eq "" ? "" : [dict get $target body]}]
-                dict set d reply_author_jid [ReplyAuthorJid $chatJid $targetFrom]
+                set author [ReplyAuthorJid $chatJid $targetFrom]
+                # A room's row with no nick in it (a MUX channel of ours
+                # sent before this session's native join said our nick,
+                # since 1.3.0-rc7): ours is our own bare JID, a host's
+                # "You"; another's is the reply's own to= where that names
+                # the nick.
+                if {$target ne "" && [IsMucChatJid $chatJid]
+                        && ($author eq "" || [catch {jid resource $author} res] || $res eq "")} {
+                    if {[dict getdef $target own_id ""] ne ""} {
+                        set author [$self OwnBare]
+                    } else {
+                        set to [ReplyAuthorJid $chatJid [dict get $d reply_to]]
+                        if {$to ne "" && ![catch {jid resource $to} r] && $r ne ""} { set author $to }
+                    }
+                }
+                dict set d reply_author_jid $author
                 # A file is quoted by its kind and its caption, never by the
                 # URL its body carries (an aesgcm:// one holds the key).
                 lassign [ReplyMedia $target [$self captionText $chatJid $target]] replyKind replyWords

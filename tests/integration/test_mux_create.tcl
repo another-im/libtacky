@@ -133,6 +133,31 @@ namespace eval ::test::mux_create_int {
     } -cleanup {
         server_tacky_destroy
     } -result [list 1 {Loves you} text {text text} 1]
+
+    # Interop #57 (run 094830): the service publishes the new room's space
+    # node before it answers <created/>; with messages_from_strangers off
+    # that headline was blocked as a stranger's and a host listed a
+    # stranger row for the room.
+    test mux-create-2 {with messages from strangers off, mux create tells no <Blocked> for the new room or its channels (the space node published before <created/>)} -constraints muxRig -setup {
+        bringUp
+        tacky setting set -key messages_from_strangers -value 0
+        set ::test::mux_create_int::blocked {}
+        tacky listen -tag mux_create_blocked message <Blocked> [list apply {{ev} {
+            lappend ::test::mux_create_int::blocked [dict getdef $ev -from ""]
+        }}]
+    } -body {
+        set svc $::env(XMPP_COMPONENT_DOMAIN)
+        set r [call [c $ME] mux create -service $svc -name "No stranger" -template community -join_model open]
+        if {[lindex $r 0] ne "ok"} { error "create: $r" }
+        set room [dict get [lindex $r 1] room]
+        settle 3000
+        list [expr {$room ne ""}] [lmap f $::test::mux_create_int::blocked {
+            if {[string match -nocase *@$svc $f]} { set f } else continue
+        }]
+    } -cleanup {
+        catch {tacky unlisten mux_create_blocked}
+        server_tacky_destroy
+    } -result {1 {}}
 }
 
 namespace delete ::test::mux_create_int

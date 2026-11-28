@@ -1115,3 +1115,76 @@ test mux-a-link-to-a-room-never-seen-asks-its-disco-info-and-joins-natively \
     } -result {0 1 Zk3v proj@mux.test.example.com/Juliet {}}
 
 cleanupTests
+
+# -- the service's own headlines are no stranger's (since 1.3.0-rc7) ----------------
+#
+# With messages_from_strangers off, a headline of the service's (a space node
+# item, a voice channel's #participants retraction) is no stranger's: the
+# room's space node published before <created/> (interop #57, run 094830),
+# a channel's retraction after we left its call (runs 100623, 105655).
+
+set m2s_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res -owner ::tacky
+} -extra-setup { fake_reset; tacky setting set -key messages_from_strangers -value 0 }]
+
+proc blocked_from {} {
+    lmap e $::_emitted {
+        if {[lindex $e 0] ne "message" || [lindex $e 1] ne "<Blocked>"} continue
+        dict get [lrange $e 2 end] -from
+    }
+}
+
+proc space_headline {from} {
+    j message -type headline -from $from -to user@test.example.com {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:spaces:0 {
+                j item -id proj.moderation@mux.test.example.com {
+                    j conference -ns urn:xmpp:bookmarks:1 -name moderation
+                }
+            }
+        }
+    }
+}
+
+test mux-a-new-room's-space-node-before-created-is-no-stranger \
+    {the service publishes the new room's space node before it answers <created/>: that headline is not blocked as a stranger's; once the answer is in, a room of another service is judged as anyone, and a headline from a person still is} \
+    {*}$m2s_env -body {
+        on create {apply {{iq p} {
+            c.conn feed [space_headline $::ROOM]
+            ok [j created -ns $::NS -room $::ROOM { j channel -jid $::ROOM -kind text -name general }]
+        }}}
+        call create -service $SVC -name {My Project}
+        set during [blocked_from]
+        set ::_emitted {}
+        c.conn feed [space_headline other@mux.elsewhere.example]
+        c.conn feed [space_headline mallory@test.example.com]
+        list $during [blocked_from] [llength [dict get [c message messagestore get latest $ROOM] messages]]
+    } -result {{} {other@mux.elsewhere.example mallory@test.example.com} 0}
+
+test mux-a-refused-create-ends-the-grace \
+    {after the service refuses a create, a headline from a room of that service we know nothing of is judged as anyone's} \
+    {*}$m2s_env -body {
+        on create {apply {{iq p} { list error conflict }}}
+        set a [call create -service $SVC -name P]
+        c.conn feed [space_headline proj2@mux.test.example.com]
+        list $a [blocked_from]
+    } -result {{ERROR: That address is taken or was used before} proj2@mux.test.example.com}
+
+test mux-a-left-voice-channel's-retraction-is-no-stranger \
+    {after a native join, a channel of the room's service retracting our #participants item (we left its call) is not blocked; a chat with a body from the same JID still is} \
+    {*}$m2s_env -body {
+        joined_answer
+        call join -room $ROOM
+        set ::_emitted {}
+        c.conn feed [j message -type headline -from proj.lounge@mux.test.example.com -to user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node https://ns.another.im/mux/voice/0#participants { j retract -id dd72603dXh3o }
+            }
+        }]
+        set a [blocked_from]
+        c.conn feed [j message -type chat -from proj.lounge@mux.test.example.com -to user@test.example.com {
+            j body -body hello
+        }]
+        list $a [blocked_from]
+    } -result {{} proj.lounge@mux.test.example.com}

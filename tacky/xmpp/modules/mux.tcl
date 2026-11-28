@@ -571,6 +571,12 @@ tacky::type tacky_mux {
     # a Megolm channel of theirs listed while we did not know it
     # (MegolmAskStanding): room -> 1.
     variable MegolmAsked {}
+    # Our room creates whose answer is still out, per service domain
+    # (since 1.3.0-rc7): domain -> count. The service publishes the new
+    # room's space node before it answers <created/>, so a headline from
+    # a room of that service is its own traffic, not a stranger's
+    # (ServiceTraffic).
+    variable Creating {}
 
     constructor args {
         $self configurelist $args
@@ -1072,8 +1078,11 @@ tacky::type tacky_mux {
         set payload [j create -ns $NS {*}[expr {$slug ne "" ? [list -room $slug] : ""}] {
             j #as-is $form
         }]
-        $self Ask set $service $payload [mymethod OnCreated $service "" [dict get $o -command]] \
-            [dict get $o -onerror] "The service made no room" {
+        set domain [jid domain $service]
+        dict incr Creating $domain
+        $self Ask set $service $payload \
+            [mymethod CreateEnded $domain [mymethod OnCreated $service "" [dict get $o -command]]] \
+            [mymethod CreateEnded $domain [dict get $o -onerror]] "The service made no room" {
                 conflict "That address is taken or was used before"
                 jid-malformed "A room's address is letters a-z, digits, _ and -"
                 not-allowed "This service does not let us create rooms"
@@ -1081,6 +1090,40 @@ tacky::type tacky_mux {
                 resource-constraint "We have as many rooms as this service allows"
                 policy-violation "The service's rules must be accepted first"
             }
+    }
+
+    # A create's answer, result or refusal: no longer in flight, then
+    # $next with the answer ("" for none).
+    method CreateEnded {domain next args} {
+        if {[dict exists $Creating $domain]} {
+            dict incr Creating $domain -1
+            if {[dict get $Creating $domain] <= 0} { dict unset Creating $domain }
+        }
+        if {$next eq ""} {
+            if {[llength $args]} { jlog warn "mux: [lindex $args 0]" }
+            return
+        }
+        {*}$next {*}$args
+    }
+
+    # Whether a headline from the bare JID $from is a MUX service's own
+    # traffic for us (message.tcl IsStranger, since 1.3.0-rc7): a space
+    # node item, a voice channel's #participants retraction after we left
+    # it. So it is from a room or channel we know (ChannelOf, a native
+    # join), from a room of a service we are in a room of, or from a room
+    # of a service whose answer to our create is still out (the new
+    # room's space node arrives before <created/>). Headlines only: a
+    # chat from such a JID is judged as anyone's.
+    method ServiceTraffic {from stanza} {
+        if {[xsearch $stanza -get @type] ne "headline"} { return 0 }
+        if {[catch {jid norm [jid bare $from]} from] || [jid username $from] eq ""} { return 0 }
+        set domain [jid domain $from]
+        if {[dict exists $Creating $domain]} { return 1 }
+        if {[dict exists $Joined $from] || [$self ChannelOf $from] ne ""} { return 1 }
+        foreach room [dict keys $Joined] {
+            if {[jid domain $room] eq $domain} { return 1 }
+        }
+        return 0
     }
 
     method OnCreated {to room command stanza} {

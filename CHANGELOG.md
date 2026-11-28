@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- MUX and MLS channels (interop #57): a MUX service's own
+  headlines are no stranger's: the new room's space node, published before
+  `<created/>` answers our `mux create`, and a voice channel's
+  `#participants` retraction after we left its call were dropped as a
+  stranger's and told as message `<Blocked>`, so a host listed a stranger
+  row for the room (mux ServiceTraffic: a room or channel we know, a room
+  of a service we are in a room of, or of one whose answer to our create is
+  out). A reply quoting a room row of ours stored with no nick (a MUX
+  channel's line sent before the session's native join said our nick)
+  names us by our bare JID (`reply_author_jid`), another's such row by the
+  reply's `to=`; it named the channel. The `mls_channel` notices `enabled`
+  and `disabled` carry `nick` (the participant list's nick for the occupant
+  `by` names, the list read again when it does not name it yet) and `own`
+  (true when we did it). An MLS channel whose gate holds our sends for a
+  member's device that member's device list as held here does not name (a
+  member who is no contact, only the device's bundle fetched) has that list
+  read, so the device is active and offered for a trust decision; and
+  `omemo set_blind_trust` judges every MLS channel's gate again (it stayed
+  `ready` with `untrusted` devices until the next commit). mucsub learns
+  the subscription of a MUX room of another server it knows from an event
+  of it, asking that service, as it does for our own domain's services.
+
 - The "Publish appearance" flag (`chats set_style -publish`) is its own
   sealed synced item, `https://ns.another.im/style-publish/0`
   (docs/protocol/style-publish-0.md), with its own stamp: the newest

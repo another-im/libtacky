@@ -3756,6 +3756,11 @@ tacky::type tacky_message {
         # word says who may send one (mls takes it only from an account with
         # an affiliation there that signed it). Nothing else may ride along.
         if {[$self IsMlsWelcome $stanza]} { return 0 }
+        # A MUX service's own headline (mux.tcl ServiceTraffic, since
+        # 1.3.0-rc7): a room we just created, a channel we left, a room of
+        # a service we are in a room of.
+        if {[$client has mux] && [catch {$client mux ServiceTraffic $fromBare $stanza} st] == 0
+                && $st} { return 0 }
         return 1
     }
 
