@@ -74,6 +74,11 @@
   `<StreamWatch>`) and its sound no longer plays unwatched as a
   microphone; a track reported again while held is held once, and an
   audio track already playing for that participant is not attached again.
+- Matrix: a gateway that answers `<encryption/>` (or `<room-info/>`) with
+  an empty result is taken as naming no room: `set_encrypted` says
+  `<DecryptFailed>` -reason check and a new DM's first message fails,
+  instead of a Tcl error in TakeRoomInfo (`key "attrs" not known`) that
+  left the message pending.
 - The "Publish appearance" flag (`chats set_style -publish`) is its own
   sealed synced item, `https://ns.another.im/style-publish/0`
   (docs/protocol/style-publish-0.md), with its own stamp: the newest

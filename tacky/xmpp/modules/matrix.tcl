@@ -2357,8 +2357,12 @@ tacky::type tacky_matrix {
     # Rooms: <room-info/>, <encryption/>
     # =====================================================================
 
-    # The room's facts from a <room-info/> into room/<id>; answers the id.
+    # The room's facts from a <room-info/> into room/<id>; answers the id,
+    # "" for none. An answer with no <room-info/> at all (a gateway that
+    # answers <encryption/> with an empty result) names no room, as one
+    # with no id does.
     method TakeRoomInfo {chat ri} {
+        if {$ri eq ""} { return "" }
         set id [xsearch $ri -get @id]
         if {$id eq ""} { return "" }
         if {![$self IsMatrix $chat] || ![$self RoomIsChats $id $chat]} {
