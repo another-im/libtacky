@@ -153,6 +153,8 @@
  *   1.6  MULTI_RECEIVE, RECVONLY_OFFER, SENDONLY, FRAME_TRANSFORM and their
  *        functions (below); tacky_media_stats.audio_level_sent and
  *        audio_level_received at its end
+ *   1.7  tacky_media_stats' loss, jitter, round trip and video frame
+ *        fields at its end
  */
 
 #ifndef TACKY_MEDIA_H
@@ -178,7 +180,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 6
+#define TACKY_MEDIA_ABI_MINOR 7
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -849,6 +851,24 @@ typedef struct {
      * caller passing a 1.4 struct's size gets neither. */
     double  audio_level_sent;
     double  audio_level_received;
+    /* ABI 1.7: what RTP's own reports say, -1 where the backend keeps none
+     * (libtackymedia) or none has come yet. Packets lost: the peer's that
+     * never arrived (packetsLost of every inbound stream, summed), and ours
+     * the peer's receiver reports count lost. Jitter: the inbound audio's
+     * interarrival jitter, the largest stream's. The round trip: the
+     * selected candidate pair's (its STUN checks), else RTCP's. Video: the
+     * frames encoded and decoded, and the peer's video as decoded now (0 x 0
+     * and 0 fps while none is). A caller passing a 1.6 struct's size gets
+     * none of them. */
+    int64_t rtp_packets_lost;
+    int64_t rtp_remote_packets_lost;
+    double  jitter_ms;
+    double  rtt_ms;
+    int64_t video_frames_sent;
+    int64_t video_frames_received;
+    int     video_width_received;
+    int     video_height_received;
+    double  video_fps_received;
 } tacky_media_stats;
 TACKY_MEDIA_API int tacky_media_pc_stats(tacky_media_pc *pc, tacky_media_stats *out, size_t size);
 

@@ -94,3 +94,16 @@ A Matrix call takes both from its server. A Muji call takes the mute from
 each leg's Jingle and the levels from the media: the webrtc backend
 measures them, the app and the page may report them (`media host_event`
 `audioLevel`, `calls audio_level`), and datachannel does not.
+
+### Call statistics
+
+Since 1.3.0 `calls stats` reads a one-to-one call's media as the engine
+measures it now: the audio levels both ways (0 to 1, linear), RTP packets
+and bytes, packets lost, jitter and the round trip in milliseconds, and
+the selected candidate pair (host, srflx, prflx or relay, and udp or
+tcp). While video flows it adds the frame counts and the peer's picture
+size and rate. It is a local reading; nothing goes on the wire, and once
+a second is enough for a quality indicator. The webrtc backend fills
+every field. Datachannel gives the state and the candidate pair only,
+and the app's and the page's backends give only the levels they report.
+A field the engine does not measure is left out, never guessed.

@@ -35,6 +35,10 @@ set ::env(RTCMV_CAMERA) test
 # webrtc's synthetic screen (set_video -source screen), so the screen's path
 # runs with no compositor; a test that wants the real portal clears it.
 set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+# webrtc's null audio module records a 440 Hz tone instead of silence, so a
+# call's audio levels and bytes have something to measure both ways (calls
+# stats). Read when the engine starts, so set before any call.
+set ::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO) 440
 # The engine whose log a failing run reports: the video engine's own.
 set ::vc_logsrc [expr {[tacky_native_backend] eq "webrtc" ? "webrtc" : "rtcmv"}]
 # The streams a video call names, both sides in this one process: four, or
@@ -760,3 +764,45 @@ test video-rtc-no-media-after-the-call-ends-here {a call that ends here with any
         if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
         set r
     } -result {2 1 other_device {} ended 0 0}
+
+# -- calls stats over real media (since 1.3.0) ------------------------------
+
+# A live audio call's stats on each side, a second in: webrtc measures the
+# levels (each side's null device records a tone), counts the RTP both ways
+# and names the selected pair; datachannel measures neither, which
+# stats leaves out.
+test video-rtc-stats-of-a-live-call-both-ways {calls stats on each side of a live audio call: audio sent and heard, packets and bytes both ways, the selected pair's types, an error for a sid the account does not hold} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set sid [vc_audio_call]
+        # A second of audio: the levels and counters move.
+        set until [expr {[clock milliseconds] + 1500}]
+        while {[clock milliseconds] < $until} { vc_pump }
+        set r {}
+        foreach cl {c c2} {
+            set st [$cl.calls stats -sid $sid]
+            set row [list [dict get $st backend] [dict get $st state] [dict getdef $st connection ""] \
+                [dict getdef $st local_candidate_type ""] [dict getdef $st remote_candidate_type ""] \
+                [dict getdef $st transport ""]]
+            if {[tacky_native_backend] eq "webrtc"} {
+                foreach k {audio_level_sent audio_level_received} {
+                    lappend row [expr {[dict getdef $st $k 0] > 0.01}]
+                }
+                foreach k {packets_sent packets_received bytes_sent bytes_received} {
+                    lappend row [expr {[dict getdef $st $k 0] > 0}]
+                }
+                lappend row [expr {[dict getdef $st rtt_ms -1] >= 0}] \
+                    [expr {[dict getdef $st jitter_ms -1] >= 0}] [dict getdef $st packets_lost ""]
+            } else {
+                lappend row {*}[lmap k {audio_level_sent packets_sent rtt_ms} {dict exists $st $k}]
+            }
+            lappend r $row
+        }
+        lappend r [catch {c.calls stats -sid tk-none} err] $err
+        c.calls hangup -sid $sid
+        vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}
+        lappend r [catch {c.calls stats -sid $sid}]
+    } -result [expr {[tacky_native_backend] eq "webrtc"
+        ? {{webrtc active connected host host udp 1 1 1 1 1 1 1 1 0} {webrtc active connected host host udp 1 1 1 1 1 1 1 1 0} 1 {stats: no such call tk-none} 1}
+        : {{datachannel active connected host host udp 0 0 0} {datachannel active connected host host udp 0 0 0} 1 {stats: no such call tk-none} 1}}]

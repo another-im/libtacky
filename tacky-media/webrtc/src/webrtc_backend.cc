@@ -824,12 +824,19 @@ void MakeLocalDescription(Peer* peer) {
 }
 
 // What tacky_media_pc_stats takes from one GetStats: the RTP counters, the
-// audio levels (our capture's media-source, the loudest inbound audio) and
-// the selected candidate pair.
+// audio levels (our capture's media-source, the loudest inbound audio), loss,
+// jitter and the round trip (ABI 1.7), the video frames, and the selected
+// candidate pair.
 class StatsCb : public RTCStatsCollectorCallback {
  public:
     uint64_t sent = 0, received = 0, bytes_sent = 0, bytes_received = 0;
     double level_sent = -1, level_received = -1;
+    // -1 until a stream reports one.
+    int64_t lost = -1, remote_lost = -1;
+    double jitter = -1, rtt = -1, rtcp_rtt = -1;  // seconds
+    int64_t frames_sent = -1, frames_received = -1;
+    int width = 0, height = 0;
+    double fps = 0;
     std::string local, remote, local_address, remote_address;
     Event done;
 
@@ -837,12 +844,34 @@ class StatsCb : public RTCStatsCollectorCallback {
         for (auto* s : report->GetStatsOfType<RTCOutboundRtpStreamStats>()) {
             sent += s->packets_sent.value_or(0);
             bytes_sent += s->bytes_sent.value_or(0);
+            if (s->kind.value_or("") == "video" && s->frames_encoded.has_value())
+                frames_sent = std::max<int64_t>(frames_sent, 0) + *s->frames_encoded;
         }
         for (auto* s : report->GetStatsOfType<RTCInboundRtpStreamStats>()) {
             received += s->packets_received.value_or(0);
             bytes_received += s->bytes_received.value_or(0);
-            if (s->kind.value_or("") == "audio" && s->audio_level.has_value())
-                level_received = std::max(level_received, *s->audio_level);
+            if (s->packets_lost.has_value())
+                lost = std::max<int64_t>(lost, 0) + std::max<int32_t>(*s->packets_lost, 0);
+            if (s->kind.value_or("") == "audio") {
+                if (s->audio_level.has_value()) level_received = std::max(level_received, *s->audio_level);
+                if (s->jitter.has_value()) jitter = std::max(jitter, *s->jitter);
+            } else if (s->kind.value_or("") == "video") {
+                if (s->frames_decoded.has_value())
+                    frames_received = std::max<int64_t>(frames_received, 0) + *s->frames_decoded;
+                // The largest picture the peer sends now: an SFU's or a
+                // screen's second track is a smaller one beside it.
+                int w = static_cast<int>(s->frame_width.value_or(0));
+                int h = static_cast<int>(s->frame_height.value_or(0));
+                if (w * h > width * height) {
+                    width = w, height = h;
+                    fps = s->frames_per_second.value_or(0);
+                }
+            }
+        }
+        for (auto* s : report->GetStatsOfType<RTCRemoteInboundRtpStreamStats>()) {
+            if (s->packets_lost.has_value())
+                remote_lost = std::max<int64_t>(remote_lost, 0) + std::max<int32_t>(*s->packets_lost, 0);
+            if (s->round_trip_time.has_value()) rtcp_rtt = std::max(rtcp_rtt, *s->round_trip_time);
         }
         for (auto* s : report->GetStatsOfType<RTCAudioSourceStats>()) {
             if (s->audio_level.has_value()) level_sent = std::max(level_sent, *s->audio_level);
@@ -855,8 +884,10 @@ class StatsCb : public RTCStatsCollectorCallback {
                      &local, &local_address);
             Describe(report->GetAs<RTCRemoteIceCandidateStats>(pair->remote_candidate_id.value_or("")),
                      &remote, &remote_address);
+            if (pair->current_round_trip_time.has_value()) rtt = *pair->current_round_trip_time;
             break;
         }
+        if (rtt < 0) rtt = rtcp_rtt;
         done.Set();
     }
 
@@ -1570,6 +1601,9 @@ int tacky_media_pc_stats(tacky_media_pc* pc, tacky_media_stats* out, size_t size
         s.signaling_state = SignalingOf(conn->signaling_state());
         s.rtp_packets_sent = s.rtp_bytes_sent = s.rtp_packets_received = s.rtp_bytes_received = -1;
         s.audio_level_sent = s.audio_level_received = -1;
+        s.rtp_packets_lost = s.rtp_remote_packets_lost = -1;
+        s.jitter_ms = s.rtt_ms = -1;
+        s.video_frames_sent = s.video_frames_received = -1;
         auto cb = webrtc::make_ref_counted<StatsCb>();
         conn->GetStats(cb.get());
         // On time or not at all: a late callback writes what would be read.
@@ -1584,6 +1618,15 @@ int tacky_media_pc_stats(tacky_media_pc* pc, tacky_media_stats* out, size_t size
             s.rtp_bytes_received = static_cast<int64_t>(cb->bytes_received);
             s.audio_level_sent = std::min(cb->level_sent, 1.0);
             s.audio_level_received = std::min(cb->level_received, 1.0);
+            s.rtp_packets_lost = cb->lost;
+            s.rtp_remote_packets_lost = cb->remote_lost;
+            s.jitter_ms = cb->jitter < 0 ? -1 : cb->jitter * 1000;
+            s.rtt_ms = cb->rtt < 0 ? -1 : cb->rtt * 1000;
+            s.video_frames_sent = cb->frames_sent;
+            s.video_frames_received = cb->frames_received;
+            s.video_width_received = cb->width;
+            s.video_height_received = cb->height;
+            s.video_fps_received = cb->fps;
         }
         s.tracks = peer->local_tracks.size() + peer->RemoteTracks().size();
         // The module's sides run for every call at once; a pc that attached

@@ -1943,6 +1943,58 @@ test media-terminate-without-a-fault-is-not-a-failure {a session-terminate namin
         lappend out [lrange [media_last_end] 0 1]
     } -result {{<Ended> declined} {<Ended> declined} {<Ended> busy} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> ended}}
 
+# -- calls stats (since 1.3.0) --
+
+test media-stats-of-no-such-call-is-an-error {stats for a sid this account holds no call for says so} \
+    {*}$media_env -body {
+        list [catch {c.calls stats -sid tk-nope} err] $err
+    } -result {1 {stats: no such call tk-nope}}
+
+test media-stats-before-media-is-the-call-alone {a call that has no pc yet (ringing) answers its sid, backend and state, no measure} \
+    {*}$media_env -body {
+        c.conn feed [calls_jmi_in propose tk-st1 $::MEDIA_PEER]
+        c.calls stats -sid tk-st1
+    } -result {sid tk-st1 backend datachannel state ringing}
+
+test media-stats-reads-the-backend-and-leaves-out-what-it-does-not-measure {a live call's stats are the backend's in our names: levels clamped, -1 counters and an empty address left out, the selected pair's candidate types and transport read from its candidates} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        mockrtc::fire $pc connectionState state connected
+        mockrtc::stats $pc [dict create connectionState connected \
+            localCandidate "candidate:1 1 UDP 2122260223 192.0.2.1 50000 typ host" \
+            remoteCandidate "candidate:2 1 udp 1686052607 198.51.100.7 61000 typ srflx raddr 10.0.0.2 rport 61000" \
+            localAddress 192.0.2.1:50000 remoteAddress "" \
+            rtpPacketsSent 250 rtpBytesSent 20000 rtpPacketsReceived 248 rtpBytesReceived 19840 \
+            rtpPacketsLost 2 rtpRemotePacketsLost -1 jitterMs 3.5 rttMs -1 \
+            audioLevelSent 0.25 audioLevelReceived 1.5 \
+            videoFramesSent -1 videoFramesReceived -1 videoWidthReceived 0 videoHeightReceived 0 videoFpsReceived 0]
+        set st [c.calls stats -sid $sid]
+        lsort -stride 2 $st
+    } -match glob -result {audio_level_received 1.0 audio_level_sent 0.25 backend datachannel bytes_received 19840 bytes_sent 20000 connection connected jitter_ms 3.5 local_address 192.0.2.1:50000 local_candidate_type host packets_lost 2 packets_received 248 packets_sent 250 remote_candidate_type srflx sid tk-* state active transport udp}
+
+test media-stats-of-a-backend-that-measures-nothing {a backend that answers no measure and no reported level: the call alone, never a guess} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        lsort -stride 2 [c.calls stats -sid $sid]
+    } -match glob -result {backend datachannel sid tk-* state *}
+
+test media-stats-take-the-levels-the-host-reported {the host app's or the page's reported levels stand in for the backend's} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        ::tacky::media::emit [media_pc $sid] audioLevel local 0.5 remote 0.125
+        set st [c.calls stats -sid $sid]
+        list [dict get $st audio_level_sent] [dict get $st audio_level_received]
+    } -result {0.5 0.125}
+
+test media-stats-video-while-it-flows {the peer's decoded picture and frame rate are given while its video flows, the frame counts beside them} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        mockrtc::stats [media_pc $sid] [dict create videoFramesSent 300 videoFramesReceived 290 \
+            videoWidthReceived 640 videoHeightReceived 480 videoFpsReceived 30]
+        lsort -stride 2 [dict remove [c.calls stats -sid $sid] sid state backend]
+    } -result {video_fps 30.0 video_frames_received 290 video_frames_sent 300 video_height 480 video_width 640}
+
 # -- A gateway's SAS (calls.tcl, "A gateway's SAS") --
 
 set MEDIA_GW_EMOJI [list \U0001f40c \U0001f536 \U0001f30a \U0001f474]

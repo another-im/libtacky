@@ -646,6 +646,12 @@ static void t_relay(void)
 #define COUNTED(v) ((v) == -1 || (v) > 0)
 /* An audio level: not measured (-1), or 0 to 1. */
 #define LEVEL(v) ((v) == -1 || ((v) >= 0 && (v) <= 1))
+/* ABI 1.7's fields: -1 (not kept) or a value that can be one. */
+#define MEASURE_ABI17(s) (((s)->rtp_packets_lost >= -1) && ((s)->rtp_remote_packets_lost >= -1) && \
+                          ((s)->jitter_ms == -1 || (s)->jitter_ms >= 0) && ((s)->rtt_ms == -1 || (s)->rtt_ms >= 0) && \
+                          ((s)->video_frames_sent >= -1) && ((s)->video_frames_received >= -1) && \
+                          (s)->video_width_received >= 0 && (s)->video_height_received >= 0 && \
+                          (s)->video_fps_received >= 0)
 
 /* The header's promise for an audio side: it runs, or no device could
  * serve it and the host was told (error op attachAudio kind <k> fatal 0). */
@@ -755,6 +761,12 @@ static void t_call(void)
     /* Counted RTP means a measuring backend (libwebrtc): audio flows both
      * ways, so the peer's level is known. */
     if (s.rtp_packets_received > 0) CHECK(s.audio_level_received >= 0);
+    CHECK(MEASURE_ABI17(&s));
+    /* A measuring backend has the round trip from the pair's STUN checks
+     * and RTCP's word on loss and jitter by now; one that counts nothing
+     * keeps none of them. */
+    if (s.rtp_packets_received > 0) CHECK(s.rtt_ms >= 0 && s.jitter_ms >= 0 && s.rtp_packets_lost >= 0);
+    else CHECK(s.rtt_ms == -1 && s.jitter_ms == -1 && s.rtp_packets_lost == -1);
     EQ(tacky_media_pc_stats(bp, &s, sizeof(s)), TACKY_MEDIA_OK);
     print_stats("B", &s);
     CHECK(s.connection_state == TACKY_MEDIA_CONN_CONNECTED && s.tracks >= 2 && s.video_receiver);
@@ -763,6 +775,10 @@ static void t_call(void)
     CHECK(COUNTED(s.rtp_packets_sent) && COUNTED(s.rtp_packets_received));
     CHECK(LEVEL(s.audio_level_sent) && LEVEL(s.audio_level_received));
     if (s.rtp_packets_received > 0) CHECK(s.audio_level_received >= 0);
+    CHECK(MEASURE_ABI17(&s));
+    /* B receives A's camera: a measuring backend has decoded frames of it. */
+    if (s.rtp_packets_received > 0)
+        CHECK(s.video_frames_received > 0 && s.video_width_received > 0 && s.video_height_received > 0);
     EQ(fatal_errors("call", from), 0);
     EQ(live_peers(A.b), 1);
     EQ(live_peers(B.b), 1);

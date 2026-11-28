@@ -50,7 +50,7 @@ namespace eval ::tacky::core::wire {
             data_state frame_state hangup hide history list local_candidate
             local_description media_failed media_state media_track reject
             set_devices set_hold set_mute set_screen_share set_video start
-            status
+            stats status
         }
         caps {
             server_features server_identities software_version time
@@ -404,6 +404,7 @@ namespace eval ::tacky::core::wire {
         calls/set_screen_share {acc enabled sid}
         calls/set_video {acc on sid}
         calls/start {acc to}
+        calls/stats {acc sid}
         calls/status {acc}
         caps/server_features {acc}
         caps/server_identities {acc}
@@ -1268,6 +1269,7 @@ namespace eval ::tacky::core::wire {
         calls/set_screen_share {acc jid}
         calls/set_video {acc jid}
         calls/start {acc jid to jid}
+        calls/stats {acc jid}
         calls/status {acc jid}
         caps/server_features {acc jid}
         caps/server_identities {acc jid}
