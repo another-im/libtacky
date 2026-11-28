@@ -106,6 +106,7 @@
         "size": {"type": "int|string", "doc": "The size in bytes; empty when unknown."},
         "thumb": {"type": "string", "doc": "A `data:` URI of the XEP-0264 thumbnail the host made from the file."},
         "thumb-height": {"type": "int", "doc": "The thumbnail's height in pixels."},
+        "thumb-png": {"type": "string", "doc": "Since 1.3.0. As `send_file`'s `thumb-png`."},
         "thumb-width": {"type": "int", "doc": "The thumbnail's width in pixels."},
         "url": {"type": "string", "doc": "An already uploaded file's URL, in place of path."},
         "width": {"type": "int", "doc": "The original's width in pixels (XEP-0446)."}
@@ -8855,6 +8856,7 @@
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from; the thread itself is refused (RFC 6121 §5.2.5, since 1.2.1)."},
             "thumb": {"type": "string", "required": false, "doc": "A `data:` URI of the XEP-0264 thumbnail the host made from the file, forwarded as given."},
             "thumb-height": {"type": "int", "required": false, "doc": "The host thumbnail's height in pixels."},
+            "thumb-png": {"type": "string", "required": false, "doc": "Since 1.3.0. A second, small thumbnail the host made from the file: a `data:image/png;base64` URI of at most 64 pixels on its long side and 8 KiB, for readers that draw only a PNG `data:` thumbnail (Dino 0.5). Wherever the share sends `thumb` (never where it sends none, as an aesgcm:// share in the clear), its XEP-0447 <file/> names this one first, inline with its own width and height, then `thumb`; kept on the row for a retry, never returned in Attachment. Anything else (another type, larger, not a PNG) is left out silently."},
             "thumb-width": {"type": "int", "required": false, "doc": "The host thumbnail's width in pixels."},
             "url": {"type": "string", "required": false, "doc": "An already uploaded file's URL, in place of -path."},
             "width": {"type": "int", "required": false, "doc": "The original's width in pixels, for a picture or a video (XEP-0446 <width/>); the host's to measure."}

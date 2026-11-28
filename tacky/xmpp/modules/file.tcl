@@ -3811,6 +3811,29 @@ proc thumb_data_parts {uri {outgoing 1}} {
     return [list $mime $b64]
 }
 
+# The small PNG thumbnail a host may give beside its own (`send_file`'s
+# `thumb-png`, since 1.3.0), as {base64 width height}, or {} when it is not
+# one: a `data:image/png;base64` URI of at most 8 KiB whose bytes start
+# with the PNG signature and an IHDR of at most 64 pixels on either side.
+# Dino 0.5 draws only a `data:image/png` thumbnail, the first it can read
+# (interop #66), so SfsNode names this one first; Tacky decodes no
+# picture to make it from the host's JPEG.
+proc thumb_png_parts {uri} {
+    if {![regexp {^data:image/png;base64,([A-Za-z0-9+/]+={0,2})$} $uri -> b64]} {
+        return {}
+    }
+    if {[string length $b64] > 10924} { return {} }
+    if {[catch {binary decode base64 -strict $b64} bytes]} { return {} }
+    if {[string length $bytes] < 24
+            || [string range $bytes 0 7] ne "\x89PNG\r\n\x1a\n"
+            || [string range $bytes 12 15] ne "IHDR"} {
+        return {}
+    }
+    binary scan [string range $bytes 16 23] IuIu w h
+    if {$w < 1 || $h < 1 || $w > 64 || $h > 64} { return {} }
+    return [list $b64 $w $h]
+}
+
 # A URL as a log line may show it: its scheme and host (and port), with
 # `/…` for whatever followed. An upload's GET URL, a gateway's media link
 # (a signed token valid for a year), a storage URL: their path is the

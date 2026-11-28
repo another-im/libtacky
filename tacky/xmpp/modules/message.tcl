@@ -6497,6 +6497,14 @@ tacky::type tacky_message {
             set v [dict get $share $key]
             if {[string is entier -strict $v] && $v > 0} { lappend dims $opt $v }
         }
+        # The host's small PNG (thumb_png, thumb_png_parts) first, wherever
+        # this share names a thumbnail at all: Dino 0.5 draws only a
+        # data:image/png one, the first it reads (interop #66). Never where
+        # no thumbnail goes (an aesgcm:// share in the clear has none).
+        set png {}
+        if {$cid ne ""} {
+            set png [thumb_png_parts [dict getdef $share thumb_png ""]]
+        }
         # `inline` is what a reader draws in place -- a picture, a voice or
         # video note -- and `attachment` a file it offers to save.
         set inline [expr {[dict get $share type] eq "image" \
@@ -6529,6 +6537,11 @@ tacky::type tacky_message {
                     j length -body $duration
                 }
                 if {$hash ne ""} { j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
+                if {[llength $png]} {
+                    lassign $png pngB64 pngW pngH
+                    j thumbnail -ns urn:xmpp:thumbs:1 -uri "data:image/png;base64,$pngB64" \
+                        -media-type image/png -width $pngW -height $pngH
+                }
                 if {$cid ne ""} {
                     j thumbnail -ns urn:xmpp:thumbs:1 -uri "cid:$cid" \
                         -media-type $tMime {*}$dims
@@ -7244,7 +7257,7 @@ tacky::type tacky_message {
     tackymethod send_file {args} {
         set args [$self RowArgs $args 0 -reply_to_id -reply_to_ts]
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
-            -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
+            -thumb "" -thumb-width 0 -thumb-height 0 -thumb-png "" -kind "" -duration 0 \
             -width 0 -height 0 -desc "" -caption "" -reply_to_ts "" -hash "" \
             -thread "" -thread_parent "" -silent 0 -at "" -mentions {} -caption_after {} \
             -animation 0}
@@ -7306,7 +7319,8 @@ tacky::type tacky_message {
         set att [ShareAttachment -path $opts(-path) -name $opts(-name) \
             -size $opts(-size) -mime $opts(-mime) -url $opts(-url) \
             -thumb $opts(-thumb) -thumb-width $opts(-thumb-width) \
-            -thumb-height $opts(-thumb-height) -kind $opts(-kind) -duration $opts(-duration) \
+            -thumb-height $opts(-thumb-height) -thumb-png $opts(-thumb-png) \
+            -kind $opts(-kind) -duration $opts(-duration) \
             -width $opts(-width) -height $opts(-height) -desc $opts(-desc)]
         if {$animation} { dict set att mime $animMime }
         if {[ValidSha256 $opts(-hash)]} { dict set att sha256 $opts(-hash) }
@@ -7573,7 +7587,7 @@ tacky::type tacky_message {
         foreach f $files h $hashes {
             set sargs {}
             foreach k {path url name size mime thumb thumb-width thumb-height \
-                    kind duration width height} {
+                    thumb-png kind duration width height} {
                 if {[dict exists $f $k]} { lappend sargs -$k [dict get $f $k] }
             }
             set att [ShareAttachment {*}$sargs]
@@ -18087,9 +18101,12 @@ proc MergeThumbnail {msgNode ms att} {
     if {![llength $thumbs]} { return $att }
     # A `cid:` whose bytes the stanza carries first, else an
     # inline `data:` picture of at most 16 KiB -- what anotherim-desktop
-    # sends, and only that -- else the first `cid:`, to fetch.
+    # sends, and only that; the largest of several, as a share of ours
+    # names a small PNG for Dino before its own (SfsNode) -- else the
+    # first `cid:`, to fetch.
     set pick ""
     set inline ""
+    set inlineLen 0
     foreach t $thumbs {
         set u [xsearch $t -get @uri]
         if {[string match "cid:*" $u]} {
@@ -18099,9 +18116,11 @@ proc MergeThumbnail {msgNode ms att} {
                 set inline ""
                 break
             }
-        } elseif {$inline eq "" && [regexp {^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$} $u -> dMime dData]
-                && [string length $dData] <= 21848} {
+        } elseif {[regexp {^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$} $u -> dMime dData]
+                && [string length $dData] <= 21848
+                && [string length $dData] > $inlineLen} {
             set inline [thumb_data_uri $dMime $dData]
+            set inlineLen [string length $dData]
             set inlineNode $t
         }
     }
@@ -18342,7 +18361,7 @@ proc search_match_ranges {text query} {
 # knows, the url standing in for anything it left out.
 proc ShareAttachment {args} {
     array set opts {-path "" -name "" -size "" -mime "" -url "" \
-        -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
+        -thumb "" -thumb-width 0 -thumb-height 0 -thumb-png "" -kind "" -duration 0 \
         -width 0 -height 0 -desc ""}
     array set opts $args
     # A thumbnail only ever comes from the caller: it is made from the file,
@@ -18353,6 +18372,9 @@ proc ShareAttachment {args} {
     set thumb [dict create thumb $opts(-thumb) \
         thumb_width $opts(-thumb-width) thumb_height $opts(-thumb-height) \
         kind $opts(-kind) duration $opts(-duration)]
+    # The host's small PNG beside it (since 1.3.0), kept on the row for a
+    # retry; SfsNode checks it (thumb_png_parts) and names it first.
+    if {$opts(-thumb-png) ne ""} { dict set thumb thumb_png $opts(-thumb-png) }
     # XEP-0446's other metadata: the pixels of the original (the host's to
     # say, as Tacky decodes no picture), a description, the file's date, and
     # the XEP-0447 id a later <sources/> names.

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `send_file` and `send_album`'s files take `thumb-png`: a second, small
+  thumbnail the host made, a `data:image/png` of at most 64 px a side and
+  8 KiB. Wherever the share sends a thumbnail (in the clear or inside the
+  OMEMO 2 or MLS envelope; never an aesgcm:// share in the clear), its
+  XEP-0447 metadata names that PNG first, then the JPEG ones as before:
+  Dino 0.5 draws only a PNG `data:` thumbnail, the first it reads
+  (interop#66). Our reader draws the largest inline thumbnail of several,
+  so the JPEG still wins here.
 - `push decrypt_envelope` names mod_apush's `mention`, `silent` and
   `quiet` flags in `PushEnvelope` and sends them as JSON booleans; they
   crossed as the string "true" before. `mention` marks a room's push that
