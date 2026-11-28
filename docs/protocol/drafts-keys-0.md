@@ -61,7 +61,11 @@ and `pubsub#max_items` = `max` (`privateOptions max`): whitelist,
 persistent, `send_last_published_item` never. Read with an `items` request
 on `<Ready>` (`OnReady`, before the lists that need it); changes arrive as
 PEP events (`OnKeysEvent`); a purge or delete event forgets every key, a
-retract forgets that device's.
+retract forgets that device's. Since 1.3.0, an own device OMEMO encrypts
+to (its identity in, trusted) with no key here has the node read again
+(`AskMissingKeys`): 5 s later, then 15 s and 45 s while it is still
+missing, at most three reads a connection, so a missed event does not
+leave that device out of every sealed item until the next `<Ready>`.
 
 ## 5. Processing
 
