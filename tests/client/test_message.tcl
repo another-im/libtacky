@@ -12774,6 +12774,139 @@ test message-catchup-peek-reaches-the-anchor-on-a-later-page {the peek's second 
             [msg_next_walk_after]
     } -result {2 {alice@example.com:1 bob@example.com:1 :2} 1 0 {2024-01-01T11:25:00Z s1}}
 
+# =============================================================================
+# The gap between the run's newest page and our initial presence (AskGap)
+# =============================================================================
+
+# Helper: the server reflects our initial presence to this session.
+proc msg_presence_back {} {
+    $::_client conn feed [j presence -from user@test.example.com/res -to user@test.example.com/res]
+}
+
+# Helper: the bodies alice's chat holds, oldest first.
+proc msg_alice_bodies {} {
+    lmap m [msg_store_latest alice@example.com 20] {dict get $m content body}
+}
+
+test message-catchup-gap-asked-once-our-presence-is-back {a peek that closes the gap is cut before the session is available at its bare JID: once the server reflects our initial presence the archive is asked after the page's last id, and a message it archived between the two (delivered neither live nor on the page) is stored inside the same run, its <CatchupDone> counting it} \
+    {*}$msg_common -body {
+        set ::tacky_message::GapCheck 1
+        msg_listen_done
+        set ts [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s0 alice@example.com 2024-01-01T09:00:00Z anchor}
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}}] true
+        # Settled only once the gap is asked: nothing for the account yet.
+        set before [list [msg_mam_query_count] $::_events]
+        msg_presence_back
+        set gap [msg_last_mam_iq]
+        set cursor [list [mam_iq_rsm $gap after] [mam_iq_has_rsm $gap before]]
+        set qid [xsearch $gap query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $gap [msg_peek_rows $qid {
+            {s2 alice@example.com 2024-01-01T11:02:00Z two}}] true
+        tacky unlisten peekdone
+        list $before $cursor [msg_mam_query_count] $::_events [msg_alice_bodies] \
+            [$::_client message walkComplete]
+    } -result {{1 alice@example.com:1} {s1 0} 2 {alice@example.com:1 alice@example.com:1 :2} {anchor one two} 1}
+
+test message-catchup-gap-asked-after-a-first-walk {a new account's first walk, its newest page cut before our presence is back, asks after that page's last id once it is} \
+    {*}$msg_common -body {
+        set ::tacky_message::GapCheck 1
+        msg_listen_done
+        msg_ready
+        set first [msg_last_mam_iq]
+        set qid [xsearch $first query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $first [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}}] true
+        set before [msg_mam_query_count]
+        msg_presence_back
+        set gap [msg_last_mam_iq]
+        set cursor [mam_iq_rsm $gap after]
+        set qid [xsearch $gap query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $gap [msg_peek_rows $qid {
+            {s2 alice@example.com 2024-01-01T11:02:00Z two}}] true
+        tacky unlisten peekdone
+        list $before $cursor [msg_mam_query_count] [msg_alice_bodies] [lindex $::_events end]
+    } -result {1 s1 2 {one two} :2}
+
+test message-catchup-gap-of-rows-already-in-stores-nothing-twice {the gap query's answer holding what the run stored and what came live since is filed as duplicates: each row once, the count only what was new} \
+    {*}$msg_common -body {
+        set ::tacky_message::GapCheck 1
+        msg_listen_done
+        set ts [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s0 alice@example.com 2024-01-01T09:00:00Z anchor}
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}}] true
+        msg_presence_back
+        # A message that came live after the presence, with the server's id.
+        $::_client conn feed [j message -type chat -from alice@example.com/phone \
+                -to user@test.example.com -id live1 {
+            j body -body two
+            j stanza-id -ns urn:xmpp:sid:0 -by user@test.example.com -id s2
+        }]
+        set gap [msg_last_mam_iq]
+        set qid [xsearch $gap query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $gap [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}
+            {s2 alice@example.com 2024-01-01T11:02:00Z two}}] true
+        tacky unlisten peekdone
+        list [msg_alice_bodies] [lindex $::_events end]
+    } -result {{anchor one two} :1}
+
+test message-catchup-gap-not-asked-on-a-resumed-stream {a resumed stream's session stayed available at the server: its run settles on its own page, with no gap query} \
+    {*}$msg_common -body {
+        set ::tacky_message::GapCheck 1
+        msg_listen_done
+        set ts [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        msg_presence_back
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s0 alice@example.com 2024-01-01T09:00:00Z anchor}}] true
+        msg_mam_finish [msg_last_mam_iq] {} true
+        set n [msg_mam_query_count]
+        set ::_events {}
+        msg_ready_resumed
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s0 alice@example.com 2024-01-01T09:00:00Z anchor}
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}}] true
+        tacky unlisten peekdone
+        list [expr {[msg_mam_query_count] - $n}] $::_events
+    } -result {1 {alice@example.com:1 :1}}
+
+test message-catchup-gap-asked-without-a-reflection-after-the-wait {a server that never reflects our presence still gets the gap query, GapWaitMs after the run's page} \
+    {*}$msg_common -body {
+        set ::tacky_message::GapCheck 1
+        set ::tacky_message::GapWaitMs 20
+        try {
+            set ts [ParseTimestamp 2024-01-01T09:00:00Z]
+            msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com server_id s0 body anchor]]
+            msg_ready
+            set peek [msg_last_mam_iq]
+            set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $peek [msg_peek_rows $qid {
+                {s0 alice@example.com 2024-01-01T09:00:00Z anchor}}] true
+            set before [msg_mam_query_count]
+            after 100 {set ::_gapwait 1}
+            vwait ::_gapwait
+            list $before [msg_mam_query_count] [mam_iq_rsm [msg_last_mam_iq] after]
+        } finally {
+            set ::tacky_message::GapWaitMs 5000
+        }
+    } -result {1 2 s0}
+
 test message-muc-catchup-forward-stops-on-a-repeating-last {a room's forward walk whose archive answers the same last id again settles short with the reason and the bracket after the room's newest} \
     {*}$msg_common -body {
         set room room@muc.example.com
