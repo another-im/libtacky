@@ -386,8 +386,12 @@ namespace eval ::test::file_int {
             # Each side until it lists the other's device (a fresh rig's
             # accounts publish theirs just after the connect).
             foreach {c peer other} [list $rc $JULIET $jc $jc $ROMEO $rc] {
-                set want [$other omemo device_id]
                 set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+                while {[set want [$other omemo device_id]] in {"" 0}} {
+                    if {[clock milliseconds] > $deadline} { error "$peer has no OMEMO device yet" }
+                    set t [namespace current]::tick
+                    set $t 0; after 300 [list set $t 1]; vwait $t
+                }
                 while 1 {
                     set var [namespace current]::prepped
                     set $var 0
