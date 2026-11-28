@@ -3834,6 +3834,23 @@ proc thumb_png_parts {uri} {
     return [list $b64 $w $h]
 }
 
+# The host's PNG (`thumb-png`) as the tiny thumbnail an encrypted share in
+# a chat without OMEMO or MLS carries (file_never_plain; since 1.3.0), as
+# thumb_png_parts gives it, or {}: a PNG thumb_png_parts takes, of at most
+# 32 pixels a side and 2048 decoded bytes. Such a message carries the
+# file's aesgcm:// key in the clear anyway, so a ~1 KB 32 px picture,
+# drawn blurred until the file is fetched, tells whoever reads it nothing
+# the key does not already give them; the JPEG thumbnail and the hash
+# stay out.
+proc thumb_tiny_parts {uri} {
+    set parts [thumb_png_parts $uri]
+    if {![llength $parts]} { return {} }
+    lassign $parts b64 w h
+    if {$w > 32 || $h > 32} { return {} }
+    if {[string length [binary decode base64 $b64]] > 2048} { return {} }
+    return $parts
+}
+
 # A URL as a log line may show it: its scheme and host (and port), with
 # `/…` for whatever followed. An upload's GET URL, a gateway's media link
 # (a signed token valid for a year), a storage URL: their path is the

@@ -275,6 +275,46 @@ namespace eval ::test::file_int {
                 [string match */np.png#* $aurl]
         } -result {1 {} -1 -1 ok 1 1}
 
+    # Since 1.3.0: such a share (file_never_plain, a chat without OMEMO)
+    # carries the host's tiny PNG (thumb-png, at most 32 px and 2 KiB) and
+    # the picture's size in a sourceless SIMS, never its JPEG or hash: the
+    # key is in the clear beside it. Juliet's row has the PNG as its
+    # thumbnail before anything is fetched.
+    test file-int-plain-chat-tiny-thumbnail \
+        {in a plain chat romeo's never_plain picture sent with thumb-png reaches juliet with the tiny PNG as att thumb and the picture's size, no JPEG, hash or XEP-0447 on the wire} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set tiny {data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAA3NCSVQICAjb4U/gAAAAIUlEQVQImWPU1m4IYWAI+c/AwhDCAAEsDKEMDAwMDP8ZAEhTBC+NgREaAAAAAElFTkSuQmCC}
+            set jpeg "data:image/jpeg;base64,[binary encode base64 [string repeat j 300]]"
+            set dir [file join [::tcltest::temporaryDirectory] file-int-tt-[pid]]
+            file mkdir $dir
+            set p [file join $dir tt.png]
+            set f [open $p wb]; puts -nonewline $f [string repeat "tiny thumb " 200]; close $f
+            set var [namespace current]::arrivedTT
+            set $var ""
+            set tag [tacky listen message <New> -acc $JULIET -jid $ROMEO [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+            }} $var]]
+            [tacky client $ROMEO] message send_file -chat $JULIET -path $p -mime image/png \
+                -thumb $jpeg -thumb-width 160 -thumb-height 90 -thumb-png $tiny \
+                -width 640 -height 480
+            wait_var $var $::test::file_int::TIMEOUT
+            tacky unlisten $tag
+            set m [set $var]
+            file delete -force $dir
+            set a [lindex [dict get $m content attachments] 0]
+            set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -id [row_id_of [tacky client $JULIET] $ROMEO [dict get $m timestamp]]]
+            list [string match aesgcm://* [dict get $a url]] \
+                [expr {[dict getdef $a thumb ""] eq $tiny}] \
+                [dict getdef $a thumb_width 0] [dict getdef $a thumb_height 0] \
+                [dict getdef $a width 0] [dict getdef $a height 0] \
+                [expr {[string first urn:xmpp:sims:1 $raw] >= 0}] \
+                [string first image/jpeg $raw] [string first urn:xmpp:hashes:2 $raw] \
+                [string first urn:xmpp:sfs:0 $raw] [string first urn:xmpp:bob $raw]
+        } -result {1 1 3 3 640 480 1 -1 -1 -1 -1}
+
     # Since 1.3.0-beta5: a composer's file put up the moment it is picked
     # (`message upload_file`), with no row and nothing sent, then sent by
     # its url once the user presses Send; the other side opens the same

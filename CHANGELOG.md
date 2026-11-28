@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A file `file_never_plain` uploads encrypted in a chat without OMEMO
+  or MLS now carries a tiny thumbnail: the host's `thumb-png` when it is
+  at most 32 px a side and 2 KiB (`thumb_tiny_parts`), inline in a
+  sourceless XEP-0385 SIMS with the picture's width and height, the
+  name, size and type beside it only as `legacy_file_metadata` allows.
+  The aesgcm:// key goes in the clear in that message anyway, so the
+  picture tells nobody anything new; never the JPEG thumbnail, the hash
+  or a source. Our reader draws it (blurred, the host's choice) until
+  the file is fetched; Dino keeps to the body as before.
 - A room message mentions us only when its sender marked it so
   (XEP-0372 reference, XEP-0513 mention) or it replies to a message of
   ours: our nick in the text no longer counts at all (the user's ruling
