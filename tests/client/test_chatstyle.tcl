@@ -83,6 +83,32 @@ proc cs_chats {node} {
     }
 }
 
+set NS_PUBLISH https://ns.another.im/style-publish/0
+
+# The publish flag's item as device $o opens it: its `on`, NONE for no item.
+proc cs_flag_sent {o} {
+    set item [::drafts_srv item $::acc $::NS_PUBLISH current]
+    if {$item eq ""} { return NONE }
+    xsearch [::tacky::core::xml::parse [::drafts_h::open $::NS_PUBLISH $item $o]] -get @on
+}
+
+proc cs_flag_ts {} { $::_client setting get -key chatsync_style_publish_ts }
+
+# The flag another own device $o sealed at $ts, as its PEP event.
+proc cs_flag_event {o ts on} {
+    set xml [::tacky::core::xml::write [j publish -ns $::NS_PUBLISH -on $on]]
+    ::drafts_h::event $::_client $::acc $::NS_PUBLISH current \
+        [::drafts_h::pteFromOther $::_client $o $::NS_PUBLISH current $ts $xml]
+}
+
+proc cs_flag_publishes {} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub publish -get @node] eq $::NS_PUBLISH} { incr n }
+    }
+    return $n
+}
+
 proc cs_from_other {o ts xml} {
     ::drafts_h::pteFromOther $::_client $o $::NS_STYLE current $ts $xml
 }
@@ -473,7 +499,7 @@ test chatstyle-account-label-synced {the label goes to the node on the default e
         list $sent $got [$::_client chats styles]
     } -result {{{{} label=Home}} {{jid {} accent #000 label Office} {jid bob@example.com wallpaper plain}} {}}
 
-test chatstyle-account-publish {the account's default keeps the publish flag beside its accent and background: 1 sets it, 0 or empty drops it, refused on a chat and when no boolean; only the flag goes to the node (no profile style is published)} \
+test chatstyle-account-publish {the account's default shows the publish flag beside its accent and background: 1 sets it, 0 or empty drops it, refused on a chat and when no boolean; the flag goes to its own node, not into the chat styles list, a flip alone sends no list, and no profile style is published} \
     {*}$cs_env -body {
         set other [cs_up]
         cs_roster alice@example.com
@@ -481,8 +507,12 @@ test chatstyle-account-publish {the account's default keeps the publish flag bes
         ::drafts_h::settle $acc
         set one [$::_client chats style]
         set sent [cs_chats [cs_opened $other]]
+        set flag [cs_flag_sent $other]
         set profile [cs_on_wire https://ns.another.im/profile-style/0]
+        $::_client conn clear
         $::_client chats set_style -publish 0
+        ::drafts_h::settle $acc
+        lappend flag [cs_flag_sent $other] [cs_publishes] [cs_flag_publishes]
         set two [$::_client chats style]
         $::_client chats set_style -publish 1
         $::_client chats set_style -publish ""
@@ -492,8 +522,102 @@ test chatstyle-account-publish {the account's default keeps the publish flag bes
             catch {$::_client chats set_style {*}$call} e
             lappend errs $e
         }
-        list $one $sent $profile $two $three $errs [$::_client chats style -jid alice@example.com]
-    } -result {{wallpaper plain color #f5a9d0 publish 1} {{{} wallpaper=plain color=#f5a9d0 publish=1}} 0 {wallpaper plain color #f5a9d0} {wallpaper plain color #f5a9d0} {{publish is the account's, not a chat's: give no -jid} {publish is 0 or 1, not "maybe"}} {}}
+        list $one $sent $flag $profile $two $three $errs [$::_client chats style -jid alice@example.com]
+    } -result {{wallpaper plain color #f5a9d0 publish 1} {{{} wallpaper=plain color=#f5a9d0}} {1 0 0 1} 0 {wallpaper plain color #f5a9d0} {wallpaper plain color #f5a9d0} {{publish is the account's, not a chat's: give no -jid} {publish is 0 or 1, not "maybe"}} {}}
+
+test chatstyle-publish-own-default {the flag on with no default style: the default shows publish alone, first in styles; clearing the default leaves the flag} \
+    {*}$cs_env -body {
+        cs_roster bob@example.com
+        $::_client chats set_style -jid bob@example.com -wallpaper plain
+        $::_client chats set_style -publish 1
+        set one [list [$::_client chats style] [$::_client chats styles]]
+        $::_client chats set_style -color #123
+        $::_client chats clear_style
+        list $one [$::_client chats style]
+    } -result {{{publish 1} {{jid {} publish 1} {jid bob@example.com wallpaper plain}}} {publish 1}}
+
+test chatstyle-publish-race-a {R15-4 scenario A: the flag turned on here stays on when an offline device's newer chat styles list (an unrelated edit, no flag) comes in, and its stale flag item (older, off) is ignored} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        cs_roster bob@example.com
+        $::_client chats set_style -publish 1
+        ::drafts_h::settle $acc
+        set t1 [cs_flag_ts]
+        $::_client conn clear
+        set ::_emitted {}
+        set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE {
+            j chat -jid bob@example.com -wallpaper none
+        }]]
+        cs_event [cs_from_other $other [expr {$t1 + 5000000}] $xml]
+        cs_flag_event $other [expr {$t1 - 5000000}] 0
+        ::drafts_h::settle $acc
+        list [$::_client chats style] [$::_client chats style -jid bob@example.com] \
+            [expr {[cs_flag_ts] == $t1}] [cs_flag_publishes] [cs_publishes]
+    } -result {{publish 1} {wallpaper none} 1 0 0}
+
+test chatstyle-publish-race-b {R15-4 scenario B: the flag turned off here stays off when a stale device's newer list still carrying publish='1' comes in, and its stale flag item (older, on) is ignored} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        cs_roster bob@example.com
+        $::_client chats set_style -publish 1
+        $::_client chats set_style -publish 0
+        ::drafts_h::settle $acc
+        set t1 [cs_flag_ts]
+        set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE {
+            j chat -jid bob@example.com -accent #000
+            j chat -color #123 -publish 1
+        }]]
+        cs_event [cs_from_other $other [expr {$t1 + 5000000}] $xml]
+        cs_flag_event $other [expr {$t1 - 1}] 1
+        ::drafts_h::settle $acc
+        list [$::_client chats style] [expr {[cs_flag_ts] == $t1}] [cs_flag_sent $other]
+    } -result {{color #123} 1 0}
+
+test chatstyle-publish-newer-flag {a newer flag from another own device is taken with its stamp and says the styles again (<ChatStyles>); the same flag again says nothing; nothing goes back up} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        $::_client chats set_style -color #123
+        ::drafts_h::settle $acc
+        $::_client conn clear
+        set ::_emitted {}
+        set ts [expr {[tacky::clock microseconds] + 5000000}]
+        cs_flag_event $other $ts 1
+        ::drafts_h::settle $acc
+        set one [list [$::_client chats style] [expr {[cs_flag_ts] == $ts}] [cs_told]]
+        cs_flag_event $other [expr {$ts + 1}] 1
+        cs_flag_event $other [expr {$ts + 2}] 0
+        ::drafts_h::settle $acc
+        list $one [$::_client chats style] [llength [cs_told]] [cs_flag_publishes] [cs_publishes]
+    } -result {{{color #123 publish 1} 1 {{{jid {} color #123 publish 1}}}} {color #123} 2 0 0}
+
+test chatstyle-publish-migrated-from-list {a dev build's list with publish='1' on the default, while no flag of its own is here: taken once as the flag, with a stamp older than any explicit flip, which goes up to its own node; an explicit flag then wins, and a later list's publish='1' moves nothing} \
+    {*}$cs_env -body {
+        set other [cs_up]
+        $::_client conn clear
+        set ts [expr {[tacky::clock microseconds] + 5000000}]
+        set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE { j chat -color #123 -publish 1 }]]
+        cs_event [cs_from_other $other $ts $xml]
+        ::drafts_h::settle $acc
+        set one [list [$::_client chats style] [cs_flag_ts] [cs_flag_sent $other]]
+        cs_flag_event $other 2 0
+        ::drafts_h::settle $acc
+        set xml [::tacky::core::xml::write [j styles -ns $NS_STYLE { j chat -color #456 -publish 1 }]]
+        cs_event [cs_from_other $other [expr {$ts + 1}] $xml]
+        ::drafts_h::settle $acc
+        list $one [$::_client chats style] [cs_flag_ts]
+    } -result {{{color #123 publish 1} 1 1} {color #456} 2}
+
+test chatstyle-publish-migrated-from-store {a store whose default entry still holds publish (a dev build's): read once as the flag with the old stamp, the entry no longer carrying it and its list's stamp kept; a flag already kept is not overwritten} \
+    {*}$cs_env -body {
+        $::_client setting set -key chatsync_styles -value [dict create "" {color #123 publish 1} bob@example.com {wallpaper plain}]
+        $::_client setting set -key chatsync_styles_ts -value 42
+        $::_client chatsync Load
+        set one [list [$::_client chats style] [$::_client setting get -key chatsync_styles] [cs_flag_ts] [cs_ts]]
+        $::_client chats set_style -publish 0
+        $::_client setting set -key chatsync_styles -value [dict create "" {publish 1}]
+        $::_client chatsync Load
+        list $one [$::_client chats style] [$::_client setting get -key chatsync_styles]
+    } -result {{{color #123 publish 1} {{} {color #123} bob@example.com {wallpaper plain}} 1 42} {} {}}
 
 test chatstyle-account-background-picture {the account's default takes a picture as a chat does: its background, up encrypted to the personal storage, the url in the default entry} \
     {*}$cs_env -body {

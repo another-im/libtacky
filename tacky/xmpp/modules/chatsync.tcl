@@ -108,10 +108,13 @@
 #                  height='H' hash='sha-256:BASE64'/>
 #         </chat>...
 #         <chat jid='J' look='theirs|default|own'/>  (a chat only)
-#         <chat wallpaper='pattern' color='#c9a0dc' label='Work' publish='1'/>
+#         <chat wallpaper='pattern' color='#c9a0dc' label='Work'/>
 #                                          (no jid: the account's default;
-#                                          color, label, publish only there)
+#                                          color, label only there)
 #       </styles>
+#     A list of 1.3.0-rc7 dev builds may still carry publish='1' on the
+#     default: read once as the flag below while its own item is absent,
+#     never written again.
 #     The picture's bytes are never in the item: encrypted as an OMEMO
 #     media share is (a fresh AES-256-GCM key) and put on the account's
 #     personal storage (file upload -personal 1, storage-0.md), the key
@@ -119,6 +122,15 @@
 #     the file store, checks it against `hash`, and only from a host of
 #     the storage service's domain, the upload service's or the account's
 #     (storage-0.md §6, file KeepHostOk).
+#
+#   https://ns.another.im/style-publish/0  (since 1.3.0; docs/protocol/style-publish-0.md)
+#     one item, id `current`: whether the host publishes the account's
+#     accent and background to contacts (`set_style -publish`), a synced
+#     list of pte_seal's of its own, with its own stamp, so only an
+#     explicit flip moves it (an edit of the chat styles never does):
+#       <publish xmlns='https://ns.another.im/style-publish/0' on='0|1'/>
+#     Kept in the settings chatsync_style_publish (0|1, unset before the
+#     first choice) and chatsync_style_publish_ts.
 #
 # All three nodes are published XEP-0223 style (access_model whitelist,
 # persist_items true) so only the account's own devices read them, all three
@@ -151,7 +163,8 @@
 #       ?-dim D? ?-blur B? ?-image PATH?   (no -jid: the account's default)
 #       ?-color C? ?-label L? ?-publish 0|1?  (the default only: the
 #       account's accent and its name among our accounts, and whether the
-#       host publishes the accent and background; never published here)
+#       host publishes the accent and background, a flag synced as its own
+#       item (style-publish/0); never published here)
 #       ?-look theirs|default|own|""?  (a chat only: which look it takes)
 #   tacky chatsync ClearStyle -acc A ?-jid J?
 #   tacky chatsync Style -acc A ?-jid J?   -> the chat's style, {} for none
@@ -271,6 +284,16 @@ tacky::type tacky_chatsync {
     # chat jid ("" the account default) -> {wallpaper W accent A dim D blur
     # B image {url type size width height hash}}, each key only when set.
     variable Styles {}
+
+    # -- the publish flag (https://ns.another.im/style-publish/0) --
+    typevariable NS_PUBLISH https://ns.another.im/style-publish/0
+    typevariable PUBLISH_KEY chatsync_style_publish
+    typevariable PUBLISH_TS_KEY chatsync_style_publish_ts
+    # The stamp a flag taken over from a chat styles list gets (Load,
+    # ApplyStylesItem): older than any explicit flip, which wins over it.
+    typevariable PUBLISH_MOVED_TS 1
+    # 1 when the host publishes the account's appearance, else 0.
+    variable Publish 0
     # chat jid -> the number of the picture upload under way for it: an
     # upload whose number is no longer here (a later set_style, a clear)
     # puts nothing on the style when it ends.
@@ -311,6 +334,11 @@ tacky::type tacky_chatsync {
         $client pte_seal sync chatstyle -node $NS_STYLE -what "chat styles" \
             -list "a chat styles list" -signer verified -stamp [mymethod stylesTs] \
             -snapshot [mymethod StylesItem] -apply [mymethod ApplyStylesItem]
+        # The publish flag: its own list, so the newest explicit flip wins
+        # whatever the chat styles list did meanwhile.
+        $client pte_seal sync style-publish -node $NS_PUBLISH -what "appearance publish flags" \
+            -list "an appearance publish flag" -signer verified -stamp [mymethod publishTs] \
+            -snapshot [mymethod PublishItem] -apply [mymethod ApplyPublishItem]
         $self Load
     }
 
@@ -337,6 +365,7 @@ tacky::type tacky_chatsync {
         set Styles {}
         set raw [$client setting get -key $STYLES_KEY]
         if {$raw ne "" && ![catch {dict size $raw}]} { set Styles $raw }
+        $self LoadPublish
         set Stamps {}
         dict for {node key} $STAMP_KEYS {
             set raw [$client setting get -key $key]
@@ -1293,6 +1322,7 @@ tacky::type tacky_chatsync {
         set ecb [tacky_onerror $client chats set_style $cmd [dict getdef $args -onerror ""]]
         set jid [StyleJid $args]
         set style [dict getdef $Styles $jid {}]
+        set publish ""
         set path [dict getdef $args -image ""]
         set wallpaper ""
         if {[dict exists $args -wallpaper]} {
@@ -1367,7 +1397,7 @@ tacky::type tacky_chatsync {
             if {![string is boolean -strict $v]} {
                 error "publish is 0 or 1, not \"[dict get $args -publish]\""
             }
-            if {$v} { dict set style publish 1 } else { dict unset style publish }
+            set publish [expr {$v ? 1 : 0}]
         }
         # Which look the chat is drawn in (a chat only): the contact's
         # published one, the account's default, or this entry's own.
@@ -1397,6 +1427,7 @@ tacky::type tacky_chatsync {
         set new $Styles
         if {[dict size $style]} { dict set new $jid $style } else { dict unset new $jid }
         $self CheckBounds $new $jid
+        if {$publish ne ""} { $self SetPublish $publish }
         $self SetStyles $new [list $jid]
         if {$path ne ""} {
             $self StartImage $jid $info $path $cmd $ecb
@@ -1422,8 +1453,17 @@ tacky::type tacky_chatsync {
     # for none.
     method Style {args} {
         set jid [StyleJid $args]
-        set out [expr {[dict exists $Styles $jid] ? [$self StyleView [dict get $Styles $jid]] : {}}]
+        set entry [$self Entry $jid]
+        set out [expr {[dict size $entry] ? [$self StyleView $entry] : {}}]
         return [Reply [dict getdef $args -command ""] $out]
+    }
+
+    # The entry of $jid as a host sees it: the default's with the publish
+    # flag (its own item) when on.
+    method Entry {jid} {
+        set entry [dict getdef $Styles $jid {}]
+        if {$jid eq "" && $Publish} { dict set entry publish 1 }
+        return $entry
     }
 
     # styles: every style, the account's default (jid "") first, then by
@@ -1434,8 +1474,10 @@ tacky::type tacky_chatsync {
 
     method StylesView {} {
         set out {}
-        foreach jid [lsort [dict keys $Styles]] {
-            lappend out [dict merge [dict create jid $jid] [$self StyleView [dict get $Styles $jid]]]
+        set jids [dict keys $Styles]
+        if {$Publish} { lappend jids "" }
+        foreach jid [lsort -unique $jids] {
+            lappend out [dict merge [dict create jid $jid] [$self StyleView [$self Entry $jid]]]
         }
         return $out
     }
@@ -1586,7 +1628,7 @@ tacky::type tacky_chatsync {
                 set style [dict get $styles $jid]
                 set attrs {}
                 if {$jid ne ""} { lappend attrs -jid $jid }
-                foreach k {wallpaper accent dim blur color label publish look} {
+                foreach k {wallpaper accent dim blur color label look} {
                     if {[dict exists $style $k]} { lappend attrs -$k [dict get $style $k] }
                 }
                 if {[dict exists $style image]} {
@@ -1615,6 +1657,7 @@ tacky::type tacky_chatsync {
             error "not a list of $NS_STYLE"
         }
         set remote {}
+        set legacyPublish 0
         xsearch $node chat -script chatNode {
             set jid [xsearch $chatNode -get @jid]
             if {$jid ne "" && [dict size [dict remove $remote ""]] >= $MAX_STYLES} continue
@@ -1630,6 +1673,9 @@ tacky::type tacky_chatsync {
                 }
             } else {
                 dict unset style look
+                # A dev build's flag on the list: its own item's now.
+                if {[dict exists $style publish]} { set legacyPublish 1 }
+                dict unset style publish
             }
             if {[dict size $style]} { dict set remote $jid $style }
         }
@@ -1641,11 +1687,82 @@ tacky::type tacky_chatsync {
         set Styles $remote
         $client setting set -key $STYLES_KEY -value $Styles
         $client setting set -key $STYLES_TS_KEY -value $ts
+        # Read once as the flag while its own item is absent here (neither
+        # chosen nor read): the list's later edits never move it.
+        if {$legacyPublish && [$self publishTs] == 0} {
+            $self KeepPublish 1 $PUBLISH_MOVED_TS
+            catch {$client pte_seal publish style-publish}
+        }
         foreach jid [lsort -unique [concat [dict keys $before] [dict keys $remote]]] {
             if {[dict getdef $before $jid {}] ne [dict getdef $remote $jid {}]} { $self EmitRow $jid }
         }
         $client emit chats <ChatStyles> -styles [$self StylesView]
         $self FetchMissing
+        return 0
+    }
+
+    # -- the publish flag ------------------------------------------------
+
+    # The flag and its stamp from the settings. A store of a 1.3.0-rc7 dev
+    # build kept it on the default entry: taken from there once, while no
+    # flag of its own is kept, with a stamp older than any explicit flip,
+    # and the entry no longer carries it (its list's stamp unchanged: the
+    # next edit sends the list without it).
+    method LoadPublish {} {
+        set raw [$client setting get -key $PUBLISH_KEY]
+        set Publish [expr {$raw eq "1" ? 1 : 0}]
+        if {![dict exists $Styles ""] || ![dict exists [dict get $Styles ""] publish]} return
+        set entry [dict get $Styles ""]
+        if {$raw ni {0 1} && [dict get $entry publish] in {1 true}} {
+            $self KeepPublish 1 $PUBLISH_MOVED_TS
+        }
+        dict unset entry publish
+        if {[dict size $entry]} { dict set Styles "" $entry } else { dict unset Styles "" }
+        $client setting set -key $STYLES_KEY -value $Styles
+    }
+
+    # The flag's stamp, 0 for none (never chosen, never read).
+    method publishTs {} {
+        set ts [$client setting get -key $PUBLISH_TS_KEY]
+        expr {[string is entier -strict $ts] && $ts > 0 ? $ts : 0}
+    }
+
+    method KeepPublish {on ts} {
+        set Publish $on
+        $client setting set -key $PUBLISH_KEY -value $on
+        $client setting set -key $PUBLISH_TS_KEY -value $ts
+    }
+
+    # An explicit choice here (set_style -publish): stamped past both the
+    # clock and the flag's stamp, the same value again included, and
+    # published.
+    method SetPublish {on} {
+        set ts [$self publishTs]
+        set now [tacky::clock microseconds]
+        $self KeepPublish $on [expr {$now > $ts ? $now : $ts + 1}]
+        catch {$client pte_seal publish style-publish}
+    }
+
+    # {ts xml}: what goes to the node.
+    method PublishItem {} {
+        list [$self publishTs] [::tacky::core::xml::write [j publish -ns $NS_PUBLISH -on $Publish]]
+    }
+
+    # A newer flag from another device of ours (pte_seal checked its seal,
+    # signer and stamp): taken with its stamp, and the styles said again
+    # (chats <ChatStyles>) when it moved; an error for XML that is no flag.
+    method ApplyPublishItem {ts xml from} {
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "publish" || [dict get $node ns] ne $NS_PUBLISH} {
+            error "not a flag of $NS_PUBLISH"
+        }
+        set v [xsearch $node -get @on]
+        if {$v ni {0 1 true false}} { error "not a flag of $NS_PUBLISH" }
+        if {![string is entier -strict $ts] || $ts <= [$self publishTs]} { return 0 }
+        set on [expr {$v in {1 true} ? 1 : 0}]
+        set was $Publish
+        $self KeepPublish $on $ts
+        if {$on != $was} { $client emit chats <ChatStyles> -styles [$self StylesView] }
         return 0
     }
 

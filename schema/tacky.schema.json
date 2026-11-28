@@ -389,7 +389,7 @@
         "jid": {"type": "string", "doc": "In `chats styles` and <ChatStyles> only: the chat, empty for the account's default."},
         "label": {"type": "string", "doc": "Since 1.3.0-rc6. The account's default only: the account's name among the user's accounts, what the host shows where it tells them apart in place of its own derivation; at most 64 characters, one line."},
         "look": {"type": "string", "doc": "Since 1.3.0-rc7. A chat only: which look the host draws the chat in, `theirs` (the contact's published profile style; one-to-one chats only), `default` (the account's) or `own` (this entry's wallpaper and accent). Absent: `own` when the entry has a wallpaper, accent, dim or blur, else `theirs` when the contact publishes a profile style, else `default` (chatstyle-0.md §3). An entry holding only `look` is an entry all the same."},
-        "publish": {"type": "bool", "doc": "Since 1.3.0-rc7. The account's default only, present when on: the host publishes the account's accent (`color`) and background (`wallpaper`, `image`) as its public profile style (`profilestyle publish`) and withdraws it (`profilestyle withdraw`) when it goes off. A flag synced among the account's devices; libtacky publishes nothing for it."},
+        "publish": {"type": "bool", "doc": "Since 1.3.0-rc7. The account's default only, present when on: the host publishes the account's accent (`color`) and background (`wallpaper`, `image`) as its public profile style (`profilestyle publish`) and withdraws it (`profilestyle withdraw`) when it goes off. A flag synced among the account's devices; since 1.3.0-rc7 on its own sealed node https://ns.another.im/style-publish/0 with its own stamp (docs/protocol/style-publish-0.md), so the newest explicit flip wins and no chat styles edit moves it; with no default style the default shows `publish` alone. libtacky publishes nothing for it."},
         "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` or `none`. On the account's default: the account's background."}
       }
     },
@@ -5382,7 +5382,7 @@
       "methods": {
         "clear_style": {
           "kind": "request",
-          "doc": "Take a chat's style away, or the account's default with no `jid`; the chat's row is said again without `style`. Synced as `set_style` is. A picture on the storage stays there. Clearing a chat with no style changes nothing.",
+          "doc": "Take a chat's style away, or the account's default with no `jid` (the publish flag stays: it is its own item); the chat's row is said again without `style`. Synced as `set_style` is. A picture on the storage stays there. Clearing a chat with no style changes nothing.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5498,7 +5498,7 @@
             "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
             "label": {"type": "string", "doc": "Since 1.3.0-rc6. The account's default only (no `jid`): the account's name among the user's accounts (how they are told apart), at most 64 characters; control characters and runs of white space become one space, and empty drops it. Never published to contacts; refused on a chat."},
             "look": {"type": "string", "doc": "Since 1.3.0-rc7. A chat only (`jid` given): `theirs`, `default` or `own`, which look the host draws the chat in; empty drops it. `theirs` is refused on a room (`?join`) and a room's private chat (`/nick`); refused on the account's default."},
-            "publish": {"type": "bool|string", "doc": "Since 1.3.0-rc7. The account's default only (no `jid`): 1 when the host is to publish the account's accent and background to contacts (profile-style-0), 0 or empty drops it. Only the flag is set and synced: libtacky publishes nothing. Refused on a chat."},
+            "publish": {"type": "bool|string", "doc": "Since 1.3.0-rc7. The account's default only (no `jid`): 1 when the host is to publish the account's accent and background to contacts (profile-style-0), 0 or empty turns it off. Only the flag is set and synced, on its own node https://ns.another.im/style-publish/0 (since 1.3.0-rc7; docs/protocol/style-publish-0.md), stamped anew even when the value is the same: an explicit choice, which wins over any older one. A call with only `publish` sends no chat styles list, and libtacky publishes no profile style. Refused on a chat."},
             "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
           },
           "reply": "ChatStyle",
@@ -5592,7 +5592,7 @@
       },
       "events": {
         "ChatStyles": {
-          "doc": "The chat styles changed from elsewhere: a newer list from another of our devices was applied, or a picture a style names was fetched (its `image` now has `path`). Every style, as `chats styles` answers; each changed chat's row is said again too.",
+          "doc": "The chat styles changed from elsewhere: a newer list from another of our devices was applied, the publish flag moved by another device's newer flag (since 1.3.0-rc7), or a picture a style names was fetched (its `image` now has `path`). Every style, as `chats styles` answers; each changed chat's row is said again too.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
