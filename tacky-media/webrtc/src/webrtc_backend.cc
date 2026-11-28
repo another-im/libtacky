@@ -1482,6 +1482,13 @@ int tacky_media_set_video_device(tacky_media_pc* pc, const char* id) {
 // by name; libtacky 1.3.0): ScreenCast.Start's parent_window, `wayland:`
 // or `x11:` and a handle of printable ASCII, or "" for none. Kept for the
 // next screen the process asks for: one screen is shared by every pc.
+int tacky_media_restart_ice(tacky_media_pc* pc) {
+    return OnPc(pc, [&](Peer* peer) {
+        peer->pc()->RestartIce();
+        return TACKY_MEDIA_OK;
+    });
+}
+
 int tacky_media_set_screen_parent(tacky_media_pc* pc, const char* parent_window) {
     std::string parent = parent_window != nullptr ? parent_window : "";
     if (parent.size() > 256) return TACKY_MEDIA_E_INVALID;

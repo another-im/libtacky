@@ -133,7 +133,7 @@ test tackymedia-commands {the binding's commands, one per call of the header} -b
     set-audio-device set-audio-volume attach-video-sender attach-video-receiver
     set-video-enabled set-video-device open-preview close-preview stats
     test-camera test-screen test-streams set-frame-transform set-codec-preference
-    set-screen-parent
+    set-screen-parent restart-ice
 }]
 
 # -- the backend ------------------------------------------------------------
@@ -160,15 +160,15 @@ test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -
     set h [rtc open -command ev]
 } -body {
     rtc capabilities $h
-} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0 screenCapture 0 multiReceive 0 recvonlyOffer 0 sendonly 0 frameTransform 0}
+} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0 screenCapture 0 multiReceive 0 recvonlyOffer 0 sendonly 0 frameTransform 0 restartIce 0}
 
-test tackymedia-capabilities-older-minor {an ABI 1.1 library: the flags 1.1 defines, by its names, and no later one asked for} -constraints oldabi -setup {
+test tackymedia-capabilities-older-minor {an ABI 1.1 library: the flags 1.1 defines, by its names, and no later one asked for; restartIce, no flag, 0} -constraints oldabi -setup {
     set h [rtc open -lib $OLDABI -command ev]
 } -body {
     # (status's abi is what the library's status says: testnull's own.)
     list [dict size [rtc capabilities $h]] [dict exists [rtc capabilities $h] dataBackpressure] \
-        [dict get [rtc capabilities $h] preview]
-} -cleanup { rtc close $h } -result {14 0 0}
+        [dict get [rtc capabilities $h] preview] [dict get [rtc capabilities $h] restartIce]
+} -cleanup { rtc close $h } -result {15 0 0 0}
 
 test tackymedia-sanitize-sdp {-sanitize-sdp 1: the implementation strips, so the caller need not} -setup {
     set h [rtc open -command ev -sanitize-sdp 1]
@@ -839,6 +839,33 @@ test tackymedia-capabilities-webrtc {libtackymedia_webrtc declares ABI 1.6's fla
     list [dict get [rtc status $h] abi] [dict get $c multiReceive] [dict get $c recvonlyOffer] \
         [dict get $c sendonly] [dict get $c frameTransform]
 } -cleanup { rtc close $h } -result {1.6 1 1 1 1}
+
+test tackymedia-restart-ice-webrtc {libtackymedia_webrtc restarts ICE (tacky_media_restart_ice): restartIce 1, and an offer after restart-ice is under new credentials} -constraints webrtcLib -setup {
+    set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+    reset
+    set h [rtc open -command relay -lib $::WEBRTC]
+    rtc create-peer $h a -role offerer
+} -body {
+    rtc add-track $h a mic -kind audio
+    rtc set-local-description $h a
+    waitFor {[llength [events a localDescription]] >= 1}
+    set first [dict get [lindex [events a localDescription] 0] sdp]
+    rtc restart-ice $h a
+    rtc set-local-description $h a -type offer
+    waitFor {[llength [events a localDescription]] >= 2}
+    set second [dict get [lindex [events a localDescription] 1] sdp]
+    regexp {a=ice-ufrag:(\S+)} $first -> u1
+    regexp {a=ice-ufrag:(\S+)} $second -> u2
+    list [dict get [rtc capabilities $h] restartIce] [expr {$u1 ne $u2}]
+} -cleanup { rtc close $h; unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) } -result {1 1}
+
+test tackymedia-restart-ice-libtackymedia {libtackymedia has no ICE restart: restartIce 0, restart-ice UNSUPPORTED by name} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    list [dict get [rtc capabilities $h] restartIce] [catch {rtc restart-ice $h p} e] $e \
+        [lindex $::errorCode 3]
+} -cleanup { rtc close $h } -result {0 1 {restart-ice: the implementation has no ICE restart} UNSUPPORTED}
 
 # -- the test hooks -------------------------------------------------------------
 
