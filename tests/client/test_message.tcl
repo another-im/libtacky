@@ -2296,7 +2296,7 @@ test message-room-archive-holds-only-the-room \
                 [mam_result id r1 from alice@example.com/phone type chat body "from alice"] \
                 [mam_result id r2 from other@muc.example.com/eve type groupchat body "from another room"] \
                 [mam_result id r3 from room@muc.example.com/bob type groupchat body "the room's own"]]]
-            $::_client message CatchupPage $page room@muc.example.com?join
+            tacky_room_page room@muc.example.com [dict get $page messages]
         } finally {
             mock_trace remove ::tacky_omemo decryptForwarded enter $probe
         }
@@ -2320,8 +2320,8 @@ test message-room-archive-our-nick-is-not-us \
             j body -body forged
             j replace -ns urn:xmpp:message-correct:0 -id mine-1
         }]
-        $::_client message CatchupPage [dict create complete 1 messages \
-            [list [mam_result_with s-eve 2024-01-01T00:00:00Z $fix]]] room@muc.example.com?join
+        tacky_room_page room@muc.example.com \
+            [list [mam_result_with s-eve 2024-01-01T00:00:00Z $fix]]
         lmap m [msg_store_latest room@muc.example.com?join] {
             list [dict get $m content body] [dict get $m own_id]
         }

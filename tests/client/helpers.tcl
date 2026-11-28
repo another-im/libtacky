@@ -625,3 +625,41 @@ proc tacky_catchup_walk {pages} {
         tacky_mam_answer $iq $page [expr {$page eq [lindex $pages end] ? "true" : "false"}]
     }
 }
+
+# The room $room's archive answering its latest query, unanswered, with
+# $results, complete: the page the room's catch-up asked at its join (its
+# peek, or a first join's one page). The session comes up and the room is
+# joined (our self-presence fed back) first when they are not.
+proc tacky_room_page {room results} {
+    if {[$::_client conn connected_since] == 0} {
+        if {[$::_client conn cget -bound-jid] eq ""} {
+            $::_client conn configure -bound-jid $::acc/res
+        }
+        $::_client conn fire_ready 0
+    }
+    set iq [tacky_room_query $room]
+    if {$iq eq "" || [tacky_mam_answered $iq]} {
+        $::_client muc join -jid $room -nick me
+        $::_client conn feed [j presence -from $room/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 110
+            }
+        }]
+        update
+        set iq [tacky_room_query $room]
+    }
+    if {$iq eq "" || [tacky_mam_answered $iq]} { error "tacky_room_page: $room asked its archive nothing" }
+    tacky_mam_answer $iq $results true
+}
+
+# The latest MAM query written to $room, "" when none.
+proc tacky_room_query {room} {
+    set found ""
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq $room} {
+            set found $st
+        }
+    }
+    return $found
+}

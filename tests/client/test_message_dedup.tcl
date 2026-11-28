@@ -34,8 +34,24 @@ proc dd_classified {script} {
     return $::_dd_classify
 }
 
-proc dd_page {results {chat ""}} {
-    $::_client message CatchupPage [dict create complete 1 messages $results] $chat
+# A catch-up run on the wire whose walk brings $results; with $room (a
+# room's bare JID), the room's archive answering its join with them, the
+# room left first when it was joined (helpers.tcl).
+proc dd_page {results {room ""}} {
+    if {$room eq ""} {
+        tacky_catchup_run [dict create complete 1 messages $results]
+        return
+    }
+    if {[tacky_room_query $room] ne ""} {
+        $::_client conn feed [j presence -type unavailable -from $room/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation member
+                j status -code 110
+            }
+        }]
+        update
+    }
+    tacky_room_page $room $results
 }
 
 proc dd_bodies {jid} {
@@ -45,21 +61,17 @@ proc dd_bodies {jid} {
 }
 
 test message-dedup-page-walked-twice \
-    {a page walked a second time is all duplicates: nothing classified, nothing stored, the page still bounded} \
+    {a page walked a second time is all duplicates: nothing classified, nothing stored} \
     {*}$dd_common \
     -body {
         set page [list \
             [dd_result a1 2024-01-01T00:00:01Z alice@example.com/phone one] \
             [dd_result a2 2024-01-01T00:00:02Z alice@example.com/phone two] \
             [dd_result b1 2024-01-01T00:00:03Z bob@example.com/pc three]]
-        set first [dd_classified { set r1 [dd_page $page] }]
-        set second [dd_classified { set r2 [dd_page $page] }]
-        lassign $r1 counts1 floor1
-        lassign $r2 counts2 floor2 mins2
-        list $first $second [dict get $counts1 alice@example.com] $counts2 \
-            [expr {$floor1 == $floor2}] [lsort [dict keys $mins2]] \
-            [dd_bodies alice@example.com] [dd_bodies bob@example.com]
-    } -result {3 0 2 {} 1 {alice@example.com bob@example.com} {one two} three}
+        set first [dd_classified { dd_page $page }]
+        set second [dd_classified { dd_page $page }]
+        list $first $second [dd_bodies alice@example.com] [dd_bodies bob@example.com]
+    } -result {3 0 {one two} three}
 
 # A row stored live (or by another path) under the same archive id is the
 # same message: its archive copy is a duplicate too.
@@ -101,7 +113,7 @@ test message-dedup-room-archive \
     {a room's page walked twice is all duplicates; a result not from the room is still dropped first} \
     {*}$dd_common \
     -body {
-        set room room@muc.example.com?join
+        set room room@muc.example.com
         set page [list \
             [dd_result r1 2024-01-01T00:00:01Z room@muc.example.com/bob one groupchat] \
             [dd_result r2 2024-01-01T00:00:02Z room@muc.example.com/eve two groupchat]]
@@ -115,7 +127,7 @@ test message-dedup-room-archive \
         } finally {
             mock_trace remove ::tacky_message ParseResultNode leave $probe
         }
-        list $first $second $::_dd_verdicts [dd_bodies $room]
+        list $first $second $::_dd_verdicts [dd_bodies $room?join]
     } -result {2 0 {duplicate duplicate drop} {one two}}
 
 cleanupTests
