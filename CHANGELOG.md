@@ -53,6 +53,12 @@
   the JoinResponse. It was dropped as a key for a call we are not in, and
   since nobody sends it again that member stayed missing for the whole
   call (the host's "Waiting for keys", the other side encrypted).
+  And a device that leaves a voice call and joins it again takes its old
+  leaf's place under the same credential and signature key, so the leaves
+  read the same before and after its external commit: the members took it
+  for no change and sent it no key, and it stayed at "Waiting for keys"
+  after every rejoin. An external commit is now always one added for the
+  voice keys (mlschannel GroupChanged).
 - MUX voice channels (lane IS-E, interop #57): `muxvoice set_deafen`
   mutes too, as mux-voice-0's `<self-mute/><self-deaf/>` has it: the
   microphone goes off with the deafen in the same `<state/>`, and the
