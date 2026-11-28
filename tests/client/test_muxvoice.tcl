@@ -1567,4 +1567,235 @@ test muxvoice-a-rotation-timer-outliving-a-rejoin-changes-nothing \
         set r
     } -result {0 0}
 
+# -- the pinned frame encryption (mux-voice-0 §9, since 1.3.0-rc7, R4-V3) ---------
+#
+# The channel's disco#info read afresh (the join's cache is a minute): what
+# the fake component answers now.
+proc vc_relearn {{jid ""}} {
+    if {$jid eq ""} { set jid $::VC }
+    lassign [{*}[dict get $::handlers info] [j iq -to $jid] {}] - node
+    c muxvoice Learn $jid [j iq -type result -from $jid { j #as-is $node }]
+}
+proc pin_row {jid} {
+    [c store] module_get_text [c account_id] muxvoice pin:$jid
+}
+proc warn_codes {} {
+    lmap w [emitted <Warning>] { list [dict getdef $w -code ""] [dict getdef $w -pinned ""] }
+}
+
+test muxvoice-a-channel-seen-encrypted-is-pinned-and-a-clear-join-is-refused \
+    {a pairwise call pins the channel's mode (in the account's store); the service then saying voice#e2ee none: the next join is refused e2ee-downgrade with the pinned mode, no <join/> sent, no SFU dialled, the pin kept} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        set r [list [c muxvoice PinOf $VC] [dict get [pin_row $VC] mode] [dict get [pin_row $VC] room]]
+        c groupcall leave -jid $VC
+        pump
+        vk_cleanup
+        set ::E2EE none
+        set ::pk(answer) none
+        vc_relearn
+        set ::_emitted {}
+        set n [nasked join]
+        set ws [llength $::vc::ws::Conns]
+        c groupcall join -jid $VC
+        pump
+        lappend r [warn_codes] [expr {[nasked join] - $n}] [expr {[llength $::vc::ws::Conns] - $ws}] \
+            [c groupcall in_call -jid $VC] [c muxvoice PinOf $VC] [llength [emitted <Left>]]
+    } -result [list pairwise pairwise $ROOM {{e2ee-downgrade pairwise}} 0 0 0 pairwise 1]
+
+test muxvoice-an-mls-channel-turned-pairwise-is-a-downgrade-too \
+    {a channel pinned mls whose disco#info now says pairwise is refused e2ee-downgrade (weaker, not only clear), its words saying both modes} \
+    {*}$vc_env -body {
+        c muxvoice Pin $VC mls
+        pk_setup
+        c groupcall join -jid $VC
+        pump
+        set w [lindex [emitted <Warning>] 0]
+        set r [list [warn_codes] [nasked join] [string match "*mls before, pairwise now*" [dict get $w -reason]]]
+        vk_cleanup
+        set r
+    } -result {{{e2ee-downgrade mls}} 0 1}
+
+test muxvoice-a-downgrade-the-user-confirms-joins-and-pins-the-weaker-mode \
+    {groupcall join -allow_downgrade 1 on a channel pinned mls that now says none: joined in the clear as the user chose, and the pin dropped (store row gone); a later plain join is not refused} \
+    {*}$vc_env -body {
+        c muxvoice Pin $VC mls
+        set before [dict get [pin_row $VC] mode]
+        c groupcall join -jid $VC -allow_downgrade 1
+        pump
+        ::vc::sfu [dict create type Joined sid PA-me identity $::ME ice_servers {} participants {}]
+        set r [list $before [warn_codes] [nasked join] [c groupcall in_call -jid $VC] [c muxvoice PinOf $VC] [pin_row $VC]]
+        c groupcall leave -jid $VC
+        pump
+        set ::_emitted {}
+        c groupcall join -jid $VC
+        pump
+        lappend r [warn_codes] [nasked join]
+    } -result {mls {} 1 1 none {} {} 2}
+
+test muxvoice-a-confirmed-downgrade-to-pairwise-pins-pairwise \
+    {-allow_downgrade 1 on a channel pinned mls that now says pairwise: joined pairwise, the pin now pairwise} \
+    {*}$vc_env -body {
+        c muxvoice Pin $VC mls
+        pk_setup
+        c groupcall join -jid $VC -allow_downgrade 1
+        pump
+        set r [list [warn_codes] [nasked join] [c muxvoice PinOf $VC] [dict get [pin_row $VC] mode]]
+        vk_cleanup
+        set r
+    } -result {{} 1 pairwise pairwise}
+
+test muxvoice-a-stronger-mode-seen-later-is-the-pin \
+    {a channel pinned pairwise joined as mls: the pin is mls from then on; a plain Pin to a weaker mode changes nothing} \
+    {*}$vc_env -body {
+        c muxvoice Pin $VC pairwise
+        vk_setup
+        joined
+        set r [list [warn_codes] [c muxvoice PinOf $VC] [dict get [pin_row $VC] mode]]
+        c muxvoice Pin $VC pairwise
+        lappend r [c muxvoice PinOf $VC]
+        vk_cleanup
+        set r
+    } -result {{} mls mls mls}
+
+test muxvoice-a-clear-channel-is-never-pinned \
+    {a join of a channel that says none (never seen encrypted) pins nothing and is not refused} \
+    {*}$vc_env -body {
+        joined
+        list [warn_codes] [c muxvoice PinOf $VC] [pin_row $VC]
+    } -result {{} none {}}
+
+test muxvoice-the-pin-goes-with-the-channel-and-the-room \
+    {a removed channel's pin goes (another channel's stays); leaving the room drops its channels' pins; a room destroyed too} \
+    {*}$vc_env -body {
+        c muxvoice Pin $VC mls
+        c muxvoice Pin $VC2 pairwise
+        c bus publish mux:<ChannelsChanged> -room $ROOM -changed {} -removed [list $VC]
+        pump
+        set r [list [c muxvoice PinOf $VC] [pin_row $VC] [c muxvoice PinOf $VC2]]
+        c bus publish mux:<Left> -acc user@test.example.com -room $ROOM
+        pump
+        lappend r [c muxvoice PinOf $VC2] [pin_row $VC2]
+        c muxvoice Pin $VC mls
+        c bus publish mux:<RoomChanged> -room $ROOM -gone 1
+        pump
+        lappend r [c muxvoice PinOf $VC]
+    } -result {none {} pairwise none {} none}
+
+# -- a track added mid-call whose encryption is refused (since 1.3.0-rc7) -----------
+#
+# The camera, the screen or its sound added to an mls call under way, their
+# send-side bind refused: that track alone stays out, the call goes on.
+proc vt_bind_fails {track} {
+    stub_e2ee_verb bind [string map [list @T@ $track] {
+        if {[lindex $args 2] eq "@T@"} { error "setFrameTransform: sender not found" }
+    }]
+}
+proc vt_state {} { lindex [c groupcall get -jid $::VC] 0 }
+proc vt_warns {} {
+    lmap w [emitted <Warning>] { list [dict getdef $w -code ""] [dict getdef $w -track ""] }
+}
+
+test muxvoice-a-camera-whose-encryption-is-refused-mid-call-stays-off \
+    {set_video -on 1 in an mls call joined without video, the camera's bind refused: <Warning> e2ee-track camera, no <Left>, no offer, nothing announced, its line taken off, camera off, still in the call} \
+    {*}$vc_env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        vk_setup
+        joined
+        set offers [llength [mockmedia::calls SetLocalDescription]]
+        set tracks [llength [::vc::lk::calls session add_track]]
+        vt_bind_fails video
+        try {
+            c groupcall set_video -jid $VC -on 1
+            pump
+        } finally {
+            restore_e2ee_verb bind
+        }
+        set r [list [vt_warns] [llength [emitted <Left>]] \
+            [expr {[llength [mockmedia::calls SetLocalDescription]] - $offers}] \
+            [expr {[llength [::vc::lk::calls session add_track]] - $tracks}] \
+            [lmap c [mockmedia::calls RemoveTrack] { lindex $c 1 }] [dict get [vt_state] camera] \
+            [c groupcall in_call -jid $VC]]
+        vk_cleanup
+        set r
+    } -result {{{e2ee-track camera}} 0 0 0 video 0 1}
+
+test muxvoice-a-screen-whose-encryption-is-refused-mid-call-is-not-shared \
+    {set_screen_share -enabled 1 in an mls call, the screen's bind refused: <Warning> e2ee-track screen, <ScreenShare> off for us, no offer, nothing announced, its line taken off, the call goes on} \
+    {*}$vc_env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        vk_setup
+        joined
+        set offers [llength [mockmedia::calls SetLocalDescription]]
+        set tracks [llength [::vc::lk::calls session add_track]]
+        vt_bind_fails screen
+        try {
+            c groupcall set_screen_share -jid $VC -enabled 1
+            pump
+        } finally {
+            restore_e2ee_verb bind
+        }
+        set r [list [vt_warns] [llength [emitted <Left>]] \
+            [expr {[llength [mockmedia::calls SetLocalDescription]] - $offers}] \
+            [expr {[llength [::vc::lk::calls session add_track]] - $tracks}] \
+            [lmap c [mockmedia::calls RemoveTrack] { lindex $c 1 }] \
+            [lmap e [emitted <ScreenShare>] { dict get $e -enabled }] [dict get [vt_state] screen] \
+            [c groupcall in_call -jid $VC]]
+        vk_cleanup
+        set r
+    } -result {{{e2ee-track screen}} 0 0 0 screen 0 0 1}
+
+test muxvoice-a-screens-sound-whose-encryption-is-refused-is-left-out \
+    {set_screen_share -enabled 1 -audio 1, only the sound's bind refused: the picture announced and offered, the sound never announced, <Warning> e2ee-track screen_audio, the call goes on} \
+    {*}$vc_env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        vk_setup
+        joined
+        set offers [llength [mockmedia::calls SetLocalDescription]]
+        set tracks [llength [::vc::lk::calls session add_track]]
+        vt_bind_fails screen_audio
+        try {
+            c groupcall set_screen_share -jid $VC -enabled 1 -audio 1
+            pump
+        } finally {
+            restore_e2ee_verb bind
+        }
+        set r [list [vt_warns] [llength [emitted <Left>]] \
+            [expr {[llength [mockmedia::calls SetLocalDescription]] - $offers}] \
+            [lmap c [lrange [::vc::lk::calls session add_track] $tracks end] { dict get [lrange $c 1 end] -cid }] \
+            [lmap e [emitted <ScreenShare>] { dict get $e -enabled }] [c groupcall in_call -jid $VC]]
+        vk_cleanup
+        set r
+    } -result {{{e2ee-track screen_audio}} 0 1 screen 1 1}
+
+test muxvoice-a-refused-track-a-backend-keeps-holds-back-later-offers \
+    {a backend that keeps its tracks (removeTrack refused): the camera refused mid-call is turned off and held back; a screen share asked then is refused in words (no track added, no offer), the call goes on} \
+    {*}$vc_env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        mockmedia::fail RemoveTrack "removeTrack: this backend keeps a pc's tracks"
+        vk_setup
+        joined
+        vt_bind_fails video
+        try {
+            c groupcall set_video -jid $VC -on 1
+            pump
+        } finally {
+            restore_e2ee_verb bind
+        }
+        set offers [llength [mockmedia::calls SetLocalDescription]]
+        set added [llength [mockmedia::calls AddTrack]]
+        set bad [catch {c groupcall set_screen_share -jid $VC -enabled 1} err]
+        pump
+        set r [list [vt_warns] [lindex [mockmedia::calls SetVideoEnabled] end] $bad [string match "*could not encrypt*" $err] \
+            [expr {[llength [mockmedia::calls AddTrack]] - $added}] \
+            [expr {[llength [mockmedia::calls SetLocalDescription]] - $offers}] [c groupcall in_call -jid $VC]]
+        vk_cleanup
+        string map [list [c muxvoice Pc $VC pub] PUB] $r
+    } -result {{{e2ee-track camera}} {PUB -on 0} 1 1 0 0 1}
+
 cleanupTests

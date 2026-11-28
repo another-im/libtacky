@@ -69,6 +69,18 @@ if 0 {
     the clear; a <join/> answer naming another mode than the one we asked
     for (none for pairwise: a downgrade) is refused the same way.
 
+    The mode is pinned (since 1.3.0-rc7, mux-voice-0 §9): the strongest
+    voice#e2ee each channel was seen with (mls > pairwise > none, from the
+    disco#info a join reads) is kept in the account's store (module_state
+    muxvoice/pin:<channel>), so a service that later says a weaker mode
+    for it (none above all) cannot take the call into the clear: the join
+    is refused with a <Warning> -code e2ee-downgrade -pinned MODE, nothing
+    sent to the channel. Only `groupcall join -allow_downgrade 1`, the
+    user's explicit choice, joins it anyway and pins the weaker mode; a
+    stronger one seen later pins that. The pin goes with the channel
+    (<ChannelsChanged> -removed) and with the room (our leave of it, its
+    destruction).
+
     The SFU's URL must be wss: and public, unless the
     installation's matrix_rtc_private_focus is 1 (a test rig), as for a
     Matrix call's focus, which also lets a private or loopback host be
@@ -114,7 +126,9 @@ if 0 {
                           known as voice (mux ChannelOf, or its disco#info)
         Start JoinVerb LeaveVerb SetVideo SetMute SetScreenShare WatchStream
         Status Participants List InCall Get Liveness Invite LeaveAll
-                          groupcall's verbs on a voice channel
+                          groupcall's verbs on a voice channel (JoinVerb's -allow_downgrade 1
+                          joins below the channel's pinned mode)
+        PinOf JID         the channel's pinned mode, none for no pin
         livekit.tcl's hooks (Live, SelfKey, PeerJid, JoinE2ee, LeaveSignal,
         StateExtra, ...)
         OnMessage STANZA  1 for a channel's <moved/>, taken
@@ -345,6 +359,9 @@ tacky::type tacky_muxvoice {
     # most).
     typevariable MAX_ITEMS 500
 
+    # The frame encryption modes by strength (the pin, mux-voice-0 §9).
+    typevariable RANK {none 0 pairwise 1 mls 2}
+
     # Words for a <join/> refused, per condition (and app condition).
     typevariable JoinWords {
         forbidden "We may not join this voice channel"
@@ -388,10 +405,26 @@ tacky::type tacky_muxvoice {
     # channel JID -> our call before and while the SFU holds it: {state
     # asking|joined video V ours O identity ID muted M deaf D hand H gen N}
     variable Calls {}
+    # channel JID -> {mode M room R}: the strongest frame encryption the
+    # channel was seen with (mls or pairwise; none is no pin), and its room,
+    # kept in the account's store (module_state muxvoice/pin:<channel>).
+    variable Pins {}
+    variable store ""
+    variable accountId ""
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        if {![catch {list [$client store] [$client account_id]} sa]} {
+            lassign $sa store accountId
+            catch {
+                foreach {key value} [$store module_prefix $accountId muxvoice pin:] {
+                    set v [encoding convertfrom utf-8 $value]
+                    if {[catch {dict get $v mode} m] || ![dict exists $RANK $m] || $m eq "none"} continue
+                    dict set Pins [string range $key 4 end] [dict create mode $m room [dict getdef $v room ""]]
+                }
+            }
+        }
         set Sess [dict create]
         set Sent [dict create]
         set Dirty [dict create]
@@ -939,11 +972,13 @@ tacky::type tacky_muxvoice {
     # mux <Left>: our leave of the room, or its destruction answered.
     method OnRoomLeft {args} {
         $self OutOfRoom [dict getdef $args -room ""] "we left the room"
+        $self UnpinRoom [dict getdef $args -room ""]
     }
 
     method OnRoomChanged {args} {
         if {![dict getdef $args -gone 0]} return
         $self OutOfRoom [dict getdef $args -room ""] "the room was destroyed"
+        $self UnpinRoom [dict getdef $args -room ""]
     }
 
     method OnChannelsChanged {args} {
@@ -953,6 +988,7 @@ tacky::type tacky_muxvoice {
         }
         if {![llength $removed]} return
         $self OutOfRoom [dict getdef $args -room ""] "the channel was removed" $removed
+        foreach ch $removed { $self Unpin $ch }
     }
 
     # The room's MUC face put us out (kicked 307, banned 301, membership
@@ -974,6 +1010,7 @@ tacky::type tacky_muxvoice {
         # A text channel destroyed alone is no room destroyed.
         if {$room ne $jid} return
         $self OutOfRoom $room "the room was destroyed"
+        $self UnpinRoom $room
     }
 
     method OnClosing {args} {
@@ -1181,15 +1218,18 @@ tacky::type tacky_muxvoice {
     }
 
     method JoinVerb {args} {
-        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp ""}
+        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp "" -allow_downgrade 0}
         array set opts $args
         set jid [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
         if {$jid eq ""} { error "join: -jid required" }
-        $self Join [Bare $jid] [expr {$opts(-video) ? 1 : 0}] 0 join
+        $self Join [Bare $jid] [expr {$opts(-video) ? 1 : 0}] 0 join \
+            [expr {[string is true -strict $opts(-allow_downgrade)] ? 1 : 0}]
         return
     }
 
-    method Join {jid video ours verb} {
+    # ALLOW 1: the user chose to join below the channel's pinned frame
+    # encryption (JoinVerb's -allow_downgrade).
+    method Join {jid video ours verb {allow 0}} {
         if {[dict exists $Calls $jid] || [dict exists $Sess $jid]} return
         if {!$Native} { ::tacky::core::build::refuse "groupcall $verb" livekit }
         if {[set why [$client calls Blocked]] ne ""} { $self Refuse $verb $why }
@@ -1204,7 +1244,7 @@ tacky::type tacky_muxvoice {
             }
         }
         dict set Calls $jid [dict create state asking video $video ours $ours identity "" \
-            muted 0 deaf 0 hand 0 gen [incr Seq] verb $verb]
+            muted 0 deaf 0 hand 0 gen [incr Seq] verb $verb allow $allow]
         set known [dict getdef $Info $jid {}]
         if {$known ne "" && [tacky::clock milliseconds] - [dict get $known at] < $INFO_TTL_MS} {
             tacky::clock after idle [mymethod Joinable $jid [dict get $Calls $jid gen] [dict get $known info] ""]
@@ -1235,6 +1275,21 @@ tacky::type tacky_muxvoice {
             $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ($e2ee)"
             return
         }
+        # The pin (mux-voice-0 §9): never below the strongest mode the
+        # channel was seen with unless the user chose to; a stronger one
+        # is the pin from now on.
+        set pinned [$self PinOf $jid]
+        if {[dict get $RANK $e2ee] < [dict get $RANK $pinned]} {
+            if {![dict get $Calls $jid allow]} {
+                $self Failed $jid e2ee-downgrade [expr {$e2ee eq "none"
+                    ? "the voice channel's encryption was turned off (it was $pinned)"
+                    : "the voice channel's encryption is weaker than before ($pinned before, $e2ee now)"}] \
+                    [list -pinned $pinned]
+                return
+            }
+            jlog inform "muxvoice: $jid: joined at $e2ee below its pinned $pinned, as the user chose"
+        }
+        if {$e2ee ne $pinned} { $self Pin $jid $e2ee [dict get $Calls $jid allow] }
         if {$e2ee eq "mls"} {
             # Frame keys over the voice channel's own MLS group (mls-1 §12.4):
             # the group joined by our external commit first, then <join/>.
@@ -1320,6 +1375,45 @@ tacky::type tacky_muxvoice {
         $self Connect $jid $url $token
     }
 
+    # The channel's pinned frame encryption: mls, pairwise, none (no pin).
+    method PinOf {jid} {
+        dict getdef [dict getdef $Pins $jid {}] mode none
+    }
+
+    # MODE pinned for the channel: a stronger one than its pin, or with
+    # DOWN (the user's choice) a weaker one; none drops the pin.
+    method Pin {jid mode {down 0}} {
+        set was [$self PinOf $jid]
+        if {$mode eq $was} return
+        if {!$down && [dict get $RANK $mode] < [dict get $RANK $was]} return
+        if {$mode eq "none"} {
+            $self Unpin $jid
+            return
+        }
+        set v [dict create mode $mode room [$self RoomOfChannel $jid]]
+        dict set Pins $jid $v
+        if {$store ne ""} {
+            catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+                muxvoice pin:$jid $v]]}
+        }
+    }
+
+    method Unpin {jid} {
+        if {![dict exists $Pins $jid]} return
+        dict unset Pins $jid
+        if {$store ne ""} {
+            catch {$store commit [list [::tacky::core::storage::op_module_delete $accountId muxvoice pin:$jid]]}
+        }
+    }
+
+    # Every pin of ROOM's channels dropped (out of the room, or it is gone).
+    method UnpinRoom {room} {
+        if {[catch {jid norm [jid bare $room]} room]} return
+        dict for {jid v} $Pins {
+            if {$jid eq $room || [dict get $v room] eq $room} { $self Unpin $jid }
+        }
+    }
+
     # A <join/> answer: {ok URL TOKEN IDENTITY} or {error WHY CODE}.
     method TokenOf {jid stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
@@ -1361,15 +1455,15 @@ tacky::type tacky_muxvoice {
         list ok [dict get $a url] [dict get $a token] [dict get $a identity]
     }
 
-    # A join that did not get to the SFU: <Warning>, <StartFailed> for our
-    # own start, <Left>.
-    method Failed {jid code why} {
+    # A join that did not get to the SFU: <Warning> (with MORE's args),
+    # <StartFailed> for our own start, <Left>.
+    method Failed {jid code why {more {}}} {
         if {![dict exists $Calls $jid]} return
         set c [dict get $Calls $jid]
         dict unset Calls $jid
         jlog inform "muxvoice: $jid: $why"
         $client emit groupcall <Warning> -jid $jid -reason $why -kind $KIND \
-            {*}[expr {$code eq "" ? {} : [list -code $code]}]
+            {*}[expr {$code eq "" ? {} : [list -code $code]}] {*}$more
         if {[dict get $c ours]} {
             $client emit groupcall <StartFailed> -chat $jid -reason $why -kind $KIND
         }

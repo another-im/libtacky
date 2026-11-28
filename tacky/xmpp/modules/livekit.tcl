@@ -110,13 +110,52 @@ tacky::type::macro livekit_engine {ns} {
         return 1
     }
 
-    # E2ee for a hook an encrypted call cannot go without (our senders',
-    # the subscriber's): refused, the call fails no-e2ee before anything
-    # of ours is offered, rather than send or play in the clear.
+    # E2ee for a hook an encrypted call cannot go without (our senders' at
+    # the join, the subscriber's): refused, the call fails no-e2ee before
+    # anything of ours is offered, rather than send or play in the clear.
     method E2eeOrFail {verb jid args} {
         if {[$self E2ee $verb $jid {*}$args]} { return 1 }
         $self Fail $jid no-e2ee "this device's media could not encrypt the call"
         return 0
+    }
+
+    # A track added in a call under way (the camera, a shared screen, its
+    # sound) whose frame transform was refused (since 1.3.0-rc7): that
+    # track alone stays out and the call goes on encrypted. It is never
+    # announced to the SFU nor offered; its line leaves the publisher where
+    # the backend takes it off (the page's screen), else a native backend's
+    # sender is turned off and held back (`withheld`): no later offer of
+    # that publisher is made while it is there, since one would carry it
+    # unencrypted (AddCamera and SetScreenShare refuse). The page's
+    # transform drops the frames of a track it holds no binding for.
+    # <Warning> -code e2ee-track -track camera|screen|screen_audio.
+    method TrackRefused {jid pc cid what} {
+        catch {$self E2ee unbind $jid $pc $cid}
+        if {[catch {$self Media removeTrack $pc $cid}]
+                && ![catch {::tacky::media backend} b] && $b ne "remote"} {
+            if {$cid ne "screen_audio"} {
+                $self MediaCatch $jid setVideoEnabled $pc -on 0
+                if {$cid eq "screen"} { $self MediaCatch $jid setVideoDevice $pc -id [$self CameraId] }
+            }
+            dict set Sess $jid withheld $cid 1
+        }
+        set w [dict get {
+            camera "the camera was not shared: its encryption failed"
+            screen "the screen was not shared: its encryption failed"
+            screen_audio "the screen's sound was not shared: its encryption failed"
+        } $what]
+        jlog warn "[$self LogTag]: $jid: $w"
+        dict set Sess $jid warning $w
+        $client emit groupcall <Warning> -jid $jid -reason $w -kind [$self Kind $jid] \
+            -code e2ee-track -track $what
+        $self Touch $jid
+    }
+
+    # A track refused its encryption still on our publisher (TrackRefused):
+    # its words for a refused add, "" when there is none.
+    method Withheld {jid} {
+        if {![dict size [dict getdef [dict get $Sess $jid] withheld {}]]} { return "" }
+        return "a track this call could not encrypt is still on this device's connection"
     }
 
     # The frame E2EE session of our call in JID (tacky::media::e2ee's S):
@@ -575,6 +614,7 @@ tacky::type::macro livekit_engine {ns} {
             }
         }
         dict set Sess $jid pcs $pcs
+        dict set Sess $jid withheld {}
         # An encrypted call's subscriber through the frame transform before
         # its first track: a page attaches its receivers' transforms as
         # they come, and Chromium runs none attached to an audio receiver
@@ -1362,10 +1402,23 @@ tacky::type::macro livekit_engine {ns} {
             $self Touch $jid
             return
         }
+        if {[set held [$self Withheld $jid]] ne ""} {
+            dict set Sess $jid warning "the camera could not be added to the call: $held"
+            $client emit groupcall <Warning> -jid $jid -reason [dict get $Sess $jid warning] \
+                -kind [$self Kind $jid]
+            $self Touch $jid
+            return
+        }
         if {![$self MediaCatch $jid addTrack $pc video -kind video -direction sendonly]} return
         dict set Sess $jid adding 1
         $self MediaCatch $jid attachVideoSender $pc video -device-id [$self CameraId]
-        if {![$self E2eeOrFail bind $jid $pc video -direction send]} return
+        if {![$self E2ee bind $jid $pc video -direction send]} {
+            # Not encrypted, not sent: the camera alone stays off.
+            dict set Sess $jid adding ""
+            dict set Sess $jid camera 0
+            $self TrackRefused $jid $pc video camera
+            return
+        }
         $self MediaCatch $jid setLocalDescription $pc -type offer
     }
 
@@ -1570,6 +1623,7 @@ tacky::type::macro livekit_engine {ns} {
             if {[catch {::tacky::media capability renegotiate} can] || !$can} {
                 error "set_screen_share: this device's media cannot add a screen to a call under way"
             }
+            if {[set held [$self Withheld $jid]] ne ""} { error "set_screen_share: $held" }
             if {$native} {
                 if {[catch {::tacky::media capability screenCapture} cap] || !$cap} {
                     error "set_screen_share: this media backend captures no screen"
@@ -1597,14 +1651,28 @@ tacky::type::macro livekit_engine {ns} {
                     error "set_screen_share: the screen could not be added"
                 }
                 $self MediaCatch $jid attachVideoSender $pc screen -device-id screen
-                if {![$self E2eeOrFail bind $jid $pc screen -direction send]} return
+                if {![$self E2ee bind $jid $pc screen -direction send]} {
+                    # Not encrypted, not sent (its sound with it): the
+                    # share alone does not start, the call goes on.
+                    $self TrackRefused $jid $pc screen screen
+                    dict set Sess $jid screen {}
+                    $client emit groupcall <ScreenShare> -jid $jid -nick [$self MeNick $jid] \
+                        -peer [jid bare [$client cget -jid]] -sid [$self SelfId $jid] -enabled 0 -self 1 \
+                        -kind [$self Kind $jid]
+                    return
+                }
                 dict unset Sess $jid published screen
                 $self Lk session add_track $lk -cid screen -name screen -kind video -source screen_share -muted 0
                 if {$sound} {
-                    if {![$self E2eeOrFail bind $jid $pc screen_audio -direction send]} return
-                    dict unset Sess $jid published screen_audio
-                    $self Lk session add_track $lk -cid screen_audio -name screen_audio -kind audio \
-                        -source screen_share_audio -muted 0
+                    if {![$self E2ee bind $jid $pc screen_audio -direction send]} {
+                        # The picture is shared, its sound never announced.
+                        $self TrackRefused $jid $pc screen_audio screen_audio
+                        set sound 0
+                    } else {
+                        dict unset Sess $jid published screen_audio
+                        $self Lk session add_track $lk -cid screen_audio -name screen_audio -kind audio \
+                            -source screen_share_audio -muted 0
+                    }
                 }
                 $self MediaCatch $jid setLocalDescription $pc -type offer
             }
