@@ -57,6 +57,23 @@ Host-visible
   when its JID is the one the room's channels pair with that participant's
   occupant id: another JID is `bad`, none known is `none`. In a lobby-like
   channel, and in a guest's own call, the code alone vouches, as before.
+- `calls stats -acc -sid` (CallStats): a one-to-one call's media
+  statistics now, a local reading: `audio_level_sent` and
+  `audio_level_received` (0 to 1, linear as WebRTC's audioLevel),
+  `packets_sent`, `packets_received`, `bytes_sent`, `bytes_received`,
+  `packets_lost`, `remote_packets_lost`, `jitter_ms`, `rtt_ms`, the
+  selected pair's `local_candidate_type` and `remote_candidate_type`
+  (host, srflx, prflx, relay), `transport`, `local_address`,
+  `remote_address`, `connection`, and while video flows
+  `video_frames_sent`, `video_frames_received`, `video_width`,
+  `video_height`, `video_fps`. A field the backend does not measure is
+  absent: webrtc fills all, datachannel the state and the pair, the host
+  app's and the page's backends the levels they report. An error for a
+  sid the account holds no call for. tacky-media's ABI is 1.7:
+  `tacky_media_stats` gains `rtp_packets_lost`, `rtp_remote_packets_lost`,
+  `jitter_ms`, `rtt_ms` and the received video's frames, size and rate
+  (libtackymedia keeps none: -1); the binding asks a 1.6 library for the
+  1.6 struct, and `tacky::media stats` answers the binding's dict.
 
 ## 1.3.0-rc7 — 2026-11-28
 

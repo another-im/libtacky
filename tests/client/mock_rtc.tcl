@@ -31,6 +31,8 @@ namespace eval mockrtc {
     # What buffered-amount answers: a full buffer unless a suite says
     # otherwise (mockrtc::buffered).
     variable Buffered 1048576
+    variable Stats            ;# pc -> what stats answers (mockrtc::stats)
+    array set Stats {}
     # What capabilities answers: libtackymedia's, unless a suite plays
     # another implementation (mockrtc::caps, e.g. webrtc's renegotiate 1
     # autoAnswer 0).
@@ -97,6 +99,8 @@ proc mockrtc::reset {} {
     set Fail {}
     set Buffered 1048576
     set Caps $DEFAULT_CAPS
+    variable Stats
+    array unset Stats
 }
 
 # The flags capabilities answers from now on, over libtackymedia's; the
@@ -142,6 +146,13 @@ proc mockrtc::sent {pc} {
 proc mockrtc::fail {name msg {pattern *}} {
     variable Fail
     lappend Fail [list $name $pattern $msg]
+}
+
+# What stats answers for pc $pc: a dict in the binding's names, as
+# tacky::media::rtc::stats gives one (none set: an empty one).
+proc mockrtc::stats {pc st} {
+    variable Stats
+    set Stats($pc) $st
 }
 
 proc mockrtc::buffered {bytes} {
@@ -198,6 +209,12 @@ proc mockrtc::Dispatch {name args} {
             return [list [dict create name "Mock cam" id cam1 facing 0]]
         }
         buffered-amount { return $Buffered }
+        stats {
+            variable Stats
+            set pc [lindex $args 0]
+            if {[info exists Stats($pc)]} { return $Stats($pc) }
+            return {}
+        }
         open-preview {
             return -code error -errorcode {TACKY tacky::media::rtc -3 UNSUPPORTED} \
                 "open-preview: not supported by this backend"
