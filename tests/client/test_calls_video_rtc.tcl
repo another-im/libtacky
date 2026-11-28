@@ -723,6 +723,15 @@ proc vc_pc_of {client sid} {
     }
 }
 
+# A side's ICE ufrags now, one per content.
+proc vc_ufrags {client sid} {
+    foreach v [$client.calls info vars] {
+        if {[string match *::Calls $v]} {
+            return [lmap {name cred} [dict get [set $v] $sid local_ice] { lindex $cred 0 }]
+        }
+    }
+}
+
 # The RTP packets a side's pc received so far, and the peer's level now.
 proc vc_rx {client sid} {
     set st [::tacky::media::rtc::stats $::tacky::media::native::B [vc_pc_of $client $sid]]
@@ -752,6 +761,7 @@ test video-rtc-media-comes-back-after-a-10s-outage {the call's UDP gone for 10 s
         set ::_emitted {}
         set ::vc_log {}
         set ::vc_capture {}
+        set old [dict create c [vc_ufrags c $sid] c2 [vc_ufrags c2 $sid]]
         exec tc qdisc add dev lo root netem loss 100%
         try {
             vc_run 10000
@@ -778,11 +788,14 @@ test video-rtc-media-comes-back-after-a-10s-outage {the call's UDP gone for 10 s
         set j [list [lindex [vc_rx c $sid] 0] $lj]
         set r [list [lindex [vc_rx c2 $sid] 0] $lr]
         # The restart as XEP-0176 §5.9 has it, both ways: transport-info
-        # under new credentials (ufrag and pwd on every transport), its
-        # candidates of a later generation than the first.
+        # under new credentials (ufrag and pwd on every transport, a ufrag
+        # other than the side's before the outage: the callee's answer to
+        # the restart too, not its session-accept's), its candidates of a
+        # later generation than the first.
         set form {}
         foreach src {c c2} {
             set ok 0
+            set fresh 0
             foreach e $::vc_capture {
                 lassign $e from st
                 if {$from ne $src} continue
@@ -790,10 +803,11 @@ test video-rtc-media-comes-back-after-a-10s-outage {the call's UDP gone for 10 s
                 if {$jn eq "" || [xsearch $jn -get @action] ne "transport-info"} continue
                 foreach t [xsearch $jn content transport -ns urn:xmpp:jingle:transports:ice-udp:1 -gather node] {
                     if {[xsearch $t -get @ufrag] eq "" || [xsearch $t -get @pwd] eq ""} { set ok -1; break }
+                    if {[xsearch $t -get @ufrag] ni [dict get $old $src]} { set fresh 1 }
                     foreach g [xsearch $t candidate -gather @generation] { if {$g > 0 && $ok == 0} { set ok 1 } }
                 }
             }
-            lappend form $ok
+            lappend form [expr {$ok == 1 && $fresh}]
         }
         unset ::vc_capture
         list [lmap e [lindex $during 0] {lindex $e 0}] [lmap e [lindex $during 1] {lindex $e 0}] $form \

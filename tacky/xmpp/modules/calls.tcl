@@ -1856,7 +1856,13 @@ tacky::type tacky_calls {
             $self LocalRenegotiation $sid $sdp $prevSdp
             return
         }
-        if {$sdpType eq "answer" && !$isInitiator && [dict get $call answered]} {
+        # The answer to the peer's ICE restart (restarting 1) is one: its
+        # new credentials go back below (SendIceCredentials). Dropped here,
+        # the callee answered every restart with the credentials of its
+        # session-accept, and the restart never completed (the G06 gate,
+        # libtacky on both sides).
+        if {$sdpType eq "answer" && !$isInitiator && [dict get $call answered]
+                && [dict get $call restarting] != 1} {
             jlog debug "call $sid: an answer with no renegotiation under way is dropped"
             return
         }
@@ -2451,17 +2457,21 @@ tacky::type tacky_calls {
         if {$state eq "failed" && [$self RestartIce $sid]} return
         set mapped [$self MapPcState $state]
         if {$mapped eq ""} return
+        set was [dict get $Calls $sid state]
         dict set Calls $sid state $mapped
         switch -- $mapped {
             new        -
             connecting { return }
             active     {
                 # Back up: on the new credentials, or on the old path by
-                # itself, which leaves a restart still waiting for the
-                # peer's answer to be given up (a later one would follow).
-                $self CancelRestartWait $sid
+                # itself. A restart of ours still waiting for the peer's
+                # answer is let finish: a path that came back by itself in
+                # the middle of an outage (a late check answered) is no
+                # sign the outage is over, and the answer, once it comes,
+                # is what puts the call on a path that works; its wait
+                # (RestartTimedOut) leaves a call whose media is up alone.
+                if {[dict get $Calls $sid restarting] == 0} { $self CancelRestartWait $sid }
                 dict set Calls $sid ice_restarts 0
-                if {[dict get $Calls $sid restarting] in {2 3}} { dict set Calls $sid restarting 0 }
                 # The first time only: a reconnect after an ICE restart
                 # keeps the stamp, so the host's timer runs from the start.
                 if {[dict get $Calls $sid answered_ts] eq ""} {
@@ -2472,6 +2482,12 @@ tacky::type tacky_calls {
                     dict set Calls $sid state connecting
                     return
                 }
+                # Told once: a path that flapped back before any <Warning>
+                # changes nothing the host was told (the G06 gate's
+                # <Active> in the middle of an outage, 2 s before its
+                # Warning).
+                if {$was eq "active" && ![dict getdef $Calls $sid warned 0]} return
+                dict unset Calls $sid warned
                 $client emit calls <Active> -sid $sid \
                     -since [dict get $Calls $sid answered_ts]
             }
@@ -2506,6 +2522,7 @@ tacky::type tacky_calls {
         if {![dict exists $Calls $sid disconnect_timer]} return
         dict unset Calls $sid disconnect_timer
         $client emit calls <Warning> -sid $sid -reason "media path interrupted"
+        dict set Calls $sid warned 1
         $self NoteInterrupted $sid
         $self RestartIce $sid
     }
@@ -2547,6 +2564,7 @@ tacky::type tacky_calls {
             jlog inform "call $sid: the peer's media arrives again"
             $self CancelMediaWatch $sid
             dict set Calls $sid state active
+            dict unset Calls $sid warned
             $client emit calls <Active> -sid $sid -since [dict get $call answered_ts]
             return
         }
