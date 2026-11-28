@@ -4272,6 +4272,33 @@ test file-manual-download-follows-a-foreign-redirect \
         list $last [expr {[lindex [array get ::_rd_accepts "HTTP/1.1 200*"] 1] >= 1}]
     } -result {{done {}} 1}
 
+# The disk cache for plain media (the user, 2026-11-28: "pictures take ~5 s
+# to load even when encryption is off; the cache doesn't seem to work"): a
+# plain (non-OMEMO) picture once downloaded is answered from disk by every
+# later `download` -- the host's own again, and an automatic one -- with no
+# second request, the file plaintext at rest as a plain download is.
+test file-plain-media-is-a-disk-hit-the-second-time \
+    {a plain picture downloaded once is served from disk on the next download, a tap's or an automatic one, with no second request to its host} \
+    {*}$rd_env -body {
+        lassign [rd_server "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 8\r\n\r\npngbytes"] s1 p1
+        set url http://127.0.0.1:$p1/plain-hit.png
+        $::_client file download -url $url
+        set first [rd_wait $url]
+        set full [$::_client file AttachPath $url]
+        set ::_hit {}
+        $::_client file download -url $url -command {apply {{p} {lappend ::_hit tap $p}}}
+        $::_client file download -url $url -auto 1 -from friend@127.0.0.1 \
+            -command {apply {{p} {lappend ::_hit auto $p}}}
+        set deadline [expr {[clock milliseconds] + 5000}]
+        while {[llength $::_hit] < 4 && [clock milliseconds] < $deadline} {
+            set ::_rd_tick 0; after 20 {set ::_rd_tick 1}; vwait ::_rd_tick
+        }
+        set accepts [lindex [array get ::_rd_accepts "HTTP/1.1 200*"] 1]
+        close $s1
+        list $first $accepts [lmap {k p} $::_hit {list $k [expr {$p eq $full}]}] \
+            [expr {[up_readb $full] eq "pngbytes"}] [dict get [$::_client file describe -url $url] encrypted]
+    } -result {{done {}} 1 {{tap 1} {auto 1}} 1 0}
+
 # Strangers never auto-download (the user, 2026-10-27), not even from our
 # own server; a contact's file there lands.
 test file-autofetch-own-server-file-from-a-stranger-waits \
