@@ -527,6 +527,25 @@ test omemo-muc-mux-channel-with-the-native-join-alone-is-followed-and-encrypted 
         list $held [expr {$q ne ""}] [llength [::t::sent]] [::t::keyed [lindex [::t::sent] end]]
     } -result {0 1 1 11}
 
+test omemo-muc-mux-channel-copy-of-a-member-no-longer-listed-is-read {a channel's copy of a message from someone not on the member list as this client has it now (left since; at a catch-up the list is not in yet) whose occupant-id it never paired is read as the JID the service's item names instead of being filed unreadable, and the pairing is kept (interop IO-3)} \
+    {*}$::t::common -body {
+        ::t::channelRoom
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        # Romeo's keys known (a send to him), then he is no member any more.
+        ::t::say "hello romeo"
+        c conn feed [j message -from $::t::ROOM {
+            j x -ns http://jabber.org/protocol/muc#user { j item -affiliation none -jid $::t::ROMEO }
+        }]
+        ::t::settle
+        set listed [expr {$::t::ROMEO in [::t::memberJids]}]
+        # His message from before he left, under an occupant-id never seen.
+        set item [j x -ns http://jabber.org/protocol/muc#user { j item -jid $::t::ROMEO }]
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo-was-here occ-unseen "written before he left" v2 "" [list $item]]
+        ::t::settle
+        list $listed [expr {"written before he left" in [::t::bodies]}] [c omemo OccupantJid $::t::ROOM occ-unseen]
+    } -result [list 0 1 $::t::ROMEO]
+
 test omemo-muc-mux-channel-that-never-answers-fails-the-send {a send to a channel that never says what it is (its disco#info unanswered) waits CHANNEL_WAIT_MS, then fails `encrypt` and is never written in the clear; one written after that fails at once} \
     {*}$::t::common -body {
         ::t::up
@@ -553,7 +572,7 @@ test omemo-muc-mux-channel-that-never-answers-fails-the-send {a send to a channe
             [dict get $row2 server_status] [llength [::t::sent]]
     } -result {1 1 failed encrypt failed 0}
 
-test omemo-muc-mux-channel-copy-names-its-sender-by-item {a channel's copy of a message whose occupant-id this client never paired with a JID is read as the member its muc#user item names (the service's mark, interop IO-1); one naming no member is not decrypted} \
+test omemo-muc-mux-channel-copy-names-its-sender-by-item {a channel's copy of a message whose occupant-id this client never paired with a JID is read as the member its muc#user item names (the service's mark, interop IO-1); one naming another JID than the device that wrote it does not open} \
     {*}$::t::common -body {
         ::t::channelRoom
         set h $::t::H($::t::ROMEO,11)
