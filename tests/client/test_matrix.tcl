@@ -1763,3 +1763,67 @@ test matrix-a-written-send-is-not-sent-again-by-the-catch-up \
             [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }] \
             [::mxg::bodies c $::mxg::BOBJID] [::mxg::field c $::mxg::BOBJID server_status]
     } -result {1 1 {first {wherefore art thou}} {first {wherefore art thou}} {{} {}}}
+
+# A gateway that answers <encryption/> with an empty result (no
+# <room-info/>; the Slint lane's stand-in gateway, 2026-11-28) says nothing
+# of the room: as an answer with no room id. Until then TakeRoomInfo read
+# the absent node and threw (`key "attrs" not known`).
+proc ::mxg::emptyEncryption {script} {
+    rename ::mxg::gw::encryption ::mxg::gw::encryption_real
+    proc ::mxg::gw::encryption {cl s q to} { ::mxg::answer $cl $s result }
+    try {
+        uplevel 1 $script
+    } finally {
+        rename ::mxg::gw::encryption ""
+        rename ::mxg::gw::encryption_real ::mxg::gw::encryption
+    }
+}
+
+test matrix-an-empty-encryption-answer-is-no-room-info \
+    {the gateway answers set_encrypted's <encryption/> with an empty result: no error, encryption is told as not turned on (<DecryptFailed> check), no room is known} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        ::mxg::emptyEncryption {
+            set err [catch {
+                c matrix set_encrypted -jid $::mxg::BOBJID
+                ::mxg::pump
+            } msg]
+        }
+        set st [c matrix state -jid $::mxg::BOBJID]
+        list $err [dict get [::mxg::last matrix <DecryptFailed>] -reason] \
+            [dict get $st room_id] [dict get $st encrypted]
+    } -result {0 check {} 0}
+
+test matrix-an-empty-encryption-answer-fails-a-new-dms-message \
+    {a first message to a new DM asks the gateway to create it encrypted; an empty answer fails the row, and nothing goes in the clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        ::mxg::emptyEncryption {
+            set err [catch {
+                set ts [c message send -chat $::mxg::BOBJID -body "first"]
+                ::mxg::pump
+            } msg]
+        }
+        set clear [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "message" || [lindex $x 3] ne ""} continue
+            lindex $x 5
+        }]
+        list $err $clear [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] server_status]
+    } -result {0 {} failed}
+
+# The same for the registration: a <device/> set answered with an empty
+# result names no user id (OnRegistered's "answered no user id"), where
+# the absent node threw.
+test matrix-an-empty-device-answer-registers-nothing \
+    {the gateway answers the device's <device/> registration with an empty result: no error, the device stays unregistered} \
+    {*}$::mxg::common -body {
+        rename ::mxg::gw::device ::mxg::gw::device_real
+        proc ::mxg::gw::device {cl s q to} { ::mxg::answer $cl $s result }
+        try {
+            set err [catch { ::mxg::up c } msg]
+        } finally {
+            rename ::mxg::gw::device ""
+            rename ::mxg::gw::device_real ::mxg::gw::device
+        }
+        list $err [expr {[c matrix A registered] eq "1"}] [c matrix A mxid]
+    } -result {0 0 {}}

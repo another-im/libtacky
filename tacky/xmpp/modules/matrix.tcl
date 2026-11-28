@@ -1106,7 +1106,8 @@ tacky::type tacky_matrix {
             return
         }
         set d [xsearch $answer device -ns $::tacky::xmpp::client::matrix::NS -get node]
-        set user [xsearch $d -get @user]
+        # An empty result (no <device/>) names no user, as one without it.
+        set user [expr {$d eq "" ? "" : [xsearch $d -get @user]}]
         if {![regexp {^@[^:]+:.+$} $user]} {
             jlog warn "matrix: $gw answered no user id"
             return
@@ -2357,8 +2358,12 @@ tacky::type tacky_matrix {
     # Rooms: <room-info/>, <encryption/>
     # =====================================================================
 
-    # The room's facts from a <room-info/> into room/<id>; answers the id.
+    # The room's facts from a <room-info/> into room/<id>; answers the id,
+    # "" for none. An answer with no <room-info/> at all (a gateway that
+    # answers <encryption/> with an empty result) names no room, as one
+    # with no id does.
     method TakeRoomInfo {chat ri} {
+        if {$ri eq ""} { return "" }
         set id [xsearch $ri -get @id]
         if {$id eq ""} { return "" }
         if {![$self IsMatrix $chat] || ![$self RoomIsChats $id $chat]} {
