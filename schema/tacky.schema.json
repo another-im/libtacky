@@ -9156,7 +9156,8 @@
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."}
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."},
+            "peer": {"type": "jid", "doc": "Since 1.3.0. The chat's contact (the gateway's user), for a chat this device has no row of (an offer, a chat another device owns)."}
           }
         },
         "Request": {

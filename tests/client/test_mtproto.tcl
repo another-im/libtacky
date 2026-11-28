@@ -894,7 +894,7 @@ test mtproto-the-nudge-is-an-event-not-a-row \
             j notice -ns https://ns.another.im/mtproto-e2e/1
         }]
         update
-        set out [list [dict get [::mtg::last mtproto <Nudge>] -chat] \
+        set out [list [dict get [::mtg::last mtproto <Nudge>] -chat] [dict get [::mtg::last mtproto <Nudge>] -peer] \
             [llength [c message messagestore rows romeo+e2e-7001@tg.example]] \
             [llength [c message messagestore rows romeo@tg.example]]]
         # Version 0's nudge (from the contact, the chat in <notice chat/>), as
@@ -908,7 +908,7 @@ test mtproto-the-nudge-is-an-event-not-a-row \
         lappend out [dict get [::mtg::last mtproto <Nudge>] -chat] [llength [c message messagestore rows romeo@tg.example]] \
             [c mtproto claimsArchived [j message -type chat -from romeo@tg.example {
                 j body -body x; j notice -ns https://ns.another.im/mtproto-e2e/0 -chat 1 }]]
-    } -result {romeo+e2e-7001@tg.example 0 0 romeo+e2e-7002@tg.example 0 1}
+    } -result {romeo+e2e-7001@tg.example romeo@tg.example 0 0 romeo+e2e-7002@tg.example 0 1}
 
 test mtproto-forget-ends-and-archives \
     {forget: <discard delete_history='true'>; the key forgotten, the chat ended; every row on both sides moved to the message archive (message <Cleared>), none deleted} \

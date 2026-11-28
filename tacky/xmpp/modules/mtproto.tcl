@@ -43,7 +43,7 @@
 # Events: mtproto <Request> -chat -peer -name -date -direct -device, <State>
 # -chat -state -reason -owner -key_hash -emoji -ttl -layer -verified -direct,
 # <Error> -chat -text,
-# <Typing> -chat, <Nudge> -chat, <Screenshot> -chat -ids.
+# <Typing> -chat, <Nudge> -chat -peer, <Screenshot> -chat -ids.
 #
 # Internal (client.tcl privateChat and its message chain, message.tcl,
 # chatlist.tcl, file.tcl, notify.tcl, backup.tcl):
@@ -2189,7 +2189,7 @@ tacky::type tacky_mtproto {
         if {[dict get $stanza tag] ne "message"} { return 0 }
         set jid [$self NoticeChat $stanza]
         if {$jid eq ""} { return 0 }
-        $client emit mtproto <Nudge> -chat $jid
+        $client emit mtproto <Nudge> -chat $jid -peer [$self PeerOf $jid]
         return 1
     }
 
