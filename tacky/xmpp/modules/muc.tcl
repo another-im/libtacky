@@ -415,8 +415,10 @@ tacky::type tacky_muc {
     # room -> {nick password} of a stay of ours this process saw end (we
     # left, were put out, or the client disconnected): a private message
     # to one of its occupants joins it again under that nick (PmGate),
-    # though no bookmark or subscription names it. Memory-only, started
-    # again past 1024 rooms.
+    # though no bookmark or subscription names it. This silent rejoin is
+    # the intended rule, not an oversight: a room takes a PM only from an
+    # occupant, so the PM goes from inside the room or not at all.
+    # Memory-only, started again past 1024 rooms.
     variable PastStay -array {}
 
     # The link went (conn <State> other than connected) and the stream
