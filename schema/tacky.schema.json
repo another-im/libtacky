@@ -53,6 +53,23 @@
       "kind": "enum",
       "values": ["doing_chores", "drinking", "eating", "exercising", "grooming", "having_appointment", "inactive", "relaxing", "talking", "traveling", "working"]
     },
+    "AddressIdentity": {
+      "doc": "What `roster identify` answers about an address (since 1.3.0-rc7).",
+      "kind": "object",
+      "fields": {
+        "category": {"type": "string", "required": true, "doc": "The category of the disco identity that decided (server, gateway, conference, ...), empty when none did."},
+        "exists": {"type": "bool", "required": true, "doc": "A room: whether it answered as one; false for a name at a room service no room has yet (a join would make it)."},
+        "gateway": {"type": "string", "required": true, "doc": "A gateway's user: the gateway's JID; otherwise empty."},
+        "jid": {"type": "string", "required": true, "doc": "The bare JID, normalised; empty when the address is invalid."},
+        "kind": {"type": "string", "required": true, "doc": "invalid, user, gateway, room, service, unreachable or unknown."},
+        "mux_room": {"type": "string", "required": true, "doc": "A MUX room or channel: the room's JID (the address itself for a room); otherwise empty."},
+        "name": {"type": "string", "required": true, "doc": "The deciding identity's name, empty when it has none."},
+        "protocol": {"type": "string", "required": true, "doc": "A room, or a service that holds rooms: muc, mux or mix; otherwise empty."},
+        "reason": {"type": "string", "required": true, "doc": "Why, in a word: syntax or jid-malformed (invalid), the stanza condition (unreachable: remote-server-not-found or remote-server-timeout; a room that does not exist: its condition), offline (unknown); otherwise empty."},
+        "text": {"type": "string", "required": true, "doc": "The same in words: the JID rule broken, or the server's own text; empty when it said none."},
+        "type": {"type": "string", "required": true, "doc": "The deciding identity's type (im, text, telegram, ...), empty when none did."}
+      }
+    },
     "AdhocStage": {
       "doc": "One stage of an ad-hoc command.",
       "kind": "object",
@@ -13375,7 +13392,7 @@
     "roster": {
       "doc": "The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/roster.tcl"],
+      "tcl": ["tacky/xmpp/modules/roster.tcl", "tacky/xmpp/modules/identify.tcl"],
       "methods": {
         "accept_invite": {
           "kind": "request",
@@ -13391,7 +13408,7 @@
         },
         "add": {
           "kind": "notify",
-          "doc": "Add a contact and ask for their presence in one step. Since 1.2.23 it also approves their request back ahead (RFC 6121 3.4 pre-approval) where the server advertised urn:xmpp:features:pre-approval, so their accepting ends the subscription at both with no question here; not for a JID without a localpart (a gateway or service), a transport's user, one already at from or both or pre-approved, or one expected anyway. Without pre-approval their subscribe back is approved on arrival (<Subscribe> reason `asked`).",
+          "doc": "Add a contact and ask for their presence in one step. Since 1.2.23 it also approves their request back ahead (RFC 6121 3.4 pre-approval) where the server advertised urn:xmpp:features:pre-approval, so their accepting ends the subscription at both with no question here; not for a JID without a localpart (a gateway or service), a transport's user, one already at from or both or pre-approved, or one expected anyway. Without pre-approval their subscribe back is approved on arrival (<Subscribe> reason `asked`). Since 1.3.0-rc7 an address with a space, a resource or an empty localpart, or one whose parts are no JID's (RFC 7622 with PRECIS), is refused with an error and nothing is sent; `identify` says what an address is before it is added.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -13429,6 +13446,17 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "list<RosterItem>"
+        },
+        "identify": {
+          "kind": "request",
+          "doc": "What an address is, asked before it is added as a contact or a link to it is opened: a person on a server that answers (`user`; whether that account exists is not known, servers answer the same for a stranger and for nobody), someone on a XEP-0100 gateway (`gateway`), a room or channel (`room`: XEP-0045, a MUX room or channel, a XEP-0369 channel; at a room service also a name no room has yet), a server or component with no localpart (`service`), an address whose server cannot be reached (`unreachable`: the account's server answered remote-server-not-found or remote-server-timeout, or nothing came within 15 s), no address at all (`invalid`: it does not parse, holds a space, its domain is no DNS name or IP literal, or the server answered jid-malformed) or, offline, `unknown`. The domain's and the bare JID's disco#info decide (XEP-0030), asked at once through the account's own server, so its proxy settings hold and nobody else is asked; an answer is kept for the session, ten minutes (an unreachable one 30 s). Outer white space is dropped, an xmpp: URI is read for its address (its query is the host's to read), a resource is let go.",
+          "since": "1.3.0-rc7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "address": {"type": "string", "required": true, "doc": "The address as typed or pasted, or an xmpp: URI."},
+            "refresh": {"type": "bool", "required": false, "doc": "1 asks again even when an answer is kept."}
+          },
+          "reply": "AddressIdentity"
         },
         "invite": {
           "kind": "request",

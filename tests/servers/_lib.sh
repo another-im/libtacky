@@ -281,6 +281,10 @@ USERS=(
   "spina:spinapass"
   "spinb:spinbpass"
   "spinc:spincpass"
+  # test_identify.tcl: the account that asks, and the person it asks about,
+  # who owns the suite's room.
+  "identa:identapass"
+  "identb:identbpass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"

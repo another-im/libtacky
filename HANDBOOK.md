@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 768 methods, 258 events, 257 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 769 methods, 258 events, 258 types.
 
 ## Contents
 
@@ -1058,6 +1058,7 @@ The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.
     roster approve {acc: jid, jid: jid, reciprocate?: bool}
     roster deny {acc: jid, jid: jid}
     roster get {acc: jid}                                       -> [RosterItem]
+    roster identify {acc: jid, address: string, refresh?: bool} -> AddressIdentity
     roster invite {acc: jid, reusable?: bool, ttl?: int}        -> string
     roster invites {acc: jid}                                   -> [Invite]
     roster item {acc: jid, jid: jid, groups?: [string], name?: string}
@@ -1072,14 +1073,18 @@ The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.
 
     RosterItem = {approved: bool, groups: [string], jid: jid, ask?: string, last_seen?: timestamp_s,
                   name?: string, subscription?: string, ...}
+    AddressIdentity = {category: string, exists: bool, gateway: string, jid: string, kind: string,
+                       mux_room: string, name: string, protocol: string, reason: string,
+                       text: string, type: string}
     Invite = {expires: timestamp_s, reusable: bool, token: string, ...}
     LastActivity = {seconds: int, status: string}
 
 - `accept_invite`: Accept a XEP-0379 invitation URI and answer the inviter's bare JID: the inviter is added and asked for their presence with the token, and their own request back is approved on arrival, which \<Subscribe\> reports with preauth set. Fails on a URI that is not an xmpp: roster query naming an account, or whose percent-encoding does not decode (RFC 3986, strictly: + is +).
-- `add`: Add a contact and ask for their presence in one step. Since 1.2.23 it also approves their request back ahead (RFC 6121 3.4 pre-approval) where the server advertised urn:xmpp:features:pre-approval, so their accepting ends the subscription at both with no question here; not for a JID without a localpart (a gateway or service), a transport's user, one already at from or both or pre-approved, or one expected anyway. Without pre-approval their subscribe back is approved on arrival (\<Subscribe\> reason `asked`).
+- `add`: Add a contact and ask for their presence in one step. Since 1.2.23 it also approves their request back ahead (RFC 6121 3.4 pre-approval) where the server advertised urn:xmpp:features:pre-approval, so their accepting ends the subscription at both with no question here; not for a JID without a localpart (a gateway or service), a transport's user, one already at from or both or pre-approved, or one expected anyway. Without pre-approval their subscribe back is approved on arrival (\<Subscribe\> reason `asked`). Since 1.3.0-rc7 an address with a space, a resource or an empty localpart, or one whose parts are no JID's (RFC 7622 with PRECIS), is refused with an error and nothing is sent; `identify` says what an address is before it is added.
 - `approve`: Approve a contact's subscription request: accepting it is one action (since 1.2.22), so unless `reciprocate` is 0 it also asks for their presence back (RFC 6121 3.1) when we neither have it (subscription to or both) nor asked for it (ask subscribe); their client, or their server's pre-approval, answers that without a question, and the subscription ends at both.
 - `deny`: Deny a contact's subscription request, or revoke the one we granted them so they stop receiving our presence (RFC 6121 3.2); it also cancels a pre-approval.
 - `get`: The roster from the store. Since 1.3.0 a XEP-0369 channel the server keeps in the roster (XEP-0405) is left out: `mix list` has it.
+- `identify`: What an address is, asked before it is added as a contact or a link to it is opened: a person on a server that answers (`user`; whether that account exists is not known, servers answer the same for a stranger and for nobody), someone on a XEP-0100 gateway (`gateway`), a room or channel (`room`: XEP-0045, a MUX room or channel, a XEP-0369 channel; at a room service also a name no room has yet), a server or component with no localpart (`service`), an address whose server cannot be reached (`unreachable`: the account's server answered remote-server-not-found or remote-server-timeout, or nothing came within 15 s), no address at all (`invalid`: it does not parse, holds a space, its domain is no DNS name or IP literal, or the server answered jid-malformed) or, offline, `unknown`. The domain's and the bare JID's disco#info decide (XEP-0030), asked at once through the account's own server, so its proxy settings hold and nobody else is asked; an answer is kept for the session, ten minutes (an unreachable one 30 s). Outer white space is dropped, an xmpp: URI is read for its address (its query is the host's to read), a resource is let go.
 - `invite`: Make a XEP-0379 invitation URI.
 - `invites`: The open invitations.
 - `item`: Add or update a roster item.
@@ -1093,6 +1098,8 @@ The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.
 - `unsubscribe`: Stop receiving a contact's presence, or withdraw our own request for it while it is unanswered (RFC 6121 3.3).
 
 `RosterItem`: One roster row. `last_seen`: When the contact was last online as its server says (a XEP-0012 Last Activity answer to roster last_activity, a value that exists while the contact is offline); not the live presence's idle time (XEP-0319, presence idle_since). Absent when unknown. Reserved at 0.9.9-alpha6: never set yet.
+
+`AddressIdentity`: What `roster identify` answers about an address (since 1.3.0-rc7). `category`: The category of the disco identity that decided (server, gateway, conference, ...), empty when none did. `exists`: A room: whether it answered as one; false for a name at a room service no room has yet (a join would make it). `gateway`: A gateway's user: the gateway's JID; otherwise empty. `jid`: The bare JID, normalised; empty when the address is invalid. `kind`: invalid, user, gateway, room, service, unreachable or unknown. `mux_room`: A MUX room or channel: the room's JID (the address itself for a room); otherwise empty. `name`: The deciding identity's name, empty when it has none. `protocol`: A room, or a service that holds rooms: muc, mux or mix; otherwise empty. `reason`: Why, in a word: syntax or jid-malformed (invalid), the stanza condition (unreachable: remote-server-not-found or remote-server-timeout; a room that does not exist: its condition), offline (unknown); otherwise empty. `text`: The same in words: the JID rule broken, or the server's own text; empty when it said none. `type`: The deciding identity's type (im, text, telegram, ...), empty when none did.
 
 `Invite`: An open roster invitation. `expires`: When the token stops being accepted, 0 for never. `reusable`: Whether it survives being used. `token`: The token, what revoke_invite takes.
 

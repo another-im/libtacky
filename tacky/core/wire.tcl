@@ -523,6 +523,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         microblog/feeds         {list microblog_feed}
         microblog/posts_page    microblog_page
         roster/last_activity    {dict {seconds int}}
+        roster/identify         {dict {exists bool}}
         blocking/supported      bool
         blocking/list           list
         clients/list            {list {dict {connected bool auth list sessions {list {dict {}}} push list self int}}}

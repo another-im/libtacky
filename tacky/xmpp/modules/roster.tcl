@@ -15,7 +15,13 @@
 # tacky roster deny -acc $jid -jid $contact
 # tacky roster add -acc $jid -jid $contact ?-name ...? ?-groups ...? ?-nick ...? ?-status ...?
 #   item + subscribe, and (since 1.2.22) a pre-approval ahead where the
-#   server offers urn:xmpp:features:pre-approval
+#   server offers urn:xmpp:features:pre-approval; since 1.3.0-rc7 an
+#   address with a space, a resource, an empty localpart or a part `jid
+#   why` refuses is an error, nothing sent
+# tacky roster identify -acc $jid -address $text ?-refresh 0|1? -command $cb
+#   What an address is before it is added or opened (identify.tcl): kind
+#   invalid | user | gateway | room | service | unreachable | unknown, from
+#   the domain's and the bare JID's disco#info, kept a while
 #
 # XEP-0379 pre-authenticated roster subscription (docs/discovery.md): an
 # invitation is a token the account hands out in person -- shown as a QR code
@@ -269,6 +275,7 @@ tacky::type tacky_roster {
     method Forget {args} {
         set Owed 0
         $self StopWaiting
+        set Identified {}
     }
 
     method StopWaiting {args} {
@@ -810,6 +817,7 @@ tacky::type tacky_roster {
     # comes: see Expect), a transport's user (approved as one), one we
     # already let see us, or one that is expected anyway.
     method add {args} {
+        $self AddableOrError [dict get $args -jid]
         set jid [jid norm [dict get $args -jid]]
         $self item {*}[dict remove $args -nick -status -preauth]
         if {[$self PreapproveOnAdd $jid]} {
@@ -1254,5 +1262,105 @@ tacky::type tacky_roster {
             {*}$command [dict create seconds [expr {int($secs)}] \
                 status [string range [string trim [xsearch $q -get body]] 0 1023]]
         }
+    }
+
+    # -- what an address is (identify.tcl) -----------------------------------
+    #
+    # roster add refuses an address no one could be (since 1.3.0-rc7): one
+    # that is not a JID we may write (jid why), one with a resource (a roster
+    # item is a bare JID, RFC 6121 2.1.2.2) or an empty localpart. The wire
+    # already refuses what `jid valid` does not take.
+    method AddableOrError {raw} {
+        if {[regexp {\s} $raw]} {
+            error "roster add: \"$raw\" is not an address: an address holds no space"
+        }
+        set why [jid why $raw]
+        if {$why eq "" && [jid resource $raw] ne ""} {
+            set why "a contact's address has no resource"
+        }
+        if {$why eq "" && [string index $raw 0] eq "@"} {
+            set why "the address has an empty name before the @"
+        }
+        if {$why ne ""} { error "roster add: \"$raw\" is not an address: $why" }
+    }
+
+    # identify -address TEXT ?-refresh 0|1? -command CMD ?-onerror ECMD?
+    #   What TEXT (a JID as typed or pasted, or an xmpp: URI) is: the
+    #   AddressIdentity identify.tcl's classify answers. The domain's and
+    #   the bare JID's disco#info are asked at once, through the account's
+    #   own server, each bounded by IDENTIFY_TIMEOUT_MS; an answer is kept
+    #   IDENTIFY_KEEP_MS (unreachable IDENTIFY_KEEP_UNREACHABLE_MS) and for
+    #   the session only, and a second ask while one is out waits for it.
+    #   Offline the answer is at once kind unknown, reason offline.
+    variable Identified {}
+    typevariable IDENTIFY_TIMEOUT_MS 15000
+    typevariable IDENTIFY_KEEP_MS 600000
+    typevariable IDENTIFY_KEEP_UNREACHABLE_MS 30000
+    method identify {args} {
+        array set opts {-address "" -refresh 0 -command "" -onerror ""}
+        array set opts $args
+        set command $opts(-command)
+        set parsed [::tacky::identify::parse $opts(-address)]
+        if {[dict exists $parsed error]} {
+            $self IdentifyReply $command [::tacky::identify::answer invalid \
+                reason syntax text [dict get $parsed error]]
+            return
+        }
+        set bare [dict get $parsed jid]
+        if {[dict exists $Identified $bare]} {
+            set e [dict get $Identified $bare]
+            if {[dict get $e state] eq "asking"} {
+                dict lappend e waiters $command
+                dict set Identified $bare $e
+                return
+            }
+            if {![string is true -strict $opts(-refresh)]
+                    && [tacky::clock milliseconds] < [dict get $e until]} {
+                $self IdentifyReply $command [dict get $e answer]
+                return
+            }
+        }
+        if {![$client iq IsLive]} {
+            $self IdentifyReply $command [::tacky::identify::answer unknown jid $bare \
+                reason offline text "the account is not connected"]
+            return
+        }
+        set domain [jid domain $bare]
+        set want [expr {[jid username $bare] eq "" ? {domain} : {domain bare}}]
+        dict set Identified $bare [dict create state asking waiters [list $command] \
+            want $want got {}]
+        foreach which $want {
+            set to [expr {$which eq "domain" ? $domain : $bare}]
+            $client iq request -type get -to $to -payable 0 -timeout $IDENTIFY_TIMEOUT_MS \
+                -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                -command [mymethod OnIdentifyInfo $bare $which]
+        }
+    }
+
+    method OnIdentifyInfo {bare which stanza} {
+        if {![dict exists $Identified $bare]} return
+        set e [dict get $Identified $bare]
+        if {[dict get $e state] ne "asking"} return
+        dict set e got $which $stanza
+        dict set Identified $bare $e
+        foreach w [dict get $e want] {
+            if {![dict exists $e got $w]} return
+        }
+        set got [dict get $e got]
+        set answer [::tacky::identify::classify $bare [dict get $got domain] \
+            [dict getdef $got bare ""]]
+        set keep [expr {[dict get $answer kind] eq "unreachable"
+            ? $IDENTIFY_KEEP_UNREACHABLE_MS : $IDENTIFY_KEEP_MS}]
+        dict set Identified $bare [dict create state done answer $answer \
+            until [expr {[tacky::clock milliseconds] + $keep}]]
+        foreach cmd [dict get $e waiters] {
+            if {[catch {$self IdentifyReply $cmd $answer} err]} {
+                jlog warn "roster identify $bare: an answer's handler failed: $err"
+            }
+        }
+    }
+
+    method IdentifyReply {command answer} {
+        if {$command ne ""} { {*}$command $answer }
     }
 }

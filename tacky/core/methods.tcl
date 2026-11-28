@@ -254,7 +254,7 @@ namespace eval ::tacky::core::wire {
             submit
         }
         roster {
-            accept_invite add approve deny get invite invites item
+            accept_invite add approve deny get identify invite invites item
             last_activity preapprove remove request revoke_invite subscribe
             subscription unsubscribe
         }
@@ -886,6 +886,7 @@ namespace eval ::tacky::core::wire {
         roster/approve {acc jid}
         roster/deny {acc jid}
         roster/get {acc}
+        roster/identify {acc address}
         roster/invite {acc}
         roster/invites {acc}
         roster/item {acc jid}
@@ -1145,6 +1146,7 @@ namespace eval ::tacky::core::wire {
         register/submit {values dict}
         roster/add {groups list}
         roster/approve {reciprocate bool}
+        roster/identify {refresh bool}
         roster/invite {reusable bool ttl int}
         roster/item {groups list}
         schedule/cancel {timestamp int}
@@ -1739,6 +1741,7 @@ namespace eval ::tacky::core::wire {
         roster/approve {acc jid jid jid}
         roster/deny {acc jid jid jid}
         roster/get {acc jid}
+        roster/identify {acc jid}
         roster/invite {acc jid}
         roster/invites {acc jid}
         roster/item {acc jid jid jid}
