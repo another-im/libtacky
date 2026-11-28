@@ -191,6 +191,10 @@ USERS=(
   # test_pins_sync.tcl: an account pinning messages on two devices, its contact.
   "pinsync:pinsyncpass"
   "pinpeer:pinpeerpass"
+  # test_mute_sync.tcl: an account whose chat levels follow it to its second
+  # device, its contact.
+  "mutesync:mutesyncpass"
+  "mutepeer:mutepeerpass"
   # test_tags.tcl: an account per case, its workspaces on two devices.
   "tagsdev1:tagsdev1pass"
   "tagsdev2:tagsdev2pass"
