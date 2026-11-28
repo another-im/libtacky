@@ -214,10 +214,10 @@ tacky::type tacky_disco {
 
     # -- asking ------------------------------------------------------------
 
-    method describe {args} {
+    method Describe {args} {
         array set opts {-command "" -onerror "" -node ""}
         array set opts $args
-        set opts(-onerror) [tacky_onerror $client disco describe $opts(-command) $opts(-onerror)]
+        set opts(-onerror) [tacky_onerror $client disco Describe $opts(-command) $opts(-onerror)]
         set nodeAttr {}
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
         $client iq request -type get -to [dict get $args -jid] \

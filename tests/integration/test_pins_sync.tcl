@@ -111,7 +111,7 @@ namespace eval ::test::pins_sync_int {
     proc pinnedOnB {chat ts} {
         variable B
         variable BEvents
-        set got [lmap p [$B chatsync pinned_messages -jid $chat] { dict get $p timestamp }]
+        set got [lmap p [$B chatsync PinnedMessages -jid $chat] { dict get $p timestamp }]
         set told {}
         foreach e $BEvents {
             if {[lindex $e 0] eq $chat} { set told [lmap p [lindex $e 1] { lindex $p 1 }] }

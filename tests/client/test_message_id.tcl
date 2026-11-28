@@ -300,7 +300,7 @@ foreach {mod meth extra} {
             list [catch {tacky $mod $meth -acc $::acc -chat alice@example.com -id nope {*}$extra} err] $err
         }} $mod $meth $extra] -result {1 {no message nope in alice@example.com}}
 }
-foreach {mod meth} {chats pin_message chats unpin_message chats view chatsync pin_message chatsync unpin_message} {
+foreach {mod meth} {chats pin_message chats unpin_message chats view chatsync PinMessage chatsync UnpinMessage} {
     test message-id-refused-by-$mod-$meth "$mod $meth names its message by -id" \
         {*}$mx_common -body [list apply {{mod meth} {
             list [catch {tacky $mod $meth -acc $::acc -jid alice@example.com -id nope} err] $err

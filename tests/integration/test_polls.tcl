@@ -226,7 +226,7 @@ namespace eval ::test::polls_int {
             set sid [dict get [pollRow $JULIET Coffee?] server_id]
             set dv [namespace current]::_disco
             set $dv ""
-            [tacky client $JULIET] disco describe -jid $ROOM \
+            [tacky client $JULIET] disco Describe -jid $ROOM \
                 -command [list apply {{v d} { set $v [list ok [dict get $d features]] }} $dv] \
                 -onerror [list apply {{v e} { set $v [list error $e] }} $dv]
             wait_var $dv $TIMEOUT

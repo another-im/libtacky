@@ -188,7 +188,7 @@ test storage-backup-round-trip \
         set r [t2 storage import -path $bak -passphrase "correct horse" -pin 482913]
         lappend results imported=[lsort [dict get $r accounts]]
         lappend results status=[t2 storage status]
-        lappend results slots=[dict get [t2 storage lock_info] slots]
+        lappend results slots=[dict get [t2 storage LockInfo] slots]
         lappend results accounts=[lsort [t2 account list]]
         lappend results keyring=[file exists [file join $cfg2 accounts.db.keys]]
         lappend results staging-gone=[expr {![file exists [file join $cfg2 .aimbak-import]]}]
@@ -262,7 +262,7 @@ test storage-backup-plain-document \
         tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
         set r [t2 storage import -path $doc -passphrase "chosen here"]
         lappend results imported=[lsort [dict get $r accounts]]
-        lappend results status=[t2 storage status] [dict get [t2 storage lock_info] slots]
+        lappend results status=[t2 storage status] [dict get [t2 storage LockInfo] slots]
         lappend results password=[dict get [t2 account get -acc foo@example.com] password]
         lappend results rows=[backuptest_rows ::t2 $data2]
         t2 destroy
@@ -315,7 +315,7 @@ test storage-backup-from-encrypted-store \
             [file exists [file join $cfg2 accounts.db.keys]]
         t2 storage import -path $bak -passphrase bk
         lappend results imported=[t2 storage status] [lsort [t2 account list]] \
-            [dict get [t2 storage lock_info] slots]
+            [dict get [t2 storage LockInfo] slots]
         set results
     } -result [list \
         locked=1 {storage is locked} no-file=1 exists=1 \

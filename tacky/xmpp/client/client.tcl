@@ -378,10 +378,10 @@ tacky::type tacky_type {
     component storage -public storage
     # `storage info` is the lock screen's request; snit keeps `info` for its
     # own introspection on every instance, so the module names the method
-    # lock_info and the wire name is routed here.
-    delegate method {storage info} to storage as lock_info
+    # LockInfo and the wire name is routed here.
+    delegate method {storage info} to storage as LockInfo
     # And `destroy` for the same reason: snit's own instance method.
-    delegate method {storage destroy} to storage as destroy_store
+    delegate method {storage destroy} to storage as DestroyStore
 
     option -transient -default 1 -readonly yes
     # Accepted and ignored, for the hosts that still pass it: whether an

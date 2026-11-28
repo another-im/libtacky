@@ -22,6 +22,21 @@
   later camera or screen is refused in words). The microphone and the
   camera at the join still fail the call closed (no-e2ee).
 
+- API freeze clean-up (the user accepted the break, 2026-11-28; no host
+  called any of it): the 22 internal schema verbs that only named the Tcl
+  behind a front verb are gone from the schema and every binding --
+  `chatsync clear_style draft drafts mute pin_message pinned_messages
+  set_style style styles unmute unpin_message` (use `chats *`), `disco
+  describe` (`disco info`), `mix describe destroy_channel` (`mix info`,
+  `mix destroy`), `search gateway_prompt gateway_register
+  gateway_registration gateway_translate gateway_unregister resolve`
+  (`gateway *`), `storage destroy_store lock_info` (`storage destroy`,
+  `storage info`); the Tcl methods behind them are internal (capitalised).
+  Dead wire fields gone: `MuxInvite.landing_url` (the service never sends
+  it since mux 0.2), `MuxChannelInfo.slow_mode` (always 0, no setting),
+  `MuxRoom.mls` (always 0; a channel's `mls` now comes from its
+  requirements only, the old `mls` attribute and form field are not
+  read). Store migrations 1->5 are kept (lane FR2).
 - MUX Megolm channels: a device that never joined the MUX room itself (a
   member's second device) asks the room's own `<permissions/>` when the
   room lists a Megolm channel, once a stream and on a fresh stream, and

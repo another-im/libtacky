@@ -321,7 +321,7 @@ proc pte_pins_xml {jid ids} {
 }
 
 proc pte_pinned {jid} {
-    lmap p [$::_client chatsync pinned_messages -jid $jid] { dict get $p id }
+    lmap p [$::_client chatsync PinnedMessages -jid $jid] { dict get $p id }
 }
 
 proc pte_published_stamp {node} {

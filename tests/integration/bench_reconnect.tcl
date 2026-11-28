@@ -354,7 +354,7 @@ namespace eval ::bench::rc {
         set t0 [clock milliseconds]
         for {set i 0} {$i < $n} {incr i} {
             set chat [lindex $chats [expr {$i % [llength $chats]}]]@$HOST
-            $::bench::rc::twin chatsync draft -jid $chat -text "draft $i [string repeat d [expr {$i % 40}]]"
+            $::bench::rc::twin chatsync Draft -jid $chat -text "draft $i [string repeat d [expr {$i % 40}]]"
             if {$i % 20 == 19} { settle 20 }
         }
         say "drafts: $n edits over [llength $chats] chats in [expr {[clock milliseconds] - $t0}] ms"
@@ -672,7 +672,7 @@ namespace eval ::bench::rc {
                 # know each other's keys before the account goes away.
                 set ::bench::rc::draftSeen 0
                 set l [tacky listen chats <Draft> -acc $ME {apply {args { set ::bench::rc::draftSeen 1 }}}]
-                $::bench::rc::twin chatsync draft -jid romeo@example.local -text "hello"
+                $::bench::rc::twin chatsync Draft -jid romeo@example.local -text "hello"
                 catch {waitUntil {$::bench::rc::draftSeen} 20000}
                 tacky unlisten $l
                 say "the phone's first draft read here: $::bench::rc::draftSeen"

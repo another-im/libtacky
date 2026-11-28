@@ -138,24 +138,24 @@
 # that is logged once a connection, never per draft and never with its text.
 #
 # Verbs (also reachable as `chats mute|unmute|draft|drafts`, chats.tcl):
-#   tacky chatsync mute    -acc A -jid J ?-until never|<seconds>|<RFC3339>?
-#   tacky chatsync unmute  -acc A -jid J
-#   tacky chatsync draft   -acc A -jid J -text T     ("" retracts)
-#   tacky chatsync drafts  -acc A                    -> {jid {text T ts TS}}
-#   tacky chatsync pin_message   -acc A -jid J -id ID
-#   tacky chatsync unpin_message -acc A -jid J -id ID
-#   tacky chatsync pinned_messages -acc A -jid J
+#   tacky chatsync Mute    -acc A -jid J ?-until never|<seconds>|<RFC3339>?
+#   tacky chatsync Unmute  -acc A -jid J
+#   tacky chatsync Draft   -acc A -jid J -text T     ("" retracts)
+#   tacky chatsync Drafts  -acc A                    -> {jid {text T ts TS}}
+#   tacky chatsync PinMessage   -acc A -jid J -id ID
+#   tacky chatsync UnpinMessage -acc A -jid J -id ID
+#   tacky chatsync PinnedMessages -acc A -jid J
 #       -> [{id ID at SECS timestamp TS}...] in pinning order, TS 0 for a
 #          message not stored here (yet)
-#   tacky chatsync set_style -acc A ?-jid J? ?-wallpaper W? ?-accent C?
+#   tacky chatsync SetStyle -acc A ?-jid J? ?-wallpaper W? ?-accent C?
 #       ?-dim D? ?-blur B? ?-image PATH?   (no -jid: the account's default)
 #       ?-color C? ?-label L? ?-publish 0|1?  (the default only: the
 #       account's accent and its name among our accounts, and whether the
 #       host publishes the accent and background; never published here)
 #       ?-look theirs|default|own|""?  (a chat only: which look it takes)
-#   tacky chatsync clear_style -acc A ?-jid J?
-#   tacky chatsync style -acc A ?-jid J?   -> the chat's style, {} for none
-#   tacky chatsync styles -acc A           -> [{jid J ...}...]
+#   tacky chatsync ClearStyle -acc A ?-jid J?
+#   tacky chatsync Style -acc A ?-jid J?   -> the chat's style, {} for none
+#   tacky chatsync Styles -acc A           -> [{jid J ...}...]
 #
 # Events:
 #   chats <Draft> -jid J -text T -ts TS   (T "" and TS 0 when the draft went)
@@ -519,7 +519,7 @@ tacky::type tacky_chatsync {
         return ""
     }
 
-    tackymethod pin_message {args} {
+    tackymethod PinMessage {args} {
         set args [$client message RowArgs $args 1 -id -timestamp -jid]
         set jid [dict get $args -jid]
         set ts [dict get $args -timestamp]
@@ -530,7 +530,7 @@ tacky::type tacky_chatsync {
         set list [dict getdef $Pins $jid {}]
         foreach p $list {
             foreach id [PinIds $jid $p] {
-                if {$id in $ids} { return [$self pinned_messages -jid $jid] }
+                if {$id in $ids} { return [$self PinnedMessages -jid $jid] }
             }
         }
         set p [dict create id [lindex $ids 0] at [tacky::clock seconds]]
@@ -538,10 +538,10 @@ tacky::type tacky_chatsync {
         lappend list $p
         dict set Pins $jid $list
         $self PinsChanged [list $jid] 1
-        return [$self pinned_messages -jid $jid]
+        return [$self PinnedMessages -jid $jid]
     }
 
-    tackymethod unpin_message {args} {
+    tackymethod UnpinMessage {args} {
         set args [$client message RowArgs $args 1 -id -timestamp -jid]
         set jid [dict get $args -jid]
         set ts [dict get $args -timestamp]
@@ -560,10 +560,10 @@ tacky::type tacky_chatsync {
             if {[llength $after]} { dict set Pins $jid $after } else { dict unset Pins $jid }
             $self PinsChanged [list $jid] 1
         }
-        return [$self pinned_messages -jid $jid]
+        return [$self PinnedMessages -jid $jid]
     }
 
-    tackymethod pinned_messages {args} {
+    tackymethod PinnedMessages {args} {
         set jid [dict get $args -jid]
         set out {}
         foreach p [dict getdef $Pins $jid {}] {
@@ -589,7 +589,7 @@ tacky::type tacky_chatsync {
             foreach k {server_id origin_id own_id wire_id} {
                 set id [dict get $row $k]
                 if {$id ne "" && $id in $want} {
-                    $client emit chats <PinnedMessages> -jid $jid -pins [$self pinned_messages -jid $jid]
+                    $client emit chats <PinnedMessages> -jid $jid -pins [$self PinnedMessages -jid $jid]
                     return
                 }
             }
@@ -709,7 +709,7 @@ tacky::type tacky_chatsync {
             }
         }
         foreach jid $jids {
-            $client emit chats <PinnedMessages> -jid $jid -pins [$self pinned_messages -jid $jid]
+            $client emit chats <PinnedMessages> -jid $jid -pins [$self PinnedMessages -jid $jid]
         }
     }
 
@@ -887,7 +887,7 @@ tacky::type tacky_chatsync {
     # lapses back to that and not to the room's default. Unmute lands on
     # the default (below). A 1:1 chat's mentions flag plays no part in its
     # alerts (ownLevel) and is kept as it was; -mentions is ignored there.
-    tackymethod mute {args} {
+    tackymethod Mute {args} {
         array set opts {-until never -mentions 0}
         array set opts $args
         set jid $opts(-jid)
@@ -922,7 +922,7 @@ tacky::type tacky_chatsync {
     # never on "every message" before the mute, and a mute's lapse ends the
     # same way (notify.tcl OwnPolicy). A room that should alert on all of
     # its traffic is set so with `notify set -muted 0`.
-    tackymethod unmute {args} {
+    tackymethod Unmute {args} {
         array set opts $args
         set jid $opts(-jid)
         set default [::tacky_notify::DefaultPolicy $jid]
@@ -1288,7 +1288,7 @@ tacky::type tacky_chatsync {
     # the chat's style (-command), with -image once the picture is up;
     # a picture that cannot go up fails the call in words (-onerror),
     # the rest of the style applied all the same.
-    method set_style {args} {
+    method SetStyle {args} {
         set cmd [dict getdef $args -command ""]
         set ecb [tacky_onerror $client chats set_style $cmd [dict getdef $args -onerror ""]]
         set jid [StyleJid $args]
@@ -1402,12 +1402,12 @@ tacky::type tacky_chatsync {
             $self StartImage $jid $info $path $cmd $ecb
             return ""
         }
-        return [Reply $cmd [$self style -jid $jid]]
+        return [Reply $cmd [$self Style -jid $jid]]
     }
 
     # clear_style ?-jid J?: the chat back to no style of its own (no -jid:
     # the account's default gone). A picture on the storage stays there.
-    method clear_style {args} {
+    method ClearStyle {args} {
         set jid [StyleJid $args]
         dict unset ImageJobs $jid
         if {[dict exists $Styles $jid]} {
@@ -1420,7 +1420,7 @@ tacky::type tacky_chatsync {
 
     # style ?-jid J?: the chat's style as a host sees it (StyleView), {}
     # for none.
-    method style {args} {
+    method Style {args} {
         set jid [StyleJid $args]
         set out [expr {[dict exists $Styles $jid] ? [$self StyleView [dict get $Styles $jid]] : {}}]
         return [Reply [dict getdef $args -command ""] $out]
@@ -1428,7 +1428,7 @@ tacky::type tacky_chatsync {
 
     # styles: every style, the account's default (jid "") first, then by
     # chat JID.
-    method styles {args} {
+    method Styles {args} {
         return [Reply [dict getdef $args -command ""] [$self StylesView]]
     }
 
@@ -1792,7 +1792,7 @@ tacky::type tacky_chatsync {
         }
         $self SetStyles $new [list $jid]
         $self FetchImage [dict get $style image]
-        Reply $cmd [$self style -jid $jid]
+        Reply $cmd [$self Style -jid $jid]
     }
 
     # The picture did not go up (said once, in words, to the caller); the
@@ -1868,7 +1868,7 @@ tacky::type tacky_chatsync {
 
     # -- drafts ----------------------------------------------------------
 
-    tackymethod draft {args} {
+    tackymethod Draft {args} {
         array set opts {-text ""}
         array set opts $args
         set jid $opts(-jid)
@@ -1912,7 +1912,7 @@ tacky::type tacky_chatsync {
             [::xmpp::client::pte_seal::privateOptions max] [mymethod OnPublishResult "draft $jid"]
     }
 
-    tackymethod drafts {args} {
+    tackymethod Drafts {args} {
         return $Drafts
     }
 

@@ -107,17 +107,17 @@ tacky::type tacky_chats {
     #   chats draft  -acc A -jid J -text T      ("" retracts the draft)
     #   chats drafts -acc A                     -> {jid {text T ts TS}}
     # Plain methods: chatsync's tackymethods answer the caller, once.
-    method mute   {args} { $client chatsync mute {*}$args }
-    method unmute {args} { $client chatsync unmute {*}$args }
-    method draft  {args} { $client chatsync draft {*}$args }
-    method drafts {args} { $client chatsync drafts {*}$args }
+    method mute   {args} { $client chatsync Mute {*}$args }
+    method unmute {args} { $client chatsync Unmute {*}$args }
+    method draft  {args} { $client chatsync Draft {*}$args }
+    method drafts {args} { $client chatsync Drafts {*}$args }
     # Pinned messages, the account's own, synced the same way:
     #   chats pin_message     -acc A -jid J -id ID
     #   chats unpin_message   -acc A -jid J -id ID
     #   chats pinned_messages -acc A -jid J  -> [{id at timestamp}...]
-    method pin_message     {args} { $client chatsync pin_message {*}$args }
-    method unpin_message   {args} { $client chatsync unpin_message {*}$args }
-    method pinned_messages {args} { $client chatsync pinned_messages {*}$args }
+    method pin_message     {args} { $client chatsync PinMessage {*}$args }
+    method unpin_message   {args} { $client chatsync UnpinMessage {*}$args }
+    method pinned_messages {args} { $client chatsync PinnedMessages {*}$args }
     # A chat's style (wallpaper, accent, dim, blur, a picture), the
     # account's own, synced the same way (https://ns.another.im/chatstyle/0,
     # docs/protocol/chatstyle-0.md; no -jid: the account's default):
@@ -128,10 +128,10 @@ tacky::type tacky_chats {
     #   chats clear_style -acc A ?-jid J?
     #   chats style       -acc A ?-jid J?   -> the style, {} for none
     #   chats styles      -acc A            -> [{jid J ...}...]
-    method set_style   {args} { $client chatsync set_style {*}$args }
-    method clear_style {args} { $client chatsync clear_style {*}$args }
-    method style       {args} { $client chatsync style {*}$args }
-    method styles      {args} { $client chatsync styles {*}$args }
+    method set_style   {args} { $client chatsync SetStyle {*}$args }
+    method clear_style {args} { $client chatsync ClearStyle {*}$args }
+    method style       {args} { $client chatsync Style {*}$args }
+    method styles      {args} { $client chatsync Styles {*}$args }
 
     # =====================================================================
     # Shared pins (https://ns.another.im/pin/0, docs/protocol/pin-0.md), since 1.2.3

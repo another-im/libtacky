@@ -337,7 +337,7 @@ proc ::tacky::mux::Item {item domain} {
         [expr {$mm eq "" ? {} : [dict get $mm attrs]}] jid room alias]
     dict create jid $jid name [dict getdef $ba name ""] kind $kind \
         position [Int [dict getdef $ea position 0]] category [dict getdef $ea category ""] \
-        mls [expr {[Bool [dict getdef $ea mls 0]] || $NS_MLS in $requires}] requires $requires \
+        mls [expr {$NS_MLS in $requires}] requires $requires \
         autojoin [Bool [dict getdef $ba autojoin 0]] \
         node [expr {$feed ne "" ? [dict getdef $ba node ""] : ""}] {*}$facts
 }
@@ -428,7 +428,7 @@ proc ::tacky::mux::invite {token} {
     set inv [lindex [xsearch $token invite -ns $NS] 0]
     set ia [expr {$inv eq "" ? {} : [dict get $inv attrs]}]
     dict create id [dict getdef $ia id ""] token $text uri [dict getdef $ia uri ""] \
-        landing_url [dict getdef $ia landing-url ""] expire [stamp [dict getdef $ia expire ""]] \
+        expire [stamp [dict getdef $ia expire ""]] \
         delay [Int [dict getdef $ta delay 0]] counter [Int [dict getdef $ta counter 0]] \
         uses [Int [dict getdef $ia uses 0]] scope [dict getdef $ia scope ""] \
         grant [dict getdef $ia grant ""] label [dict getdef $ia label ""] \
@@ -462,7 +462,7 @@ proc ::tacky::mux::room_info {jid stanza} {
     set out [dict create jid $jid name $name \
         description [One $ri muc#roominfo_description] is_room $isRoom \
         join_model [One $room join-model] members [Int [One $room members]] \
-        online [Int [One $room online]] mls [Bool [One $room mls 0]] \
+        online [Int [One $room online]] \
         invite_create [One $room invite-create] channels [Int [One $room channels]] \
         guests [Bool [One $room guests 0]] public [expr {"muc_public" in $features}] \
         token_invite [expr {$NS_TOKEN in $features}] features $features]
@@ -475,8 +475,8 @@ proc ::tacky::mux::room_info {jid stanza} {
         dict set out channel [dict create kind [One $c kind text] room [One $c room] \
             privacy [One $c privacy] position [Int [One $c position]] \
             category [One $c category] \
-            mls [expr {[Bool [One $c mls 0]] || $NS_MLS in $requires || $NS_MLS in $features}] \
-            requires $requires slow_mode [Int [One $c slow-mode]] {*}$mm]
+            mls [expr {$NS_MLS in $requires || $NS_MLS in $features}] \
+            requires $requires {*}$mm]
     }
     return $out
 }

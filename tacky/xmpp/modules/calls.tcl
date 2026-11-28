@@ -2114,7 +2114,7 @@ tacky::type tacky_calls {
             $self TakeGatewaySas $sid $emoji [expr {[dict get $GatewayDomain $domain] ne ""}]
             return
         }
-        if {[catch {$client disco describe -jid $domain \
+        if {[catch {$client disco Describe -jid $domain \
                 -command [mymethod GatewayInfo $sid $emoji $domain] \
                 -onerror [mymethod GatewayInfoFailed $sid $emoji $domain]}]} {
             $self TakeGatewaySas $sid $emoji 0

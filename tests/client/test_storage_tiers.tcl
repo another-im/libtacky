@@ -845,7 +845,7 @@ test storage-tiers-decrypt-of-a-split-store-leaves-plaintext-and-no-keyrings \
         {accounts=bar@example.com foo@example.com} relaunch=plaintext]
 
 test storage-tiers-destroy-takes-the-main-keyring-too \
-    {destroy_store deletes data.keys with everything else, from call as from locked} \
+    {DestroyStore deletes data.keys with everything else, from call as from locked} \
     -setup {
         lassign [tierstest_newdirs] cfg data cache
         tierstest_split_store $cfg $data $cache
@@ -854,7 +854,7 @@ test storage-tiers-destroy-takes-the-main-keyring-too \
         set ::tierstest_events {}
     } {*}$tierstest_common -body {
         set results {}
-        t storage destroy_store
+        t storage DestroyStore
         lappend results [t storage status] \
             keys=[file exists [file join $cfg accounts.db.keys]] \
             main-keys=[file exists [file join $cfg data.keys]] \

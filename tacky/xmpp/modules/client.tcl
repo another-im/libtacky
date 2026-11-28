@@ -78,21 +78,21 @@ tacky::type tacky_client {
     # `disco info` is the wire name; snit reserves `info` on every
     # instance, so the module's method is describe, as tacky/xmpp/client/client.tcl does for
     # `storage info`.
-    delegate method {disco info} to disco as describe
+    delegate method {disco info} to disco as Describe
     # The same for `mix info` and `mix destroy` (snit's `destroy` too).
-    delegate method {mix info} to mix as describe
-    delegate method {mix destroy} to mix as destroy_channel
+    delegate method {mix info} to mix as Describe
+    delegate method {mix destroy} to mix as DestroyChannel
     # And `mux destroy` (mux.tcl's DestroyRoom).
     delegate method {mux destroy} to mux as DestroyRoom
     # `gateway resolve` is the search module's: it knows the gateways the
     # domain's disco walk found (search.tcl). `gateway` is no module of the
     # client.
-    delegate method {gateway resolve} to search as resolve
-    delegate method {gateway prompt} to search as gateway_prompt
-    delegate method {gateway translate} to search as gateway_translate
-    delegate method {gateway registration} to search as gateway_registration
-    delegate method {gateway register} to search as gateway_register
-    delegate method {gateway unregister} to search as gateway_unregister
+    delegate method {gateway resolve} to search as Resolve
+    delegate method {gateway prompt} to search as GatewayPrompt
+    delegate method {gateway translate} to search as GatewayTranslate
+    delegate method {gateway registration} to search as GatewayRegistration
+    delegate method {gateway register} to search as GatewayRegister
+    delegate method {gateway unregister} to search as GatewayUnregister
 
     component conn -public conn
     component iq -public iq

@@ -87,7 +87,7 @@ test disco-a-refusal-without-onerror-is-a-method-error \
     -body {
         c.conn clear
         set me [method_errors {
-            c disco describe -jid nosuch.test.example.com -command {apply {{d} { error "not expected" }}}
+            c disco Describe -jid nosuch.test.example.com -command {apply {{d} { error "not expected" }}}
             set iq [lindex [c.conn get_written] end]
             c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from nosuch.test.example.com {
                 j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
@@ -96,7 +96,7 @@ test disco-a-refusal-without-onerror-is-a-method-error \
         }]
         set e [lindex $me 0]
         list [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
-    } -result {1 disco describe user@test.example.com}
+    } -result {1 disco Describe user@test.example.com}
 
 test disco-items-nothing-there-is-an-empty-list {item-not-found and feature-not-implemented are an empty list, the condition reported by <Empty> and never as an error} \
     {*}$disco_common \

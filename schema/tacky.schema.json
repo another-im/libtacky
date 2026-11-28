@@ -1816,7 +1816,7 @@
         "matrix_jid": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the Matrix room's JID at the gateway (#alias%server@gateway), which this device joins as a room for the channel's live traffic and whose chat (matrix_jid?join) is the channel's; empty when the item names none or one of another shape (the channel is then unsupported: `requires` names https://ns.another.im/mux-megolm/0 among the missing)."},
         "matrix_room": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the Matrix room's id (!id:server); empty for none."},
         "megolm": {"type": "bool", "doc": "Since 1.3.0-rc7. A Megolm channel: its requirements name https://ns.another.im/mux-megolm/0 (the MUX component's mux-megolm-0.md), a Matrix room on the account's own gateway, end-to-end encrypted by the matrix module."},
-        "mls": {"type": "bool", "doc": "Whether it is an MLS text channel: its requirements name https://ns.another.im/mls/1 (since 1.3.0-rc1; the `mls` flag before)."},
+        "mls": {"type": "bool", "doc": "Whether it is an MLS text channel: its requirements name https://ns.another.im/mls/1."},
         "name": {"type": "string", "doc": "Its name."},
         "node": {"type": "string", "doc": "A feed channel's pubsub node; empty for others."},
         "position": {"type": "int", "doc": "Its place in the list."},
@@ -1833,12 +1833,11 @@
         "matrix_jid": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the form's megolm#jid, the Matrix room's JID at the gateway (see MuxChannel.matrix_jid)."},
         "matrix_room": {"type": "string", "doc": "Since 1.3.0-rc7, beside megolm: the form's megolm#room."},
         "megolm": {"type": "bool", "doc": "Since 1.3.0-rc7. A Megolm channel (its requirements name https://ns.another.im/mux-megolm/0)."},
-        "mls": {"type": "bool", "doc": "Whether it is an MLS text channel: its requirements name https://ns.another.im/mls/1 (since 1.3.0-rc1; the `mls` flag before)."},
+        "mls": {"type": "bool", "doc": "Whether it is an MLS text channel: its requirements name https://ns.another.im/mls/1."},
         "position": {"type": "int", "doc": "Its place in the room's channel list."},
         "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
         "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The feature vars a client needs to use the channel (mux-0 7.1); empty for a plain channel any XEP-0045 client may join."},
-        "room": {"type": "jid", "required": true, "doc": "The room the channel belongs to (a client never derives it from the channel's JID)."},
-        "slow_mode": {"type": "int", "doc": "Seconds between two messages of one member; 0 for none."}
+        "room": {"type": "jid", "required": true, "doc": "The room the channel belongs to (a client never derives it from the channel's JID)."}
       }
     },
     "MuxChannelSummary": {
@@ -1899,7 +1898,6 @@
         "grant": {"type": "string", "doc": "member or admin."},
         "id": {"type": "string", "doc": "Its id, what revoke_invite takes."},
         "label": {"type": "string", "doc": "The issuer's label."},
-        "landing_url": {"type": "string", "doc": "The https landing page carrying the link in its fragment; empty when the room gives none."},
         "revoked": {"type": "bool", "doc": "Revoked: listed by invites, no longer admitting anyone."},
         "scope": {"type": "jid", "doc": "The channel it opens besides the room; empty for the room alone."},
         "token": {"type": "string", "doc": "The token; only when just made (the room keeps its hash alone)."},
@@ -2040,7 +2038,6 @@
         "join_model": {"type": "string", "doc": "A room's join model: open, knock, invite or closed."},
         "member": {"type": "bool", "doc": "Whether we are a member of the room, from our <permissions/> there (room JIDs only; absent for a channel)."},
         "members": {"type": "int", "doc": "A room's member count."},
-        "mls": {"type": "bool", "doc": "Whether the room uses MLS."},
         "name": {"type": "string", "doc": "Its name (the room's, for a room; \"Room · channel\" for a channel)."},
         "online": {"type": "int", "doc": "A room's members with a session."},
         "public": {"type": "bool", "doc": "Listed publicly (muc_public)."},
@@ -5644,141 +5641,7 @@
       "doc": "The PEP store behind `chats`; `chats` is the face hosts call.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/chatsync.tcl"],
-      "methods": {
-        "clear_style": {
-          "kind": "request",
-          "doc": "The store behind `chats clear_style`.",
-          "since": "1.3.0",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."}
-          },
-          "reply": "string"
-        },
-        "draft": {
-          "kind": "request",
-          "doc": "The store behind `chats draft`.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."},
-            "text": {"type": "string", "required": true, "doc": "The text."}
-          },
-          "reply": "string"
-        },
-        "drafts": {
-          "kind": "request",
-          "doc": "The store behind `chats drafts`.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "string"
-        },
-        "mute": {
-          "kind": "request",
-          "doc": "The store behind `chats mute`.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."},
-            "mentions": {"type": "bool", "required": false, "doc": "Since 1.0.5. As `chats mute`'s: on a room, 1 keeps its mentions alerting for the time, 0 (the default) silences it; ignored on a 1:1 chat."},
-            "until": {"type": "string", "required": false, "doc": "`never`, or seconds from now."}
-          },
-          "reply": "string"
-        },
-        "pin_message": {
-          "kind": "request",
-          "doc": "The store behind `chats pin_message`.",
-          "since": "0.9.9-alpha7",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
-          },
-          "reply": "list<PinnedMessage>"
-        },
-        "pinned_messages": {
-          "kind": "request",
-          "doc": "The store behind `chats pinned_messages`.",
-          "since": "0.9.9-alpha7",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
-          },
-          "reply": "list<PinnedMessage>"
-        },
-        "set_style": {
-          "kind": "request",
-          "doc": "The store behind `chats set_style`.",
-          "since": "1.3.0",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "accent": {"type": "string", "doc": "An sRGB colour `#rgb` or `#rrggbb` (kept lower-cased), `auto` (the host takes it from the picture), or empty to drop it (the theme's own)."},
-            "blur": {"type": "double|string", "doc": "How far the host blurs the wallpaper, 0 to 1; empty drops it."},
-            "color": {"type": "string", "doc": "The account's default only (no `jid`): the account's accent (the UI tint while it is in focus, how the user's accounts are told apart), `#rgb` or `#rrggbb`; empty drops it. Published only by the host, when `publish` is on; refused on a chat."},
-            "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
-            "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
-            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
-            "label": {"type": "string", "doc": "Since 1.3.0-rc6. The account's default only (no `jid`): the account's name among the user's accounts (how they are told apart), at most 64 characters; control characters and runs of white space become one space, and empty drops it. Never published to contacts; refused on a chat."},
-            "look": {"type": "string", "doc": "Since 1.3.0-rc7. A chat only (`jid` given): `theirs`, `default` or `own`, which look the host draws the chat in; empty drops it. `theirs` is refused on a room (`?join`) and a room's private chat (`/nick`); refused on the account's default."},
-            "publish": {"type": "bool|string", "doc": "Since 1.3.0-rc7. The account's default only (no `jid`): 1 when the host is to publish the account's accent and background to contacts (profile-style-0), 0 or empty drops it. Only the flag is set and synced: libtacky publishes nothing. Refused on a chat."},
-            "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
-          },
-          "reply": "string"
-        },
-        "style": {
-          "kind": "request",
-          "doc": "The store behind `chats style`.",
-          "since": "1.3.0",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."}
-          },
-          "reply": "string"
-        },
-        "styles": {
-          "kind": "request",
-          "doc": "The store behind `chats styles`.",
-          "since": "1.3.0",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "string"
-        },
-        "unmute": {
-          "kind": "request",
-          "doc": "The store behind `chats unmute`.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."}
-          },
-          "reply": "string"
-        },
-        "unpin_message": {
-          "kind": "request",
-          "doc": "The store behind `chats unpin_message`.",
-          "since": "0.9.9-alpha7",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
-          },
-          "reply": "list<PinnedMessage>"
-        }
-      },
+      "methods": {},
       "events": {}
     },
     "clients": {
@@ -6190,18 +6053,6 @@
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/disco.tcl"],
       "methods": {
-        "describe": {
-          "kind": "request",
-          "doc": "The Tcl name behind `disco info`.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."},
-            "node": {"type": "string", "required": false, "doc": "The node (pubsub, disco or push) the call is about."}
-          },
-          "reply": "string"
-        },
         "info": {
           "kind": "request",
           "doc": "An entity's disco#info: identities and features.",
@@ -9616,14 +9467,6 @@
           "reply": "jid",
           "notes": "The service's refusal (not allowed, a name taken) is the error, in its words."
         },
-        "describe": {
-          "kind": "request",
-          "doc": "The Tcl name behind `mix info`.",
-          "since": "1.1.6",
-          "internal": true,
-          "args": {},
-          "reply": "string"
-        },
         "destroy": {
           "kind": "request",
           "doc": "Destroy a channel the account owns (XEP-0369 <destroy/> to its service).",
@@ -9634,14 +9477,6 @@
           },
           "reply": "string",
           "notes": "Sent to the channel's service; only its owner may (the service's refusal is the error)."
-        },
-        "destroy_channel": {
-          "kind": "request",
-          "doc": "The Tcl name behind `mix destroy`.",
-          "since": "1.1.6",
-          "internal": true,
-          "args": {},
-          "reply": "string"
         },
         "info": {
           "kind": "request",
@@ -13819,64 +13654,6 @@
           },
           "reply": "DataForm"
         },
-        "gateway_prompt": {
-          "kind": "request",
-          "doc": "The Tcl name behind `gateway prompt`.",
-          "since": "1.0.0-beta2",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The gateway's JID."}
-          },
-          "reply": "GatewayPrompt"
-        },
-        "gateway_register": {
-          "kind": "request",
-          "doc": "The Tcl name behind `gateway register`.",
-          "since": "1.1.3",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "form": {"type": "dict", "required": true, "doc": "The form as `registration` (or the last `register`) answered it."},
-            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually."},
-            "values": {"type": "dict", "required": false, "doc": "The answers by field var: a string, or a list for a multi-valued field."}
-          },
-          "reply": "GatewayRegistration"
-        },
-        "gateway_registration": {
-          "kind": "request",
-          "doc": "The Tcl name behind `gateway registration`.",
-          "since": "1.1.3",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually."}
-          },
-          "reply": "GatewayRegistration"
-        },
-        "gateway_translate": {
-          "kind": "request",
-          "doc": "The Tcl name behind `gateway translate`.",
-          "since": "1.0.0-beta2",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "address": {"type": "string", "required": true, "doc": "What the user typed."},
-            "jid": {"type": "jid", "required": true, "doc": "The gateway's JID."}
-          },
-          "reply": "jid"
-        },
-        "gateway_unregister": {
-          "kind": "request",
-          "doc": "The Tcl name behind `gateway unregister`.",
-          "since": "1.1.3",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually."}
-          },
-          "reply": "string"
-        },
         "listing": {
           "kind": "request",
           "doc": "List the account in a people directory (a service whose disco#info has the feature https://ns.another.im/directory/0): what others may find it by. A field left out or empty is not listed, and the listing replaces the last. A personal code another account holds is refused (conflict), and so is a change to a field the directory's registry set; the error is the service's text.",
@@ -13889,17 +13666,6 @@
             "service": {"type": "jid", "required": true, "doc": "The directory service."}
           },
           "reply": "dict"
-        },
-        "resolve": {
-          "kind": "request",
-          "doc": "The Tcl name behind `gateway resolve`.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "address": {"type": "string", "required": true, "doc": "An address as the user typed it."}
-          },
-          "reply": "string"
         },
         "services": {
           "kind": "request",
@@ -14518,14 +14284,6 @@
           "reply": "string",
           "notes": "Tcl: the `destroy_store` method (snit keeps `destroy` for itself)."
         },
-        "destroy_store": {
-          "kind": "request",
-          "doc": "The Tcl name behind `storage destroy`.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {},
-          "reply": "string"
-        },
         "encrypt": {
           "kind": "request",
           "doc": "Turn encryption on with a passphrase, a PIN or a device key as the first slot. With `key` (since 1.0.0-beta7) the device slot is the first and only one: the store opens with 32 bytes the host keeps in the platform's key store (Android Keystore, Apple Keychain, an OS keyring), no passphrase at all, and losing them loses the data; a PIN may be added beside it once open (set_pin).",
@@ -14584,14 +14342,6 @@
           "since": "0.18.0-alpha1",
           "args": {},
           "reply": "string"
-        },
-        "lock_info": {
-          "kind": "request",
-          "doc": "The Tcl name behind `storage info`.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {},
-          "reply": "StorageInfoReply"
         },
         "request_decrypt": {
           "kind": "request",

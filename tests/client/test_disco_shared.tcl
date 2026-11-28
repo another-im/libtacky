@@ -379,7 +379,7 @@ test disco-shared-ready-and-changed-on-the-bus {made, the module publishes <Disc
 
 test disco-shared-asking-through-the-entity {describe and items ask through the entity's iq request and read the answer the entity's callback hands back; an empty listing is emitted through the entity as <Empty>} {*}$common -body {
     set ::got {}
-    ::disco describe -jid gw.example.test -node n -command {apply {{d} { lappend ::got $d }}}
+    ::disco Describe -jid gw.example.test -node n -command {apply {{d} { lappend ::got $d }}}
     lassign [lindex [::ent requests] end] - - - to - payload - cb
     {*}$cb [j iq -type result -from gw.example.test {
         j query -ns http://jabber.org/protocol/disco#info -node n {
