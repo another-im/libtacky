@@ -386,21 +386,21 @@ test_livekit_is_on_with_its_crate_and_matrixrtc_off_on_its_own() {
     return 0
 }
 
-test_mls_is_on_by_default_and_off_when_asked() {
-    out=$($MAKE -s -f deps.mk WITH_MLS=0 config 2>&1) || { echo "config failed: $out"; return 1; }
-    case $out in *'mls             off  (WITH_MLS=0)'*) ;; *) echo "WITH_MLS=0: $out"; return 1 ;; esac
+test_mls_is_off_by_default_and_on_when_asked() {
     out=$(env -u MAKEFLAGS -u WITH_MLS $MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
-    case $out in *'mls             on '*) ;; *) echo "mls is not on by default: $out"; return 1 ;; esac
+    case $out in *'mls             off'*) ;; *) echo "mls is not off by default: $out"; return 1 ;; esac
+    out=$($MAKE -s -f deps.mk WITH_MLS=1 config 2>&1) || { echo "config failed: $out"; return 1; }
+    case $out in *'mls             on '*) ;; *) echo "WITH_MLS=1: $out"; return 1 ;; esac
     db=$(env -u MAKEFLAGS -u WITH_MLS $MAKE -f Makefile -pq __no_such_goal__ 2>/dev/null)
     libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
-    case $libs in *libtackymls.a*libtacky_mls.a*) ;; *) echo "MLS is not merged by default: $libs"; return 1 ;; esac
+    case $libs in *mls*) echo "MLS is merged by default: $libs"; return 1 ;; esac
+    db=$(env -u MAKEFLAGS $MAKE -f Makefile -pq __no_such_goal__ WITH_MLS=1 2>/dev/null)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *libtackymls.a*libtacky_mls.a*) ;; *) echo "WITH_MLS=1 does not merge MLS: $libs"; return 1 ;; esac
     flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
     case " $flags " in *' -DTACKY_WITH_MLS '*) ;; *) echo "the shim's flags with MLS: $flags"; return 1 ;; esac
     floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
-    case "$floor " in *' mls '*) ;; *) echo "floor does not build MLS's binding: $floor"; return 1 ;; esac
-    db=$(database)
-    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
-    case $libs in *mls*) echo "WITH_MLS=0 merges MLS: $libs"; return 1 ;; esac
+    case "$floor " in *' mls '*) ;; *) echo "floor does not build MLS's binding with WITH_MLS=1: $floor"; return 1 ;; esac
     return 0
 }
 
