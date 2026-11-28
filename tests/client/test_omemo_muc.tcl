@@ -470,6 +470,34 @@ test omemo-muc-empty-member-list-is-asked-again-before-a-send {a member whose de
         list $before [::t::keyed $s] [dict get [lindex [::t::rows] end] omemo_left_out]
     } -result {0 {11 21} {}}
 
+test omemo-muc-mux-channel-followed-over-mucsub-alone-is-encrypted {a MUX channel followed over MUC/Sub without a join (the native subscription alone) has its member lists asked once it described itself, and a send to it goes out encrypted to its members (interop IO-2)} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE member $::t::ROMEO owner]
+        c muc SubRoom $::t::ROOM
+        set q ""
+        foreach st [c conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::t::ROOM
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+        }
+        c conn feed [j iq -type result -from $::t::ROOM -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Lab
+                foreach f [list https://ns.another.im/mux/0 {*}$::t::PRIVATE] { j feature -var $f }
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
+                    j field -var room { j value -body lab-r@chat.capulet.lit }
+                    j field -var kind { j value -body text }
+                }
+            }
+        }]
+        ::t::settle
+        set s [::t::say "over mucsub"]
+        list [c muc is_joined -jid $::t::ROOM] [dict get [c omemo room_status -jid $::t::ROOM] member_list] \
+            [::t::keyed $s]
+    } -result {0 complete 11}
+
 test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to, is named a guest, is never asked about as a new device; the mark goes when an item without it comes, and a member's undecided device is still left out} \
     {*}$::t::common -body {
         set G 7777777777777777@guest.capulet.lit

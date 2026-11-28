@@ -6946,8 +6946,11 @@ tacky::type tacky_omemo {
         $self RoomEntry $room
         set list [$self RoomMemberList $room]
         if {$list in {none pending}} {
+            # Asked of a room we are in, and of a MUX channel followed over
+            # MUC/Sub alone (muc FetchMembers takes either).
             if {$list eq "none"
-                    && ![catch {$client muc is_joined -jid $room} joined] && $joined} {
+                    && ((![catch {$client muc is_joined -jid $room} joined] && $joined)
+                        || [$self IsChannel $room])} {
                 catch {$client muc FetchMembers $room}
             }
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
