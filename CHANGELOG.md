@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `push decrypt_envelope` names mod_apush's `mention`, `silent` and
+  `quiet` flags in `PushEnvelope` and sends them as JSON booleans; they
+  crossed as the string "true" before. `mention` marks a room's push that
+  mentions or replies to us, and a room on mentions only is pushed for
+  those alone (libtacky#58).
 - Drafts for a new own device: when a device of ours becomes a recipient
   (trusted, or taken by blind trust), only each chat's current draft here
   is sealed again for it, once per device. A draft cleared here whose
