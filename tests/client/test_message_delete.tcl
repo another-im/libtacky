@@ -48,10 +48,9 @@ proc del_seed {} {
     del_store [list [del_msg 1000000] [del_msg 2000000] [del_msg 3000000]]
 }
 
-# One account-catchup page as a whole run (test_message.tcl's msg_catchup).
+# A catch-up run on the wire whose walk brings $results (helpers.tcl).
 proc del_catchup {results} {
-    $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
-        [dict create complete 1 messages $results]
+    tacky_catchup_run [dict create complete 1 messages $results]
 }
 
 proc del_mam {id from body args} {

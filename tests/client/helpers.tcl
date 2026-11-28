@@ -476,3 +476,152 @@ proc muc_room_there {room} {
         }
     }]
 }
+
+# ---- The account's catch-up on the wire ----------------------------------
+#
+# For a suite on `tacky_env -mock conn -account`: what the archive answers,
+# fed to ::_client the way a server's answers come, so a test reaches the
+# catch-up through its inputs rather than the message module's methods.
+# Every query these answer is remembered by its queryid (unique to a
+# client: mam.tcl's tag is random), so a later call knows a run's query
+# from one already answered.
+set ::_tackyMamAnswered {}
+
+# The latest query of the account's own archive (no `to`), "" when none.
+proc tacky_account_query {} {
+    set found ""
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq ""} {
+            set found $st
+        }
+    }
+    return $found
+}
+
+proc tacky_mam_answered {iq} {
+    dict exists $::_tackyMamAnswered [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+}
+
+proc tacky_mam_rsm {iq which} {
+    expr {[xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm $which] ne ""}
+}
+
+# The archive's answer to the MAM query $iq: $results (result nodes, their
+# queryid set here), then a <fin/> with their first and last ids.
+proc tacky_mam_answer {iq results {complete true}} {
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    dict set ::_tackyMamAnswered $qid 1
+    set to [xsearch $iq -get @to]
+    set archive [expr {$to ne "" ? $to : [jid bare [$::_client conn cget -bound-jid]]}]
+    set ids {}
+    foreach rn $results {
+        dict set rn attrs queryid $qid
+        lappend ids [xsearch $rn -get @id]
+        $::_client mam onResultMessage [j message -from $archive { j #as-is $rn }]
+    }
+    set attrs [list -type result -id [dict get $iq attrs id]]
+    if {$to ne ""} { lappend attrs -from $to }
+    $::_client iq feed [j iq {*}$attrs {
+        j fin -ns urn:xmpp:mam:2 -complete $complete {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
+            }
+        }
+    }]
+    update
+}
+
+# The archive failing the MAM query $iq for now.
+proc tacky_mam_fail {iq {condition remote-server-timeout}} {
+    dict set ::_tackyMamAnswered [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid] 1
+    set attrs [list -type error -id [dict get $iq attrs id]]
+    set to [xsearch $iq -get @to]
+    if {$to ne ""} { lappend attrs -from $to }
+    $::_client iq feed [j iq {*}$attrs {
+        j error -type wait { j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update
+}
+
+# Whether the account query $iq is a new account's first walk: it pages
+# back from now and starts 30 days ago, where a peek starts just before the
+# anchor of an earlier session.
+proc tacky_is_first_walk {iq} {
+    set from ""
+    foreach f [xsearch [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0] x field] {
+        if {[xsearch $f -get @var] eq "start"} { set from [xsearch $f value -get body] }
+    }
+    if {$from eq ""} { return 0 }
+    expr {[ParseTimestamp $from] >= [tacky::clock microseconds] - 31 * 86400 * 1000000}
+}
+
+# The account's anchor: a row of an earlier session at the start of 1970,
+# in a chat of its own, stored once.
+proc tacky_catchup_anchor {} {
+    if {[llength [dict get [$::_client message messagestore get latest anchor@example.com] messages]]} return
+    $::_client message messagestore store [list [dict create timestamp 1000000 chat_jid anchor@example.com \
+        from_jid anchor@example.com/x body anchor server_id anchor-s0 own_id "" raw_xml ""]]
+}
+
+# A catch-up run whose forward walk brings the rows of $mamResult (a dict:
+# `messages`, result nodes; `complete`, 1 by default; or `error`): the run
+# the test's own connect started while its query is out (a first walk
+# takes the rows on its own page), else a connect of its own over the
+# anchor (the stream up again when it was). The peek (a query with
+# <before/>) finds nothing new: an empty page, the archive's start not
+# claimed, and the walk follows. `complete` 0: the run ends short of now,
+# its next page and the retry timing out. `error`: the walk's page and its
+# retry time out.
+proc tacky_catchup_run {mamResult} {
+    set iq [tacky_account_query]
+    if {$iq eq "" || [tacky_mam_answered $iq]} {
+        tacky_catchup_anchor
+        if {[$::_client conn connected_since] != 0} {
+            $::_client conn fire_interrupted "connection reset"
+        }
+        if {[$::_client conn cget -bound-jid] eq ""} {
+            $::_client conn configure -bound-jid $::acc/res
+        }
+        $::_client conn fire_ready 0
+    }
+    for {set n 0} {$n < 4} {incr n} {
+        set iq [tacky_account_query]
+        if {![tacky_mam_rsm $iq before] || [tacky_is_first_walk $iq]} break
+        tacky_mam_answer $iq {} false
+        if {[tacky_account_query] eq $iq} { error "tacky_catchup_run: no walk followed the peek" }
+    }
+    if {[dict exists $mamResult error]} {
+        for {set n 0} {$n < 4} {incr n} {
+            tacky_mam_fail $iq
+            set next [tacky_account_query]
+            if {$next eq $iq} break
+            set iq $next
+        }
+        return
+    }
+    set complete [dict getdef $mamResult complete 1]
+    tacky_mam_answer $iq [dict getdef $mamResult messages {}] [expr {$complete ? "true" : "false"}]
+    # A walk the caller goes on with (tacky_catchup_walk) is left asking.
+    if {!$complete && ![dict getdef $mamResult walkOn 0]} {
+        for {set n 0} {$n < 4} {incr n} {
+            set next [tacky_account_query]
+            if {$next eq $iq} break
+            set iq $next
+            tacky_mam_fail $iq
+        }
+    }
+}
+
+# A catch-up run whose forward walk brings $pages, a list of pages (each a
+# list of result nodes), one after the other: each but the last answered
+# as not reaching now, so the walk asks on after it.
+proc tacky_catchup_walk {pages} {
+    if {![llength $pages]} { set pages [list {}] }
+    tacky_catchup_run [dict create messages [lindex $pages 0] \
+        complete [expr {[llength $pages] == 1}] walkOn 1]
+    foreach page [lrange $pages 1 end] {
+        set iq [tacky_account_query]
+        if {[tacky_mam_answered $iq]} { error "tacky_catchup_walk: the walk asked no next page" }
+        tacky_mam_answer $iq $page [expr {$page eq [lindex $pages end] ? "true" : "false"}]
+    }
+}

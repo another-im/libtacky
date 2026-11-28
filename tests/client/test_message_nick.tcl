@@ -199,7 +199,7 @@ test mnick-older-archived-nick-does-not-undo {the newest stanza's nick wins: an 
             j body -body old
             j nick -ns $::NS_NICK -body "Old Ivan"
         }]
-        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+        tacky_catchup_run \
             [dict create complete 1 messages [list [j result -ns urn:xmpp:mam:2 -id a1 {
                 j forwarded -ns urn:xmpp:forward:0 {
                     j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
@@ -212,7 +212,7 @@ test mnick-older-archived-nick-does-not-undo {the newest stanza's nick wins: an 
             j nick -ns $::NS_NICK -body "New Ivan"
         }]
         set stamp [clock format [expr {[clock seconds] + 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
-        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+        tacky_catchup_run \
             [dict create complete 1 messages [list [j result -ns urn:xmpp:mam:2 -id a2 {
                 j forwarded -ns urn:xmpp:forward:0 {
                     j delay -ns urn:xmpp:delay -stamp $stamp

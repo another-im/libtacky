@@ -92,82 +92,8 @@ proc mam_result_with {id stamp msgNode} {
 }
 
 # Helper: a catch-up run, on the wire, whose forward walk brings the rows of
-# $mamResult (a dict: `messages`, result nodes; `complete`; or `error`). A
-# connect's run: the stream up (again, when it was), the peek answered as
-# the archive's start, then the walk asked from the anchor answered with
-# the rows. The account's anchor is a row of an earlier session at the
-# start of 1970 (msg_anchor), stored once. `complete` 0: the run ends short
-# of now (the walk's next page and its retry time out). `error`: the walk's
-# page times out (its one retry left unanswered).
-proc msg_anchor {} {
-    if {[llength [msg_store_latest anchor@example.com]]} return
-    $::_client message messagestore store [list [msg_msg chat_jid anchor@example.com \
-        from_jid anchor@example.com/x timestamp 1000000 server_id anchor-s0 body anchor]]
-}
-proc msg_catchup {mamResult} {
-    # The run the test's own connect started, while its query is out;
-    # else a connect of its own.
-    set iq [msg_last_account_query]
-    if {$iq eq "" || [msg_answered $iq]} {
-        msg_anchor
-        if {[$::_client conn connected_since] != 0} {
-            $::_client conn fire_interrupted "connection reset"
-        }
-        msg_ready
-    }
-    # The peek (a query with <before/>) finds nothing new: an empty page,
-    # the archive's start not claimed, and the walk follows; the walk's
-    # query has no <before/>.
-    for {set n 0} {$n < 4} {incr n} {
-        set iq [msg_last_account_query]
-        if {![mam_iq_has_rsm $iq before] || [msg_is_first_walk $iq]} break
-        msg_mam_finish $iq {} false
-        update
-        if {[msg_last_account_query] eq $iq} { error "msg_catchup: no walk followed the peek" }
-    }
-    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
-    if {[dict exists $mamResult error]} {
-        # The archive keeps failing: the page and its one retry time out,
-        # and the run settles short.
-        for {set n 0} {$n < 4} {incr n} {
-            msg_mam_fail $iq remote-server-timeout
-            update
-            set next [msg_last_account_query]
-            if {$next eq $iq} break
-            set iq $next
-        }
-        return
-    }
-    set results [lmap rn [dict getdef $mamResult messages {}] {
-        dict set rn attrs queryid $qid
-        set rn
-    }]
-    set complete [dict getdef $mamResult complete 1]
-    msg_mam_finish $iq $results [expr {$complete ? "true" : "false"}]
-    update
-    if {!$complete} {
-        for {set n 0} {$n < 4} {incr n} {
-            set next [msg_last_account_query]
-            if {$next eq $iq} break
-            set iq $next
-            msg_mam_fail $iq remote-server-timeout
-            update
-        }
-    }
-}
-
-# Helper: whether the account query $iq is a new account's first walk: it
-# pages back from now and starts FirstWalkWindowUs (30 days) ago, where a
-# peek starts just before the anchor of an earlier session.
-proc msg_is_first_walk {iq} {
-    set start [xsearch [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0] x field]
-    set from ""
-    foreach f $start {
-        if {[xsearch $f -get @var] eq "start"} { set from [xsearch $f value -get body] }
-    }
-    if {$from eq ""} { return 0 }
-    expr {[ParseTimestamp $from] >= [tacky::clock microseconds] - 31 * 86400 * 1000000}
-}
+# $mamResult (helpers.tcl tacky_catchup_run).
+proc msg_catchup {mamResult} { tacky_catchup_run $mamResult }
 
 # Helper: how many rows the store holds, the anchor's aside.
 proc msg_rows_beside_anchor {} {
@@ -177,22 +103,8 @@ proc msg_rows_beside_anchor {} {
     }]
 }
 
-# Helper: whether the MAM query $iq was answered by these helpers.
-set ::_msgAnswered {}
-proc msg_answered {iq} {
-    dict exists $::_msgAnswered [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
-}
-
 # Helper: the latest query of the account's own archive (no `to`).
-proc msg_last_account_query {} {
-    set found ""
-    foreach stanza [$::_client conn get_written] {
-        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne "" && [xsearch $stanza -get @to] eq ""} {
-            set found $stanza
-        }
-    }
-    return $found
-}
+proc msg_last_account_query {} { tacky_account_query }
 
 # Helper: extract the MAM queryid from the last written IQ
 proc mam_queryid {} {
@@ -279,7 +191,7 @@ proc msg_catchup_finish_short {results} {
 # Helper: answer a MAM query IQ with a stanza error of $condition.
 proc msg_mam_fail {iqStanza condition} {
     set iqId [dict get $iqStanza attrs id]
-    dict set ::_msgAnswered [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid] 1
+    dict set ::_tackyMamAnswered [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid] 1
     set finAttrs [list -type error -id $iqId]
     set queriedTo [xsearch $iqStanza -get @to]
     if {$queriedTo ne ""} { lappend finAttrs -from $queriedTo }
@@ -351,7 +263,7 @@ proc msg_written_messages {} {
 proc msg_mam_finish {iqStanza results {complete true}} {
     set iqId [dict get $iqStanza attrs id]
     set qid [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid]
-    dict set ::_msgAnswered $qid 1
+    dict set ::_tackyMamAnswered $qid 1
     set queriedTo [xsearch $iqStanza -get @to]
     set archive [expr {$queriedTo ne "" ? $queriedTo : "user@test.example.com"}]
     set finAttrs [list -type result -id $iqId]
@@ -3592,10 +3504,7 @@ foreach {how ::_split} {on-one-page 0 across-pages 1} {
                 [list [msg_edit_result s2 2024-01-01T00:01:00Z fix1 o1 c1]] \
                 [list [msg_edit_result s3 2024-01-01T00:01:00Z final o1 c2]]]
             if {!$::_split} { set pages [list [concat {*}$pages]] }
-            foreach p $pages {
-                $::_client message OnCatchup [dict create counts {} mins {} floor "" mode forward] 1 \
-                    [dict create complete 1 messages $p]
-            }
+            tacky_catchup_walk $pages
             lmap m [msg_store_latest alice@example.com] { dict get $m content body }
         } -result final
 }

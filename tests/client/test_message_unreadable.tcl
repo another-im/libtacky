@@ -104,9 +104,9 @@ proc unr_last_mam_iq {} {
     return $found
 }
 
+# A catch-up run on the wire whose walk brings $results (helpers.tcl).
 proc unr_catchup {results} {
-    $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
-        [dict create messages $results complete 1]
+    tacky_catchup_run [dict create messages $results complete 1]
 }
 
 # A live message omemo.tcl could not open, as it hands it on: the

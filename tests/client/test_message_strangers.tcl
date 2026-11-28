@@ -529,7 +529,7 @@ test strangers-archive-is-gated \
         set probe {apply {{cmd op} {lappend ::_opened [xsearch [lindex $cmd 5] -get @from]}}}
         mock_trace add ::tacky_omemo decryptForwarded enter $probe
         try {
-            $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+            tacky_catchup_run \
                 [dict create complete 1 messages [list \
                     [st_mam a1 stranger@example.org/pc "buy now"] \
                     [st_mam a2 sealed@example.org/pc "sealed spam" 1] \
@@ -537,8 +537,11 @@ test strangers-archive-is-gated \
         } finally {
             mock_trace remove ::tacky_omemo decryptForwarded enter $probe
         }
+        # Per chat: the run's own total (-jid "") aside.
         set done [lmap e [lsearch -all -inline -index 1 $::_emitted <CatchupDone>] {
-            dict get [lrange $e 2 end] -jid
+            set jid [dict get [lrange $e 2 end] -jid]
+            if {$jid eq ""} continue
+            set jid
         }]
         list [st_rows stranger@example.org] [st_rows sealed@example.org] \
             [st_rows friend@example.org] [lsort -unique $::_opened] $done
@@ -551,7 +554,7 @@ test strangers-archive-drops-a-blocked-jid \
         $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
         $::_client roster StoreItem [j item -jid ex@example.org -subscription both]
         set [$::_client blocking info vars BlockedList] {ex@example.org spam.example}
-        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+        tacky_catchup_run \
             [dict create complete 1 messages [list \
                 [st_mam c1 ex@example.org/pc "blocked contact"] \
                 [st_mam c2 bot@spam.example "blocked domain"] \
@@ -571,7 +574,7 @@ test strangers-archive-admits-transport-users \
         set probe {apply {{cmd op} {lappend ::_opened [xsearch [lindex $cmd 5] -get @from]}}}
         mock_trace add ::tacky_omemo decryptForwarded enter $probe
         try {
-            $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+            tacky_catchup_run \
                 [dict create complete 1 messages [list \
                     [st_mam b1 1@gw.example.org/bridge "pushed contact"] \
                     [st_mam b2 2@gw.example.org "not a contact there"] \
@@ -593,7 +596,7 @@ test strangers-archive-admits-written-to \
     {*}$st_common -body {
         st_closed
         $::_client message send -chat bob@example.org -body "hi bob"
-        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+        tacky_catchup_run \
             [dict create complete 1 messages [list \
                 [st_mam c1 bob@example.org/gajim "tset"] \
                 [st_mam c2 eve@example.org/pc "buy now"]]]
@@ -620,7 +623,7 @@ test strangers-archive-admits-written-to-on-the-same-page-in-any-order \
     {catch-up stores a reply filed ahead of our own message to its sender on the same page, nothing of ours stored before; a stranger's is still dropped} \
     {*}$st_common -body {
         st_closed
-        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+        tacky_catchup_run \
             [dict create complete 1 messages [list \
                 [st_mam_at c1 bob@example.org/gajim $::acc "tset" 2024-01-01T00:01:00Z] \
                 [st_mam_at c2 $::acc/phone bob@example.org "hi bob" 2024-01-01T00:00:00Z] \
@@ -632,19 +635,21 @@ test strangers-archive-admits-written-to-across-pages-newest-first \
     {a first walk newest-first: the reply on the newest page, our message to its sender on the page below; the reply is stored once that page is, a stranger's still dropped} \
     {*}$st_common -body {
         st_closed
-        $::_client message CatchupStart ""
-        set acc0 [dict create counts {} mins {} floor "" mode backward]
-        $::_client message OnCatchup $acc0 1 \
-            [dict create complete 0 first c3 last c4 messages [list \
-                [st_mam_at c3 bob@example.org/gajim $::acc "tset" 2024-01-01T00:03:00Z] \
-                [st_mam_at c4 eve@example.org/pc $::acc "buy now" 2024-01-01T00:04:00Z]]]
+        # A new account's first session: its walk pages back from now.
+        $::_client conn configure -bound-jid $::acc/res
+        $::_client conn fire_ready 0
+        set first [tacky_account_query]
+        tacky_mam_answer $first [list \
+            [st_mam_at c3 bob@example.org/gajim $::acc "tset" 2024-01-01T00:03:00Z] \
+            [st_mam_at c4 eve@example.org/pc $::acc "buy now" 2024-01-01T00:04:00Z]] false
         set mid [list [st_rows bob@example.org] [st_rows eve@example.org]]
-        $::_client message OnCatchup [dict merge $acc0 {before c3}] 2 \
-            [dict create complete 1 first c1 last c2 messages [list \
-                [st_mam_at c1 $::acc/phone bob@example.org "hi bob" 2024-01-01T00:01:00Z] \
-                [st_mam_at c2 eve@example.org/pc $::acc "more" 2024-01-01T00:02:00Z]]]
-        list $mid [st_rows bob@example.org] [st_rows eve@example.org]
-    } -result {{0 0} 2 0}
+        set second [tacky_account_query]
+        set before [xsearch $second query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm before -get body]
+        tacky_mam_answer $second [list \
+            [st_mam_at c1 $::acc/phone bob@example.org "hi bob" 2024-01-01T00:01:00Z] \
+            [st_mam_at c2 eve@example.org/pc $::acc "more" 2024-01-01T00:02:00Z]] true
+        list $before $mid [st_rows bob@example.org] [st_rows eve@example.org]
+    } -result {c3 {0 0} 2 0}
 
 # A room's occupant is not a caller (audit S9): a bodyless JMI propose from
 # room/nick, which the room's bare JID would carry past the stranger rule,

@@ -194,8 +194,7 @@ proc ms_archived {room inviter id {stamp 2024-01-01T00:00:00Z}} {
 
 # The account catch-up bringing the results $args.
 proc ms_catchup {args} {
-    $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
-        [dict create messages $args complete 1]
+    tacky_catchup_run [dict create messages $args complete 1]
 }
 
 # The disco#info queries sent to $to.
