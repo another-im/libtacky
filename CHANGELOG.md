@@ -47,6 +47,12 @@
   the subscription of a MUX room of another server it knows from an event
   of it, asking that service, as it does for our own domain's services.
 
+- MUX voice channels (lane IS-E, interop #57): in an MLS voice channel
+  a member's frame key that arrives after our device joined the voice
+  channel's group but before our `<join/>` is answered is kept and set at
+  the JoinResponse. It was dropped as a key for a call we are not in, and
+  since nobody sends it again that member stayed missing for the whole
+  call (the host's "Waiting for keys", the other side encrypted).
 - MUX voice channels (lane IS-E, interop #57): `muxvoice set_deafen`
   mutes too, as mux-voice-0's `<self-mute/><self-deaf/>` has it: the
   microphone goes off with the deafen in the same `<state/>`, and the

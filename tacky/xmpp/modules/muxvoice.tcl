@@ -619,6 +619,18 @@ tacky::type tacky_muxvoice {
     # until our cryptor is open.
     method OnFrameKey {jid identity index key} {
         if {![dict exists $Sess $jid]} {
+            # Our device is in the voice channel's group before our <join/>
+            # is answered (VoiceGroupReady, then JoinNow): a member's key
+            # sent on our leaf's add can come in between, and nobody sends
+            # it again. Kept for the call (HELD_KEYS at most) and set at
+            # the JoinResponse (OnJoinAnswer).
+            if {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]} {
+                set early [dict getdef [dict get $Calls $jid] early_keys {}]
+                if {[llength $early] < 3 * [V HELD_KEYS]} {
+                    dict set Calls $jid early_keys [list {*}$early $identity $index $key]
+                }
+                return
+            }
             jlog inform "muxvoice: a frame key for $jid, a call we are not in: dropped"
             return
         }
@@ -1383,6 +1395,8 @@ tacky::type tacky_muxvoice {
             speakers {} mutes {} level_timer "" level_sent "" \
             screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} listen_off {} \
             watch {} watch_told {} screen_sids {} gated {} screen_last {}]
+        foreach {identity index key} [dict getdef $c early_keys {}] { $self OnFrameKey $jid $identity $index $key }
+        dict unset Calls $jid early_keys
         $self Touch $jid
         if {[dict get $c ours]} {
             $client emit groupcall <Started> -jid $jid -chat $jid -kind $KIND -focus [$self FocusView $jid]

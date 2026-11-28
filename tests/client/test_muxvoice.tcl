@@ -1308,6 +1308,22 @@ test muxvoice-a-member-without-a-key-is-missing-and-one-with-it-is-set {a member
         set r
     } -result {occ-bob {} ready 1}
 
+test muxvoice-a-key-come-between-the-group-and-the-join-answer-is-kept \
+    {interop #57 ("Waiting for keys"): a member's frame key sent in the group as our device joined it (their resend on our leaf's add) arrives before our <join/> is answered; it is kept for the call and set at the JoinResponse, so they are not missing (it was dropped as a key for a call we are not in, and nobody sent it again)} \
+    {*}$vc_env -body {
+        vk_setup
+        on join {apply {{iq p} {
+            c muxvoice OnFrameKey $::VC occ-bob 0 [string repeat k 32]
+            ok [j join -ns $::NS -url $::URL -token JWT-V -identity $::ME \
+                -expires 2026-11-22T10:10:00Z -e2ee mls]
+        }}}
+        joined
+        set k [c mls voice_keys -jid $VC]
+        set r [list [dict get $k missing] [dict get $k state] [expr {[list set_key occ-bob 0] in $::vk(e2ee)}]]
+        vk_cleanup
+        set r
+    } -result {{} ready 1}
+
 test muxvoice-a-device-that-cannot-encrypt-never-joins-an-mls-channel {without MLS ready (or a frame hook) an MLS voice channel is refused no-e2ee, nothing joined; a group that does not become ready refuses it too} \
     {*}$vc_env -body {
         vk_setup
