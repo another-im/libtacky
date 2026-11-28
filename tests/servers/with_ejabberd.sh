@@ -84,6 +84,16 @@ ERL_DIST_PORT=$((PORT_HOST - 12))
 # side by side with their own XMPP_HTTP_PORT do not share it either.
 UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+# The host the upload slots name (XMPP_UPLOAD_HOST): 127.0.0.1 by default;
+# the domain itself for a client that must see the files on the account's
+# own server, as a real deployment's are (an automatic download beyond it
+# is public-only, and the loopback is no public address). The certificate
+# names both; the client then resolves the domain to the loopback itself
+# (a container's --add-host).
+UPLOAD_HOST="${XMPP_UPLOAD_HOST:-127.0.0.1}"
+# The port the slots name (XMPP_UPLOAD_URL_PORT): the listener's by default;
+# another for a relay in front of it (a link of a given speed and delay).
+UPLOAD_URL_PORT="${XMPP_UPLOAD_URL_PORT:-$UPLOAD_PORT_HOST}"
 
 # A slow, strict server for test_sm_window.tcl (2026-10-30): the c2s
 # shaper's rate and burst in bytes (XMPP_C2S_RATE, XMPP_C2S_BURST; 16384
@@ -600,8 +610,8 @@ ${GUESTS_YAML}
   # XEP-0363 on upload.${DOMAIN} (test_stickers.tcl: a pack's images are
   # uploaded through it), on its https listener above.
   mod_http_upload:
-    put_url: "https://127.0.0.1:${UPLOAD_PORT_HOST}/upload"
-    get_url: "https://127.0.0.1:${UPLOAD_PORT_HOST}/upload"
+    put_url: "https://${UPLOAD_HOST}:${UPLOAD_URL_PORT}/upload"
+    get_url: "https://${UPLOAD_HOST}:${UPLOAD_URL_PORT}/upload"
     docroot: "@HOME@/upload"
     max_size: 10485760
   # XEP-0369 MIX on mix.${DOMAIN} (mod_mix's default host) and XEP-0405
