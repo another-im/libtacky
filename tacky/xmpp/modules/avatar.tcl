@@ -35,7 +35,9 @@ if 0 {
             Empty -data clears. Returns the hash.
         tacky avatar visible -acc $acc -jid $jid
             Mark a JID as shown: its avatar is kept current, and every mark
-            re-emits <Update> for what the cache already holds.
+            re-emits <Update> for what the cache already holds. A contact
+            with nothing cached is asked once (its metadata node, then its
+            vCard), a few at a time.
         tacky avatar invisible -acc $acc -jid $jid
             Drop the mark. An unmarked JID's new hash is parked, not fetched.
         tacky avatar refresh -acc $acc -jid $jid
@@ -150,6 +152,9 @@ tacky::type tacky_avatar {
         $client bus subscribe $self muc:<Left> [mymethod OnRoomLeft]
         # A destroyed room is left too, told as <Destroyed> alone.
         $client bus subscribe $self muc:<Destroyed> [mymethod OnRoomLeft]
+        if {[$client kind] eq "client"} {
+            $client bus subscribe $self roster:<Changed> [mymethod OnRosterIn]
+        }
     }
 
     # An occupant gone, or gone from its old nick: nothing parked for that
@@ -211,6 +216,7 @@ tacky::type tacky_avatar {
         set DataAsked {}
         set DataKeeps ""
         set UrlQueue {}
+        $self ProbesDropped
         $self CancelVCardRetries
         set ServerConvertsVCard 0
         array unset ActiveTags
@@ -566,6 +572,10 @@ tacky::type tacky_avatar {
 
     method OnMetadataNotification {stanza} {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        # Its node told us: not asked (Probe); one queued is dropped.
+        if {[dict getdef $Probed $from ""] in {"" queued}} {
+            dict set Probed $from done
+        }
         # The metadata node deleted or purged, or its current item retracted,
         # leaves no avatar, as an empty <metadata/> does (XEP-0084 §4.5):
         # Dino 0.5.1 removes its avatar by deleting the node.
@@ -726,7 +736,151 @@ tacky::type tacky_avatar {
         }
         if {!$fetching} {
             $self PrimeFromCache $jid
+            $self MaybeProbe $jid
         }
+    }
+
+    # ---- asking a shown contact's node (Probe) ----
+    #
+    # A server pushes a contact's last metadata item (+notify) when the
+    # contact's presence comes, and an offline contact sends none: ejabberd
+    # 26.09 pushes nothing for it at sign-in, so a contact offline since
+    # before this session and absent from the cache had no picture at all,
+    # though a get of its metadata node answers the item (an AV lane's
+    # 200-contact roster, 2026-11-29). A shown contact (a bare JID in the
+    # roster, or our own) that has no avatar row is asked once: its
+    # urn:xmpp:avatar:metadata node (an item goes the way a notification
+    # does, ProcessMetadata, which fetches and verifies the bytes and emits
+    # <Update>), and when the node has no avatar, its vCard (XEP-0153's
+    # PHOTO, OnVCardResult). What was asked is remembered for as long as
+    # this client lives, the answer whatever it was, so a list scrolled
+    # back and forth, or a reconnect, asks nothing again; a JID whose node
+    # this session told of (a notification) is never asked. Room occupants
+    # (room@muc/nick) and rooms are left alone: an occupant's avatar is
+    # its presence's vCard hash, a room's the vCard its join asks
+    # (ensureVCard).
+    #
+    # At most MaxProbes asks are out at once, the rest wait in ProbeQueue,
+    # the JID marked last first (the rows on screen now); one no longer
+    # shown when its turn comes is dropped, and asked if it is shown again.
+    typevariable MaxProbes 3
+    # JID -> queued, asking or done. Queued and asking go with the
+    # connection (OnDisconnect); done stays.
+    variable Probed {}
+    variable ProbeQueue {}
+    variable ProbesOut 0
+    # Bumped by each disconnect: an answer for an older connection is not
+    # this one's.
+    variable ProbeGen 0
+
+    method MaybeProbe {jid} {
+        if {[string first / $jid] >= 0} return
+        set state [dict getdef $Probed $jid ""]
+        if {$state eq "queued"} {
+            # Marked again: to the front.
+            set at [lsearch -exact $ProbeQueue $jid]
+            if {$at > 0} {
+                set ProbeQueue [linsert [lreplace $ProbeQueue $at $at] 0 $jid]
+            }
+            return
+        }
+        if {$state ne ""} return
+        if {![$self Probeable $jid]} return
+        dict set Probed $jid queued
+        set ProbeQueue [linsert $ProbeQueue 0 $jid]
+        $self PumpProbes
+    }
+
+    # Whether $jid is one to ask now: no row, no fetch already after its
+    # picture, a contact, and a session up to ask over.
+    method Probeable {jid} {
+        if {[lindex [$self CachedRow $jid] 0] ne ""} { return 0 }
+        if {[dict exists $VCardAsked $jid] || [dict exists $VCardInFlight $jid]} { return 0 }
+        if {[catch {$client conn state} st] || $st ne "connected"} { return 0 }
+        if {[catch {$client pubsub IsContact $jid} ok] || !$ok} { return 0 }
+        return 1
+    }
+
+    method PumpProbes {} {
+        while {$ProbesOut < $MaxProbes && [llength $ProbeQueue]} {
+            set jid [lindex $ProbeQueue 0]
+            set ProbeQueue [lrange $ProbeQueue 1 end]
+            if {[dict getdef $Probed $jid ""] ne "queued"} continue
+            if {![$self IsVisible $jid]} {
+                dict unset Probed $jid
+                continue
+            }
+            if {![$self Probeable $jid]} {
+                # Its picture came meanwhile, or it is no contact now; a
+                # session gone is OnDisconnect's.
+                dict set Probed $jid done
+                continue
+            }
+            dict set Probed $jid asking
+            incr ProbesOut
+            $client iq request -to $jid -payload \
+                [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:avatar:metadata -max_items 1
+                }] -command [mymethod OnProbeMeta $ProbeGen $jid]
+        }
+    }
+
+    method ProbeDone {gen jid} {
+        if {$gen != $ProbeGen} return
+        dict set Probed $jid done
+        incr ProbesOut -1
+        $self PumpProbes
+    }
+
+    # The metadata node's answer: an avatar there is taken as a
+    # notification's; no node, no item, or an empty <metadata/> asks the
+    # vCard, unless a picture came meanwhile.
+    method OnProbeMeta {gen jid stanza} {
+        if {$gen != $ProbeGen} return
+        if {[xsearch $stanza -get @type] eq "result"
+                && [llength [xsearch $stanza pubsub items item metadata info]]} {
+            $self ProcessMetadata $jid $stanza
+            $self ProbeDone $gen $jid
+            return
+        }
+        if {[lindex [$self CachedRow $jid] 0] ne ""
+                || [dict exists $VCardInFlight $jid]} {
+            $self ProbeDone $gen $jid
+            return
+        }
+        dict set VCardInFlight $jid [dict getdef $VCardAsked $jid ""]
+        $client iq request -to $jid -payload [j vCard -ns vcard-temp] \
+            -command [mymethod OnProbeVCard $gen $jid]
+    }
+
+    method OnProbeVCard {gen jid stanza} {
+        if {$gen != $ProbeGen} return
+        $self OnVCardResult $jid $stanza
+        $self ProbeDone $gen $jid
+    }
+
+    # What a connection asked and had not heard is asked on the next.
+    method ProbesDropped {} {
+        incr ProbeGen
+        set ProbesOut 0
+        set ProbeQueue {}
+        dict for {jid state} $Probed {
+            if {$state ne "done"} { dict unset Probed $jid }
+        }
+    }
+
+    # Every shown JID not yet asked: a session up, or the roster in (a
+    # first sign-in's marks come before the roster says who is a contact).
+    method ProbeShown {} {
+        foreach jid [array names VisibleJids] {
+            if {[dict exists $Probed $jid]} continue
+            $self MaybeProbe $jid
+        }
+    }
+
+    method OnRosterIn {args} {
+        if {[dict getdef $args -action ""] ne "clear"} return
+        $self ProbeShown
     }
 
     # Contacts get a PEP re-push every connect; a room's vCard avatar is only
@@ -839,6 +993,7 @@ tacky::type tacky_avatar {
             if {$hash eq "" || [$self HasBytes $hash]} continue
             $self RefetchMissing $jid $hash $source
         }
+        $self ProbeShown
     }
 
     method invisible {args} {

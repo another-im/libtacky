@@ -1921,7 +1921,7 @@ XEP-0084 avatars: our own (publish, disable) and the cache of everyone else's.
 - `metadata`: The stored avatar metadata for a JID.
 - `publish`: Publish our avatar from image bytes (XEP-0084, and the vCard mirror where needed). Since 1.2.1 each image, the PNG and the other rendition, may have at most 72 KiB (73,728 bytes), which keeps its stanza under 100 KiB as modern XMPP asks: a larger one is refused before anything is sent (errorcode {TACKY AVATAR TOO_LARGE}, a warning logged); scaling or compressing to fit is the host's. Since 1.0.0-beta2 a type other than image/png without png is refused (XEP-0084); the data items are published first, the PNG first, then one metadata item whose id is the PNG's SHA-1 with an info per rendition.
 - `refresh`: Fetch a JID's avatar again, past the hash cache.
-- `visible`: The host shows this JID; keep its avatar fresh and emit \<Update\> when it changes.
+- `visible`: The host shows this JID; keep its avatar fresh and emit \<Update\> when it changes. A contact with nothing cached is asked once per session (its XEP-0084 metadata node, then its vCard PHOTO), three asks at a time, the JIDs marked last first: a contact offline at sign-in gets no PEP push.
 
 `AvatarMeta`: Stored avatar metadata. `hash`: The avatar's SHA-1 (its XEP-0084 id), the key `data` takes. Before 1.0.0-rc6 the schema named it `id`; the reply has always said `hash`.
 

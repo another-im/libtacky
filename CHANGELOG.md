@@ -56,6 +56,18 @@ Host-visible
   one), then asks the archive once more after the newest id its pages
   brought; the answer is filed inside the same run and counted in its
   `<CatchupDone>`. A resumed stream and a room ask nothing more.
+- A contact offline at sign-in gets its picture. A server pushes a
+  contact's last avatar metadata only with its presence (ejabberd 26.09
+  pushes nothing for an offline one), and `avatar visible` only primed
+  from the cache, so a contact with nothing cached showed initials for
+  the whole session. Now a shown contact (a bare JID in the roster, or our
+  own) with no avatar row is asked once per session: its
+  `urn:xmpp:avatar:metadata` node, the image then fetched (data node or
+  https url) and kept only when its SHA-1 is the announced id, and when
+  the node has no avatar its vCard PHOTO. At most three asks are out at
+  once, the JIDs marked last first; an answer of none is kept for the
+  session, so scrolling and reconnects ask nothing again. Rooms and room
+  occupants are not asked.
 
 ## 1.3.0-rc7 — 2026-11-28
 

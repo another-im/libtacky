@@ -4111,7 +4111,7 @@
         },
         "visible": {
           "kind": "notify",
-          "doc": "The host shows this JID; keep its avatar fresh and emit <Update> when it changes.",
+          "doc": "The host shows this JID; keep its avatar fresh and emit <Update> when it changes. A contact with nothing cached is asked once per session (its XEP-0084 metadata node, then its vCard PHOTO), three asks at a time, the JIDs marked last first: a contact offline at sign-in gets no PEP push.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
