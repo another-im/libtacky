@@ -1,7 +1,7 @@
 # Run Tacky's backend test suites, one per interpreter, and report totals.
 #
 #   tclsh9.0 tests/run.tcl ?-v? ?-skips? ?-j N? ?-integration? ?-slowest N?
-#                          ?-plan N? ?pattern ...?
+#                          ?-plan N? ?-match GLOB? ?pattern ...?
 #
 # The suites are the test_*.tcl files of the suite directories: tests/client
 # (the client's, and the HTTP conformance suite test_https.tcl) and
@@ -17,6 +17,10 @@
 # tcltest reports it, instead of only the per-suite totals. -skips prints
 # every skipped test with the constraint that skipped it (tcltest's
 # "++++ name SKIPPED: constraint" lines), so "52 skipped" has names.
+#
+# -match GLOB runs only the tests whose names GLOB matches (tcltest's
+# -match; several globs as one list), in each chosen suite: for working on a
+# few tests. Such a run's suite times are not kept.
 #
 # -integration runs tests/integration/ instead: the suites that dial a
 # real XMPP server. They are opt-in and need one running -- normally started
@@ -78,6 +82,7 @@ set integration 0
 set loadOnly 0
 set slowest 0
 set plan 0
+set match ""
 # Every core by default (the user, 2026-09-29: "use all cores while running
 # tcltests"); -j N still names a count, -j 1 the old serial run.
 set jobs [expr {[catch {exec nproc} n] || ![string is integer -strict $n] ? 4 : $n}]
@@ -92,6 +97,7 @@ while {[llength $args] && [string match -* [lindex $args 0]]} {
         -j           { set jobs [lindex $args 1]; set jobsGiven 1; set args [lrange $args 1 end] }
         -slowest     { set slowest [lindex $args 1]; set args [lrange $args 1 end] }
         -plan        { set plan [lindex $args 1]; set args [lrange $args 1 end] }
+        -match       { set match [lindex $args 1]; set args [lrange $args 1 end] }
         default      { error "unknown option [lindex $args 0]" }
     }
     set args [lrange $args 1 end]
@@ -253,6 +259,7 @@ puts $f {
     # runner's cwd was; the suites' makeFile/viewFile paths must agree with
     # the cwd they now run in.
     ::tcltest::configure -tmpdir $::env(TACKY_TMPDIR)
+    if {$::env(TACKY_MATCH) ne ""} { ::tcltest::configure -match $::env(TACKY_MATCH) }
     ::tcltest::configure -verbose [concat [expr {$::env(TACKY_VERBOSE) ? "error" : ""}] \
         [expr {$::env(TACKY_SKIPS) ? "skip" : ""}]]
     # The integration suites are constrained on `withServer` and on the
@@ -304,6 +311,7 @@ puts $f {
 close $f
 
 set env(TACKY_VERBOSE) $verbose
+set env(TACKY_MATCH) $match
 set env(TACKY_SKIPS) $skips
 set env(TACKY_SERVER) $server
 set env(TACKY_TEST_TIMES) [expr {$slowest > 0}]
@@ -479,8 +487,9 @@ foreach suite $suites {
     incr total $t; incr passed $p; incr failed $fl; incr skipped $sk
     if {$fl > 0} { lappend losers [list $name $p $fl] }
     puts [format "%-28s %4d tests  %4d passed  %4d failed  %6.1f s" $name $t $p $fl $took($suite)]
-    # Only a suite that ran to its end has a time worth starting by.
-    dict set times [suiteKey $suite] $took($suite)
+    # Only a suite that ran to its end, every test of it, has a time worth
+    # starting by.
+    if {$match eq ""} { dict set times [suiteKey $suite] $took($suite) }
 }
 file delete -force $childScript
 
