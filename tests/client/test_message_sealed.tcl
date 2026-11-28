@@ -75,134 +75,226 @@ proc sealed_result {id stamp what} {
     }
 }
 
-proc sealed_phase {peek} {
-    set [$::_client message info vars PeekLive] $peek
+# The account's anchor from an earlier session: a row of alice's just
+# before the archive's results, so a connect's run asks the newest page
+# first (the peek, read ahead of its turn) and walks forward from the anchor.
+proc sealed_anchor {} {
+    $::_client message messagestore store [list [dict create \
+        timestamp [ParseTimestamp 2023-12-31T23:59:00Z] chat_jid alice@example.com \
+        from_jid alice@example.com body anchor server_id s0]]
 }
 
-# ParseResultNode of $rn for alice's chat, stored when it is a new row:
-# {verdict V stored_ts S}.
-proc sealed_file {rn} {
-    set r [$::_client message ParseResultNode $rn alice@example.com]
-    switch [dict get $r verdict] {
-        new {
-            set res [$::_client message messagestore store [list [dict get $r msg]]]
-            return [list new [lindex [dict get $res inserted] 0] [dict getdef $r sealed 0]]
-        }
-        opened {
-            $::_client message ApplyOpened alice@example.com $r
-            return [list opened [dict get $r stored_ts] [dict get [dict get $r inner] verdict]]
-        }
+proc sealed_connect {} {
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+}
+
+# The last MAM query written.
+proc sealed_iq {} {
+    set found ""
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set found $st }
     }
-    return [list [dict get $r verdict] [dict getdef $r stored_ts ""] ""]
+    return $found
 }
 
-# The row at $ts as the host sees it: {unreadable body sealed-stanza-kept
-# server_id}, or `gone` (a hidden row leaves the pages).
-proc sealed_row {ts} {
-    set row [lindex [$::_client message messagestore get ids alice@example.com [list $ts]] 0]
-    if {$row eq ""} { return gone }
-    list [dict getdef $row unreadable ""] [dict getdef [dict get $row content] body ""] \
-        [expr {[string first "<encrypted" [dict get $row raw_xml]] >= 0}] [dict get $row server_id]
+# The archive answering the last MAM query with $results ({id stamp what}
+# each, sealed_result's), complete or not.
+proc sealed_answer {results complete {iq ""}} {
+    if {$iq eq ""} { set iq [sealed_iq] }
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    set ids {}
+    foreach r $results {
+        set rn [sealed_result {*}$r]
+        dict set rn attrs queryid $qid
+        lappend ids [lindex $r 0]
+        $::_client mam onResultMessage [j message -from $::acc { j #as-is $rn }]
+    }
+    $::_client iq feed [j iq -type result -id [dict get $iq attrs id] {
+        j fin -ns urn:xmpp:mam:2 -complete $complete {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
+            }
+        }
+    }]
+    update
+}
+
+# A connect's peek page holding $results, the walk not yet answered: a
+# peek that drew nothing readable asks the page before it, which the
+# archive answers as its start, empty.
+proc sealed_peek {results} {
+    sealed_connect
+    sealed_answer $results false
+    sealed_to_walk
+}
+
+# Whether $iq is a forward walk's query (an RSM <after/>).
+proc sealed_is_walk {iq} {
+    expr {[xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm after] ne ""}
+}
+
+# Answer the peek's further pages empty, as the archive's start, until the
+# walk's query is the one out.
+proc sealed_to_walk {} {
+    for {set n 0} {$n < 4} {incr n} {
+        set iq [sealed_iq]
+        if {$iq eq "" || [sealed_is_walk $iq]} return
+        sealed_answer {} true $iq
+        if {[sealed_iq] eq $iq} return
+    }
+}
+
+# The run under way ends short of now: each query errors until none follows.
+proc sealed_stop_short {} {
+    for {set n 0} {$n < 4} {incr n} {
+        set iq [sealed_iq]
+        $::_client iq feed [j iq -type error -id [dict get $iq attrs id] {
+            j error -type cancel {
+                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update
+        if {[sealed_iq] eq $iq} return
+    }
+}
+
+# The link drops and the next session starts its run.
+proc sealed_reconnect {} {
+    $::_client conn fire_interrupted "connection reset"
+    sealed_connect
+}
+
+# The row of the archive id $sid as the host sees it: {unreadable body
+# sealed-stanza-kept server_id}, or `gone` (a hidden row leaves the pages).
+proc sealed_row {sid} {
+    foreach row [dict get [$::_client message messagestore get latest alice@example.com 50] messages] {
+        if {[dict get $row server_id] ne $sid} continue
+        return [list [dict getdef $row unreadable ""] [dict getdef [dict get $row content] body ""] \
+            [expr {[string first "<encrypted" [dict get $row raw_xml]] >= 0}] [dict get $row server_id]]
+    }
+    return gone
+}
+
+# The stamp of the row of $sid, "" when none.
+proc sealed_ts {sid} {
+    foreach row [dict get [$::_client message messagestore get latest alice@example.com 50] messages] {
+        if {[dict get $row server_id] eq $sid} { return [dict get $row timestamp] }
+    }
+    return ""
 }
 
 test sealed-peek-stores-a-placeholder \
     {ahead of its turn, a message the stand-in cannot open yet is a new row marked sealed: a placeholder with the stanza as it came, its ids kept, not an arrival} \
     {*}$sealed_common -body {
-        sealed_phase 1
-        lassign [sealed_file [sealed_result s1 2024-01-01T00:00:00Z later]] verdict ts sealed
-        sealed_phase 0
-        list $verdict $sealed [sealed_row $ts] $::_modes
-    } -result {new 1 {sealed {} 1 s1} peek}
+        sealed_anchor
+        sealed_peek {{s1 2024-01-01T00:00:00Z later}}
+        list [sealed_row s1] $::_modes [lmap e $::_events {lindex $e 0}]
+    } -result {{sealed {} 1 s1} peek {}}
 
 test sealed-walk-opens-in-place \
     {the walk's copy of a sealed row opens it in order: the row's content replaced in place, the host told <Edited>, the row's stamp and ids kept} \
     {*}$sealed_common -body {
-        sealed_phase 1
-        lassign [sealed_file [sealed_result s1 2024-01-01T00:00:00Z later]] - ts -
-        sealed_phase 0
+        sealed_anchor
+        sealed_peek {{s1 2024-01-01T00:00:00Z later}}
+        set ts [sealed_ts s1]
         set ::_events {}
-        set r [sealed_file [sealed_result s1 2024-01-01T00:00:00Z later]]
-        list $r [sealed_row $ts] $::_events $::_modes
-    } -result [list [list opened 1704067200000000 new] {{} {opened text} 0 s1} \
+        sealed_answer {{s1 2024-01-01T00:00:00Z later}} true
+        list [sealed_row s1] [expr {[sealed_ts s1] == $ts}] $::_events $::_modes
+    } -result [list {{} {opened text} 0 s1} 1 \
         [list [list <Edited> 1704067200000000 {} {opened text}]] {peek 0}]
 
 test sealed-walk-copy-this-device-cannot-read-joins-the-run \
     {when the walk's copy does not open either, the placeholder leaves the chat and the message is counted in its day's run, as any archived unreadable one} \
     {*}$sealed_common -body {
-        sealed_phase 1
-        lassign [sealed_file [sealed_result s1 2024-01-01T00:00:00Z crypto]] - ts -
-        sealed_phase 0
+        sealed_anchor
+        sealed_peek {{s1 2024-01-01T00:00:00Z crypto}}
+        set ts [sealed_ts s1]
         set ::_events {}
-        set r [sealed_file [sealed_result s1 2024-01-01T00:00:00Z crypto]]
-        $::_client message FlushRuns
+        sealed_answer {{s1 2024-01-01T00:00:00Z crypto}} true
         set run [$::_client message messagestore runOf alice@example.com $ts]
-        list $r [sealed_row $ts] [lindex $::_events 0] [expr {$run ne ""}] \
+        list [sealed_row s1] [lindex $::_events 0] [expr {$run ne ""}] \
             [dict get [dict get $run run] crypto]
-    } -result [list [list opened 1704067200000000 unreadable] gone \
-        [list <Removed> 1704067200000000 {} {}] 1 1]
+    } -result [list gone [list <Removed> 1704067200000000 {} {}] 1 1]
 
 test sealed-walk-copy-with-nothing-to-show-leaves-the-chat \
     {a sealed row whose stanza was a key transport is taken off the chat} \
     {*}$sealed_common -body {
-        sealed_phase 1
-        lassign [sealed_file [sealed_result s1 2024-01-01T00:00:00Z nothing]] - ts -
-        sealed_phase 0
+        sealed_anchor
+        sealed_peek {{s1 2024-01-01T00:00:00Z nothing}}
         set ::_events {}
-        set r [sealed_file [sealed_result s1 2024-01-01T00:00:00Z nothing]]
-        set shown [lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
-            dict get $m timestamp
-        }]
-        list $r $shown [lindex $::_events 0]
-    } -result [list [list opened 1704067200000000 drop] {} [list <Removed> 1704067200000000 {} {}]]
+        sealed_answer {{s1 2024-01-01T00:00:00Z nothing}} true
+        list [sealed_row s1] [lindex $::_events 0]
+    } -result [list gone [list <Removed> 1704067200000000 {} {}]]
 
 test sealed-peek-again-leaves-it-sealed \
-    {a later peek that cannot open the row either is a duplicate: the row stays sealed, nothing told} \
+    {a later connect's peek that cannot open the row either is a duplicate: the row stays sealed, nothing told} \
     {*}$sealed_common -body {
-        sealed_phase 1
-        lassign [sealed_file [sealed_result s1 2024-01-01T00:00:00Z later]] - ts -
+        sealed_anchor
+        sealed_peek {{s1 2024-01-01T00:00:00Z later}}
+        sealed_stop_short
         set ::_events {}
-        set r [sealed_file [sealed_result s1 2024-01-01T00:00:00Z later]]
-        sealed_phase 0
-        list $r [sealed_row $ts] $::_events $::_modes
-    } -result [list [list duplicate 1704067200000000 ""] {sealed {} 1 s1} {} {peek peek}]
+        sealed_reconnect
+        sealed_answer {{s1 2024-01-01T00:00:00Z later}} false
+        list [sealed_row s1] $::_events $::_modes
+    } -result {{sealed {} 1 s1} {} {peek peek}}
 
 test sealed-peek-opens-what-it-can \
     {ahead of its turn, a message the ratchet opens from its kept keys is a row as any, and the walk's copy a plain duplicate with no second decrypt} \
     {*}$sealed_common -body {
-        sealed_phase 1
-        lassign [sealed_file [sealed_result s1 2024-01-01T00:00:00Z plain]] verdict ts sealed
-        sealed_phase 0
-        set r [sealed_file [sealed_result s1 2024-01-01T00:00:00Z plain]]
-        list $verdict $sealed [sealed_row $ts] $r [llength $::_modes]
-    } -result [list new 0 {{} {opened text} 0 s1} [list duplicate 1704067200000000 ""] 1]
+        sealed_anchor
+        sealed_peek {{s1 2024-01-01T00:00:00Z plain}}
+        set peeked [sealed_row s1]
+        set ::_events {}
+        sealed_answer {{s1 2024-01-01T00:00:00Z plain}} true
+        list $peeked [sealed_row s1] $::_events [llength $::_modes]
+    } -result [list {{} {opened text} 0 s1} {{} {opened text} 0 s1} {} 1]
 
 test sealed-settle-opens-what-the-walk-did-not-meet \
     {a complete run's settle reads the rows still sealed in their order and opens them in place; a short run leaves them for the next connect's walk} \
     {*}$sealed_common -body {
-        sealed_phase 1
-        lassign [sealed_file [sealed_result s1 2024-01-01T00:00:00Z later]] - ts1 -
-        lassign [sealed_file [sealed_result s2 2024-01-01T00:01:00Z later]] - ts2 -
-        sealed_phase 0
+        sealed_anchor
+        sealed_peek {{s1 2024-01-01T00:00:00Z later} {s2 2024-01-01T00:01:00Z later}}
+        sealed_stop_short
+        set short [list [sealed_row s1] [sealed_row s2] [llength [$::_client message messagestore sealedRows]]]
         set ::_modes {}
-        $::_client message SettleSealed 0
-        set short [list [sealed_row $ts1] [sealed_row $ts2] [llength [$::_client message messagestore sealedRows]]]
         set ::_events {}
-        $::_client message SettleSealed 1
-        list $short [sealed_row $ts1] [sealed_row $ts2] $::_modes \
+        sealed_reconnect
+        sealed_answer {} false
+        sealed_answer {} true
+        list $short [sealed_row s1] [sealed_row s2] $::_modes \
             [lmap e $::_events {lindex $e 0}] [llength [$::_client message messagestore sealedRows]]
     } -result [list [list {sealed {} 1 s1} {sealed {} 1 s2} 2] {{} {opened text} 0 s1} {{} {opened text} 0 s2} \
         {0 0} {<Edited> <Edited>} 0]
 
 test sealed-paging-back-during-a-run-is-ahead-of-turn \
-    {a page paged back into while the account run is in flight is read ahead of its turn (the walk reaches it in order later); outside a run it is read in order} \
+    {a page paged back into while the account run is in flight is read ahead of its turn (the walk reaches it in order later); once the run has settled it is read in order} \
     {*}$sealed_common -body {
-        set inflight [$::_client message info vars CatchupInFlight]
-        dict set $inflight "" 1
-        $::_client message IngestMamBatch alice@example.com \
-            [dict create messages [list [sealed_result s1 2024-01-01T00:00:00Z plain]]]
-        dict unset $inflight ""
-        $::_client message IngestMamBatch alice@example.com \
-            [dict create messages [list [sealed_result s2 2024-01-01T00:01:00Z plain]]]
-        set ::_modes
+        set oldest [ParseTimestamp 2024-01-01T12:00:00Z]
+        $::_client message messagestore store [list [dict create timestamp $oldest \
+            chat_jid alice@example.com from_jid alice@example.com body newer server_id s9]]
+        $::_client message messagestore hole add alice@example.com older $oldest
+        proc ::_sealed_back {} {
+            tacky message history -acc $::acc -chat alice@example.com -before $::_sealedOldest \
+                -limit 50 -command [list apply {{r} {}}]
+        }
+        set ::_sealedOldest $oldest
+        # The run's peek is in flight (the stored row is its anchor): the
+        # host pages back.
+        sealed_connect
+        set peekIq [sealed_iq]
+        ::_sealed_back
+        sealed_answer {{s1 2024-01-01T00:00:00Z plain}} true
+        set during $::_modes
+        # The run settles: its peek answered, then its walk from the anchor.
+        set ::_modes {}
+        sealed_answer {} false $peekIq
+        sealed_answer {} true
+        $::_client message messagestore hole add alice@example.com older $oldest
+        ::_sealed_back
+        sealed_answer {{s2 2024-01-01T00:01:00Z plain}} true
+        rename ::_sealed_back {}
+        list $during $::_modes
     } -result {peek 0}
+
 

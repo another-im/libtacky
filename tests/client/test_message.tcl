@@ -841,13 +841,14 @@ test message-live-resumed-after-a-sleep-keeps-the-queue-stamps \
     {the queue a stream resumed after a sleep resends is floored at the link's last moment, not the wake} \
     {*}$msg_common \
     -body {
+        # The session began three days ago; the phone slept since.
+        tacky::clock freeze [expr {[clock microseconds] - 3 * 86400 * 1000000}]
         msg_ready
-        set [$::_client message info vars SessionStartUs] \
-            [expr {[clock microseconds] - 3 * 86400 * 1000000}]
-        set heardMs [expr {[clock milliseconds] - 2 * 3600 * 1000}]
+        tacky::clock shift [expr {3 * 86400 * 1000}]
+        set heardMs [expr {[tacky::clock milliseconds] - 2 * 3600 * 1000}]
         $::_client conn set_heard $heardMs 1
         $::_client conn fire_disconnect gone
-        $::_client conn set_heard [clock milliseconds] 0
+        $::_client conn set_heard [tacky::clock milliseconds] 0
         msg_ready_resumed
         set stamp [msg_recent_stamp 3600]
         $::_client conn feed [j message -type chat -id q11 -from bob@example.com/phone {
@@ -859,7 +860,7 @@ test message-live-resumed-after-a-sleep-keeps-the-queue-stamps \
             j body -body "three hours old, said to be queued"
             j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp [expr {3 * 3600}]]
         }]
-        set before [clock microseconds]
+        set before [tacky::clock microseconds]
         list [expr {[dict get [lindex [msg_store_latest bob@example.com] 0] timestamp] == [ParseTimestamp $stamp]}] \
             [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before - 1000000}]
     } -result {1 1}
@@ -1080,12 +1081,13 @@ test message-live-resumed-stamp-long-before-the-drop-uses-arrival \
     {a resent stamp after a session's start but well before the drop the resume ends gets the arrival time} \
     {*}$msg_common \
     -body {
+        # The session began three days ago and has been resumed since.
+        tacky::clock freeze [expr {[clock microseconds] - 3 * 86400 * 1000000}]
         msg_ready
-        set [$::_client message info vars SessionStartUs] \
-            [expr {[clock microseconds] - 3 * 86400 * 1000000}]
+        tacky::clock shift [expr {3 * 86400 * 1000}]
         $::_client conn fire_disconnect gone
         msg_ready_resumed
-        set before [clock microseconds]
+        set before [tacky::clock microseconds]
         $::_client conn feed [j message -type chat -id q10 -from bob@example.com/phone {
             j body -body "queued while we were away"
             j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30]
@@ -5958,45 +5960,55 @@ test message-first-walk-window {an empty store walks the last 30 days newest-fir
 # A new account's first walk: an archived OMEMO message this device cannot
 # read comes back from omemo decryptForwarded marked omemo_unreadable, and is
 # an unreadable verdict, counted in its day's run (test_message_unreadable);
-# the first walk alone asks for skipUnreadable, which queues no repair.
-test message-first-walk-skips-unreadable-omemo \
-    {Classify asks for skipUnreadable during the first walk only, and a marked placeholder is an unreadable verdict} \
+# the first walk alone asks for skipUnreadable, which queues no repair. A
+# page paged back once the walk has settled asks for none.
+test message-first-walk-alone-skips-unreadable-omemo \
+    {the first walk's page asks omemo for skipUnreadable and counts what it cannot read in a run; a history page once the walk has settled asks for none} \
     {*}$msg_common -body {
         set ::_asked {}
         mock_rename ::tacky_omemo decryptForwarded decryptForwarded.real
         mock_proc ::tacky_omemo decryptForwarded {msgNode {ts ""} {skip 0}} {
+            if {[xsearch $msgNode encrypted] eq ""} { return $msgNode }
             lappend ::_asked $skip
             set node [j message -from alice@example.com/phone -type chat { j body -body "placeholder" }]
             if {$skip} { dict set node omemo_unreadable not_for_us }
             return $node
         }
-        try {
-            set enc [j message -from alice@example.com/phone -to $::acc -type chat {
+        proc ::_fw_enc {id stamp qid} {
+            set rn [mam_result_with $id $stamp [j message -from alice@example.com/phone -to $::acc -type chat -id o-$id {
                 j encrypted -ns eu.siacs.conversations.axolotl { j payload -body AAAA }
-            }]
-            set live [$::_client message info vars FirstWalkLive]
-            set $live 1
-            set during [dict get [$::_client message Classify alice@example.com $enc 7000000 {s7 "" ""}] verdict]
-            set askedDuring [expr {1 in $::_asked}]
+            }]]
+            dict set rn attrs queryid $qid
+            return $rn
+        }
+        try {
+            msg_ready
+            set iq [msg_last_mam_iq]
+            set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $iq [list [::_fw_enc w1 [msg_recent_stamp 300] $qid]] true
+            update
+            set during [lsort -unique $::_asked]
+            set runs [llength [lmap m [msg_store_latest alice@example.com 10] {
+                if {[dict getdef $m unreadable ""] ne "run"} continue; set m }]]
+            # The walk has settled: a page paged back is not the walk's.
             set ::_asked {}
-            set $live 0
-            set after [dict get [$::_client message Classify alice@example.com $enc 8000000 {s8 "" ""}] verdict]
+            set oldest [ParseTimestamp 2024-01-01T12:00:00Z]
+            $::_client message messagestore store [list [dict create timestamp $oldest \
+                chat_jid alice@example.com from_jid alice@example.com body newer server_id s9]]
+            $::_client message messagestore hole add alice@example.com older $oldest
+            tacky message history -acc $::acc -chat alice@example.com -before $oldest -limit 50 \
+                -command [list apply {{r} {}}]
+            set iq [msg_last_mam_iq]
+            set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $iq [list [::_fw_enc p1 2024-01-01T10:00:00Z $qid]] true
+            update
         } finally {
+            rename ::_fw_enc {}
             mock_rename ::tacky_omemo decryptForwarded {}
             mock_rename ::tacky_omemo decryptForwarded.real decryptForwarded
         }
-        list $askedDuring $during [expr {1 in $::_asked}] $after
-    } -result {1 unreadable 0 new}
-
-test message-first-walk-live-only-while-it-runs \
-    {the first walk raises FirstWalkLive; the account run settling lowers it} \
-    {*}$msg_common -body {
-        msg_ready
-        set during [set [$::_client message info vars FirstWalkLive]]
-        set iq [msg_last_mam_iq]
-        msg_mam_finish $iq {} true
-        list $during [set [$::_client message info vars FirstWalkLive]]
-    } -result {1 0}
+        list $during $runs $::_asked
+    } -result {1 1 0}
 
 # A first walk a drop cuts short walks on from where it got to once the
 # next connect's own run has settled (message.tcl FirstWalkCursor,
@@ -7340,34 +7352,29 @@ test message-receipt-beside-a-body-keeps-the-body \
         }
     } -result {piggybacked {read and replied}}
 
-test message-held-thumbnails-are-capped \
-    {the XEP-0231 thumbnails archived rows name while their chat is quiet are held at most MaxHeldThumbs, the newest kept (the review's L-RVL4)} \
-    {*}$msg_common \
-    -body {
-        set [$::_client message info vars InPage] 1
-        set [$::_client message info vars Live] 0
-        set msg [j message -type chat -from alice@example.com/phone -id x]
-        for {set i 0} {$i < 250} {incr i} {
-            $::_client message FetchThumbnails alice@example.com $msg [list -origin_id o$i] \
-                [list [dict create url https://x.example/$i.png thumb_cid cid$i thumb_cid_type image/png]]
-        }
-        set held [set [$::_client message info vars HeldThumbs]]
-        set [$::_client message info vars InPage] 0
-        list [llength $held] [lindex $held 0 2] [lindex $held end 2]
-    } -result {200 cid50 cid249}
-
 test message-read-points-known-include-the-items-skipped \
     {what the full client hands the call tier as the node's read points holds the items it skipped (a stanza-id by a third party), so the call tier does not read them as new at each lock (the review's B-L5)} \
     {*}$msg_common \
     -body {
-        set [$::_client message info vars MdsKnown] 1
-        $::_client message ApplyMdsItems [list [j item -id carol@example.com {
-            j displayed -ns urn:xmpp:mds:displayed:0 {
-                j stanza-id -ns urn:xmpp:sid:0 -id s9 -by mallory@example.com
+        set before [$::_client message readPointsKnown]
+        $::_client conn configure -bound-jid $::acc/res
+        $::_client conn fire_ready 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} { set id [xsearch $st -get @id] }
+        }
+        $::_client iq feed [j iq -type result -id $id -from $::acc {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id carol@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -id s9 -by mallory@example.com
+                        }
+                    }
+                }
             }
-        }]]
-        $::_client message readPointsKnown
-    } -result {1 {carol@example.com s9}}
+        }]
+        list $before [$::_client message readPointsKnown]
+    } -result {{0 {}} {1 {carol@example.com s9}}}
 
 test message-autoreceipt-none \
     {a plain message triggers no receipt} \

@@ -310,12 +310,15 @@ test mod-archive-read-before-our-presence-is-ours-once-it-comes \
 test mod-archive-copy-of-a-row-filed-as-anothers-makes-it-ours \
     {a row of ours filed as another's in an earlier run (nothing held of it now), its copy in the catch-up page after our self-presence makes it ours} \
     {*}$mod_archive_common -body {
+        # The earlier run's row, as the store keeps it: our nick, our
+        # occupant id, filed as another's.
+        $::_client message messagestore store [list [dict create \
+            timestamp [expr {[clock scan "2026-11-20 09:59:00" -timezone :UTC] * 1000000}] \
+            chat_jid $::ROOM?join from_jid $::ROOM/me body "from my phone" \
+            server_id S1 origin_id tg-S1 occupant_id occ-me]]
         $::_client muc join -jid $::ROOM -nick me
         mod_info_answer $::FEATURES
         mod_history
-        mod_archive {{me occ-me S1 "from my phone"}}
-        # What a restart forgets.
-        set [$::_client message info vars ProvisionalOwn] {}
         mod_presence me 1 occ-me
         set before [mod_own "from my phone"]
         mod_archive {{me occ-me S1 "from my phone"}}

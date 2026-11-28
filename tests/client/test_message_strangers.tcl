@@ -675,12 +675,25 @@ test strangers-admitted-later-fetches-what-was-dropped \
     {a stranger dropped from the archive and live, then pushed into the roster at both, has their chat's archive asked for once; a contact never dropped is not asked for} \
     {*}$st_common -body {
         st_closed
-        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
-            [dict create complete 1 messages [list \
-                [st_mam a1 carol@example.org/pc "hi, it's Carol"]]]
+        # The session's first walk brings Carol's message; Dave writes live.
+        $::_client conn configure -bound-jid $::acc/res
+        $::_client conn fire_ready 0
+        foreach stanza [$::_client conn get_written] {
+            if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""} { set iq $stanza }
+        }
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        set rn [st_mam_at a1 carol@example.org/pc $::acc "hi, it's Carol" \
+            [clock format [expr {[tacky::clock seconds] - 3600}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]]
+        dict set rn attrs queryid $qid
+        $::_client mam onResultMessage [j message -from $::acc { j #as-is $rn }]
+        $::_client iq feed [j iq -type result -id [dict get $iq attrs id] {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm { j first -body a1; j last -body a1 }
+            }
+        }]
+        update
         st_feed dave@example.org/pc {j body -body "dave here"}
         set held [lsort [$::_client message StrangerDropped list]]
-        set [$::_client message info vars Live] 1
         set before [llength [$::_client conn get_written]]
         foreach who {carol@example.org erin@example.org carol@example.org} {
             $::_client conn feed [j iq -type set -id push-$who {

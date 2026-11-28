@@ -445,17 +445,18 @@ namespace eval ::test::catchup_rooms {
                 ? $::test::catchup_rooms::roomDone($room) : 0}]
             if {!$d || $s > $d} { return 0 }
         }
-        # With the room scheduler: none whose archive is still to be read
-        # (in line for its walk, or walking).
-        set m [tacky client $ME]
-        foreach room $Rooms {
-            if {![catch {$m message RoomSyncing $room?join} busy] && $busy} { return 0 }
+        # With the room scheduler: no archive query of a room still
+        # unanswered on the wire. A walk in line starts as the peek or walk
+        # before it settles, in the same turn of the event loop, so one
+        # waiting shows as a start not yet done above.
+        set open {}
+        foreach q [queries] {
+            switch -- [lindex $q 0] {
+                peek - walk { if {[lindex $q 1] in $Rooms} { dict set open [lindex $q 2] 1 } }
+                result { dict unset open [lindex $q 1] }
+            }
         }
-        foreach v {RoomWalkQueue RoomWalking} {
-            set name [lindex [$m message info vars $v] 0]
-            if {$name ne "" && [dict size [set $name]]} { return 0 }
-        }
-        return 1
+        expr {[dict size $open] == 0}
     }
 
     proc comeBack {} {

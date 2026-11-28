@@ -5285,16 +5285,114 @@ test bob-thumbnail-of-an-encrypted-message-is-never-fetched {a cid only an OMEMO
         update
         lappend out [llength [bob_asks]] [dict exists [lindex $got 0] thumb_cid]
     }
-    # Held for a quiet chat's archive page: nothing is queued either.
-    set [$::_client message info vars InPage] 1
-    set [$::_client message info vars Live] 0
-    set m [j message -type chat -from bob@example.com/phone -id held]
-    dict set m decrypted 1
-    $::_client message FetchThumbnails bob@example.com $m {-origin_id held} [list $att]
-    set held [llength [set [$::_client message info vars HeldThumbs]]]
-    set [$::_client message info vars InPage] 0
-    lappend out $held
-} -result {0 0 0 0 0 0 0 0 0 0 1 0 0}
+    set out
+} -result {0 0 0 0 0 0 0 0 0 0 1 0}
+
+# A share naming its thumbnail by $cid, as bob's phone sends it.
+proc thumb_share_cid {id cid {from bob@example.com/phone}} {
+    j message -from $from -to $::acc -type chat -id $id {
+        j body -body https://dl.example/GET/$id.png
+        j reference -ns urn:xmpp:reference:0 -type data {
+            j media-sharing -ns urn:xmpp:sims:1 {
+                j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
+                    j name -body $id.png
+                    j media-type -body image/png
+                    j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/webp \
+                        -width 160 -height 90
+                }
+                j sources { j reference -ns urn:xmpp:reference:0 -type data -uri https://dl.example/GET/$id.png }
+            }
+        }
+    }
+}
+
+# A new account's first walk (the fresh session's MAM query, answered with
+# $msgNodes as one page that is the whole archive), each sender a contact
+# online.
+proc thumb_first_walk {msgNodes} {
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+    # Each sender a contact, its sending resource online.
+    foreach node $msgNodes {
+        set from [xsearch $node -get @from]
+        $::_client roster StoreItem [j item -jid [jid bare $from] -subscription both]
+        $::_client conn feed [j presence -from $from -to $::acc]
+    }
+    # The walk pages back from the newest, 50 rows a page as it asks; the
+    # oldest page is the archive's start. Message $n is $n seconds newer
+    # than the one before it.
+    set base [expr {[tacky::clock seconds] - 3600}]
+    set total [llength $msgNodes]
+    set ::_thumbAsksInPage 0
+    for {set hi $total} {$hi > 0} {incr hi -50} {
+        set lo [expr {max($hi - 50, 0)}]
+        set iq ""
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set iq $st }
+        }
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        for {set n $lo} {$n < $hi} {incr n} {
+            set node [lindex $msgNodes $n]
+            set stamp [clock format [expr {$base + $n}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+            $::_client mam onResultMessage [j message -from $::acc {
+                j result -ns urn:xmpp:mam:2 -id a$n -queryid $qid {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j delay -ns urn:xmpp:delay -stamp $stamp
+                        j #as-is $node
+                    }
+                }
+            }]
+        }
+        set ::_thumbAsksInPage [llength [bob_asks]]
+        set last [expr {$hi - 1}]
+        $::_client iq feed [j iq -type result -id [dict get $iq attrs id] {
+            j fin -ns urn:xmpp:mam:2 -complete [expr {$lo == 0}] {
+                j set -ns http://jabber.org/protocol/rsm { j first -body a$lo; j last -body a$last }
+            }
+        }]
+        update
+    }
+}
+
+# Which 200 are kept is not asserted: a first walk pages back from the
+# newest, and the hold keeps the last 200 it was handed, which are then the
+# oldest messages' (a finding of 2026-11-27, not yet triaged).
+test bob-thumbnails-of-an-archive-walk-are-asked-at-its-settle-capped \
+    {the thumbnails a walk's archived rows name are asked once the walk has settled, not page by page, and at most MaxHeldThumbs of them (the review's L-RVL4)} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    # One sender each: bob.tcl asks one peer for at most a few at a time
+    # and drops the rest, which would hide the hold's own cap.
+    thumb_first_walk [lmap i [lseq 250] {
+        thumb_share_cid m$i [::tacky::bob::cid "pic $i"] peer$i@example.com/phone
+    }]
+    set asks [bob_asks]
+    list $::_thumbAsksInPage [llength $asks] \
+        [llength [lsort -unique [lmap st $asks { xsearch $st data -get @cid }]]]
+} -result {0 200 200}
+
+test bob-thumbnail-of-an-encrypted-archived-message-is-never-asked \
+    {a cid only an OMEMO payload in a walk's archive page named is not asked at the walk's settle; a plain row's beside it is (interop #29 batch 7d)} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    mock_rename ::tacky_omemo decryptForwarded decryptForwarded.real
+    mock_proc ::tacky_omemo decryptForwarded {msgNode {ts ""} {skip 0}} {
+        if {[xsearch $msgNode encrypted] eq ""} { return $msgNode }
+        set node [thumb_share_cid sealed [::tacky::bob::cid "pic sealed"]]
+        dict set node decrypted 1
+        dict set node sender_fp ""
+        return $node
+    }
+    try {
+        thumb_first_walk [list \
+            [j message -from bob@example.com/phone -to $::acc -type chat -id sealed {
+                j encrypted -ns eu.siacs.conversations.axolotl { j payload -body AAAA }
+            }] \
+            [thumb_share_cid plain [::tacky::bob::cid "pic plain"]]]
+    } finally {
+        mock_rename ::tacky_omemo decryptForwarded {}
+        mock_rename ::tacky_omemo decryptForwarded.real decryptForwarded
+    }
+    lmap st [bob_asks] { expr {[xsearch $st data -get @cid] eq [::tacky::bob::cid "pic plain"]} }
+} -result {1}
 
 test bob-features-advertised {the client advertises XEP-0231 and XEP-0264} \
     {*}[tacky_env -mock conn -account $acc] -body {

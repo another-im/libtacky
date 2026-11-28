@@ -2092,6 +2092,46 @@ test omemo-client-ephemeral-a-sealed-negotiation-from-the-archive-is-applied \
         list [dict get $v verdict] [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
     } -result {drop 450}
 
+# The archive's answer to the last MAM query the client wrote: $results
+# (result nodes), then a <fin/>, complete or not.
+proc ::test::omemoclient::mamAnswer {results complete} {
+    set iq ""
+    foreach st [c conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set iq $st }
+    }
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    foreach rn $results {
+        dict set rn attrs queryid $qid
+        c conn feed [j message -from $::test::omemoclient::JBARE { j #as-is $rn }]
+    }
+    set ids [lmap rn $results { xsearch $rn -get @id }]
+    c conn feed [j iq -type result -id [dict get $iq attrs id] {
+        j fin -ns urn:xmpp:mam:2 -complete $complete {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
+            }
+        }
+    }]
+    update
+}
+
+# The link drops and comes back: the next session's run asks the newest
+# page first (the peek, read ahead of its turn), answered with $results;
+# its walk is asked next and not yet answered.
+proc ::test::omemoclient::peekPage {results} {
+    c conn fire_interrupted "connection reset"
+    c conn fire_ready 0
+    mamAnswer $results false
+}
+
+# Romeo's row of the archive id $sid, {} when none.
+proc ::test::omemoclient::romeoRowOf {sid} {
+    foreach m [romeoRows] {
+        if {[dict get $m server_id] eq $sid} { return $m }
+    }
+    return {}
+}
+
 test omemo-client-peek-seals-a-key-exchange-repeat-past-the-bound {a session built by one live message of romeo's that juliet never answered, then romeo's key-exchange repeats past the ratchet's bound in the archive, a chat state beside each as a sender writes it: the peek's reading of the newest is a sealed placeholder, stored as a row, not dropped as a bodyless chat state} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
@@ -2107,19 +2147,14 @@ test omemo-client-peek-seals-a-key-exchange-repeat-past-the-bound {a session bui
         set last [lindex $msgs 1199]
         set rn [j result -ns urn:xmpp:mam:2 -id probe-1200 {
             j forwarded -ns urn:xmpp:forward:0 {
-                j delay -ns urn:xmpp:delay -stamp 2024-01-01T10:00:00Z
+                j delay -ns urn:xmpp:delay -stamp [clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
                 j #as-is $last
             }
         }]
-        set [c message info vars PeekLive] 1
-        set r [c message ParseResultNode $rn $::test::omemoclient::ROMEO]
-        set [c message info vars PeekLive] 0
-        set stored [c message messagestore store [list [dict get $r msg]]]
-        list [dict get $r verdict] [dict getdef $r sealed -] \
-            [dict getdef [dict get $r msg] unreadable -] \
-            [llength [dict get $stored inserted]] \
+        ::test::omemoclient::peekPage [list $rn]
+        list [dict getdef [::test::omemoclient::romeoRowOf probe-1200] unreadable -] \
             [llength [c message messagestore sealedRows $::test::omemoclient::ROMEO]]
-    } -result {new 1 sealed 1 1}
+    } -result {sealed 1}
 
 # ---- link previews under OMEMO ------------------------------------------------
 #
@@ -2558,24 +2593,22 @@ test omemo-client-a-sealed-signal-opened-live-is-not-read-again-from-the-archive
         ::test::omemoclient::settleClient
         set rn [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
             j forwarded -ns urn:xmpp:forward:0 {
-                j delay -ns urn:xmpp:delay -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j delay -ns urn:xmpp:delay -stamp [clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
                 j #as-is $m
             }
         }]
-        foreach peek {1 0} {
-            set [c message info vars PeekLive] $peek
-            set r [c message ParseResultNode $rn $::test::omemoclient::ROMEO]
-            set [c message info vars PeekLive] 0
-            lappend out [dict get $r verdict] [dict getdef $r sealed -] [dict getdef [dict getdef $r msg {}] unreadable -]
-            if {[dict get $r verdict] eq "new"} { c message messagestore store [list [dict get $r msg]] }
-            if {[dict get $r verdict] eq "opened"} { lappend out [dict get $r inner verdict] [dict getdef $r inner reason -]; c message ApplyOpened $::test::omemoclient::ROMEO $r }
-        }
+        set sid [xsearch $rn -get @id]
+        # The peek's reading, then the walk's copy in order: a marker read
+        # either way is no row, sealed or not.
+        ::test::omemoclient::peekPage [list $rn]
+        lappend out [::test::omemoclient::romeoRowOf $sid]
+        ::test::omemoclient::mamAnswer [list $rn] true
+        lappend out [::test::omemoclient::romeoRowOf $sid]
         lappend out [llength [c message messagestore sealedRows $::test::omemoclient::ROMEO]]
-        c message FlushRuns
         lappend out [llength [lmap m [::test::omemoclient::romeoRows] {
             if {[dict getdef $m unreadable ""] eq ""} continue
             set m }]]
-    } -result {ok read ok drop - - drop - - 0 0}
+    } -result {ok read ok {} {} 0 0}
 
 # A bodiless stanza as the archive or a carbon hands it: an OMEMO 2
 # element from device $dev, the stanza-id our server gave it ("" for none),

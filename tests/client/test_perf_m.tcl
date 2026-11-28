@@ -67,40 +67,125 @@ proc pm_stamp {s} {
 # M01
 # ---- M01: the room walks' line -------------------------------------------
 
-# Each room of $rooms put in the walks' line the way a room's failed peek
-# puts it there (OnMucPeek), the line held meanwhile.
-proc pm_queue {rooms} {
-    set [pm_var Live] 1
-    set [pm_var RoomWalksHeld] 1
-    foreach r $rooms {
-        dict set [pm_var CatchupInFlight] $r 1
-        dict set [pm_var RoomWalkStart] $r [dict create mode after value x sweepFloor 0]
-        $::_client message OnMucPeek $r 1 {error 1 error_condition item-not-found error_type cancel}
+# The session up, its account run still out (its query unanswered).
+proc pm_ready {} {
+    set ::pm::answered {}
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+}
+
+# The MAM queries written, oldest first.
+proc pm_mam_iqs {} {
+    lmap st [$::_client conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] eq ""} continue
+        set st
     }
 }
 
-# The rooms PumpRoomWalks starts, in its order, with DoMucWalk stubbed out
-# (it would ask the archive; the stub takes a walk's place in RoomWalking
-# when $busy): {order maxTimestamp-calls}.
-proc pm_pump {{busy 0}} {
-    mock_rename ::tacky_message DoMucWalk DoMucWalk.real
-    mock_proc ::tacky_message DoMucWalk {roomChatJid start} {
-        lappend ::pm::walked $roomChatJid
-        if {$::pm::busy} { dict set [pm_var RoomWalking] $roomChatJid 1 }
+# The archive answering the MAM query $iq with $results and a <fin/>.
+proc pm_answer {iq results {complete true}} {
+    lappend ::pm::answered [dict get $iq attrs id]
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    set to [xsearch $iq -get @to]
+    set from [expr {$to eq "" ? $::acc : $to}]
+    foreach rn $results {
+        dict set rn attrs queryid $qid
+        $::_client mam onResultMessage [j message -from $from { j #as-is $rn }]
     }
-    set ::pm::walked {}
-    set ::pm::busy $busy
-    try {
-        set [pm_var RoomWalksHeld] 0
-        set calls [pm_count {{::tacky_messagestore maxTimestamp}} {
-            $::_client message PumpRoomWalks
-        }]
-    } finally {
-        mock_rename ::tacky_message DoMucWalk {}
-        mock_rename ::tacky_message DoMucWalk.real DoMucWalk
+    set ids [lmap rn $results { xsearch $rn -get @id }]
+    set attrs [list -type result -id [dict get $iq attrs id]]
+    if {$to ne ""} { lappend attrs -from $to }
+    $::_client iq feed [j iq {*}$attrs {
+        j fin -ns urn:xmpp:mam:2 -complete $complete {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
+            }
+        }
+    }]
+    update
+}
+
+# The archive refusing the MAM query $iq for now.
+proc pm_refuse {iq} {
+    lappend ::pm::answered [dict get $iq attrs id]
+    set attrs [list -type error -id [dict get $iq attrs id]]
+    set to [xsearch $iq -get @to]
+    if {$to ne ""} { lappend attrs -from $to }
+    $::_client iq feed [j iq {*}$attrs {
+        j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update
+}
+
+# Answer the account run's queries with empty complete pages as they come,
+# until it asks nothing new: the run settles.
+proc pm_settle_account {} {
+    while 1 {
+        set iq [pm_account_iq]
+        if {$iq eq "" || [dict get $iq attrs id] in $::pm::answered} return
+        pm_answer $iq {}
     }
-    list [lmap r $::pm::walked { regsub {@muc.*} $r {} }] \
-        [dict get $calls {::tacky_messagestore maxTimestamp}]
+}
+
+# The account's anchor from an earlier session: alice's row at the start
+# of 2024, so a connect's run peeks from just before it, then walks on.
+proc pm_anchor {} {
+    $::_client message messagestore store [list [pm_msg chat_jid alice@example.com \
+        timestamp 1704067200000000 server_id s0]]
+}
+
+# The account's own query still unanswered, the latest.
+proc pm_account_iq {} {
+    set found ""
+    foreach iq [pm_mam_iqs] { if {[xsearch $iq -get @to] eq ""} { set found $iq } }
+    return $found
+}
+
+# Join $room (a bare room JID): our self-presence comes back, and the room's
+# peek -- the query with a <before/> -- is refused, so its walk is put in
+# the walks' line.
+proc pm_join_refused {room} {
+    $::_client muc join -jid $room -nick me
+    $::_client conn feed [j presence -from $room/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+    foreach iq [pm_mam_iqs] {
+        if {[xsearch $iq -get @to] eq $room
+            && [xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm before] ne ""} {
+            set peek $iq
+        }
+    }
+    pm_refuse $peek
+}
+
+# The rooms' walk queries (no <before/>) in the order they went, by the
+# room's local part.
+proc pm_walks {} {
+    set out {}
+    foreach iq [pm_mam_iqs] {
+        set to [xsearch $iq -get @to]
+        if {$to eq "" || [xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm before] ne ""} continue
+        lappend out [lindex [split $to @] 0]
+    }
+    return $out
+}
+
+# Answer each room walk as it is asked, oldest first, until none is
+# waiting: every walk ends with an empty complete page.
+proc pm_walk_all {} {
+    while 1 {
+        set next ""
+        foreach iq [pm_mam_iqs] {
+            if {[xsearch $iq -get @to] eq "" || [dict get $iq attrs id] in $::pm::answered} continue
+            set next $iq
+            break
+        }
+        if {$next eq ""} return
+        pm_answer $next {}
+    }
 }
 
 proc pm_room_row {room ts} {
@@ -109,37 +194,56 @@ proc pm_room_row {room ts} {
 }
 
 test perf-m01-room-walks-read-each-room-s-stamp-once \
-    {the room walks put in line by their peeks are picked newest room first, rooms with nothing stored last in their order, each room's newest stamp read once rather than once per pick} \
+    {the room walks put in line by their refused peeks go out newest room first, two at a time, once the account run has settled; and each room's newest stamp is read a bounded number of times, not once per pick} \
     {*}$pm_common -body {
         set rooms {}
         for {set i 0} {$i < 20} {incr i} {
-            set r room$i@muc.example.com?join
-            lappend rooms $r
-            # Every third room holds nothing; the rest a row each, room 7
-            # and room 13 at one stamp.
+            # Every third room is not one of ours here; the rest hold a row
+            # each, room 7 and room 13 at one stamp.
             if {$i % 3 == 0} continue
-            pm_room_row $r [expr {$i == 13 ? 7000000 : $i * 1000000}]
+            lappend rooms room$i@muc.example.com
+            pm_room_row room$i@muc.example.com?join [expr {$i == 13 ? 7000000 : $i * 1000000}]
         }
-        pm_queue $rooms
-        pm_pump
-    } -result {{room19 room17 room16 room14 room11 room10 room8 room7 room13 room5 room4 room2 room1 room0 room3 room6 room9 room12 room15 room18} 20}
+        pm_ready
+        foreach r $rooms { pm_join_refused $r }
+        set beforeSettle [pm_walks]
+        set calls [pm_count {{::tacky_messagestore maxTimestamp}} {
+            pm_settle_account
+            pm_walk_all
+        }]
+        list $beforeSettle [pm_walks] \
+            [expr {[dict get $calls {::tacky_messagestore maxTimestamp}] <= 2 * [llength $rooms]}]
+    } -result {{} {room19 room17 room16 room14 room11 room10 room8 room7 room13 room5 room4 room2 room1} 1}
 
 test perf-m01-a-room-left-and-queued-again-is-weighed-anew \
-    {a room that leaves the line (OnMucLeft) and comes back after newer rows landed is picked by its new stamp, not the one read before it left} \
+    {a room that leaves the line and comes back after newer rows landed is picked by its new stamp, not the one read before it left} \
     {*}$pm_common -body {
-        pm_room_row a@muc.example.com?join 5000000
-        pm_room_row b@muc.example.com?join 3000000
-        pm_room_row c@muc.example.com?join 4000000
-        pm_queue {a@muc.example.com?join b@muc.example.com?join c@muc.example.com?join}
-        # One walk running already: one pick a pump.
-        set [pm_var RoomWalking] {busy@muc.example.com?join 1}
-        set first [pm_pump 1]
-        dict unset [pm_var RoomWalking] a@muc.example.com?join
-        $::_client message OnMucLeft -jid b@muc.example.com
-        pm_room_row b@muc.example.com?join 9000000
-        pm_queue {b@muc.example.com?join}
-        list $first [pm_pump 1]
-    } -result {{a 3} {b 1}}
+        set saved $::tacky_message::MaxRoomWalks
+        set ::tacky_message::MaxRoomWalks 1
+        try {
+            pm_room_row a@muc.example.com?join 5000000
+            pm_room_row b@muc.example.com?join 3000000
+            pm_room_row c@muc.example.com?join 4000000
+            pm_ready
+            foreach r {a b c} { pm_join_refused $r@muc.example.com }
+            pm_settle_account
+            # One walk at a time: a's is out, b and c wait, b behind c.
+            set first [pm_walks]
+            $::_client conn feed [j presence -type unavailable -from b@muc.example.com/me {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role none -affiliation member
+                    j status -code 110
+                }
+            }]
+            update
+            pm_room_row b@muc.example.com?join 9000000
+            pm_join_refused b@muc.example.com
+            pm_walk_all
+        } finally {
+            set ::tacky_message::MaxRoomWalks $saved
+        }
+        list $first [pm_walks]
+    } -result {a {a b c}}
 
 # M02
 # ---- M02: the XEP-0490 items still waiting --------------------------------
@@ -174,15 +278,37 @@ proc pm_statements {script} {
 }
 
 test perf-m02-the-waiting-items-are-looked-for-fifty-at-a-time \
-    {after a page the waiting XEP-0490 items are looked for in a statement per fifty, not one each, and those still unanswered keep waiting} \
+    {the store answers the stamps of the rows the waiting XEP-0490 items name in a statement per fifty, not one each, "" for an item whose row it does not hold} \
     {*}$pm_common -body {
+        $::_client message messagestore store [list [pm_msg chat_jid peer3@example.com \
+            from_jid peer3@example.com/pc timestamp 3000000 server_id seen3]]
         set out {}
-        foreach {from to} {0 5 5 50 50 120} {
-            for {set i $from} {$i < $to} {incr i} { pm_mds_event peer$i@example.com never$i }
-            lappend out [pm_statements { $::_client message ResolvePendingMds }]
+        foreach n {5 100 250} {
+            set pairs {}
+            for {set i 0} {$i < $n} {incr i} {
+                lappend pairs peer$i@example.com [expr {$i == 3 ? "seen3" : "never$i"}]
+            }
+            set st [pm_statements {
+                set ts [$::_client message messagestore serverIdTsMany $pairs]
+            }]
+            lappend out $st [llength $ts] [lindex $ts 3] [lindex $ts 4]
         }
-        lappend out [dict size [set [pm_var MdsPending]]]
-    } -result {1 1 3 120}
+        set out
+    } -result {1 5 3000000 {} 2 100 3000000 {} 5 250 3000000 {}}
+
+test perf-m02-waiting-items-keep-waiting-for-their-rows \
+    {after a page that brought none of their rows the waiting XEP-0490 items still wait: a later page bringing one's row moves its chat's read point} \
+    {*}$pm_common -body {
+        pm_anchor
+        pm_ready
+        for {set i 0} {$i < 120} {incr i} { pm_mds_event peer$i@example.com never$i }
+        # The peek: nothing of theirs.
+        pm_answer [pm_account_iq] [list [pm_result z1 zed@example.com/x [pm_stamp 9] other]] false
+        set before [pm_read peer77@example.com]
+        # The walk: the row item 77 names.
+        pm_answer [pm_account_iq] [list [pm_result never77 peer77@example.com/x [pm_stamp 10] late]]
+        list $before [expr {[pm_read peer77@example.com] > 0}] [pm_read peer78@example.com]
+    } -result {0 1 0}
 
 test perf-m02-an-item-resolves-whichever-way-its-row-came \
     {a waiting item is answered at the next page by a row stored since by any path -- stored directly, handed over by a history transfer that told nobody -- though that page brought nothing of its chat} \
@@ -201,11 +327,12 @@ test perf-m02-an-item-resolves-whichever-way-its-row-came \
                 from_jid carol@example.com body x server_id c1 origin_id oc1 \
                 encryption omemo kind message]]] 7
         set before [list [pm_read bob@example.com] [pm_read carol@example.com]]
-        $::_client message CatchupPage [dict create complete 1 messages [list \
-            [pm_result z1 zed@example.com/x [pm_stamp 9] other to $::acc]]] ""
-        list $before [pm_read bob@example.com] [pm_read carol@example.com] [pm_read dave@example.com] \
-            [dict keys [set [pm_var MdsPending]]]
-    } -result {{0 0} 2000000 3000000 0 dave@example.com}
+        # A session's peek page that brought nothing of theirs.
+        pm_anchor
+        pm_ready
+        pm_answer [pm_account_iq] [list [pm_result z1 zed@example.com/x [pm_stamp 9] other]] false
+        list $before [pm_read bob@example.com] [pm_read carol@example.com] [pm_read dave@example.com]
+    } -result {{0 0} 2000000 3000000 0}
 
 test perf-m02-a-confirmed-send-answers-a-waiting-item \
     {an item naming our own message, still pending here, is answered when the archive's copy confirms it} \
@@ -214,7 +341,9 @@ test perf-m02-a-confirmed-send-answers-a-waiting-item \
             from_jid $::acc/res own_id own1 origin_id own1 server_status pending timestamp 4000000 body mine]]
         pm_mds_event erin@example.com e1
         set before [pm_read erin@example.com]
-        $::_client message CatchupPage [dict create complete 1 messages [list \
+        pm_anchor
+        pm_ready
+        pm_answer [pm_account_iq] [list \
             [j result -ns urn:xmpp:mam:2 -id e1 {
                 j forwarded -ns urn:xmpp:forward:0 {
                     j delay -ns urn:xmpp:delay -stamp [pm_stamp 4]
@@ -223,9 +352,9 @@ test perf-m02-a-confirmed-send-answers-a-waiting-item \
                         j origin-id -ns urn:xmpp:sid:0 -id own1
                     }
                 }
-            }]]] ""
-        list $before [expr {[pm_read erin@example.com] > 0}] [dict exists [set [pm_var MdsPending]] erin@example.com]
-    } -result {0 1 0}
+            }]] false
+        list $before [expr {[pm_read erin@example.com] > 0}]
+    } -result {0 1}
 
 # M03
 # ---- M03: the stored row a walk from a stamp continues after --------------
