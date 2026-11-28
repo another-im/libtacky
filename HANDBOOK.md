@@ -2578,7 +2578,8 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
     groupcall get {acc: jid, chat?: jid, jid?: jid}             -> [GroupcallState]
     groupcall in_call {acc: jid, jid: jid}                      -> bool
     groupcall invite {acc: jid, jid: jid, to: jid}              -> string
-    groupcall join {acc: jid, chat?: jid, id?: string, jid?: jid, message_id?: string, video?: bool} -> string
+    groupcall join {acc: jid, allow_downgrade?: bool, chat?: jid, id?: string, jid?: jid,
+                    message_id?: string, video?: bool}   -> string
     groupcall leave {acc: jid, jid: jid}                        -> string
     groupcall list {acc: jid}                                   -> [GroupcallCall]
     groupcall participants {acc: jid, jid: jid}                 -> [GroupcallParticipant]
@@ -2683,7 +2684,8 @@ Events:
     groupcall <StreamWatch> {acc: jid, jid: jid, nick: string, occupant_id: string, stream: string,
                              watching: bool, kind?: string}
     groupcall <VideoPreview> {acc: jid, jid: jid, chat?: jid, id?: string, name?: string}
-    groupcall <Warning> {acc: jid, jid: jid, reason: string, code?: string, kind?: string}
+    groupcall <Warning> {acc: jid, jid: jid, reason: string, code?: string, kind?: string,
+                         pinned?: string, track?: string}
 
 - `<AudioLevels>`: Who speaks, for a speaking indicator (since 1.3.0): while we are in the call, at most four a second and only when a level changed (at two decimals). A Muji call asks each leg's media (tacky::media audioLevel: the webrtc backend measures it, the host app and the page report it if they do, datachannel does not), a MatrixRTC call says what its server's speaker updates say. Nothing is said while nothing is known.
 - `<Changed>`: A room's call changed: someone came, went or finished preparing. Room-level, for every room we are in, in the call or not: what a "call in progress, join" banner watches.

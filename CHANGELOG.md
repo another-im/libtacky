@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- MUX voice channels (lane FR2-V, FR review R4-V3): a channel's frame
+  encryption is pinned. The strongest `voice#e2ee` a channel was seen
+  with (mls > pairwise > none) is kept in the account's store, and a
+  later join that would be weaker (above all a service now saying none)
+  is refused with groupcall `<Warning>` code `e2ee-downgrade` and
+  `pinned`, nothing sent to the channel; it joined in the clear before.
+  `groupcall join -allow_downgrade 1` joins anyway on the user's explicit
+  choice and pins the weaker mode; a stronger one seen later is the pin.
+  The pin goes with the channel's removal, our leave of its room, or the
+  room's destruction (mux-voice-0 §9).
+- MatrixRTC calls and MUX voice channels (lane FR2-V): a camera, shared
+  screen or screen sound added to an encrypted call under way whose frame
+  transform is refused now stays out alone, never announced or offered,
+  with groupcall `<Warning>` code `e2ee-track` and `track`, and the call
+  goes on encrypted; it failed the whole call since 1.3.0-rc6. A
+  backend that keeps its tracks (the native ones) has the refused sender
+  turned off and held back: no later offer of that publisher is made (a
+  later camera or screen is refused in words). The microphone and the
+  camera at the join still fail the call closed (no-e2ee).
+
 - MUX Megolm channels: a device that never joined the MUX room itself (a
   member's second device) asks the room's own `<permissions/>` when the
   room lists a Megolm channel, once a stream and on a fresh stream, and

@@ -1858,11 +1858,13 @@ test matrixrtc-sharing-the-screen-adds-a-screen-share-track-and-stopping-takes-i
     } -result {{PUB screen -kind video -direction sendonly} {PUB screen -device-id screen} {-cid screen -name screen -kind video -source screen_share -muted 0} {{PUB -sdp {} -type offer}} 1 {{@juliet:capulet.lit 1 1}} {TR_myscreen 1} {{PUB screen}} 0 {@juliet:capulet.lit 0 1}}
 
 # A frame hook that will not take on a sender added mid-call (the camera,
-# the screen): the call fails no-e2ee, the new sender never offered.
+# the screen): that track alone stays out (since 1.3.0-rc7, track-only):
+# never offered nor announced, its line taken off the publisher, a
+# <Warning> -code e2ee-track naming it; the call goes on.
 foreach {mxcase mxverb} {camera {c groupcall set_video -jid $::mxg::BOBJID -on 1}
         screen {catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1}}} {
-    test matrixrtc-a-$mxcase-whose-frame-transform-fails-ends-the-call-unoffered \
-        "the $mxcase added to a call under way whose send-side frame transform is refused: <Warning> -code no-e2ee and <Left>, no new offer of the publisher, no track announced to the SFU" \
+    test matrixrtc-a-$mxcase-whose-frame-transform-fails-stays-out-and-the-call-goes-on \
+        "the $mxcase added to a call under way whose send-side frame transform is refused: <Warning> -code e2ee-track -track $mxcase, no <Left>, no new offer of the publisher, no track announced to the SFU, the track taken off the pc, still in the call" \
         {*}$::mxr::env -body [string map [list @VERB@ $mxverb] {
             mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
             ::tacky::media open mock
@@ -1877,10 +1879,11 @@ foreach {mxcase mxverb} {camera {c groupcall set_video -jid $::mxg::BOBJID -on 1
             } finally {
                 proc ::tacky::media::e2ee::bind {*}$saved
             }
-            list [lmap e [::mxr::ev <Warning>] { dict get $e -code }] [llength [::mxr::ev <Left>]] \
+            list [lmap e [::mxr::ev <Warning>] { list [dict get $e -code] [dict get $e -track] }] [llength [::mxr::ev <Left>]] \
                 [expr {[llength [mockmedia::calls SetLocalDescription]] - $offers}] \
-                [expr {[llength [::mxr::lk::calls session add_track]] - $tracks}]
-        }] -result {no-e2ee 1 0 0}
+                [expr {[llength [::mxr::lk::calls session add_track]] - $tracks}] \
+                [lmap c [mockmedia::calls RemoveTrack] { lindex $c 1 }] [c groupcall in_call -jid $::mxg::BOBJID]
+        }] -result [list [list [list e2ee-track $mxcase]] 0 0 0 [expr {$mxcase eq "camera" ? "video" : "screen"}] 1]
 }
 
 test matrixrtc-sharing-the-screen-with-its-sound-adds-a-screen-share-audio-track \

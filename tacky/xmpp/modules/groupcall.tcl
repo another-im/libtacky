@@ -397,9 +397,12 @@ tacky::type tacky_groupcall {
 
     tackymethod join {args} {
         set args [$client message RowArgs $args 0 -message_id]
-        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp ""}
+        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp "" -allow_downgrade 0}
         array set opts $args
         if {[set why [$client calls Blocked]] ne ""} { error "join: $why" }
+        # A MUX voice channel joined below its pinned frame encryption, as
+        # the user chose (muxvoice.tcl's pin): muxvoice's alone.
+        set down [expr {[string is true -strict $opts(-allow_downgrade)] ? [list -allow_downgrade 1] : {}}]
         # A call invite stored as a message: its call, and the chat to tell.
         if {$opts(-timestamp) ne ""} {
             set at [$client message messagestore inviteAt $opts(-chat) $opts(-timestamp)]
@@ -414,13 +417,15 @@ tacky::type tacky_groupcall {
             # An invite to a MUX voice channel (its <voice/>): muxvoice
             # asks the channel's disco#info before anything is sent.
             if {[dict getdef [dict get $at invite] voice 0] && [$client has muxvoice]} {
-                return [$client muxvoice JoinVerb -jid $opts(-jid) -video $opts(-video)]
+                return [$client muxvoice JoinVerb -jid $opts(-jid) -video $opts(-video) {*}$down]
             }
         }
         $self RtcNotBuilt join [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
         set target [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
         if {[$self RtcRoute $target]} {
-            return [$client [$self Route $target] JoinVerb -jid $opts(-jid) -video $opts(-video) -chat $opts(-chat)]
+            set route [$self Route $target]
+            return [$client $route JoinVerb -jid $opts(-jid) -video $opts(-video) -chat $opts(-chat) \
+                {*}[expr {$route eq "muxvoice" ? $down : {}}]]
         }
         if {$opts(-jid) eq ""} { error "join: -jid required" }
         if {![jid valid $opts(-jid)]} { error "join: \"$opts(-jid)\" is not a JID" }

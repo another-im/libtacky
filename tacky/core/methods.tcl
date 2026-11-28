@@ -1040,7 +1040,7 @@ namespace eval ::tacky::core::wire {
         gateway/register {form dict values dict}
         geoloc/publish {accuracy double lat double lon double timestamp int}
         geoloc/set_allowed {jids list}
-        groupcall/join {video bool}
+        groupcall/join {allow_downgrade bool video bool}
         groupcall/set_mute {enabled bool}
         groupcall/set_screen_share {audio bool enabled bool}
         groupcall/set_video {on bool}
