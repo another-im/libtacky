@@ -318,6 +318,10 @@ proc tacky_env {args} {
     # once, so the fixtures walk at once. The wait has tests of its own in
     # test_message.tcl, which set the knob back for their span.
     lappend layers [list {set ::tacky_message::FirstWalkWaitMs 0} {set ::tacky_message::FirstWalkWaitMs 3000}]
+    # The gap query after our initial presence comes back (message.tcl
+    # AskGap) is a query more at every fresh <Ready>, and the mock server
+    # reflects no presence: off for the fixtures, on in its own cases.
+    lappend layers [list {set ::tacky_message::GapCheck 0} {set ::tacky_message::GapCheck 1}]
 
     if {$opts(-stub-emit)} {
         lappend layers [list \
