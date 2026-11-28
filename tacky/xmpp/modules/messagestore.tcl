@@ -5405,6 +5405,9 @@ tacky::type tacky_messagestore {
                     # (message.tcl StickerNodes), are no field of the host's.
                     dict unset a hashes
                     dict unset a sha256
+                    # The host's small PNG for the wire (message.tcl
+                    # SfsNode), no field of the host's either.
+                    dict unset a thumb_png
                     set a
                 }]
                 # The caption: an attached one's text, else the words our own

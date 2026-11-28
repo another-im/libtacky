@@ -3942,6 +3942,98 @@ test sfs-peer-data-thumbnail-read-before-download {a peer's data: thumbnail is o
     }
 } -result {{https: 1 3 3} {aesgcm 1 3 3}}
 
+# ---- the host's small PNG thumbnail first (send_file -thumb-png, interop #66) ----
+#
+# Dino 0.5.1's parse_thumbnail takes only data:image/png and uses the first
+# thumbnail it reads, so our JPEG ones drew there as a download button.
+# A host may give a small PNG beside its thumbnail; wherever the share names
+# a thumbnail, its XEP-0447 metadata names that PNG first, with the PNG's own
+# size, then the JPEG ones as before. Where no thumbnail goes, nor does it.
+
+# A 64x48 PNG header (signature, IHDR); nothing here decodes past it.
+proc png_head_uri {w h} {
+    set ihdr [binary format IuIuccccc $w $h 8 2 0 0 0]
+    set bytes "\x89PNG\r\n\x1a\n[binary format Iu 13]IHDR$ihdr[binary format Iu 0]"
+    return "data:image/png;base64,[binary encode base64 $bytes]"
+}
+
+test thumb-png-parts-checks {only a data:image/png of a PNG at most 64 px a side and 8 KiB is taken} -body {
+    list [lrange [thumb_png_parts $::dino_thumb] 1 2] \
+        [lrange [thumb_png_parts [png_head_uri 64 48]] 1 2] \
+        [thumb_png_parts [png_head_uri 65 10]] \
+        [thumb_png_parts [png_head_uri 0 10]] \
+        [thumb_png_parts [string map {image/png image/jpeg} $::dino_thumb]] \
+        [thumb_png_parts $::thumb_uri] \
+        [thumb_png_parts "data:image/png;base64,[binary encode base64 [string repeat x 64]]"] \
+        [thumb_png_parts "data:image/png;base64,[binary encode base64 [string repeat x 8200]]"] \
+        [thumb_png_parts ""]
+} -result {{3 3} {64 48} {} {} {} {} {} {} {}}
+
+test sfs-outgoing-share-names-the-png-first {a plaintext share with a host PNG names it first in its XEP-0447 metadata, then the JPEG by cid and inline; SIMS and the BoB keep the JPEG alone; our reader still draws the JPEG} \
+    {*}$file_env -body {
+        set url https://up.example/GET/pic.png
+        set share [dict create url $url path "" type image name pic.png size 1234 \
+            mime image/png thumb $thumb_uri thumb_width 160 thumb_height 90 kind "" duration 0 \
+            thumb_png $::dino_thumb]
+        set s [$::_client message BuildMessageStanza wire bob@example.com $url o8 \
+            chat bob@example.com "" "" "" 0 "" $url $share]
+        set fs [lindex [xsearch $s file-sharing -ns urn:xmpp:sfs:0] 0]
+        set back [lindex [ExtractAttachments $s $url] 0]
+        list [sfs_thumbs $fs] \
+            [lmap t [xsearch $s reference -ns urn:xmpp:reference:0 media-sharing \
+                -ns urn:xmpp:sims:1 file thumbnail -ns urn:xmpp:thumbs:1] { xsearch $t -get @media-type }] \
+            [lmap d [xsearch $s data -ns urn:xmpp:bob] { xsearch $d -get @type }] \
+            [expr {[dict get $back thumb] eq $thumb_uri}] [dict get $back thumb_width]
+    } -result [list [list [list $::dino_thumb image/png 3 3] \
+        [list cid:[::tacky::bob::cid [binary decode base64 $thumb_b64]] image/jpeg 160 90] \
+        [list $thumb_uri image/jpeg 160 90]] image/jpeg image/jpeg 1 160]
+
+test sfs-encrypted-share-names-the-png-first {inside the envelope the host PNG comes first too, and a reader with no BoB bytes draws the larger JPEG, not the PNG} \
+    {*}$file_env -body {
+        set aes [aesgcm_url https://up.example/GET/pic.png $::sfs_iv $::sfs_key]
+        set big [binary encode base64 [string repeat y 300]]
+        set share [dict create url $aes path "" type image name pic.png size 1234 \
+            mime image/png thumb data:image/jpeg\;base64,$big thumb_width 160 thumb_height 90 \
+            kind "" duration 0 thumb_png $::dino_thumb]
+        set nodes [$::_client message EncryptedShareNodes $share]
+        set fs [lindex $nodes 0]
+        set m [j message -from me@example.com { j body -body $aes; j #as-is $fs }]
+        set back [lindex [ExtractAttachments $m $aes] 0]
+        list [lmap t [sfs_thumbs $fs] { lindex $t 1 }] \
+            [string match data:image/png* [lindex [sfs_thumbs $fs] 0 0]] \
+            [dict get $back thumb] [dict get $back thumb_width]
+    } -result [list {image/png image/jpeg image/jpeg} 1 data:image/jpeg\;base64,[binary encode base64 [string repeat y 300]] 160]
+
+test sfs-png-only-where-a-thumbnail-goes {no thumbnail before means no PNG now: a share without a usable thumbnail, and an aesgcm:// share in the clear (file_never_plain), name none} \
+    {*}$file_env -body {
+        set url https://up.example/GET/pic.png
+        set share [dict create url $url path "" type image name pic.png size 1 \
+            mime image/png thumb "" thumb_width 0 thumb_height 0 kind "" duration 0 \
+            thumb_png $::dino_thumb]
+        set s [$::_client message BuildMessageStanza wire bob@example.com $url o9 \
+            chat bob@example.com "" "" "" 0 "" $url $share]
+        set aes [aesgcm_url https://up.example/GET/pic.png $::sfs_iv $::sfs_key]
+        set share2 [dict create url $aes path "" type image name pic.png size 1 \
+            mime image/png thumb $thumb_uri thumb_width 160 thumb_height 90 kind "" duration 0 \
+            thumb_png $::dino_thumb]
+        set s2 [$::_client message BuildMessageStanza wire bob@example.com $aes o10 \
+            chat bob@example.com "" "" "" 0 "" $aes $share2]
+        list [llength [xsearch $s file-sharing -ns urn:xmpp:sfs:0 file thumbnail -ns urn:xmpp:thumbs:1]] \
+            [string match *urn:xmpp:thumbs:1* $s2] [string match *iVBORw0K* $s2]
+    } -result {0 0 0}
+
+test message-sendfile-keeps-the-png-off-the-host-view {send_file -thumb-png is kept on the row for the wire and not handed back in Attachment} \
+    {*}$file_env -body {
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    $::_client message send_file -chat erin@example.com \
+        -url https://dl.example/GET/pic.png -name pic.png -size 2048 -mime image/png \
+        -thumb $::thumb_uri -thumb-width 160 -thumb-height 90 -thumb-png $::dino_thumb
+    set row [lindex [up_ms get ids erin@example.com \
+        [list [up_ms maxTimestamp erin@example.com]]] 0]
+    set att [lindex [dict get $row content attachments] 0]
+    list [dict exists $att thumb_png] [expr {[dict get $att thumb] eq $::thumb_uri}]
+} -result {0 1}
+
 # ---- a note's length and kind on the wire (XEP-0446 <length/>, SFS inline) ---
 #
 # Before 2026-09-28 neither `kind` nor `duration` reached the stanza, so a

@@ -1271,7 +1271,8 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
                        mentions?: [Mention], mime?: string, name?: string, path?: string,
                        reply_to_id?: string, reply_to_ts?: timestamp_us, silent?: bool,
                        size?: int|string, thread?: string, thread_parent?: string, thumb?: string,
-                       thumb-height?: int, thumb-width?: int, url?: string, width?: int}   -> timestamp_us
+                       thumb-height?: int, thumb-png?: string, thumb-width?: int, url?: string,
+                       width?: int}   -> timestamp_us
     message send_location {acc: jid, jid: jid, lat: double, lon: double, accuracy?: double,
                            address?: string, name?: string, silent?: bool, text?: string}   -> timestamp_us
     message set_caption {acc: jid, caption: string, chat: jid, id?: string, mentions?: [Mention]} -> string
@@ -1295,7 +1296,8 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
                   last_id?: string, ...}
     AlbumFile = {animation?: bool, duration?: int, hash?: string, height?: int, kind?: string,
                  mime?: string, name?: string, path?: string, size?: int|string, thumb?: string,
-                 thumb-height?: int, thumb-width?: int, url?: string, width?: int, ...}
+                 thumb-height?: int, thumb-png?: string, thumb-width?: int, url?: string,
+                 width?: int, ...}
     MessageThreadAnchor = {parent: string, thread: string}
     ThreadRow = {count: int, first_ts: timestamp_us, last_ts: timestamp_us, parent: string,
                  root_ts: timestamp_us, thread: string, root?: Message, ...}
@@ -1361,7 +1363,7 @@ Internal, the modules' own plumbing rather than an API: `call_history`, `insert_
 
 `SearchPage`: One page of `message search`. `last`: The store's cursor for the next page, 0 when there is none.
 
-`AlbumFile`: One file of an album (`message send_album`): what `message send_file` takes, without the dashes. `animation`: Since 1.3.0. Send this file as an animation, as `send_file`'s `animation` does (a GIF, WebM or MP4; any other file refuses the album). `duration`: A note's length in milliseconds. `hash`: Since 1.1.5. The file's SHA-256 (XEP-0300), base64, for a file given by its url: the album's announcement carries a hash for every file (anotherim-desktop shows no album otherwise), and a file with a path is hashed by tacky. When a url file has none and tacky cannot read its bytes, the album goes as separate files (send_file each) with the caption attached to the last, after every file's message. `height`: The original's height in pixels (XEP-0446). `kind`: `voice` or `video_note` for a recorded note. `mime`: The MIME type. `name`: The file name shown. `path`: The file on the host running Tacky; uploaded by Tacky. `size`: The size in bytes; empty when unknown. `thumb`: A `data:` URI of the XEP-0264 thumbnail the host made from the file. `thumb-height`: The thumbnail's height in pixels. `thumb-width`: The thumbnail's width in pixels. `url`: An already uploaded file's URL, in place of path. `width`: The original's width in pixels (XEP-0446).
+`AlbumFile`: One file of an album (`message send_album`): what `message send_file` takes, without the dashes. `animation`: Since 1.3.0. Send this file as an animation, as `send_file`'s `animation` does (a GIF, WebM or MP4; any other file refuses the album). `duration`: A note's length in milliseconds. `hash`: Since 1.1.5. The file's SHA-256 (XEP-0300), base64, for a file given by its url: the album's announcement carries a hash for every file (anotherim-desktop shows no album otherwise), and a file with a path is hashed by tacky. When a url file has none and tacky cannot read its bytes, the album goes as separate files (send_file each) with the caption attached to the last, after every file's message. `height`: The original's height in pixels (XEP-0446). `kind`: `voice` or `video_note` for a recorded note. `mime`: The MIME type. `name`: The file name shown. `path`: The file on the host running Tacky; uploaded by Tacky. `size`: The size in bytes; empty when unknown. `thumb`: A `data:` URI of the XEP-0264 thumbnail the host made from the file. `thumb-height`: The thumbnail's height in pixels. `thumb-png`: Since 1.3.0. As `send_file`'s `thumb-png`. `thumb-width`: The thumbnail's width in pixels. `url`: An already uploaded file's URL, in place of path. `width`: The original's width in pixels (XEP-0446).
 
 `MessageThreadAnchor`: What message thread_id answers: the thread a message opens and the thread it sits in. `parent`: The XEP-0201 thread the message is itself in, or "". `thread`: The id a reply in a thread opened from this message carries (a room's stanza-id, else the origin-id, else our own id), or "" while the message has none and so cannot anchor a thread.
 
