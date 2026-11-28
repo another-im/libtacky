@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+Host-visible
+- A one-to-one call's media goes the instant the call ends, whatever the
+  outcome: `calls.tcl` Finish closes the call's pc itself, before `<Ended>`
+  or `<Failed>`, and a session still open on the wire then (a path that
+  ended the call without a session-terminate, such as `other_device`) is
+  terminated first, so the peer's side ends at once too. Before, such a
+  path left the pc running, the microphone capturing and both sides
+  sending for minutes after both showed the call as over.
+- A call the peer turns away because it is in another call (its XEP-0353
+  `<reject/>` or its session-terminate naming `<busy/>`, a Matrix peer's
+  `m.call.hangup` with `user_busy`) ends with outcome
+  `busy` on the caller, in `calls <Ended>` and the chat's call row, instead
+  of `declined` (reason `busy`), so a host can say the peer is busy.
+  `calls <Ended>` and `<Failed>` declare their `sid`, `direction` and
+  `outcome` in the schema.
+- `calls stats -acc -sid` (CallStats): a one-to-one call's media
+  statistics now, a local reading: `audio_level_sent` and
+  `audio_level_received` (0 to 1, linear as WebRTC's audioLevel),
+  `packets_sent`, `packets_received`, `bytes_sent`, `bytes_received`,
+  `packets_lost`, `remote_packets_lost`, `jitter_ms`, `rtt_ms`, the
+  selected pair's `local_candidate_type` and `remote_candidate_type`
+  (host, srflx, prflx, relay), `transport`, `local_address`,
+  `remote_address`, `connection`, and while video flows
+  `video_frames_sent`, `video_frames_received`, `video_width`,
+  `video_height`, `video_fps`. A field the backend does not measure is
+  absent: webrtc fills all, datachannel the state and the pair, the host
+  app's and the page's backends the levels they report. An error for a
+  sid the account holds no call for. tacky-media's ABI is 1.7:
+  `tacky_media_stats` gains `rtp_packets_lost`, `rtp_remote_packets_lost`,
+  `jitter_ms`, `rtt_ms` and the received video's frames, size and rate
+  (libtackymedia keeps none: -1); the binding asks a 1.6 library for the
+  1.6 struct, and `tacky::media stats` answers the binding's dict.
+- A contact's first OMEMO message is no longer lost when the device list
+  we hold for them is older than their device. A live one-to-one key
+  exchange from a device the sender's list does not name waits for the
+  list read again (XEP-0384 §6) and is read once it is in: opened when the
+  fresh list names the device, refused as `unlisted` as before when it
+  still does not, or after `UNLISTED_HOLD_MS` (10 s) with no answer;
+  messages held meanwhile keep their order. Before, the message became
+  the "[OMEMO] Message from a device the sender does not list" row and
+  only the next one read: what a user met writing to an account that had
+  never signed in, whose list read as no node. A list read that way is no
+  longer taken for long, either: it is read again when the contact's caps
+  carry an OMEMO device list `+notify` (at its presence, or once they
+  resolve) or when the subscription becomes mutual.
+
 ## 1.3.0-rc7 — 2026-11-28
 
 The 1.3 line's seventh release candidate: MUX channels are OMEMO

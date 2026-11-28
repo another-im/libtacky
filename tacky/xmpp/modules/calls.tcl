@@ -719,6 +719,9 @@ tacky::type tacky_calls {
     #   unanswered   outgoing, and the peer never answered
     #   declined     incoming: we declined (reason other_device: another
     #                device of ours did); outgoing: the peer declined
+    #   busy         outgoing: the peer turned it away because it was in
+    #                another call (its <reject/> or session-terminate
+    #                named <busy/>; since 1.3.0, declined before)
     #   failed       media or negotiation failed, here or at the peer (a
     #                terminate or finish naming one of FAULTS), or the
     #                stream went away
@@ -741,6 +744,20 @@ tacky::type tacky_calls {
 
     method Finish {sid outcome {reason ""} {event Ended}} {
         if {![dict exists $Calls $sid]} return
+        # Whatever the outcome, the media goes with the call, here, before
+        # the host is told (since 1.3.0): a pc left open past its call kept
+        # the microphone capturing and sending for minutes. The paths that
+        # end the session themselves (EndSession, a peer's terminate or
+        # finish, a media failure) closed it already; a pc still open here
+        # is a session nobody ended on the wire, so the peer is told first,
+        # terminate before close as EndSession does, or its side would run
+        # on until its consent checks gave up.
+        set call [dict get $Calls $sid]
+        if {[dict get $call pc] ne -1 && [dict get $call jingle]} {
+            $self SendTerminate $sid [dict get $call peer] \
+                [expr {$outcome eq "failed" ? "general-error" : "success"}]
+        }
+        $self TeardownMedia $sid
         set call [dict get $Calls $sid]
         set now [tacky::clock microseconds]
         set answered [dict get $call answered_ts]
@@ -1519,6 +1536,78 @@ tacky::type tacky_calls {
         set pc [dict get $Calls $sid pc]
         if {$pc eq -1} { return {local -1 remote -1} }
         ::tacky::media audioLevel $pc
+    }
+
+    # stats -sid S (since 1.3.0): what the media engine knows of a call's
+    # pc now, for a host's quality bars and statistics: CallStats. A local
+    # reading, nothing on the wire. A field the backend does not measure is
+    # left out rather than guessed: the native backends' tacky_media_stats
+    # (webrtc fills them all; datachannel the candidate pair and state, no
+    # RTP counter, level, loss, jitter or round trip), the host app's and
+    # the page's only the audio levels they report (audio_level). A call
+    # with no pc yet (ringing, proposed) answers its sid, backend and state.
+    tackymethod stats {args} {
+        array set opts {-sid ""}
+        array set opts $args
+        if {![dict exists $Calls $opts(-sid)]} { error "stats: no such call $opts(-sid)" }
+        set sid $opts(-sid)
+        set call [dict get $Calls $sid]
+        set out [dict create sid $sid backend [::tacky::media backend] state [dict get $call state]]
+        set pc [dict get $call pc]
+        if {$pc eq -1} { return $out }
+        set st [::tacky::media stats $pc]
+        # The binding's name -> ours, a count (-1 not kept) or a measure.
+        foreach {from to kind} {
+            connectionState      connection           text
+            rtpPacketsSent       packets_sent         count
+            rtpPacketsReceived   packets_received     count
+            rtpBytesSent         bytes_sent           count
+            rtpBytesReceived     bytes_received       count
+            rtpPacketsLost       packets_lost         count
+            rtpRemotePacketsLost remote_packets_lost  count
+            audioLevelSent       audio_level_sent     level
+            audioLevelReceived   audio_level_received level
+            jitterMs             jitter_ms            measure
+            rttMs                rtt_ms               measure
+            videoFramesSent      video_frames_sent    count
+            videoFramesReceived  video_frames_received count
+            localAddress         local_address        text
+            remoteAddress        remote_address       text
+        } {
+            if {![dict exists $st $from]} continue
+            set v [dict get $st $from]
+            switch -- $kind {
+                text    { if {$v eq ""} continue }
+                count   { if {![string is wide -strict $v] || $v < 0} continue }
+                level   {
+                    if {![string is double -strict $v] || $v < 0} continue
+                    set v [expr {min(1.0, double($v))}]
+                }
+                measure {
+                    if {![string is double -strict $v] || $v < 0} continue
+                    set v [expr {double($v)}]
+                }
+            }
+            dict set out $to $v
+        }
+        # The peer's video as decoded now, while there is any.
+        if {[dict getdef $st videoWidthReceived 0] > 0 && [dict getdef $st videoHeightReceived 0] > 0} {
+            dict set out video_width [dict get $st videoWidthReceived]
+            dict set out video_height [dict get $st videoHeightReceived]
+            dict set out video_fps [expr {double([dict getdef $st videoFpsReceived 0])}]
+        }
+        # The selected pair, from the candidates' SDP form: host, srflx,
+        # prflx or relay, and the transport (udp, tcp).
+        foreach side {local remote} {
+            set c [dict getdef $st ${side}Candidate ""]
+            if {[regexp {\mtyp\s+(host|srflx|prflx|relay)\M} $c -> type]} {
+                dict set out ${side}_candidate_type $type
+            }
+            if {$side eq "local" && [regexp -nocase {^(?:a=)?candidate:\S+\s+\d+\s+(udp|tcp)\M} $c -> proto]} {
+                dict set out transport [string tolower $proto]
+            }
+        }
+        return $out
     }
 
     # The data channel's three reports (JINGLE-FT.md §2.3): a file transfer's
@@ -3141,9 +3230,9 @@ tacky::type tacky_calls {
         }
         # Caller side: callee declined our propose, or lost it to the
         # tie-break of proposes that crossed (their own rings instead).
-        # Its <reason/> may say more: <busy/> is a decline by a callee in
-        # another call, <timeout/> a ring that ran out there, which nobody
-        # declined.
+        # Its <reason/> may say more: <busy/> a callee in another call
+        # (outcome busy, since 1.3.0; declined before), <timeout/> a ring
+        # that ran out there, which nobody declined.
         if {$state eq "proposed" && [dict get $call initiator]} {
             if {![$self PeerMatches $sid $from]} return
             set child [xsearch $stanza reject -ns urn:xmpp:jingle-message:0 -get node]
@@ -3152,7 +3241,7 @@ tacky::type tacky_calls {
                 return
             }
             switch -- [lindex [xsearch $child reason * -get tag] 0] {
-                busy    { $self Finish $sid declined busy }
+                busy    { $self Finish $sid busy busy }
                 timeout { $self Finish $sid unanswered timeout }
                 default { $self Finish $sid declined }
             }
@@ -3489,7 +3578,7 @@ tacky::type tacky_calls {
                     } elseif {$why eq "timeout"} {
                         dict set e end [list unanswered timeout $at]
                     } elseif {$why eq "busy"} {
-                        dict set e end [list declined busy $at]
+                        dict set e end [list busy busy $at]
                     } else {
                         dict set e end [list declined "" $at]
                     }
@@ -4987,6 +5076,8 @@ tacky::type tacky_calls {
         }
         set ifUnanswered [expr {[dict get $Calls $sid initiator] ? "declined" : "missed"}]
         if {$reason in {decline busy}} { set ifUnanswered declined }
+        # A callee in another call: busy, for the caller (since 1.3.0).
+        if {$reason eq "busy" && [dict get $Calls $sid initiator]} { set ifUnanswered busy }
         $self Finish $sid [$self Outcome $sid $ifUnanswered] $reason
     }
 

@@ -242,7 +242,7 @@ test matrix-calls-an-unanswered-invite-rings-out \
     } -result {invite_timeout {<Ended> -sid SID -outcome unanswered -direction out -video 0}}
 
 test matrix-calls-a-busy-peer-and-a-second-answer \
-    {bob's hangup user_busy before the answer is a decline; a second device's answer after the first is ignored} \
+    {bob's hangup user_busy before the answer is outcome busy (since 1.3.0; a decline before); a second device's answer after the first is ignored} \
     {*}$::mxc::env -body {
         ::mxg::up c
         set sid [::mxc::callOut]
@@ -255,7 +255,7 @@ test matrix-calls-a-busy-peer-and-a-second-answer \
         lappend out [llength [mockmedia::calls SetRemoteDescription]] \
             [llength [::mxc::read m.call.select_answer]]
         string map [list $sid SID $sid2 SID2] $out
-    } -result {{<Ended> -sid SID -outcome declined -direction out -video 0} 1 1}
+    } -result {{<Ended> -sid SID -outcome busy -direction out -video 0} 1 1}
 
 # ---- bob's call ------------------------------------------------------------------
 

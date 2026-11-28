@@ -440,6 +440,11 @@ namespace eval ::xmpp::client::omemo {
     # How many devices of one JID a key exchange may make known before that
     # JID's list is (Unwrap's provisional devices).
     variable PROVISIONAL_MAX 8
+    # How long a live message from a device its sender's list does not name
+    # waits for that list read again (DispatchDecrypt HoldUnlisted) before
+    # it is read against the list as held: a read nobody answers does not
+    # keep it from the chat.
+    variable UNLISTED_HOLD_MS 10000
     # The device ids one list may name; the rest are ignored. A real list
     # holds a handful (XEP-0384 names no limit); each id is a bundle fetch
     # and a stored row.
@@ -1212,6 +1217,22 @@ tacky::type tacky_omemo {
     # refusal other than item-not-found (RequirePeerDevices asks for it again
     # after LIST_REFUSED_RECHECK_MS); any list applied since takes it off.
     variable ListRefused {}
+    # {jid profile} -> clock-ms a peer's list was recorded empty from a read
+    # that found no list at all (no node, or a settled refusal): an account
+    # that never signed in yet reads so, and its first device lists itself
+    # minutes later. Not taken for long: the contact's first presence with
+    # OMEMO caps, or a subscription become mutual, has it read again
+    # (RereadAbsent); any list applied takes it off.
+    variable ListAbsent {}
+    # {jid profile} -> the live 1:1 messages held while the list is read
+    # again because a key exchange came from a device it did not name
+    # (DispatchDecrypt): {stanza encNode relayed} each, in arrival order,
+    # read again once the list is in (ReplayUnlisted).
+    variable HeldUnlisted {}
+    # {jid profile} -> the timer that bounds the wait (UNLISTED_HOLD_MS).
+    variable HeldUnlistedTimer {}
+    # 1 while a held message is read again: it is not held twice.
+    variable ReplayingUnlisted 0
     # jid -> device -> {label L labelsig S} of its :2 list as last read or
     # published, unverified (DeviceLabel checks them).
     variable Labels {}
@@ -1471,6 +1492,9 @@ tacky::type tacky_omemo {
         # XEP-0434 and XEP-0450 advertised while auto trust is on.
         $self AtmAdvertise 1
         $client bus subscribe $self <Ready>        [mymethod OnReady]
+        $client bus subscribe $self <Presence>     [mymethod OnPresenceForAbsent]
+        $client bus subscribe $self <CapsResolved> [mymethod OnCapsForAbsent]
+        $client bus subscribe $self roster:<Changed> [mymethod OnRosterForAbsent]
         $client bus subscribe $self <Disconnect>   [mymethod OnDisconnect]
         $client bus subscribe $self <Resumed>      [mymethod OnResumed]
         $client bus subscribe $self <RolledBack>   [mymethod OnRolledBack]
@@ -2053,7 +2077,10 @@ tacky::type tacky_omemo {
         $self DropRetries ListRetries
         $self CancelOwnGone
         set BundlesUp {}
-        foreach v {Lists ListRefused Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
+        # Held messages whose list read the disconnect abandons are read
+        # now, against the list as held: refused as unlisted, or opened.
+        $self ReplayAllUnlisted
+        foreach v {Lists ListRefused ListAbsent Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
                 Rooms Bundles LegacyTold DownDomains DownVotes OwnInFlight ListAt UnlistedAsked UnheardTold} {
             set $v [dict create]
         }
@@ -2325,6 +2352,9 @@ tacky::type tacky_omemo {
                 if {!$noNode && $jid ne $accountJid} {
                     dict set ListRefused $key [tacky::clock milliseconds]
                 }
+                if {$jid ne $accountJid} {
+                    dict set ListAbsent $key [tacky::clock milliseconds]
+                }
             } elseif {[$self DomainDown $jid]} {
                 dict unset ListRetries $key
             } elseif {$jid ne $accountJid || !$AwaitingNewDevice} {
@@ -2452,6 +2482,7 @@ tacky::type tacky_omemo {
         dict set Lists $key $devices
         dict set ListAt $key [tacky::clock seconds]
         dict unset ListRefused $key
+        dict unset ListAbsent $key
         if {$jid eq $accountJid} {
             # The +notify of a publish of ours still in flight is that
             # publish, not a list that came after it.
@@ -5690,6 +5721,7 @@ tacky::type tacky_omemo {
             jlog debug "OMEMO $kind from $peerJid/[dict get $r dev]"
             return
         }
+        if {[$self HoldUnlisted $stanza $encNode $peerJid $relayed $r]} return
         if {$kind eq "decrypt_error"} { $self TellFailed $r $peerJid }
         if {$kind eq "plaintext" && [dict get $r p] eq "v2"
                 && ![dict get [dict getdef $r envelope {has_body 1}] has_body]} {
@@ -5707,6 +5739,117 @@ tacky::type tacky_omemo {
             }
         }
         $client message OnMessage [$self PlainOf $stanza $r]
+    }
+
+    # A live 1:1 key exchange from a device its sender's list does not name
+    # (XEP-0384 §6: the list is read again, DoDecrypt) is not refused yet:
+    # the list we hold may be older than the device -- read before its
+    # account ever signed in, or before the device was added. The message
+    # waits for that read, and is read again once it is in: opened when the
+    # list names the device now, refused as unlisted otherwise
+    # (ReplayUnlisted). Not a room's message (its sender's list is read
+    # only for a member of a room of ours), nor one read again already.
+    # Answers 1 when held.
+    method HoldUnlisted {stanza encNode peerJid relayed r} {
+        if {$ReplayingUnlisted || $relayed} { return 0 }
+        if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] ne "unlisted"} { return 0 }
+        set p [dict get $r p]
+        set key [list $peerJid $p]
+        set first [expr {![dict exists $HeldUnlisted $key]}]
+        dict lappend HeldUnlisted $key [list $stanza $encNode $relayed]
+        jlog debug "OMEMO $peerJid/[dict get $r dev] ($p): not on the list we hold; held while it is read again"
+        if {$first} {
+            dict set HeldUnlistedTimer $key [tacky::clock after $::xmpp::client::omemo::UNLISTED_HOLD_MS \
+                [mymethod ReplayUnlisted $peerJid $p]]
+            # Joins the read DoDecrypt asked for, or asks for one.
+            $self FetchDevicelist $peerJid $p [mymethod ReplayUnlisted $peerJid $p]
+        }
+        return 1
+    }
+
+    # The list a held message waited for is in, or could not be read (a
+    # waiter's arguments, notify): every message held for it is read again,
+    # in the order it came.
+    method ReplayUnlisted {jid p args} {
+        set key [list $jid $p]
+        if {![dict exists $HeldUnlisted $key]} return
+        set held [dict get $HeldUnlisted $key]
+        dict unset HeldUnlisted $key
+        if {[dict exists $HeldUnlistedTimer $key]} {
+            tacky::clock after cancel [dict get $HeldUnlistedTimer $key]
+            dict unset HeldUnlistedTimer $key
+        }
+        set ReplayingUnlisted 1
+        try {
+            foreach h $held {
+                lassign $h stanza encNode relayed
+                if {[catch {$self DispatchDecrypt $stanza $encNode $jid $relayed} err opts]} {
+                    jlog error "OMEMO: a held message from $jid not read again: $err"
+                }
+            }
+        } finally {
+            set ReplayingUnlisted 0
+        }
+    }
+
+    method ReplayAllUnlisted {} {
+        foreach key [dict keys $HeldUnlisted] {
+            $self ReplayUnlisted {*}$key
+        }
+    }
+
+    # A list read as absent (ListAbsent) is read again once the contact
+    # shows it has OMEMO now: its first presence whose caps carry a device
+    # list's +notify (resolved now, or once they are: OnCapsForAbsent), or a
+    # subscription become mutual (both). Once per absent read.
+    method RereadAbsent {jid {why ""}} {
+        foreach p $::xmpp::client::omemo::PROFILES {
+            set key [list $jid $p]
+            if {![dict exists $ListAbsent $key]} continue
+            if {$why eq "caps"
+                    && ([catch {$client caps peerHas $jid [list [devicesNode $p]+notify]} has] || ![string is true -strict $has])} continue
+            dict unset ListAbsent $key
+            jlog debug "OMEMO $p device list of $jid was read absent; reading it again ($why)"
+            $self FetchDevicelist $jid $p
+        }
+    }
+
+    method HasAbsent {jid} {
+        foreach p $::xmpp::client::omemo::PROFILES {
+            if {[dict exists $ListAbsent [list $jid $p]]} { return 1 }
+        }
+        return 0
+    }
+
+    # <Presence> STANZA: an available one from a contact whose list was read
+    # absent has its caps looked at after the presence module took it.
+    method OnPresenceForAbsent {stanza} {
+        if {![dict size $ListAbsent]} return
+        if {[xsearch $stanza -get @type] ne ""} return
+        set from [xsearch $stanza -get @from]
+        if {$from eq "" || ![jid valid $from]} return
+        set jid [$self SenderOf $from]
+        if {$jid eq $accountJid || ![$self HasAbsent $jid]} return
+        tacky::clock after 0 [mymethod RereadAbsent $jid caps]
+    }
+
+    method OnCapsForAbsent {args} {
+        if {![dict size $ListAbsent]} return
+        set from [dict getdef $args -jid ""]
+        if {$from eq "" || ![jid valid $from]} return
+        set jid [$self SenderOf $from]
+        if {[$self HasAbsent $jid]} { $self RereadAbsent $jid caps }
+    }
+
+    method OnRosterForAbsent {args} {
+        if {![dict size $ListAbsent]} return
+        if {[dict getdef $args -action ""] ni {add update}} return
+        set jid [dict getdef $args -jid ""]
+        if {$jid eq "" || ![jid valid $jid]} return
+        set jid [jid norm [jid bare $jid]]
+        if {![$self HasAbsent $jid]} return
+        if {[catch {$client roster subscription -jid $jid} sub] || $sub ne "both"} return
+        $self RereadAbsent $jid mutual
     }
 
     # A live message that does not open: told, and its placeholder to the
@@ -5893,7 +6036,9 @@ tacky::type tacky_omemo {
         # sender's lists are asked for as a 1:1 sender's are.
         set mayFetch [expr {!$relayed || !$sceGroup || $peerJid eq $accountJid
             || [$self RoomPeer $peerJid]}]
-        if {$status eq "unlisted" && $mayFetch} { $self FetchDevicelist $peerJid $p }
+        # A held message read again (ReplayUnlisted) was read against the
+        # list just fetched: not asked for once more.
+        if {$status eq "unlisted" && $mayFetch && !$ReplayingUnlisted} { $self FetchDevicelist $peerJid $p }
         # A room's message from a device we hold no row for: its key comes
         # from its bundle, asked for when its owner's own list names it, and
         # the device's next key exchange is read under it (it repeats one

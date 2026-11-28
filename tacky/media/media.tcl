@@ -225,6 +225,17 @@
 #     ;# them (datachannel, the host app's, the page's) or for a pc gone.
 #     ;# What says media flows, where a connected state alone does not
 #
+#   tacky::media stats <pc>  -> dict, what the backend knows of the pc now
+#     ;# since 1.3.0: the native backends' tacky_media_stats as the binding
+#     ;# names it (tacky::media::rtc::stats: connectionState, localCandidate
+#     ;# and remoteCandidate, rtpPacketsSent ... rtpBytesReceived,
+#     ;# rtpPacketsLost, rtpRemotePacketsLost, jitterMs, rttMs,
+#     ;# audioLevelSent, audioLevelReceived, the video frame counts; -1 a
+#     ;# counter the backend does not keep); the host app's and the page's
+#     ;# only the audio levels they last reported (audioLevel above), as
+#     ;# audioLevelSent and audioLevelReceived; an empty dict for a pc that
+#     ;# is gone or a backend that knows nothing of it
+#
 #   tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
 #     ;# those codecs first in the pc's next offer or answer; an empty list
 #     ;# is the backend's order again. A backend that cannot choose
@@ -367,7 +378,7 @@ namespace eval ::tacky::media {
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
         openDataChannel sendData closeData \
         setFrameTransform openKeyRing setFrameKey setFrameKeyIndex ratchetFrameKey \
-        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference audioLevel rtpReceived \
+        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference audioLevel stats rtpReceived \
         setScreenParent
     namespace ensemble create -command ::tacky::media
 }
@@ -782,6 +793,20 @@ proc ::tacky::media::rtpReceived {pc} {
     if {![info exists PcCb($pc)]} { return -1 }
     if {[catch {Dispatch RtpReceived $pc} n] || ![string is wide -strict $n]} { return -1 }
     return $n
+}
+
+# What the backend knows of the pc now (Stats, the native ones), with the
+# levels the host or the page last reported in place of the backend's.
+proc ::tacky::media::stats {pc} {
+    variable PcCb
+    variable Levels
+    if {![info exists PcCb($pc)]} { return {} }
+    if {[catch {Dispatch Stats $pc} st] || [catch {dict size $st}]} { set st {} }
+    if {[info exists Levels($pc)]} {
+        dict set st audioLevelSent [dict get $Levels($pc) local]
+        dict set st audioLevelReceived [dict get $Levels($pc) remote]
+    }
+    return $st
 }
 
 # The window the screen picker comes up over (since 1.3.0-rc1), for a backend

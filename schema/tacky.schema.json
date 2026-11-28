@@ -259,6 +259,36 @@
         "video_remote": {"type": "bool", "required": true}
       }
     },
+    "CallStats": {
+      "doc": "A call's media statistics now (calls stats). Counters are totals since the call's media started; a field the backend does not measure is absent.",
+      "kind": "object",
+      "fields": {
+        "audio_level_received": {"type": "double", "doc": "The loudest audio the peer sends us now, as received: 0 (silence) to 1 (full scale), linear (WebRTC's audioLevel; 20*log10 of it is dBov)."},
+        "audio_level_sent": {"type": "double", "doc": "Our capture's level now, as the call sends it, likewise."},
+        "backend": {"type": "string", "required": true, "doc": "The media backend the call runs on: webrtc, datachannel, host or remote."},
+        "bytes_received": {"type": "int", "doc": "RTP payload bytes received, every stream (audio and video)."},
+        "bytes_sent": {"type": "int", "doc": "RTP payload bytes sent, every stream."},
+        "connection": {"type": "string", "doc": "The peer connection's state: new, connecting, connected, disconnected, failed or closed."},
+        "jitter_ms": {"type": "double", "doc": "The incoming audio's interarrival jitter, milliseconds."},
+        "local_address": {"type": "string", "doc": "Our end of the selected candidate pair, host:port."},
+        "local_candidate_type": {"type": "string", "doc": "Our candidate in the selected pair: host, srflx, prflx or relay (a TURN relay)."},
+        "packets_lost": {"type": "int", "doc": "The peer's RTP packets that never arrived, every stream."},
+        "packets_received": {"type": "int", "doc": "RTP packets received, every stream."},
+        "packets_sent": {"type": "int", "doc": "RTP packets sent, every stream."},
+        "remote_address": {"type": "string", "doc": "The peer's end of the selected pair, host:port."},
+        "remote_candidate_type": {"type": "string", "doc": "The peer's candidate in the selected pair: host, srflx, prflx or relay."},
+        "remote_packets_lost": {"type": "int", "doc": "Our packets the peer reports lost (its RTCP receiver reports)."},
+        "rtt_ms": {"type": "double", "doc": "The round trip to the peer, milliseconds: the selected pair's STUN checks, else RTCP's."},
+        "sid": {"type": "string", "required": true},
+        "state": {"type": "string", "required": true, "doc": "The call's state, as calls list has it."},
+        "transport": {"type": "string", "doc": "The selected pair's transport: udp or tcp."},
+        "video_fps": {"type": "double", "doc": "The peer's video as decoded now, frames per second; with video_width and video_height, only while its video flows."},
+        "video_frames_received": {"type": "int", "doc": "Video frames decoded."},
+        "video_frames_sent": {"type": "int", "doc": "Video frames encoded."},
+        "video_height": {"type": "int", "doc": "The peer's video as decoded now, pixels."},
+        "video_width": {"type": "int", "doc": "The peer's video as decoded now, pixels."}
+      }
+    },
     "CallsStatus": {
       "doc": "What calls run on (calls status).",
       "kind": "object",
@@ -4718,6 +4748,16 @@
           },
           "reply": "string"
         },
+        "stats": {
+          "kind": "request",
+          "doc": "A one-to-one call's media statistics now, as the media engine measures them: audio levels, RTP packets and bytes, loss, jitter, the round trip and the selected candidate pair (and the video frames, while video flows). A local reading, nothing goes on the wire; ask it as often as a display needs (once a second is plenty). A field the backend does not measure is left out, never guessed: the in-process webrtc backend (Linux, Android, Windows, macOS, iOS) fills them all; the datachannel backend the state and the candidate pair only; the host app's and the page's backends only the audio levels they report with audio_level. A call with no media yet (ringing, proposed) answers its sid, backend and state alone. An error for a sid this account holds no call for.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "sid": {"type": "string", "required": true, "doc": "The call."}
+          },
+          "reply": "CallStats"
+        },
         "status": {
           "kind": "request",
           "doc": "What calls run on: the media status and every media backend in the build.",
@@ -4764,7 +4804,10 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "direction": {"type": "string", "doc": "`in` or `out`."},
             "duration_ms": {"type": "int"},
+            "outcome": {"type": "string", "doc": "How the call ended: `ended` (connected, then hung up), `missed` (incoming, nobody here answered), `unanswered` (outgoing, the peer never answered), `declined` (turned down: by us, another device of ours, or the peer), `busy` (since 1.3.0, outgoing: the peer was in another call, its <reject/> or session-terminate named <busy/>; `declined` with reason `busy` before), `failed`, `other_device` (another device of ours took or ended it)."},
+            "sid": {"type": "string"},
             "video": {"type": "bool"}
           }
         },
@@ -4773,8 +4816,11 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "direction": {"type": "string", "doc": "`in` or `out`."},
             "duration_ms": {"type": "int"},
+            "outcome": {"type": "string", "doc": "`failed`."},
             "reason": {"type": "string"},
+            "sid": {"type": "string"},
             "video": {"type": "bool"}
           }
         },

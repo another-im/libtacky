@@ -1719,10 +1719,15 @@ StatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
     if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
-    /* A library before 1.6 fills no audio level: unmeasured unless it does. */
+    /* A library before 1.6 fills no audio level, one before 1.7 no loss,
+     * jitter, round trip or frames: unmeasured unless it does. */
     memset(&s, 0, sizeof s);
     s.audio_level_sent = s.audio_level_received = -1;
-    rc = be->api->tacky_media_pc_stats(pc, &s, (be->abi & 0xffffu) >= 6 ? sizeof s
+    s.rtp_packets_lost = s.rtp_remote_packets_lost = -1;
+    s.jitter_ms = s.rtt_ms = -1;
+    s.video_frames_sent = s.video_frames_received = -1;
+    rc = be->api->tacky_media_pc_stats(pc, &s, (be->abi & 0xffffu) >= 7 ? sizeof s
+                                       : (be->abi & 0xffffu) >= 6 ? offsetof(tacky_media_stats, rtp_packets_lost)
                                        : offsetof(tacky_media_stats, audio_level_sent));
     if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "stats");
     d = Tcl_NewListObj(0, NULL);
@@ -1750,6 +1755,15 @@ StatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     Put(d, "rtpBytesReceived", Tcl_NewWideIntObj(s.rtp_bytes_received));
     Put(d, "audioLevelSent", Tcl_NewDoubleObj(s.audio_level_sent));
     Put(d, "audioLevelReceived", Tcl_NewDoubleObj(s.audio_level_received));
+    Put(d, "rtpPacketsLost", Tcl_NewWideIntObj(s.rtp_packets_lost));
+    Put(d, "rtpRemotePacketsLost", Tcl_NewWideIntObj(s.rtp_remote_packets_lost));
+    Put(d, "jitterMs", Tcl_NewDoubleObj(s.jitter_ms));
+    Put(d, "rttMs", Tcl_NewDoubleObj(s.rtt_ms));
+    Put(d, "videoFramesSent", Tcl_NewWideIntObj(s.video_frames_sent));
+    Put(d, "videoFramesReceived", Tcl_NewWideIntObj(s.video_frames_received));
+    Put(d, "videoWidthReceived", Tcl_NewIntObj(s.video_width_received));
+    Put(d, "videoHeightReceived", Tcl_NewIntObj(s.video_height_received));
+    Put(d, "videoFpsReceived", Tcl_NewDoubleObj(s.video_fps_received));
     Tcl_SetObjResult(interp, d);
     return TCL_OK;
 }

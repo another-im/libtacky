@@ -108,3 +108,16 @@ the caller tries another restart. A call whose media has not come back 30
 seconds after the break fails: the peer gets a session-terminate, the
 media is closed, and the host hears `<Failed>`. Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
+
+### Call statistics
+
+Since 1.3.0 `calls stats` reads a one-to-one call's media as the engine
+measures it now: the audio levels both ways (0 to 1, linear), RTP packets
+and bytes, packets lost, jitter and the round trip in milliseconds, and
+the selected candidate pair (host, srflx, prflx or relay, and udp or
+tcp). While video flows it adds the frame counts and the peer's picture
+size and rate. It is a local reading; nothing goes on the wire, and once
+a second is enough for a quality indicator. The webrtc backend fills
+every field. Datachannel gives the state and the candidate pair only,
+and the app's and the page's backends give only the levels they report.
+A field the engine does not measure is left out, never guessed.

@@ -805,3 +805,108 @@ test video-rtc-media-comes-back-after-a-10s-outage {the call's UDP gone for 10 s
     } -cleanup {
         catch {exec tc qdisc del dev lo root}
     } -result {<Warning> <Warning> {1 1} 0 0 1 1 1 1 1 1 active active}
+# -- An answer in the instant the ring is told, and media after the end ----
+
+# The pcs the process's media backend holds open now: both clients' calls
+# run on the one backend.
+proc vc_open_pcs {} {
+    return [dict get [::tacky::media::rtc::status $::tacky::media::native::B] peers]
+}
+
+# Romeo's host answers inside <Incoming> itself, before the propose's
+# handling has returned (a scripted peer answering after 0 ms; the G06
+# calls gate's peer, 2026-11-28).
+proc vc_answer_at_once {} {
+    oo::objdefine tacky method emit {module event args} {
+        lappend ::_emitted [list $module $event {*}$args]
+        if {$module eq "calls" && $event eq "<Incoming>"
+                && [dict get $args -acc] eq $::test::vc::RBARE} {
+            c2.calls accept -sid [dict get $args -sid]
+        }
+    }
+}
+
+test video-rtc-answer-in-the-instant-of-the-ring {romeo answers inside <Incoming>: the call connects both ways, nobody's call ends as answered elsewhere, and the hang-up leaves no pc open} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        vc_answer_at_once
+        set sid [c.calls start -to $R]
+        set waits [list [vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}]]
+        for {set i 0} {$i < 10} {incr i} { vc_pump }
+        set r [list up [vc_has $J <Ended>] [vc_has $J <Failed>] [vc_has $R <Ended>] [vc_has $R <Failed>] \
+            [vc_open_pcs] [dict get [lindex [c.calls list] 0] state] [dict get [lindex [c2.calls list] 0] state]]
+        c.calls hangup -sid $sid
+        lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+        lappend r [list ended [vc_get $J <Ended> -outcome] [vc_get $R <Ended> -outcome] [vc_open_pcs]]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {up 0 0 0 0 2 active active {ended ended ended 0}}
+
+test video-rtc-no-media-after-the-call-ends-here {a call that ends here with any outcome closes its pc in that instant and terminates a session still open: romeo's call ended as answered elsewhere sends nothing more, and juliet's ends with it} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        vc_answer_at_once
+        set sid [c.calls start -to $R]
+        set waits [list [vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}]]
+        set before [vc_open_pcs]
+        # An outcome whose path closes nothing itself (calls.tcl Finish):
+        # the pc goes all the same, before the host hears <Ended>.
+        c2.calls Finish $sid other_device
+        set r [list $before [vc_open_pcs] [vc_get $R <Ended> -outcome] [c2.calls list]]
+        # The session nobody had ended on the wire is terminated as the pc
+        # goes, so juliet's call ends at once too rather than on her
+        # consent checks' timeout, with her microphone running till then.
+        lappend waits [vc_wait {[vc_has $J <Ended>] || [vc_has $J <Failed>]} 5000]
+        lappend r [vc_get $J <Ended> -outcome] [vc_has $J <Failed>] [vc_open_pcs]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {2 1 other_device {} ended 0 0}
+
+# -- calls stats over real media (since 1.3.0) ------------------------------
+
+# A live audio call's stats on each side, a second in: webrtc measures the
+# levels (each side's null device records a tone), counts the RTP both ways
+# and names the selected pair; datachannel measures neither, which
+# stats leaves out.
+test video-rtc-stats-of-a-live-call-both-ways {calls stats on each side of a live audio call: audio sent and heard, packets and bytes both ways, the selected pair's types, an error for a sid the account does not hold} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set sid [vc_audio_call]
+        # A second of audio: the levels and counters move.
+        set until [expr {[clock milliseconds] + 1500}]
+        while {[clock milliseconds] < $until} { vc_pump }
+        set r {}
+        foreach cl {c c2} {
+            set st [$cl.calls stats -sid $sid]
+            # On datachannel the caller meets the callee's checks before its
+            # trickled host candidate, so that pair's remote side is prflx:
+            # the same loopback host, learnt from the check.
+            set rtype [dict getdef $st remote_candidate_type ""]
+            if {[tacky_native_backend] ne "webrtc" && $rtype eq "prflx"} { set rtype host }
+            set row [list [dict get $st backend] [dict get $st state] [dict getdef $st connection ""] \
+                [dict getdef $st local_candidate_type ""] $rtype \
+                [dict getdef $st transport ""]]
+            if {[tacky_native_backend] eq "webrtc"} {
+                foreach k {audio_level_sent audio_level_received} {
+                    lappend row [expr {[dict getdef $st $k 0] > 0.01}]
+                }
+                foreach k {packets_sent packets_received bytes_sent bytes_received} {
+                    lappend row [expr {[dict getdef $st $k 0] > 0}]
+                }
+                lappend row [expr {[dict getdef $st rtt_ms -1] >= 0}] \
+                    [expr {[dict getdef $st jitter_ms -1] >= 0}] [dict getdef $st packets_lost ""]
+            } else {
+                lappend row {*}[lmap k {audio_level_sent packets_sent rtt_ms} {dict exists $st $k}]
+            }
+            lappend r $row
+        }
+        lappend r [catch {c.calls stats -sid tk-none} err] $err
+        c.calls hangup -sid $sid
+        vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}
+        lappend r [catch {c.calls stats -sid $sid}]
+    } -result [expr {[tacky_native_backend] eq "webrtc"
+        ? {{webrtc active connected host host udp 1 1 1 1 1 1 1 1 0} {webrtc active connected host host udp 1 1 1 1 1 1 1 1 0} 1 {stats: no such call tk-none} 1}
+        : {{datachannel active connected host host udp 0 0 0} {datachannel active connected host host udp 0 0 0} 1 {stats: no such call tk-none} 1}}]

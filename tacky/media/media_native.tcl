@@ -220,6 +220,12 @@ proc ::tacky::media::native::RtpReceived {pc} {
     return [dict get [::tacky::media::rtc::stats $B $pc] rtpPacketsReceived]
 }
 
+# tacky::media stats: the binding's dict of tacky_media_stats as it is.
+proc ::tacky::media::native::Stats {pc} {
+    variable B
+    return [::tacky::media::rtc::stats $B $pc]
+}
+
 # The implementation's test hooks (the binding's test-camera, test-screen and
 # test-streams), for the suites that count frames: refused by an
 # implementation without them.

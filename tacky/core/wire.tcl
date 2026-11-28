@@ -582,6 +582,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         calls/list              {list call_row}
         calls/status            {dict {media {dict {backend string requested string fallback bool reason string}} backends {map string} screen bool}}
         calls/history           {list message}
+        calls/stats             {dict {audio_level_received double audio_level_sent double bytes_received int bytes_sent int jitter_ms double packets_lost int packets_received int packets_sent int remote_packets_lost int rtt_ms double video_fps double video_frames_received int video_frames_sent int video_height int video_width int}}
         groupcall/status        {dict {active bool joined bool count int}}
         groupcall/participants  {list {dict {audio bool video bool preparing bool}}}
         groupcall/list          {list {dict {hosted bool count int video bool preview {dict {}} focus {dict {}}}}}

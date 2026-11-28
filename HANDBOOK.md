@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 769 methods, 258 events, 259 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 82 modules, 770 methods, 258 events, 260 types.
 
 ## Contents
 
@@ -2342,6 +2342,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
     calls set_screen_share {acc: jid, enabled: bool, sid: string} -> string
     calls set_video {acc: jid, on: bool, sid: string, parent_window?: string, source?: string} -> string
     calls start {acc: jid, to: jid, video?: bool}               -> string
+    calls stats {acc: jid, sid: string}                         -> CallStats
     calls status {acc: jid}                                     -> CallsStatus
 
     ConferenceInfo = {focus: bool, users: [ConferenceUser], entity?: string, subject?: string,
@@ -2356,6 +2357,14 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
                gateway?: string, group?: jid, omemo_trust?: string, peer?: string, sas?: [int],
                sas_emoji?: [string], sas_names?: [string], sid?: string, state?: string, ...}
     ContentCategory = "camera" | "screen"
+    CallStats = {backend: string, sid: string, state: string, audio_level_received?: double,
+                 audio_level_sent?: double, bytes_received?: int, bytes_sent?: int,
+                 connection?: string, jitter_ms?: double, local_address?: string,
+                 local_candidate_type?: string, packets_lost?: int, packets_received?: int,
+                 packets_sent?: int, remote_address?: string, remote_candidate_type?: string,
+                 remote_packets_lost?: int, rtt_ms?: double, transport?: string, video_fps?: double,
+                 video_frames_received?: int, video_frames_sent?: int, video_height?: int,
+                 video_width?: int}
     CallsStatus = {backends: {string: string}, media: MediaStatus, screen?: bool}
     MediaStatus = {backend: string, fallback: bool, reason: string, requested: string}
     IceServer = {credential: string, urls: string, username: string, ...}
@@ -2383,6 +2392,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
 - `set_screen_share`: Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; \<ScreenShare\> reports it. The pixels are switched apart from it: set_video source screen on an in-process backend that captures a screen (`calls status` screen), or the host's own capture into its track (a host or remote backend). An error on a call with no video or no session yet.
 - `set_video`: Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told \<mute/\> for the video content once the session exists. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0), on adds a video content: the camera is added and offered in a Jingle content-add, and \<Renegotiated\> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description).
 - `start`: Call a contact and answer the new call's session id.
+- `stats`: A one-to-one call's media statistics now, as the media engine measures them: audio levels, RTP packets and bytes, loss, jitter, the round trip and the selected candidate pair (and the video frames, while video flows). A local reading, nothing goes on the wire; ask it as often as a display needs (once a second is plenty). A field the backend does not measure is left out, never guessed: the in-process webrtc backend (Linux, Android, Windows, macOS, iOS) fills them all; the datachannel backend the state and the candidate pair only; the host app's and the page's backends only the audio levels they report with audio_level. A call with no media yet (ringing, proposed) answers its sid, backend and state alone. An error for a sid this account holds no call for.
 - `status`: What calls run on: the media status and every media backend in the build.
 
 Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`, `apply_preferred_device`, `apply_volume`.
@@ -2399,6 +2409,8 @@ Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`
 
 `ContentCategory`: What a call's video shows (XEP-0507 Jingle Content Category): `camera` or `screen`. Since 1.2.0 (reserved at 0.9.9-alpha6).
 
+`CallStats`: A call's media statistics now (calls stats). Counters are totals since the call's media started; a field the backend does not measure is absent. `audio_level_received`: The loudest audio the peer sends us now, as received: 0 (silence) to 1 (full scale), linear (WebRTC's audioLevel; 20\*log10 of it is dBov). `audio_level_sent`: Our capture's level now, as the call sends it, likewise. `backend`: The media backend the call runs on: webrtc, datachannel, host or remote. `bytes_received`: RTP payload bytes received, every stream (audio and video). `bytes_sent`: RTP payload bytes sent, every stream. `connection`: The peer connection's state: new, connecting, connected, disconnected, failed or closed. `jitter_ms`: The incoming audio's interarrival jitter, milliseconds. `local_address`: Our end of the selected candidate pair, host:port. `local_candidate_type`: Our candidate in the selected pair: host, srflx, prflx or relay (a TURN relay). `packets_lost`: The peer's RTP packets that never arrived, every stream. `packets_received`: RTP packets received, every stream. `packets_sent`: RTP packets sent, every stream. `remote_address`: The peer's end of the selected pair, host:port. `remote_candidate_type`: The peer's candidate in the selected pair: host, srflx, prflx or relay. `remote_packets_lost`: Our packets the peer reports lost (its RTCP receiver reports). `rtt_ms`: The round trip to the peer, milliseconds: the selected pair's STUN checks, else RTCP's. `state`: The call's state, as calls list has it. `transport`: The selected pair's transport: udp or tcp. `video_fps`: The peer's video as decoded now, frames per second; with video_width and video_height, only while its video flows. `video_frames_received`: Video frames decoded. `video_frames_sent`: Video frames encoded. `video_height`: The peer's video as decoded now, pixels. `video_width`: The peer's video as decoded now, pixels.
+
 `CallsStatus`: What calls run on (calls status). `backends`: media backends: name -\> open, available or loadable. `screen`: Since 1.2.0: calls share a screen here (set_video source screen): the in-process webrtc backend on desktop Linux, through xdg-desktop-portal and PipeWire. 0 on the page's backend (it shares its own), Android, Windows and macOS.
 
 `MediaStatus`: Which media backend runs (media status). `backend`: The backend open, "" when none opened: the one asked for would not open at startup, the client started all the same, and calls are unavailable (`reason` says why; calls start and accept, groupcall start and join answer an error). `fallback`: Always 0: one native backend per build, and a backend that will not open leaves media unavailable, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it. `reason`: Why the backend would not initialise, "" when it did. `requested`: The backend -media-backend named: webrtc, datachannel, host, remote or auto (whichever of webrtc and datachannel this build carries; `backend` says which opened). The old names (its first name, another-rtc and rtc) are reported as datachannel, which they are read as.
@@ -2411,8 +2423,10 @@ Events:
     calls <ConferenceInfo> {acc: jid, info: ConferenceInfo, sid: string}
     calls <Encryption> {acc: jid, device?: int, encryption?: string, fingerprint?: string,
                         sid?: string, trust?: string}
-    calls <Ended> {acc: jid, duration_ms?: int, video?: bool}
-    calls <Failed> {acc: jid, duration_ms?: int, reason?: string, video?: bool}
+    calls <Ended> {acc: jid, direction?: string, duration_ms?: int, outcome?: string, sid?: string,
+                   video?: bool}
+    calls <Failed> {acc: jid, direction?: string, duration_ms?: int, outcome?: string,
+                    reason?: string, sid?: string, video?: bool}
     calls <Incoming> {acc: jid, from?: jid, sid?: string, video?: bool}
     calls <MediaAddScreen> {acc: jid, sid: string, audio?: bool} dynamic
     calls <MediaAddVideo> {acc: jid, sid: string}               dynamic
@@ -2590,6 +2604,19 @@ the caller tries another restart. A call whose media has not come back 30
 seconds after the break fails: the peer gets a session-terminate, the
 media is closed, and the host hears `<Failed>`. Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
+
+### Call statistics
+
+Since 1.3.0 `calls stats` reads a one-to-one call's media as the engine
+measures it now: the audio levels both ways (0 to 1, linear), RTP packets
+and bytes, packets lost, jitter and the round trip in milliseconds, and
+the selected candidate pair (host, srflx, prflx or relay, and udp or
+tcp). While video flows it adds the frame counts and the peer's picture
+size and rate. It is a local reading; nothing goes on the wire, and once
+a second is enough for a quality indicator. The webrtc backend fills
+every field. Datachannel gives the state and the candidate pair only,
+and the app's and the page's backends give only the levels they report.
+A field the engine does not measure is left out, never guessed.
 
 ## groupcall
 
@@ -6976,6 +7003,17 @@ Commands:
     ;# them (datachannel, the host app's, the page's) or for a pc gone.
     ;# What says media flows, where a connected state alone does not
 
+  tacky::media stats <pc>  -> dict, what the backend knows of the pc now
+    ;# since 1.3.0: the native backends' tacky_media_stats as the binding
+    ;# names it (tacky::media::rtc::stats: connectionState, localCandidate
+    ;# and remoteCandidate, rtpPacketsSent ... rtpBytesReceived,
+    ;# rtpPacketsLost, rtpRemotePacketsLost, jitterMs, rttMs,
+    ;# audioLevelSent, audioLevelReceived, the video frame counts; -1 a
+    ;# counter the backend does not keep); the host app's and the page's
+    ;# only the audio levels they last reported (audioLevel above), as
+    ;# audioLevelSent and audioLevelReceived; an empty dict for a pc that
+    ;# is gone or a backend that knows nothing of it
+
   tacky::media setCodecPreference <pc> -kind audio|video -codecs <names>
     ;# those codecs first in the pc's next offer or answer; an empty list
     ;# is the backend's order again. A backend that cannot choose
@@ -7078,7 +7116,7 @@ event, to the pc's -command:
 
 Backends implement the same verbs, capitalised, behind their command prefix (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
-Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::removeTrack`, `tacky::media::rtpReceived`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setScreenParent`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::status`, `tacky::media::unavailable`
+Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::removeTrack`, `tacky::media::rtpReceived`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setScreenParent`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::stats`, `tacky::media::status`, `tacky::media::unavailable`
 
 ## tacky::media::native (tacky/media)
 
