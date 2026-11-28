@@ -743,6 +743,52 @@ namespace eval ::test::muc_rejoin {
             list $resumed $refused $got $writes [llength [pmRows $OWNER $norm/me "pm shut out"]]
         } -result {0 {{{failed not-in-room}} 0} {1 {{{} {}}}} 1 1}
 
+    # FX's leftover of interop #52 (since 1.3.0): the same for a GROUPCHAT
+    # line. The refused rejoin fails the held line not-in-room, nothing
+    # written; once let in, Retry joins the room (its bookmark) and writes
+    # the line once, and the owner has it once.
+    test muc-rejoin-line-while-down-shut-out-fresh {a groupchat line written while the link is down to a room made members-only meanwhile, the session fresh: the refused rejoin fails it not-in-room, unwritten; once let in, Retry joins and writes it once and it is delivered once} \
+        {*}$common -body {
+            variable proxy
+            variable ME
+            variable OWNER
+            set r [room lineshut]
+            set norm [jid norm $r]
+            bookmarkIn $r me
+            until {[dict get [[c $ME] conn status] unacked] == 0} 15000 "acknowledged"
+            stallNextResume
+            $proxy down
+            $proxy kill
+            until {[[c $ME] conn state] ne "connected"} 15000
+            lassign [call [c $OWNER] muc get_config -jid $norm] ok form
+            if {$ok ne "ok"} { error "no configuration form for $norm: $form" }
+            lassign [call [c $OWNER] muc set_config -jid $norm \
+                -form [::tacky::forms::apply $form {muc#roomconfig_membersonly 1}]] ok err
+            if {$ok ne "ok"} { error "$norm: not made members-only: $err" }
+            [c $ME] message send -chat $norm?join -body "line shut out"
+            sleep 1000
+            $proxy up
+            until {[[c $ME] conn state] eq "connected"} 30000
+            unstall
+            set resumed [dict get [[c $ME] conn status] link resumed]
+            catch {until {[lindex [pmRows $ME $norm?join "line shut out"] 0 0] eq "failed"} 40000 "failed"}
+            set refused [list [pmRows $ME $norm?join "line shut out"] [pmWrites $norm "line shut out"]]
+            lassign [call [c $OWNER] muc affiliation -jid $norm -target $ME -affiliation member] ok err
+            if {$ok ne "ok"} { error "$ME not made a member of $norm: $err" }
+            set id ""
+            foreach m [[c $ME] message messagestore rows $norm?join] {
+                if {[dict get $m body] eq "line shut out"} { set id [dict get $m id] }
+            }
+            tacky message retry -acc $ME -chat $norm?join -id $id
+            catch {until {[llength [pmRows $OWNER $norm?join "line shut out"]] >= 1
+                && [pmRows $ME $norm?join "line shut out"] eq {{{} {}}}} 30000 "the line delivered"}
+            sleep 2000
+            set writes [pmWrites $norm "line shut out"]
+            set got [list [llength [pmRows $OWNER $norm?join "line shut out"]] [pmRows $ME $norm?join "line shut out"]]
+            if {$writes != 1 || [lindex $got 0] != 1} { dumpWire [list $r] }
+            list $resumed $refused $got $writes
+        } -result {0 {{{failed not-in-room}} 0} {1 {{{} {}}}} 1}
+
     # The link down for longer than a join may wait for its room: the join
     # asked meanwhile is not the room's to answer until the link is back.
     foreach {tag fresh} {resumed 0 fresh 1} {

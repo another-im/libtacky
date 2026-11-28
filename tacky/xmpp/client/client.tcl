@@ -80,6 +80,17 @@ proc stanza_error_text {stanza args} {
 # an encrypted database. The key reaches it as `-rawkey` (a DEK, bound as a raw
 # key) or a passphrase quoted there once; no module here assembles SQL.
 
+# The key of a throwaway store (an anonymous account's or the call tier's
+# temporary file, deleted with its client): 32 random bytes nobody keeps,
+# or none where this build's sqlite3 has no codec (the web build's worker),
+# which refuses every key -- a guest could not start there at all
+# (anotherim-js#172). What such a store holds dies with the session; an
+# account's own store is never opened this way.
+proc tacky_throwaway_key {} {
+    if {![::tacky::core::storage::CodecPresent]} { return "" }
+    return [::tacky::core::keyring::random 32]
+}
+
 # Finish, or on a fresh launch resume, a storage encrypt/decrypt migration:
 # staged files under $configDir/.storage-migrate get renamed over their live
 # counterparts (see tacky_storage's Migrate). Call before accounts.db is ever
@@ -1144,7 +1155,7 @@ tacky::type tacky_type {
                 }
                 close [file tempfile tmp $template]
                 lappend extra -store-path $tmp -store-throwaway 1 \
-                    -rawkey [::tacky::core::keyring::random 32]
+                    -rawkey [tacky_throwaway_key]
                 set anonOpts [list -anonymous 1 -account $jid -nick [dict get $row nick]]
             } elseif {[$storage state] eq "call"} {
                 # The call tier (see "the call tier" above): the account's
@@ -1168,7 +1179,7 @@ tacky::type tacky_type {
                 }
                 close [file tempfile tmp $template]
                 lappend extra -tier call -store-path $tmp -store-throwaway 1 \
-                    -rawkey [::tacky::core::keyring::random 32]
+                    -rawkey [tacky_throwaway_key]
             } elseif {!$options(-transient)} {
                 # One store file (tacky::core::storage over the sqlite3 package)
                 # per account, keyed with the same DEK as accounts.db -- or,

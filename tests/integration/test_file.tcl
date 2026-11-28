@@ -365,6 +365,67 @@ namespace eval ::test::file_int {
                 [expr {$back eq [encoding convertto utf-8 $plain]}]
         } -result {1 1 -1 ok 1}
 
+    # libtacky#39 under OMEMO between two of ours (since 1.3.0): the
+    # server sees a slot and a url of 16 hex digits (+ the extension when a
+    # device reads 0.3), never the name; juliet reads the user's name,
+    # Cyrillic, from the envelope and opens the same bytes.
+    test file-int-omemo-unicode-name-in-the-envelope \
+        {romeo's file named in Cyrillic, sent under OMEMO, reaches juliet under that name while neither the slot nor the url names it; the bytes open the same} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+            set rc [tacky client $ROMEO]
+            set jc [tacky client $JULIET]
+            foreach {c peer} [list $rc $JULIET $jc $ROMEO] {
+                set var [namespace current]::prepped
+                set $var 0
+                $c omemo prepare_chat -jid $peer -command [list apply {{var args} { set $var 1 }} $var]
+                if {![set $var]} { wait_var $var $TIMEOUT }
+                $c omemo set_enabled -jid $peer -value 1
+            }
+            set dir [file join [::tcltest::temporaryDirectory] file-int-omemo-uni-[pid]]
+            file mkdir $dir
+            set plain [string repeat "\u0444\u043e\u0442\u043e " 100]
+            set p [file join $dir ______.png]
+            set f [open $p wb]; puts -nonewline $f [encoding convertto utf-8 $plain]; close $f
+            set name "\u0424\u043e\u0442\u043e.png"
+            set var [namespace current]::arrivedOU
+            set $var ""
+            set tag [tacky listen message <New> -acc $JULIET -jid $ROMEO [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+            }} $var]]
+            $rc conn console_backlog 2000
+            $rc conn console 1
+            $rc message send_file -chat $JULIET -path $p -name $name
+            wait_var $var $TIMEOUT
+            tacky unlisten $tag
+            set slot ""
+            foreach e [$rc conn console 1] {
+                set xml [dict get $e xml]
+                if {[string first urn:xmpp:http:upload:0 $xml] < 0 || [string first <request $xml] < 0} continue
+                regexp {filename=['"]([^'"]*)['"]} $xml -> slot
+            }
+            $rc conn console 0
+            set m [set $var]
+            set a [lindex [dict get $m content attachments] 0]
+            set aurl [dict get $a url]
+            set got [namespace current]::landedOU
+            set $got ""
+            $jc file download -url $aurl \
+                -command [list apply {{var args} { set $var ok }} $got] \
+                -onerror [list apply {{var e} { set $var $e }} $got]
+            wait_var $got $TIMEOUT
+            set back [$jc file read -url $aurl]
+            file delete -force $dir
+            regexp {^aesgcm://[^/]+/(?:.*/)?([^/#]*)#} $aurl -> last
+            puts "omemo-unicode: slot=$slot url-last=$last encryption=[dict get $m encryption] name=[dict get $a name]"
+            list [dict get $m encryption] [expr {[dict get $a name] eq $name}] \
+                [regexp {^[0-9a-f]{16}(\.png)?$} $slot] [regexp {^[0-9a-f]{16}(\.png)?$} $last] \
+                [set $got] [expr {$back eq [encoding convertto utf-8 $plain]}]
+        } -result {omemo 1 1 1 ok 1}
+
     test file-int-share-in-an-unknown-cipher-is-not-its-oob-url \
         {a XEP-0448 share in a cipher Tacky does not read reaches juliet as that share, unreadable, with no url: never the OOB url beside it} \
         {*}$common -body {

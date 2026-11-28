@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- A guest (anonymous account) starts where the build's sqlite3 has no
+  SQLCipher codec -- the web build's worker: its throwaway store, and the
+  call tier's, open unkeyed there (`tacky_throwaway_key`,
+  `tacky::core::storage::CodecPresent`) instead of being refused, so no
+  guest could join from a browser (anotherim-js#172). With the codec they
+  are keyed with 32 random bytes as before; an account's own store is
+  never opened unkeyed this way.
+- Room lines are gated as a room's private messages are (FX's leftover of
+  interop #52): a groupchat line (`message send`, a retry, a correction)
+  to a room whose join is out waits for the room's self-presence and goes
+  once then, or fails not-in-room with the room's refusal; a room that is
+  bookmarked but not joined is joined first (never created). The old
+  session's line a fresh stream held for an autojoin room's rejoin (muc
+  HeldSends) goes the same way: failed with the refusal when the rejoin is
+  refused, never written to the room unjoined when the 30 s hold lapses,
+  and one write per id when it is retried meanwhile. A room we are in, one
+  neither joined nor bookmarked here and a MUC/Sub subscription are
+  written to as before.
 - MUX and MLS channels (interop #57): a MUX service's own
   headlines are no stranger's: the new room's space node, published before
   `<created/>` answers our `mux create`, and a voice channel's

@@ -430,7 +430,9 @@ namespace eval ::test::mls_int {
             tacky setting set -key file_never_plain -value 0
             set dir [file tempdir tacky-mls-file]
             set plain [string repeat "sealed file bytes " 300]
-            set name mlsfile-[clock microseconds].png
+            # Named in Cyrillic (libtacky#39): the reader takes the name
+            # from the envelope, and the server never sees it.
+            set name "\u0424\u043e\u0442\u043e-[clock microseconds].png"
             set p [file join $dir $name]
             set f [open $p wb]; puts -nonewline $f $plain; close $f
             set var [namespace current]::arrived

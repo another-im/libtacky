@@ -319,4 +319,32 @@ test anonymous-fresh-session-rejoins {a guest the server could not resume comes 
         list $joinedAcc [lmap e [captured account <Ready>] { dict get $e -jid }] [lsort $out]
     } -result {example.com 2222222222222222@example.com {{join team@mux.example.com Tok123} {presence plain@conference.example.com/Guest}}}
 
+# anotherim-js#172: the web build's sqlite3 has no codec and refuses any
+# key. A guest's throwaway store opens unkeyed there (tacky_throwaway_key),
+# so the guest starts and signs in; a keyed store is still refused.
+test anonymous-starts-where-the-build-has-no-codec {with the sqlite3 package's codec absent (HasCodec forced false), an anonymous account's client is built on an unkeyed throwaway store, signs in anonymously and is ready at the bind; a store asked for under a key is still refused} \
+    {*}[tacky_env -mock conn -capture-emit 1 -extra-setup {
+        rename ::tacky::core::storage::HasCodec ::tacky::core::storage::HasCodec_real
+        proc ::tacky::core::storage::HasCodec {db} { return 0 }
+    } -extra-cleanup {
+        rename ::tacky::core::storage::HasCodec {}
+        rename ::tacky::core::storage::HasCodec_real ::tacky::core::storage::HasCodec
+        file delete -- [file join [::tcltest::temporaryDirectory] isb-keyed.aps]
+    }] -body {
+        set c [guest_up]
+        set f [open [$c cget -store-path] rb]
+        set hdr [read $f 15]
+        close $f
+        set keyed [catch {tacky_store keyedprobe -path [file join [::tcltest::temporaryDirectory] isb-keyed.aps] \
+            -rawkey [string repeat x 32]} kmsg]
+        list [$c cget -rawkey] [$c cget -store-throwaway] [$c.conn cget -anonymous] $hdr \
+            [llength [captured account <Ready>]] $keyed [string match {*no SQLCipher*} $kmsg]
+    } -result {{} 1 1 {SQLite format 3} 1 1 1}
+
+test anonymous-store-is-keyed-where-the-build-has-the-codec {with the codec present (the native builds), an anonymous account's throwaway store is keyed with 32 random bytes} \
+    {*}$guest_env -body {
+        set c [guest_up]
+        string length [$c cget -rawkey]
+    } -result 32
+
 cleanupTests

@@ -4754,6 +4754,45 @@ test sendfile-keeps-a-unicode-name {send_file -name names the row and the slot, 
     set out
 } -result {1 image/png name image/png 1 image/png name image/png}
 
+# libtacky#39 under OMEMO (UPN's rule, since 1.3.0): the slot of a sealed
+# chat's file never names it -- 16 hex digits, + the extension where a
+# device reads OMEMO 0.3 -- while the row keeps the user's name for the
+# envelope.
+test sendfile-unicode-name-under-omemo {send_file -name "\u0424\u043e\u0442\u043e.png" in an OMEMO chat asks for a slot of 16 hex digits .png (a 0.3 device among the readers) or 16 hex digits (OMEMO 2 alone), never the name; the row keeps the name} -constraints omemoBuilt \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    file mkdir $::_upcache
+    set path [file join $::_upcache ______.png]
+    set f [open $path wb]; puts -nonewline $f $::png8; close $f
+    slot_resolve_service
+    $::_client omemo set_enabled -jid bob@example.com -value 1
+    set out {}
+    foreach alone {0 1} {
+        mock_rename ::tacky_omemo EnvelopeAlone EnvelopeAlone.real
+        mock_proc ::tacky_omemo EnvelopeAlone {chatJid} [list return $alone]
+        try {
+            $::_client conn clear
+            $::_client message send_file -chat bob@example.com -path $path \
+                -name "\u0424\u043e\u0442\u043e.png"
+        } finally {
+            mock_rename ::tacky_omemo EnvelopeAlone {}
+            mock_rename ::tacky_omemo EnvelopeAlone.real EnvelopeAlone
+        }
+        set row [lindex [$::_client message messagestore rows bob@example.com] end]
+        set att [lindex [dict get $row attachments] 0]
+        set req ""
+        foreach st [$::_client conn get_written] {
+            set r [xsearch $st request -ns urn:xmpp:http:upload:0 -get node]
+            if {$r ne ""} { set req $r }
+        }
+        set fn [xsearch $req -get @filename]
+        lappend out [expr {[dict get $att name] eq "\u0424\u043e\u0442\u043e.png"}] \
+            [expr {[regexp {^[0-9a-f]{16}\.png$} $fn] ? "hex.png"
+                : [regexp {^[0-9a-f]{16}$} $fn] ? "hex" : $fn}] \
+            [xsearch $req -get @content-type]
+    }
+    set out
+} -result {1 hex.png image/png 1 hex application/octet-stream}
+
 test share-attachment-of-a-path-with-no-extension {a kept copy with no extension (an encrypted upload's url has none since 1.3.0) takes its kind and type from -name, else -mime} -body {
     set a [ShareAttachment -path /tmp/0123456789abcdef -name cat.jpg]
     set b [ShareAttachment -path /tmp/0123456789abcdef -name notes -mime Application/PDF]
