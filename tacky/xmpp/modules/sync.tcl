@@ -956,13 +956,20 @@ tacky::type tacky_sync {
         set got {}
         xsearch $stanza pubsub items item -script itemNode {
             set bid [xsearch $itemNode -get @id]
-            if {[catch {ParseBucket [$self Open $itemNode] $bid} b]} continue
+            if {[catch {ParseBucket [$self Open $itemNode] $bid} b]} {
+                jlog inform "sync: bucket $bid did not open on reading back: $b"
+                continue
+            }
             dict set got $bid [dict get $b entries]
         }
         foreach {ns key ts} $entries {
             set bid [BidOf $ns $key]
             set e [dict getdef [dict getdef $got $bid {}] [EKey $ns $key] ""]
-            if {$e eq "" || [dict get $e ts] < $ts} { {*}$cmd 0; return }
+            if {$e eq "" || [dict get $e ts] < $ts} {
+                jlog inform "sync: bucket $bid did not read back with $ns/[string length $key]-byte key at its stamp"
+                {*}$cmd 0
+                return
+            }
         }
         {*}$cmd 1
     }

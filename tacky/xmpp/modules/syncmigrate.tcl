@@ -489,7 +489,7 @@ tacky::type tacky_syncmigrate {
         if {![$self Live $serial]} return
         set queue [dict get $Run profile]
         if {![llength $queue]} {
-            $self WaitQuiet $serial 0
+            $self WaitQuiet $serial [expr {[tacky::clock milliseconds] + $::tacky_syncmigrate::QUIET_LIMIT_MS}]
             return
         }
         dict set Run profile [lrange $queue 1 end]
@@ -544,12 +544,17 @@ tacky::type tacky_syncmigrate {
 
     # -- 3. reading back -----------------------------------------------------
 
-    method WaitQuiet {serial tries} {
+    # The store gone quiet (everything up), or given up at $deadline (ms).
+    method WaitQuiet {serial deadline} {
         if {![$self Live $serial]} return
         if {![$client sync quiet]} {
-            if {$tries > 120} { set Run ""; return }
-            set QuietToken [tacky::clock after $::tacky_syncmigrate::QUIET_MS \
-                [mymethod WaitQuiet $serial [incr tries]]]
+            if {[tacky::clock milliseconds] > $deadline} {
+                jlog inform "sync migrate: the store did not go up in time; tried again at the next connect"
+                set Run ""
+                return
+            }
+            set QuietToken [tacky::clock after [expr {max(10, $::tacky_syncmigrate::QUIET_MS)}] \
+                [mymethod WaitQuiet $serial $deadline]]
             return
         }
         $client sync verify [dict get $Run check] [mymethod OnVerified $serial]
@@ -675,6 +680,9 @@ tacky::type tacky_syncmigrate {
 namespace eval ::tacky_syncmigrate {
     # The wait between looks at the store before it is read back.
     variable QUIET_MS 250
+    # How long the store may take to go up before the move gives up for
+    # this session.
+    variable QUIET_LIMIT_MS 60000
     # 0 keeps the move from running (a suite of the store alone).
     variable ENABLED 1
 }

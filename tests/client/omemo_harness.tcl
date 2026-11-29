@@ -315,7 +315,7 @@ tacky::type omemo_fake_server {
                     }
                 }]
             }
-            set want [xsearch $items item -get @id]
+            set want [xsearch $items item -gather @id]
             set out {}
             foreach it [dict get $Nodes [list $jid $node]] {
                 if {$want eq "" || [xsearch $it -get @id] in $want} { lappend out $it }
