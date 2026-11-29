@@ -15693,8 +15693,11 @@ tacky::type tacky_message {
     # A Matrix chat (matrix.tcl): one through a gateway that speaks
     # https://ns.another.im/matrix-e2e/0; MatrixRoutes when its sends are Megolm's.
     method MatrixChat {chatJid} {
-        expr {[$client has matrix] && ![catch {$client matrix IsMatrix $chatJid} m] && $m
-            && ![catch {$client matrix Enabled} e] && $e}
+        if {![$client has matrix] || [catch {$client matrix Enabled} e] || !$e} { return 0 }
+        # A gateway's chat, or one between XMPP accounts whose Megolm is on
+        # (megolm/0).
+        expr {(![catch {$client matrix IsMatrix $chatJid} m] && $m)
+            || (![catch {$client matrix IsMegolm $chatJid} g] && $g)}
     }
     method MatrixRoutes {chatJid} {
         expr {[$client has matrix] && ![catch {$client matrix Routes $chatJid} r] && $r}

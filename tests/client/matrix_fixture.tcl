@@ -36,7 +36,7 @@ proc ::mxg::clientOf {full} {
 }
 
 proc ::mxg::reset {} {
-    foreach v {Devices Bound Otks Fallback Xsign Rooms Got Events Peer Sent Refuse Held} {
+    foreach v {Devices Bound Otks Fallback Xsign Rooms Got Events Peer Sent Refuse Held Pep} {
         set ::mxg::$v [dict create]
     }
     array unset ::mxg::Answers
@@ -49,6 +49,7 @@ proc ::mxg::reset {} {
     set ::mxg::Deaf {}
     set ::mxg::Hold {}
     set ::mxg::Carbons 1
+    set ::mxg::OwnMsgs {}
     set ::mxg::Features 1
     # The upload service's blobs (GET url -> bytes), the mxcs the gateway
     # minted (url -> mxc) and where each mxc's copy is (mxc -> url), the
@@ -228,6 +229,18 @@ proc ::mxg::server {cl s} {
         return
     }
     switch -- [dict getdef $q ns ""] {
+        http://jabber.org/protocol/disco#info {
+            # The account has a PEP service (megolm/0's keys live there).
+            if {$to in {"" juliet@capulet.lit}} {
+                answer $cl $s result [j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category pubsub -type pep
+                    j identity -category account -type registered
+                    j feature -var http://jabber.org/protocol/pubsub#publish-options
+                }]
+            } else {
+                answer $cl $s result
+            }
+        }
         http://jabber.org/protocol/disco#items {
             answer $cl $s result [j query -ns http://jabber.org/protocol/disco#items {
                 j item -jid $::mxg::GW
@@ -235,10 +248,31 @@ proc ::mxg::server {cl s} {
             }]
         }
         http://jabber.org/protocol/pubsub {
-            if {[xsearch $q publish -get node] ne ""} {
+            # The account's PEP: items kept per node (megolm/0's keys are
+            # read back from it), any other node empty as before.
+            set pub [xsearch $q publish -get node]
+            if {$pub ne ""} {
+                set node [xsearch $pub -get @node]
+                foreach item [xsearch $pub item] {
+                    dict set ::mxg::Pep $node [xsearch $item -get @id] $item
+                }
+                answer $cl $s result
+            } elseif {[xsearch $q retract -get node] ne ""} {
+                set r [xsearch $q retract -get node]
+                foreach item [xsearch $r item] {
+                    catch {dict unset ::mxg::Pep [xsearch $r -get @node] [xsearch $item -get @id]}
+                }
                 answer $cl $s result
             } else {
-                answer $cl $s error [j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+                set node [xsearch $q items -get @node]
+                set items [expr {[dict exists $::mxg::Pep $node] ? [dict values [dict get $::mxg::Pep $node]] : {}}]
+                if {![llength $items]} {
+                    answer $cl $s error [j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+                } else {
+                    answer $cl $s result [j pubsub -ns http://jabber.org/protocol/pubsub {
+                        j items -node $node { foreach item $items { j #as-is $item } }
+                    }]
+                }
             }
         }
         default { answer $cl $s result }
@@ -625,6 +659,18 @@ proc ::mxg::gw::resume {cl s q to} {
 # sender, a carbon to the account's other device).
 proc ::mxg::message {cl s} {
     set to [xsearch $s -get @to]
+    if {$to eq "juliet@capulet.lit"} {
+        # A message to the account's own bare JID (megolm/0's to-device to
+        # our other devices): the server hands it to the other resources.
+        lappend ::mxg::OwnMsgs [list $cl $s]
+        foreach other {c e} {
+            if {$other eq $cl || [info commands ::$other] eq "" || $other in $::mxg::Deaf
+                || $other in $::mxg::Hold} continue
+            $other conn feed [dict replace $s attrs [dict merge [dict get $s attrs] \
+                [dict create from [full $cl]]]]
+        }
+        return
+    }
     if {[lindex [split [lindex [split $to /] 0] @] end] ne $::mxg::GW} return
     set ev [xsearch $s event -ns $::mxg::NS -get node]
     set id [xsearch $s -get @id]
