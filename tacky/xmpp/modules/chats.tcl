@@ -99,39 +99,16 @@ tacky::type tacky_chats {
         }
     }
 
-    # The mute policy and the draft of a chat, synced to the account's
-    # other devices over PEP (chatsync.tcl; docs/protocol/mute-0.md, drafts-0.md):
+    # The mute policy of a chat, synced to the account's other devices over
+    # PEP (chatsync.tcl; docs/protocol/mute-0.md):
     #   chats mute   -acc A -jid J ?-until never|<seconds>|<RFC3339>? ?-mentions 0|1?
     #                (-mentions 1: a room's mentions still alert; ignored on a 1:1)
     #   chats unmute -acc A -jid J
-    #   chats draft  -acc A -jid J -text T      ("" retracts the draft)
-    #   chats drafts -acc A                     -> {jid {text T ts TS}}
     # Plain methods: chatsync's tackymethods answer the caller, once.
+    # Drafts, the account's own pinned messages and chat styles are the
+    # hosts' since 1.3.0, in the sync store (sync.tcl).
     method mute   {args} { $client chatsync Mute {*}$args }
     method unmute {args} { $client chatsync Unmute {*}$args }
-    method draft  {args} { $client chatsync Draft {*}$args }
-    method drafts {args} { $client chatsync Drafts {*}$args }
-    # Pinned messages, the account's own, synced the same way:
-    #   chats pin_message     -acc A -jid J -id ID
-    #   chats unpin_message   -acc A -jid J -id ID
-    #   chats pinned_messages -acc A -jid J  -> [{id at timestamp}...]
-    method pin_message     {args} { $client chatsync PinMessage {*}$args }
-    method unpin_message   {args} { $client chatsync UnpinMessage {*}$args }
-    method pinned_messages {args} { $client chatsync PinnedMessages {*}$args }
-    # A chat's style (wallpaper, accent, dim, blur, a picture), the
-    # account's own, synced the same way (https://ns.another.im/chatstyle/0,
-    # docs/protocol/chatstyle-0.md; no -jid: the account's default):
-    #   chats set_style   -acc A ?-jid J? ?-wallpaper pattern|plain|image|none?
-    #                     ?-accent #rrggbb|auto? ?-dim D? ?-blur B? ?-image PATH?
-    #                     ?-color #rrggbb? ?-label L? ?-publish 0|1?  (the default only)
-    #                     ?-look theirs|default|own|""?  (a chat only)
-    #   chats clear_style -acc A ?-jid J?
-    #   chats style       -acc A ?-jid J?   -> the style, {} for none
-    #   chats styles      -acc A            -> [{jid J ...}...]
-    method set_style   {args} { $client chatsync SetStyle {*}$args }
-    method clear_style {args} { $client chatsync ClearStyle {*}$args }
-    method style       {args} { $client chatsync Style {*}$args }
-    method styles      {args} { $client chatsync Styles {*}$args }
 
     # =====================================================================
     # Shared pins (https://ns.another.im/pin/0, docs/protocol/pin-0.md), since 1.2.3

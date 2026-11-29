@@ -7102,7 +7102,6 @@ tacky::type tacky_message {
         # row to scheduled_message, not the history (schedule.tcl).
         if {$at ne ""} {
             set key [$client schedule Hold $opts(-chat) $msg $stanza $at]
-            catch {$client chatsync clearDraft $opts(-chat)}
             return $key
         }
 
@@ -7117,9 +7116,6 @@ tacky::type tacky_message {
             $client emit message <New> \
                 -jid $opts(-chat) -message $dbMsg
             $self EmitTail $opts(-chat)
-            # The draft went with the message (docs/protocol/drafts-0.md): the
-            # chat's other devices learn it through the drafts node's retraction.
-            catch {$client chatsync clearDraft $opts(-chat)}
         }
         # Writing here means we have read what was above (ReadBySend).
         $self ReadBySend $opts(-chat) $newTs
@@ -7420,7 +7416,6 @@ tacky::type tacky_message {
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
         $self ReadBySend $chatJid $ts
-        if {$caption ne ""} { catch {$client chatsync clearDraft $chatJid} }
         if {$opts(-url) ne ""} {
             # Steps 1 and 2 were the caller's; this is step 3 reached at once,
             # by the same method the file module would have reached it by.
@@ -7702,7 +7697,6 @@ tacky::type tacky_message {
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
         $self ReadBySend $chatJid $ts
-        catch {$client chatsync clearDraft $chatJid}
         $self AlbumNext $chatJid $oid $ts
         return $ts
     }
@@ -13249,6 +13243,86 @@ tacky::type tacky_message {
         set parsed [$self StoredSpan $chatJid $parsed]
         $self PlaceFarEdgeHole $chatJid $parsed older
         $self PlaceFarEdgeHole $chatJid $parsed newer
+    }
+
+    # fetch -acc A -jid CHAT -id ID -command CB  -> 1 | 0
+    # A message looked up in the chat's archive by its id and stored as a
+    # fetched island (StoreFetched): XEP-0313's `ids` field, or, where the
+    # archive takes none (no urn:xmpp:mam:2#extended: ejabberd through
+    # 26.09), paged to it -- the message after it, then the one before
+    # that, keeping only a result under the id (FetchAround). What a host
+    # resolving a pinned message asks (the pins are the host's since
+    # 1.3.0). A room we are neither in nor have bookmarked, and a secret
+    # chat, are not asked: the service would learn our JID and the id.
+    # Answers 1 once a message under the id was stored, 0 otherwise.
+    method fetch {args} {
+        set chat [dict getdef $args -jid ""]
+        set id [dict getdef $args -id ""]
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client message fetch $command [dict getdef $args -onerror ""]]
+        if {$chat eq "" || $id eq ""} {
+            return -code error -errorcode {TACKY MESSAGE ARGS} "message fetch: -jid and -id are required"
+        }
+        if {[$client privateChat $chat] ne ""} {
+            return -code error -errorcode {TACKY MESSAGE SECRET} "message fetch: a secret chat's archive is never asked"
+        }
+        if {[string match {*\?join} $chat]} {
+            regsub {\?join$} $chat {} room
+            set room [jid norm $room]
+            if {!(![catch {$client muc IsKnown $room} in] && $in)
+                    && !(![catch {$client bookmarks Row $room} bm] && $bm ne "")} {
+                return -code error -errorcode {TACKY MESSAGE NOT_OURS} \
+                    "message fetch: a room we are neither in nor have bookmarked is not asked"
+            }
+        }
+        $client mam queryChat $chat -ids [list $id] -max 1 \
+            -command [mymethod OnFetchById $chat $id $command]
+        return
+    }
+
+    method FetchAnswer {chat id command} {
+        if {$command eq ""} return
+        set ts ""
+        catch {set ts [$messagestore refTargetTs $chat $id]}
+        {*}$command [expr {$ts ne "" && $ts != 0 ? 1 : 0}]
+    }
+
+    method OnFetchById {chat id command result} {
+        if {[dict exists $result error]} {
+            if {[dict getdef $result error_condition {}] eq "feature-not-implemented"} {
+                if {[catch {$client mam queryChat $chat -after $id -max 1 \
+                        -command [mymethod OnFetchAfter $chat $id $command]}]} {
+                    $self FetchAnswer $chat $id $command
+                }
+                return
+            }
+            $self FetchAnswer $chat $id $command
+            return
+        }
+        $self StoreFetched $chat [dict get $result messages] [list $id]
+        $self FetchAnswer $chat $id $command
+    }
+
+    method OnFetchAfter {chat id command result} {
+        if {[dict exists $result error]} { $self FetchAnswer $chat $id $command; return }
+        set next [lindex [dict get $result messages] 0]
+        set before [expr {$next eq "" ? "" : [xsearch $next -get @id]}]
+        if {$next ne "" && ($before eq "" || $before eq $id)} { $self FetchAnswer $chat $id $command; return }
+        if {[catch {$client mam queryChat $chat -before $before -max 1 \
+                -command [mymethod OnFetchPage $chat $id $command]}]} {
+            $self FetchAnswer $chat $id $command
+        }
+    }
+
+    method OnFetchPage {chat id command result} {
+        if {![dict exists $result error]} {
+            set keep [lmap r [dict get $result messages] {
+                if {[xsearch $r -get @id] ne $id} continue
+                set r
+            }]
+            if {[llength $keep]} { $self StoreFetched $chat $keep [list $id] }
+        }
+        $self FetchAnswer $chat $id $command
     }
 
     # goto_reply -chat $jid -reply_id $rid ?-reply_to $jid? ?-limit 50?

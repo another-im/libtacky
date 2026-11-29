@@ -1035,20 +1035,19 @@ test mtproto-a-resent-file-carries-its-file-again \
             [expr {$url ne "" && $url eq [xsearch [xsearch [xsearch $first send -get node] file -get node] -get @url]}]
     } -result {1 1}
 
-test mtproto-a-secret-chats-draft-never-leaves-the-device \
-    {a secret chat's draft is kept here and never published; its pin stays out of the synced list} \
+test mtproto-a-secret-chats-pin-never-leaves-the-device \
+    {a secret chat's pin stays here, out of the synced list} \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         c conn clear
-        c chatsync Draft -jid $cjid -text "secret draft"
         c chatlist pin -jid $cjid
         set written [::tacky::core::xml::write [j all {
             foreach s [c conn get_written] { j #as-is $s }
         }]]
         lassign [c chatlist PinsItem] ts xml
         list [string match "*e2e-*" $written] [string match "*e2e-*" $xml] \
-            [dict get [::mtg::entry c $cjid] draft] [dict get [::mtg::entry c $cjid] pinned]
-    } -result {0 0 {secret draft} 1}
+            [dict get [::mtg::entry c $cjid] pinned]
+    } -result {0 0 1}
 
 test mtproto-every-queued-item-has-its-seq \
     {a <state> or a <read> whose seq was taken already is answered and not acted on; a newer one is (a gateway numbers every item it queues)} \

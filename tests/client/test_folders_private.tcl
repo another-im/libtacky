@@ -101,16 +101,6 @@ test folders-private-same-groups-change-nothing {groups already as asked neither
         list [expr {[fp_ts] == $ts}] [fp_publishes] $::fp_events
     } -result {1 0 {}}
 
-test folders-private-a-workspace-groups-rule-takes-the-room {a tag's groups rule takes the room by its private groups, as a bookmarked room by its bookmark's} \
-    {*}$fp_env -body {
-        fp_room $ROOM
-        $::_client bookmarks set_groups -jid $ROOM -groups Work
-        set work [dict get [tacky tags set -name W -filter {groups Work}] id]
-        set home [dict get [tacky tags set -name H -filter {groups Home}] id]
-        list [lmap m [tacky tags match -id $work] {dict get $m jid}] \
-            [lmap m [tacky tags match -id $home] {dict get $m jid}]
-    } -result {chan.mls@mux.example.com?join {}}
-
 test folders-private-is-published-sealed {the list goes to the node as one private item sealed to this device and a trusted own device, stamped as the list here} \
     {*}$fp_env -body {
         set other [::drafts_h::other $acc 777]

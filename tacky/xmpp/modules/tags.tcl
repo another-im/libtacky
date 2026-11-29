@@ -1680,16 +1680,16 @@ tacky::type tacky_tags {
         $self Publish ""
     }
 
+    # The state the move into the sync store writes as `workspaces`
+    # (syncmigrate.tcl, docs/protocol/sync-0.md section 7.2).
+    method exportState {} {
+        dict create ts $Ts custom $Custom stamps $Stamps removed $Removed gone $Gone \
+            gone_ts $GoneTs enabled [$self Enabled] switch_ts $SwitchTs
+    }
+
+    # Nothing is told any more: the list has no verbs (since 1.3.0).
     method Emit {} {
-        $backend emit tags <Changed> -tags [$self All] -active [$self ActiveId]
-        # The successor's name for the same list (tacky_workspaces below).
-        $backend emit workspaces <Changed> -tags [$self All] -active [$self ActiveId]
-        # A workspace's notification setting is in each account's push mute
-        # lists (push.tcl MuteLists): they are looked at again.
-        foreach acc [$backend account list] {
-            if {[catch {$backend account live_client -acc $acc} client] || $client eq ""} continue
-            catch {$client push MuteChanged}
-        }
+        return
     }
 
     # {filter notify room ...}: every workspace with a notification setting
@@ -2205,46 +2205,4 @@ tacky::type tacky_tags {
         }
         return $out
     }
-}
-
-# tacky_workspaces - the workspaces' API (since 1.3.0-rc1): the tags'
-# verbs under the successor's name, one list behind both. The `tags`
-# module is deprecated since 1.3.0-rc1 and kept working for older hosts;
-# a host written now uses this one (`workspaces <Changed>` is told with
-# every `tags <Changed>`).
-#   tacky workspaces list | active | select | set | remove | order | match
-#                                                       as `tags` takes them
-#   tacky workspaces enabled ?-on B?                    -> 0 or 1, the Workspaces switch
-#   tacky workspaces migrate ?-remove L? ?-keep L?      -> {removed L kept L}, an older version's own workspaces
-#   tacky workspaces sweep                              -> the empty ones removed (tacky_tags Sweep)
-#   tacky workspaces pin -id I -acc A -jid J            -> the workspace's pins
-#   tacky workspaces unpin -id I -acc A -jid J          -> the workspace's pins
-#   tacky workspaces move -id I -acc A -jid J -place N  -> the workspace's pins
-# The pins verbs are this module's alone (tacky_tags pinChange; the
-# header's "A workspace's pins"). Every verb first has the installation
-# keep a workspace at least (Default; the header's "The Default workspace").
-tacky::type tacky_workspaces {
-    option -owner -readonly yes
-
-    # A host that speaks this module draws workspaces: Default is made
-    # and kept (tacky_tags WorkspacesHost).
-    method Host {} { $options(-owner) tags WorkspacesHost }
-
-    tackymethod list {args} { $self Host; return [$options(-owner) tags list {*}$args] }
-    tackymethod active {args} { $self Host; return [$options(-owner) tags active {*}$args] }
-    tackymethod select {args} { $self Host; return [$options(-owner) tags select {*}$args] }
-    tackymethod set {args} { $self Host; return [$options(-owner) tags set {*}$args] }
-    tackymethod remove {args} { $self Host; return [$options(-owner) tags remove {*}$args] }
-    tackymethod order {args} { $self Host; return [$options(-owner) tags order {*}$args] }
-    tackymethod match {args} { $self Host; return [$options(-owner) tags match {*}$args] }
-    tackymethod enabled {args} { $self Host; return [$options(-owner) tags Switched {*}$args] }
-    tackymethod migrate {args} { $self Host; return [$options(-owner) tags Migrate {*}$args] }
-    tackymethod sweep {args} {
-        $self Host
-        if {[llength $args]} { error "workspaces sweep takes no arguments" }
-        return [$options(-owner) tags Sweep]
-    }
-    tackymethod pin {args} { $self Host; return [$options(-owner) tags pinChange pin $args] }
-    tackymethod unpin {args} { $self Host; return [$options(-owner) tags pinChange unpin $args] }
-    tackymethod move {args} { $self Host; return [$options(-owner) tags pinChange move $args] }
 }

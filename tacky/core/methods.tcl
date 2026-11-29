@@ -62,9 +62,8 @@ namespace eval ::tacky::core::wire {
             close get mark_unread move pin reopen unpin
         }
         chats {
-            clear_style draft drafts hide latest looking mute pin_message
-            pin_shared pinned_messages set_style shared_pins show style styles
-            unmute unpin_message unpin_shared view
+            hide latest looking mute pin_shared shared_pins show unmute
+            unpin_shared view
         }
         clients {
             list revoke supported
@@ -75,9 +74,6 @@ namespace eval ::tacky::core::wire {
         conn {
             bound_jid network_changed pull resume set_active set_online
             suspend
-        }
-        cover {
-            data disable invisible metadata publish refresh visible
         }
         debugtap {
             off on write
@@ -148,12 +144,13 @@ namespace eval ::tacky::core::wire {
         }
         message {
             cancel chat_state clear_history clear_reactions delete
-            delete_files edit forward goto goto_reply history mark_displayed
-            mark_own_read media media_counts moderate own_read p2p_target
-            pending_uploads pull raw_xml react readers resend retract retry
-            retry_upload revisions search select_action send send_album
-            send_contact send_direct send_file send_location set_caption
-            thread_id threads upload_encrypt upload_file upload_slot uploaded
+            delete_files edit fetch forward goto goto_reply history
+            mark_displayed mark_own_read media media_counts moderate own_read
+            p2p_target pending_uploads pull raw_xml react readers resend
+            retract retry retry_upload revisions search select_action send
+            send_album send_contact send_direct send_file send_location
+            set_caption thread_id threads upload_encrypt upload_file
+            upload_slot uploaded
         }
         microblog {
             attachments comment comments create_feed feed feeds posts
@@ -218,9 +215,6 @@ namespace eval ::tacky::core::wire {
         presence {
             get idle is_online own resources set set_idle
         }
-        profilestyle {
-            clear get invisible publish refresh visible wallpaper withdraw
-        }
         pubsub {
             affiliations configuration create delete items publish purge
             retract set_affiliations set_configuration subscribe subscriptions
@@ -249,6 +243,10 @@ namespace eval ::tacky::core::wire {
             certificates get get_many ignore_certificate_errors list pull set
             trust_certificate untrust_certificate
         }
+        shared {
+            audience blob get invisible list publish put_blob refresh retract
+            set_audience visible
+        }
         spaces {
             add_room browse create delete join leave list remove_room
         }
@@ -265,8 +263,8 @@ namespace eval ::tacky::core::wire {
             request_decrypt request_encrypt set_autolock set_device_key
             set_passphrase set_pin split status unlock
         }
-        tags {
-            active list match order remove select set
+        sync {
+            delete get list set status
         }
         tune {
             clear get list set
@@ -280,10 +278,6 @@ namespace eval ::tacky::core::wire {
         }
         webxdc {
             send_app send_realtime send_update updates
-        }
-        workspaces {
-            active enabled list match migrate move order pin remove select set
-            sweep unpin
         }
     }
     variable required {
@@ -394,23 +388,14 @@ namespace eval ::tacky::core::wire {
         chatlist/pin {acc jid}
         chatlist/reopen {acc jid}
         chatlist/unpin {acc jid}
-        chats/clear_style {acc}
-        chats/draft {acc jid text}
-        chats/drafts {acc}
         chats/hide {acc jid}
         chats/latest {acc}
         chats/looking {acc jid}
         chats/mute {acc jid}
-        chats/pin_message {acc jid}
         chats/pin_shared {acc id jid}
-        chats/pinned_messages {acc jid}
-        chats/set_style {acc}
         chats/shared_pins {acc jid}
         chats/show {acc jid}
-        chats/style {acc}
-        chats/styles {acc}
         chats/unmute {acc jid}
-        chats/unpin_message {acc jid}
         chats/unpin_shared {acc id jid}
         chats/view {acc jid}
         clients/list {acc}
@@ -421,13 +406,6 @@ namespace eval ::tacky::core::wire {
         conn/pull {acc event}
         conn/set_active {active}
         conn/set_online {online}
-        cover/data {acc hash}
-        cover/disable {acc}
-        cover/invisible {acc jid}
-        cover/metadata {acc jid}
-        cover/publish {acc data}
-        cover/refresh {acc jid}
-        cover/visible {acc jid}
         debugtap/off {tap}
         debugtap/write {stanza tap}
         disco/info {acc jid}
@@ -547,6 +525,7 @@ namespace eval ::tacky::core::wire {
         message/delete {acc chat ids}
         message/delete_files {acc chat files id}
         message/edit {acc body chat}
+        message/fetch {acc id jid}
         message/forward {acc chat to}
         message/goto {acc chat date}
         message/goto_reply {acc chat reply_id}
@@ -771,14 +750,6 @@ namespace eval ::tacky::core::wire {
         presence/resources {acc jid}
         presence/set {acc show}
         presence/set_idle {acc since}
-        profilestyle/clear {acc}
-        profilestyle/get {acc jid}
-        profilestyle/invisible {acc jid}
-        profilestyle/publish {acc}
-        profilestyle/refresh {acc jid}
-        profilestyle/visible {acc jid}
-        profilestyle/wallpaper {acc hash}
-        profilestyle/withdraw {acc}
         pubsub/affiliations {acc node}
         pubsub/configuration {acc node}
         pubsub/create {acc}
@@ -839,6 +810,17 @@ namespace eval ::tacky::core::wire {
         setting/set {key value}
         setting/trust_certificate {host sha256}
         setting/untrust_certificate {host}
+        shared/audience {acc audience}
+        shared/blob {acc hash}
+        shared/get {acc jid key}
+        shared/invisible {acc jid}
+        shared/list {acc jid}
+        shared/publish {acc key value}
+        shared/put_blob {acc data}
+        shared/refresh {acc jid}
+        shared/retract {acc key}
+        shared/set_audience {acc audience}
+        shared/visible {acc jid}
         spaces/add_room {acc jid room}
         spaces/browse {acc jid}
         spaces/create {acc name}
@@ -867,11 +849,11 @@ namespace eval ::tacky::core::wire {
         storage/set_device_key {key}
         storage/set_passphrase {passphrase}
         storage/set_pin {pin}
-        tags/match {id}
-        tags/order {ids}
-        tags/remove {id}
-        tags/select {id}
-        tags/set {filter name}
+        sync/delete {acc key ns}
+        sync/get {acc key ns}
+        sync/list {acc ns}
+        sync/set {acc key ns value}
+        sync/status {acc}
         tune/clear {acc}
         tune/get {acc jid}
         tune/list {acc}
@@ -892,14 +874,6 @@ namespace eval ::tacky::core::wire {
         webxdc/send_realtime {acc app_id data jid}
         webxdc/send_update {acc app_id jid}
         webxdc/updates {acc app_id jid}
-        workspaces/match {id}
-        workspaces/move {acc id jid place}
-        workspaces/order {ids}
-        workspaces/pin {acc id jid}
-        workspaces/remove {id}
-        workspaces/select {id}
-        workspaces/set {filter name}
-        workspaces/unpin {acc id jid}
     }
     variable argtypes {
         account/add {anonymous bool i2p bool tor bool}
@@ -936,7 +910,6 @@ namespace eval ::tacky::core::wire {
         color/of {lightness double saturation double}
         conn/set_active {active bool}
         conn/set_online {online bool}
-        cover/publish {height int width int}
         debugtap/off {tap int}
         debugtap/write {tap int}
         ephemeral/set_timer {seconds int}
@@ -1037,7 +1010,6 @@ namespace eval ::tacky::core::wire {
         polls/vote {choices list_int}
         presence/set {follow_mood bool priority int}
         presence/set_idle {since int}
-        profilestyle/publish {height int width int}
         pubsub/create {config dict}
         pubsub/items {ids list max int}
         pubsub/publish {options dict}
@@ -1060,6 +1032,8 @@ namespace eval ::tacky::core::wire {
         search/services {refresh bool}
         search/submit {form dict values dict}
         setting/get_many {keys list}
+        shared/publish {blobs list}
+        shared/set_audience {groups list members list}
         spaces/create {private bool}
         status/set {expires int}
         stickers/add_files {paths list}
@@ -1069,20 +1043,12 @@ namespace eval ::tacky::core::wire {
         storage/close_main {cancel bool}
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
-        tags/order {ids list}
-        tags/remove {gone bool}
-        tags/set {filter dict}
+        sync/list {deleted bool max int}
         tune/set {length int rating int}
         vcard/get {cached bool}
         vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
-        workspaces/enabled {on bool}
-        workspaces/migrate {keep list remove list}
-        workspaces/move {place int}
-        workspaces/order {ids list}
-        workspaces/remove {gone bool}
-        workspaces/set {filter dict}
     }
     variable jidargs {
         account/add {acc jid}
@@ -1186,23 +1152,14 @@ namespace eval ::tacky::core::wire {
         chatlist/pin {acc jid jid jid}
         chatlist/reopen {acc jid jid jid}
         chatlist/unpin {acc jid jid jid}
-        chats/clear_style {acc jid jid jid}
-        chats/draft {acc jid jid jid}
-        chats/drafts {acc jid}
         chats/hide {acc jid jid jid}
         chats/latest {acc jid}
         chats/looking {acc jid jid jid}
         chats/mute {acc jid jid jid}
-        chats/pin_message {acc jid jid jid}
         chats/pin_shared {acc jid jid jid}
-        chats/pinned_messages {acc jid jid jid}
-        chats/set_style {acc jid jid jid}
         chats/shared_pins {acc jid jid jid}
         chats/show {acc jid jid jid}
-        chats/style {acc jid jid jid}
-        chats/styles {acc jid}
         chats/unmute {acc jid jid jid}
-        chats/unpin_message {acc jid jid jid}
         chats/unpin_shared {acc jid jid jid}
         chats/view {acc jid jid jid}
         clients/list {acc jid}
@@ -1215,13 +1172,6 @@ namespace eval ::tacky::core::wire {
         conn/set_active {acc jid}
         conn/set_online {acc jid}
         conn/suspend {acc jid}
-        cover/data {acc jid}
-        cover/disable {acc jid}
-        cover/invisible {acc jid jid jid}
-        cover/metadata {acc jid jid jid}
-        cover/publish {acc jid}
-        cover/refresh {acc jid jid jid}
-        cover/visible {acc jid jid jid}
         debugtap/on {acc jid}
         disco/info {acc jid jid jid}
         disco/items {acc jid jid jid}
@@ -1333,6 +1283,7 @@ namespace eval ::tacky::core::wire {
         message/delete {acc jid chat jid}
         message/delete_files {acc jid chat jid}
         message/edit {acc jid chat jid}
+        message/fetch {acc jid jid jid}
         message/forward {acc jid chat jid to jid}
         message/goto {acc jid chat jid}
         message/goto_reply {acc jid chat jid reply_to jid}
@@ -1557,14 +1508,6 @@ namespace eval ::tacky::core::wire {
         presence/resources {acc jid jid jid}
         presence/set {acc jid}
         presence/set_idle {acc jid}
-        profilestyle/clear {acc jid}
-        profilestyle/get {acc jid jid jid}
-        profilestyle/invisible {acc jid jid jid}
-        profilestyle/publish {acc jid}
-        profilestyle/refresh {acc jid jid jid}
-        profilestyle/visible {acc jid jid jid}
-        profilestyle/wallpaper {acc jid}
-        profilestyle/withdraw {acc jid}
         pubsub/affiliations {acc jid jid jid}
         pubsub/configuration {acc jid jid jid}
         pubsub/create {acc jid jid jid}
@@ -1618,6 +1561,17 @@ namespace eval ::tacky::core::wire {
         setting/get {acc jid}
         setting/get_many {acc jid}
         setting/set {acc jid}
+        shared/audience {acc jid}
+        shared/blob {acc jid}
+        shared/get {acc jid jid jid}
+        shared/invisible {acc jid jid jid}
+        shared/list {acc jid jid jid}
+        shared/publish {acc jid}
+        shared/put_blob {acc jid}
+        shared/refresh {acc jid jid jid}
+        shared/retract {acc jid}
+        shared/set_audience {acc jid members list}
+        shared/visible {acc jid jid jid}
         spaces/add_room {acc jid jid jid room jid}
         spaces/browse {acc jid jid jid}
         spaces/create {acc jid}
@@ -1639,7 +1593,11 @@ namespace eval ::tacky::core::wire {
         stickers/remove {acc jid}
         stickers/remove_pack {acc jid}
         stickers/send {acc jid jid jid}
-        tags/match {acc jid}
+        sync/delete {acc jid}
+        sync/get {acc jid}
+        sync/list {acc jid}
+        sync/set {acc jid}
+        sync/status {acc jid}
         tune/clear {acc jid}
         tune/get {acc jid jid jid}
         tune/list {acc jid}
@@ -1659,9 +1617,5 @@ namespace eval ::tacky::core::wire {
         webxdc/send_realtime {acc jid jid jid}
         webxdc/send_update {acc jid jid jid}
         webxdc/updates {acc jid jid jid}
-        workspaces/match {acc jid}
-        workspaces/move {acc jid jid jid}
-        workspaces/pin {acc jid jid jid}
-        workspaces/unpin {acc jid jid jid}
     }
 }

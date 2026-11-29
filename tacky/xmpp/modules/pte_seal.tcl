@@ -355,6 +355,24 @@ tacky::type tacky_pte_seal {
         return $inner
     }
 
+    # {ts text} of a 1.2 item (urn:tacky:sealed:1) of the old node $node:
+    # the same checks as openPte under the old mechanism's name, which leads
+    # its associated data, signature and key label. Read once by the move
+    # into the sync store (syncmigrate.tcl), never written.
+    method openLegacy {node itemId encNode} {
+        if {[catch {::xmpp::client::pte::unwrap $encNode} w]} { Refused "malformed PTE element: $w" }
+        if {[catch {jid norm [dict get $w by]} by] || $by ne [$client bare]} {
+            Refused "published by another account"
+        }
+        set urn $::xmpp::client::pte_seal::NS_SEALED_URN
+        set inner [dict get $w inner]
+        if {[dict get $w type] ne $urn || [dict get $inner tag] ne "sealed" || [dict get $inner ns] ne $urn} {
+            Refused "not a $urn item"
+        }
+        set ts [::xmpp::client::pte_seal::stampOf $inner]
+        return [list $ts [$self openSealed [list $node $itemId] $ts $inner]]
+    }
+
     proc Refused {reason} {
         return -level 2 -code error -errorcode {TACKY_PTE_SEAL REFUSED} $reason
     }
@@ -1297,6 +1315,10 @@ namespace eval ::xmpp::client::pte_seal {
     variable NS_KEYS https://ns.another.im/drafts-keys/0
     variable LABEL "https://ns.another.im/drafts/1 key"
     variable LABEL1 "https://ns.another.im/sealed/1 key"
+    # The mechanism's 1.2 name: its items are opened once, by the move of
+    # the old nodes into the sync store (syncmigrate.tcl, openLegacy), and
+    # never written. Its key label is "urn:tacky:sealed:1 key".
+    variable NS_SEALED_URN urn:tacky:sealed:1
     # The random delay, in milliseconds, before the items are sealed again
     # for a new recipient: {least most}. A test sets {0 0}.
     variable RESEAL_JITTER_MS {500 5000}
@@ -1336,8 +1358,9 @@ proc ::xmpp::client::pte_seal::keyMessage {acc dev pub} {
 proc ::xmpp::client::pte_seal::kindOf {node} {
     variable NS_SEALED
     variable NS_SEALED1
+    variable NS_SEALED_URN
     set ns [expr {[dict exists $node ns] ? [dict get $node ns] : ""}]
-    if {$ns ni [list $NS_SEALED $NS_SEALED1]} { error "not a sealed envelope" }
+    if {$ns ni [list $NS_SEALED $NS_SEALED1 $NS_SEALED_URN]} { error "not a sealed envelope" }
     return $ns
 }
 
@@ -1354,8 +1377,10 @@ proc ::xmpp::client::pte_seal::contextBytes {ns context} {
 
 proc ::xmpp::client::pte_seal::label {ns} {
     variable NS_SEALED
+    variable NS_SEALED_URN
     variable LABEL
     variable LABEL1
+    if {$ns eq $NS_SEALED_URN} { return "$NS_SEALED_URN key" }
     expr {$ns eq $NS_SEALED ? $LABEL : $LABEL1}
 }
 

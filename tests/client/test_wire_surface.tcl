@@ -147,13 +147,9 @@ proc isArgs {module method} {
         caps/software_version       { return [list acc $A to example.com] }
         captcha/answer              { return [list acc $A id nosuchchallenge values {ocr abc}] }
         chatlist/get                { return [list acc $A] }
-        chats/drafts                { return [list acc $A] }
         chats/hide                  { return [list acc $A jid $P] }
         chats/looking               { return [list acc $A jid $P] }
-        chats/pin_message           { return [list acc $A jid $P timestamp 1] }
-        chats/pinned_messages       { return [list acc $A jid $P] }
         chats/show                  { return [list acc $A jid $P] }
-        chats/unpin_message         { return [list acc $A jid $P timestamp 1] }
         chats/view                  { return [list acc $A jid $P timestamp 1] }
         clients/list                { return [list acc $A] }
         clients/revoke              { return [list acc $A id nosuchclient] }
@@ -365,12 +361,6 @@ proc isArgs {module method} {
         omemo/own_devices           { return [list acc $A] }
         omemo/room_status           { return [list acc $A jid $R] }
         omemo/wipe_own_device       { return [list acc $A device 4242 profile legacy] }
-        tags/active                 { return {} }
-        tags/list                   { return {} }
-        tags/match                  { return [list acc $A id all] }
-        tags/remove                 { return {id custom-1} }
-        tags/select                 { return {id all} }
-        tags/set                    { return {id custom-1 name Work filter {kinds {chat}}} }
         video/enumerate_cameras     { return {} }
         video/get_preferred_camera  { return {} }
     }

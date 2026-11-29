@@ -715,7 +715,7 @@ tacky::type tacky_sync {
             deleted $del ts [dict get $e ts] dev [dict get $e dev]
     }
 
-    method set {args} {
+    tackymethod set {args} {
         lassign [$self Args set {*}$args] ns key
         set value [dict getdef $args -value ""]
         if {![ValidValue $value]} {
@@ -732,12 +732,12 @@ tacky::type tacky_sync {
         View $ns $key $e
     }
 
-    method get {args} {
+    tackymethod get {args} {
         lassign [$self Args get {*}$args] ns key
         View $ns $key [$self raw $ns $key]
     }
 
-    method delete {args} {
+    tackymethod delete {args} {
         lassign [$self Args delete {*}$args] ns key
         set cur [$self raw $ns $key]
         if {$cur eq "" || [dict get $cur del]} { return [View $ns $key $cur] }
@@ -747,7 +747,7 @@ tacky::type tacky_sync {
         View $ns $key $e
     }
 
-    method list {args} {
+    tackymethod list {args} {
         set ns [dict getdef $args -ns ""]
         if {![ValidNs $ns 1]} {
             return -code error -errorcode {TACKY SYNC BAD_NS} "sync list: -ns is not a namespace a host may use"
@@ -781,7 +781,7 @@ tacky::type tacky_sync {
         dict create entries $out more $more last $last
     }
 
-    method status {args} {
+    tackymethod status {args} {
         lassign [$self Totals] n bytes
         set migrated [expr {[$self raw tacky migrated] ne "" && ![dict get [$self raw tacky migrated] del]}]
         dict create state $State entries $n bytes $bytes max_entries $MAX_ENTRIES \

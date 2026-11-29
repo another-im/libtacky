@@ -367,20 +367,20 @@ tacky::type tacky_shared {
 
     # -- what the host asks ------------------------------------------------------
 
-    method get {args} {
+    tackymethod get {args} {
         set jid [jid norm [jid bare [dict get $args -jid]]]
         set key [dict getdef $args -key ""]
         $self View $jid $key [$self Item $jid $key]
     }
 
-    method list {args} {
+    tackymethod list {args} {
         set jid [jid norm [jid bare [dict get $args -jid]]]
         set out {}
         dict for {key item} [$self Items $jid] { lappend out [$self View $jid $key $item] }
         return $out
     }
 
-    method blob {args} {
+    tackymethod blob {args} {
         set h [string tolower [dict getdef $args -hash ""]]
         if {![ValidHash $h]} { return "" }
         [$self Store] module_get [$self Acc] $DATA_MODULE $h
@@ -618,7 +618,7 @@ tacky::type tacky_shared {
         if {$command ne ""} { {*}$command "" }
     }
 
-    method audience {args} {
+    tackymethod audience {args} {
         set aud [dict getdef $args -audience ""]
         if {$aud ni {roster whitelist}} {
             return -code error -errorcode {TACKY SHARED BAD_AUDIENCE} "shared audience: -audience is roster or whitelist"

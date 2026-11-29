@@ -75,39 +75,21 @@ test pte-mutes-go-out-sealed {the mute list is published as a PTE item by this a
             [string first bob@ [::tacky::core::xml::write $item]]
     } -result {urn:xmpp:pte:0 user@example.com https://ns.another.im/sealed/1 sealed 1 2 https://ns.another.im/mute/0 bob@example.com 1 -1}
 
-test pte-pins-go-out-sealed {the pins are published as a PTE item the other own device opens to the <pins/> list} \
-    {*}$pte_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_PINS current [pte_later] [::tacky::core::xml::write [j pins -ns $NS_PINS {
-                j chat -jid alice@example.com { j message -id sid-1 -at 2026-10-05T12:00:00Z }
-            }]]]
-        $::_client chatsync PublishPins
-        ::drafts_h::settle $acc
-        set item [::drafts_srv item $acc $NS_PINS current]
-        set list [::tacky::core::xml::parse [pte_open $NS_PINS current $item $other]]
-        list [xsearch $item -get @type] [dict get $list tag] [xsearch $list chat message -get @id]
-    } -result {https://ns.another.im/sealed/1 pins sid-1}
-
-test pte-mutes-and-pins-go-out-in-clear-without-an-identity {a device without an OMEMO identity publishes its mute list and pins in clear, as before, and says so once} \
+test pte-mutes-go-out-in-clear-without-an-identity {a device without an OMEMO identity publishes its mute list in clear, as before, and says so once} \
     {*}$pte_env -body {
         $::_client conn configure -bound-jid $acc/laptop
         $::_client conn clear
         tacky chats mute -acc $acc -jid bob@example.com
         tacky chats mute -acc $acc -jid carol@example.com
-        $::_client chatsync PublishPins
         set mutes {}
-        set pins 0
         foreach st [$::_client conn get_written] {
-            switch -- [xsearch $st pubsub publish -get @node] \
-                $NS_MUTE { set mutes [lsort [xsearch $st pubsub publish item chats chat -gather @jid]] } \
-                $NS_PINS { incr pins [llength [xsearch $st pubsub publish item pins]] }
+            if {[xsearch $st pubsub publish -get @node] eq $NS_MUTE} {
+                set mutes [lsort [xsearch $st pubsub publish item chats chat -gather @jid]]
+            }
         }
-        list $mutes $pins [llength [xsearch [lindex [$::_client conn get_written] end] pubsub publish item encrypted]] \
-            [llength [pte_logged "chatsync: the mute list and the pins go out unsealed: no OMEMO identity*"]]
-    } -result {{bob@example.com carol@example.com} 1 0 1}
+        list $mutes [llength [xsearch [lindex [$::_client conn get_written] end] pubsub publish item encrypted]] \
+            [llength [pte_logged "chatsync: the mute list goes out unsealed: no OMEMO identity*"]]
+    } -result {{bob@example.com carol@example.com} 0 1}
 
 # -- what comes in ------------------------------------------------------------
 
@@ -120,55 +102,6 @@ test pte-mutes-from-another-device-are-applied {a PTE mute list another own devi
         list [pte_muted bob@example.com] [pte_logged "chatsync: *refused*"]
     } -result {1 {}}
 
-test pte-tags-from-another-device-are-applied {a newer PTE tags list another own device sealed and signed replaces the custom tags here} \
-    {*}$pte_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        ::drafts_h::event $::_client $acc $NS_TAGS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_TAGS current [pte_later] "<tags xmlns='https://ns.another.im/tags/0'><tag id='tphone001' name='Phone'/></tags>"]
-        lmap t [tacky tags list] {dict get $t id}
-    } -result {all unread groupchats tphone001}
-
-test pte-tags-go-out-sealed {a tags change is published as a PTE item whose context is the node and item current} \
-    {*}$pte_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        tacky tags set -name Club -filter {}
-        ::drafts_h::settle $acc
-        set item [::drafts_srv item $acc $NS_TAGS current]
-        list [xsearch $item -get @by] [xsearch $item -get @type] \
-            [string match "<tags xmlns=?https://ns.another.im/tags/0?>*Club*" [pte_open $NS_TAGS current $item $other]]
-    } -result {user@example.com https://ns.another.im/sealed/1 1}
-
-test pte-draft-from-another-device-is-applied {a PTE draft opens to the <draft/> of drafts:0 and its body is the draft} \
-    {*}$pte_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        set ts [pte_later]
-        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
-            [::drafts_h::draftFromOther $::_client $other bob@example.com $ts "from the phone"]
-        dict get [tacky chats drafts -acc $acc] bob@example.com
-    } -match glob -result {ts * text {from the phone}}
-
-test pte-draft-older-or-equal-is-logged {interop #24 M18: a sealed draft not applied because its stamp is older than, or the same as, the one here leaves a debug line, as the lists' drops do, and the draft stays} \
-    {*}$pte_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        set ts [pte_later]
-        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
-            [::drafts_h::draftFromOther $::_client $other bob@example.com $ts "newer"]
-        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
-            [::drafts_h::draftFromOther $::_client $other bob@example.com [expr {$ts - 1}] "older"]
-        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
-            [::drafts_h::draftFromOther $::_client $other bob@example.com $ts "newer"]
-        list [dict get [dict get [tacky chats drafts -acc $acc] bob@example.com] text] \
-            [llength [pte_logged "chatsync: draft for bob@example.com on the server is older than the one here (stamp [expr {$ts - 1}]), not applied"]] \
-            [llength [pte_logged "chatsync: draft for bob@example.com on the server is the one here (stamp $ts), not applied again"]]
-    } -result {newer 1 1}
-
 test pte-item-by-another-account-is-refused {an item sealed and signed by a device of ours but naming another account in by is refused, with one fixed reason, on every node} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
@@ -176,13 +109,11 @@ test pte-item-by-another-account-is-refused {an item sealed and signed by a devi
         set ts [pte_later]
         ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
             $NS_MUTE current $ts [pte_mutes_xml {bob@example.com 1}] mallory@example.com]
-        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com [::drafts_h::pteFromOther $::_client $other \
-            $NS_DRAFT bob@example.com $ts [::drafts_h::draftXml $ts planted] mallory@example.com]
-        ::drafts_h::event $::_client $acc $NS_TAGS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_TAGS current $ts "<tags xmlns='https://ns.another.im/tags/0'/>" mallory@example.com]
-        list [pte_muted bob@example.com] [tacky chats drafts -acc $acc] \
+        ::drafts_h::event $::_client $acc https://ns.another.im/chatpins/0 current [::drafts_h::pteFromOther $::_client $other \
+            https://ns.another.im/chatpins/0 current $ts "<chats xmlns='https://ns.another.im/chatpins/0'/>" mallory@example.com]
+        list [pte_muted bob@example.com] \
             [pte_logged "*refused: published by another account"]
-    } -result {0 {} {{chatsync: the mute list on the server was refused: published by another account} {chatsync: draft for bob@example.com refused: published by another account} {pte_seal: a tags list on the server was refused: published by another account}}}
+    } -result {0 {{chatsync: the mute list on the server was refused: published by another account} {pte_seal: a pinned chats list on the server was refused: published by another account}}}
 
 test pte-item-of-another-mechanism-is-refused {a PTE item whose type is not https://ns.another.im/sealed/1 -- OMEMO 2, which opens once per device -- is refused and logged, and changes nothing} \
     {*}$pte_env -body {
@@ -196,20 +127,15 @@ test pte-item-of-another-mechanism-is-refused {a PTE item whose type is not http
             [pte_logged "chatsync: the mute list on the server was refused: *"]
     } -result {1 {{chatsync: the mute list on the server was refused: encrypted with a mechanism this node is not read under}}}
 
-test pte-item-moved-to-another-node-or-id-is-refused {a sealed mute list copied into the pins node, or a draft under another chat's id, does not verify: the context binds node and item} \
+test pte-item-moved-to-another-node-or-id-is-refused {a sealed pinned chats list copied into the mute node does not verify: the context binds node and item} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
         set ts [pte_later]
-        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_MUTE current $ts [::tacky::core::xml::write [j pins -ns $NS_PINS {
-                j chat -jid alice@example.com { j message -id x -at 2026-10-05T12:00:00Z }
-            }]]]
-        ::drafts_h::event $::_client $acc $NS_DRAFT carol@example.com \
-            [::drafts_h::draftFromOther $::_client $other bob@example.com $ts "for bob"]
-        list [tacky chats pinned_messages -acc $acc -jid alice@example.com] [tacky chats drafts -acc $acc] \
-            [pte_logged "*refused*"]
-    } -result {{} {} {{chatsync: the pins list on the server was refused: the signature does not verify under a device of ours} {chatsync: draft for carol@example.com refused: the signature does not verify under a device of ours}}}
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            https://ns.another.im/chatpins/0 current $ts [pte_mutes_xml {bob@example.com 1}]]
+        list [pte_muted bob@example.com] [pte_logged "*refused*"]
+    } -result {0 {{chatsync: the mute list on the server was refused: the signature does not verify under a device of ours}}}
 
 test pte-item-unsigned-is-refused {a PTE item with no signature, as the server could seal one, is refused} \
     {*}$pte_env -body {
@@ -420,7 +346,7 @@ test pte-mutes-unstamped-list-only-while-none-is-kept {a list in clear, an item 
 # and the next change here would seal, stamp and sign them for every device
 # (the audit of 2026-10-26 #7). A device without one still reads them
 # (test_mute.tcl, test_pins.tcl).
-test pte-unsealed-lists-ignored-with-an-identity {with an OMEMO identity and no stamp kept, a mute list or pins in clear, an empty item and a purge change nothing and are logged; the next change here publishes the list without what the server planted} \
+test pte-unsealed-lists-ignored-with-an-identity {with an OMEMO identity and no stamp kept, a mute list in clear, an empty item and a purge change nothing and are logged; the next change here publishes the list without what the server planted} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -432,53 +358,14 @@ test pte-unsealed-lists-ignored-with-an-identity {with an OMEMO identity and no 
         $::_client conn feed [j message -from $acc -type headline {
             j event -ns http://jabber.org/protocol/pubsub#event { j purge -node $NS_MUTE }
         }]
-        ::drafts_h::event $::_client $acc $NS_PINS current \
-            [::tacky::core::xml::parse [pte_pins_xml alice@example.com sid-planted]]
         tacky chats mute -acc $acc -jid dan@example.com
         ::drafts_h::settle $acc
         set item [::drafts_srv item $acc $NS_MUTE current]
         set list [::tacky::core::xml::parse [pte_open $NS_MUTE current $item $other]]
-        list $stamp0 [pte_muted bob@example.com] [pte_pinned alice@example.com] \
+        list $stamp0 [pte_muted bob@example.com] \
             [xsearch $list chat -get @jid] \
-            [llength [pte_logged "chatsync: the mute list on the server was ignored: not sealed, and this device seals"]] \
-            [llength [pte_logged "chatsync: the pins list on the server was ignored: not sealed, and this device seals"]]
-    } -result {0 0 {} dan@example.com 3 1}
-
-test pte-pins-older-list-is-not-applied {as the mute list, the pins: an older or equal sealed list changes nothing, a newer one applies, and a list in clear is ignored once a sealed one was read} \
-    {*}$pte_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        set ts [pte_later]
-        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_PINS current $ts [pte_pins_xml alice@example.com sid-1]]
-        set first [pte_pinned alice@example.com]
-        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_PINS current [expr {$ts - 1}] [pte_pins_xml alice@example.com sid-old]]
-        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_PINS current $ts [pte_pins_xml alice@example.com sid-old]]
-        ::drafts_h::event $::_client $acc $NS_PINS current \
-            [::tacky::core::xml::parse [pte_pins_xml alice@example.com sid-clear]]
-        set replayed [pte_pinned alice@example.com]
-        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_PINS current [expr {$ts + 1}] [pte_pins_xml alice@example.com sid-2]]
-        list $first $replayed [pte_pinned alice@example.com] \
-            [expr {[$::_client setting get -key chatsync_pins_ts] == $ts + 1}]
-    } -result {sid-1 sid-1 sid-2 1}
-
-test pte-pins-replay-under-our-own-change-is-ignored {a pins list this account sealed before a pin made here does not undo the pin} \
-    {*}$pte_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        set ts [pte_later]
-        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_PINS current $ts [pte_pins_xml alice@example.com sid-1]]
-        set mine [::drafts_h::pteFromOther $::_client $other $NS_PINS current [expr {$ts + 10}] \
-            [pte_pins_xml alice@example.com {sid-1 sid-2}]]
-        ::drafts_h::event $::_client $acc $NS_PINS current $mine
-        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_PINS current [expr {$ts + 5}] [pte_pins_xml alice@example.com {}]]
-        pte_pinned alice@example.com
-    } -result {sid-1 sid-2}
+            [llength [pte_logged "chatsync: the mute list on the server was ignored: not sealed, and this device seals"]]
+    } -result {0 0 dan@example.com 3}
 
 # -- the wrapper --------------------------------------------------------------
 
@@ -552,25 +439,21 @@ test pte-pubsub-sealed-item-round-trip {pubsub encryptItem seals a payload for i
 # holds the same bytes, and a newer item comes as the node's event. Read
 # twice at every connect they were 17.5 KB of the user's desktop's
 # (2026-11-06).
-test pte-unreadable-items-opened-again-not-fetched-again {a mute list, pins and a draft on the server sealed to another device alone are tried again from what the read kept when our own devices change, with no second request for their nodes} \
+test pte-unreadable-items-opened-again-not-fetched-again {a mute list on the server sealed to another device alone are tried again from what the read kept when our own devices change, with no second request for their nodes} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
         set to777 [list [list 777 [dict get $other pub]]]
         foreach {node itemId xml} [list \
-                $NS_MUTE current [pte_mutes_xml {carol@example.com 1}] \
-                $NS_PINS current [pte_pins_xml carol@example.com {m1}] \
-                $NS_DRAFT bob@example.com [::drafts_h::draftXml [pte_later] hello]] {
+                $NS_MUTE current [pte_mutes_xml {carol@example.com 1}]] {
             ::drafts_srv put $acc $node $itemId [::xmpp::client::pte::wrap $acc $NS_SEALED1 \
                 [::xmpp::client::pte_seal::seal [list $node $itemId] [pte_later] $xml $to777 [dict get $other h] $NS_SEALED1]]
         }
         $::_client bus publish <Disconnect>
         $::_client conn fire_ready 0
         ::drafts_h::settle $acc
-        set pats {"chatsync: the mute list on the server is not readable here: *"
-            "chatsync: the pins list on the server is not readable here: *"
-            "chatsync: draft for bob@example.com not readable here: *"}
+        set pats {"chatsync: the mute list on the server is not readable here: *"}
         set before [lmap p $pats { llength [pte_logged $p] }]
         $::_client conn clear
         $::_client bus publish omemo:<TrustList> -jid $acc -trustList {}
@@ -578,9 +461,9 @@ test pte-unreadable-items-opened-again-not-fetched-again {a mute list, pins and 
         ::drafts_h::settle $acc
         set fetches 0
         foreach st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] in [list $NS_MUTE $NS_PINS $NS_DRAFT]} { incr fetches }
+            if {[xsearch $st pubsub items -get @node] eq $NS_MUTE} { incr fetches }
         }
         list [lmap b $before { expr {$b >= 1} }] $fetches [lmap p $pats b $before { expr {[llength [pte_logged $p]] - $b} }] \
             [pte_muted carol@example.com]
-    } -result {{1 1 1} 0 {1 1 1} 0}
+    } -result {1 0 1 0}
 

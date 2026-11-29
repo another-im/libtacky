@@ -42,10 +42,6 @@
 # and replaces them. Closed chats are never synced. An entry of a list read
 # whose jid is no chat JID is left out, a repeated one kept once.
 #
-# The chat list's tags (tags.tcl, the installation's) are synced on this
-# account's node https://ns.another.im/tags/0 the same way; this module declares that
-# list too, where there is a backend holding them.
-#
 # `marked_unread` (since 1.2.4) is 1 for a chat the user marked unread
 # (`mark_unread`): a host draws it as an unread badge or dot though
 # `unread` may be 0; `unread` stays the real count. The mark goes when the
@@ -102,16 +98,9 @@
 # any chat with no history yet.
 #
 # `muted` and `muted_until` are the chat's notification policy with its
-# expiry applied (notify.tcl), `draft` and `draft_ts` its unsent text and
-# the stamp it was typed at (chatsync.tcl); both are synced to the account's
-# other devices over private PEP nodes (docs/protocol/mute-0.md,
-# drafts-0.md), and a change to either re-emits the entry.
-#
-# `style` (since 1.3.0) is the chat's own style (chatsync.tcl styleFor,
-# docs/protocol/chatstyle-0.md): wallpaper, accent, dim, blur and picture,
-# synced over a private PEP node; absent when it has none (the account's
-# default, `chats style` with no jid, then applies). A change of it, here
-# or from another device, and its picture landing re-emit the row.
+# expiry applied (notify.tcl), synced to the account's other devices over a
+# private PEP node (docs/protocol/mute-0.md); a change re-emits the entry.
+# A chat's draft and style are the host's since 1.3.0 (the sync store).
 #
 # `callable` is 1 when the peer can take the audio call the calls module
 # places: one of its online resources resolved (XEP-0115) to caps holding
@@ -166,10 +155,8 @@ tacky::type tacky_chatlist {
         $client bus subscribe $self bookmarks:<RoomState> [mymethod OnRoomState]
         # A new message, either way, brings a closed chat back.
         $client bus subscribe $self chats:<Updated> [mymethod OnNewMessage]
-        # A mute or a draft changes the row (docs/protocol/mute-0.md,
-        # drafts-0.md); both carry -jid.
+        # A mute changes the row (docs/protocol/mute-0.md); it carries -jid.
         $client bus subscribe $self notify:<Settings> [mymethod OnChatUpdated]
-        $client bus subscribe $self chats:<Draft> [mymethod OnChatUpdated]
         $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
         # The user read the chat here, whether or not the read point moved:
         # a chat marked unread is so no more.
@@ -228,25 +215,11 @@ tacky::type tacky_chatlist {
         $client pte_seal sync chatfolders -node $NS_FOLDERS -what "groups of rooms with no bookmark" \
             -list "a list of rooms' groups" -signer verified -stamp [mymethod foldersTs] \
             -snapshot [mymethod FoldersItem] -apply [mymethod ApplyFoldersItem]
-        set backend [$client cget -owner]
-        if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
-            set TagsList [$client pte_seal sync tags -node https://ns.another.im/tags/0 \
-                -what tags -list "a tags list" -signer verified -stamp [list $backend tags ts] \
-                -snapshot [list $backend tags snapshot] -apply [list $backend tags applyRemote] \
-                -merge 1 -older 1]
-            $backend tags attach $TagsList
-            set Backend $backend
-        }
     }
 
     typevariable NS_PINS https://ns.another.im/chatpins/0
     typevariable NS_UNREAD https://ns.another.im/chatunread/0
     typevariable NS_FOLDERS https://ns.another.im/folders/0
-    # The backend whose tags this account syncs, and the list doing it; ""
-    # without one (a bare test client).
-    variable Backend ""
-    variable TagsList ""
-
     # bare JID -> the presence states anybody may hold for its row, to
     # tell a presence change that moved one from the many that did not:
     # each state {callable {show idle_since} {otr_capable
@@ -261,15 +234,10 @@ tacky::type tacky_chatlist {
     # be said, and the host's row stay offline while `presence get` said
     # online.
     variable Told -array {}
-    # chat JID -> whether its row was one of the list's (Live) when last
-    # built or said: one that stops being is told to the workspaces
-    # (tags.tcl chatGone), which sweep the empty ones.
-    variable Lived -array {}
     # The state of a row with no presence: not callable, no dot, no offer.
     typevariable NoPresence {0 {{} 0} {0 0}}
 
     destructor {
-        catch {$Backend tags detach $TagsList}
         catch {$client bus unsubscribe $self}
     }
 
@@ -335,50 +303,7 @@ tacky::type tacky_chatlist {
                 [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
-        if {$Backend ne ""} {
-            set ctx [$self LiveCtx]
-            foreach entry $entries { $self NoteLive [dict get $entry jid] $entry $ctx }
-        }
         return $entries
-    }
-
-    # -- live chats (the workspaces' sweep) -------------------------------
-
-    # Whether a row is a chat of the list for the workspaces (tags.tcl
-    # Sweep): not closed; a room only while we are in it, on our way in,
-    # set to join (autojoin), invited or subscribed (MUC/Sub). A room left, its bookmark kept or its history
-    # only, is not; any other row is. $ctx: LiveCtx's answer, read once for
-    # many rows ("" reads it when a row needs it).
-    method Live {entry {ctx ""}} {
-        if {[dict exists $entry closed] && [dict get $entry closed] == 1} { return 0 }
-        if {![dict exists $entry groupchat] || [dict get $entry groupchat] != 1} { return 1 }
-        foreach key {autojoin invited} {
-            if {[dict exists $entry $key] && [dict get $entry $key] == 1} { return 1 }
-        }
-        regsub {\?join$} [dict get $entry jid] {} room
-        if {![catch {$client muc IsKnown $room} known] && $known
-                && ![catch {$client muc IsLeaving $room} leaving] && !$leaving} {
-            return 1
-        }
-        if {$ctx eq ""} { set ctx [$self LiveCtx] }
-        expr {$room in [dict get $ctx subs]}
-    }
-
-    # {subs ROOMS}: the rooms subscribed to, for Live.
-    method LiveCtx {} {
-        if {[catch {$client muc SubscribedRooms} subs]} { set subs {} }
-        return [dict create subs $subs]
-    }
-
-    # The row of $chatJid built or said ("" for none): a chat of the list
-    # that is no longer one is told to the workspaces.
-    method NoteLive {chatJid entry {ctx ""}} {
-        if {$Backend eq ""} return
-        set now [expr {$entry ne "" && [$self Live $entry $ctx]}]
-        if {[info exists Lived($chatJid)] && $Lived($chatJid) && !$now} {
-            catch {$Backend tags chatGone [jid bare [$client cget -jid]] $chatJid}
-        }
-        set Lived($chatJid) $now
     }
 
     # -- pinning --------------------------------------------------------
@@ -1066,30 +991,15 @@ tacky::type tacky_chatlist {
         if {$direct} { catch {set line [$client status line $chatJid]} }
         dict set entry status $line
         if {$direct} { $self Built $chatJid [$self StateOf $entry] }
-        # The mute policy (notify.tcl, expiry applied) and the draft
-        # (chatsync.tcl), both synced across the account's devices
-        # (docs/protocol/mute-0.md, drafts-0.md): muted 0|1, muted_until
-        # "" | never | RFC 3339, draft the text ("" for none), draft_ts its
-        # microsecond stamp (0).
+        # The mute policy (notify.tcl, expiry applied), synced across the
+        # account's devices (docs/protocol/mute-0.md): muted 0|1, muted_until
+        # "" | never | RFC 3339.
         set policy [$client notify get -chat $chatJid]
         dict set entry muted [dict get $policy muted]
         dict set entry muted_until [dict get $policy until]
         dict set entry notify [expr {![dict get $policy muted] ? "all"
             : [dict get $policy mentions] ? "mentions" : "none"}]
         dict set entry quiet [dict getdef $policy quiet 0]
-        # The draft is chatsync's, which is built after this module: its
-        # constructor applies the mute mirror, and each notify <Settings>
-        # that raises rebuilds the row here before the client has the
-        # component (an error logged per muted chat at every start). A row
-        # built that early has no draft yet; chats <Draft> brings it.
-        if {[catch {$client chatsync draftFor $chatJid} draft]} { set draft "" }
-        dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
-        dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
-        # The chat's own style (chatsync styleFor, chatstyle-0.md), absent
-        # for none: the account's default is `chats style` with no -jid.
-        if {![catch {$client chatsync styleFor $chatJid} style] && $style ne ""} {
-            dict set entry style $style
-        }
         if {![dict exists $entry name]} { dict set entry name "" }
         # A room whose bookmark names none (one accept_invite or a host's
         # bookmarks join wrote, another client's) is named as its disco#info
@@ -1227,14 +1137,6 @@ tacky::type tacky_chatlist {
         dict set entry notify [expr {![dict get $policy muted] ? "all"
             : [dict get $policy mentions] ? "mentions" : "none"}]
         dict set entry quiet [dict getdef $policy quiet 0]
-        if {[catch {$client chatsync draftFor $chatJid} draft]} { set draft "" }
-        dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
-        dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
-        # The chat's own style (chatsync styleFor, chatstyle-0.md), absent
-        # for none: the account's default is `chats style` with no -jid.
-        if {![catch {$client chatsync styleFor $chatJid} style] && $style ne ""} {
-            dict set entry style $style
-        }
         if {![dict exists $entry name]} { dict set entry name "" }
         if {[dict get $entry name] eq ""
                 && ![catch {$client nick Name $peer} published] && $published ne ""} {
@@ -1538,14 +1440,12 @@ tacky::type tacky_chatlist {
         set entry [$self EntryFor $chatJid]
         if {$entry ne ""} {
             $self Said $chatJid $entry
-            $self NoteLive $chatJid $entry
             $client emit chatlist <Item> -jid $chatJid -item $entry
         }
     }
 
     method EmitEntry {chatJid} {
         set entry [$self EntryFor $chatJid]
-        $self NoteLive $chatJid $entry
         if {$entry eq ""} {
             $client emit chatlist <Remove> -jid $chatJid
         } else {

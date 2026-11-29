@@ -365,8 +365,6 @@
         "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises the Jingle call features (`tacky_caps`), or the chat is a Matrix user's through a gateway that carries calls (https://ns.another.im/matrix-e2e/0#calls, since 1.2.0)."},
         "channel": {"type": "bool", "doc": "Since 1.2.0. A room (kind `muc`) that is a broadcast channel: its disco#info carries a `https://ns.another.im/room/1` form whose `kind` is `channel` (a gateway's Telegram channel). Learnt from the room's disco#info and kept in the account's store, so a restart has it before the room answers again; a later answer that says otherwise changes it and the row is said again. False for every other room (a group, supergroup, forum or gigagroup, and a plain XEP-0045 room) and for every 1:1 chat."},
         "closed": {"type": "bool", "doc": "Whether the user closed the chat (`chatlist close`): the row stays -- a contact is still a contact, a room's bookmark still there -- but a front end leaves it out of its conversations until a new message or `chatlist reopen` clears it."},
-        "draft": {"type": "string", "doc": "NOTIFY.md §3: the draft other devices published, and its stamp."},
-        "draft_ts": {"type": "string"},
         "encrypted_possible": {"type": "bool"},
         "groupchat": {"type": "bool", "required": true},
         "groups": {"type": "list<string>", "required": true, "doc": "A contact's roster groups; since 1.3.0-rc5 a room's groups too, from its bookmark (Bookmark.groups, docs/protocol/folders-0.md); since 1.3.0-rc7 a room with no bookmark's from the account's private list (bookmarks set_groups, folders-0 section 3). Empty for none."},
@@ -415,14 +413,13 @@
         "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (SERVICE/NODE, as spaces list names it), from the room's disco#info (a urn:xmpp:spaces:0 form's parent, or muc#roomconfig_pubsub in a room that advertises urn:xmpp:spaces:0) once it has answered, kept across restarts; the room's claim, checked against the space's items since 1.3.0 (space_verified); absent for a room in none and for a 1:1 chat. Since 1.2.0 (reserved at 0.9.9-alpha6)."},
         "space_verified": {"type": "bool", "doc": "Since 1.3.0, beside space: true once the space's items were seen to list the room (XEP-0503 §5.5: the kept space, or its items asked of our own server's pubsub service once a session when the room's disco#info answers; a space on another service is never asked, the claim naming any JID the room owner chose), false while unchecked, when the space does not list it or is another service's and not kept, space then being the room's word alone."},
         "status": {"type": "string", "doc": "Since 1.1.7. A 1:1 contact's one status (module `status`: their XEP-0107 mood's text, else the presence <status/> of the device they used last that has one), the emoji and the text as one line; \"\" for none and always for a room. tacky re-emits the row when it moves (status <Changed>)."},
-        "style": {"type": "ChatStyle", "doc": "Since 1.3.0. The chat's own style (`chats set_style`): wallpaper, accent, dim, blur and picture, synced across the account's devices (https://ns.another.im/chatstyle/0); absent when the chat has none, the account's default (`chats style` with no jid) then applying. The row is said again when it changes, here or from another device, and when its picture is fetched."},
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
         "unread": {"type": "int", "required": true},
         "unread_mentions": {"type": "int", "required": true}
       }
     },
     "ChatStyle": {
-      "doc": "Since 1.3.0. A chat's style (`chats style`, `chats styles`, ChatEntry.style), the account's own and synced across its devices (docs/protocol/chatstyle-0.md). Each field only when chosen; the host draws the rest from the account's default, then its own.",
+      "doc": "Since 1.3.0 the JSON shape of the sync store's well-known `shared` keys `chatstyle/<chat>` and `chatstyle` (docs/protocol/sync-0.md section 7.2), as the one-time move writes them; the hosts keep it, libtacky reads none of it. Before 1.3.0 (`chats style`): Since 1.3.0. A chat's style (`chats style`, `chats styles`, ChatEntry.style), the account's own and synced across its devices (docs/protocol/chatstyle-0.md). Each field only when chosen; the host draws the rest from the account's default, then its own.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -549,18 +546,6 @@
       "doc": "What a call's video shows (XEP-0507 Jingle Content Category): `camera` or `screen`. Since 1.2.0 (reserved at 0.9.9-alpha6).",
       "kind": "enum",
       "values": ["camera", "screen"]
-    },
-    "CoverMeta": {
-      "doc": "Stored profile cover metadata (https://ns.another.im/cover/0).",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "bytes": {"type": "int", "doc": "The image's size in bytes, when the metadata said."},
-        "hash": {"type": "string", "required": true, "doc": "The image's SHA-1 in hex, the key `data` takes."},
-        "height": {"type": "int", "doc": "Height in pixels, when the metadata said."},
-        "type": {"type": "string", "doc": "The image's MIME type, when the metadata said."},
-        "width": {"type": "int", "doc": "Width in pixels, when the metadata said."}
-      }
     },
     "DataForm": {
       "doc": "A XEP-0004 data form as form.tcl encodes it.",
@@ -2236,17 +2221,6 @@
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "The row's stamp, its key within the chat."}
       }
     },
-    "PinnedMessage": {
-      "doc": "One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node https://ns.another.im/pins/0 as a XEP-0477 item sealed to our own devices (in clear from a device without an OMEMO identity). Reserved at 0.9.9-alpha6; nothing returns it yet.",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "at": {"type": "timestamp_s", "required": true, "doc": "When it was pinned."},
-        "id": {"type": "string", "required": true, "doc": "The message's id as pinned: its server stanza-id, else its origin-id, else our send id."},
-        "message_id": {"type": "string", "doc": "Since 1.2.0. The stored message's own id (Message.id) on this device, '' while the message is not stored here."},
-        "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp on this device, 0 while the message is not stored here."}
-      }
-    },
     "Poll": {
       "doc": "A poll in a chat (module `polls`; since 1.2.0 the Fluux protocol, urn:fluux:poll:0, docs/protocol/poll-fluux-0.md, which replaced https://ns.another.im/poll/0 of 1.1.5): MessageContent.poll of a row of type `poll`. The votes are the reactors' XEP-0444 reactions on the poll, each option counted for its emoji (one, the last in option order, per voter on a single-answer poll). A <poll-closed/> message is a row of type `poll` too, with `closes` set and the creator's tallies as its options.",
       "kind": "object",
@@ -2313,17 +2287,6 @@
         "idle_since": {"type": "timestamp_us", "doc": "Our XEP-0319 idle time, 0 when not idle."},
         "priority": {"type": "int"},
         "status": {"type": "string", "doc": "The status our presence carries: the mood's text while it follows the mood, else the explicit one."}
-      }
-    },
-    "ProfileStyle": {
-      "doc": "A profile's style (https://ns.another.im/profile-style/0): an accent and a wallpaper, published for contacts or for our own devices.",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "accent": {"type": "string", "doc": "The accent: #rgb or #rrggbb, or auto (from the wallpaper); absent for the reader's own."},
-        "access": {"type": "string", "doc": "Our own style only: public (everyone reads it) or private (only our devices; deprecated since 1.3.0-rc7, a host withdraws it)."},
-        "background": {"type": "string", "doc": "Since 1.3.0-rc7. What the profile is drawn over: `pattern`, `plain`, `image` (the wallpaper) or `none`; `image` whenever a wallpaper comes without a word (an older publisher's), absent when neither is said."},
-        "wallpaper": {"type": "ProfileWallpaper", "doc": "The wallpaper, when there is one: its bytes come from `wallpaper` by hash."}
       }
     },
     "ProfileWallpaper": {
@@ -2852,17 +2815,6 @@
         "state": {"type": "string", "required": true, "doc": "`local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server."}
       }
     },
-    "Tag": {
-      "doc": "One tag of the chat list (`tags list`): a named set of display filters a host narrows its list of conversations by, like folders. The three built-in ones (`all`, `unread`, `groupchats`) are fixed and never editable; custom ones are the user's, kept for the installation and synced to the account's other devices through every account's private PEP node https://ns.another.im/tags/0, sealed and signed as drafts are (pte_seal).",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "builtin": {"type": "bool", "required": true, "doc": "A fixed tag: `tags set` and `tags remove` refuse it."},
-        "filter": {"type": "TagFilter", "required": true, "doc": "What a chat must satisfy to be shown under the tag; every key present must hold, an empty filter matches everything."},
-        "id": {"type": "string", "required": true, "doc": "Stable: a built-in's fixed word, or the token `tags set` made for a custom one."},
-        "name": {"type": "string", "required": true, "doc": "What the host draws on the tab; a built-in's is English and the host translates it by id."}
-      }
-    },
     "TagCategoryRule": {
       "doc": "One category rule of a workspace (TagFilter.room_categories, since 1.3.0-rc4): the channels of a MUX room on an account listed under these headings.",
       "kind": "object",
@@ -2874,7 +2826,7 @@
       }
     },
     "TagFilter": {
-      "doc": "The display filters a tag is made of, each optional (since 1.3.0-rc1 also the keys a host that draws tags as workspaces keeps: `symbol`, `color`, `notify`, `auto`, and the rules `skip_accounts` (checked first), `types`, `skip_types`, `domains`, `skip_domains` (after `chats`; `types` and `domains` are selectors); since 1.3.0-rc4 `room_categories`, channels of a MUX room shown by their heading as `chats` are). `exclude` (on the accounts `exclude_accounts` gives a chat, when it names it), `accounts`, `unread` and `muted` hold for every chat (a chosen one too); a chat in `chats` is then shown (only on the accounts `chat_accounts` gives it, when it names the chat); any other is shown when the selectors `groups`, `jid`, `kind`, `bot` and `channel` all hold (AND), and, with no selector, only when `chats` is empty (a tag of chosen chats alone is those chats; an empty filter matches everything). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
+      "doc": "Since 1.3.0 the JSON shape of a workspace's `filter` in the sync store's well-known `shared` key `workspaces` (docs/protocol/sync-0.md section 7.2), as the one-time move writes it from the tags lists of 1.3 betas; the hosts keep and match it, libtacky reads none of it. Before 1.3.0: The display filters a tag is made of, each optional (since 1.3.0-rc1 also the keys a host that draws tags as workspaces keeps: `symbol`, `color`, `notify`, `auto`, and the rules `skip_accounts` (checked first), `types`, `skip_types`, `domains`, `skip_domains` (after `chats`; `types` and `domains` are selectors); since 1.3.0-rc4 `room_categories`, channels of a MUX room shown by their heading as `chats` are). `exclude` (on the accounts `exclude_accounts` gives a chat, when it names it), `accounts`, `unread` and `muted` hold for every chat (a chosen one too); a chat in `chats` is then shown (only on the accounts `chat_accounts` gives it, when it names the chat); any other is shown when the selectors `groups`, `jid`, `kind`, `bot` and `channel` all hold (AND), and, with no selector, only when `chats` is empty (a tag of chosen chats alone is those chats; an empty filter matches everything). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -5125,36 +5077,6 @@
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/chats.tcl"],
       "methods": {
-        "clear_style": {
-          "kind": "request",
-          "doc": "Take a chat's style away, or the account's default with no `jid` (the publish flag stays: it is its own item); the chat's row is said again without `style`. Synced as `set_style` is. A picture on the storage stays there. Clearing a chat with no style changes nothing.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."}
-          },
-          "reply": "string"
-        },
-        "draft": {
-          "kind": "request",
-          "doc": "Save a chat's draft and publish it sealed to our own devices whose OMEMO identity we trust (never in clear) and signed by this device's OMEMO identity; a draft from another device is applied only when its signature verifies under an own device we trust, so the server cannot plant one, and a plaintext item of an older client is ignored. Without an OMEMO identity it stays on this device. An empty text retracts it.",
-          "since": "0.18.0-alpha1",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "text": {"type": "string", "required": true, "doc": "The draft; empty retracts it."}
-          },
-          "reply": "string"
-        },
-        "drafts": {
-          "kind": "request",
-          "doc": "Every chat's synced draft, as jid to {text ts}.",
-          "since": "0.18.0-alpha1",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "map<Draft>"
-        },
         "hide": {
           "kind": "request",
           "doc": "The chat is off screen: its messages alert again and a view it held while the app was inactive is dropped.",
@@ -5196,17 +5118,6 @@
           },
           "reply": "string"
         },
-        "pin_message": {
-          "kind": "request",
-          "doc": "Pin a message of the chat for this account, on every device of ours, and answer the chat's pins in the order they were pinned.",
-          "since": "0.9.9-alpha7",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
-          },
-          "reply": "list<PinnedMessage>"
-        },
         "pin_shared": {
           "kind": "request",
           "doc": "Pin a message for everyone in the chat: a message to the chat carrying <pin xmlns='https://ns.another.im/pin/0' action='pin'/> and no body (since 1.3.0; 1.2.x sent the fallback body \"pinned a message\", which other clients showed), and answer the chat's shared pins, oldest first. `chats <SharedPins>` follows.",
@@ -5218,36 +5129,6 @@
           },
           "reply": "list<SharedPin>",
           "notes": "Refused (error, nothing sent) where we may not pin for everyone: in a 1:1 chat without a mutual subscription (`both`), in a room without the role moderator or the affiliation admin or owner, in a room's private chat, an OTR, MTProto or encrypted Matrix chat; for a message the chat has no id for yet (our own room message before its echo); an error while the stream is down, and under OMEMO while the chat's keys are being fetched (try again). An error bounce of the marker puts the pin state back. In an OMEMO chat the marker goes inside the OMEMO 2 envelope, nothing beside the ciphertext; where the chat reaches a device on OMEMO 0.3 alone it goes in the clear (the message id and the action, which 1.2.x's 0.3 form showed beside its ciphertext too)."
-        },
-        "pinned_messages": {
-          "kind": "request",
-          "doc": "The chat's pinned messages, in the order they were pinned.",
-          "since": "0.9.9-alpha7",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
-          },
-          "reply": "list<PinnedMessage>"
-        },
-        "set_style": {
-          "kind": "request",
-          "doc": "Set a chat's style, or the account's default with no `jid`: its wallpaper, accent colour, dim and blur, and a picture. The options given change and the others stay. The styles are the account's own, never sent to the chat's peer, and synced to its other devices through the private PEP node https://ns.another.im/chatstyle/0 (docs/protocol/chatstyle-0.md), one item sealed to the account's own devices and signed (pte_seal); a newer list from another device replaces them whole (chats <ChatStyles>), and without an OMEMO identity they stay on this device. A secret chat's style stays on this device. `image` goes up encrypted with a fresh AES-256-GCM key to the account's personal storage (https://ns.another.im/storage/0; when its slot is refused, through the upload service and `file keep`), the key only inside the sealed item; the call answers once it is up, and the picture's reference goes on the style then (the wallpaper is what it was until then). Without a personal storage the call fails `no personal storage` and the rest of the style is applied and synced all the same. A wallpaper change made while a picture is going up takes over: that call fails `replaced by a later change`. Nothing is ever deleted on the storage; `wallpaper` other than `image` drops the reference only. Refused in words, nothing changed: a value out of its set or range, `image` with another wallpaper, `wallpaper` `image` with no picture given or kept, a picture that is no JPEG, PNG or WebP by its own bytes or is over 4 MiB, a 501st chat with a style of its own, and a list whose item would pass 131072 bytes.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "accent": {"type": "string", "doc": "An sRGB colour `#rgb` or `#rrggbb` (kept lower-cased), `auto` (the host takes it from the picture), or empty to drop it (the theme's own)."},
-            "blur": {"type": "double|string", "doc": "How far the host blurs the wallpaper, 0 to 1; empty drops it."},
-            "color": {"type": "string", "doc": "The account's default only (no `jid`): the account's accent (the UI tint while it is in focus, how the user's accounts are told apart), `#rgb` or `#rrggbb`; empty drops it. Published only by the host, when `publish` is on; refused on a chat."},
-            "dim": {"type": "double|string", "doc": "How far the host darkens the wallpaper, 0 to 1; empty drops it."},
-            "image": {"type": "string", "doc": "A file path on the host running Tacky: the picture, a JPEG, PNG or WebP of at most 4 MiB, which the host scales down first (1600 px on the long edge is plenty). Read when the call is made and while it goes up; not kept by libtacky."},
-            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."},
-            "label": {"type": "string", "doc": "Since 1.3.0-rc6. The account's default only (no `jid`): the account's name among the user's accounts (how they are told apart), at most 64 characters; control characters and runs of white space become one space, and empty drops it. Never published to contacts; refused on a chat."},
-            "look": {"type": "string", "doc": "Since 1.3.0-rc7. A chat only (`jid` given): `theirs`, `default` or `own`, which look the host draws the chat in; empty drops it. `theirs` is refused on a room (`?join`) and a room's private chat (`/nick`); refused on the account's default."},
-            "publish": {"type": "bool|string", "doc": "Since 1.3.0-rc7. The account's default only (no `jid`): 1 when the host is to publish the account's accent and background to contacts (profile-style-0), 0 or empty turns it off. Only the flag is set and synced, on its own node https://ns.another.im/style-publish/0 (since 1.3.0-rc7; docs/protocol/style-publish-0.md), stamped anew even when the value is the same: an explicit choice, which wins over any older one. A call with only `publish` sends no chat styles list, and libtacky publishes no profile style. Refused on a chat."},
-            "wallpaper": {"type": "string", "doc": "`pattern`, `plain`, `image` (needs `image`, or a picture the style has already) or `none`. Implied `image` when only `image` is given."}
-          },
-          "reply": "ChatStyle",
-          "notes": "Answers the chat's style (ChatStyle), with `image` once the picture is on the storage; fails with the reason when it is not, the rest of the style applied."
         },
         "shared_pins": {
           "kind": "request",
@@ -5270,25 +5151,6 @@
           "reply": "string",
           "notes": "Memory-only, and only the host knows when the user cannot see the screen: hide every shown chat when the app goes to the background or the screen locks, else what arrives meanwhile is read by the next view and never alerts."
         },
-        "style": {
-          "kind": "request",
-          "doc": "A chat's own style, or the account's default with no `jid`; an empty object when there is none (a host then draws the account's default, then its own).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "doc": "The chat's JID: a contact's bare JID, a room as `room@service?join`, a room's private chat as `room@service/nick` (a gateway's chats are ordinary chats). Absent or empty: the account's default, which applies to every chat without a style of its own."}
-          },
-          "reply": "ChatStyle"
-        },
-        "styles": {
-          "kind": "request",
-          "doc": "Every style: the account's default (`jid` empty) first when there is one, then each chat's by JID.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "list<ChatStyle>"
-        },
         "unmute": {
           "kind": "request",
           "doc": "Unmute a chat: a 1:1 chat alerts on every message again, a room goes back to its default, muted with mentions through, whatever it was before the mute (a room that should alert on all of its traffic is set with `notify set -muted 0`; a timed mute that lapses by itself goes back to the room's level before it, since 1.0.5).",
@@ -5298,17 +5160,6 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
           },
           "reply": "string"
-        },
-        "unpin_message": {
-          "kind": "request",
-          "doc": "Unpin a message of the chat and answer the pins left.",
-          "since": "0.9.9-alpha7",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
-          },
-          "reply": "list<PinnedMessage>"
         },
         "unpin_shared": {
           "kind": "request",
@@ -5336,33 +5187,6 @@
         }
       },
       "events": {
-        "ChatStyles": {
-          "doc": "The chat styles changed from elsewhere: a newer list from another of our devices was applied, the publish flag moved by another device's newer flag (since 1.3.0-rc7), or a picture a style names was fetched (its `image` now has `path`). Every style, as `chats styles` answers; each changed chat's row is said again too.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "styles": {"type": "list<ChatStyle>", "doc": "Every style, the account's default (`jid` empty) first."}
-          }
-        },
-        "Draft": {
-          "doc": "A chat's draft arrived from another of our devices, sealed to this one and signed by that one.",
-          "since": "0.18.0-alpha1",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid"},
-            "text": {"type": "string"},
-            "ts": {"type": "string"}
-          }
-        },
-        "PinnedMessages": {
-          "doc": "The chat's pinned messages changed, here or on another of our devices, or a message a pin names was stored here after the pin (live, a catch-up, a history page, the archive asked for it by id since 1.3.0): its pin's timestamp is no longer 0.",
-          "since": "0.9.9-alpha7",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid", "doc": "The chat's bare JID."},
-            "pins": {"type": "list<PinnedMessage>", "doc": "Every pin of the chat, in the order pinned."}
-          }
-        },
         "SharedPins": {
           "doc": "The chat's shared pins changed: our pin_shared or unpin_shared, or a marker from someone allowed to set it, live or from history (the newest marker per message decides; one from someone not allowed is dropped).",
           "since": "1.2.3",
@@ -5656,94 +5480,6 @@
             "attempt": {"type": "int", "doc": "`waiting` only: the count of consecutive failures."},
             "retry_in": {"type": "int", "doc": "`waiting` only: milliseconds until the next dial."},
             "state": {"type": "ConnState", "required": true, "doc": "The new state."}
-          }
-        }
-      }
-    },
-    "cover": {
-      "doc": "Profile covers: the wide picture behind a person's avatar and name, published over PEP as an avatar is (https://ns.another.im/cover/0, docs/protocol/cover-0.md); our own (publish, disable) and the cache of everyone else's. With none, a host shows the account's colour.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/cover.tcl"],
-      "methods": {
-        "data": {
-          "kind": "request",
-          "doc": "The cover image bytes stored under a hash; empty when none is.",
-          "since": "1.3.0-rc2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "hash": {"type": "string", "required": true, "doc": "The image's SHA-1, from `metadata` or <Update>."}
-          },
-          "reply": "base64"
-        },
-        "disable": {
-          "kind": "request",
-          "doc": "Remove our cover: publish an empty metadata item and drop our local copy. Answers \"\" once the server has it.",
-          "since": "1.3.0-rc2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "string"
-        },
-        "invisible": {
-          "kind": "notify",
-          "doc": "The host no longer shows this JID's cover.",
-          "since": "1.3.0-rc2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
-          }
-        },
-        "metadata": {
-          "kind": "request",
-          "doc": "The stored cover metadata for a JID; empty when it has none, or none is known yet.",
-          "since": "1.3.0-rc2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
-          },
-          "reply": "CoverMeta"
-        },
-        "publish": {
-          "kind": "request",
-          "doc": "Publish our cover from image bytes, which are sent as given (cropping, scaling and encoding are the host's): the data item, then the metadata. At most 72 KiB (73,728 bytes): a larger image is refused before anything is sent (errorcode {TACKY COVER TOO_LARGE}). Answers \"\" once the server has both; <Update> follows for our own JID.",
-          "since": "1.3.0-rc2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "data": {"type": "base64", "required": true, "doc": "The image bytes."},
-            "height": {"type": "int", "required": false, "doc": "Height in pixels."},
-            "type": {"type": "string", "required": false, "doc": "The image's MIME type (image/jpeg by default): image/png, image/jpeg, image/webp or image/gif, anything else refused (since 1.3.0-rc7; any image/* before)."},
-            "width": {"type": "int", "required": false, "doc": "Width in pixels."}
-          },
-          "reply": "string"
-        },
-        "refresh": {
-          "kind": "request",
-          "doc": "Read a JID's cover metadata node again, past the cache. Answers \"\" once it is read; the image, when it changed and the JID is shown, follows as <Update>.",
-          "since": "1.3.0-rc2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
-          },
-          "reply": "string"
-        },
-        "visible": {
-          "kind": "notify",
-          "doc": "The host shows this JID's cover (a profile page): fetch it when it changed and emit <Update>; every mark re-emits <Update> for what the cache holds. Our own account's cover is always fetched.",
-          "since": "1.3.0-rc2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
-          }
-        }
-      },
-      "events": {
-        "Update": {
-          "doc": "A JID's cover changed: its image is stored under hash, or hash is empty when the cover was removed.",
-          "since": "1.3.0-rc2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "hash": {"type": "string"},
-            "jid": {"type": "jid"}
           }
         }
       }
@@ -8153,6 +7889,17 @@
             "responses": {"type": "list<string>", "required": false, "doc": "Since 1.3.0 (XEP-0439). The replies the message offers from now on, as `send` takes them; an empty list takes them away, and not given they are kept, as `actions`."}
           },
           "reply": "string"
+        },
+        "fetch": {
+          "kind": "request",
+          "doc": "Look a message up in a chat's archive by its id (XEP-0313 `ids`, or paging around it where the archive takes no ids field) and store it as a fetched island: what a host resolving a pinned message not stored here asks (the pins are the host's since 1.3.0, the sync store). In a room only the room's stanza-id finds it; a room we are neither in nor have bookmarked, and a secret chat, are not asked. Answers true once a message under that id is stored, false when the archive has none.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The message's stanza-id (or, in a 1:1 chat, its origin-id or our own id)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat (a bare JID, or room@service?join)."}
+          },
+          "reply": "bool"
         },
         "forward": {
           "kind": "request",
@@ -11969,116 +11716,6 @@
         }
       }
     },
-    "profilestyle": {
-      "doc": "Profile styles: the look a person gives their profile beside the avatar and the cover -- a background, a wallpaper and an accent -- published over PEP for everyone (https://ns.another.im/profile-style/0, docs/protocol/profile-style-0.md); our own (publish, clear, withdraw) and the cache of everyone else's. Since 1.3.0-rc7 this is only the optional public copy of the account's accent and background, which live sealed in chatstyle-0's account default; a host publishes it while that default's `publish` flag is on and withdraws it when the flag goes off. libtacky never publishes one by itself. The private access is deprecated (still read).",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/profilestyle.tcl"],
-      "methods": {
-        "clear": {
-          "kind": "request",
-          "doc": "Remove our style: publish an empty one (the defaults) and drop our local copy. Answers \"\" once the server has it.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "string"
-        },
-        "get": {
-          "kind": "request",
-          "doc": "The stored style of a JID; empty when it has none, or none is known yet.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
-          },
-          "reply": "ProfileStyle"
-        },
-        "invisible": {
-          "kind": "notify",
-          "doc": "The host no longer shows this JID's profile.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
-          }
-        },
-        "publish": {
-          "kind": "request",
-          "doc": "Publish our style; what is not given stays as it was. A new wallpaper is sent as given (cropping, scaling and encoding are the host's), at most 128 KiB (131,072 bytes), else refused before anything is sent (errorcode {TACKY PROFILESTYLE TOO_LARGE}). private keeps the style and wallpaper to the account's own devices (access model whitelist; a server without publish-options refuses it); going private from public first publishes an empty style so contacts drop theirs. Answers \"\" once the server has it all; <Update> follows for our own JID. Since 1.3.0-rc7 a wallpaper taken away (`wallpaper` empty) takes its bytes off the server too: after the style, an owner delete of the data node (https://ns.another.im/profile-style/0#wallpaper; item-not-found counts as done). A refusal is told as <Failed> as well.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "accent": {"type": "string", "required": false, "doc": "#rgb, #rrggbb or auto; empty for none."},
-            "access": {"type": "string", "required": false, "doc": "public (everyone, the default) or private (only our devices; deprecated since 1.3.0-rc7: the account's look syncs sealed in chatstyle-0, and a host withdraws a private style)."},
-            "background": {"type": "string", "required": false, "doc": "Since 1.3.0-rc7. pattern, plain, image or none; empty drops it. image needs a wallpaper (given or kept), else refused (errorcode {TACKY PROFILESTYLE BACKGROUND}); a wallpaper removed takes an image background with it."},
-            "height": {"type": "int", "required": false, "doc": "The wallpaper's height in pixels."},
-            "type": {"type": "string", "required": false, "doc": "The wallpaper's MIME type (image/jpeg by default): image/png, image/jpeg, image/webp or image/gif, anything else refused (since 1.3.0-rc7; any image/* before)."},
-            "wallpaper": {"type": "base64", "required": false, "doc": "New wallpaper bytes; empty removes the wallpaper."},
-            "width": {"type": "int", "required": false, "doc": "The wallpaper's width in pixels."}
-          },
-          "reply": "string"
-        },
-        "refresh": {
-          "kind": "request",
-          "doc": "Read a JID's style node again, past the cache (a node we may not read -- item-not-found, forbidden, not-authorized, not-allowed -- is no style). Answers \"\" once it is read. With our own JID it says whether our style is still on the server, and at which access (`get`; {} when none is there).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
-          },
-          "reply": "string"
-        },
-        "visible": {
-          "kind": "notify",
-          "doc": "The host shows this JID's profile: fetch its wallpaper when it changed and emit <Update>. Our own account's is always fetched.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
-          }
-        },
-        "wallpaper": {
-          "kind": "request",
-          "doc": "The wallpaper bytes stored under a hash; empty when none is.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "hash": {"type": "string", "required": true, "doc": "The image's SHA-1, from `get`."}
-          },
-          "reply": "base64"
-        },
-        "withdraw": {
-          "kind": "request",
-          "doc": "Take our public style off the server (the host's \"Publish appearance\" switch turned off): empty a public style (or one not known) with a publish without publish-options, so contacts told of the old one drop it while the node keeps its access model (a private style is not emptied, and its node is never opened for this), then delete the wallpaper's data node (https://ns.another.im/profile-style/0#wallpaper) and the style node with XEP-0060 owner deletes on our own PEP service (item-not-found counts as done). Our local copy is forgotten. Answers \"\" once both are gone; <Update> follows for our own JID. A refusal is told as <Failed> as well.",
-          "since": "1.3.0-rc7",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "string"
-        }
-      },
-      "events": {
-        "Failed": {
-          "doc": "Since 1.3.0-rc7: a `publish` or `withdraw` of ours was refused by the server, or cut off (no answer, the stream gone); its -onerror hears the same words. Nothing is sent again by libtacky: what is on the server is what the last answered call left, and `refresh` with our own JID reads it back (`get` for our own JID is then {} when no style is there).",
-          "since": "1.3.0-rc7",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "condition": {"type": "string", "required": true, "doc": "The RFC 6120 condition (remote-server-timeout for no answer)."},
-            "error": {"type": "string", "required": true, "doc": "The refusal in words."},
-            "jid": {"type": "jid", "doc": "Our own bare JID."},
-            "op": {"type": "string", "required": true, "doc": "publish or withdraw."}
-          }
-        },
-        "Update": {
-          "doc": "A JID's style changed, or its wallpaper came in: `get` says what it is now.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid"}
-          }
-        }
-      }
-    },
     "pte_seal": {
       "doc": "Since v1.0.0-alpha5, as urn:libtacky:sealed:1 (https://ns.another.im/sealed/1 since v1.0.0-alpha7; this module of its own since 1.0.0-beta9, the seal chatsync's before). Our own XEP-0477 (PTE) mechanism, https://ns.another.im/sealed/1, for one account (pte_seal.tcl): the seal every private node of the account is encrypted under, and the account's synced lists. An item is a content key sealed to each own device's seal key (published, signed by the device's OMEMO identity, on https://ns.another.im/drafts-keys/0) and the whole signed by the publishing device's OMEMO identity, bound to the node, the item id and its stamp; it is read only when published by this account, signed by a device of ours OMEMO would encrypt to, and opened with this device's key, so the server can neither read an item nor plant one. A device of ours that publishes its key later (or becomes one OMEMO encrypts to) has every item already on the account's nodes sealed again to it, with the stamp it had, by a device of ours that can read it. A device without an OMEMO identity seals nothing. The synced lists are one item, `current`, the whole list each time, stamped with the list's own time: read when the session is ready and on every PEP event, a newer one replacing the list here whole (merged per device for the trust decisions) without being published back, an older or equal one ignored, and the list here published when the node holds nothing, something older or nothing readable. The lists: the chat list's pinned chats (https://ns.another.im/chatpins/0, `chatlist pin`; closed chats are not synced, pins made before the sync go up when the node is empty and give way to a list already there); the installation's custom tags (https://ns.another.im/tags/0, `tags`), on every account's node; the per-chat OMEMO choice (https://ns.another.im/omemo-chats/0, `<chats xmlns='https://ns.another.im/omemo-chats/0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat; omemo set_enabled and set_mode, told as <Enabled>, <ChatState> and a room's <RoomStatus>); and the user's OMEMO trust decisions (https://ns.another.im/omemo-trust/0, `<decisions xmlns='https://ns.another.im/omemo-trust/0'><device jid='J' id='D' fp='F' state='S' ts='T'/>...</decisions>`, each bound to the fingerprint of the key it was about: `trusted` after checking it, `untrusted`, `undecided`, or a new key `accepted`; one applies here only to the same key, once this device has itself pinned it or, for `accepted`, seen it claimed; a synced `trusted` counts as verified here; blind trust is never synced as trust, though since 1.2.5 a verified key moved to blind trust goes as `undecided` with `blind='1'`, which leaves a device trusted elsewhere trusted but no longer verified; told as <TrustChanged> and <TrustList>). The lists are read only when signed by this device or one of ours the user verified (one blind trust alone would encrypt to may be the server's; the pinned chats and tags since 1.1.0-beta1, the two OMEMO lists from the start), so the server cannot switch encryption off, replay an old choice or decide a key. Before 1.0.0-beta9 each list had a module of its own (chatpinsync, tagsync, autofetchsync, omemochatsync, omemotrustsync) and the seal was chatsync's; the nodes and their items are unchanged. The auto-download hosts list (https://ns.another.im/autofetch/0, the `autofetch` module) is gone since 1.1.5: its node is neither read nor written, an item left there is ignored. No methods: `chatlist`, `tags` and `omemo` are the faces hosts call.",
       "scope": "account",
@@ -13795,87 +13432,6 @@
         }
       }
     },
-    "tags": {
-      "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The chat list's tags (like folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node https://ns.another.im/tags/0, sealed to the account's own devices and signed as drafts are (pte_seal), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
-      "scope": "process",
-      "tcl": ["tacky/xmpp/modules/tags.tcl"],
-      "methods": {
-        "active": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The active tag's id (`all` until one is chosen). This device's choice, kept in the installation's settings, not synced.",
-          "since": "1.0.0-beta2",
-          "args": {},
-          "reply": "string"
-        },
-        "list": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made or as `order` put them.",
-          "since": "1.0.0-beta2",
-          "args": {},
-          "reply": "list<Tag>"
-        },
-        "match": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The chats one tag shows, over every account's chat list (`chatlist get`) or one account's: the rows whose fields satisfy every filter the tag has. A host that holds the rows applies the same rule itself; this is the reference and what a host without the rows asks.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": false, "doc": "One account's chats only; absent for every account that is signed in."},
-            "id": {"type": "string", "required": true, "doc": "The tag's id."}
-          },
-          "reply": "list<TagMatch>",
-          "notes": "Fails on an id that is no tag."
-        },
-        "order": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Put the custom tags in a new order: the ids given first, in that order, every custom tag left out after them as it was; the built-ins stay first. Synced as any change and told as `<Changed>` when the order moved. Refused for a built-in or an id that is no custom tag.",
-          "since": "1.2.0",
-          "args": {
-            "ids": {"type": "list<string>", "required": true, "doc": "Custom tag ids in their new order."}
-          },
-          "reply": "list<Tag>"
-        },
-        "remove": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. A workspace an older version made by itself (TagFilter.auto `account` or `room`) removed is remembered as deleted (synced as `<gone/>` beside the tags), `gone` false too since 1.3.0-rc7, so an older device does not make it again.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "gone": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc1; since 1.3.0-rc7 it changes nothing (no workspace is made by itself any more) and is kept for older hosts."},
-            "id": {"type": "string", "required": true, "doc": "The tag's id."}
-          },
-          "reply": "string"
-        },
-        "select": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Make a tag the active one on this device; `<Changed>` says so. Fails on an id that is no tag.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "id": {"type": "string", "required": true, "doc": "The tag's id."}
-          },
-          "reply": "string"
-        },
-        "set": {
-          "kind": "request",
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. Make a custom tag (no id) or change one (its id): its name and its filters, whole. A built-in id is refused, as is an empty name, a `kind` other than `chat` or `muc`, a non-boolean `unread` or `muted`, and a filter key this version does not know.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "filter": {"type": "dict", "required": true, "doc": "The TagFilter, whole; {} for no filter at all."},
-            "id": {"type": "string", "required": false, "doc": "The tag to change; absent to make one."},
-            "name": {"type": "string", "required": true, "doc": "The tag's name, trimmed, not empty."}
-          },
-          "reply": "Tag"
-        }
-      },
-      "events": {
-        "Changed": {
-          "doc": "Deprecated since 1.3.0-rc1, use workspaces (module `workspaces`, the same list and verbs); kept working for older hosts. The tags or the active one changed, here or on another device: the whole list and the active id, so a host redraws its tabs from the event alone.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "active": {"type": "string", "required": true, "doc": "The active tag's id."},
-            "tags": {"type": "list<Tag>", "required": true, "doc": "Every tag, as `tags list` answers."}
-          }
-        }
-      }
-    },
     "transfer": {
       "doc": "The backend's HTTP transfer object; hosts answer its `file <Transfer>` through `file transfer_progress/transfer_done`.",
       "scope": "process",
@@ -14296,158 +13852,6 @@
             "app_id": {"type": "string", "required": true, "doc": "The instance."},
             "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, or room?join."},
             "serial": {"type": "int", "required": true, "doc": "The new update's serial."}
-          }
-        }
-      }
-    },
-    "workspaces": {
-      "doc": "The workspaces (since 1.3.0-rc1; the successor of the deprecated `tags`, the same synced list behind both): the views a host draws as a rail, each a named set of rules with a symbol, a colour and a notification setting (TagFilter), one per account and per MUX room made by `ensure`, the user's own made by `set`. The three built-ins (`all`, `unread`, `groupchats`) are listed for older hosts. The list belongs to the installation and is synced to the user's other devices through every account's private PEP node https://ns.another.im/tags/0, sealed and signed (pte_seal), newest list winning; the active one is this device's. Each workspace has its own pinned chats in its own order (`pin`, `unpin`, `move`, TagFilter.pins; this module's alone). Every other verb answers as `tags`' of the same name; `<Changed>` is told with every `tags <Changed>`.",
-      "scope": "process",
-      "tcl": ["tacky/xmpp/modules/tags.tcl"],
-      "methods": {
-        "active": {
-          "kind": "request",
-          "doc": "The active tag's id (`all` until one is chosen). This device's choice, kept in the installation's settings, not synced.",
-          "since": "1.3.0-rc1",
-          "args": {},
-          "reply": "string"
-        },
-        "enabled": {
-          "kind": "request",
-          "doc": "The Workspaces switch, the user's one choice whether workspaces are used at all: off, a host shows one list with every chat and no workspace UI (no rail, no workspace in its menus, no editor); the workspaces stay in the list and come back when it is turned on. With `on`, set for every device: synced beside the tags as `<switch/>` (newest choice wins), told as `<Changed>`. Until a device sets it, it reads on while the list has a workspace the user made with a colour or a symbol (not Default, not one an older version made by itself, whether `migrate` kept it or not; a 1.3 host's editor gives every workspace a colour, a tag of a version before 1.3.0-rc1, 0.8's, has neither), off otherwise (a new installation and an upgrade from 0.8: off); the user's removal of the last such workspace while it reads on sets it on. Answers the switch as it reads.",
-          "since": "1.3.0-rc7",
-          "args": {
-            "on": {"type": "bool", "required": false, "doc": "Turn workspaces on or off, on every device."}
-          },
-          "reply": "bool"
-        },
-        "list": {
-          "kind": "request",
-          "doc": "Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made or as `order` put them.",
-          "since": "1.3.0-rc1",
-          "args": {},
-          "reply": "list<Tag>"
-        },
-        "match": {
-          "kind": "request",
-          "doc": "The chats one tag shows, over every account's chat list (`chatlist get`) or one account's: the rows whose fields satisfy every filter the tag has. A host that holds the rows applies the same rule itself; this is the reference and what a host without the rows asks.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "acc": {"type": "jid", "required": false, "doc": "One account's chats only; absent for every account that is signed in."},
-            "id": {"type": "string", "required": true, "doc": "The tag's id."}
-          },
-          "reply": "list<TagMatch>",
-          "notes": "Fails on an id that is no tag."
-        },
-        "migrate": {
-          "kind": "request",
-          "doc": "The workspaces a version before 1.3.0-rc7 made by itself (TagFilter.auto `account <acc>` or `room <acc> <room>`; this version makes none), as the host judged them: those in `remove`, which the user never changed, go; those in `keep` become ordinary workspaces (`auto` dropped, the account and a room's own chat written out, so each shows what it showed). One in `remove` that carries anything beyond its auto key, its one account and a room's chats is kept instead. Both are remembered as deleted (synced as `<gone/>`), so an older device does not make them again; an older device's stale copy of a kept one does not take it away. Ids that are no such workspace are passed over; one named in neither stays as it is. The one in front, removed, gives way to Default. Idempotent: a host calls it whenever the list has such workspaces it can judge.",
-          "since": "1.3.0-rc7",
-          "args": {
-            "keep": {"type": "list<string>", "required": false, "doc": "Ids of those the user changed (or the host keeps)."},
-            "remove": {"type": "list<string>", "required": false, "doc": "Ids of those the user never changed."}
-          },
-          "reply": "WorkspacesMigrated"
-        },
-        "move": {
-          "kind": "request",
-          "doc": "Move a chat pinned in one workspace to another place among its pins, the others shifting (the list's drag). Refused for a chat not pinned there.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The chat's account."},
-            "id": {"type": "string", "required": true, "doc": "The workspace's id (a custom tag)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat JID as the chat list keys it (ChatEntry.jid)."},
-            "place": {"type": "int", "required": true, "doc": "The 1-based place among the workspace's pins; before the first is the first, past the foot the foot."}
-          },
-          "reply": "list<TagMatch>",
-          "notes": "Answers the workspace's pins after the change."
-        },
-        "order": {
-          "kind": "request",
-          "doc": "Put the custom tags in a new order: the ids given first, in that order, every custom tag left out after them as it was; the built-ins stay first. Synced as any change and told as `<Changed>` when the order moved. Refused for a built-in or an id that is no custom tag.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "ids": {"type": "list<string>", "required": true, "doc": "Custom tag ids in their new order."}
-          },
-          "reply": "list<Tag>"
-        },
-        "pin": {
-          "kind": "request",
-          "doc": "Pin a chat in one workspace, at the foot of its pins; a chat pinned there already stays where it is. The workspace's pins are its own (TagFilter.pins): a workspace that has none yet takes the account lists' pins of the chats it shows first, so the pins of before stay. The account lists (`chatlist pin`) are not touched. Synced with the list and told as `<Changed>`; a pin that changes nothing writes nothing. Refused for a built-in or an id that is no tag, and for a JID that is no chat JID.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The chat's account."},
-            "id": {"type": "string", "required": true, "doc": "The workspace's id (a custom tag)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat JID as the chat list keys it (ChatEntry.jid)."}
-          },
-          "reply": "list<TagMatch>",
-          "notes": "Answers the workspace's pins after the change."
-        },
-        "remove": {
-          "kind": "request",
-          "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in. A workspace an older version made by itself (TagFilter.auto `account` or `room`) removed is remembered as deleted (synced as `<gone/>` beside the tags), `gone` false too since 1.3.0-rc7, so an older device does not make it again.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "gone": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc1; since 1.3.0-rc7 it changes nothing (no workspace is made by itself any more) and is kept for older hosts."},
-            "id": {"type": "string", "required": true, "doc": "The tag's id."}
-          },
-          "reply": "string"
-        },
-        "select": {
-          "kind": "request",
-          "doc": "Make a tag the active one on this device; `<Changed>` says so. Fails on an id that is no tag.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "id": {"type": "string", "required": true, "doc": "The tag's id."}
-          },
-          "reply": "string"
-        },
-        "set": {
-          "kind": "request",
-          "doc": "Make a custom tag (no id) or change one (its id): its name and its filters, whole. A built-in id is refused, as is an empty name, a `kind` other than `chat` or `muc`, a non-boolean `unread` or `muted`, and a filter key this version does not know.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "filter": {"type": "dict", "required": true, "doc": "The TagFilter, whole; {} for no filter at all."},
-            "id": {"type": "string", "required": false, "doc": "The tag to change; absent to make one."},
-            "name": {"type": "string", "required": true, "doc": "The tag's name, trimmed, not empty."}
-          },
-          "reply": "Tag"
-        },
-        "sweep": {
-          "kind": "request",
-          "doc": "Remove every workspace that shows no chat, as libtacky does by itself soon after a chat stops being one of the list's (its row gone, the chat closed, a room left, destroyed or a ban, its every channel for a MUX room) and after an account is removed here; a host calls it once at its start, after the first chat list. A room counts while we are in it, on our way in, set to join, invited, a member or subscribed; any other row unless closed. Kept: Default; a workspace that may show a chat of an account this device cannot read now, or names by hand a chat this device has no row for (another device's account) unless this session saw it go; one whose rules may take a chat yet (a selector, a roster group one of its accounts still has, a MUX room's headings while the room is one of the list's, every chat of accounts still here); one changed in the last 24 hours that never had a chat as far as this device knows. Removed as any removal and synced (a workspace an older version made by itself as deleted, as `remove` does); the one in front gives way to Default. Tells `<Swept>` when it removed one.",
-          "since": "1.3.0-rc7",
-          "args": {},
-          "reply": "list<WorkspaceGone>",
-          "notes": "Answers the workspaces removed, [] for none."
-        },
-        "unpin": {
-          "kind": "request",
-          "doc": "Take a chat's pin off in one workspace, as `pin` puts it there; a chat not pinned there is no change.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The chat's account."},
-            "id": {"type": "string", "required": true, "doc": "The workspace's id (a custom tag)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat JID as the chat list keys it (ChatEntry.jid)."}
-          },
-          "reply": "list<TagMatch>",
-          "notes": "Answers the workspace's pins after the change."
-        }
-      },
-      "events": {
-        "Changed": {
-          "doc": "The tags or the active one changed, here or on another device: the whole list and the active id, so a host redraws its tabs from the event alone.",
-          "since": "1.3.0-rc1",
-          "args": {
-            "active": {"type": "string", "required": true, "doc": "The active tag's id."},
-            "tags": {"type": "list<Tag>", "required": true, "doc": "Every tag, as `tags list` answers."}
-          }
-        },
-        "Swept": {
-          "doc": "Empty workspaces were removed by this device's sweep (`sweep`, or one libtacky ran by itself after a chat or an account went), told on this device alone: another device sees the removal as `<Changed>`. A host may say so once, naming them.",
-          "since": "1.3.0-rc7",
-          "args": {
-            "removed": {"type": "list<WorkspaceGone>", "required": true, "doc": "The workspaces removed, in the list's order."}
           }
         }
       }

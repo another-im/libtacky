@@ -260,11 +260,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         bookmark    {autojoin bool pinned bool listed list groups list}
         sticker_pack {restricted bool held bool stickers {list sticker}}
         sticker     {size int width int height int suggest list}
-        pinned_message {at int timestamp int}
         chat_style  {dim double blur double publish bool image chat_style_image}
         chat_style_image {size int width int height int encrypted bool}
         shared_pin  {own bool at int timestamp int}
-        tag         {builtin bool filter tag_filter}
         tag_filter  {accounts list chats list exclude list groups list muted bool unread bool bot bool channel bool chat_accounts {map list} exclude_accounts {map list} skip_accounts list types list skip_types list domains list skip_domains list pins {list {dict {}}} room_categories {list {dict {categories list}}}}
         tag_match   {}
         space       {rooms list subnodes list}
@@ -280,13 +278,17 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style requires list quiet bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool requires list quiet bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
         avatar_meta {bytes int width int height int}
-        cover_meta  {bytes int width int height int}
-        profile_style {wallpaper {dict {bytes int width int height int}}}
+        sync_entry  {exists bool deleted bool ts int dev int}
+        sync_page   {entries {list sync_entry} more bool}
+        sync_status {entries int bytes int max_entries int max_bytes int pending int migrated bool}
+        shared_blob {bytes int cached bool}
+        shared_item {exists bool ts int blobs {list shared_blob}}
+        shared_audience {groups list members list}
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int expires int}
         activity    {received int expires int}
@@ -425,29 +427,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         matrix/verify_user      matrix_sas
         matrix/own_keys         {dict {cross_signing_ready bool}}
         matrix/backup_status    {dict {enabled bool backed_up int total int key_held bool}}
-        chats/pin_message       {list pinned_message}
-        chats/unpin_message     {list pinned_message}
-        chats/pinned_messages   {list pinned_message}
-        chats/set_style         chat_style
-        chats/style             chat_style
-        chats/styles            {list chat_style}
         chats/pin_shared        {list shared_pin}
         chats/unpin_shared      {list shared_pin}
         chats/shared_pins       {list shared_pin}
-        tags/list               {list tag}
-        tags/set                tag
-        tags/order              {list tag}
-        tags/match              {list tag_match}
-        workspaces/list         {list tag}
-        workspaces/set          tag
-        workspaces/order        {list tag}
-        workspaces/match        {list tag_match}
-        workspaces/enabled      bool
-        workspaces/migrate      {dict {removed list kept list}}
-        workspaces/sweep        {list {dict {}}}
-        workspaces/pin          {list tag_match}
-        workspaces/unpin        {list tag_match}
-        workspaces/move         {list tag_match}
         spaces/list             {list space}
         spaces/browse           {list space}
         mux/services           {list mux_service}
@@ -527,7 +509,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         setting/ignore_certificate_errors int
         setting/untrust_certificate string
         chats/latest            list
-        chats/drafts            {map {dict {ts int}}}
         chats/looking           bool
         presence/get            presence
         presence/is_online      bool
@@ -564,11 +545,21 @@ tacky::type ::tacky::core::wire::jsonify_type {
         register/form           form
         avatar/metadata         avatar_meta
         avatar/data             base64
+        sync/set                sync_entry
+        sync/get                sync_entry
+        sync/delete             sync_entry
+        sync/list               sync_page
+        sync/status             sync_status
+        shared/put_blob         shared_blob
+        shared/publish          shared_item
+        shared/get              shared_item
+        shared/list             {list shared_item}
+        shared/refresh          {list shared_item}
+        shared/blob             base64
+        shared/audience         shared_audience
+        shared/set_audience     shared_audience
+        message/fetch           bool
         avatar/inject           string
-        cover/metadata          cover_meta
-        cover/data              base64
-        profilestyle/get        profile_style
-        profilestyle/wallpaper  base64
         nick/get                string
         mood/get                mood
         mood/list               {list mood}
@@ -796,8 +787,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         microblog/<Post>        {dict {post microblog_post}}
         microblog/<Comment>     {dict {comment microblog_post}}
         microblog/<Attachments> {dict {attachment microblog_attachment}}
-        chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
-        chats/<ChatStyles>      {dict {styles {list chat_style}}}
         chats/<SharedPins>      {dict {pins {list shared_pin}}}
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
@@ -808,17 +797,16 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/<AudioLevels> {dict {self double levels {list {dict {level double}}}}}
         groupcall/<ScreenShare> {dict {enabled bool self bool}}
         groupcall/<StreamWatch> {dict {watching bool}}
-        tags/<Changed>          {dict {tags {list tag}}}
-        workspaces/<Changed>    {dict {tags {list tag}}}
-        workspaces/<Swept>      {dict {removed {list {dict {}}}}}
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool e2ee bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
+        sync/<Changed>          {dict {deleted bool ts int remote bool}}
+        sync/<Migrated>         {dict {moved int deleted list left list}}
+        shared/<Update>         {dict {deleted bool item shared_item}}
     } \
     -argschemas {
         avatar/publish          {data base64 png base64}
         avatar/inject           {data base64}
-        cover/publish           {data base64}
-        profilestyle/publish    {wallpaper base64}
+        shared/put_blob         {data base64}
         storage/unlock          {key base64 deviceKey base64 mainKey base64 mainDeviceKey base64}
         storage/set_pin         {deviceKey base64 mainDeviceKey base64}
         storage/set_device_key  {key base64 mainKey base64}
