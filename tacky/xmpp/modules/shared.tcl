@@ -447,12 +447,34 @@ tacky::type tacky_shared {
         }
         set h [Hex $data]
         set item [j item -id $h { j data -ns $NS_DATA -body [binary encode base64 $data] }]
-        $client pubsub publishItem [DataNode $aud] $item [Fields $aud] \
-            [mymethod OnBlobPublished $aud $h $data $type $command $onerror]
+        $self Probe $aud [DataNode $aud] [mymethod PublishProbed [DataNode $aud] $item [Fields $aud] \
+            [mymethod OnBlobPublished $aud $h $data $type $command $onerror]]
         return
     }
 
-    method OnBlobPublished {aud h data type command onerror stanza} {
+    # The publish once Probe answered: {*}$done $made $stanza.
+    method PublishProbed {node item fields done made} {
+        $client pubsub publishItem $node $item $fields [linsert $done end $made]
+    }
+
+    # {*}$cmd 1 when our node $node of a roster or whitelist audience is not
+    # there (the publish that follows makes it), 0 otherwise: only a node
+    # made here is given the audience's readers after the publish. The
+    # readers are this device's (module state, not synced), so a node there
+    # already keeps the ones it has: another device's change of them is not
+    # undone (a member removed there added back). A read that fails counts
+    # as there: the node then has no readers but us, never more.
+    method Probe {aud node cmd} {
+        if {$aud ni {roster whitelist}} { {*}$cmd 0; return }
+        $client iq request -type get -to [$self Own] \
+            -payload [j query -ns http://jabber.org/protocol/disco#info -node $node] \
+            -command [list apply {{cmd stanza} {
+                {*}$cmd [expr {[xsearch $stanza -get @type] eq "error"
+                    && [::xmpp::client::pte_seal::errorCondition $stanza] eq "item-not-found"}]
+            }} $cmd]
+    }
+
+    method OnBlobPublished {aud h data type command onerror made stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [Condition $stanza]
             set code [expr {[$self Unsupported $cond] ? {TACKY SHARED UNSUPPORTED} : [list TACKY SHARED $cond]}]
@@ -460,7 +482,7 @@ tacky::type tacky_shared {
             return
         }
         $self PutBytes $h $data
-        $self AudienceAfterPublish $aud [DataNode $aud]
+        if {$made} { $self AudienceAfterPublish $aud [DataNode $aud] }
         set types [$self Meta types]
         dict set types $h $type
         $self PutMeta types $types
@@ -520,8 +542,8 @@ tacky::type tacky_shared {
                 }
             }
         }]
-        $client pubsub publishItem [Node $aud] $xml [Fields $aud] \
-            [mymethod OnPublished $key $item $command $onerror]
+        $self Probe $aud [Node $aud] [mymethod PublishProbed [Node $aud] $xml [Fields $aud] \
+            [mymethod OnPublished $key $item $command $onerror]]
         return
     }
 
@@ -529,7 +551,7 @@ tacky::type tacky_shared {
         dict getdef [$self Meta types] $h application/octet-stream
     }
 
-    method OnPublished {key item command onerror stanza} {
+    method OnPublished {key item command onerror made stanza} {
         set own [$self Own]
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [Condition $stanza]
@@ -538,7 +560,7 @@ tacky::type tacky_shared {
             return
         }
         set aud [dict get $item audience]
-        $self AudienceAfterPublish $aud [Node $aud]
+        if {$made} { $self AudienceAfterPublish $aud [Node $aud] }
         set cur [$self Item $own $key]
         $self PutItem $own $key $item
         $self Tell $own $key $item
@@ -658,8 +680,8 @@ tacky::type tacky_shared {
     }
 
     # The audience's readers set on $node, {*}$done with "" or the error. A
-    # node not there yet is no error: its first publish applies them
-    # (OnPublished, OnBlobPublished).
+    # node not there yet is no error: the publish that makes it applies them
+    # (OnPublished, OnBlobPublished); a later publish never does.
     method ApplyAudience {aud node before done} {
         set own [$self Own]
         set a [dict getdef [$self Meta audiences] $aud {}]
@@ -698,8 +720,8 @@ tacky::type tacky_shared {
         if {$command ne ""} { {*}$command [$self audience -audience $aud] }
     }
 
-    # After a publish to a roster or whitelist node: its readers set on it
-    # (a node the publish made has none yet).
+    # After a publish that made a roster or whitelist node: its readers set
+    # on it (a node the publish made has none yet; Probe).
     method AudienceAfterPublish {aud node} {
         if {$aud ni {roster whitelist}} return
         $self ApplyAudience $aud $node {} [mymethod AudienceApplied $node]

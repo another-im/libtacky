@@ -183,6 +183,12 @@ Rules:
   `precondition-not-met` the node is configured and the publish sent again,
   never bare. A server that refuses an audience (`roster` or `whitelist`
   where its PEP lacks them) answers `TACKY SHARED UNSUPPORTED`.
+- The readers of `roster` (its groups) and `whitelist` (its members) are
+  set on the node when the host chooses them (`shared set_audience`), and
+  after the publish that makes the node (a disco#info on it answered
+  `item-not-found` before), never by a later publish: they are kept per
+  device, so a device with an older choice would otherwise undo another
+  device's (a member removed there added back).
 - Reading: events are taken from a roster contact's or our own bare JID
   only. A contact's bytes are fetched only while the host shows the
   contact (`shared visible`), ours always; bytes whose SHA-256 is not the
@@ -250,31 +256,70 @@ The move writes these values; afterwards they are the hosts' to keep.
   its blob; audience `open` for an old public style, `whitelist` (the
   account alone) for an old private one. Shared `cover`: `{"image": hash,
   "width", "height"}` with its blob; audience `open` or `presence` as the
-  old cover's node had it. Hashes are SHA-256 (hex).
+  old cover's node had it (the profile's visibility: `open` for basic or
+  public). Hashes are SHA-256 (hex). Each is published only when the
+  account has no item under its key yet, and never without its image: an
+  image whose bytes are not on this device nor on the old data node, or
+  are over a shared item's 73728 bytes, leaves the item unpublished and
+  its old nodes in place (named in `<Migrated>`'s `unmoved`), for the host
+  to publish one that fits.
 
 Each entry is stamped with the old item's own stamp, so two devices
 moving the same data write the same entries, and a newer edit already in
-the store wins.
+the store wins. The pins, the chat styles and the publish flag were whole
+lists: one is taken only when newer than the newest a move already took
+(`tacky`/`migrate-lists`, their stamps), and a chat an older list put that
+the newer one lacks gets a tombstone at the newer list's stamp. A draft
+cleared on this device after its newest copy (or an empty newest) is a
+tombstone too. A secret chat's draft, pins and style (an OTR chat, an
+MTProto secret chat, under either of its JID shapes) never move: they were
+the device's alone and stay in its settings.
 
 ### 7.3 Procedure
 
-Per account, on the first `<Ready>` once the store's own read settled,
+Per device, once (a mark in the device's own state, never synced), in any
+settled state of the store, `local` too (no OMEMO identity, no private
+PEP): this device's legacy copies (the settings the old modules kept:
+drafts, pins, chat styles, the publish flag, the tags list) are written
+into the store under their own stamps by §7.2's rules. Nothing is read
+from or deleted on the server; the store publishes them when it can.
+
+Per account, on the first settle once the store's own read is `ready`,
 unless the store holds `tacky`/`migrated` (another device did it):
 
 1. Read each old node (both names). Open each item with the mechanism it
    was sealed under (`https://ns.another.im/sealed/1`, or
    `urn:tacky:sealed:1` for a 1.2 item: the same seal key, its own
-   associated data). Also take this device's own legacy copies (settings
-   the old modules kept), which need no server.
-2. Write the entries (§7.2) and publish; publish the shared items.
+   associated data). Also take this device's own legacy copies, as above.
+2. Write the entries (§7.2) and publish; publish the shared items the
+   account has none of yet (our own items read afresh first).
 3. Read the store back from the server and check every moved entry is
-   there at its stamp or newer, and each shared item exists.
-4. Only then delete each old node (XEP-0060 §8.4) whose items all opened
-   here or which was empty. A node with an item this device could not
-   open (sealed before it existed, to devices it cannot reach) is left
-   for a device that can; the marker is written only when nothing is
-   left.
-5. Write `tacky`/`migrated` `{"v":1}`.
+   there at its stamp or newer, and each shared item exists. Waited for
+   past the store's grace for a bucket not readable here (§4), so the
+   move does not give up each session while one is.
+4. Only then delete each old node (XEP-0060 §8.4) whose items were all
+   taken here or which was empty. A node is left:
+   - to be tried again: an item another device of ours may open (not
+     sealed to this one, or signed by a device of ours whose key is not
+     in yet), an entry the store refused, a shared item not there, a kept
+     list's 1.3 node still empty, a read or a delete that failed;
+   - for good, never deleted: an item nobody can open or parse (signed by
+     a device no longer in our device list, not sealed, not XML of its
+     kind).
+5. Write `tacky`/`migrated` `{"v":1}` whatever was left, and the nodes to
+   try again as `tacky`/`migrate-left` (a JSON array of node names), then
+   `<Migrated>`.
+
+A later session (once per stream) reads only the nodes `migrate-left`
+names: what opens now is moved (its entries only: no device copies, no
+shared item published), and the node deleted by step 4's rule; a profile
+node goes once the account has the shared item, whoever published it.
+`migrate-left` is rewritten with what is still left, a tombstone once
+empty; `<Migrated>` is told only when something moved or was deleted.
+
+`sync status`'s `migrated` is this device's: its own copies moved, and
+the account's move done (the marker, nodes left or not) or the store
+`local`. Until then a host holds its writes to the moved keys.
 
 Safe to run on two devices at once: both write the same stamped entries;
 a delete answered `item-not-found` counts as done; a node already deleted

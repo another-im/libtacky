@@ -799,7 +799,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool e2ee bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
         sync/<Changed>          {dict {deleted bool ts int remote bool}}
-        sync/<Migrated>         {dict {moved int deleted list left list}}
+        sync/<Migrated>         {dict {moved int deleted list left list unmoved list}}
         shared/<Update>         {dict {deleted bool item shared_item}}
     } \
     -argschemas {

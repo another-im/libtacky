@@ -2794,7 +2794,7 @@
         "entries": {"type": "int", "required": true, "doc": "Entries held, tombstones included."},
         "max_bytes": {"type": "int", "doc": "The account's limit of bytes (1 MiB)."},
         "max_entries": {"type": "int", "doc": "The account's limit of entries (4096)."},
-        "migrated": {"type": "bool", "doc": "The one-time move of the older feature nodes is done for this account (docs/protocol/sync-0.md section 7)."},
+        "migrated": {"type": "bool", "doc": "This device's one-time move of the older data is complete (docs/protocol/sync-0.md section 7): its own copies (drafts, pins, chat styles, the tags list) are in the store, and the account's old nodes were moved (by any device; nodes still left to delete do not count) or the store never reaches the server (`state` `local`: no OMEMO identity, no private PEP). False while offline before the account's move or during it: a host holds its writes to the moved keys until it is true (`<Migrated>` tells when). Always true for an anonymous session. Since 1.3.0."},
         "pending": {"type": "int", "doc": "Buckets changed here and not yet on the server."},
         "state": {"type": "string", "required": true, "doc": "`local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server."}
       }
@@ -12670,7 +12670,7 @@
         },
         "set_audience": {
           "kind": "request",
-          "doc": "Choose who reads the `roster` or `whitelist` audience: the node's roster groups (pubsub#roster_groups_allowed) or its member affiliations (XEP-0060 section 8.9). Answers once the server took it; {TACKY SHARED UNSUPPORTED} where its PEP lacks it.",
+          "doc": "Choose who reads the `roster` or `whitelist` audience: the node's roster groups (pubsub#roster_groups_allowed) or its member affiliations (XEP-0060 section 8.9). Answers once the server took it; {TACKY SHARED UNSUPPORTED} where its PEP lacks it. The choice is this device's: besides this call, it is set only on a node a `publish` or `put_blob` makes, never by a later publish, so another device's newer choice stands.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -13386,13 +13386,14 @@
           }
         },
         "Migrated": {
-          "doc": "The one-time move of the older feature nodes into the store and shared items is done (docs/protocol/sync-0.md section 7): the entries are written and read back, and the old nodes deleted. Told once per account on the device that did it.",
+          "doc": "The one-time move of the older data into the store and shared items is done (docs/protocol/sync-0.md section 7): on the device that moved the account's old nodes (the entries written and read back, the old nodes deleted but those `left`), and on every other device once it moved its own copies (`sync status` `migrated` true from then on). Told again only when a later session's retry of the left nodes moved or deleted something.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "deleted": {"type": "list<string>", "doc": "The old nodes deleted."},
-            "left": {"type": "list<string>", "doc": "Old nodes left for another device: they hold items this one could not open."},
-            "moved": {"type": "int", "doc": "Entries and shared items written."}
+            "left": {"type": "list<string>", "doc": "Old nodes not deleted: an item another device of ours may open, an entry not moved, a shared item not there yet, a failed read or delete (tried again in later sessions), or an item nobody can open or parse (kept as it is)."},
+            "moved": {"type": "int", "doc": "Entries and shared items written."},
+            "unmoved": {"type": "list<string>", "doc": "The well-known keys (docs/protocol/sync-0.md section 7.2) whose old data was not moved: an entry the store refused, a shared item not published (`profile-style`, `cover`: refused, or an image whose bytes are not here or are over a shared item's 72 KiB, for the host to publish one that fits). The nodes it came from are left. Since 1.3.0."}
           }
         },
         "Synced": {

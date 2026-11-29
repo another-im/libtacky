@@ -2058,19 +2058,30 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             $db eval $MESSAGE_ID_INDEX
             $db eval $WIRE_ID_INDEX
             FillMessageIds $db
-            # The mls module's state of a 1.3 beta (its device, groups, key
-            # packages, replay marks): MLS is not in 1.3.0 (parked for 1.4),
-            # and nothing reads it; dropped, so no key material lingers.
-            $db eval {DELETE FROM module_state WHERE module = 'mls'}
-            # The 1.3 betas' Megolm channels (mux-megolm/0, gone in 1.3.0):
-            # their Matrix rooms and archive marks, read by nothing now.
-            $db eval {DELETE FROM module_state WHERE module = 'mux_megolm'}
-            # The payment module's held invoices (XEP-0518, parked for 1.4
-            # too): nothing reads them in 1.3.0.
-            $db eval {DELETE FROM module_state WHERE module = 'payment'}
-            # The stories module's kept stories and views (XEP-0501, parked
-            # for 1.4 too): nothing reads them in 1.3.0.
-            $db eval {DELETE FROM module_state WHERE module = 'stories'}
+            # The state of modules a 1.3 beta had and 1.3.0 does not, dropped
+            # once (app_state storage/parked_state_dropped): each DELETE reads
+            # the whole of module_state, whose key starts with the account,
+            # so not at every open.
+            if {![$db exists {SELECT 1 FROM app_state WHERE module = 'storage'
+                              AND key = 'parked_state_dropped'}]} {
+                # The mls module's state of a 1.3 beta (its device, groups,
+                # key packages, replay marks): MLS is not in 1.3.0 (parked
+                # for 1.4), and nothing reads it; dropped, so no key
+                # material lingers.
+                $db eval {DELETE FROM module_state WHERE module = 'mls'}
+                # The 1.3 betas' Megolm channels (mux-megolm/0, gone in
+                # 1.3.0): their Matrix rooms and archive marks, read by
+                # nothing now.
+                $db eval {DELETE FROM module_state WHERE module = 'mux_megolm'}
+                # The payment module's held invoices (XEP-0518, parked for
+                # 1.4 too): nothing reads them in 1.3.0.
+                $db eval {DELETE FROM module_state WHERE module = 'payment'}
+                # The stories module's kept stories and views (XEP-0501,
+                # parked for 1.4 too): nothing reads them in 1.3.0.
+                $db eval {DELETE FROM module_state WHERE module = 'stories'}
+                $db eval {INSERT OR REPLACE INTO app_state (module, key, value)
+                          VALUES ('storage', 'parked_state_dropped', CAST('1' AS BLOB))}
+            }
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL
             $db eval $CONTENT_SQL
