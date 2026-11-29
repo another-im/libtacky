@@ -1982,6 +1982,10 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             $db eval $MESSAGE_ID_INDEX
             $db eval $WIRE_ID_INDEX
             FillMessageIds $db
+            # The mls module's state of a 1.3 beta (its device, groups, key
+            # packages, replay marks): MLS is not in 1.3.0 (parked for 1.4),
+            # and nothing reads it; dropped, so no key material lingers.
+            $db eval {DELETE FROM module_state WHERE module = 'mls'}
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL
             $db eval $CONTENT_SQL
