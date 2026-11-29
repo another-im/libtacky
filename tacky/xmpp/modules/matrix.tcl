@@ -3713,6 +3713,9 @@ tacky::type tacky_matrix {
 
     # An archived stanza (message.tcl Classify): opened, or "" to drop.
     method decryptForwarded {node {ts ""}} {
+        # Opened already (the live chain hands message.tcl the node this
+        # module made, a placeholder with its <event/> among them): as it is.
+        if {[dict exists $node matrix_decrypted]} { return $node }
         if {[ToDeviceNode $node] ne ""} {
             $self OnNativeToDevice $node
             return ""
