@@ -179,15 +179,15 @@ namespace eval ::test::groupcall_video {
     proc roomWire {acc} {
         variable ROOM
         set out {}
-        catch {
+        if {[catch {
             foreach e [[tacky client $acc] conn console 1] {
                 set x [dict get $e xml]
                 if {![string match {<message*} [string trimleft $x]]
-                        || [string first [jid node $ROOM] $x] < 0} continue
+                        || [string first [jid username $ROOM] $x] < 0} continue
                 lappend out "[dict get $e dir] [string range $x 0 600]"
             }
             [tacky client $acc] conn console 0
-        }
+        } err]} { lappend out "(no wire: $err)" }
         join $out \n
     }
 
