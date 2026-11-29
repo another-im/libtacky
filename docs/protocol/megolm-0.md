@@ -199,7 +199,8 @@ user, naming the device inside:
   and nothing in XMPP queues per resource. The cost is that each device
   sees the envelopes of its siblings (ciphertext for another device id),
   which it drops unread.
-- A device takes a `<device/>` child whose id is its own (or `*`), once:
+- A device takes a `<device/>` child whose id is its own, or one it had
+  before with the same keys (§1.2), or `*`, once:
   a (sender, type, `txn`, device, content) seen before is dropped (the
   last 4096 are kept), so the archive's copy of one taken live changes
   nothing. It never takes a `<to-device/>` out of a groupchat stanza, from

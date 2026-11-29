@@ -5450,14 +5450,18 @@ tacky::type tacky_matrix {
         if {$sender eq ""} { return 1 }
         set etype [xsearch $td -get @type]
         set txn [xsearch $td -get @txn]
-        set own [$self OwnDevice]
+        # Ours: this device's id, and the ids it had before with the same
+        # keys (megolm-0 §1.2: a resource the server made it change moves
+        # the id; what was sent to the old one while it was away is still
+        # sealed to this device's keys).
+        set mine [linsert [$self A retired {}] 0 [$self OwnDevice]]
         set ops {}
         set seq [$self Get seq 0]
         set seen [$self Get tdseen]
         set took 0
         foreach d [xsearch $td device] {
             set id [xsearch $d -get @id]
-            if {$id ne $own && $id ne "*"} continue
+            if {$id ni $mine && $id ne "*"} continue
             set text [string trim [xsearch $d -get body]]
             if {$text eq "" || [string length $text] > 2 * $::tacky::xmpp::client::matrix::TODEVICE_MAX} continue
             set mark [string range [binary encode hex [::tacky::crypto::digest sha-256 \
