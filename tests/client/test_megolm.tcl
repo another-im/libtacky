@@ -259,3 +259,173 @@ test megolm-a-to-device-copy-is-taken-once \
         ::mgx::pump
         list [expr {$seq > 0}] [expr {$again == $seq}] [expr {[d matrix Get seq 0] == $seq}] [::mgx::bodies d $::mgx::JULIET]
     } -result {1 1 1 one}
+
+# ---- edits, reactions, retractions (megolm-0 §6) ------------------------------------------
+
+test megolm-an-edit-names-the-event-by-its-origin-id \
+    {our edit is an m.replace of "$" and the message's origin-id; romeo's row and our other device's are corrected, the old text a revision} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "frist"]
+        ::mgx::pump
+        c message edit -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts] -body "first"
+        ::mgx::pump
+        set row [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        list [::mgx::bodies c $::mgx::ROMEO] [::mgx::bodies d $::mgx::JULIET] [::mgx::bodies e $::mgx::ROMEO] \
+            [expr {[dict get $row edited_ts] != 0}] \
+            [lmap r [d message revisions -chat $::mgx::JULIET -id [row_id_of d $::mgx::JULIET [dict get $row timestamp]]] { dict get $r body }]
+    } -result {first first first 1 {frist first}}
+
+test megolm-a-reaction-and-its-taking-back \
+    {a reaction is an m.reaction inside Megolm, on the row of every device; taken back by an m.room.redaction inside Megolm} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "react to me"]
+        ::mgx::pump
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        d message react -chat $::mgx::JULIET -id [row_id_of d $::mgx::JULIET [dict get $drow timestamp]] -emoji 👍
+        ::mgx::pump
+        set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
+        set out [list [dict keys [c message messagestore reactionsForMessage $::mgx::ROMEO $ts]] \
+            [dict keys [e message messagestore reactionsForMessage $::mgx::ROMEO [dict get $erow timestamp]]] \
+            [dict keys [d message messagestore reactionsForMessage $::mgx::JULIET [dict get $drow timestamp]]]]
+        d message react -chat $::mgx::JULIET -id [row_id_of d $::mgx::JULIET [dict get $drow timestamp]] -emoji 👍
+        ::mgx::pump
+        lappend out [dict keys [c message messagestore reactionsForMessage $::mgx::ROMEO $ts]] \
+            [dict keys [d message messagestore reactionsForMessage $::mgx::JULIET [dict get $drow timestamp]]] \
+            [llength [::mgx::wrote d redact]] [llength [::mgx::bodies c $::mgx::ROMEO]]
+    } -result {👍 👍 👍 {} {} 0 1}
+
+test megolm-a-retraction-rides-inside-megolm \
+    {message retract: an m.room.redaction event, no iq; the row retracted on every device with its text kept as a revision; romeo cannot retract juliet's message} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "take it back"]
+        ::mgx::pump
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        # romeo's device forges a redaction of juliet's event: refused.
+        d matrix NativeRedact $::mgx::JULIET "\$[dict get [lindex [::mgx::rows c $::mgx::ROMEO] 0] own_id]"
+        ::mgx::pump
+        set forged [dict get [lindex [::mgx::rows c $::mgx::ROMEO] 0] retracted]
+        c message retract -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts]
+        ::mgx::pump
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
+        list $forged [dict get [lindex [::mgx::rows c $::mgx::ROMEO] 0] retracted] [dict get $drow retracted] \
+            [dict get $erow retracted] [llength [::mgx::rows d $::mgx::JULIET]] \
+            [expr {"take it back" in [lmap r [d message revisions -chat $::mgx::JULIET -id [row_id_of d $::mgx::JULIET [dict get $drow timestamp]]] { dict get $r body }]}] \
+            [llength [::mgx::wrote c redact]]
+    } -result {0 1 1 1 1 1 0}
+
+test megolm-a-chat-once-megolm-never-goes-plain \
+    {with romeo's devices gone from his node the send still is Megolm (to nobody of his), never a plain body} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        dict unset ::mgx::Pep $::mgx::ROMEO
+        ::mgx::notify $::mgx::ROMEO $::mgx::NS {} [list [::mgx::dev d]]
+        ::mgx::pump
+        set ::mgx::Wire {}
+        c message send -chat $::mgx::ROMEO -body "still sealed"
+        ::mgx::pump
+        set plain 0
+        foreach w $::mgx::Wire {
+            lassign $w who s
+            if {$who eq "c" && [dict get $s tag] eq "message" && [xsearch $s body -get body] eq "still sealed"} { set plain 1 }
+        }
+        list $plain [llength [::mgx::wrote c event $::mgx::NS]] [c matrix Routes $::mgx::ROMEO]
+    } -result {0 1 1}
+
+test megolm-one-chat-one-mode \
+    {turning Megolm on switches the chat's OMEMO off} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        c omemo set_enabled -jid $::mgx::ROMEO -value 1
+        set before [c omemo is_enabled -jid $::mgx::ROMEO]
+        ::mgx::on
+        list $before [c omemo is_enabled -jid $::mgx::ROMEO]
+    } -result {1 0}
+
+# ---- rooms (megolm-0 §5, §7) ----------------------------------------------------------------
+
+test megolm-a-room-is-a-megolm-room-of-its-members \
+    {a members-only, non-anonymous room: set_encrypted, then a groupchat event in megolm/0 that the other member and our other device read; the room id is the hash of its JID; the keys go to the members' bare JIDs, never to the room} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        c message send -chat $::mgx::ROOM?join -body "under the trees"
+        ::mgx::pump
+        set st [c matrix state -jid $::mgx::ROOM]
+        set ev [lindex [::mgx::wrote c event $::mgx::NS] 0]
+        list [dict get $st encrypted] [dict get $st direct] \
+            [expr {[dict get $st room_id] eq [::mgx::G room_id $::mgx::ROOM]}] \
+            [xsearch $ev -get @type] [xsearch $ev -get @to] \
+            [lsort -unique [lmap t [::mgx::wrote c to-device $::mgx::NS] { xsearch $t -get @to }]] \
+            [::mgx::bodies d $::mgx::ROOM?join] [::mgx::bodies e $::mgx::ROOM?join] [::mgx::bodies c $::mgx::ROOM?join] \
+            [dict get [lindex [::mgx::rows d $::mgx::ROOM?join] 0] encryption] [d matrix IsMegolm $::mgx::ROOM?join]
+    } -result [list 1 0 1 groupchat orchard@rooms.capulet.lit {juliet@capulet.lit romeo@montague.lit} \
+        {{under the trees}} {{under the trees}} {{under the trees}} matrix 1]
+
+test megolm-no-megolm-in-a-semi-anonymous-room \
+    {a room that hides its occupants' JIDs or is open cannot be turned on, and says why} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::LOBBY [dict create $::mgx::JULIET owner] $::mgx::OPEN
+        ::mgx::join c $::mgx::LOBBY
+        list [::mgx::code {c matrix set_encrypted -jid $::mgx::LOBBY}] \
+            [dict get [c matrix state -jid $::mgx::LOBBY] can_encrypt] [dict get [c matrix state -jid $::mgx::LOBBY] reason]
+    } -result {{MATRIX ANONYMOUS_ROOM} 0 anonymous_room}
+
+test megolm-a-member-removed-reads-nothing-after \
+    {romeo is removed from the room: our next send is under a new session he gets no key of; fed the stanza all the same he cannot open it} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        c message send -chat $::mgx::ROOM?join -body "for both"
+        ::mgx::pump
+        set sid1 [::mgx::M jval [::mgx::M jparse [xsearch [lindex [::mgx::wrote c event $::mgx::NS] end] event -get body]] session_id]
+        ::mgx::affiliate $::mgx::ROOM $::mgx::ROMEO none
+        set ::mgx::Wire {}
+        c message send -chat $::mgx::ROOM?join -body "after he left"
+        ::mgx::pump
+        set sid2 [::mgx::M jval [::mgx::M jparse [xsearch [lindex [::mgx::wrote c event $::mgx::NS] end] event -get body]] session_id]
+        set toRomeo [llength [lmap t [::mgx::wrote c to-device $::mgx::NS] { if {[xsearch $t -get @to] ne $::mgx::ROMEO} continue; set t }]]
+        d conn feed [lindex [dict get $::mgx::Rooms $::mgx::ROOM log] end]
+        ::mgx::pump
+        list [expr {$sid1 ne $sid2}] $toRomeo [::mgx::bodies d $::mgx::ROOM?join] \
+            [lsort [lmap m [c matrix members -jid $::mgx::ROOM] { dict get $m mxid }]]
+    } -match glob -result {1 0 {{for both}*} @juliet:capulet.lit}
+
+test megolm-a-newcomer-reads-nothing-from-before \
+    {romeo becomes a member after two messages: he gets the session at its current index, opens what follows and neither of the two before, whatever backlog he is handed} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner]
+        ::mgx::join c $::mgx::ROOM
+        # Alone in the room: on by our own word once romeo is a member; the
+        # two first messages go while he is none.
+        ::mgx::affiliate $::mgx::ROOM $::mgx::ROMEO member
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        ::mgx::affiliate $::mgx::ROOM $::mgx::ROMEO none
+        c message send -chat $::mgx::ROOM?join -body "before one"
+        c message send -chat $::mgx::ROOM?join -body "before two"
+        ::mgx::pump
+        ::mgx::affiliate $::mgx::ROOM $::mgx::ROMEO member
+        ::mgx::join d $::mgx::ROOM
+        c message send -chat $::mgx::ROOM?join -body "welcome"
+        ::mgx::pump
+        ::mgx::backlog d $::mgx::ROOM
+        set rows [::mgx::rows d $::mgx::ROOM?join]
+        list [lmap r $rows { if {[dict get $r unreadable] ne ""} continue; dict get $r body }] \
+            [llength [lmap r $rows { if {[dict get $r unreadable] eq ""} continue; set r }]]
+    } -result {welcome 2}

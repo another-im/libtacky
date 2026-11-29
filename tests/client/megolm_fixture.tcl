@@ -19,6 +19,13 @@ namespace eval ::mgx {
     variable NS https://ns.another.im/megolm/0
     variable JULIET juliet@capulet.lit
     variable ROMEO romeo@montague.lit
+    # A members-only, non-anonymous room both accounts may be members of,
+    # and one that is semi-anonymous.
+    variable ROOM orchard@rooms.capulet.lit
+    variable LOBBY lobby@rooms.capulet.lit
+    variable PRIVATE {http://jabber.org/protocol/muc muc_membersonly muc_nonanonymous
+        muc_persistent urn:xmpp:occupant-id:0}
+    variable OPEN {http://jabber.org/protocol/muc muc_open muc_semianonymous muc_persistent}
     variable Dev {
         c juliet@capulet.lit/balcony
         e juliet@capulet.lit/tomb
@@ -54,6 +61,9 @@ proc ::mgx::reset {} {
     array unset ::mgx::Blobs
     array set ::mgx::Blobs {}
     set ::mgx::NextBlob 0
+    # room -> {members {bareJid affiliation} occupants {client nick} log {stanza ...}}
+    set ::mgx::Rooms [dict create]
+    set ::mgx::StanzaSeq 0
 }
 
 proc ::mgx::answer {cl iq type {payload ""}} {
@@ -80,6 +90,7 @@ proc ::mgx::pump {{rounds 120}} {
                 switch -- [dict get $s tag] {
                     iq { ::mgx::iq $cl $s }
                     message { ::mgx::message $cl $s }
+                    presence { ::mgx::presence $cl $s }
                 }
             }
         }
@@ -137,6 +148,10 @@ proc ::mgx::iq {cl s} {
     if {$type ni {get set}} return
     set ns [dict getdef $q ns ""]
     set domain [lindex [split $me @] 1]
+    if {[string match *@rooms.capulet.lit $to] || $to eq "rooms.capulet.lit"} {
+        ::mgx::roomIq $cl $s $q $to $ns
+        return
+    }
     if {$to eq "upload.$domain"} {
         switch -- $ns {
             http://jabber.org/protocol/disco#info {
@@ -255,6 +270,10 @@ proc ::mgx::notify {bare node items {retracted {}}} {
 proc ::mgx::message {cl s} {
     set to [lindex [split [xsearch $s -get @to] /] 0]
     if {$to eq ""} return
+    if {[string match *@rooms.capulet.lit $to]} {
+        ::mgx::roomMessage $cl $s $to
+        return
+    }
     set from [full $cl]
     set stamped [dict replace $s attrs [dict merge [dict get $s attrs] [dict create from $from]]]
     foreach acct [lsort -unique [list $to [bare $cl]]] { dict lappend ::mgx::Archive $acct $stamped }
@@ -374,4 +393,150 @@ proc ::mgx::makeEnv {{setup {}}} {
         catch {[c cget -owner] setting set -key matrix_e2e_enabled -value ""}
         removeDirectory megolm
     }
+}
+
+# ---- rooms ---------------------------------------------------------------------------
+
+proc ::mgx::room {jid members {features ""}} {
+    dict set ::mgx::Rooms $jid [dict create members $members occupants {} log {} \
+        features [expr {$features eq "" ? $::mgx::PRIVATE : $features}]]
+}
+
+proc ::mgx::roomIq {cl s q to ns} {
+    if {$to eq "rooms.capulet.lit"} {
+        if {$ns eq "http://jabber.org/protocol/disco#info"} {
+            answer $cl $s result [j query -ns $ns { j identity -category conference -type text }]
+        } else {
+            answer $cl $s result
+        }
+        return
+    }
+    if {![dict exists $::mgx::Rooms $to]} { refuse $cl $s item-not-found; return }
+    set r [dict get $::mgx::Rooms $to]
+    switch -- $ns {
+        http://jabber.org/protocol/disco#info {
+            answer $cl $s result [j query -ns $ns {
+                j identity -category conference -type text -name Orchard
+                foreach f [dict get $r features] { j feature -var $f }
+            }]
+        }
+        http://jabber.org/protocol/muc#admin {
+            set want [xsearch $q item -get @affiliation]
+            answer $cl $s result [j query -ns $ns {
+                dict for {jid affil} [dict get $r members] {
+                    if {$affil eq $want} { j item -affiliation $affil -jid $jid }
+                }
+            }]
+        }
+        default { answer $cl $s result }
+    }
+}
+
+proc ::mgx::occPresence {room nick real affil {self 0} {type ""}} {
+    set attrs [list -from $room/$nick]
+    if {$type ne ""} { lappend attrs -type $type }
+    set nonanon [expr {"muc_nonanonymous" in [dict get $::mgx::Rooms $room features]}]
+    j presence {*}$attrs {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-$nick
+        j x -ns http://jabber.org/protocol/muc#user {
+            if {$nonanon || $self} {
+                j item -role [expr {$type eq "" ? "participant" : "none"}] -affiliation $affil -jid $real
+            } else {
+                j item -role [expr {$type eq "" ? "participant" : "none"}] -affiliation $affil
+            }
+            if {$self} { j status -code 110 }
+            if {$self && $nonanon} { j status -code 100 }
+        }
+    }
+}
+
+# A presence to a room: a join (the occupants, then ours) or a leave.
+proc ::mgx::presence {cl s} {
+    set to [xsearch $s -get @to]
+    set room [lindex [split $to /] 0]
+    if {![dict exists $::mgx::Rooms $room]} return
+    set nick [lindex [split $to /] 1]
+    set r [dict get $::mgx::Rooms $room]
+    set affil [dict getdef [dict get $r members] [bare $cl] none]
+    if {[xsearch $s -get @type] eq "unavailable"} {
+        dict unset ::mgx::Rooms $room occupants $cl
+        $cl conn feed [occPresence $room $nick [full $cl] $affil 1 unavailable]
+        dict for {o on} [dict get $::mgx::Rooms $room occupants] {
+            $o conn feed [occPresence $room $nick [full $cl] $affil 0 unavailable]
+        }
+        return
+    }
+    if {[dict exists $r occupants $cl]} return
+    dict for {o on} [dict get $r occupants] {
+        $cl conn feed [occPresence $room $on [full $o] [dict getdef [dict get $r members] [bare $o] none]]
+        $o conn feed [occPresence $room $nick [full $cl] $affil]
+    }
+    dict set ::mgx::Rooms $room occupants $cl $nick
+    $cl conn feed [occPresence $room $nick [full $cl] $affil 1]
+    $cl conn feed [j message -from $room -to [full $cl] -type groupchat { j subject }]
+}
+
+# A groupchat to a room: reflected to every occupant from the sender's
+# nick with a stanza-id, and kept in the room's log.
+proc ::mgx::roomMessage {cl s room} {
+    if {![dict exists $::mgx::Rooms $room occupants $cl]} return
+    set nick [dict get $::mgx::Rooms $room occupants $cl]
+    set kids [dict get $s children]
+    lappend kids [j stanza-id -ns urn:xmpp:sid:0 -id srv[incr ::mgx::StanzaSeq] -by $room]
+    lappend kids [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-$nick]
+    set out [dict replace $s children $kids attrs [dict merge [dict get $s attrs] [dict create from $room/$nick]]]
+    dict set ::mgx::Rooms $room log [concat [dict get $::mgx::Rooms $room log] [list $out]]
+    dict for {o on} [dict get $::mgx::Rooms $room occupants] {
+        $o conn feed [dict replace $out attrs [dict merge [dict get $out attrs] [dict create to [full $o]]]]
+    }
+}
+
+# CL joins ROOM as its localpart.
+proc ::mgx::join {cl room} {
+    $cl muc join -jid $room -nick [lindex [split [bare $cl] @] 0]-$cl
+    pump
+}
+
+# BARE gets AFFIL in ROOM ("none" removes it): the room tells its
+# occupants (XEP-0045 §9), and one removed is put out.
+proc ::mgx::affiliate {room bare affil} {
+    if {$affil eq "none"} {
+        dict unset ::mgx::Rooms $room members $bare
+    } else {
+        dict set ::mgx::Rooms $room members $bare $affil
+    }
+    dict for {o on} [dict get $::mgx::Rooms $room occupants] {
+        if {[bare $o] eq $bare && $affil eq "none"} {
+            dict unset ::mgx::Rooms $room occupants $o
+            $o conn feed [j presence -from $room/$on -to [full $o] -type unavailable {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role none -affiliation none -jid [full $o]
+                    j status -code 110
+                    j status -code 321
+                }
+            }]
+            dict for {p pn} [dict get $::mgx::Rooms $room occupants] {
+                $p conn feed [j presence -from $room/$on -to [full $p] -type unavailable {
+                    j x -ns http://jabber.org/protocol/muc#user {
+                        j item -role none -affiliation none -jid [full $o]
+                        j status -code 321
+                    }
+                }]
+            }
+        }
+    }
+    dict for {o on} [dict get $::mgx::Rooms $room occupants] {
+        $o conn feed [j message -from $room -to [full $o] {
+            j x -ns http://jabber.org/protocol/muc#user { j item -affiliation $affil -jid $bare }
+        }]
+    }
+    pump
+}
+
+# The room's log fed to CL as its backlog would be.
+proc ::mgx::backlog {cl room} {
+    foreach s [dict get $::mgx::Rooms $room log] {
+        $cl conn feed [dict replace $s attrs [dict merge [dict get $s attrs] [dict create to [full $cl]]]]
+    }
+    pump
 }
