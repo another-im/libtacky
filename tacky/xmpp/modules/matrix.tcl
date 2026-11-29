@@ -1027,7 +1027,9 @@ tacky::type tacky_matrix {
             jlog inform "matrix: $jid is a chat at the account's gateway; the room made for it before the gateway was known is dropped"
         }
         if {[llength $ops]} { $store commit $ops }
-        if {[$self Get xsign] ne ""} { catch {$Backup OnOwnKeysReady} }
+        # (Whether or not the seeds are here yet: asking what the gateway
+        # has needs none, and a gateway with no backup is known so now.)
+        catch {$Backup OnOwnKeysReady}
     }
 
     method ScheduleTick {} {
