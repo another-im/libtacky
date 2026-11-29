@@ -106,7 +106,7 @@ tacky::type tacky_syncmigrate {
     method start {} {
         set serial [incr Serial]
         set Run [dict create serial $serial pending 0 nodes {} items {} profile {} entries {} \
-            moved 0 deleted {} left {}]
+            moved 0 deleted {} left {} unmoved {}]
         # Every old node of the account, by name: {status present|absent|error
         # unopened N items {...}}
         dict for {name pair} $MOVED {
@@ -195,7 +195,12 @@ tacky::type tacky_syncmigrate {
         dict for {key vt} $entries {
             lassign $vt value ts
             if {[catch {$client sync put shared $key $value $ts} r]} {
+                # Not in the store: the nodes it came from stay, its key told.
                 jlog inform "sync migrate: $key not moved: $r"
+                dict lappend Run unmoved $key
+                foreach node [dict get $MOVED [KeyGroup $key]] {
+                    if {$node ne ""} { $self ItemFailed $node }
+                }
                 continue
             }
             lappend check shared $key $ts
@@ -205,6 +210,24 @@ tacky::type tacky_syncmigrate {
         # Then the shared items, one after the other.
         dict set Run profile [$self ProfileItems]
         $self NextShared $serial
+    }
+
+    # The old node group (MOVED) a well-known key's value comes from.
+    proc KeyGroup {key} {
+        switch -glob -- $key {
+            draft/*       { return drafts }
+            pins/*        { return pins }
+            style-publish { return publish }
+            chatstyle*    { return chatstyle }
+            default       { return tags }
+        }
+    }
+
+    # An item of $node that opened but was not taken (it did not parse, or
+    # what it gave did not go into the store): the node is not deleted.
+    method ItemFailed {node} {
+        set rec [dict getdef [dict get $Run nodes] $node {}]
+        dict set Run nodes $node [dict replace $rec failed [expr {[dict getdef $rec failed 0] + 1}]]
     }
 
     # Drafts: the newest of this device's own and each node's per chat; a
@@ -222,7 +245,10 @@ tacky::type tacky_syncmigrate {
         foreach node [dict get $MOVED drafts] {
             foreach r [$self Opened $node] {
                 lassign $r ts text chat
-                if {[catch {::tacky::core::xml::parse $text} n] || [dict get $n tag] ne "draft"} continue
+                if {[catch {::tacky::core::xml::parse $text} n] || [dict get $n tag] ne "draft"} {
+                    $self ItemFailed $node
+                    continue
+                }
                 Better best $chat $ts [xsearch $n body -get body]
             }
         }
@@ -268,7 +294,11 @@ tacky::type tacky_syncmigrate {
         foreach node [dict get $MOVED pins] {
             foreach r [$self Opened $node] {
                 lassign $r rts text
-                if {$rts <= $ts || [catch {ParsePins $text} rp]} continue
+                if {[catch {ParsePins $text} rp]} {
+                    $self ItemFailed $node
+                    continue
+                }
+                if {$rts <= $ts} continue
                 set ts $rts
                 set pins $rp
             }
@@ -315,7 +345,11 @@ tacky::type tacky_syncmigrate {
         foreach node [dict get $MOVED chatstyle] {
             foreach r [$self Opened $node] {
                 lassign $r rts text
-                if {$rts <= $ts || [catch {ParseStyles $text} rs]} continue
+                if {[catch {ParseStyles $text} rs]} {
+                    $self ItemFailed $node
+                    continue
+                }
+                if {$rts <= $ts} continue
                 set ts $rts
                 set styles $rs
             }
@@ -333,9 +367,11 @@ tacky::type tacky_syncmigrate {
         if {![string is entier -strict $pts]} { set pts 0 }
         foreach r [$self Opened https://ns.another.im/style-publish/0] {
             lassign $r rts text
-            if {$rts <= $pts || [catch {::tacky::core::xml::parse $text} n]} continue
-            set v [xsearch $n -get @on]
-            if {$v ni {0 1}} continue
+            if {[catch {::tacky::core::xml::parse $text} n] || [set v [xsearch $n -get @on]] ni {0 1}} {
+                $self ItemFailed https://ns.another.im/style-publish/0
+                continue
+            }
+            if {$rts <= $pts} continue
             set pts $rts
             set on $v
         }
@@ -399,7 +435,7 @@ tacky::type tacky_syncmigrate {
         foreach node [dict get $MOVED tags] {
             foreach r [$self Opened $node] {
                 lassign $r ts text
-                catch {$backend tags applyRemote $ts $text ""}
+                if {[catch {$backend tags applyRemote $ts $text ""}]} { $self ItemFailed $node }
             }
         }
         set st [$backend tags exportState]
@@ -688,8 +724,9 @@ tacky::type tacky_syncmigrate {
         if {![llength [dict get $r left]]} {
             catch {$client sync put tacky migrated {{"v":1}} [tacky::clock microseconds] [$client sync Dev]}
         }
+        set unmoved [lsort -unique [dict getdef $r unmoved {}]]
         $client emit sync <Migrated> -moved [dict get $r moved] -deleted [dict get $r deleted] \
-            -left [dict get $r left]
+            -left [dict get $r left] -unmoved $unmoved
         jlog inform "sync migrate: [dict get $r moved] moved, [llength [dict get $r deleted]] old node(s) deleted,\
             [llength [dict get $r left]] left"
     }

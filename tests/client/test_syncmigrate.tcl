@@ -31,14 +31,16 @@ set sm_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
     set ::tacky_syncmigrate::QUIET_MS 0
     set ::sm_migrated {}
+    set ::sm_unmoved {}
     tacky listen sync <Migrated> {apply {{ev} {
         lappend ::sm_migrated [list [dict get $ev -moved] [lsort [dict get $ev -deleted]] [lsort [dict get $ev -left]]]
+        lappend ::sm_unmoved [dict getdef $ev -unmoved {}]
     }}}
 } -extra-cleanup {
     lassign $::sm_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
         ::xmpp::client::pte_seal::RESEAL_JITTER_MS ::tacky_syncmigrate::QUIET_MS
     ::drafts_h::cleanup
-    unset -nocomplain ::sm_saved ::sm_migrated
+    unset -nocomplain ::sm_saved ::sm_migrated ::sm_unmoved
 }]
 
 proc sm_settle {} {
@@ -289,5 +291,29 @@ test syncmigrate-an-image-over-the-cap-keeps-its-old-nodes {a cover whose bytes 
         list [::drafts_srv item $acc $BASE/presence cover] [sm_has $NS_COVER_META] [sm_has $NS_COVER_DATA] \
             [sm_has $NS_DRAFT] [dict get [sm_entry draft/romeo@example.net] exists]
     } -result {{} 1 1 0 1}
+
+test syncmigrate-an-item-that-does-not-parse-keeps-its-node {a draft item that opens but is no draft is not taken: its node stays, the rest moves and its nodes go} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        set ts [expr {[clock microseconds] - 1000000}]
+        ::drafts_srv put $acc $NS_DRAFT romeo@example.net \
+            [::drafts_h::pteFromOther $::_client $o $NS_DRAFT romeo@example.net $ts "<nodraft xmlns='x'/>"]
+        ::drafts_srv put $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $o $NS_PINS current $ts \
+            "<pins xmlns='$NS_PINS'><chat jid='romeo@example.net'><message id='s1' at='2026-10-21T13:58:02Z'/></chat></pins>"]
+        sm_reconnect
+        list [sm_has $NS_DRAFT] [sm_has $NS_PINS] [dict get [sm_entry pins/romeo@example.net] exists]
+    } -result {1 0 1}
+
+test syncmigrate-an-entry-the-store-refuses-keeps-its-node {a draft the store refuses (over 16 KiB) is not moved: its node stays and its key is named in <Migrated> -unmoved} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        set ts [expr {[clock microseconds] - 1000000}]
+        ::drafts_srv put $acc $NS_DRAFT juliet@example.net \
+            [::drafts_h::draftFromOther $::_client $o juliet@example.net $ts [string repeat x 17000]]
+        sm_reconnect
+        list [sm_has $NS_DRAFT] [lindex $::sm_unmoved 0]
+    } -result {1 draft/juliet@example.net}
 
 cleanupTests

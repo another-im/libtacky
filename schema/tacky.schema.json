@@ -13392,7 +13392,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "deleted": {"type": "list<string>", "doc": "The old nodes deleted."},
             "left": {"type": "list<string>", "doc": "Old nodes left for another device: they hold items this one could not open."},
-            "moved": {"type": "int", "doc": "Entries and shared items written."}
+            "moved": {"type": "int", "doc": "Entries and shared items written."},
+            "unmoved": {"type": "list<string>", "doc": "The well-known keys (docs/protocol/sync-0.md section 7.2) whose old data was not moved: an entry the store refused, a shared item not published (`profile-style`, `cover`: refused, or an image whose bytes are not here or are over a shared item's 72 KiB, for the host to publish one that fits). The nodes it came from are left. Since 1.3.0."}
           }
         },
         "Synced": {
