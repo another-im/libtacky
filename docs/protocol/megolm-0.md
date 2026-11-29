@@ -251,7 +251,9 @@ claimer knows one: a resource of the account whose device id by §1.2 is
 `DEV` (from presence, or a non-anonymous room). The device answers with a
 fresh one-time key it makes for that answer and never publishes (at most
 ten a minute per asking bare JID and a hundred unanswered-for at a time;
-over that, its fallback key). It answers a claim for itself only.
+over that, its fallback key, `fallback='1'`). It answers a claim for
+itself only: a `<key/>` naming another device is answered `<missing
+device/>` in the result, as §4.1 does, never an error.
 
 ### 4.3 The fallback key
 
@@ -296,8 +298,11 @@ to. Its text stays as it is (plain, or XEP-0384 where that works).
   device; the first Megolm event received in a chat that is none turns it
   on there too. OMEMO stays the default end-to-end encryption between
   XMPP accounts; this document adds a second one and removes none.
-- A chat once Megolm never goes plain on anyone's word: a send that cannot
-  be encrypted fails.
+- One chat has one mode. A chat turned to Megolm sends Megolm only: its
+  OMEMO switch is off and is not offered back. An OMEMO message that
+  still comes from a peer's device without Megolm is read.
+- A chat once Megolm never goes plain, or back to OMEMO, on anyone's
+  word: a send that cannot be encrypted fails.
 
 ### 5.2 A MUX channel's mode (decision 5, and the service's side)
 
@@ -314,7 +319,9 @@ that rule:
 ```
 
 - In a channel that requires `https://ns.another.im/megolm/0` the service
-  refuses (`not-acceptable` + `<not-encrypted xmlns='…megolm/0'/>`) a
+  lets any member's session join and read (a client without this
+  protocol sees the fallback bodies) and refuses (`not-acceptable` +
+  `<not-encrypted xmlns='…megolm/0'/>`) a
   groupchat stanza that has a `<body/>` and no `<event
   xmlns='…megolm/0' type='m.room.encrypted'/>`, and one that carries an
   OMEMO `<encrypted/>`; in an OMEMO channel it keeps refusing a body
@@ -482,9 +489,10 @@ participant encrypting its frames under a key of its own (MSC4143's
 - **The frame keys.** A participant sends its key to every other
   participant's device as `io.element.call.encryption_keys` (stable
   `m.rtc.encryption_key`) inside Olm, in `<to-device/>` (§3), content
-  `{"keys":[{"index":N,"key":"b64u"}],"device_id","call_id":"","room_id",
-  "member":{"id","user_id","device_id"},"sent_ts"}`; `room_id` is the
-  channel's (§5). It makes a new key when a participant leaves (after the
+  `{"keys":[{"index":N,"key":"BASE64"}],"device_id","call_id":"","room_id",
+  "member":{"id","user_id","device_id"},"sent_ts"}` (the key unpadded
+  standard base64 as Element Call writes it; the URL-safe alphabet is read
+  too); `room_id` is the channel's (§5). It makes a new key when a participant leaves (after the
   key policy's delay) and sends its current key to one who joins. A key is
   taken only from the Olm session of the device the occupancy names for
   that participant.
