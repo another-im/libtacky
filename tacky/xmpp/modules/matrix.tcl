@@ -223,7 +223,7 @@ tacky::type tacky_matrix {
     variable Ed {}
     variable Curve {}
     variable Sfx {}
-    typevariable SubNs {device devx olm megolm_in pending}
+    typevariable SubNs {device devgone devx olm megolm_in pending}
     # The Olm account's handle, "" until made or read.
     variable Acc ""
     # gateway domain -> 1 (speaks the protocol, gateway/matrix) | 0 | asked
@@ -6291,6 +6291,20 @@ tacky::type tacky_matrix {
         $self SendOlm $devs io.element.call.encryption_keys $content $cmd
     }
 
+    # The device of bare JID's account bound to its OMEMO device OD ("" for
+    # none): for omemo.tcl's rows.
+    method BoundMegolm {jid od} {
+        if {![$self Enabled] || [catch {jid norm [jid bare $jid]} b]} { return "" }
+        set m [$self MxidOfJid $b]
+        if {$m eq "" || [$self JidOf $m] ne $b} { return "" }
+        foreach k [$self Keys devx/$m/*] {
+            if {[dict getdef [dict getdef [$self Get $k] omemo {}] device ""] ne $od} continue
+            set dev [lindex [split $k /] end]
+            if {[dict get [$self BindingOf $m $dev] bound]} { return $dev }
+        }
+        return ""
+    }
+
     method OnOmemoTrustEvent {args} { $self OnOmemoTrust [dict getdef $args -jid ""] }
 
     # The user id of the device whose Ed25519 key is ED ("" for none here).
@@ -6395,6 +6409,15 @@ tacky::type tacky_matrix {
         set mxid [dict get $args -mxid]
         set out {}
         foreach {dev d} [$self DevicesOf $mxid] { lappend out [$self DeviceView $mxid $dev $d] }
+        # The devices its node no longer lists, as they were last known.
+        foreach k [$self Keys devgone/$mxid/*] {
+            set g [$self Get $k]
+            lappend out [dict create mxid $mxid device_id [lindex [split $k /] end] name "" \
+                ed25519 [dict getdef $g ed25519 ""] curve25519 [dict getdef $g curve25519 ""] \
+                trust [dict getdef $g trust unverified] signed_by_ssk 0 \
+                first_seen [dict getdef $g first_seen 0] last_used [dict getdef $g last_used 0] \
+                omemo_device 0 bound 0 gone 1]
+        }
         return $out
     }
 

@@ -290,8 +290,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool mux_megolm bool requires list quiet bool}
-        matrix_device {signed_by_ssk bool first_seen int last_used int}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool gateway bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool mux_megolm bool requires list quiet bool}
+        matrix_device {signed_by_ssk bool first_seen int last_used int omemo_device int bound bool gone bool}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
         avatar_meta {bytes int width int height int}
@@ -437,7 +437,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         chatmail/contact        {dict {verified bool}}
         chatmail/invite         {dict {expires int}}
         chatmail/prefs          {dict {strangers bool mdn bool}}
-        matrix/state            {dict {encrypted bool direct bool own_verified bool attention int members {list matrix_member}}}
+        matrix/state            {dict {encrypted bool direct bool own_verified bool attention int gateway bool can_encrypt bool members {list matrix_member}}}
         matrix/members          {list matrix_member}
         matrix/devices          {list matrix_device}
         matrix/verify_user      matrix_sas

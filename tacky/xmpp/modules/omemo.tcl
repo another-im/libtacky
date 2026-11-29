@@ -8228,8 +8228,16 @@ tacky::type tacky_omemo {
                 first_seen      [dict get $row first_seen] \
                 last_active     [dict get $row last_active] \
                 verified        [expr {[dict get $row trust] eq "trusted"
-                    && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}]
+                    && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}] \
+                megolm_device   [$self MegolmDeviceOf $jid [dict get $row device]]
         }
+    }
+
+    # The Megolm device bound to OMEMO device $dev of $jid (megolm/0's
+    # binding, matrix.tcl), "" for none.
+    method MegolmDeviceOf {jid dev} {
+        if {![$client has matrix] || [catch {$client matrix BoundMegolm $jid $dev} id]} { return "" }
+        return $id
     }
 
     # find_key -fingerprint F: the trust_list rows, of any JID, whose key is
