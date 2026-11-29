@@ -27,6 +27,10 @@ What `make` builds:
 - `dist/libtacky.a`, the archive a host links
 - `dist/tackyd-json`, the JSON daemon
 
+The Rust is built in release unless `CARGO_PROFILE=debug` says otherwise
+(the default was debug until 1.3.0). A debug tacky-core is several times
+slower at sync; the dist line says which one the archive merged.
+
 The media backend is chosen with `MEDIA_BACKEND`:
 
 | value | what |

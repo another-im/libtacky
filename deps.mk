@@ -301,13 +301,27 @@ TACKY_CRYPTO_DIR  := $(TACKY_DIR)/tacky-crypto
 TACKY_CRYPTO_CARGO   := $(call cargo-in,$(TACKY_CRYPTO_DIR))
 
 # CARGO_PROFILE picks the Rust build the extensions and the archive link:
-# debug for iteration, release for a shippable _build/ext/ and libtacky.a.
-CARGO_PROFILE ?= debug
+# release by default, so a plain `make` gives a shippable _build/ext/ and
+# libtacky.a; debug (CARGO_PROFILE=debug) for stepping through tacky-core.
+# The default was debug until 1.3.0: hosts that built libtacky without
+# naming the profile shipped a debug tacky-core, and sync and the UI were
+# slow for it twice (2026-10-30, and the Slint port's Android builds).
+# Each profile builds into its own RUST_TARGET; CARGO_PROFILE_STAMP below
+# relinks what merges or copies tacky-core when the profile changes.
+CARGO_PROFILE ?= release
 CARGO_TARGET_DIR ?= $(TACKY_DIR)/_build/target
 override CARGO_TARGET_DIR := $(abspath $(CARGO_TARGET_DIR))
 export CARGO_TARGET_DIR
 RUST_TARGET   := $(CARGO_TARGET_DIR)/$(CARGO_PROFILE)
 CARGO_FLAGS   := $(if $(filter release,$(CARGO_PROFILE)),--release,)
+# The profile what links tacky-core (_build/ext/core's copy of the library,
+# libtacky.a) was last made with: the stamp changes only when CARGO_PROFILE
+# does, so switching profiles relinks them instead of keeping the other
+# profile's copy, whose time may well be newer than this profile's library.
+CARGO_PROFILE_STAMP := $(CARGO_TARGET_DIR)/cargo-profile
+$(CARGO_PROFILE_STAMP): FORCE
+	@mkdir -p $(@D)
+	@echo '$(CARGO_PROFILE)' | cmp -s - $@ || echo '$(CARGO_PROFILE)' > $@
 # A debug tacky-core takes the keyring's `test-kdf`: new slots derive with the
 # Argon2id parameters TACKY_TEST_ARGON2 names when it is set (tests/run.tcl
 # sets 8,1,1 for every suite), and with the full ones when it is not. The
@@ -315,7 +329,9 @@ CARGO_FLAGS   := $(if $(filter release,$(CARGO_PROFILE)),--release,)
 # cost (134 ms a derivation in this build) they took 201 s, at 8,1,1 105 s
 # (2026-11-03, -j 4). Every debug build of the crate gets the same features, so the
 # library, the archive and the examples never stand at two feature sets in
-# one target tree; a release build never gets it (tacky-keyring refuses).
+# one target tree; a release build never gets it (tacky-keyring refuses), so
+# the suites over the default release tree derive at the full cost;
+# CARGO_PROFILE=debug buys the cheap one back.
 TACKY_CORE_FEATURES := $(if $(filter release,$(CARGO_PROFILE)),,--features tacky-keyring/test-kdf)
 
 # tacky-crypto's static library and what a link of it needs beside libc (its
@@ -404,8 +420,8 @@ $(TACKY_LIVEKIT_A): $(TACKY_LIVEKIT_SRCS)
 ##   storage crate went (2026-09-29). Each by its own manifest: neither is a
 ##   Cargo workspace member.
 rust:
-	$(CARGO) build $(TACKY_KEYRING_CARGO)
-	$(CARGO) build $(TACKY_CORE_CARGO) $(TACKY_CORE_FEATURES)
+	$(CARGO) build $(TACKY_KEYRING_CARGO) $(CARGO_FLAGS)
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) $(TACKY_CORE_FEATURES)
 
 ## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
 ##   What the tacky::crypto package and SQLCipher's provider link. The OMEMO
@@ -773,7 +789,7 @@ TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c keyring.c net
 TACKYCORE_HDRS := $(addprefix $(EXT_SRC)/core/,core.h view.h keyring.h)
 core: $(EXT_DIR)/core/tackycore.so
 
-$(EXT_DIR)/core/libtacky_core.so: $(RUST_FFI_SO)
+$(EXT_DIR)/core/libtacky_core.so: $(RUST_FFI_SO) $(CARGO_PROFILE_STAMP)
 	mkdir -p $(EXT_DIR)/core
 	cp -f $< $@.new && mv -f $@.new $@
 

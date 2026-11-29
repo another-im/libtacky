@@ -115,6 +115,7 @@ proc vc_relay {src srcFull dst dstBare} {
             set child [dict get [lindex [dict get $st children] 0] tag]
         }
         lappend ::vc_log [list $src [dict get $st tag] $child]
+        if {[info exists ::vc_capture]} { lappend ::vc_capture [list $src $st] }
         $dst.conn feed $st
     }
 }
@@ -706,6 +707,116 @@ test video-rtc-screen-unavailable {no desktop portal (this container has no sess
         set r
     } -result {1 0 0 active}
 
+# -- The call's network gone for 10 s (netem) ------------------------------
+#
+# Only where the suite runs in a network namespace of its own
+# (tests/netns.sh, TACKY_TEST_NETEM=1): the case cuts all of the
+# namespace's traffic on lo for 10 s, which is the call's UDP alone, the
+# signalling crossing in this process. The G06 calls gate (2026-11-28): a
+# 10 s outage left the call connected and silent, with no ICE restart.
+::tcltest::testConstraint netem [expr {[info exists ::env(TACKY_TEST_NETEM)]
+    && ![catch {exec tc qdisc show dev lo}]}]
+
+proc vc_pc_of {client sid} {
+    foreach v [$client.calls info vars] {
+        if {[string match *::Calls $v]} { return [dict get [set $v] $sid pc] }
+    }
+}
+
+# A side's ICE ufrags now, one per content.
+proc vc_ufrags {client sid} {
+    foreach v [$client.calls info vars] {
+        if {[string match *::Calls $v]} {
+            return [lmap {name cred} [dict get [set $v] $sid local_ice] { lindex $cred 0 }]
+        }
+    }
+}
+
+# The RTP packets a side's pc received so far, and the peer's level now.
+proc vc_rx {client sid} {
+    set st [::tacky::media::rtc::stats $::tacky::media::native::B [vc_pc_of $client $sid]]
+    list [dict get $st rtpPacketsReceived] [dict get $st audioLevelReceived]
+}
+
+proc vc_run {ms} {
+    set until [expr {[clock milliseconds] + $ms}]
+    while {[clock milliseconds] < $until} { vc_pump }
+}
+
+proc vc_jingle_actions {src} {
+    set out {}
+    foreach l $::vc_log {
+        if {[lindex $l 0] eq $src && [lindex $l 1] eq "iq" && [lindex $l 2] eq "jingle"} { lappend out x }
+    }
+    return [llength $out]
+}
+
+test video-rtc-media-comes-back-after-a-10s-outage {the call's UDP gone for 10 s: the caller restarts ICE (a transport-info under new credentials, the callee's back), <Active> comes again only once the peer's media arrives, and the tone is heard both ways after; or the call fails, never connected and silent} \
+    -constraints {nativeMedia webrtcMedia netem} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set sid [vc_audio_call]
+        vc_run 1000
+        set rx0 [list [vc_rx c $sid] [vc_rx c2 $sid]]
+        set ::_emitted {}
+        set ::vc_log {}
+        set ::vc_capture {}
+        set old [dict create c [vc_ufrags c $sid] c2 [vc_ufrags c2 $sid]]
+        exec tc qdisc add dev lo root netem loss 100%
+        try {
+            vc_run 10000
+        } finally {
+            exec tc qdisc del dev lo root
+        }
+        set during [list [vc_events $J] [vc_events $R]]
+        # Back: within the restart's wait, media both ways (or a Failed).
+        vc_wait {([vc_has $J <Active>] && [vc_has $R <Active>]) || [vc_has $J <Failed>] || [vc_has $R <Failed>]} 15000
+        set a [lindex [vc_rx c $sid] 0]
+        set b [lindex [vc_rx c2 $sid] 0]
+        # The loudest level each side heard over two seconds, above
+        # silence's 0: a level is one moment's, and the tone's is not
+        # steady here, both sides running on one audio module in this
+        # process, so each one's echo canceller hears the other's tone as
+        # its own echo. The packets say the media flows: 50 a second both
+        # ways, the call's Opus.
+        set lj 0; set lr 0
+        for {set i 0} {$i < 10} {incr i} {
+            vc_run 200
+            set lj [expr {max($lj, [lindex [vc_rx c $sid] 1])}]
+            set lr [expr {max($lr, [lindex [vc_rx c2 $sid] 1])}]
+        }
+        set j [list [lindex [vc_rx c $sid] 0] $lj]
+        set r [list [lindex [vc_rx c2 $sid] 0] $lr]
+        # The restart as XEP-0176 §5.9 has it, both ways: transport-info
+        # under new credentials (ufrag and pwd on every transport, a ufrag
+        # other than the side's before the outage: the callee's answer to
+        # the restart too, not its session-accept's), its candidates of a
+        # later generation than the first.
+        set form {}
+        foreach src {c c2} {
+            set ok 0
+            set fresh 0
+            foreach e $::vc_capture {
+                lassign $e from st
+                if {$from ne $src} continue
+                set jn [xsearch $st jingle -ns urn:xmpp:jingle:1 -get node]
+                if {$jn eq "" || [xsearch $jn -get @action] ne "transport-info"} continue
+                foreach t [xsearch $jn content transport -ns urn:xmpp:jingle:transports:ice-udp:1 -gather node] {
+                    if {[xsearch $t -get @ufrag] eq "" || [xsearch $t -get @pwd] eq ""} { set ok -1; break }
+                    if {[xsearch $t -get @ufrag] ni [dict get $old $src]} { set fresh 1 }
+                    foreach g [xsearch $t candidate -gather @generation] { if {$g > 0 && $ok == 0} { set ok 1 } }
+                }
+            }
+            lappend form [expr {$ok == 1 && $fresh}]
+        }
+        unset ::vc_capture
+        list [lmap e [lindex $during 0] {lindex $e 0}] [lmap e [lindex $during 1] {lindex $e 0}] $form \
+            [vc_has $J <Failed>] [vc_has $R <Failed>] \
+            [expr {[vc_jingle_actions c] > 0}] [expr {[vc_jingle_actions c2] > 0}] \
+            [expr {[lindex $j 0] > $a + 80}] [expr {[lindex $r 0] > $b + 80}] \
+            [expr {[lindex $j 1] > 0}] [expr {[lindex $r 1] > 0}] \
+            [dict get [lindex [c.calls list] 0] state] [dict get [lindex [c2.calls list] 0] state]
+    } -result {<Warning> <Warning> {1 1} 0 0 1 1 1 1 1 1 active active}
 # -- An answer in the instant the ring is told, and media after the end ----
 
 # The pcs the process's media backend holds open now: both clients' calls

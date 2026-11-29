@@ -219,6 +219,24 @@ Host-visible
   `jitter_ms`, `rtt_ms` and the received video's frames, size and rate
   (libtackymedia keeps none: -1); the binding asks a 1.6 library for the
   1.6 struct, and `tacky::media stats` answers the binding's dict.
+- A one-to-one call on the webrtc backend comes back after a network
+  outage, or fails cleanly. The caller restarts ICE when the media path
+  has been interrupted: libtackymedia_webrtc now has the optional
+  `tacky_media_restart_ice` (no ABI minor: resolved by name like
+  `tacky_media_set_screen_parent`; the binding's `restart-ice` and
+  capability `restartIce`), so `restartIce` holds on webrtc and the
+  transport-info restart (XEP-0176 §5.9: new ufrag and pwd, candidates of
+  the next generation) goes out, which the callee follows. After an
+  interruption `<Active>` comes again only once the peer's RTP arrives
+  (`tacky::media rtpReceived`); a pc that says connected with nothing
+  arriving for 3 s makes the caller restart again, and a call with no
+  media 30 s after the break fails (session-terminate
+  connectivity-error, media torn down, `<Failed>` "media did not come
+  back after the path broke"). Before, webrtc declared no restartIce: no
+  Jingle went out, ICE reconnected on its own and `<Active>` was said
+  again with or without media (the G06 calls gate: connected and silent
+  after a 10 s outage). Datachannel and backends counting no RTP are as
+  before.
 - A contact's first OMEMO message is no longer lost when the device list
   we hold for them is older than their device. A live one-to-one key
   exchange from a device the sender's list does not name waits for the
@@ -282,6 +300,31 @@ Host-visible
   console never fails: such an element shows as
   `<!-- an element not shown: a <tag/> the console could not render -->`,
   its text never.
+- Room invitations from strangers are documented as they work: they follow
+  the "Messages from strangers" setting (`messages_from_strangers`), the
+  same one a stranger's 1:1 message does. With it on, a mediated
+  invitation from a room we do not know and a XEP-0249 one from someone
+  who is no contact come as `muc <Invite>` and are stored as the invite
+  row. With it off or unset they are dropped unstored and told as
+  `message <Blocked>` -reason stranger. The `<Invite>` doc used to say a
+  direct invitation comes only from a contact. Six unit cases in
+  test_muc_strangers.tcl cover both settings, mediated and direct. The
+  server applies no strangers filter: anotherim-server has none, and
+  libtacky asks the server for nothing for this setting.
+
+Build
+- `CARGO_PROFILE` defaults to `release` (it was `debug`): a plain `make`
+  builds the Rust crates with `--release` into `target/release`, and
+  `_build/ext/` and `dist/libtacky.a` link that tacky-core. Hosts that
+  built libtacky without naming the profile shipped a debug tacky-core,
+  and sync and the UI were slow for it twice (2026-10-30, and the Slint
+  port's Android builds). `CARGO_PROFILE=debug` still gives the debug
+  build (with the keyring's cheap test KDF); `make rust` now honours the
+  profile too, `coverage-all` builds its instrumented tree in debug, a
+  change of profile relinks `_build/ext/core` and the archive (a stamp
+  under the target tree), and the dist line names the profile it merged,
+  with a warning for debug. The unit suites over the default tree derive
+  keys at the full Argon2 cost.
 
 ## 1.3.0-rc7 — 2026-11-28
 

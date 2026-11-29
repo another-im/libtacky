@@ -344,7 +344,7 @@ EXTRA_LIBS := $(TACKY_STATIC_LIBS)
 # 'lib'" and the stale archive links, so the change appears to have had no
 # effect. They are all required by the ar run below in any case, so naming them
 # here only moves a missing one to a clearer failure.
-$(LIBOUT): $(EXT_STATIC_LIBS) $(TACKY_STATIC_LIBS)
+$(LIBOUT): $(EXT_STATIC_LIBS) $(TACKY_STATIC_LIBS) $(CARGO_PROFILE_STAMP)
 
 # The hosts' builds look for <TACKY_ROOT>/dist/libtacky.a; tcl.mk writes it
 # under its BUILDDIR. A file rule, so the copy -- and the mtime the clients'
@@ -352,10 +352,13 @@ $(LIBOUT): $(EXT_STATIC_LIBS) $(TACKY_STATIC_LIBS)
 .PHONY: dist
 dist: dist/lib$(LIB_NAME).a
 
+# It says which tacky-core it merged: a debug one (CARGO_PROFILE=debug) is
+# several times slower at sync and is not for shipping.
 dist/lib$(LIB_NAME).a: $(LIBOUT)
 	@mkdir -p dist
 	cp -f $< $@.new && mv -f $@.new $@
-	@echo "$@ ready"
+	@echo "$@ ready: tacky-core $(CARGO_PROFILE) ($(RUST_FFI_A))"
+	$(if $(filter release,$(CARGO_PROFILE)),,@echo "$@: a debug tacky-core, not for shipping")
 
 # ---------------------------------------------------------------------------
 # The C ABI's test: tests/embed_host.c against the archive (deps.mk's

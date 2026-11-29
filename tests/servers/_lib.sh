@@ -437,7 +437,22 @@ lib_wait_for_ready() {
 # 0 when something accepts a TCP connection on 127.0.0.1:$1 (the readiness
 # checks: the client port, and the component port beside it).
 lib_port_open() {
+  if [ -n "${RIG_PROBE-}" ]; then
+    "$CTR" exec "$RIG_PROBE" bash -c "(exec 3<>/dev/tcp/127.0.0.1/$1)" 2>/dev/null
+    return
+  fi
   (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
+# The network a rig's container joins: the host's, or with RIG_POD
+# (tests/servers/with_pod.sh) that pod's, a network namespace of the rig's
+# own where a suite may cut the calls' UDP.
+lib_net_args() {
+  if [ -n "${RIG_POD-}" ]; then
+    printf '%s\n' --pod "$RIG_POD"
+  else
+    printf '%s\n' --network host
+  fi
 }
 
 # Create test user accounts.

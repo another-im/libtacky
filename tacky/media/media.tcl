@@ -83,8 +83,9 @@
 #                 ICE restart) the caller does not try
 #   restartIce    a caller may start a restart itself: setLocalDescription
 #                 -type offer -ice-restart 1 sets an offer under new ICE
-#                 credentials (the host app's restartIce(), opened with
-#                 -ice-restart 1); without it a call only follows the peer's
+#                 credentials (webrtc's tacky_media_restart_ice since 1.3.0;
+#                 the host app's restartIce(), opened with -ice-restart 1);
+#                 without it a call only follows the peer's
 #   renegotiate   a pc that is up renegotiates (since 1.2.0): it may
 #                 report a new local offer mid-call (a video content added
 #                 or stopped: the page's own, or a video track added and
@@ -218,6 +219,11 @@
 #     ;# event audioLevel {local L remote L} (media host_event, calls
 #     ;# audio_level), as often as they like (four a second is plenty),
 #     ;# which is kept here and answered, never passed to the pc's caller
+#
+#   tacky::media rtpReceived <pc>  -> the RTP packets the pc received so far
+#     ;# (since 1.3.0), every stream; -1 where the backend does not count
+#     ;# them (datachannel, the host app's, the page's) or for a pc gone.
+#     ;# What says media flows, where a connected state alone does not
 #
 #   tacky::media stats <pc>  -> dict, what the backend knows of the pc now
 #     ;# since 1.3.0: the native backends' tacky_media_stats as the binding
@@ -372,7 +378,7 @@ namespace eval ::tacky::media {
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
         openDataChannel sendData closeData \
         setFrameTransform openKeyRing setFrameKey setFrameKeyIndex ratchetFrameKey \
-        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference audioLevel stats \
+        setSifTrailer closeKeyRing setFrameCryptor setCodecPreference audioLevel stats rtpReceived \
         setScreenParent
     namespace ensemble create -command ::tacky::media
 }
@@ -779,6 +785,14 @@ proc ::tacky::media::audioLevel {pc} {
     if {[info exists Levels($pc)]} { return $Levels($pc) }
     if {[catch {Dispatch AudioLevel $pc} l] || [catch {dict size $l}]} { return $none }
     return [dict merge $none $l]
+}
+
+# The RTP packets the pc received (RtpReceived, the native ones), else -1.
+proc ::tacky::media::rtpReceived {pc} {
+    variable PcCb
+    if {![info exists PcCb($pc)]} { return -1 }
+    if {[catch {Dispatch RtpReceived $pc} n] || ![string is wide -strict $n]} { return -1 }
+    return $n
 }
 
 # What the backend knows of the pc now (Stats, the native ones), with the

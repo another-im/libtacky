@@ -171,8 +171,7 @@ echo ">>> Starting bot sidecar ($OMEMO_BOT_CONTAINER)"
 # The bot dials the domain by name; the host has no /etc/hosts entry for it
 # (see _lib.sh), so the container gets its own.
 "$CTR" run -d --name "$OMEMO_BOT_CONTAINER" \
-  --network host \
-  --add-host "${DOMAIN}:127.0.0.1" \
+  $(if [ -n "${RIG_POD-}" ]; then echo --pod "$RIG_POD"; else echo --network host --add-host "${DOMAIN}:127.0.0.1"; fi) \
   -e OMEMO_BOTS="$OMEMO_BOTS" \
   -e BOT_DOMAIN="$DOMAIN" \
   -e XMPP_HOST="$DOMAIN" \

@@ -1527,7 +1527,7 @@ Events:
 - `<Destroyed>`: The room was destroyed (XEP-0045 10.9), and we are out of it; a room destroyed with an alternate venue (a gateway's group that moved, as a Telegram group upgraded to a supergroup) names it in altRoom. The room is not rejoined; the alternate is joined by its own bookmark or by the host. Since 1.2.2 the room's bookmark has its autojoin cleared (the bookmark itself is kept, for the host to remove or keep), so no later sign-in joins the room and so creates it again; and our own `destroy_room` tells it once on the room's answer as well, for a room we were not in or one that sent no \<destroy/\> presence. Since 1.2.7 it is followed by bookmarks \<RoomState\> with the room no longer `joined`, and the chat list's row told again (ChatEntry.room_state); the library drops the room's state as it does on \<Left\>, which a destroy does not send.
 - `<Error>`: A room error.
 - `<Gone>`: A room the library would have joined by itself (a bookmark's autojoin: at sign-in, after a fresh stream or a removal, or turned on by another device) was not joined: its disco#info answered item-not-found or gone, and a join presence would have created it again, empty and with the server's defaults (a destroyed room whose bookmark was left behind). The join is answered as failed and \<Error\> follows with the same condition; the bookmark is left as it is, for the host to show the room as gone and offer to remove it. A join the host asks for (`muc join`, `bookmarks force_join`, `bookmarks item` turning autojoin on) still creates a room that is not there.
-- `<Invite>`: An invitation to a room: mediated (XEP-0045, relayed by a room we know or one the stranger rule admits) or direct (XEP-0249, from a contact). Since 1.0.0-beta2 the invite is also stored as a message (content type `invite`): in the inviter's chat for a direct one, in `room?join` for a relayed one, where it counts as a mention. Answer the stored message with `muc accept_invite` / `muc decline_invite`; this event stays for hosts that act on it directly (`muc join` / `muc decline`).
+- `<Invite>`: An invitation to a room: mediated (XEP-0045, relayed by a room we know or one the stranger rule admits) or direct (XEP-0249). One from a stranger (no subscription either way, as a 1:1 message is judged) follows the installation setting `messages_from_strangers`, as that stranger's message would: on, it comes as any invitation (a mediated one from a room we do not know with `request` 0); off or unset, it is dropped, not stored, and told as message `<Blocked>` -reason stranger. A contact's, and one relayed by a room we know, come whatever the setting. Since 1.0.0-beta2 the invite is also stored as a message (content type `invite`): in the inviter's chat for a direct one, in `room?join` for a relayed one, where it counts as a mention. Answer the stored message with `muc accept_invite` / `muc decline_invite`; this event stays for hosts that act on it directly (`muc join` / `muc decline`).
 - `<InviteFailed>`: The room refused a mediated invitation of ours (`invite`): its error message, matched by the invitation's id. A room lets owners and admins invite, and others only where its configuration allows (ejabberd: not-allowed, "Invitations are not allowed in this conference"). Nothing comes for an invitation the room relayed, which is the usual case. Since 1.3.0-rc7 also a direct invitation of ours (`direct_invite`) bounced by its addressee or the addressee's server, matched the same way: remote-server-timeout or remote-server-not-found when that server cannot be reached over s2s (ejabberd then bounces everything to it for up to its s2s_max_retry_delay, 300 s by default, so an invitation sent again at once may bounce too).
 - `<Joined>`: We joined a room.
 - `<Joining>`: We are joining a room.
@@ -2418,6 +2418,20 @@ A Matrix call takes both from its server. A Muji call takes the mute from
 each leg's Jingle and the levels from the media: the webrtc backend
 measures them, the app and the page may report them (`media host_event`
 `audioLevel`, `calls audio_level`), and datachannel does not.
+
+### When the network drops
+
+When a call's media path breaks (ICE disconnected for 2 s), Tacky says so
+with `calls <Warning>` "media path interrupted". The caller then restarts
+ICE: new credentials go to the peer in a Jingle transport-info, and their
+candidates follow with a later generation (XEP-0176 §5.9). The callee
+follows the restart and answers with its own credentials. On the webrtc
+backend the call is `<Active>` again only once the peer's packets arrive,
+not when ICE merely says connected. If it connects with nothing arriving,
+the caller tries another restart. A call whose media has not come back 30
+seconds after the break fails: the peer gets a session-terminate, the
+media is closed, and the host hears `<Failed>`. Datachannel cannot restart
+ICE and counts no packets, so there a call lives or dies on its old path.
 
 ### Call statistics
 
@@ -6054,8 +6068,9 @@ Capabilities (`tacky::media capabilities` -\> flag -\> 0\|1) let callers skip wh
                 ICE restart) the caller does not try
   restartIce    a caller may start a restart itself: setLocalDescription
                 -type offer -ice-restart 1 sets an offer under new ICE
-                credentials (the host app's restartIce(), opened with
-                -ice-restart 1); without it a call only follows the peer's
+                credentials (webrtc's tacky_media_restart_ice since 1.3.0;
+                the host app's restartIce(), opened with -ice-restart 1);
+                without it a call only follows the peer's
   renegotiate   a pc that is up renegotiates (since 1.2.0): it may
                 report a new local offer mid-call (a video content added
                 or stopped: the page's own, or a video track added and
@@ -6192,6 +6207,11 @@ Commands:
     ;# audio_level), as often as they like (four a second is plenty),
     ;# which is kept here and answered, never passed to the pc's caller
 
+  tacky::media rtpReceived <pc>  -> the RTP packets the pc received so far
+    ;# (since 1.3.0), every stream; -1 where the backend does not count
+    ;# them (datachannel, the host app's, the page's) or for a pc gone.
+    ;# What says media flows, where a connected state alone does not
+
   tacky::media stats <pc>  -> dict, what the backend knows of the pc now
     ;# since 1.3.0: the native backends' tacky_media_stats as the binding
     ;# names it (tacky::media::rtc::stats: connectionState, localCandidate
@@ -6305,7 +6325,7 @@ event, to the pc's -command:
 
 Backends implement the same verbs, capitalised, behind their command prefix (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
-Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::removeTrack`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setScreenParent`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::stats`, `tacky::media::status`, `tacky::media::unavailable`
+Commands: `tacky::media`, `tacky::media::addRemoteCandidate`, `tacky::media::addTrack`, `tacky::media::attachAudio`, `tacky::media::attachVideoReceiver`, `tacky::media::attachVideoSender`, `tacky::media::audioLevel`, `tacky::media::available`, `tacky::media::backend`, `tacky::media::backends`, `tacky::media::capabilities`, `tacky::media::capability`, `tacky::media::close`, `tacky::media::closeData`, `tacky::media::closeKeyRing`, `tacky::media::closePeer`, `tacky::media::closePreview`, `tacky::media::codecs`, `tacky::media::createPeer`, `tacky::media::emit`, `tacky::media::enumerateAudioDevices`, `tacky::media::enumerateCameras`, `tacky::media::init`, `tacky::media::loader`, `tacky::media::open`, `tacky::media::openDataChannel`, `tacky::media::openKeyRing`, `tacky::media::openPreview`, `tacky::media::payloadTypes`, `tacky::media::ratchetFrameKey`, `tacky::media::redact`, `tacky::media::register`, `tacky::media::removeTrack`, `tacky::media::rtpReceived`, `tacky::media::sendData`, `tacky::media::setAudioDevice`, `tacky::media::setAudioVolume`, `tacky::media::setCodecPreference`, `tacky::media::setFrameCryptor`, `tacky::media::setFrameKey`, `tacky::media::setFrameKeyIndex`, `tacky::media::setFrameTransform`, `tacky::media::setLocalDescription`, `tacky::media::setRemoteDescription`, `tacky::media::setScreenParent`, `tacky::media::setSifTrailer`, `tacky::media::setVideoDevice`, `tacky::media::setVideoEnabled`, `tacky::media::stats`, `tacky::media::status`, `tacky::media::unavailable`
 
 ## tacky::media::native (tacky/media)
 
@@ -7248,6 +7268,9 @@ Any implementation of the header can sit behind it: the libtackymedia this exten
                                   over (`wayland:<handle>`, `x11:<XID>`,
                                   "" for none); nothing where the library
                                   has no tacky_media_set_screen_parent
+  tacky::media::rtc::restart-ice H PC  the next offer under new ICE
+                                  credentials; UNSUPPORTED where the
+                                  library has no tacky_media_restart_ice
   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
   tacky::media::rtc::test-camera H     -> dict open opens users preview
   tacky::media::rtc::test-screen H     -> dict open users
@@ -7264,7 +7287,7 @@ A refusal (a negative TACKY_MEDIA_E\_\*) is a Tcl error with -errorcode {TACKY t
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
 
-Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-codec-preference`, `tacky::media::rtc::set-frame-transform`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-screen-parent`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
+Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::restart-ice`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-codec-preference`, `tacky::media::rtc::set-frame-transform`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-screen-parent`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
 
 ## tacky::media::view (ext/media)
 
@@ -7556,6 +7579,10 @@ What `make` builds:
 - the Rust crates, the Tcl extensions and one media backend
 - `dist/libtacky.a`, the archive a host links
 - `dist/tackyd-json`, the JSON daemon
+
+The Rust is built in release unless `CARGO_PROFILE=debug` says otherwise
+(the default was debug until 1.3.0). A debug tacky-core is several times
+slower at sync; the dist line says which one the archive merged.
 
 The media backend is chosen with `MEDIA_BACKEND`:
 
