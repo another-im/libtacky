@@ -8236,7 +8236,8 @@ tacky::type tacky_omemo {
     # The Megolm device bound to OMEMO device $dev of $jid (megolm/0's
     # binding, matrix.tcl), "" for none.
     method MegolmDeviceOf {jid dev} {
-        if {![$client has matrix] || [catch {$client matrix BoundMegolm $jid $dev} id]} { return "" }
+        if {[catch {$client has matrix} has] || !$has
+                || [catch {$client matrix BoundMegolm $jid $dev} id]} { return "" }
         return $id
     }
 

@@ -9,6 +9,8 @@ package require tacky::testhelpers
 package require tacky::megolmfixture
 
 set ::mgx::common [::mgx::makeEnv]
+# The same with servers that have megolm-0 §4.1's claim service.
+set ::mgx::makeEnvClaim [::mgx::makeEnv {set ::mgx::ClaimService 1}]
 
 # ---- the device and its item (megolm-0 §1, §2) ---------------------------------
 
@@ -546,3 +548,31 @@ test megolm-a-forged-binding-binds-nothing \
         set view [lindex [lmap x [d matrix devices -mxid [::mgx::mxid c]] { if {[dict get $x device_id] ne $id} continue; set x }] 0]
         list [dict get $view bound] [dict get $view trust] [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]
     } -result {0 unverified verified}
+
+# ---- the server's claim (megolm-0 §4.1) ---------------------------------------------------
+
+test megolm-no-pool-without-a-claim-service \
+    {a server that advertises no claim service gets no one-time-key pool} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        llength [::mgx::items $::mgx::JULIET $::mgx::NS#otk]
+    } -result 0
+
+test megolm-the-pool-and-the-servers-claim \
+    {the server advertises megolm/0#claim: each device keeps fifty signed one-time keys in the pool node, one item per key named device.key; a peer's claim to the bare JID takes one (the item gone) and the session opens, with the device offline} \
+    {*}$::mgx::makeEnvClaim -body {
+        ::mgx::up {c d}
+        set mine [lmap i [::mgx::items $::mgx::ROMEO $::mgx::NS#otk] { xsearch $i -get @id }]
+        set k [xsearch [lindex [::mgx::items $::mgx::ROMEO $::mgx::NS#otk] 0] key -get node]
+        set ok [expr {![catch {::mgx::M check_key_object [::mgx::M jparse [xsearch $k -get body]] [::mgx::mxid d] [::mgx::dev d] \
+            [dict get [d matrix own_keys] ed25519]}]}]
+        ::mgx::on
+        ::mgx::down d
+        c message send -chat $::mgx::ROMEO -body "claimed from the pool"
+        ::mgx::pump
+        set left [llength [::mgx::items $::mgx::ROMEO $::mgx::NS#otk]]
+        lappend ::mgx::Up d
+        ::mgx::replay d
+        list [llength $mine] [lsort -unique [lmap m $mine { string match [::mgx::dev d].* $m }]] $ok $left \
+            [::mgx::bodies d $::mgx::JULIET]
+    } -result {50 1 1 49 {{claimed from the pool}}}

@@ -254,6 +254,8 @@ tacky::type tacky_matrix {
     variable ClaimWait {}
     variable NoClaim {}
     variable ClaimsBy {}
+    variable PoolLeft 0
+    variable PoolOk 1
     # 1 once this session's <resume/> answered; 1 while a <device/> or a
     # <resume/> is out
     # The new device ids drawn this connection on a bound-elsewhere.
@@ -323,6 +325,13 @@ tacky::type tacky_matrix {
         $client pubsub handler $::tacky::xmpp::client::matrix::NSM -allowed [mymethod NotifyFrom] \
             [mymethod OnNodeEvent]
         $client bus subscribe $self muc:<MembersChanged> [mymethod OnMucMembers]
+        $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
+        # Our OMEMO identity is up (after ours at a first connect): the
+        # item gets its binding (megolm-0 §8.3; nothing goes out when it
+        # has it already).
+        foreach ev {omemo:<SelfReady> omemo:<IdentityReady>} {
+            $client bus subscribe $self $ev [mymethod OnOmemoReady]
+        }
         $client bus subscribe $self omemo:<TrustChanged> [mymethod OnOmemoTrustEvent]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
@@ -958,8 +967,15 @@ tacky::type tacky_matrix {
     # account that never had a Matrix gateway has no such nodes to ask for,
     # and is asked them when it first finds one (Start).
     method InUse {} {
-        # megolm/0 needs no gateway: on is in use.
-        $self Enabled
+        if {![$self Enabled]} { return 0 }
+        # megolm/0 needs no gateway, but an account that has never had a
+        # Megolm chat, a verified user or a second device has nothing in
+        # these lists and no need of cross-signing yet: they are read when
+        # it first does (WantLists).
+        expr {[$self HasGateway] || [$self Get xsign] ne "" || [llength [$self Keys xsign_verified/*]]
+            || [$self KeyCount room] > 0
+            || [dict getdef [$self Get user/[$self OwnMxid]] master ""] ne ""
+            || [llength [$self Keys device/[$self OwnMxid]/*]] > 1}
     }
 
     # Registration and the queue, once a gateway is known and the session up.
@@ -981,6 +997,8 @@ tacky::type tacky_matrix {
             set PinWarned 1
             jlog warn "matrix: the account's Matrix gateway $gw is not the one its server lists ([join $ServerGw {, }]); kept"
         }
+        # A gateway speaks Matrix: the account's lists are read (InUse).
+        $self WantLists
         dict for {chat q} $SendQ { $self Pump $chat }
     }
 
@@ -1669,7 +1687,15 @@ tacky::type tacky_matrix {
                 # A MatrixRTC call's media key (matrixrtc.tcl): only ever
                 # taken here, out of Olm; one sent in the clear reaches
                 # OnToDevice's default and is dropped.
-                if {[$client has matrixrtc]} { $client matrixrtc OnKey $sender $dev $c }
+                # A MUX voice channel's (megolm-0 §9, muxvoice.tcl) is known
+                # by the room id it names, which muxvoice checks against
+                # its call's channel; any other is a gateway room's.
+                set mine 0
+                if {[$client has muxvoice]} {
+                    catch {set mine [$client muxvoice OnCallKey \
+                        [::tacky::xmpp::matrix::jval $c room_id] $sender $dev $c]}
+                }
+                if {$mine ne "1" && [$client has matrixrtc]} { $client matrixrtc OnKey $sender $dev $c }
             }
             m.dummy {}
             default { jlog debug "matrix: an Olm $etype from $sender ignored" }
@@ -2578,6 +2604,12 @@ tacky::type tacky_matrix {
         if {$opts(-path) eq ""} {
             return -code error -errorcode {MATRIX REFUSED file} \
                 "a file without a path cannot be encrypted for a Matrix chat"
+        }
+        if {![$self IsMatrix $chat]} {
+            # megolm-0 §6's EncryptedFile over the account's own upload
+            # service is not written yet: refused, never sent another way.
+            return -code error -errorcode {MATRIX REFUSED file} \
+                "files are not carried in a Megolm chat between XMPP accounts yet"
         }
         if {![file isfile $opts(-path)] || [file size $opts(-path)] == 0} {
             error "send_file: the file is empty or not readable: [file tail $opts(-path)]"
@@ -5170,13 +5202,20 @@ tacky::type tacky_matrix {
     method StartNative {} {
         if {!$Live || ![$self Enabled]} return
         if {![$self EnsureDevice]} return
-        catch {$client pte_seal want matrix-secrets}
-        catch {$client pte_seal want matrix-verified}
+        $self WantLists
         if {$TickTimer eq ""} { $self ScheduleTick }
         $self PublishDevice
         $self PublishSigning
         if {!$OwnQueried} { $self QueryOwn }
         $self Work
+    }
+
+    # The account's sealed lists (the cross-signing seeds, the users we
+    # verified) asked for once Megolm is in use (InUse).
+    method WantLists {} {
+        if {!$Live || ![$self InUse]} return
+        catch {$client pte_seal want matrix-secrets}
+        catch {$client pte_seal want matrix-verified}
     }
 
     # ---- a user's node read (megolm-0 §2.3) --------------------------------------
@@ -5266,6 +5305,8 @@ tacky::type tacky_matrix {
     # Our own node as it is: our item missing from it (a server that lost
     # it, a node made anew) is published again.
     method OwnNodeRead {seen} {
+        # A second device, or cross-signing keys, in our node: in use.
+        $self WantLists
         if {[$self OwnDevice] ni $seen && [$self A pep_hash] ne ""} {
             $self SetA pep_hash ""
             $self PublishDevice
@@ -5433,6 +5474,78 @@ tacky::type tacky_matrix {
             }
         }
         if {$n} { jlog inform "matrix: a to-device message to $fb came back; its room keys go again at the next send" }
+    }
+
+    # ---- the one-time-key pool (megolm-0 §4.1) -----------------------------------
+
+    # Our account's disco#info: a server with the claim service takes
+    # one-time keys from our pool node, so we keep one there; any other
+    # server gets none (a pool no one can take from atomically is only
+    # misused).
+    method OnOwnInfo {args} {
+        if {![$self Enabled] || $Acc eq ""} return
+        if {"$::tacky::xmpp::client::matrix::NSM#claim" ni [dict getdef $args -features {}]} return
+        $self PoolCheck
+    }
+
+    # The pool counted, and topped up to OTK_TARGET when under OTK_LOW.
+    method PoolCheck {} {
+        if {!$Live || $Uploading || [$self OwnDevice] eq ""} return
+        set Uploading 1
+        $self Iq get [$client bare] [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node $::tacky::xmpp::client::matrix::NSM#otk
+        }] [mymethod OnPool]
+    }
+
+    method OnPool {verdict answer} {
+        set Uploading 0
+        if {$verdict ne "ok" && [lindex $answer 0] ne "item-not-found"} {
+            jlog inform "matrix: the one-time-key pool was not read: [ErrorText $answer]"
+            return
+        }
+        set dev [$self OwnDevice]
+        set have 0
+        if {$verdict eq "ok"} {
+            foreach item [xsearch $answer pubsub items item] {
+                if {[string match $dev.* [xsearch $item -get @id]]} { incr have }
+            }
+        }
+        if {$have >= $::tacky::xmpp::client::matrix::OTK_LOW} return
+        set need [expr {$::tacky::xmpp::client::matrix::OTK_TARGET - $have}]
+        set max [::tacky::olm account max_one_time_keys $Acc]
+        if {$need > $max} { set need $max }
+        # Keys of ours still unpublished (a live claim's in flight) are not
+        # the pool's: only what is made here goes there.
+        if {[llength [::tacky::olm account one_time_keys $Acc]]} return
+        ::tacky::olm account generate_one_time_keys $Acc $need
+        set otks [::tacky::xmpp::matrix::one_time_keys_json $Acc [$self OwnMxid] $dev]
+        set ns $::tacky::xmpp::client::matrix::NSM
+        set ids [::tacky::xmpp::matrix::jkeys $otks]
+        if {![llength $ids]} return
+        set Uploading 1
+        set PoolLeft [llength $ids]
+        set PoolOk 1
+        foreach id $ids {
+            set short [string range $id [string length signed_curve25519:] end]
+            $client pubsub publishItem $ns#otk [j item -id $dev.$short {
+                j key -ns $ns -device $dev -id $id \
+                    -body [::tacky::xmpp::matrix::jtext [::tacky::xmpp::matrix::jget $otks $id]]
+            }] {pubsub#access_model open pubsub#persist_items true pubsub#max_items max} \
+                [mymethod OnPoolPublished]
+        }
+    }
+
+    method OnPoolPublished {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} { set PoolOk 0 }
+        if {[incr PoolLeft -1] > 0} return
+        set Uploading 0
+        if {!$PoolOk} {
+            jlog warn "matrix: the one-time-key pool was not published whole: [ErrorText [$self ErrorOf $stanza]]"
+        }
+        # Published or not, these keys are spoken for: one the server took
+        # in must never be handed out again by a live claim.
+        catch {::tacky::olm account mark_published $Acc}
+        $store commit [list [$self AccountOp]]
     }
 
     # ---- one-time keys (megolm-0 §4) ----------------------------------------------
@@ -5608,6 +5721,15 @@ tacky::type tacky_matrix {
             return [dict create id $id direct 1 members $members reason $reason]
         }
         set id [::tacky::xmpp::megolm::room_id $b]
+        # A MUX channel that requires megolm/0 is a Megolm room by its
+        # mode, never by anyone's choice (megolm-0 §5.2), with the rotation
+        # periods its item names.
+        set channel 0
+        set rotation ""
+        if {[$client has mux] && ![catch {$client mux IsMegolmChannel $b} is] && $is} {
+            set channel 1
+            catch {set rotation [$client mux MegolmRotation $b]}
+        }
         set p [dict create known 0]
         catch {set p [$client muc PrivacyOf $b]}
         if {$id eq ""} {
@@ -5631,7 +5753,7 @@ tacky::type tacky_matrix {
             }
             if {$me ne ""} { dict set members $me join }
         }
-        dict create id $id direct 0 members $members reason $reason
+        dict create id $id direct 0 members $members reason $reason channel $channel rotation $rotation
     }
 
     # The chat's room row as its facts are now (made when ON, or when it is
@@ -5642,6 +5764,7 @@ tacky::type tacky_matrix {
         set id [dict get $f id]
         if {$id eq "" || [dict get $f reason] eq "no_user"} { return "" }
         set old [$self Get room/$id]
+        if {[dict getdef $f channel 0]} { set on 1 }
         if {$old eq "" && !$on} { return "" }
         if {$old ne "" && [dict getdef $old jid ""] ni [list "" $b]} { return "" }
         set r $old
@@ -5662,6 +5785,11 @@ tacky::type tacky_matrix {
         foreach k {encrypted algorithm rotation_period_ms rotation_period_msgs} {
             if {![dict exists $r $k]} { dict set r $k [expr {$k eq "encrypted" ? 0 : ""}] }
         }
+        set rot [dict getdef $f rotation ""]
+        if {$rot ne ""} {
+            dict set r rotation_period_ms [dict getdef $rot ms ""]
+            dict set r rotation_period_msgs [dict getdef $rot msgs ""]
+        }
         if {$r ne $old} { $self Put room/$id $r }
         dict set JidRoom $b $id
         if {$old ne "" && [dict getdef $old members {}] ne $members} {
@@ -5669,7 +5797,10 @@ tacky::type tacky_matrix {
         }
         if {[dict getdef $old encrypted 0] != [dict get $r encrypted]} {
             $self EmitState $b
-            if {[dict get $r encrypted]} { $self OneMode $chat }
+            if {[dict get $r encrypted]} {
+                $self OneMode $chat
+                $self WantLists
+            }
         }
         return $id
     }
@@ -5687,7 +5818,12 @@ tacky::type tacky_matrix {
     method IsMegolm {chat} {
         if {$chat eq "" || [catch {Bare $chat} b] || [$self IsMatrix $chat]} { return 0 }
         set room [dict getdef $JidRoom $b ""]
-        if {$room eq ""} { return 0 }
+        if {$room eq ""} {
+            # A Megolm channel never written to or read yet: its mode says so.
+            if {$Acc eq "" || ![$self Enabled] || ![$client has mux]
+                    || [catch {$client mux IsMegolmChannel $b} is] || !$is} { return 0 }
+            return [expr {[$self TakeNative $b?join 1] ne ""}]
+        }
         set r [$self Get room/$room]
         expr {[dict getdef $r native 0] && [dict getdef $r encrypted 0]}
     }
@@ -5958,6 +6094,8 @@ tacky::type tacky_matrix {
         return ""
     }
 
+    method OnOmemoReady {args} { $self Later PublishDevice }
+
     method OnOmemoTrustEvent {args} { $self OnOmemoTrust [dict getdef $args -jid ""] }
 
     # The user id of the device whose Ed25519 key is ED ("" for none here).
@@ -6026,6 +6164,10 @@ tacky::type tacky_matrix {
                 return -code error -errorcode {MATRIX NOT_READY} "Megolm is off for this account"
             }
             set f [$self NativeFacts $jid]
+            if {[dict getdef $f channel 0]} {
+                $self TakeNative $jid 1
+                return ""
+            }
             if {[dict get $f reason] ne ""} {
                 return -code error -errorcode [list MATRIX [string toupper [dict get $f reason]]] \
                     "$jid cannot be a Megolm chat: [dict get $f reason]"
