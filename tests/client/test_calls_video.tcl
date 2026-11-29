@@ -573,20 +573,23 @@ test video-peer-adds-its-screen {the peer's content-add of its screen is <Screen
 
 # -- Calls that do not renegotiate ------------------------------------------
 
-test video-group-leg-rejects {a group call's leg rejects a content-add as before, and answers the page's offer rejected} \
+test video-group-leg-renegotiates {a group call's leg renegotiates as a 1:1 call does (since 1.3.0-rc9): the peer's content-add is an offer for the host, whose answer is a content-accept, and the page's offer goes out as a content-add} \
     {*}$video_env -body {
         set sid [c.calls StartGroupSession -room room@conference.example.com -peer $::VPEER]
         v_answer_extdisco
         c.calls local_description -sid $sid -sdp $::AUDIO_OFFER -type offer
         c.conn feed [v_accept $sid]
+        c.calls media_state -sid $sid -state connected
         c.conn clear
         set ::_emitted {}
         c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
-        set sent [v_sent]
-        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
-        list $sent [v_sent] [v_mlines [v_remote_sdp $sid answer]] \
-            [v_events $sid <Renegotiated>]
-    } -result {{{content-reject v1}} {{content-reject v1}} {{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a group call's leg does not renegotiate}}}}
+        set offer [v_mlines [v_remote_sdp $sid offer]]
+        c.conn clear
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass passive} $::AUDIO_SECTION] \
+            [video_section v1 9 passive recvonly]]]
+        c.calls local_description -sid $sid -sdp $answer -type answer
+        list $offer [v_sent] [v_events $sid <Renegotiated>]
+    } -result {{{audio 9 0} {video 9 v1}} {{content-accept v1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 1}}}
 
 test video-hangup-mid-renegotiation {hanging up with a content-add pending leaves no timer behind} \
     {*}$video_env -body {

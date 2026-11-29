@@ -1,0 +1,19 @@
+# Dino (the Arch package, 0.5.x) headless for tests/interop/dino/run.sh: an X
+# server (Xvfb), a notification daemon (dunst: Dino's incoming calls are
+# notifications with Accept/Reject), PipeWire with its Pulse server (a
+# synthetic microphone and a null speaker whose monitor is recorded), xdotool
+# and tesseract for what has to be clicked.
+FROM docker.io/library/archlinux:latest
+RUN pacman -Syu --noconfirm --needed dino xorg-server-xvfb xdotool dunst dbus \
+      pipewire pipewire-pulse wireplumber pipewire-audio libpulse \
+      gst-plugins-good gst-plugins-bad gst-plugins-base gst-plugin-pipewire gst-libav gst-plugins-ugly \
+      libnice tesseract tesseract-data-eng imagemagick xorg-xwininfo sqlite python \
+    && pacman -Scc --noconfirm
+COPY dino-up.sh dino-act.py /usr/local/bin/
+# dunst's context menu picks an action by a regex written to /tmp/dino-pick
+# (dino-act.py notify): its "dmenu" is a grep (also as /usr/bin/dmenu,
+# where dunst looks when it reads no config of ours).
+RUN printf '#!/bin/sh\ngrep -m1 -iE "$(cat /tmp/dino-pick)"\n' > /usr/local/bin/dino-pick \
+    && chmod +x /usr/local/bin/dino-pick && ln -sf /usr/local/bin/dino-pick /usr/bin/dmenu \
+    && mkdir -p /etc/xdg/dunst && printf '[global]\n    dmenu = /usr/local/bin/dino-pick\n' > /etc/xdg/dunst/dunstrc
+ENTRYPOINT ["/usr/local/bin/dino-up.sh"]

@@ -1,0 +1,15 @@
+# Movim (a release, its PHP daemon and pages behind caddy, PostgreSQL in the
+# same container) for tests/interop/movim/run.sh, beside the ejabberd rig.
+FROM docker.io/library/archlinux:latest
+ARG MOVIM_VERSION=v0.35.5
+RUN pacman -Syu --noconfirm --needed php php-fpm php-gd php-imagick php-pgsql postgresql composer caddy git \
+      sudo procps-ng && pacman -Scc --noconfirm
+RUN sed -i -e 's/^;extension=pdo_pgsql/extension=pdo_pgsql/' -e 's/^;extension=pgsql/extension=pgsql/' \
+      -e 's/^;extension=gd/extension=gd/' -e 's/^;extension=iconv/extension=iconv/' \
+      -e 's/^;extension=intl/extension=intl/' /etc/php/php.ini \
+    && sed -i 's/^; *extension *= *imagick/extension=imagick/' /etc/php/conf.d/imagick.ini \
+    && git clone -q --depth 1 --branch "$MOVIM_VERSION" https://github.com/movim/movim /srv/movim \
+    && cd /srv/movim && COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --no-interaction --quiet \
+    && mkdir -p cache log public/cache
+COPY movim-up.sh /usr/local/bin/movim-up.sh
+ENTRYPOINT ["/usr/local/bin/movim-up.sh"]

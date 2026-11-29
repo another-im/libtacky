@@ -174,6 +174,31 @@ namespace eval ::test::groupcall_video {
         unset ::test::groupcall_video::_set
     }
 
+    # The room's messages on $acc's wire since setup (its console ring),
+    # for a call invite that never became a row: did it come at all?
+    proc roomWire {acc} {
+        variable ROOM
+        set out {}
+        if {[catch {
+            foreach e [[tacky client $acc] conn console 1] {
+                set x [dict get $e xml]
+                if {![string match {<message*} [string trimleft $x]]
+                        || [string first [jid username $ROOM] $x] < 0} continue
+                lappend out "[dict get $e dir] [string range $x 0 600]"
+            }
+            [tacky client $acc] conn console 0
+        } err]} { lappend out "(no wire: $err)" }
+        join $out \n
+    }
+
+    # A call invite row of $acc's, else the error says what the wire had.
+    proc awaitInviteRow {acc} {
+        variable ROMEO
+        if {[catch {waitUntil {[llength [callRows $acc]] > 0}} err]} {
+            error "$err\n$acc's wire:\n[roomWire $acc]\nromeo's wire:\n[roomWire $ROMEO]"
+        }
+    }
+
     proc callRows {acc} {
         variable ROOM
         set out {}
@@ -197,7 +222,7 @@ namespace eval ::test::groupcall_video {
         set call [dict get [lindex [events $ROMEO <Started>] 0] -jid]
         waitUntil {[has $ROMEO <Joined>]}
         foreach acc $order {
-            waitUntil {[llength [callRows $acc]] > 0}
+            awaitInviteRow $acc
             tacky groupcall join -acc $acc -chat $ROOM?join \
                 -message_id [row_id $acc $ROOM?join [lindex [callRows $acc] end 0]] -video [expr {$acc ni $audioOnly}]
             waitUntil {[has $acc <Joined>]}
@@ -220,6 +245,8 @@ namespace eval ::test::groupcall_video {
         array unset Legs
         set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
         set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+        # A synthetic screen for set_screen_share (webrtc's screenCapture).
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
         server_tacky -media-backend webrtc -webrtc-lib $LIB
         foreach {acc pass} $PASS {
             tacky account add -acc $acc -password $pass \
@@ -229,9 +256,11 @@ namespace eval ::test::groupcall_video {
         wait_events [lmap {acc pass} $PASS {
             list conn <State> -acc $acc -state connected
         }]
+        # Every account's wire kept for a failure's report (roomWire).
+        foreach {acc pass} $PASS { catch {[tacky client $acc] conn console_backlog 3000} }
         foreach {acc pass} $PASS {
             foreach ev {<Joined> <PeerJoined> <PeerLeft> <Left> <Warning>
-                        <Started> <StartFailed> <VideoPreview>} {
+                        <Started> <StartFailed> <VideoPreview> <ScreenShare>} {
                 tacky listen -tag gc_video groupcall $ev -acc $acc \
                     [list ::test::groupcall_video::onGroupcall $acc $ev]
             }
@@ -368,4 +397,62 @@ namespace eval ::test::groupcall_video {
             waitUntil {[dict get [camera] open] == 0}
             dict get [camera] users
         } -result 0
+
+    # == Screen sharing (since 1.3.0-rc9) =====================================
+
+    # The category $acc's leg with $peer shows: what the peer's video is.
+    proc categoryOf {acc peer} {
+        foreach row [tacky calls list -acc $acc] {
+            if {[dict get $row group] ne "" && [dict get $row peer] eq $peer} {
+                return [dict getdef $row category ""]
+            }
+        }
+        return ""
+    }
+
+    # The <ScreenShare>s $acc saw, as {self enabled}.
+    proc screens {acc} {
+        lmap e [events $acc <ScreenShare>] { list [dict get $e -self] [dict get $e -enabled] }
+    }
+
+    test groupcall-video-screen-share {sharing our screen in a three-way call: every participant's leg with us shows a screen and keeps decoding; stopping gives the camera back} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable TEST
+            set call [videoCall [list $JULIET $TEST]]
+            tacky groupcall set_screen_share -acc $ROMEO -jid $call -enabled 1
+            waitUntil {[categoryOf $JULIET romeo@example.local] eq "screen"
+                       && [categoryOf $TEST romeo@example.local] eq "screen"}
+            set on [list [dict get [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0] screen] \
+                [grows [list incoming $JULIET romeo@example.local]] \
+                [grows [list incoming $TEST romeo@example.local]] \
+                [screens $ROMEO] [lsort -unique [screens $JULIET]]]
+            tacky groupcall set_screen_share -acc $ROMEO -jid $call -enabled 0
+            waitUntil {[categoryOf $JULIET romeo@example.local] eq "camera"
+                       && [categoryOf $TEST romeo@example.local] eq "camera"}
+            list {*}$on [dict get [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0] screen] \
+                [grows [list incoming $JULIET romeo@example.local]] [screens $ROMEO]
+        } -result {1 1 1 {{1 1}} {{0 1}} 0 1 {{1 1} {1 0}}}
+
+    test groupcall-video-screen-share-late-joiner {a participant joining while we share gets the screen on their new leg} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable TEST
+            variable ROOM
+            variable LIVE_TIMEOUT
+            enterRoom $TEST
+            set call [videoCall [list $JULIET]]
+            tacky groupcall set_screen_share -acc $ROMEO -jid $call -enabled 1
+            waitUntil {[categoryOf $JULIET romeo@example.local] eq "screen"}
+            waitUntil {[llength [callRows $TEST]] > 0}
+            tacky groupcall join -acc $TEST -chat $ROOM?join \
+                -message_id [row_id $TEST $ROOM?join [lindex [callRows $TEST] end 0]] -video 1
+            waitUntil {[meshLive [list $ROMEO $JULIET $TEST]]} $LIVE_TIMEOUT
+            waitUntil {[categoryOf $TEST romeo@example.local] eq "screen"}
+            list [categoryOf $TEST romeo@example.local] \
+                [grows [list incoming $TEST romeo@example.local]] \
+                [categoryOf $TEST juliet@example.local]
+        } -result {screen 1 camera}
 }

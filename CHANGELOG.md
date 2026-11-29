@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+Host-visible
+- A session-accept naming our own JID its responder (Movim 0.35 puts
+  the initiator there) is taken as one naming nobody instead of failing
+  the call ("session-accept names another responder"): every Muji leg we
+  dialled to a Movim participant failed that way, so we could never join
+  a Movim call. A responder naming anyone else still fails the call.
+- `groupcall set_screen_share` works on a Muji call: every leg's video
+  sends the screen where the backend captures one in this process (webrtc's
+  one portal screen feeds every leg; an audio leg gets a video content) and
+  is marked a screen (XEP-0507) on every backend, a leg that comes up later
+  included; stopping gives each leg the camera back as `set_video` left it.
+  `<State>`'s `screen` says ours, `<ScreenShare>` says ours (`self` 1) and a
+  participant's (their nick and leg). Before, it was an error ("shares the
+  screen on each leg").
+- A Muji call has a size: from six people (four in a call we joined with
+  video) `groupcall <Warning>` code `call-large` says once per join that the
+  mesh may suffer, and at eight the call is full: a join gives up with
+  `<Left>` reason `the call is full`, a newcomer's leg is refused.
+- A group call's leg renegotiates as a one-to-one call does (on a backend
+  with `renegotiate`: webrtc, the page's, the app's): a participant turning
+  their camera on in an audio Muji call (Dino's way, a `content-add` on
+  each leg) is now seen instead of answered
+  `content-reject`, and `groupcall set_video -on 1` in a call joined
+  without video adds our camera to every leg and names video in our
+  `<muji/>` for later legs. datachannel still cannot renegotiate.
 - Megolm between XMPP accounts, no gateway needed
   (`https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md; it replaces
   matrix-e2e/0, which is read in stored stanzas and never written). For a
@@ -51,10 +76,26 @@
   the encryption_keys content and its reading) is livekit.tcl's, shared by
   matrixrtc.tcl and muxvoice.tcl; a call key's `key` is read in standard or
   URL-safe base64.
+
+Build
 - curve25519-dalek 5.1 (x25519-dalek 3) in tacky-crypto, tacky-omemo
   and tacky-olm, for RUSTSEC-2026-0620: the AVX-512 backend could
   multiply an attacker-chosen point wrongly. Only nightly or AVX-512
   target builds chose that backend; `make audit` passes again.
+
+Tests
+- Rig suite test_groupcall_omemo: Muji legs sealed with OMEMO between three
+  accounts of ours (in a room's call and a hosted three-way call, every leg
+  `omemo` both ways with one SAS per pair) and XEP-0482 invites and answers
+  inside an OMEMO 2 envelope from a one-to-one chat, read off each sender's
+  wire; ejabberd 26.09, Prosody 13, MongooseIM, Openfire. Two screen-share
+  cases in test_groupcall_video (webrtc's synthetic screen).
+- tests/interop/dino and tests/interop/movim: live Muji calls with Dino
+  0.5 (headless in a container) and Movim 0.35 (its daemon and pages in a
+  container, Chromium driven by Playwright) beside the ejabberd rig, the
+  rig suites test_interop_dino.tcl and test_interop_movim.tcl on our side,
+  sound checked both ways: Dino answers our call, three-way, Dino starts
+  in a private room; Movim starts in a group chat and we join, three-way.
 
 ## 1.3.0-rc8 — 2026-11-29
 

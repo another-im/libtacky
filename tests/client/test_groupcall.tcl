@@ -19,6 +19,9 @@ set groupcall_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     set ::tacky_groupcall::HOLD_MS 5000
     set ::tacky_groupcall::EXPECT_MS 4000
     set ::tacky_groupcall::ASK_TIMEOUT_MS 5000
+    set ::tacky_groupcall::LARGE_AUDIO 6
+    set ::tacky_groupcall::LARGE_VIDEO 4
+    set ::tacky_groupcall::MAX_PARTICIPANTS 8
 }]
 
 set ROOM room@muc.example.com
@@ -544,6 +547,91 @@ test groupcall-set-mute-reaches-every-leg {set_mute mutes our microphone on ever
         list $on $off
     } -result {{{1 1} 1 {{mute audio} {mute audio}}} {{0 0} 0 {{unmute audio} {unmute audio}}}}
 
+# The XEP-0507 categories of the description-infos written, as "sid names".
+proc gc_categories_written {} {
+    set out {}
+    foreach w [c.conn get_written] {
+        set jingle [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jingle eq "" || [dict get $jingle attrs action] ne "description-info"} continue
+        lappend out [list [dict get $jingle attrs sid] \
+            [xsearch $jingle content description -ns urn:xmpp:jingle:apps:rtp:1 \
+                category -ns urn:xmpp:jingle:apps:category:0 -gather @name]]
+    }
+    return $out
+}
+
+# An offer with an audio and a video m-line, for a leg whose video the
+# share marks.
+proc gc_offer_sdp_video {} {
+    return "[gc_offer_sdp]m=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\na=mid:video\r\na=sendrecv\r\n"
+}
+
+proc gc_screen_events {} {
+    lmap e [gc_events] { if {[lindex $e 0] ne "<ScreenShare>"} continue; lrange $e 1 end }
+}
+
+# Two participants with video, both legs' offers made.
+proc gc_two_video_legs {} {
+    gc_room [gc_presence bob -jid $::BOB -contents [list audio [list $::OPUS_111] video [list $::VP8_96]]] \
+        [gc_presence carol -jid $::CAROL -contents [list audio [list $::OPUS_111] video [list $::VP8_96]]]
+    c.groupcall join -jid $::ROOM -video 1
+    gc_echo_preparing
+    gc_answer_services
+    set sids [list [gc_sid_of bob] [gc_sid_of carol]]
+    foreach sid $sids {
+        mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp_video] offer
+    }
+    return $sids
+}
+
+test groupcall-set-screen-share-marks-every-leg {set_screen_share on a Muji call marks every leg's video a screen (XEP-0507 slides), the state's screen and our <ScreenShare> follow; off gives speaker back; the same state twice says nothing} \
+    {*}$groupcall_env -body {
+        set sids [gc_two_video_legs]
+        c.conn clear
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        set on [list [lsort [gc_categories_written]] [dict get [lindex [c.groupcall get -jid $ROOM] 0] screen]]
+        c.conn clear
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        set twice [llength [gc_categories_written]]
+        c.groupcall set_screen_share -jid $ROOM -enabled 0
+        set off [list [lsort [gc_categories_written]] [dict get [lindex [c.groupcall get -jid $ROOM] 0] screen]]
+        set ev [lmap e [gc_screen_events] { list [dict get $e -enabled] [dict get $e -self] [dict get $e -sid] }]
+        list [expr {$on eq [list [lsort [lmap sid $sids { list $sid slides }]] 1]}] $twice \
+            [expr {$off eq [list [lsort [lmap sid $sids { list $sid speaker }]] 0]}] $ev
+    } -result {1 0 1 {{1 1 {}} {0 1 {}}}}
+
+test groupcall-set-screen-share-outside-a-call-is-an-error {set_screen_share on a room whose call we are not in is an error, nothing sent} \
+    {*}$groupcall_env -body {
+        set bad [catch {c.groupcall set_screen_share -jid other@muc.example.com -enabled 1} err]
+        list $bad $err [gc_categories_written]
+    } -result {1 {set_screen_share: not in a call in other@muc.example.com} {}}
+
+test groupcall-set-screen-share-a-later-leg-is-shared {shared before a participant's leg could carry it: the leg is marked a screen once it is active} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+        c.groupcall join -jid $ROOM -video 1
+        gc_echo_preparing
+        set sid [gc_sid_of bob]
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        set before [gc_categories_written]
+        gc_answer_services
+        mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp_video] offer
+        c.conn clear
+        c emit calls <Active> -sid $sid
+        list $before [expr {[gc_categories_written] eq [list [list $sid slides]]}]
+    } -result {{} 1}
+
+test groupcall-peer-screen-share-is-told-with-their-nick {a participant marking their leg's video a screen is the call's <ScreenShare> with their nick, peer and leg} \
+    {*}$groupcall_env -body {
+        set sids [gc_two_video_legs]
+        set sid [lindex $sids 0]
+        set ::_emitted {}
+        c emit calls <ScreenShare> -sid $sid -jid $BOB -enabled 1
+        set e [lindex [gc_screen_events] 0]
+        list [dict get $e -nick] [dict get $e -peer] [expr {[dict get $e -sid] eq $sid}] \
+            [dict get $e -self] [dict get $e -enabled] [dict get $e -jid]
+    } -result [list bob [jid bare $BOB] 1 0 1 $ROOM]
+
 test groupcall-set-mute-a-later-leg-starts-muted {muted before a leg's session is on the wire: the leg starts silent, nothing said yet, and its participant is told as it goes active} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
@@ -618,6 +706,68 @@ test groupcall-late-peer-video-follows-ours {an inbound leg sends video only if 
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
         dict get [lindex [c.calls list] 0] video_local
     } -result 1
+
+# -- The mesh's size (since 1.3.0-rc9) ----------------------------------------
+
+proc gc_warning_codes {} {
+    lmap e [gc_events] {
+        if {[lindex $e 0] ne "<Warning>"} continue
+        dict getdef [lrange $e 1 end] -code ""
+    }
+}
+
+test groupcall-large-call-warns-once {a call grown to LARGE_AUDIO people, us counted, says call-large once per join} \
+    {*}$groupcall_env -body {
+        set ::tacky_groupcall::LARGE_AUDIO 3
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res \
+            -contents [list audio [list $OPUS_111]]]
+        set two [gc_warning_codes]
+        c.conn feed [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
+        set three [gc_warning_codes]
+        c.conn feed [gc_presence dave -jid dave@example.com/x -contents [list audio [list $OPUS_111]]]
+        list $two $three [gc_warning_codes]
+    } -result {{} call-large call-large}
+
+test groupcall-large-call-with-video-warns-sooner {with our video the warning comes at LARGE_VIDEO} \
+    {*}$groupcall_env -body {
+        set ::tacky_groupcall::LARGE_VIDEO 2
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+        c.groupcall join -jid $ROOM -video 1
+        gc_echo_preparing
+        c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res \
+            -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+        gc_warning_codes
+    } -result call-large
+
+test groupcall-full-call-gives-up {joining a call that already holds MAX_PARTICIPANTS people: the join gives up, <Left> says the call is full, our <muji/> taken back, no leg dialled} \
+    {*}$groupcall_env -body {
+        set ::tacky_groupcall::MAX_PARTICIPANTS 2
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
+            [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        set left [lmap e [gc_events] {
+            if {[lindex $e 0] ne "<Left>"} continue; dict get [lrange $e 1 end] -reason }]
+        list $left [gc_muji_written] [llength [c.calls list]] [c.groupcall in_call -jid $ROOM]
+    } -result {{{the call is full}} {} 0 0}
+
+test groupcall-full-call-refuses-one-more-leg {in a full call a newcomer's session-initiate is refused, the legs we hold go on} \
+    {*}$groupcall_env -body {
+        set ::tacky_groupcall::MAX_PARTICIPANTS 2
+        gc_room
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
+        set bob [xsearch [gc_written_id si1] -get @type]
+        c.conn feed [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
+        c.conn feed [gc_session_initiate carol-sid $CAROL $ROOM si2]
+        list $bob [gc_error_condition [gc_written_id si2]] \
+            [lmap r [c.calls list] { dict get $r sid }]
+    } -result {result item-not-found bob-sid}
 
 # Its presence may only be late (see the held initiates below), so the
 # answer waits HOLD_MS for it.
