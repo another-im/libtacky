@@ -2085,8 +2085,8 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                           DROP TABLE mtproto_file_old}
             }
             $db eval $MTPROTO_SQL
-            # A direct chat's ciphertext url (https://ns.another.im/mtproto-direct/0
-            # files, 1.2.0).
+            # A direct chat's ciphertext url (the direct mode's files, 1.2.0 to
+            # 1.3.0-rc7; the mode parked to 1.4, the column kept).
             if {![$db exists {SELECT 1 FROM pragma_table_info('mtproto_file')
                               WHERE name = 'source'}]} {
                 $db eval {ALTER TABLE mtproto_file ADD COLUMN source TEXT NOT NULL DEFAULT ''}

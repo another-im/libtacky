@@ -208,13 +208,13 @@ test build-an-otr-message-without-otr-is-the-notice \
             [lsort [lmap r $rows { dict get $r encryption }]]
     } -result {0 0 {{} unreadable:urn:xmpp:otr:0}}
 
-test build-an-mtproto-direct-iq-without-mtproto-is-not-understood \
-    {where MTProto is not built a direct secret chat's iq is answered as by a client that never heard of it} \
+test build-an-mtproto-iq-without-mtproto-is-not-understood \
+    {where MTProto is not built a secret chat's iq from its gateway is answered as by a client that never heard of it} \
     -constraints mtprotoOff {*}$::bp::client -body {
         c conn fire_ready 0
         c conn clear
-        c conn feed [j iq -from $::bp::RFULL -to $::bp::JFULL -type set -id mt1 {
-            j e2e -ns https://ns.another.im/mtproto-direct/0 -chat 7 { j request }
+        c conn feed [j iq -from romeo+e2e-7@tg.example -to $::bp::JFULL -type set -id mt1 {
+            j typing -ns https://ns.another.im/mtproto/1 -on true
         }]
         update
         set iq [lindex [c conn get_written] end]

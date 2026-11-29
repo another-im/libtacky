@@ -102,6 +102,26 @@ Removed (breaking)
   stored: `encryption` `openpgp` rows stay readable, always
   `untrusted_sender`, corrected and retracted by nothing; the account's
   key in the store and on PEP is left as it is, read by nothing.
+- Telegram secret chats speak `https://ns.another.im/mtproto/1` (the
+  name has no Telegram layer: the layer is agreed end to end in the chat
+  by NotifyLayer, 144 announced, 46 the floor); version 0's
+  `https://ns.another.im/mtproto-e2e/0` is no longer advertised or
+  spoken, a gateway of it offers no secret chat (see below).
+- The direct mode, Telegram-style secret chats between two XMPP devices
+  (`https://ns.another.im/mtproto-direct/0`, experimental since 1.2.0),
+  is parked to 1.4 (its code kept by the tag park/mls-1.4): the device
+  neither advertises the namespace nor answers its iqs; `mtproto start`
+  on a contact who is no gateway's user is {MTPROTO REFUSED
+  unsupported}; gone from the API are `mtproto devices` and the type
+  MtprotoDevice, ChatEntry `mtproto_direct`, `mtproto_direct_capable`
+  and `mtproto_device`, MtprotoState `direct` and `device`,
+  MtprotoChatInfo `direct`, mtproto <State> `-direct` and <Request>
+  `-direct`/`-device`. A chat of it in a store loads `ended`, reason
+  `parked` (in place of `lost`), its history kept and nothing sent.
+  docs/protocol/mtproto-direct-0.md is a short note; the engine
+  (tacky/xmpp/mtproto.tcl, tacky-mtproto) is unchanged and tested
+  through the gateway mode (test_mtproto_protocol, test_mtproto,
+  test_mtproto_gateway, the last with the direct suite's archive case).
 
 Host-visible
 - A Telegram secret chat relayed by a gateway is a bare JID of its own,

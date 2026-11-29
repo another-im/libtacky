@@ -278,7 +278,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool requires list quiet bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_verified bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool requires list quiet bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
@@ -415,11 +415,10 @@ tacky::type ::tacky::core::wire::jsonify_type {
         meetings/providers      {list meeting_provider}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
-        mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int direct bool verified bool}}
+        mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int verified bool}}
         mtproto/fingerprint     {dict {emoji list key_hash base64 identicon base64}}
-        mtproto/chats           {list {dict {mine bool direct bool}}}
+        mtproto/chats           {list {dict {mine bool}}}
         mtproto/set_ttl         int
-        mtproto/devices         {list {dict {}}}
         mtproto/verify          bool
         matrix/state            {dict {encrypted bool direct bool own_verified bool attention int members {list matrix_member}}}
         matrix/members          {list matrix_member}
@@ -720,8 +719,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
         notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
         notify/<SealedRead>     {dict {chat string timestamp int}}
-        mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool direct bool}}
-        mtproto/<Request>       {dict {date int direct bool}}
+        mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool}}
+        mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}
         matrix/<State>          {dict {encrypted bool attention int}}
         matrix/<Sas>            {dict {emoji {list {dict {}}} decimal {list int}}}

@@ -161,8 +161,8 @@ namespace eval ::tacky::core::wire {
             clear get list set
         }
         mtproto {
-            accept chats clear_history decline devices end fingerprint forget
-            pull set_ttl start state verify
+            accept chats clear_history decline end fingerprint forget pull
+            set_ttl start state verify
         }
         muc {
             accept_invite affiliation answer_voice_request assign_hat
@@ -584,7 +584,6 @@ namespace eval ::tacky::core::wire {
         mtproto/chats {acc}
         mtproto/clear_history {acc chat}
         mtproto/decline {acc chat}
-        mtproto/devices {acc jid}
         mtproto/end {acc chat}
         mtproto/fingerprint {acc chat}
         mtproto/forget {acc chat}
@@ -1342,7 +1341,6 @@ namespace eval ::tacky::core::wire {
         mtproto/chats {acc jid}
         mtproto/clear_history {acc jid chat jid}
         mtproto/decline {acc jid chat jid}
-        mtproto/devices {acc jid jid jid}
         mtproto/end {acc jid chat jid}
         mtproto/fingerprint {acc jid chat jid}
         mtproto/forget {acc jid chat jid}

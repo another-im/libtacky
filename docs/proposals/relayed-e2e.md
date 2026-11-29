@@ -9,6 +9,10 @@ beside them (`https://ns.another.im/matrix-e2e/0`, its own module). This file sa
 what is Telegram-specific today, what the generic layer would be, and what
 it costs.
 
+(Since 1.3.0 the gateway's namespace is `https://ns.another.im/mtproto/1`,
+each chat a bare JID of its own, and the direct mode is parked to 1.4;
+what follows is the assessment as it was written.)
+
 ## What is Telegram-specific today
 
 The engine is cleanly apart already: `tacky::xmpp::mtproto`

@@ -595,7 +595,7 @@ test mtproto-a-ready-state-for-an-accepted-chat-changes-nothing \
     } -result {1 result {} offered ready ready 1 result ready 1 1 1}
 
 test mtproto-a-second-device-is-told-elsewhere \
-    {romeo's offer reaches both of juliet's devices; tomb accepts, balcony hears elsewhere: its row goes and `chats` lists the chat as owned by tomb} \
+    {romeo's offer reaches both of juliet's devices; tomb accepts, balcony hears elsewhere: its row goes and `chats` lists the chat as owned by tomb; balcony may still end it, its <discard/> sent} \
     {*}$::mtg::common -body {
         d mtproto start -jid juliet@tg.example -command {set ::mtg::started}
         ::mtg::pump
@@ -609,7 +609,12 @@ test mtproto-a-second-device-is-told-elsewhere \
         lappend out [dict get $l state] [dict get $l owner] [dict get $l mine] \
             [::mtg::code {c message send -chat $cjid -body "not mine"}] \
             [llength [c message messagestore rows $cjid]]
-    } -result {offered offered ready {} elsewhere tomb elsewhere tomb 0 {MTPROTO NOT_OWNER} 0}
+        # Any device may end it (§2.7): balcony's <discard/> goes to the chat.
+        set before [llength [::mtg::sent c discard]]
+        lappend out [c mtproto end -chat $cjid]
+        ::mtg::pump
+        lappend out [expr {[llength [::mtg::sent c discard]] - $before}]
+    } -result {offered offered ready {} elsewhere tomb elsewhere tomb 0 {MTPROTO NOT_OWNER} 0 ended 1}
 
 test mtproto-the-gateway-refuses-a-non-owners-send \
     {an iq from the gateway for a chat this device does not hold is answered not-acceptable <not-owner/>} \
@@ -1563,6 +1568,29 @@ test mtproto-a-chat-whose-stored-state-is-unreadable-is-ended-on-load \
         list [dict get $st state] [dict get $st reason] \
             [lmap x $a { xsearch $x error not-owner -get tag }]
     } -result {ended state not-owner}
+
+test mtproto-a-direct-chat-is-parked \
+    {the direct mode between two XMPP devices (1.2.0 to 1.3.0-rc7) is parked to 1.4: a chat of it in the store (its blob names the peer's device) loads ended, reason parked, still claimed (nothing to its JID in clear); ending it sends nothing; neither the caps nor an iq handler carry https://ns.another.im/mtproto-direct/0, whose iq is answered as by a client that never heard of it} \
+    {*}$::mtg::common -body {
+        set djid romeo@montague.lit/mtproto-77
+        [c store] commit [list [::tacky::core::storage::op_mtproto_chat_put [c account_id] $djid \
+            [dict create chat_id 77 peer romeo@montague.lit access_hash 0 role creator owner balcony \
+                state ready created 1 state_blob [encoding convertto utf-8 \
+                    [dict create device romeo@montague.lit/garden ttl 0 verified 0]]]]]
+        set [c mtproto info vars Chats] [dict create]
+        c mtproto LoadChats
+        set st [c mtproto state -chat $djid]
+        c conn fire_ready 0
+        c conn clear
+        c mtproto end -chat $djid
+        set toPeer [llength [lmap w [c conn get_written] {
+            if {![string match romeo@montague.lit* [xsearch $w -get @to]]} continue; set w }]]
+        set id [::mtg::deliver c romeo@montague.lit/garden [j e2e -ns https://ns.another.im/mtproto-direct/0 -chat 7 { j request }]]
+        set iq [lindex [c conn get_written] end]
+        list [dict get $st state] [dict get $st reason] [c privateChat $djid] $toPeer \
+            [xsearch $iq -get @type] [expr {[xsearch $iq -get @id] eq $id}] \
+            [expr {"https://ns.another.im/mtproto-direct/0" in [set [lindex [c.caps info vars features] 0]]}]
+    } -result {ended parked mtproto 0 error 1 0}
 
 test mtproto-only-a-gateway-with-the-feature-speaks-for-secret-chats \
     {AUDIT 2026-10-25 #16: the e2e-N shape of a transport user is a secret chat only at a domain whose disco#info carries the feature and never for a room we know: a room's PM with the nick e2e-5 sends as any PM; an iq from a domain without the feature is forbidden, from one not asked yet service-unavailable and the domain asked} \

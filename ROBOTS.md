@@ -1551,6 +1551,10 @@ Browser build: no module (its store is lost on a reload, and with it a
 chat's key and counters). `tests/client/test_mtproto.tcl` runs two real
 engines through a fake gateway; `tests/integration/test_mtproto_gateway.tcl`
 runs one on the rig against a component whose Telegram user is the engine.
+The direct mode (secret chats between two XMPP devices, mtproto-direct/0,
+1.2.0 to 1.3.0-rc7) is parked to 1.4 (tag park/mls-1.4; the user,
+2026-11-29): no handler, no caps feature; a stored chat of it loads ended,
+reason `parked` (LoadChats).
 
 **Silent and scheduled messages (2026-10-26, for 1.1.4).** The user: "tell
 my friend at night ... so I'll send silently" and "set to send after 8

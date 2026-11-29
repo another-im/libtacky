@@ -37,8 +37,7 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 - OMEMO 0.3 and OMEMO 2 under one identity
 - OMEMO automatic trust management (XEP-0450)
 - OTR v3 secret chats with SMP, announced to the contact's devices
-- Telegram secret chats through a gateway, and MTProto secret chats
-  directly between two XMPP devices (experimental)
+- Telegram secret chats through a gateway
 - Matrix end-to-end encryption (Olm, Megolm, SAS verification) through a
   gateway
 - Group chats (MUC), bookmarks, archive (MAM) with catch-up

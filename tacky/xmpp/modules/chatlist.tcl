@@ -222,8 +222,7 @@ tacky::type tacky_chatlist {
     typevariable NS_FOLDERS https://ns.another.im/folders/0
     # bare JID -> the presence states anybody may hold for its row, to
     # tell a presence change that moved one from the many that did not:
-    # each state {callable {show idle_since} {otr_capable
-    # mtproto_direct_capable}} (a caps answer that moves an offer re-emits
+    # each state {callable {show idle_since} {otr_capable}} (a caps answer that moves an offer re-emits
     # the row though the show and callable stay). An <Item> said makes it
     # that one state (Said); a row built and handed elsewhere -- a `chatlist
     # get` answer, which a host may read for its tray or its unread count
@@ -235,7 +234,7 @@ tacky::type tacky_chatlist {
     # online.
     variable Told -array {}
     # The state of a row with no presence: not callable, no dot, no offer.
-    typevariable NoPresence {0 {{} 0} {0 0}}
+    typevariable NoPresence {0 {{} 0} 0}
 
     destructor {
         catch {$client bus unsubscribe $self}
@@ -957,10 +956,6 @@ tacky::type tacky_chatlist {
         # (mtproto.tcl Capable): a front end offers to start one.
         dict set entry mtproto_capable [expr {$direct && [string first @ $chatJid] >= 0
             && ![catch {$client mtproto Capable $chatJid} c] && $c}]
-        # An ordinary contact with a device online that speaks the direct
-        # mode (mtproto.tcl DirectCapable): "Telegram-style secret chat".
-        dict set entry mtproto_direct_capable [expr {$direct && [string first @ $chatJid] >= 0
-            && ![catch {$client mtproto DirectCapable $chatJid} c] && $c}]
         # A Matrix chat (matrix.tcl): whether it is encrypted and its
         # members' devices' trust in one word; absent on any other.
         if {[$client has matrix] && ![catch {$client matrix entryOf $chatJid} mx] && $mx ne ""} {
@@ -1079,9 +1074,7 @@ tacky::type tacky_chatlist {
     # name, avatar and presence), `mtproto_state`, `mtproto_owner` (this
     # device's resource; the chats other devices own have no row),
     # `mtproto_ttl`, the chat's self-destruct timer, `mtproto_verified` (the
-    # user compared the key), and for a direct chat between two XMPP
-    # devices (https://ns.another.im/mtproto-direct/0) `mtproto_direct` and
-    # `mtproto_device`, the peer device's resource.
+    # user compared the key).
     method MakeSecretEntry {chatJid tail tally pins closed {marks {}}} {
         set private [$client privateChat $chatJid]
         set since 0
@@ -1106,8 +1099,6 @@ tacky::type tacky_chatlist {
             dict set entry mtproto_state [dict get $st state]
             dict set entry mtproto_owner [dict get $st owner]
             dict set entry mtproto_ttl [dict get $st ttl]
-            dict set entry mtproto_direct [dict get $st direct]
-            dict set entry mtproto_device [dict get $st device]
             dict set entry mtproto_verified [dict get $st verified]
         } else {
             set otr [$client otr entryState $chatJid]
@@ -1392,7 +1383,7 @@ tacky::type tacky_chatlist {
     method StateOf {entry} {
         list [dict get $entry callable] \
             [list [dict get $entry presence] [dict get $entry idle_since]] \
-            [list [dict get $entry otr_capable] [dict get $entry mtproto_direct_capable]]
+            [list [dict get $entry otr_capable]]
     }
 
     # A row built: whoever it was handed to may hold its state from now on.
@@ -1434,11 +1425,10 @@ tacky::type tacky_chatlist {
     }
 
     # The secret chats a contact's devices online announce, as a row's
-    # otr_capable and mtproto_direct_capable say them.
+    # otr_capable says them.
     method OffersOf {bare} {
-        if {[string first @ $bare] < 0} { return {0 0} }
-        list [expr {![catch {$client otr capable $bare} c] && $c}] \
-            [expr {![catch {$client mtproto DirectCapable $bare} c] && $c}]
+        if {[string first @ $bare] < 0} { return {0} }
+        list [expr {![catch {$client otr capable $bare} c] && $c}]
     }
 
     method EmitIfChat {chatJid} {

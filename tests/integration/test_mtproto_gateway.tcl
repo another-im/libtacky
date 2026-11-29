@@ -417,5 +417,71 @@ namespace eval ::test::mtg_int {
                 [llength [$acc message messagestore rows [alice]]]
         } -result [list alice+e2e-4999@$::test::server::COMPONENT_DOMAIN 0 0]
 
+    # The archive the server hands ACC with WITH since START: every
+    # archived message of this query as {body carries-our-namespace}.
+    proc archived {acc with start} {
+        variable NS
+        set ::test::mtg_int::arch {}
+        set ::test::mtg_int::done ""
+        $acc bus subscribe mtgarch <Message> [list apply {{ns args} {
+            set stanza [lindex $args end]
+            # Only this query's results: the account's own catch-up runs
+            # beside it and may hand over earlier suites' messages too.
+            if {[xsearch $stanza result -ns urn:xmpp:mam:2 -get @queryid] ne "mtgcheck"} return
+            foreach m [xsearch $stanza result -ns urn:xmpp:mam:2 forwarded -ns urn:xmpp:forward:0 message] {
+                lappend ::test::mtg_int::arch [list [xsearch $m body -get body] \
+                    [expr {[xsearch $m * -ns $ns -get tag] ne ""}]]
+            }
+        }} $NS]
+        $acc iq request -type set -payload [j query -ns urn:xmpp:mam:2 -queryid mtgcheck {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:mam:2 }
+                j field -var with { j value -body $with }
+                j field -var start { j value -body $start }
+            }
+            j set -ns http://jabber.org/protocol/rsm { j max -body 100 }
+        }] -command [list apply {{args} { set ::test::mtg_int::done 1 }}]
+        wait_var ::test::mtg_int::done 10000
+        $acc bus unsubscribe mtgarch
+        return $::test::mtg_int::arch
+    }
+
+    test mtproto-int-the-server-keeps-nothing-of-it \
+        {a chat's texts both ways leave nothing in romeo's archive, with the chat's JID or with alice, and no <message> of it reaches his client: it went by iq only (the case of the direct mode's suite, parked to 1.4, on the gateway's path)} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable NS
+            set acc [tacky client $ROMEO]
+            set start [clock format [expr {[clock seconds] - 2}] \
+                -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+            set ::test::mtg_int::inbound {}
+            $acc bus subscribe mtgspy <Message> [list apply {{args} {
+                set s [lindex $args end]
+                if {[dict get $s tag] eq "message"} { lappend ::test::mtg_int::inbound $s }
+            }}]
+            lassign [ask { $acc mtproto start -jid [alice] -command %OK -onerror %ERR }] how chat
+            if {$how ne "ok"} { error "start: $chat" }
+            until { dict get [$acc mtproto state -chat $chat] state } ready
+            $acc message send -chat $chat -body "not for the archive"
+            set back [until { bodies $acc $chat } [list "not for the archive" "echo: not for the archive"]]
+            $acc bus unsubscribe mtgspy
+            set leaked 0
+            foreach s $::test::mtg_int::inbound {
+                if {[string match "*for the archive*" [xsearch $s body -get body]]
+                        || [xsearch $s * -ns $NS -get tag] ne ""} {
+                    incr leaked
+                }
+            }
+            set ours {{not for the archive} {echo: not for the archive}}
+            set of {{items ours} {llength [lmap x $items {
+                lassign $x b ns
+                if {$b ni $ours && !$ns} continue
+                set x
+            }]}}
+            list [llength $back] [apply $of [archived $acc $chat $start] $ours] \
+                [apply $of [archived $acc [alice] $start] $ours] $leaked
+        } -result {2 0 0 0}
+
     componentDown
 }
