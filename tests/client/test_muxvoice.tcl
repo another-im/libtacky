@@ -1908,10 +1908,13 @@ proc mg_setup {} {
     }}}
 }
 proc mg_cleanup {} { unset -nocomplain ::mg; vk_cleanup }
+proc mg_resolve {} { set l $::mg(late); unset ::mg(late); foreach c $l { {*}$c } }
 
 tacky::type::method tacky_matrix RoomIdOf {chat} { return $::mg(room) }
 tacky::type::method tacky_matrix ResolveDevice {full command} {
     lappend ::mg(asked) $full
+    # ::mg(late): the answers wait until the case lets them go (mg_resolve).
+    if {[info exists ::mg(late)]} { lappend ::mg(late) [list {*}$command [dict getdef $::mg(devs) $full {}]]; return }
     after 0 [list {*}$command [dict getdef $::mg(devs) $full {}]]
 }
 tacky::type::method tacky_matrix SendCallKey {devs room content command} {
@@ -2007,6 +2010,26 @@ test muxvoice-a-megolm-key-is-taken-only-from-the-device-the-occupancy-names \
         mg_cleanup
         set r
     } -result {1 1 0 0 1 1 ready}
+
+test muxvoice-a-megolm-key-that-comes-before-its-device-is-resolved-is-held \
+    {bob's key arrives while his item's device is still being asked of the matrix module: it is kept and taken once he resolves to that very device; one held from a device he does not resolve to is never taken} \
+    {*}$vc_env -body {
+        mg_setup
+        set ::mg(late) {}
+        joined
+        pump
+        set k [string repeat k 32]
+        set early [mg_key 0 $k]
+        set other [mg_key 0 [string repeat x 32] OTHERDEV]
+        set before [expr {[list set_key occ-bob 0] in $::vk(e2ee)}]
+        mg_resolve
+        pump
+        set st [lindex [c groupcall get -jid $VC] 0]
+        set r [list $early $other $before [expr {[list set_key occ-bob 0] in $::vk(e2ee)}] \
+            [llength [lsearch -all -inline -index 1 $::vk(e2ee) occ-bob]] [dict get $st keys state]]
+        mg_cleanup
+        set r
+    } -result {1 1 0 1 1 ready}
 
 test muxvoice-a-megolm-participant-that-is-no-published-device-gets-no-key \
     {carol's item names a full JID that ResolveDevice says is no device of hers: she is told to the policy never, no key goes to her and hers is dropped; her row says state none; a blocked device is left out the same way; the call is not authenticated} \

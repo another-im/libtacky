@@ -490,6 +490,9 @@ tacky::type tacky_muxvoice {
     variable Devs {}
     # channel JID -> 1 while MegolmSync runs (2: asked again meanwhile).
     variable Syncing {}
+    # channel JID -> the call keys (at most sixteen: {room mxid device
+    # content}) that came from a device no participant has resolved to yet.
+    variable HeldKeys {}
     # channel JID -> occupant id -> nick, every participant seen there
     # while in its call (a member who left is named on <PeerLeft>).
     variable Seen {}
@@ -1100,6 +1103,21 @@ tacky::type tacky_muxvoice {
         } else {
             dict set Devs $jid $k [dict create full $full state ok \
                 dev [dict create mxid [dict get $d mxid] device [dict get $d device] trust [dict getdef $d trust unverified]]]
+            # The keys that came from that device before it was known here.
+            set held [dict getdef $HeldKeys $jid {}]
+            set rest {}
+            set mine {}
+            foreach h $held {
+                if {[lindex $h 1] eq [dict get $d mxid] && [lindex $h 2] eq [dict get $d device]} {
+                    lappend mine $h
+                } else {
+                    lappend rest $h
+                }
+            }
+            if {[llength $mine]} {
+                dict set HeldKeys $jid $rest
+                foreach h $mine { tacky::clock after idle [list catch [mymethod OnCallKey {*}$h]] }
+            }
         }
         if {[dict exists $Syncing $jid]} return
         $self MegolmSync $jid
@@ -1181,6 +1199,18 @@ tacky::type tacky_muxvoice {
                     && [dict get $d dev trust] ne "blocked"} { set oid $k }
         }
         if {$oid eq ""} {
+            # A participant's key comes as soon as it sees us, often before
+            # its device is resolved here (the user's node is being read) or
+            # its occupancy item came: kept, a few, and taken when a
+            # participant resolves to that very device (Resolved), under the
+            # same rule; never taken on any other ground.
+            set asking 0
+            dict for {k d} [dict getdef $Devs $jid {}] { if {[dict get $d state] eq "asking"} { set asking 1 } }
+            if {$asking || [llength $live] < 2} {
+                set held [lrange [linsert [dict getdef $HeldKeys $jid {}] end [list $room $mxid $device $content]] end-15 end]
+                dict set HeldKeys $jid $held
+                return 1
+            }
             jlog inform "muxvoice: $jid: a call key from $mxid $device, which the call names for nobody: dropped"
             return 1
         }
@@ -1247,6 +1277,7 @@ tacky::type tacky_muxvoice {
         dict unset Calls $jid
         dict unset Seen $jid
         dict unset Devs $jid
+        dict unset HeldKeys $jid
     }
 
     # Still asking for the token: no further.
