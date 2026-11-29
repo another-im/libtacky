@@ -40,6 +40,10 @@ package ifneeded tacky::xmpp::mtproto 0.1 [list source [file join $dir mtproto.t
 # JSON and signing, device and cross-signing keys, the Olm and Megolm payload
 # checks and the SAS verification, over tacky::olm; no XMPP in it.
 package ifneeded tacky::xmpp::matrix 0.1 [list source [file join $dir matrix.tcl]]
+# https://ns.another.im/megolm/0's rules that need no XMPP (megolm.tcl): the
+# ids a JID fixes, what a PEP item must say to be a device, the bytes the
+# OMEMO binding signs; over tacky::xmpp::matrix.
+package ifneeded tacky::xmpp::megolm 0.1 [list source [file join $dir megolm.tcl]]
 # Delta Chat's chatmail messages (chatmail/chatmail.tcl): the MIME both ways,
 # Autocrypt, SecureJoin's codes and steps, groups; no XMPP in it, the OpenPGP
 # layer the module's (modules/chatmail.tcl, docs/protocol/mail-0.md).

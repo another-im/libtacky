@@ -981,15 +981,30 @@ proc ::tacky::xmpp::matrix::decrypt_file {t bytes} {
     ::tacky::crypto::aes_ctr [dict get $p key] [dict get $p iv] $bytes
 }
 
+# An https url an EncryptedFile's ciphertext may be at when no gateway
+# mints an mxc for it (megolm-0 §6: the sender's XEP-0363 service).
+proc ::tacky::xmpp::matrix::HttpsOk {url} {
+    expr {[string length $url] <= 2000 && [regexp {^https://[^\s#<>"\\]+$} $url]}
+}
+
 proc ::tacky::xmpp::matrix::media_url {mxc {t ""}} {
-    if {![MxcOk $mxc]} { Fail MEDIA mxc "not an mxc URI" }
-    if {$t eq ""} { return $mxc }
+    set https [HttpsOk $mxc]
+    if {![MxcOk $mxc] && !$https} { Fail MEDIA mxc "not an mxc URI" }
+    if {$t eq ""} {
+        # Only an encrypted file is told apart from any https share.
+        if {$https} { Fail MEDIA mxc "an https url without its EncryptedFile" }
+        return $mxc
+    }
     set p [FileParts $t]
-    return $mxc#[binary encode hex [dict get $p iv]][binary encode hex [dict get $p key]][binary encode hex [dict get $p sha256]]
+    return [expr {$https ? "megolm+" : ""}]$mxc#[binary encode hex [dict get $p iv]][binary encode hex [dict get $p key]][binary encode hex [dict get $p sha256]]
 }
 
 proc ::tacky::xmpp::matrix::media_parse {url} {
-    if {![regexp {^([^#]*)(#(.*))?$} $url -> mxc hash frag] || ![MxcOk $mxc]} { return "" }
+    if {![regexp {^([^#]*)(#(.*))?$} $url -> mxc hash frag]} { return "" }
+    # megolm+https://...#KEY: the ciphertext at an https url (always keyed).
+    set https [string match megolm+https://* $mxc]
+    if {$https} { set mxc [string range $mxc 7 end] }
+    if {$https ? (![HttpsOk $mxc] || $hash eq "") : ![MxcOk $mxc]} { return "" }
     if {$hash eq ""} { return [dict create mxc $mxc key "" iv "" sha256 ""] }
     if {![regexp {^[0-9a-fA-F]{160}$} $frag]} { return "" }
     set b [binary decode hex $frag]
@@ -1001,7 +1016,9 @@ proc ::tacky::xmpp::matrix::media_parse {url} {
 # EncryptedFile whose url the caller set; {MATRIX MEDIA src} otherwise.
 proc ::tacky::xmpp::matrix::MediaSrc {src} {
     if {[jkind $src] eq "object"} {
-        if {![MxcOk [JStr $src url]]} { Fail MEDIA src "the EncryptedFile has no mxc url" }
+        if {![MxcOk [JStr $src url]] && ![HttpsOk [JStr $src url]]} {
+            Fail MEDIA src "the EncryptedFile has no mxc or https url"
+        }
         FileParts $src
         return [list file $src]
     }

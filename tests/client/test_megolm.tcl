@@ -1,0 +1,652 @@
+# tacky_matrix's megolm/0 side (tacky/xmpp/modules/matrix.tcl,
+# docs/protocol/megolm-0.md): Olm and Megolm between XMPP accounts with no
+# gateway, on megolm_fixture.tcl -- juliet's devices c and e, romeo's d, a
+# PEP service per account and messages between bare JIDs.
+# protocols: olm
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::megolmfixture
+
+set ::mgx::common [::mgx::makeEnv]
+# The same with servers that have megolm-0 §4.1's claim service.
+set ::mgx::makeEnvClaim [::mgx::makeEnv {set ::mgx::ClaimService 1}]
+
+# ---- the device and its item (megolm-0 §1, §2) ---------------------------------
+
+test megolm-device-ids-are-the-computed-ones \
+    {the user id is the JID's, the device id the hash of the bare JID, the resource and the Ed25519 key} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set own [c matrix own_keys]
+        list [dict get $own mxid] \
+            [expr {[dict get $own device_id] eq [::mgx::G device_id juliet@capulet.lit balcony [dict get $own ed25519]]}] \
+            [regexp {^[A-Z2-7]{16}$} [dict get $own device_id]]
+    } -result {@juliet:capulet.lit 1 1}
+
+test megolm-publishes-the-device-item \
+    {at <Ready> the node holds one item, its id the device id, with the signed device keys and a signed fallback key, published open with max_items max} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set dev [::mgx::dev c]
+        set items [::mgx::items $::mgx::JULIET $::mgx::NS]
+        set devItems [lmap i $items { if {[xsearch $i -get @id] eq "cross-signing"} continue; set i }]
+        set item [lindex $devItems 0]
+        set d [xsearch $item device -ns $::mgx::NS -get node]
+        set got [::mgx::G check_device $::mgx::JULIET [xsearch $item -get @id] [xsearch $d -get @id] [xsearch $d keys -get body]]
+        set fb [::mgx::G check_fallback [::mgx::mxid c] $dev [dict get $got ed25519] [xsearch $d fallback -get body]]
+        set pub [lindex [::mgx::wrote c pubsub] 0]
+        set opts {}
+        foreach p [::mgx::wrote c pubsub] {
+            if {[xsearch $p pubsub publish -get @node] ne $::mgx::NS} continue
+            xsearch $p pubsub publish-options x field -script f {
+                dict set opts [xsearch $f -get @var] [xsearch $f value -get body]
+            }
+        }
+        list [llength $devItems] [expr {[dict get $got device_id] eq $dev}] [string match signed_curve25519:* [dict get $fb id]] \
+            [dict getdef $opts pubsub#access_model ""] [dict getdef $opts pubsub#max_items ""] \
+            [expr {"$::mgx::NS+notify" in [dict get [c caps own] features]}] [expr {$::mgx::NS in [dict get [c caps own] features]}]
+    } -result {1 1 1 open max 1 1}
+
+test megolm-a-reconnect-publishes-nothing-new \
+    {the item is published once: a second <Ready> with the same keys writes no publish of the node} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set ::mgx::Wire {}
+        set ::mgx::Up {}
+        ::mgx::up c
+        lmap p [::mgx::wrote c pubsub] {
+            if {[xsearch $p pubsub publish -get @node] ne $::mgx::NS} continue
+            xsearch $p pubsub publish item -get @id
+        }
+    } -result {}
+
+test megolm-two-devices-of-one-account-see-each-other \
+    {c and e each publish their item; each lists the other as a device of our own user} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e}
+        list [expr {[::mgx::dev c] ne [::mgx::dev e]}] \
+            [lsort [lmap d [c matrix devices -mxid [::mgx::mxid c]] { dict get $d device_id }]] \
+            [expr {[lsort [lmap d [e matrix devices -mxid [::mgx::mxid e]] { dict get $d device_id }]]
+                eq [lsort [list [::mgx::dev c] [::mgx::dev e]]]}]
+    } -match glob -result {1 {* *} 1}
+
+# ---- a 1:1 chat (megolm-0 §3..§7) ---------------------------------------------------
+
+test megolm-state-of-a-chat-that-is-none \
+    {matrix state of a contact: not encrypted, the two members, can_encrypt once romeo's node is read} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set st [c matrix state -jid $::mgx::ROMEO]
+        list [dict get $st encrypted] [dict get $st gateway] [dict get $st can_encrypt] [dict get $st reason] \
+            [lsort [lmap m [dict get $st members] { dict get $m mxid }]] \
+            [lmap m [dict get $st members] { llength [dict get $m devices] }] [c matrix entryOf $::mgx::ROMEO]
+    } -result {0 0 1 {} {@juliet:capulet.lit @romeo:montague.lit} {2 1} {}}
+
+test megolm-set-encrypted-needs-a-device \
+    {with romeo never up his node is empty: the chat is not turned on, and a send goes the ordinary way} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e}
+        c matrix set_encrypted -jid $::mgx::ROMEO
+        ::mgx::pump
+        list [dict get [c matrix state -jid $::mgx::ROMEO] encrypted] [c matrix Routes $::mgx::ROMEO] \
+            [dict get [c matrix state -jid $::mgx::ROMEO] reason]
+    } -result {0 0 no_devices}
+
+test megolm-a-dm-both-ways \
+    {set_encrypted, then a send: the room key in <to-device/> messages to the bare JIDs, the event in the megolm/0 namespace with the EME hint, no gateway iq; romeo reads it as juliet's Megolm row, his chat turns on, and his answer comes back} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "wherefore"]
+        ::mgx::pump
+        set tds [::mgx::wrote c to-device $::mgx::NS]
+        set evs [::mgx::wrote c event $::mgx::NS]
+        set ev [lindex $evs 0]
+        set row [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        d message send -chat $::mgx::JULIET -body "here"
+        ::mgx::pump
+        list [lsort -unique [lmap t $tds { xsearch $t -get @to }]] \
+            [lsort -unique [lmap t $tds { xsearch $t to-device -get @type }]] \
+            [llength $evs] [xsearch $ev -get @to] [xsearch $ev -get @type] \
+            [xsearch $ev encryption -ns urn:xmpp:eme:0 -get @namespace] \
+            [expr {[xsearch $ev origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $ev -get @id]}] \
+            [dict get $row body] [dict get $row encryption] \
+            [dict get [d matrix entryOf $::mgx::JULIET] encrypted] \
+            [::mgx::bodies c $::mgx::ROMEO] [dict get [lindex [::mgx::rows c $::mgx::ROMEO] 1] encryption] \
+            [llength [::mgx::wrote c device https://ns.another.im/matrix-e2e/0]]
+    } -result [list {juliet@capulet.lit romeo@montague.lit} m.room.encrypted 1 romeo@montague.lit chat \
+        https://ns.another.im/megolm/0 1 wherefore matrix 1 {wherefore here} matrix 0]
+
+test megolm-our-other-device-reads-the-carbon \
+    {e gets the room key through the to-device message to our own bare JID and reads c's send as our own row; romeo's answer reaches both} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body "from the balcony"
+        ::mgx::pump
+        d message send -chat $::mgx::JULIET -body "from the garden"
+        ::mgx::pump
+        set row [lindex [::mgx::rows e $::mgx::ROMEO] 0]
+        list [::mgx::bodies e $::mgx::ROMEO] [dict get $row encryption] \
+            [expr {[dict get $row sender_fp] eq [dict get [c matrix own_keys] ed25519]}] \
+            [dict get [e matrix entryOf $::mgx::ROMEO] encrypted]
+    } -result {{{from the balcony} {from the garden}} matrix 1 1}
+
+test megolm-the-plaintext-names-its-stanza \
+    {an event put under another origin-id is refused: its plaintext names the id it was written for} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body "once"
+        ::mgx::pump
+        set ev [lindex [::mgx::wrote c event $::mgx::NS] 0]
+        set kids [lmap k [dict get $ev children] {
+            if {[dict get $k tag] eq "origin-id"} { j origin-id -ns urn:xmpp:sid:0 -id forged-1 } else { set k }
+        }]
+        d conn feed [dict replace $ev children $kids attrs [dict merge [dict get $ev attrs] \
+            [dict create id forged-1 from [::mgx::full c]]]]
+        ::mgx::pump
+        ::mgx::bodies d $::mgx::JULIET
+    } -result {once}
+
+test megolm-a-stranger-cannot-turn-a-chat-on \
+    {an <event/> that opens nowhere leaves the chat as it was: not Megolm, sends ordinary} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        d conn feed [j message -from [::mgx::full c] -to $::mgx::ROMEO -type chat -id x1 {
+            j body -body "Encrypted message"
+            j event -ns $::mgx::NS -type m.room.encrypted -body {{"algorithm":"m.megolm.v1.aes-sha2","sender_key":"AAAA","device_id":"X","session_id":"nope","ciphertext":"AAAA"}}
+            j origin-id -ns urn:xmpp:sid:0 -id x1
+        }]
+        ::mgx::pump
+        list [d matrix Routes $::mgx::JULIET] [d matrix IsMegolm $::mgx::JULIET]
+    } -result {0 0}
+
+# ---- one-time keys (megolm-0 §4) ------------------------------------------------------
+
+test megolm-a-live-claim-brings-a-fresh-key \
+    {no claim service: the server answers service-unavailable once, then the claim goes to the device's full JID, which answers a key it never published (fallback 0)} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body "claimed"
+        ::mgx::pump
+        set live {}
+        foreach w $::mgx::Wire {
+            lassign $w who s
+            if {$who ne "d" || [xsearch $s -get @type] ne "result"} continue
+            foreach k [xsearch $s claim key] { lappend live [xsearch $k -get @fallback] }
+        }
+        # (The ids are counters per kind and may be equal: the keys differ.)
+        set fbKey ""
+        foreach i [::mgx::items $::mgx::ROMEO $::mgx::NS] {
+            if {[xsearch $i -get @id] ne [::mgx::dev d]} continue
+            set fb [::mgx::M jparse [xsearch $i device fallback -get body]]
+            set fbKey [::mgx::M jval $fb [lindex [::mgx::M jkeys $fb] 0] key]
+        }
+        set liveKey ""
+        foreach w $::mgx::Wire {
+            lassign $w who s
+            if {$who ne "d" || [xsearch $s -get @type] ne "result"} continue
+            foreach k [xsearch $s claim key] { set liveKey [::mgx::M jval [::mgx::M jparse [xsearch $k -get body]] key] }
+        }
+        list $live [expr {$fbKey ne "" && $liveKey ne "" && $liveKey ne $fbKey}] [::mgx::bodies d $::mgx::JULIET] \
+            [llength [lsort -unique [lmap x $::mgx::Claims { lindex $x 1 }]]]
+    } -result {0 1 claimed 2}
+
+test megolm-the-fallback-key-reaches-an-offline-device \
+    {romeo published and went away: the session is made with his fallback key, the key and the event wait in his archive, and he reads the message when he is back} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        ::mgx::down d
+        c message send -chat $::mgx::ROMEO -body "while you were out"
+        ::mgx::pump
+        set before [::mgx::bodies d $::mgx::JULIET]
+        lappend ::mgx::Up d
+        ::mgx::replay d
+        list $before [::mgx::bodies d $::mgx::JULIET]
+    } -result {{} {{while you were out}}}
+
+test megolm-a-claim-for-another-device-is-missing \
+    {a live claim naming a device that is not the one asked answers <missing/>, never a key} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        c conn feed [j iq -type get -id q1 -from [::mgx::full d] -to [::mgx::full c] {
+            j claim -ns $::mgx::NS { j key -device AAAAAAAAAAAAAAAA }
+        }]
+        ::mgx::pump
+        set a [lindex [lmap w $::mgx::Wire { lassign $w who s; if {$who ne "c" || [xsearch $s -get @id] ne "q1"} continue; set s }] 0]
+        list [xsearch $a -get @type] [xsearch $a claim missing -get @device] [llength [xsearch $a claim key]]
+    } -result {result AAAAAAAAAAAAAAAA 0}
+
+test megolm-live-claims-are-rate-limited \
+    {the eleventh claim of one account in a minute gets the fallback key} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        set dev [::mgx::dev c]
+        for {set i 0} {$i < 11} {incr i} {
+            c conn feed [j iq -type get -id r$i -from [::mgx::full d] -to [::mgx::full c] {
+                j claim -ns $::mgx::NS { j key -device $dev }
+            }]
+        }
+        ::mgx::pump
+        set fl {}
+        foreach w $::mgx::Wire {
+            lassign $w who s
+            if {$who ne "c" || ![string match r* [xsearch $s -get @id]]} continue
+            lappend fl [xsearch $s claim key -get @fallback]
+        }
+        list [llength $fl] [lrange $fl 0 9] [lindex $fl 10]
+    } -result {11 {0 0 0 0 0 0 0 0 0 0} 1}
+
+# ---- to-device (megolm-0 §3) -------------------------------------------------------------
+
+test megolm-a-to-device-copy-is-taken-once \
+    {the archive's copy of a to-device message taken live changes nothing, and one from a room or to another account is not taken} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body "one"
+        ::mgx::pump
+        set seq [d matrix Get seq 0]
+        ::mgx::replay d
+        set again [d matrix Get seq 0]
+        set td [lindex [lmap s [dict get $::mgx::Archive $::mgx::ROMEO] { if {[xsearch $s to-device -get node] eq ""} continue; set s }] 0]
+        d conn feed [dict replace $td attrs [dict merge [dict get $td attrs] [dict create type groupchat from room@muc.example/juliet id g1]]]
+        d conn feed [dict replace $td attrs [dict merge [dict get $td attrs] [dict create to someone@else.example id g2]]]
+        ::mgx::pump
+        list [expr {$seq > 0}] [expr {$again == $seq}] [expr {[d matrix Get seq 0] == $seq}] [::mgx::bodies d $::mgx::JULIET]
+    } -result {1 1 1 one}
+
+# ---- edits, reactions, retractions (megolm-0 §6) ------------------------------------------
+
+test megolm-an-edit-names-the-event-by-its-origin-id \
+    {our edit is an m.replace of "$" and the message's origin-id; romeo's row and our other device's are corrected, the old text a revision} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "frist"]
+        ::mgx::pump
+        c message edit -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts] -body "first"
+        ::mgx::pump
+        set row [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        list [::mgx::bodies c $::mgx::ROMEO] [::mgx::bodies d $::mgx::JULIET] [::mgx::bodies e $::mgx::ROMEO] \
+            [expr {[dict get $row edited_ts] != 0}] \
+            [lmap r [d message revisions -chat $::mgx::JULIET -id [row_id_of d $::mgx::JULIET [dict get $row timestamp]]] { dict get $r body }]
+    } -result {first first first 1 {frist first}}
+
+test megolm-a-reaction-and-its-taking-back \
+    {a reaction is an m.reaction inside Megolm, on the row of every device; taken back by an m.room.redaction inside Megolm} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "react to me"]
+        ::mgx::pump
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        d message react -chat $::mgx::JULIET -id [row_id_of d $::mgx::JULIET [dict get $drow timestamp]] -emoji 👍
+        ::mgx::pump
+        set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
+        set out [list [dict keys [c message messagestore reactionsForMessage $::mgx::ROMEO $ts]] \
+            [dict keys [e message messagestore reactionsForMessage $::mgx::ROMEO [dict get $erow timestamp]]] \
+            [dict keys [d message messagestore reactionsForMessage $::mgx::JULIET [dict get $drow timestamp]]]]
+        d message react -chat $::mgx::JULIET -id [row_id_of d $::mgx::JULIET [dict get $drow timestamp]] -emoji 👍
+        ::mgx::pump
+        lappend out [dict keys [c message messagestore reactionsForMessage $::mgx::ROMEO $ts]] \
+            [dict keys [d message messagestore reactionsForMessage $::mgx::JULIET [dict get $drow timestamp]]] \
+            [llength [::mgx::wrote d redact]] [llength [::mgx::bodies c $::mgx::ROMEO]]
+    } -result {👍 👍 👍 {} {} 0 1}
+
+test megolm-a-retraction-rides-inside-megolm \
+    {message retract: an m.room.redaction event, no iq; the row retracted on every device with its text kept as a revision; romeo cannot retract juliet's message} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "take it back"]
+        ::mgx::pump
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        # romeo's device forges a redaction of juliet's event: refused.
+        d matrix NativeRedact $::mgx::JULIET "\$[dict get [lindex [::mgx::rows c $::mgx::ROMEO] 0] own_id]"
+        ::mgx::pump
+        set forged [dict get [lindex [::mgx::rows c $::mgx::ROMEO] 0] retracted]
+        c message retract -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts]
+        ::mgx::pump
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
+        list $forged [dict get [lindex [::mgx::rows c $::mgx::ROMEO] 0] retracted] [dict get $drow retracted] \
+            [dict get $erow retracted] [llength [::mgx::rows d $::mgx::JULIET]] \
+            [expr {"take it back" in [lmap r [d message revisions -chat $::mgx::JULIET -id [row_id_of d $::mgx::JULIET [dict get $drow timestamp]]] { dict get $r body }]}] \
+            [llength [::mgx::wrote c redact]]
+    } -result {0 1 1 1 1 1 0}
+
+test megolm-a-chat-once-megolm-never-goes-plain \
+    {with romeo's devices gone from his node the send still is Megolm (to nobody of his), never a plain body} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        dict unset ::mgx::Pep $::mgx::ROMEO
+        ::mgx::notify $::mgx::ROMEO $::mgx::NS {} [list [::mgx::dev d]]
+        ::mgx::pump
+        set ::mgx::Wire {}
+        c message send -chat $::mgx::ROMEO -body "still sealed"
+        ::mgx::pump
+        set plain 0
+        foreach w $::mgx::Wire {
+            lassign $w who s
+            if {$who eq "c" && [dict get $s tag] eq "message" && [xsearch $s body -get body] eq "still sealed"} { set plain 1 }
+        }
+        list $plain [llength [::mgx::wrote c event $::mgx::NS]] [c matrix Routes $::mgx::ROMEO]
+    } -result {0 1 1}
+
+test megolm-one-chat-one-mode \
+    {turning Megolm on switches the chat's OMEMO off} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        c omemo set_enabled -jid $::mgx::ROMEO -value 1
+        set before [c omemo is_enabled -jid $::mgx::ROMEO]
+        ::mgx::on
+        list $before [c omemo is_enabled -jid $::mgx::ROMEO]
+    } -result {1 0}
+
+# ---- rooms (megolm-0 §5, §7) ----------------------------------------------------------------
+
+test megolm-a-room-is-a-megolm-room-of-its-members \
+    {a members-only, non-anonymous room: set_encrypted, then a groupchat event in megolm/0 that the other member and our other device read; the room id is the hash of its JID; the keys go to the members' bare JIDs, never to the room} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        c message send -chat $::mgx::ROOM?join -body "under the trees"
+        ::mgx::pump
+        set st [c matrix state -jid $::mgx::ROOM]
+        set ev [lindex [::mgx::wrote c event $::mgx::NS] 0]
+        list [dict get $st encrypted] [dict get $st direct] \
+            [expr {[dict get $st room_id] eq [::mgx::G room_id $::mgx::ROOM]}] \
+            [xsearch $ev -get @type] [xsearch $ev -get @to] \
+            [lsort -unique [lmap t [::mgx::wrote c to-device $::mgx::NS] { xsearch $t -get @to }]] \
+            [::mgx::bodies d $::mgx::ROOM?join] [::mgx::bodies e $::mgx::ROOM?join] [::mgx::bodies c $::mgx::ROOM?join] \
+            [dict get [lindex [::mgx::rows d $::mgx::ROOM?join] 0] encryption] [d matrix IsMegolm $::mgx::ROOM?join]
+    } -result [list 1 0 1 groupchat orchard@rooms.capulet.lit {juliet@capulet.lit romeo@montague.lit} \
+        {{under the trees}} {{under the trees}} {{under the trees}} matrix 1]
+
+test megolm-no-megolm-in-a-semi-anonymous-room \
+    {a room that hides its occupants' JIDs or is open cannot be turned on, and says why} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::LOBBY [dict create $::mgx::JULIET owner] $::mgx::OPEN
+        ::mgx::join c $::mgx::LOBBY
+        list [::mgx::code {c matrix set_encrypted -jid $::mgx::LOBBY}] \
+            [dict get [c matrix state -jid $::mgx::LOBBY] can_encrypt] [dict get [c matrix state -jid $::mgx::LOBBY] reason]
+    } -result {{MATRIX ANONYMOUS_ROOM} 0 anonymous_room}
+
+test megolm-a-member-removed-reads-nothing-after \
+    {romeo is removed from the room: our next send is under a new session he gets no key of; fed the stanza all the same he cannot open it} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        c message send -chat $::mgx::ROOM?join -body "for both"
+        ::mgx::pump
+        set sid1 [::mgx::M jval [::mgx::M jparse [xsearch [lindex [::mgx::wrote c event $::mgx::NS] end] event -get body]] session_id]
+        ::mgx::affiliate $::mgx::ROOM $::mgx::ROMEO none
+        set ::mgx::Wire {}
+        c message send -chat $::mgx::ROOM?join -body "after he left"
+        ::mgx::pump
+        set sid2 [::mgx::M jval [::mgx::M jparse [xsearch [lindex [::mgx::wrote c event $::mgx::NS] end] event -get body]] session_id]
+        set toRomeo [llength [lmap t [::mgx::wrote c to-device $::mgx::NS] { if {[xsearch $t -get @to] ne $::mgx::ROMEO} continue; set t }]]
+        d conn feed [lindex [dict get $::mgx::Rooms $::mgx::ROOM log] end]
+        ::mgx::pump
+        list [expr {$sid1 ne $sid2}] $toRomeo [::mgx::bodies d $::mgx::ROOM?join] \
+            [lsort [lmap m [c matrix members -jid $::mgx::ROOM] { dict get $m mxid }]]
+    } -match glob -result {1 0 {{for both}*} @juliet:capulet.lit}
+
+test megolm-a-newcomer-reads-nothing-from-before \
+    {romeo becomes a member after two messages: he gets the session at its current index, opens what follows and neither of the two before, whatever backlog he is handed} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner]
+        ::mgx::join c $::mgx::ROOM
+        # Alone in the room: on by our own word once romeo is a member; the
+        # two first messages go while he is none.
+        ::mgx::affiliate $::mgx::ROOM $::mgx::ROMEO member
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        ::mgx::affiliate $::mgx::ROOM $::mgx::ROMEO none
+        c message send -chat $::mgx::ROOM?join -body "before one"
+        c message send -chat $::mgx::ROOM?join -body "before two"
+        ::mgx::pump
+        ::mgx::affiliate $::mgx::ROOM $::mgx::ROMEO member
+        ::mgx::join d $::mgx::ROOM
+        c message send -chat $::mgx::ROOM?join -body "welcome"
+        ::mgx::pump
+        ::mgx::backlog d $::mgx::ROOM
+        set rows [::mgx::rows d $::mgx::ROOM?join]
+        list [lmap r $rows { if {[dict get $r unreadable] ne ""} continue; dict get $r body }] \
+            [llength [lmap r $rows { if {[dict get $r unreadable] eq ""} continue; set r }]]
+    } -result {welcome 2}
+
+# ---- trust (megolm-0 §8) -------------------------------------------------------------------
+
+proc ::mgx::sasOf {cl} {
+    set out ""
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "matrix" || [lindex $e 1] ne "<Sas>"} continue
+        set d [lrange $e 2 end]
+        if {[dict getdef $d -acc ""] eq [::mgx::bare $cl]} { set out $d }
+    }
+    return $out
+}
+proc ::mgx::trustOf {cl mxid dev} {
+    foreach d [$cl matrix devices -mxid $mxid] {
+        if {[dict get $d device_id] eq $dev} { return [dict get $d trust] }
+    }
+    return ""
+}
+
+test megolm-sas-between-two-accounts \
+    {verify_user to romeo's device over to-device messages: he accepts, the same seven emoji on both sides, both match: each device verified on the other, <DeviceTrust> told} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        c matrix state -jid $::mgx::ROMEO
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set s [c matrix verify_user -mxid [::mgx::mxid d] -device [::mgx::dev d]]
+        ::mgx::pump
+        set theirs [::mgx::sasOf d]
+        d matrix sas_accept -txn [dict get $theirs -txn]
+        ::mgx::pump
+        set a [::mgx::sasOf c]
+        set b [::mgx::sasOf d]
+        set out [list [dict get $a -stage] [dict get $b -stage] \
+            [expr {[llength [dict get $a -emoji]] == 7 && [dict get $a -emoji] eq [dict get $b -emoji]}]]
+        c matrix sas_match -txn [dict get $a -txn]
+        d matrix sas_match -txn [dict get $b -txn]
+        ::mgx::pump
+        lappend out [dict get [::mgx::sasOf c] -stage] [dict get [::mgx::sasOf d] -stage] \
+            [::mgx::trustOf c [::mgx::mxid d] [::mgx::dev d]] [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]] \
+            [expr {[llength [::mgx::events matrix <DeviceTrust>]] >= 2}] \
+            [llength [::mgx::wrote c to-device https://ns.another.im/matrix-e2e/0]]
+    } -result {keys keys 1 done done verified verified 1 0}
+
+test megolm-verify-user-without-a-device-picks-the-one-here \
+    {from a 1:1 chat that is not Megolm, verify_user -mxid alone goes to the peer's device that is online} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set s [c matrix verify_user -mxid [::mgx::mxid d]]
+        ::mgx::pump
+        list [dict get $s device] [expr {[dict get $s device] eq [::mgx::dev d]}] [dict get [::mgx::sasOf d] -stage]
+    } -match glob -result {* 1 requested}
+
+test megolm-the-device-item-carries-the-omemo-binding \
+    {the item names our OMEMO device with both signatures; romeo, holding our OMEMO key, reports the device bound} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        set item ""
+        foreach i [::mgx::items $::mgx::JULIET $::mgx::NS] { if {[xsearch $i -get @id] eq [::mgx::dev c]} { set item $i } }
+        set o [xsearch $item device omemo -get node]
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set view [lindex [lmap x [d matrix devices -mxid [::mgx::mxid c]] { if {[dict get $x device_id] ne [::mgx::dev c]} continue; set x }] 0]
+        list [expr {[xsearch $o -get @device] eq [c omemo VoiceDevice]}] [expr {[xsearch $o -get @sig] ne ""}] \
+            [expr {[xsearch $o -get @ed-sig] ne ""}] [expr {[dict get $view omemo_device] == [c omemo VoiceDevice]}] \
+            [dict get $view bound] [dict get $view trust]
+    } -result {1 1 1 1 1 unverified}
+
+test megolm-one-trust-decision-both-ways \
+    {romeo verifies juliet's OMEMO device: her Megolm device is verified with it; juliet verifies romeo's Megolm device by hand: his OMEMO device is trusted; a blocked OMEMO device blocks the Megolm one} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        d matrix state -jid $::mgx::JULIET
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set jdev [c omemo VoiceDevice]
+        set rdev [d omemo VoiceDevice]
+        d omemo trust -jid $::mgx::JULIET -device $jdev -state trusted
+        ::mgx::pump
+        set out [list [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]]
+        c matrix trust -mxid [::mgx::mxid d] -device [::mgx::dev d] -trust verified
+        ::mgx::pump
+        lappend out [dict get [c omemo Row $::mgx::ROMEO $rdev] trust]
+        d omemo trust -jid $::mgx::JULIET -device $jdev -state untrusted
+        ::mgx::pump
+        lappend out [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]
+    } -result {verified trusted blocked}
+
+test megolm-a-forged-binding-binds-nothing \
+    {an item whose <omemo/> names juliet's OMEMO device under signatures that are not hers is no binding: verifying that OMEMO device verifies nothing of the forged Megolm device} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set jdev [c omemo VoiceDevice]
+        # A second "device" of juliet's, made here, claiming her OMEMO device.
+        set acc [::tacky::olm account new]
+        set ed [dict get [::tacky::olm account identity $acc] ed25519]
+        set id [::mgx::G device_id $::mgx::JULIET evil $ed]
+        set keys [::mgx::M jtext [::mgx::M device_keys $acc [::mgx::mxid c] $id]]
+        set real ""
+        foreach i [::mgx::items $::mgx::JULIET $::mgx::NS] { if {[xsearch $i -get @id] eq [::mgx::dev c]} { set real [xsearch $i device omemo -get node] } }
+        dict set ::mgx::Pep $::mgx::JULIET $::mgx::NS $id [j item -id $id {
+            j device -ns $::mgx::NS -id $id {
+                j keys -body $keys
+                j omemo -device $jdev -sig [xsearch $real -get @sig] -ed-sig [xsearch $real -get @ed-sig]
+            }
+        }]
+        ::mgx::notify $::mgx::JULIET $::mgx::NS {}
+        ::mgx::pump
+        d omemo trust -jid $::mgx::JULIET -device $jdev -state trusted
+        ::mgx::pump
+        set view [lindex [lmap x [d matrix devices -mxid [::mgx::mxid c]] { if {[dict get $x device_id] ne $id} continue; set x }] 0]
+        list [dict get $view bound] [dict get $view trust] [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]
+    } -result {0 unverified verified}
+
+# ---- the server's claim (megolm-0 §4.1) ---------------------------------------------------
+
+test megolm-no-pool-without-a-claim-service \
+    {a server that advertises no claim service gets no one-time-key pool} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        llength [::mgx::items $::mgx::JULIET $::mgx::NS#otk]
+    } -result 0
+
+test megolm-the-pool-and-the-servers-claim \
+    {the server advertises megolm/0#claim: each device keeps fifty signed one-time keys in the pool node, one item per key named device.key; a peer's claim to the bare JID takes one (the item gone) and the session opens, with the device offline} \
+    {*}$::mgx::makeEnvClaim -body {
+        ::mgx::up {c d}
+        set mine [lmap i [::mgx::items $::mgx::ROMEO $::mgx::NS#otk] { xsearch $i -get @id }]
+        set k [xsearch [lindex [::mgx::items $::mgx::ROMEO $::mgx::NS#otk] 0] key -get node]
+        set ok [expr {![catch {::mgx::M check_key_object [::mgx::M jparse [xsearch $k -get body]] [::mgx::mxid d] [::mgx::dev d] \
+            [dict get [d matrix own_keys] ed25519]}]}]
+        ::mgx::on
+        ::mgx::down d
+        c message send -chat $::mgx::ROMEO -body "claimed from the pool"
+        ::mgx::pump
+        set left [llength [::mgx::items $::mgx::ROMEO $::mgx::NS#otk]]
+        lappend ::mgx::Up d
+        ::mgx::replay d
+        list [llength $mine] [lsort -unique [lmap m $mine { string match [::mgx::dev d].* $m }]] $ok $left \
+            [::mgx::bodies d $::mgx::JULIET]
+    } -result {50 1 1 49 {{claimed from the pool}}}
+
+# ---- files (megolm-0 §6) ------------------------------------------------------------------
+
+test megolm-a-file-is-an-encrypted-file-on-our-own-upload-service \
+    {send_file in a Megolm chat with no gateway: the ciphertext (not the bytes) PUT on our upload service, an m.file whose EncryptedFile names that https url, no gateway iq; our row and romeo's name it as megolm+https with the key in the fragment; romeo fetches and decrypts the same bytes, and a tampered ciphertext fails its hash} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set bytes [string repeat "Romeo, Romeo! " 300]
+        set path [::mgx::mkfile letter.txt $bytes]
+        set ts [c message send_file -chat $::mgx::ROMEO -path $path -mime text/plain]
+        ::mgx::pump
+        set urls [array names ::mgx::Blobs]
+        set get [lindex $urls 0]
+        set row [lindex [::mgx::rows c $::mgx::ROMEO] 0]
+        set att [lindex [dict get $row attachments] 0]
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        set datt [lindex [dict getdef $drow attachments {}] 0]
+        set out [list [llength $urls] [expr {$::mgx::Blobs($get) ne $bytes}] \
+            [expr {[string length $::mgx::Blobs($get)] == [string length $bytes]}] \
+            [regexp {^megolm\+https://upload\.capulet\.lit/get/[^#]+#[0-9a-f]{160}$} [dict get $att url]] \
+            [dict get $row encryption] [dict get $att name] \
+            [expr {[dict getdef $datt url ""] eq [dict get $att url]}] [dict get $drow encryption] \
+            [llength [::mgx::wrote c media-id]]]
+        lappend out [expr {[::mgx::fetchBytes d [dict get $datt url]] eq $bytes}]
+        # The ciphertext changed on the server: e's fetch fails its hash.
+        set ::mgx::Blobs($get) [string replace $::mgx::Blobs($get) 0 0 X]
+        set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
+        lappend out [string match "failed: *" [::mgx::fetchBytes e [dict get [lindex [dict get $erow attachments] 0] url]]]
+    } -result {1 1 1 1 matrix letter.txt 1 matrix 0 1 1}
+
+# ---- migration from matrix-e2e/0 (megolm-0 §11) -------------------------------------------
+
+test megolm-a-store-of-the-protocol-before-keeps-its-keys-and-sessions \
+    {an account row as matrix-e2e/0 left it (a drawn ten-letter device id, registered with a gateway): at the next connect the device id is the computed one, the Olm account, its Olm sessions and the Megolm sessions are the same, the item is published under the new id and the chat goes on} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body "before"
+        ::mgx::pump
+        set ed [dict get [c matrix own_keys] ed25519]
+        set olm [c matrix Keys olm/*]
+        set megolm [c matrix Keys megolm_in/*]
+        set new [::mgx::dev c]
+        # The row as the old code kept it.
+        set a [c matrix Get account]
+        c matrix Put account [dict merge $a [dict create device_id OLDDEVICEX registered 1 gw mx.example pep_hash ""]]
+        set ::mgx::Up [lsearch -all -inline -not -exact $::mgx::Up c]
+        c conn fire_disconnect gone
+        ::mgx::up c
+        d message send -chat $::mgx::JULIET -body "after"
+        ::mgx::pump
+        list [expr {[::mgx::dev c] eq $new}] [expr {[dict get [c matrix own_keys] ed25519] eq $ed}] \
+            [expr {[c matrix Keys olm/*] eq $olm}] [expr {[lmap k $megolm { if {$k in [c matrix Keys megolm_in/*]} continue; set k }] eq {}}] \
+            [expr {"OLDDEVICEX" in [c matrix A retired]}] [::mgx::bodies c $::mgx::ROMEO] \
+            [llength [::mgx::wrote c device https://ns.another.im/matrix-e2e/0]]
+    } -result {1 1 1 1 1 {before after} 0}
+
+test megolm-the-old-namespace-is-never-written-nor-taken-from-an-account \
+    {nothing goes out under matrix-e2e/0, and an <event/> of that namespace from an XMPP account is no Megolm event (it was a gateway's protocol: only stored stanzas of a gateway chat are read under it)} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body "kept"
+        ::mgx::pump
+        set ev [lindex [::mgx::wrote c event $::mgx::NS] 0]
+        set old [dict replace $ev attrs [dict merge [dict get $ev attrs] [dict create from [::mgx::full c]]] \
+            children [lmap k [dict get $ev children] {
+                if {[dict get $k tag] eq "event"} { dict set k ns https://ns.another.im/matrix-e2e/0 }
+                set k
+            }]]
+        list [d matrix Sealed $old] \
+            [llength [lmap w $::mgx::Wire { lassign $w who s; if {[xsearch $s event -ns https://ns.another.im/matrix-e2e/0 -get node] eq ""} continue; set s }]]
+    } -result {0 0}

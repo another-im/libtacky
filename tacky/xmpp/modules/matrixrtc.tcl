@@ -313,7 +313,7 @@ tacky::type tacky_matrixrtc {
             $self E2ee set_key $jid $identity $index $key
         }
         dict set Sess $jid pending_keys {}
-        dict set Sess $jid policy [$self Lk policy new [tacky::clock milliseconds]]
+        $self PolicyOpen $jid
         return 1
     }
 
@@ -324,11 +324,7 @@ tacky::type tacky_matrixrtc {
 
     method SessPeers {jid} { $self PolicyMembership $jid }
 
-    method TickHook {jid now} {
-        if {[dict get $Sess $jid policy] ne ""} {
-            $self RunKeyActions $jid [$self Lk policy tick [dict get $Sess $jid policy] $now]
-        }
-    }
+    method TickHook {jid now} { $self PolicyTick $jid $now }
 
     # Leaving: our membership's leave, and the delayed leave cancelled.
     method LeaveSignal {jid s} {
@@ -720,16 +716,6 @@ tacky::type tacky_matrixrtc {
         if {$memberEvent ne ""} {
             set c [J jput $c m.relates_to [J jobj rel_type [J jstr m.reference] event_id [J jstr $memberEvent]]]
         }
-        return $c
-    }
-
-    # The to-device content handing our key INDEX (32 bytes) of ROOM out.
-    proc KeyContent {room dev memberId gen index key now} {
-        set k [J jobj index [J jint $index] key [J jstr [J b64 $key]]]
-        set c [J jobj room_id [J jstr $room] media_key $k keys [J jarr $k] \
-            member [J jobj claimed_device_id [J jstr $dev] id [J jstr $memberId]] \
-            call_id [J jstr ""] device_id [J jstr $dev] sent_ts [J jint $now]]
-        if {$gen eq "B"} { set c [J jput $c member_id [J jstr $memberId]] }
         return $c
     }
 
@@ -1778,47 +1764,20 @@ tacky::type tacky_matrixrtc {
     # Keys
     # =====================================================================
 
-    # The policy told who is in the call now.
+    # The policy (livekit.tcl's PolicyMembers) told who is in the call now.
     method PolicyMembership {jid} {
-        set s [dict get $Sess $jid]
-        if {[dict get $s policy] eq ""} return
         lassign [$self Me] me dev
         set who {}
         foreach {k m} [$self Live $jid] {
             if {$k ne "$me|$dev"} { lappend who $k }
         }
-        $self RunKeyActions $jid [$self Lk policy membership [dict get $s policy] [tacky::clock milliseconds] $who]
+        $self PolicyMembers $jid $who
     }
 
-    # The policy's actions: a new key drawn and set, a key sent to a
-    # member's device, the encryptor switched to an index.
-    method RunKeyActions {jid actions} {
-        foreach a $actions {
-            if {![dict exists $Sess $jid]} return
-            set s [dict get $Sess $jid]
-            switch -- [dict get $a type] {
-                new_key {
-                    set i [dict get $a index]
-                    set key [::tacky::crypto::random 32]
-                    dict set Sess $jid keys $i $key
-                    $self E2ee set_key $jid [$self SelfId $jid] $i $key
-                }
-                send {
-                    # TO is a list of members (user|device): every member
-                    # the policy names at once gets the key.
-                    foreach to [dict get $a to] {
-                        if {![dict exists $Sess $jid]} return
-                        $self SendKey $jid $to [dict get $a index]
-                    }
-                }
-                use {
-                    dict set Sess $jid key_index [dict get $a index]
-                    $self E2ee use_key $jid [$self SelfId $jid] [dict get $a index]
-                    $self SaveRow $jid
-                }
-            }
-        }
-    }
+    # The policy's hooks (livekit.tcl RunKeyActions): a key to a member
+    # (user|device), and a new index in use (our row saved).
+    method PolicySend {jid to index} { $self SendKey $jid $to $index }
+    method PolicyUsed {jid} { $self SaveRow $jid }
 
     # Key INDEX to the member TO (user|device), Olm-encrypted; a device we
     # have no keys of is asked for first, a blocked one gets nothing.
@@ -1838,7 +1797,7 @@ tacky::type tacky_matrixrtc {
         }
         lassign [$self Me] me mydev
         set member [expr {[dict get $s gen] eq "A" ? "$me:$mydev" : [dict get $s member_id]}]
-        set c [KeyContent [dict get $s room] $mydev $member [dict get $s gen] $index \
+        set c [CallKeyContent [dict get $s room] $mydev $member [dict get $s gen] $index \
             [dict get $s keys $index] [tacky::clock milliseconds]]
         $m SendOlm [list $user $dev] [V W_KEY] $c [mymethod KeySent $jid $to]
     }
@@ -1872,8 +1831,7 @@ tacky::type tacky_matrixrtc {
             incr Refused
             return
         }
-        set claimed [J jval $c member claimed_device_id]
-        if {$claimed eq ""} { set claimed [J jval $c device_id] }
+        set claimed [CallKeyDevice $c]
         if {$claimed eq "" || $claimed ne $dev} {
             jlog inform "matrixrtc: a call key from $sender claiming device $claimed over $dev's session dropped"
             incr Refused
@@ -1885,11 +1843,9 @@ tacky::type tacky_matrixrtc {
             incr Refused
             return
         }
-        set k [J jget $c media_key]
-        if {$k eq ""} { set k [lindex [J jlist [J jget $c keys]] 0] }
-        set index [J jval $k index]
-        if {![string is integer -strict $index] || $index < 0 || $index > 255
-                || [catch {J unb64 [J jval $k key]} key] || [string length $key] != 32} {
+        set ik [CallKeyOf $c]
+        lassign $ik index key
+        if {$ik eq ""} {
             jlog inform "matrixrtc: a malformed call key from $sender $dev dropped"
             incr Refused
             return

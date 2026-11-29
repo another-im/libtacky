@@ -4708,6 +4708,40 @@ tacky::type tacky_omemo {
     # (muxvoice, mux-voice-omemo-0): {jid J device D sig SIG}, $bytes signed
     # as `sign` does (XEdDSA under the 0.3 form of the identity, the form
     # every device's row keeps); "" without an identity.
+    # megolm/0's binding of a Megolm device to an OMEMO device
+    # (matrix.tcl, megolm-0 §8.3). This device's identity key as its rows
+    # keep it (32 bytes), "" without one; a peer device's, "" when we hold
+    # no key of it; and the user's word on a bound device carried over: a
+    # Megolm verification verifies the OMEMO device, a block untrusts it.
+    method MegolmIdentity {} {
+        if {!$HaveExtension || $Keys eq "" || $accountJid eq ""} { return "" }
+        tacky::omemo::ratchet store identity $Keys
+    }
+    method MegolmIdentityOf {jid dev} {
+        if {!$HaveExtension || $Keys eq ""} { return "" }
+        if {$jid eq $accountJid && $dev == $Device} { return [tacky::omemo::ratchet store identity $Keys] }
+        set key [dict getdef [$self Row $jid $dev] key ""]
+        if {$key eq ""} { return "" }
+        binary decode hex $key
+    }
+    method MegolmVerified {jid dev} {
+        set row [$self Row $jid $dev]
+        if {$row eq "" || [dict get $row trust] eq "compromised"} return
+        if {[TrustLevel $row] eq "verified"} return
+        $self trust -jid $jid -device $dev -state trusted
+    }
+    method MegolmBlocked {jid dev} {
+        set row [$self Row $jid $dev]
+        if {$row eq "" || [dict get $row trust] in {untrusted compromised}} return
+        $self trust -jid $jid -device $dev -state untrusted
+    }
+    # A chat turned to Megolm has one mode (megolm-0 §5.1): its OMEMO
+    # switch off, where it has one.
+    method MegolmTookOver {jid} {
+        if {[$self IsRoom $jid] && [$self IsChannel [roomOf $jid]]} return
+        catch {$self set_enabled -jid $jid -value 0}
+    }
+
     # This device's id for a call key's binding, "" without an identity.
     method VoiceDevice {} {
         if {!$HaveExtension || $Keys eq "" || $accountJid eq ""} { return "" }
@@ -8194,8 +8228,17 @@ tacky::type tacky_omemo {
                 first_seen      [dict get $row first_seen] \
                 last_active     [dict get $row last_active] \
                 verified        [expr {[dict get $row trust] eq "trusted"
-                    && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}]
+                    && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}] \
+                megolm_device   [$self MegolmDeviceOf $jid [dict get $row device]]
         }
+    }
+
+    # The Megolm device bound to OMEMO device $dev of $jid (megolm/0's
+    # binding, matrix.tcl), "" for none.
+    method MegolmDeviceOf {jid dev} {
+        if {[catch {$client has matrix} has] || !$has
+                || [catch {$client matrix BoundMegolm $jid $dev} id]} { return "" }
+        return $id
     }
 
     # find_key -fingerprint F: the trust_list rows, of any JID, whose key is

@@ -26,7 +26,7 @@ namespace eval ::storm {
     variable GW tg.example
     variable N 6
     variable M 12
-    # What the gateway is: telegram, or matrix (speaking https://ns.another.im/matrix-e2e/0).
+    # What the gateway is: telegram, or matrix (speaking https://ns.another.im/megolm/0).
     variable GwType telegram
     # How many written stanzas serve has answered.
     variable Seen 0
@@ -67,7 +67,7 @@ proc ::storm::info {to} {
             j identity -category gateway -type $::storm::GwType
             j identity -category conference -type text
             j feature -var jabber:iq:register
-            if {$::storm::GwType eq "matrix"} { j feature -var https://ns.another.im/matrix-e2e/0 }
+            if {$::storm::GwType eq "matrix"} { j feature -var https://ns.another.im/megolm/0 }
         } elseif {[string match *@* $to]} {
             j identity -category conference -type text
             foreach f {http://jabber.org/protocol/muc muc_public muc_open muc_semianonymous
@@ -156,7 +156,7 @@ proc ::storm::answer {} {
                     }
                 }]
             }
-            https://ns.another.im/matrix-e2e/0 {
+            https://ns.another.im/megolm/0 {
                 # The gateway's own protocol is not played here.
                 ::storm::conn feed [j iq -type error -id $id -from $from -to $ME {
                     j error -type cancel {
