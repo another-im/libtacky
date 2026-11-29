@@ -617,7 +617,12 @@ tacky::type tacky_matrix {
     # 1 for a chat through a gateway that speaks the protocol.
     method IsMatrix {chat} {
         if {$chat eq "" || [catch {Bare $chat} b] || [string first @ $b] < 0} { return 0 }
-        expr {[dict getdef $Gw [jid domain $b] 0] eq "1"}
+        set d [jid domain $b]
+        # The account's own gateway is one before any disco answers (a
+        # start, a reconnect): what a JID there means must not change with
+        # the moment it is asked.
+        expr {[dict getdef $Gw $d 0] eq "1"
+            || ([$self A gw] ne "" && ![catch {jid norm [$self A gw]} g] && $g eq $d)}
     }
 
     # A room's JID on the gateway (!id%srv or #alias%srv), as against a user's.
@@ -3605,6 +3610,9 @@ tacky::type tacky_matrix {
     # an <event/> (a DM's, ours through a carbon) opened and handed to
     # message.tcl; 1 when claimed.
     method OnMessage {stanza} {
+        # A to-device message between accounts (megolm-0 §3), or ours come
+        # back as an error: no row.
+        if {[ToDeviceNode $stanza] ne ""} { return [$self OnNativeToDevice $stanza] }
         if {[xsearch $stanza -get @type] eq "error"} { return 0 }
         if {[xsearch $stanza sent -ns $::tacky::xmpp::client::matrix::NS -get node] ne ""} {
             set from [xsearch $stanza -get @from]
@@ -3613,8 +3621,6 @@ tacky::type tacky_matrix {
             }
             return 1
         }
-        # A to-device message between accounts (megolm-0 §3): no row.
-        if {[ToDeviceNode $stanza] ne ""} { return [$self OnNativeToDevice $stanza] }
         set ev [EventNode $stanza]
         if {$ev eq "" || ![$self Enabled]} { return 0 }
         # An <event/> from anyone but a gateway of ours is no Matrix event:
@@ -5344,7 +5350,11 @@ tacky::type tacky_matrix {
     # bare JID, not our own echo; each <device/> for this device (or `*`)
     # once, filed in the inbox and worked through in order.
     method OnNativeToDevice {stanza} {
-        if {[xsearch $stanza -get @type] in {error groupchat} || ![$self Enabled] || $Acc eq ""} { return 1 }
+        if {[xsearch $stanza -get @type] eq "error"} {
+            $self OnToDeviceBounced $stanza
+            return 1
+        }
+        if {[xsearch $stanza -get @type] eq "groupchat" || ![$self Enabled] || $Acc eq ""} { return 1 }
         set td [xsearch $stanza to-device -ns $::tacky::xmpp::client::matrix::NSM -get node]
         set from [xsearch $stanza -get @from]
         set to [xsearch $stanza -get @to]
@@ -5386,6 +5396,43 @@ tacky::type tacky_matrix {
         $store commit $ops
         $self Work
         return 1
+    }
+
+    # Our <to-device/> came back as an error (the peer's server or the
+    # gateway could not deliver it): the devices it named, or every device
+    # of that account when it names none, did not get what it carried, so
+    # no outbound session counts them as having its key and the next send
+    # shares it again.
+    method OnToDeviceBounced {stanza} {
+        set from [xsearch $stanza -get @from]
+        if {$from eq "" || [catch {jid norm [jid bare $from]} fb]} return
+        # Only a bounce of what we sent there: an error "from" a JID we
+        # wrote to (never one a stranger makes up for an account we share
+        # nothing with).
+        set m [$self MxidOfJid $fb]
+        if {$m eq "" || [$self JidOf $m] ne $fb} return
+        set td [xsearch $stanza to-device -ns $::tacky::xmpp::client::matrix::NSM -get node]
+        set named [expr {$td eq "" ? {} : [xsearch $td device -gather @id]}]
+        set n 0
+        foreach k [$self Keys megolm_out/*] {
+            set o [$self Get $k]
+            set shared [dict getdef $o shared {}]
+            set changed 0
+            dict for {who v} $shared {
+                if {$v ne "1"} continue
+                set i [string last / $who]
+                if {[string range $who 0 $i-1] ne $m} continue
+                if {[llength $named] && [string range $who $i+1 end] ni $named} continue
+                dict unset shared $who
+                set changed 1
+            }
+            if {$changed} {
+                dict set o shared $shared
+                $self Put $k $o
+                incr n
+            }
+        }
+        if {$n} { jlog inform "matrix: a to-device message to $fb came back; its room keys go again at the next send" }
     }
 
     # ---- one-time keys (megolm-0 §4) ----------------------------------------------

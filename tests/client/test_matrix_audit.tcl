@@ -98,21 +98,21 @@ test matrix-audit-b1-own-user-a-gateway-master-key-gives-no-verified-own-device 
         dict unset ::mxg::Xsign $::mxg::ME
         ::mxg::query c [list $::mxg::ME]
         set xs2 [::mxg::xsignFor $::mxg::ME]
-        ::mxg::newDevice $::mxg::ME GATEWAYDEV $xs2
+        ::mxg::newDevice $::mxg::ME GATEWAYDEVAAAAAA $xs2
         ::mxg::query c [list $::mxg::ME]
-        lappend out [dict get [c matrix Get user/$::mxg::ME] verified] [::mxg::trustOf c $::mxg::ME GATEWAYDEV]
+        lappend out [dict get [c matrix Get user/$::mxg::ME] verified] [::mxg::trustOf c $::mxg::ME GATEWAYDEVAAAAAA]
         set ::mxg::Events {}
-        ::mxg::toDevice [::mxg::devOf c] m.room_key_request $::mxg::ME [::mxg::M room_key_request request R1 GATEWAYDEV \
+        ::mxg::toDevice [::mxg::devOf c] m.room_key_request $::mxg::ME [::mxg::M room_key_request request R1 GATEWAYDEVAAAAAA \
             $room $sid [dict get [c matrix own_keys] curve25519]]
         ::mxg::pump
         lappend out [lmap x $::mxg::Events {
-            if {[lindex $x 0] ne "todevice" || [lindex $x 2] ne "GATEWAYDEV"} continue
+            if {[lindex $x 0] ne "todevice" || [lindex $x 2] ne "GATEWAYDEVAAAAAA"} continue
             list [lindex $x 3] [::mxg::M jval [lindex $x 4] code]
         }]
     } -result {1 0 unverified {{m.room_key.withheld m.unauthorised}}}
 
 test matrix-audit-b9-an-answer-the-gateway-could-not-refresh-keeps-the-devices-and-their-trust \
-    {bob's phone verified by the user; the gateway answers fresh='0' with no device keys: the rows, their trust and the master key stay, and the next send asks again; a fresh answer with the phone's key changed then blocks it with <KeyChanged> (B9)} \
+    {bob's phone verified by the user; the gateway cannot read his node (an error, megolm-0 §10): the rows, their trust and the master key stay, and the next send asks again; a user the device holds nothing of gets no row from an error; an answer with the phone's key changed then blocks it with <KeyChanged> (B9)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set xs [::mxg::xsignFor]
@@ -127,7 +127,7 @@ test matrix-audit-b9-an-answer-the-gateway-could-not-refresh-keeps-the-devices-a
         # A user the device holds nothing of takes a stale answer, to be asked again.
         lappend ::mxg::Stale @carol:matrix.org
         ::mxg::query c [list @carol:matrix.org]
-        lappend out [dict get [c matrix Get user/@carol:matrix.org] fetched_at]
+        lappend out [c matrix Has user/@carol:matrix.org]
         set ::mxg::Stale {}
         set ::_emitted {}
         set acc [::tacky::olm account new]
@@ -302,13 +302,12 @@ test matrix-audit-b3-an-event-from-a-stranger-or-a-plain-room-is-not-opened \
             [llength [lsearch -all -index 1 $::mxg::Others evil.example]] [llength [::mxg::rows c $::mxg::BOBJID]]
     } -result {1 1 {} {} 0 0 2}
 
-test matrix-audit-b8-registration-goes-to-our-own-gateway-and-a-room-info-cannot-move-a-room \
-    {an <event/> from evil.example that lands before the device's first registration is not asked about and not registered with: the device registers with the server's gateway; a <room-info/> from another chat naming the DM's room id is refused, the room staying bob's (B8)} \
+test matrix-audit-b8-the-gateway-is-our-servers-and-a-room-info-cannot-move-a-room \
+    {an <event/> from evil.example that lands before the device's first registration names no gateway of ours: that domain is not asked about and the account's gateway is the server's; a <room-info/> from another chat naming the DM's room id is refused, the room staying bob's (B8)} \
     {*}$::mxg::common -body {
         ::mxg::eventFrom c x@evil.example m.room.message [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr x]] \
             [list -id {$x1} -room !evil:evil.example -sender @x:evil.example]
         ::mxg::up c
-        set reg [lindex [::mxg::sent c device] 0]
         set room [::mxg::dm]
         c message send -chat $::mxg::BOBJID -body "hello"
         ::mxg::pump
@@ -316,9 +315,9 @@ test matrix-audit-b8-registration-goes-to-our-own-gateway-and-a-room-info-cannot
             j member -id @mallory:matrix.org -membership join
         }]
         set taken [c matrix TakeRoomInfo carol%matrix.org@mx.example $ri]
-        list [xsearch $reg -get @to] [c matrix A gw] [llength [lsearch -all -index 1 $::mxg::Others evil.example]] \
+        list [c matrix A gw] [llength [lsearch -all -index 1 $::mxg::Others evil.example]] \
             $taken [dict get [c matrix Get room/$room] jid] [lsort [dict keys [dict get [c matrix Get room/$room] members]]]
-    } -result {mx.example mx.example 0 {} bob%matrix.org@mx.example {@bob:matrix.org @juliet:capulet.lit}}
+    } -result {mx.example 0 {} bob%matrix.org@mx.example {@bob:matrix.org @juliet:capulet.lit}}
 
 # The Fable review of r13, H3: the gateway is the one the account's server
 # lists; a roster transport is one only when the server lists none.
@@ -359,18 +358,17 @@ proc ::mxg::h3::restore {} {
 }
 
 test matrix-audit-h3-a-roster-transport-never-comes-before-the-servers-gateway \
-    {a roster transport (subscription both) whose disco#info says gateway/matrix answers before the server's walk: the device registers with the gateway the server lists, never with the transport, and sends it nothing but its disco#info} \
+    {a roster transport (subscription both) whose disco#info says gateway/matrix answers before the server's walk: the account's gateway is the one the server lists, never the transport, which is sent nothing but its disco#info} \
     {*}$::mxg::common -body {
         ::mxg::h3::evilTransport
         try {
             ::mxg::up c
-            list [lmap d [::mxg::sent c device] { xsearch $d -get @to }] [c matrix A gw] $::mxg::h3::Evil \
-                [c matrix HasGateway]
+            list [c matrix A gw] $::mxg::h3::Evil [c matrix HasGateway]
         } finally { ::mxg::h3::restore }
-    } -result {mx.example mx.example {} 1}
+    } -result {mx.example {} 1}
 
 test matrix-audit-h3-a-roster-transport-is-the-gateway-only-when-the-server-lists-none \
-    {the server lists no Matrix gateway: once its walk has answered, the roster's transport that is one (mx.example) is registered with} \
+    {the server lists no Matrix gateway: once its walk has answered, the roster's transport that is one (mx.example) is the account's gateway} \
     {*}$::mxg::common -body {
         rename ::mxg::server ::mxg::h3RealServer
         proc ::mxg::server {cl s} {
@@ -385,21 +383,19 @@ test matrix-audit-h3-a-roster-transport-is-the-gateway-only-when-the-server-list
         proc ::mxg::iq {cl s} { tailcall ::mxg::h3RealIq $cl $s }
         try {
             ::mxg::up c
-            list [xsearch [lindex [::mxg::sent c device] 0] -get @to] [c matrix A gw]
+            c matrix A gw
         } finally { ::mxg::h3::restore }
-    } -result {mx.example mx.example}
+    } -result mx.example
 
-test matrix-audit-h3-the-registered-gateway-is-pinned \
-    {registered with mx.example, the account's server later lists another Matrix gateway: the device stays with mx.example (registered, nothing sent to the other)} \
+test matrix-audit-h3-the-accounts-gateway-is-pinned \
+    {mx.example the account's gateway, its server later lists another Matrix gateway: the account stays with mx.example (nothing sent to the other)} \
     {*}$::mxg::common -body {
         ::mxg::up c
-        set before [llength [::mxg::sent c device]]
         c matrix OnServices -services [list [dict create jid mx2.example identities [list [dict create category gateway type matrix]] \
             features [list $::mxg::NS]]]
         ::mxg::pump
-        list [c matrix A gw] [c matrix A registered] [expr {[llength [::mxg::sent c device]] - $before}] \
-            [llength [lsearch -all -index 1 $::mxg::Others mx2.example]]
-    } -result {mx.example 1 0 0}
+        list [c matrix A gw] [c matrix OwnGateway] [llength [lsearch -all -index 1 $::mxg::Others mx2.example]]
+    } -result {mx.example mx.example 0}
 
 # ---- B5: a room's members while it is active -----------------------------------
 
@@ -474,7 +470,7 @@ test matrix-audit-b6-a-room-key-for-eighty-devices-goes-in-several-iqs \
     } -result {1 {} 80 {}}
 
 test matrix-audit-b6-devices-whose-key-the-gateway-refused-get-it-at-the-next-send \
-    {the gateway refuses the <to-device/> of a send's room key: no device is marked as having it, and the next send gives it to bob's devices, who read that one (B6)} \
+    {the <to-device/> message of a send's room key comes back as an error: no device of bob's stays marked as having it, and the next send gives it to them, who read that one (B6)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         dict set ::mxg::Refuse to-device {not-acceptable too-large}
@@ -549,7 +545,7 @@ test matrix-audit-b11-a-replayed-or-bad-olm-message-keeps-the-sessions-and-unwed
         ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] m.dummy [::mxg::M jobj]
         ::mxg::pump
         set first [c matrix Keys olm/*]
-        set claims [llength [::mxg::sent c keys-claim]]
+        set claims [llength [::mxg::sent c claim]]
         ::mxg::toDevice {*}$::mxg::LastToDevice
         ::mxg::pump
         set ours [dict get [c matrix own_keys] curve25519]
@@ -561,7 +557,7 @@ test matrix-audit-b11-a-replayed-or-bad-olm-message-keeps-the-sessions-and-unwed
         }
         set dummies [lmap g $::mxg::peer::Got { if {[lindex $g 0] ne "BOBPHONEAA" || [lindex $g 1] ne "m.dummy"} continue; set g }]
         list [llength $first] [expr {[lindex $first 0] in [c matrix Keys olm/*]}] \
-            [expr {[llength [::mxg::sent c keys-claim]] - $claims}] [llength $dummies] [::mxg::olmKeys c]
+            [expr {[llength [::mxg::sent c claim]] - $claims}] [llength $dummies] [::mxg::olmKeys c]
     } -result {1 1 1 1 2}
 
 test matrix-audit-b19-at-most-five-olm-sessions-are-kept-with-a-device \
@@ -620,7 +616,7 @@ proc ::mxg::cKeys {} {
 
 
 test matrix-audit-b12-a-key-changed-during-a-verification-stays-blocked \
-    {a to-device SAS with bob's phone up to our MAC; his phone's key changes on the gateway (devices-changed: blocked, <KeyChanged>); his MAC and done then come: the device stays blocked, the new key never verified (B12)} \
+    {a to-device SAS with bob's phone up to our MAC; his phone's key changes in his node (its event: blocked, <KeyChanged>); his MAC and done then come: the device stays blocked, the new key never verified (B12)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set s [c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA]
@@ -631,7 +627,7 @@ test matrix-audit-b12-a-key-changed-during-a-verification-stays-blocked \
         set ::mxg::B [dict get $r state]
         set acc [::tacky::olm account new]
         dict set ::mxg::Devices $::mxg::BOB BOBPHONEAA [::mxg::M device_keys $acc $::mxg::BOB BOBPHONEAA]
-        ::mxg::deliver c [j devices-changed -ns $::mxg::NS -seq [incr ::mxg::Seq] { j user -id $::mxg::BOB -stream_id 3 }]
+        ::mxg::devicesChanged
         ::mxg::pump
         set out [list [::mxg::trustOf c $::mxg::BOB BOBPHONEAA]]
         foreach o [dict get $r out] { ::mxg::toDevice [::mxg::devOf c] [lindex $o 0] $::mxg::BOB [lindex $o 1] }
@@ -642,11 +638,11 @@ test matrix-audit-b12-a-key-changed-during-a-verification-stays-blocked \
 # ---- B14: an Olm message whose sender's keys are asked first ---------------------------
 
 test matrix-audit-b14-an-olm-message-waiting-for-its-senders-keys-survives-a-restart \
-    {bob's room key from a device c has not asked about: the gateway does not answer the keys query and the module is torn down; the item is still in the inbox, and a new module over the store works it once the query is answered: the key is there (B14)} \
+    {bob's room key from a device c has not asked about: the gateway does not answer the read of his node and the module is torn down; the item is still in the inbox, and a new module over the store works it once the query is answered: the key is there (B14)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set room [::mxg::dm]
-        lappend ::mxg::Silent keys-query
+        lappend ::mxg::Silent pubsub
         set g [::mxg::peer::outbound BOBPHONEAA $room]
         ::mxg::pump
         set sid [::tacky::olm group id $g]
@@ -723,24 +719,6 @@ test matrix-audit-b20-random-session-ids-are-bounded \
         }]
         list [llength [c matrix Keys pending/$room/*]] [llength $reqs] [llength [::mxg::rows c $::mxg::BOBJID]]
     } -result {64 20 100}
-
-test matrix-audit-b24-items-for-a-retired-device-id-are-taken-and-dropped \
-    {after the gateway's <device-deleted/> the device starts over under a new id; a to-device and a device-deleted still queued under the old id are answered result (taken and dropped), not not-mine, while another id still is (B24)} \
-    {*}$::mxg::common -body {
-        ::mxg::up c
-        set old [::mxg::devOf c]
-        ::mxg::deliver c [j device-deleted -ns $::mxg::NS -seq [incr ::mxg::Seq] -id $old]
-        ::mxg::pump
-        set new [c matrix OwnDevice]
-        set a [::mxg::deliver c [j to-device -ns $::mxg::NS -seq [incr ::mxg::Seq] -type m.dummy -sender $::mxg::BOB \
-            -message_id x1 -device $old -body "{}"]]
-        set b [::mxg::deliver c [j device-deleted -ns $::mxg::NS -seq [incr ::mxg::Seq] -id $old]]
-        set d [::mxg::deliver c [j to-device -ns $::mxg::NS -seq [incr ::mxg::Seq] -type m.dummy -sender $::mxg::BOB \
-            -message_id x2 -device NOTMINEXXX -body "{}"]]
-        ::mxg::pump
-        list [expr {$new ne $old}] [xsearch $::mxg::Answers($a) -get @type] [xsearch $::mxg::Answers($b) -get @type] \
-            [xsearch $::mxg::Answers($d) error not-mine -get tag] [c matrix OwnDevice]
-    } -match glob -result {1 result result not-mine *}
 
 # ---- AUDIT2 L4/B18: who may redact -------------------------------------------
 

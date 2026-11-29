@@ -649,6 +649,15 @@ proc ::mxg::message {cl s} {
         # megolm-0 §3: to our own bare JID the server hands it to our other
         # resources; to bob's JID the gateway hands each device its own.
         lappend ::mxg::Got [list $cl $s]
+        if {[dict exists $::mxg::Refuse to-device]} {
+            # Not delivered: the stanza comes back as an error from where
+            # it was sent.
+            $cl conn feed [j message -type error -from $to -to [full $cl] -id [xsearch $s -get @id] {
+                j #as-is $td
+                j error -type cancel { j remote-server-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            return
+        }
         set type [xsearch $td -get @type]
         set size 0
         foreach d [xsearch $td device] { incr size [string length [xsearch $d -get body]] }
