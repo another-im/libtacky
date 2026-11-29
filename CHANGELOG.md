@@ -3,6 +3,29 @@
 ## Unreleased
 
 Host-visible
+- A MUX voice channel of a Megolm channel (voice#e2ee `megolm`, the
+  service's mux-voice-0 §9.2; docs/protocol/megolm-0.md §9) is a MatrixRTC
+  session: `groupcall join` runs the frame cryptor under the key policy
+  MatrixRTC's calls run, each frame key of ours sent over Olm to every
+  other participant's device (the matrix module's to-device), none through
+  the service. The devices are the occupancy's: each item's full JID,
+  mapped to its user's published device; one that is no published device,
+  or blocked, gets no key and none is taken from it; a participant gone,
+  blocked or on a new device starts a new key. <State>'s `e2ee` and
+  `keys.mode` say `megolm`, `keys.megolm` lists each other participant's
+  device and trust (GroupcallKeyDevice), `keys.authenticated` is every one
+  verified (no code in this mode). The channel's pin ranks `megolm` with
+  `mls`. A device without Olm is refused (`<Warning>` no-e2ee).
+- A MUX channel in Megolm mode (its requirements name
+  `https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md §5.2) keeps
+  its XEP-0045 face (muc joins it; NoMucFace is 0), is no OMEMO channel,
+  and its MuxChannel row says `rotation_period_ms` and
+  `rotation_period_msgs` (the item's `<megolm/>`); `mux IsMegolmChannel` and
+  `mux MegolmRotation` tell the matrix module.
+- The key policy's driving (RunKeyActions, the membership and tick calls,
+  the encryption_keys content and its reading) is livekit.tcl's, shared by
+  matrixrtc.tcl and muxvoice.tcl; a call key's `key` is read in standard or
+  URL-safe base64.
 - A one-to-one call's media goes the instant the call ends, whatever the
   outcome: `calls.tcl` Finish closes the call's pc itself, before `<Ended>`
   or `<Failed>`, and a session still open on the wire then (a path that

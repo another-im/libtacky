@@ -337,7 +337,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux_megolm_member {local bool}
         mux_channel_info {position int mls bool requires list megolm bool}
         mux_room   {is_room bool members int online int channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
-        mux_channel {position int mls bool autojoin bool requires list megolm bool}
+        mux_channel {position int mls bool autojoin bool requires list megolm bool rotation_period_ms int rotation_period_msgs int}
         mux_created {channels {list mux_channel} invite mux_invite}
         mux_permissions {allow list until int hats {list hat}}
         mux_subscription {}
@@ -587,7 +587,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/participants  {list {dict {audio bool video bool preparing bool}}}
         groupcall/list          {list {dict {hosted bool count int video bool preview {dict {}} focus {dict {}}}}}
         groupcall/in_call       bool
-        groupcall/get           {list {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}}
+        groupcall/get           {list {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} megolm {list {dict {}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}}
         caps/server_features    list
         caps/server_identities  {list {dict {}}}
         author/get              {dict {}}
@@ -847,7 +847,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}
-        groupcall/<State>       {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}
+        groupcall/<State>       {dict {hosted bool since int video bool camera bool muted bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} megolm {list {dict {}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}
         groupcall/<Started>     {dict {focus {dict {}}}}
         groupcall/<Joined>      {dict {focus {dict {}}}}
         groupcall/<AudioLevels> {dict {self double levels {list {dict {level double}}}}}
