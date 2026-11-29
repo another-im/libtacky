@@ -28,7 +28,7 @@ repository = "https://dev.another.im/another-im/libtacky"
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
-curve25519-dalek = "4"
+curve25519-dalek = "5.1"
 subtle = "2"
 # Without the C ABI (tacky-crypto's `capi`): libtacky_crypto.a carries it,
 # and a second copy here would clash with it in an archive that rolls both

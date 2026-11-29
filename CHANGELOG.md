@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- curve25519-dalek 5.1 (x25519-dalek 3) in tacky-crypto, tacky-omemo
+  and tacky-olm, for RUSTSEC-2026-0620: the AVX-512 backend could
+  multiply an attacker-chosen point wrongly. Only nightly or AVX-512
+  target builds chose that backend; `make audit` passes again.
+
 ## 1.3.0-rc8 — 2026-11-29
 
 The 1.3 line's eighth release candidate, the 1.3 clean-up: MLS, MIX,
