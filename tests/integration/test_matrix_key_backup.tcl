@@ -170,7 +170,9 @@ namespace eval ::test::mxb_int {
                 }]
             }
             set/version {
-                set id [dict incr B seq]
+                # The new version's id (dict incr answers the whole dict).
+                dict incr B seq
+                set id [dict get $B seq]
                 dict set B versions $id [dict create algorithm [attr $op algorithm] auth [M jparse [dict get $op body]]]
                 dict set B cur $id
                 tacky::xmpp::component reply $h $req [j backup -ns $NS { j version -id $id }]
