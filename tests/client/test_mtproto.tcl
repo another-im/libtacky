@@ -1,5 +1,5 @@
 # tacky_mtproto (tacky/xmpp/modules/mtproto.tcl): Telegram-style secret chats
-# over a gateway, https://ns.another.im/mtproto-e2e/1 (docs/protocol/mtproto-e2e-1.md).
+# over a gateway, https://ns.another.im/mtproto/1 (docs/protocol/mtproto-1.md).
 # Three clients on mock connections -- juliet's devices c (balcony) and e
 # (tomb), romeo's d (garden) -- and this file playing both servers, the
 # account's upload service and a fake gateway at tg.example that stands in
@@ -12,7 +12,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 namespace eval ::mtg {
-    variable NS https://ns.another.im/mtproto-e2e/1
+    variable NS https://ns.another.im/mtproto/1
     variable GW tg.example
     # client -> {full JID, Telegram user, XMPP bare}
     variable Dev {
@@ -498,7 +498,7 @@ test mtproto-start-is-refused-for-what-cannot-have-one \
         [c cget -owner] setting set -key mtproto_enabled -value 0
         c mtproto OnSetting mtproto_enabled 0
         lappend out [::mtg::code {c mtproto start -jid romeo@tg.example}] \
-            [expr {"https://ns.another.im/mtproto-e2e/1" in [set [lindex [c.caps info vars features] 0]]}]
+            [expr {"https://ns.another.im/mtproto/1" in [set [lindex [c.caps info vars features] 0]]}]
     } -result {{MTPROTO REFUSED unsupported} 1 0 {MTPROTO REFUSED disabled} 0}
 
 test mtproto-a-refusal-without-onerror-is-a-method-error \
@@ -533,7 +533,7 @@ test mtproto-decline-discards-and-drops-the-row \
 test mtproto-an-offer-from-no-gateway-is-refused \
     {an <offer> from a domain we are not subscribed to as a transport is answered forbidden and leaves no row} \
     {*}$::mtg::common -body {
-        set id [::mtg::deliver d mallory+e2e-9@evil.example [j offer -ns https://ns.another.im/mtproto-e2e/1 \
+        set id [::mtg::deliver d mallory+e2e-9@evil.example [j offer -ns https://ns.another.im/mtproto/1 \
             -id 9 -access_hash 1 -admin 1 -date 1 -g_a [binary encode base64 abc]]]
         ::mtg::pump
         set a $::mtg::Answers($id)
@@ -547,7 +547,7 @@ test mtproto-an-offer-from-no-gateway-is-refused \
 test mtproto-an-offer-from-a-lookalike-of-the-gateway-is-refused \
     {an <offer> from a user whose localpart holds a ? (tg.example?x at evil.example) is from no transport user of ours: answered forbidden, no row, no <Request>} \
     {*}$::mtg::common -body {
-        set id [::mtg::deliver d tg.example?x+e2e-9@evil.example [j offer -ns https://ns.another.im/mtproto-e2e/1 \
+        set id [::mtg::deliver d tg.example?x+e2e-9@evil.example [j offer -ns https://ns.another.im/mtproto/1 \
             -id 9 -access_hash 1 -admin 1 -date 1 -g_a [binary encode base64 abc]]]
         ::mtg::pump
         set a $::mtg::Answers($id)
@@ -567,7 +567,7 @@ test mtproto-a-ready-state-for-an-accepted-chat-changes-nothing \
         d mtproto accept -chat $rjid
         ::mtg::pump
         set held [lindex $::mtg::HeldAccepts 0]
-        set id [::mtg::deliver d $rjid [j state -ns https://ns.another.im/mtproto-e2e/1 -seq 1 -kind ready -date 1]]
+        set id [::mtg::deliver d $rjid [j state -ns https://ns.another.im/mtproto/1 -seq 1 -kind ready -date 1]]
         ::mtg::pump
         set a $::mtg::Answers($id)
         set out [list [llength $::mtg::HeldAccepts] [xsearch $a -get @type] [xsearch $a error not-owner -get tag] \
@@ -579,7 +579,7 @@ test mtproto-a-ready-state-for-an-accepted-chat-changes-nothing \
         set cs [c mtproto state -chat $cjid]
         lappend out [dict get $ds state] [dict get $cs state] \
             [expr {[dict get $ds key_hash] ne "" && [dict get $ds key_hash] eq [dict get $cs key_hash]}]
-        set id [::mtg::deliver d $rjid [j state -ns https://ns.another.im/mtproto-e2e/1 -seq 2 -kind ready -date 1]]
+        set id [::mtg::deliver d $rjid [j state -ns https://ns.another.im/mtproto/1 -seq 2 -kind ready -date 1]]
         ::mtg::pump
         set ds2 [d mtproto state -chat $rjid]
         lappend out [xsearch $::mtg::Answers($id) -get @type] [dict get $ds2 state] \
@@ -614,7 +614,7 @@ test mtproto-a-second-device-is-told-elsewhere \
 test mtproto-the-gateway-refuses-a-non-owners-send \
     {an iq from the gateway for a chat this device does not hold is answered not-acceptable <not-owner/>} \
     {*}$::mtg::common -body {
-        set id [::mtg::deliver c romeo+e2e-55@tg.example [j message -ns https://ns.another.im/mtproto-e2e/1 \
+        set id [::mtg::deliver c romeo+e2e-55@tg.example [j message -ns https://ns.another.im/mtproto/1 \
             -seq 1 -random_id 5 -date 1 { j data -body [binary encode base64 xyz] }]]
         ::mtg::pump
         set a $::mtg::Answers($id)
@@ -688,7 +688,7 @@ test mtproto-a-repeated-seq-is-acked-and-not-stored \
         ::mtg::pump
         set s [lindex [::mtg::sent c send] end]
         set id [::mtg::deliver d $rjid \
-            [j message -ns https://ns.another.im/mtproto-e2e/1 -seq 1 -random_id [xsearch $s send -get @random_id] \
+            [j message -ns https://ns.another.im/mtproto/1 -seq 1 -random_id [xsearch $s send -get @random_id] \
                 -date 1 { j data -body [xsearch $s send data -get body] }]]
         ::mtg::pump
         list [xsearch $::mtg::Answers($id) -get @type] [::mtg::bodies d $rjid]
@@ -891,7 +891,7 @@ test mtproto-the-nudge-is-an-event-not-a-row \
     {*}$::mtg::common -body {
         c conn feed [j message -type chat -from romeo+e2e-7001@tg.example -to juliet@capulet.lit -id n1 {
             j body -body "New message in your Telegram secret chat"
-            j notice -ns https://ns.another.im/mtproto-e2e/1
+            j notice -ns https://ns.another.im/mtproto/1
         }]
         update
         set out [list [dict get [::mtg::last mtproto <Nudge>] -chat] [dict get [::mtg::last mtproto <Nudge>] -peer] \
@@ -1210,7 +1210,7 @@ test mtproto-a-delivery-whose-commit-fails-is-refused-and-taken-again \
         set s [lindex [::mtg::sent c send] end]
         set n [dict get $::mtg::Chats $id seq romeo]
         set before [array names ::mtg::Answers]
-        ::mtg::deliver d $rjid [j message -ns https://ns.another.im/mtproto-e2e/1 -seq $n \
+        ::mtg::deliver d $rjid [j message -ns https://ns.another.im/mtproto/1 -seq $n \
             -random_id [xsearch $s send -get @random_id] -date 1 { j data -body [xsearch $s send data -get body] }]
         ::mtg::pump
         lappend out [::mtg::newAnswers $before] [::mtg::bodies d $rjid]
@@ -1233,7 +1233,7 @@ test mtproto-a-delivery-whose-transaction-fails-leaves-the-chat-as-it-was \
         set s [lindex [::mtg::sent c send] end]
         set n [dict get $::mtg::Chats $id seq romeo]
         set before [array names ::mtg::Answers]
-        ::mtg::deliver d $rjid [j message -ns https://ns.another.im/mtproto-e2e/1 -seq $n \
+        ::mtg::deliver d $rjid [j message -ns https://ns.another.im/mtproto/1 -seq $n \
             -random_id [xsearch $s send -get @random_id] -date 1 { j data -body [xsearch $s send data -get body] }]
         ::mtg::pump
         lappend out [::mtg::newAnswers $before] [::mtg::bodies d $rjid]
@@ -1430,7 +1430,7 @@ test mtproto-chats-that-cannot-be-read-are-never-answered-not-owner \
         set ::mtg::Deaf {}
         set s [lindex [::mtg::sent c send] end]
         set n [dict get $::mtg::Chats [::mtg::idOf $cjid] seq romeo]
-        set item [j message -ns https://ns.another.im/mtproto-e2e/1 -seq $n \
+        set item [j message -ns https://ns.another.im/mtproto/1 -seq $n \
             -random_id [xsearch $s send -get @random_id] -date 1 { j data -body [xsearch $s send data -get body] }]
         set [d mtproto info vars Chats] [dict create]
         $db eval {ALTER TABLE mtproto_chat RENAME TO mtproto_chat_away}
@@ -1470,7 +1470,7 @@ test mtproto-an-item-seq-far-past-the-last-is-refused \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         set rjid [::mtg::peerChat $cjid]
-        set id [::mtg::deliver d $rjid [j read -ns https://ns.another.im/mtproto-e2e/1 -seq 4611686018427387904 \
+        set id [::mtg::deliver d $rjid [j read -ns https://ns.another.im/mtproto/1 -seq 4611686018427387904 \
             -max_date 1 -date 1]]
         ::mtg::pump
         set a $::mtg::Answers($id)
@@ -1488,12 +1488,12 @@ test mtproto-a-notice-from-anyone-else-hides-nothing \
         set ::_emitted {}
         c conn feed [j message -type chat -from nurse@capulet.lit/phone -to juliet@capulet.lit -id n2 {
             j body -body "you will not see me"
-            j notice -ns https://ns.another.im/mtproto-e2e/1 -chat 7001
+            j notice -ns https://ns.another.im/mtproto/1 -chat 7001
         }]
         update
-        set nurse [j message -type chat -from nurse@capulet.lit/phone { j body -body x; j notice -ns https://ns.another.im/mtproto-e2e/1 -chat 1 }]
-        set room [j message -type groupchat -from romeo@tg.example/nick { j body -body x; j notice -ns https://ns.another.im/mtproto-e2e/1 -chat 1 }]
-        set gw [j message -type chat -from romeo+e2e-1@tg.example { j body -body x; j notice -ns https://ns.another.im/mtproto-e2e/1 }]
+        set nurse [j message -type chat -from nurse@capulet.lit/phone { j body -body x; j notice -ns https://ns.another.im/mtproto/1 -chat 1 }]
+        set room [j message -type groupchat -from romeo@tg.example/nick { j body -body x; j notice -ns https://ns.another.im/mtproto/1 -chat 1 }]
+        set gw [j message -type chat -from romeo+e2e-1@tg.example { j body -body x; j notice -ns https://ns.another.im/mtproto/1 }]
         list [llength [::mtg::events mtproto <Nudge>]] \
             [lmap r [c message messagestore rows nurse@capulet.lit] { dict get $r body }] \
             [c mtproto claimsArchived $nurse] [c mtproto claimsArchived $room] [c mtproto claimsArchived $gw]
@@ -1576,7 +1576,7 @@ test mtproto-only-a-gateway-with-the-feature-speaks-for-secret-chats \
         }
         try {
             lappend out [c privateChat room+e2e-5@tg.example]
-            set id [::mtg::deliver c room+e2e-5@tg.example [j typing -ns https://ns.another.im/mtproto-e2e/1]]
+            set id [::mtg::deliver c room+e2e-5@tg.example [j typing -ns https://ns.another.im/mtproto/1]]
             ::mtg::pump
             lappend out [xsearch $::mtg::Answers($id) error forbidden -get tag]
         } finally {
@@ -1584,7 +1584,7 @@ test mtproto-only-a-gateway-with-the-feature-speaks-for-secret-chats \
             mock_rename ::tacky_muc IsKnown.real IsKnown
         }
         c conn clear
-        set id [::mtg::deliver c bob+e2e-9@other.example [j typing -ns https://ns.another.im/mtproto-e2e/1]]
+        set id [::mtg::deliver c bob+e2e-9@other.example [j typing -ns https://ns.another.im/mtproto/1]]
         set w [c conn get_written]
         lappend out [lindex [lmap s $w { xsearch $s error service-unavailable -get tag }] end]
         lappend out [llength [lmap s $w {
@@ -1593,6 +1593,6 @@ test mtproto-only-a-gateway-with-the-feature-speaks-for-secret-chats \
             j query -ns http://jabber.org/protocol/disco#info { j identity -category gateway -type x }
         }]
         lappend out [c privateChat bob+e2e-9@other.example]
-        set id [::mtg::deliver c bob+e2e-9@other.example [j typing -ns https://ns.another.im/mtproto-e2e/1]]
+        set id [::mtg::deliver c bob+e2e-9@other.example [j typing -ns https://ns.another.im/mtproto/1]]
         lappend out [xsearch [lindex [c conn get_written] end] error forbidden -get tag]
     } -result {mtproto {} forbidden service-unavailable 1 {} forbidden}

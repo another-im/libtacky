@@ -1,8 +1,8 @@
 # tacky_mtproto - Telegram-style secret chats (MTProto 2.0 end-to-end) over a
 # gateway, for one account: the XMPP side of tacky::xmpp::mtproto
 # (tacky/xmpp/mtproto.tcl, the protocol in Tcl over tacky-crypto's
-# primitives), the twin of otr.tcl. The wire is https://ns.another.im/mtproto-e2e/1
-# (docs/protocol/mtproto-e2e-1.md, over -0.md's iqs): every relay stanza is an iq between this
+# primitives), the twin of otr.tcl. The wire is https://ns.another.im/mtproto/1
+# (docs/protocol/mtproto-1.md, over -0.md's iqs): every relay stanza is an iq between this
 # device's full JID and the entity that serves the contact (the gateway),
 # so nothing of a secret chat enters an archive, a carbon or an offline
 # store; the gateway is a courier of DH halves and ciphertext and never holds
@@ -115,7 +115,7 @@
 #      (both modes), nothing is trusted by itself.
 
 namespace eval ::tacky::xmpp::client::mtproto {
-    variable NS https://ns.another.im/mtproto-e2e/1
+    variable NS https://ns.another.im/mtproto/1
     # Version 0's, for its nudges still in an archive (NoticeChat).
     variable NS0 https://ns.another.im/mtproto-e2e/0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
@@ -516,7 +516,7 @@ tacky::type tacky_mtproto {
     }
 
     # The chat JID of <peer>@D and Telegram's chat id: a bare JID of its
-    # own at the gateway, <peer>+e2e-<C>@D (mtproto-e2e-1.md, "The chat's
+    # own at the gateway, <peer>+e2e-<C>@D (mtproto-1.md, "The chat's
     # JID").
     proc ChatJid {peer chatId} {
         return [jid username $peer]+e2e-$chatId@[jid domain $peer]
@@ -2203,7 +2203,7 @@ tacky::type tacky_mtproto {
     # none: only a non-groupchat message from a transport's user carries
     # one, so a contact or a room occupant cannot hide a message others
     # see behind a <notice/>. A nudge of version 1 comes from the chat's
-    # own JID (mtproto-e2e-1.md, "The nudge"); one of version 0 from the
+    # own JID (mtproto-1.md, "The nudge"); one of version 0 from the
     # contact, the chat its <notice chat='C'/> (an old one in the archive).
     method NoticeChat {stanza} {
         # The element first: the setting is a store read, and nearly no

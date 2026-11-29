@@ -544,7 +544,7 @@ test jidcase-migrate-rekeys-deleted-message-ids {the ids of messages deleted her
         }
     } -result {bob@example.com o9 bob@example.com bob@example.com s9 {}}
 
-test jidcase-migrate-mtproto-e2e-0-chats-renamed {a Telegram secret chat of https://ns.another.im/mtproto-e2e/0, <peer>@D/e2e-<C>, is <peer>+e2e-<C>@D after the open (docs/protocol/mtproto-e2e-1.md): its mtproto_chat row, its files, its messages and the settings naming it; the contact's own chat and a direct chat stay; once, by the mark} \
+test jidcase-migrate-mtproto-e2e-0-chats-renamed {a Telegram secret chat of https://ns.another.im/mtproto-e2e/0, <peer>@D/e2e-<C>, is <peer>+e2e-<C>@D after the open (docs/protocol/mtproto-1.md): its mtproto_chat row, its files, its messages and the settings naming it; the contact's own chat and a direct chat stay; once, by the mark} \
     -setup {
         set path [file join [file tempdir jidcase] s.aps]
     } -cleanup {

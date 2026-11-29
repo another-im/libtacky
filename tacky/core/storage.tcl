@@ -1270,7 +1270,7 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
 # A Telegram secret chat's JID was a resource of the contact,
 # <peer>@D/e2e-<C>, under https://ns.another.im/mtproto-e2e/0; since
 # version 1 it is a bare JID of its own, <peer>+e2e-<C>@D
-# (docs/protocol/mtproto-e2e-1.md, "From version 0"). Every key of such a
+# (docs/protocol/mtproto-1.md, "From version 0"). Every key of such a
 # chat, in every table and module state MigrateJids walks, is renamed once
 # by the same machinery, JidKey answering the renames, and the file marked
 # (app_state MTPROTO1_MARK). The chats are those mtproto_chat lists and those

@@ -106,8 +106,8 @@ Removed (breaking)
 Host-visible
 - A Telegram secret chat relayed by a gateway is a bare JID of its own,
   `<peer>+e2e-<C>@<gateway>`, no longer a resource of the contact
-  (`<peer>@<gateway>/e2e-<C>`): https://ns.another.im/mtproto-e2e/1,
-  docs/protocol/mtproto-e2e-1.md. ChatEntry `jid`, every `mtproto` verb's
+  (`<peer>@<gateway>/e2e-<C>`): https://ns.another.im/mtproto/1,
+  docs/protocol/mtproto-1.md. ChatEntry `jid`, every `mtproto` verb's
   `-chat` and the events name it; the gateway's nudge comes from it, so a
   push, a notification, an unread count, a block and the archive are the
   secret chat's by its JID alone. The store renames a chat of version 0

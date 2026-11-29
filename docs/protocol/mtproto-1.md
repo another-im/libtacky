@@ -1,4 +1,4 @@
-# https://ns.another.im/mtproto-e2e/1 — a Telegram secret chat is its own contact
+# https://ns.another.im/mtproto/1 — a Telegram secret chat is its own contact
 
 Status: Implemented (since 1.3.0, after 1.3.0-rc7). Replaces version 0 (mtproto-e2e-0.md),
 whose iqs, items, files, queues, errors and security stay exactly as they
@@ -12,6 +12,13 @@ archive, a block, a name) then took the secret chat for the plain chat with
 the person. In version 1 the secret chat has a bare JID of its own, so
 every one of those is the secret chat's by itself, with no knowledge of
 this extension anywhere but in the device that owns the chat.
+
+The namespace names no Telegram layer: the layer is agreed end to end
+inside the chat (decryptedMessageActionNotifyLayer; a device announces
+144, takes 46 until the peer says, `tacky/xmpp/mtproto.tcl`), never by
+the gateway or by disco. Version 0's namespace was `mtproto-e2e/0`; this
+one is `https://ns.another.im/mtproto/1` (the user's ruling of
+2026-11-29), its iqs, items and files version 0's under the new name.
 
 ## The chat's JID
 
@@ -40,7 +47,7 @@ knows nothing of this extension cannot put anything in the clear.
 ## Discovery
 
 - D, every `<peer>@D` (and so its XEP-0115 caps) and every chat JID
-  advertise `https://ns.another.im/mtproto-e2e/1` in disco#info. A chat
+  advertise `https://ns.another.im/mtproto/1` in disco#info. A chat
   JID's identity is `client/pc`, its features this namespace and
   vcard-temp.
 - A device offers a secret chat with a contact under the rule of version
@@ -75,7 +82,7 @@ acknowledgement, an ordinary message:
     <message type='chat' from='<peer>+e2e-<C>@D' to='<user bare>'>
       <body>New message in your Telegram secret chat</body>
       <nick xmlns='http://jabber.org/protocol/nick'>🔒 Name</nick>
-      <notice xmlns='https://ns.another.im/mtproto-e2e/1'/>
+      <notice xmlns='https://ns.another.im/mtproto/1'/>
       <store xmlns='urn:xmpp:hints'/>
     </message>
 

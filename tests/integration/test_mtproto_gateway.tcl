@@ -1,5 +1,5 @@
-# Telegram secret chats (https://ns.another.im/mtproto-e2e/1, docs/protocol/
-# mtproto-e2e-1.md) against a real server: a gateway in the test itself
+# Telegram secret chats (https://ns.another.im/mtproto/1, docs/protocol/
+# mtproto-1.md) against a real server: a gateway in the test itself
 # serves on the rig's component listener as component.example.local
 # (helpers.tcl: server_component), identity gateway/telegram, and stands in
 # for Telegram and for its user Alice's app at once: it answers dh-config with
@@ -21,7 +21,7 @@ package require tacky::xmpp::mtproto
 
 namespace eval ::test::mtg_int {
 
-    variable NS https://ns.another.im/mtproto-e2e/1
+    variable NS https://ns.another.im/mtproto/1
     variable HOST "example.local"
     variable TIMEOUT 15000
     variable ROMEO "romeo@example.local"
