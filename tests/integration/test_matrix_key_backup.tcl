@@ -1,4 +1,5 @@
-# Matrix key backup (docs/protocol/matrix-e2e-0.md, "Key backup") against a
+# Matrix key backup (docs/protocol/matrix-e2e-0.md, "Key backup"; megolm-0 §10
+# keeps <backup/> as a gateway feature under its namespace) against a
 # real server: a gateway in the test serves on the rig's component listener
 # (helpers.tcl: server_component, identity gateway/matrix) as the
 # test_matrix_gateway.tcl one does, standing in for the homeserver, its
@@ -21,9 +22,9 @@ package require tacky::xmpp::matrix
 
 namespace eval ::test::mxb_int {
 
-    variable NS https://ns.another.im/matrix-e2e/0
+    variable NS https://ns.another.im/megolm/0
     variable HOST "example.local"
-    variable TIMEOUT 20000
+    variable TIMEOUT 60000
     variable ROMEO "romeo@example.local"
     variable ME "@romeo:example.local"
     variable BOB "@bob:matrix.org"
@@ -50,7 +51,7 @@ namespace eval ::test::mxb_int {
         variable B
         variable Bob
         catch {::tacky::olm account free [dict get $Bob acc]}
-        set G [dict create devices {} otks {} device "" full "" seq 0 evseq 0 xsign {} \
+        set G [dict create device "" keys "" fallback "" seq 0 evseq 0 \
             room "!dm[clock clicks]:matrix.org"]
         set B [dict create on 1 versions {} cur "" keys {} seq 0 etag 0]
         set acc [::tacky::olm account new]
@@ -67,30 +68,6 @@ namespace eval ::test::mxb_int {
         variable Bob
         set q [child $req]
         switch -- [dict get $q tag] {
-            keys-query {
-                tacky::xmpp::component reply $h $req [j keys-query -ns $NS {
-                    foreach u [lmap c [dict get $q children] { attr $c id }] {
-                        set o [M jobj]
-                        set dk [M jobj]
-                        if {$u eq $::test::mxb_int::BOB} {
-                            set dk [M jput $dk BOBDEVICEX [dict get $Bob keys]]
-                        } elseif {$u eq $::test::mxb_int::ME} {
-                            dict for {d t} [dict get $G devices] { set dk [M jput $dk $d $t] }
-                            if {[dict size [dict get $G xsign]]} {
-                                set o [M jput $o master_key [dict get $G xsign master]]
-                                set o [M jput $o self_signing_key [dict get $G xsign self]]
-                            }
-                        }
-                        set o [M jput $o device_keys $dk]
-                        j user -id $u -stream_id 1 -fresh 1 -body [M jtext $o]
-                    }
-                }]
-            }
-            keys-claim {
-                tacky::xmpp::component reply $h $req [j keys-claim -ns $NS {
-                    foreach k [dict get $q children] { j missing -user [attr $k user] -device [attr $k device] }
-                }]
-            }
             room-info {
                 tacky::xmpp::component reply $h $req [roomInfo]
             }
@@ -114,46 +91,66 @@ namespace eval ::test::mxb_int {
         variable G
         set q [child $req]
         switch -- [dict get $q tag] {
-            device {
-                dict set G device [attr $q id]
-                dict set G full [attr $req from]
-                tacky::xmpp::component reply $h $req [j device -ns $NS -id [attr $q id] \
-                    -user $::test::mxb_int::ME -stream_id 1]
-            }
-            keys-upload {
-                set dev [dict get $G device]
-                foreach c [dict get $q children] {
-                    set obj [M jparse [dict get $c body]]
-                    switch -- [dict get $c tag] {
-                        device-keys { dict set G devices $dev $obj }
-                        one-time-keys {
-                            foreach k [M jkeys $obj] { dict lappend G otks [list $dev [M jget $obj $k]] }
-                        }
-                    }
-                }
-                tacky::xmpp::component reply $h $req [j keys-upload -ns $NS {
-                    j count -algorithm signed_curve25519 -body 50
-                }]
-            }
-            signing-keys {
-                dict set G xsign [dict create master [M jparse [dict get [lindex [dict get $q children] 0] body]] \
-                    self [M jparse [dict get [lindex [dict get $q children] 1] body]]]
-                tacky::xmpp::component reply $h $req
-            }
-            to-device - encryption - redact {
+            encryption - redact {
                 if {[dict get $q tag] eq "encryption"} {
                     tacky::xmpp::component reply $h $req [roomInfo]
                 } else {
                     tacky::xmpp::component reply $h $req
                 }
             }
-            resume {
-                tacky::xmpp::component reply $h $req [j resume -ns $NS -device [dict get $G device] \
-                    -queued 0 -count 50]
-            }
             backup { backup $h $req $q set }
             default { tacky::xmpp::component fail feature-not-implemented }
         }
+    }
+
+    # Romeo's device DEV as the gateway reads it from his PEP node (§2, a
+    # homeserver's /keys/query): 1 once its item is there.
+    proc readRomeo {dev} {
+        variable G
+        variable C
+        variable NS
+        variable ROMEO
+        set ::test::mxb_int::_items ""
+        tacky::xmpp::component request $C [j iq -type get -to $ROMEO {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node $NS }
+        }] -command [list apply {{r} { set ::test::mxb_int::_items $r }}]
+        set end [expr {[clock milliseconds] + 10000}]
+        while {$::test::mxb_int::_items eq "" && [clock milliseconds] < $end} {
+            set tid [after 50 [list set [namespace current]::tick 0]]
+            vwait [namespace current]::tick
+            after cancel $tid
+        }
+        set r $::test::mxb_int::_items
+        if {$r eq "" || ![dict get $r ok]} { return 0 }
+        foreach ps [xsearch [dict get $r node] pubsub] {
+            foreach its [xsearch $ps items] {
+                foreach it [xsearch $its item] {
+                    if {[attr $it id] ne $dev} continue
+                    foreach c [dict get [child $it] children] {
+                        switch -- [dict get $c tag] {
+                            keys { dict set G keys [M jparse [dict get $c body]] }
+                            fallback { dict set G fallback [M jparse [dict get $c body]] }
+                        }
+                    }
+                    dict set G device $dev
+                    return 1
+                }
+            }
+        }
+        return 0
+    }
+    # Bob's node at his JID on the gateway (§10).
+    proc onPubsub {h req} {
+        variable NS
+        variable Bob
+        if {[attr $req to] ne [bobJid]} { tacky::xmpp::component fail item-not-found }
+        tacky::xmpp::component reply $h $req [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node $NS {
+                j item -id BOBDEVICEX {
+                    j device -ns $NS -id BOBDEVICEX { j keys -body [M jtext [dict get $Bob keys]] }
+                }
+            }
+        }]
     }
 
     # <backup/>: the homeserver's /room_keys.
@@ -173,7 +170,9 @@ namespace eval ::test::mxb_int {
                 }]
             }
             set/version {
-                set id [dict incr B seq]
+                # The new version's id (dict incr answers the whole dict).
+                dict incr B seq
+                set id [dict get $B seq]
                 dict set B versions $id [dict create algorithm [attr $op algorithm] auth [M jparse [dict get $op body]]]
                 dict set B cur $id
                 tacky::xmpp::component reply $h $req [j backup -ns $NS { j version -id $id }]
@@ -231,11 +230,11 @@ namespace eval ::test::mxb_int {
             set g [::tacky::olm group new]
             dict set Bob out $g
             set dev [dict get $G device]
-            set dk [dict get $G devices $dev]
+            set dk [dict get $G keys]
             set curve [M jval $dk keys curve25519:$dev]
-            set i [lsearch -index 0 [dict get $G otks] $dev]
-            set otk [M jval [lindex [dict get $G otks] $i 1] key]
-            dict set G otks [lreplace [dict get $G otks] $i $i]
+            # Romeo's fallback key (§4.3).
+            set fb [dict get $G fallback]
+            set otk [M jval $fb [lindex [M jkeys $fb] 0] key]
             set s [::tacky::olm session outbound [dict get $Bob acc] $curve $otk]
             set me [::tacky::olm account identity [dict get $Bob acc]]
             set plain [M olm_wrap $::test::mxb_int::BOB [dict get $me ed25519] $::test::mxb_int::ME \
@@ -244,10 +243,13 @@ namespace eval ::test::mxb_int {
             set enc [::tacky::olm session encrypt $s [encoding convertto utf-8 $plain]]
             set olmc [M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
             dict incr G seq
-            tacky::xmpp::component request $C [j iq -type set -to [dict get $G full] {
-                j to-device -ns $NS -seq [dict get $G seq] -type m.room.encrypted \
-                    -sender $::test::mxb_int::BOB -message_id m[dict get $G seq] -body [M jtext $olmc]
-            }] -command [list apply {{args} {}}]
+            tacky::xmpp::component send $C [j message -type chat -from [bobJid] -to $::test::mxb_int::ROMEO \
+                    -id td[dict get $G seq] {
+                j to-device -ns $NS -type m.room.encrypted -txn t[dict get $G seq] {
+                    j device -id $dev -body [M jtext $olmc]
+                }
+                j store -ns urn:xmpp:hints
+            }]
         }
         set g [dict get $Bob out]
         set content [M jobj msgtype [M jstr m.text] body [M jstr $text]]
@@ -300,6 +302,7 @@ namespace eval ::test::mxb_int {
             tacky::xmpp::component disco $C entity [namespace current]::onUserDisco
             tacky::xmpp::component handle $C iq get $NS [namespace current]::onGet
             tacky::xmpp::component handle $C iq set $NS [namespace current]::onSet
+            tacky::xmpp::component handle $C iq get http://jabber.org/protocol/pubsub [namespace current]::onPubsub
             tacky::xmpp::component handle $C message [list apply {{h node} {}}]
             tacky::xmpp::component handle $C presence [namespace current]::onPresence
         }
@@ -356,17 +359,13 @@ namespace eval ::test::mxb_int {
         $acc matrix Disco [gw]
         if {[until { $acc matrix IsMatrix [bobJid] } 1] ne 1} { error "the gateway is not seen as Matrix" }
         if {[until { expr {[dict get [$acc matrix own_keys] device_id] ne ""} } 1] ne 1} {
-            error "the device never registered"
+            error "the device never had its keys"
         }
-        # Its keys on the gateway, for bob's Olm to reach it: this
-        # installation's device, not the one before it (the gateway's tables
-        # outlive an uninstall, and under load the new device's registration
-        # came after a look that found the old one's keys).
+        # Its keys in its PEP node, read by the gateway for bob's Olm to
+        # reach it: this installation's device, not the one before it.
         set dev [dict get [$acc matrix own_keys] device_id]
-        if {[until { expr {[dict get $::test::mxb_int::G device] eq $dev
-                && [dict exists $::test::mxb_int::G devices [dict get $::test::mxb_int::G device]]
-                && [lsearch -index 0 [dict get $::test::mxb_int::G otks] [dict get $::test::mxb_int::G device]] >= 0} } 1] ne 1} {
-            error "the device's keys never came"
+        if {[until { ::test::mxb_int::readRomeo $dev } 1] ne 1} {
+            error "the device's item never reached its node"
         }
         return $acc
     }
@@ -427,7 +426,7 @@ namespace eval ::test::mxb_int {
             set read1 [until { field $acc $ev1 body } "before the move"]
             set up [until { expr {[count] >= 1 && [dict get [$acc matrix backup_status] backed_up] == [dict get [$acc matrix backup_status] total]} } 1]
             set auth [dict get $B versions [dict get $B cur] auth]
-            set mpub [M check_csk [dict get $G xsign master] $::test::mxb_int::ME master]
+            set mpub [dict get [$acc matrix own_keys] master_key]
             set signed [M verify_json $auth $::test::mxb_int::ME ed25519:$mpub $mpub]
             set key [$acc matrix backup_recovery_key]
             set dev1 [dict get $G device]

@@ -21,7 +21,7 @@ if [ -n "${MUX_SRC:-}" ]; then
   src=$(cd "$MUX_SRC" && pwd)
   root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
   log="${MUX_LOG:-$data/mux.log}"
-  LIBTACKY_RUN_ARGS="--network host --name $name -v $src:$src:ro -v $data:$data -e COMPONENT_SECRET=$XMPP_COMPONENT_SECRET" \
+  LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }--network host --name $name -v $src:$src:ro -v $data:$data -e COMPONENT_SECRET=$XMPP_COMPONENT_SECRET" \
     "$root/docker/run.sh" tclsh9.0 "$src/component/main.tcl" -data "$data" "${margs[@]}" -voice off -turn off \
     -libtacky /src >"$log" 2>&1 &
   trap 'podman stop -t 5 "$name" >/dev/null 2>&1 || true' EXIT

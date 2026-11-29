@@ -1649,9 +1649,19 @@ Three layers: `tacky-olm` (`tacky::olm`, above), `tacky/xmpp/matrix.tcl`
 a value keeps its JSON type, which signatures need --, signing, device keys,
 cross-signing from three Ed25519 seeds, the Olm and Megolm payload checks,
 the SAS machine for both roles and both transports; no XMPP, no clock) and
-`tacky/xmpp/modules/matrix.tcl`, the chats: the wire is
-`https://ns.another.im/matrix-e2e/0` (docs/protocol/matrix-e2e-0.md) with a gateway
-whose disco#info has the feature and `gateway/matrix`. Unlike OTR and
+`tacky/xmpp/modules/matrix.tcl`, the chats: since 1.3.0 the wire is
+`https://ns.another.im/megolm/0` (docs/protocol/megolm-0.md; matrix-e2e/0 is
+Legacy, read in stored stanzas only), with `tacky/xmpp/megolm.tcl`
+(`tacky::xmpp::megolm`, the rules that need no XMPP: the user id of a JID,
+the computed device id, items, the OMEMO binding's bytes). It needs no
+gateway: the device's keys are items of the account's open PEP node,
+to-device messages go to the bare JID (carbons, the archive), one-time
+keys by the server's claim, a live claim or the fallback key, and Megolm
+runs in 1:1 chats, members-only non-anonymous rooms and MUX Megolm
+channels. A gateway whose disco#info has the feature and `gateway/matrix`
+only translates (megolm-0 §10): nothing is registered with it. The rig
+suites are tests/integration/test_megolm_*.tcl (tools/rig-megolm.sh runs
+them with the gateway and MUX suites on one server start). Unlike OTR and
 MTProto a Matrix chat is no private chat (`client privateChat` answers ""):
 room events ride on messages, so carbons and the archive serve our other
 devices, which get every room key. The opened event becomes an ordinary
@@ -1744,7 +1754,7 @@ SendEvent`: Megolm in an encrypted DM, the plain `<event/>` otherwise) and
 come back from `Open`/`Plaintext` (`CallEvent`, never from the archive or
 a decryption in place); the message chain opens a Matrix event before
 `calls OnMessage`. Discovery adds one feature to the wire,
-`https://ns.another.im/matrix-e2e/0#calls` (`matrix Callable`, chatlist's `callable`);
+`https://ns.another.im/megolm/0#calls` (`matrix Callable`, chatlist's `callable`);
 the peer's MXID is read off the chat's JID when the room is not known yet.
 What is not mapped: Element Call / MatrixRTC, calls in rooms, DTMF,
 transfer, screen share, a direction-only `m.call.negotiate` (read as hold,
