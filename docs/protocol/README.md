@@ -28,6 +28,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
 | `https://ns.another.im/sealed/1` | XEP-0477 mechanism: an item encrypted to the account's own devices' seal keys and signed by the publishing device's OMEMO identity | Implemented (MOSTLY) | v1.0.0-alpha5 | [sealed-1.md](sealed-1.md) |
+| `https://ns.another.im/sync/0` | The account's sync store: a host's key/value entries for its own devices (drafts, pinned messages, workspaces, preferences), 64 sealed buckets and a head, merged per key by a hybrid clock with tombstones | Implemented (MOSTLY) | v1.3.0 | [sync-0.md](sync-0.md) |
 | `https://ns.another.im/drafts-keys/0` | Each device's X25519 seal key, signed by its OMEMO identity | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-keys-0.md](drafts-keys-0.md) |
 | `https://ns.another.im/mute/0` | The per-chat notification policy (muted, mentions, until, back) | Implemented (under XEP-0223) | v0.9.9-alpha3 | [mute-0.md](mute-0.md) |
 | `https://ns.another.im/pins/0` | Pinned messages, per chat, for the account itself | Implemented (MOSTLY) | v0.9.9-alpha6 | [pins-0.md](pins-0.md) |
@@ -90,6 +91,7 @@ All private PEP nodes of the account, sealed to its own devices.
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
+| `https://ns.another.im/shared/0` | A host's values shown to others (a profile style, a cover), one PEP node per audience (open, presence, roster groups, whitelist) with the bytes in `#data` | Implemented (MOSTLY) | v1.3.0 | [sync-0.md](sync-0.md) |
 | `https://ns.another.im/cover/0` | The profile cover: a wide picture behind the avatar and name, in a data and a metadata PEP node as XEP-0084 has an avatar, contacts told by `+notify` | Implemented (MOSTLY) | v1.3.0-rc2 | [cover-0.md](cover-0.md) |
 | `https://ns.another.im/profile-style/0` | The profile's look: the avatar's shape and ring, an accent, a wallpaper (its bytes in a data node as XEP-0084's); public or only for the account's own devices | Implemented (MOSTLY) | v1.3.0 | [profile-style-0.md](profile-style-0.md) |
 | `https://ns.another.im/pep-expiry/0` | `<expires at/>` inside a XEP-0107 mood or XEP-0108 activity: a status that ends by itself | Implemented (MOSTLY) | v1.1.0-beta1 | [pep-expiry-0.md](pep-expiry-0.md) |
