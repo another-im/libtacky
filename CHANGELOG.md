@@ -67,12 +67,15 @@ Host-visible
   A host should ask for the device's own unlock before `account
   link_device` and `history allow`: a linked device is verified, and a
   verified, allowed device is handed the encrypted past.
-
-Build
-- curve25519-dalek 5.1 (x25519-dalek 3) in tacky-crypto, tacky-omemo
-  and tacky-olm, for RUSTSEC-2026-0620: the AVX-512 backend could
-  multiply an attacker-chosen point wrongly. Only nightly or AVX-512
-  target builds chose that backend; `make audit` passes again.
+- A member can join a room's voice channel without listing the room's
+  channels first: `mux join` reads the room's channels itself again, so
+  every channel is known from the join on (a voice channel as one, a text
+  channel as an OMEMO channel before its first join), and while that
+  answer is out `groupcall join` on a channel of the room asks the
+  channel what it is. 1.3.0-rc8 dropped the read with the Megolm
+  channels: `groupcall join` on a voice channel never listed (`mux
+  channels`) nor asked (`muxvoice channel`) was made a Muji call, whose
+  room join the channel refuses, and the call never began.
 - `mux create_channel` and `mux update_channel` take a voice channel's
   options (mux-voice-0 §3.1): `-voice_max`, `-voice_video`,
   `-voice_screen`, `-voice_stage` and `-voice_e2ee`, sent as the
@@ -90,6 +93,12 @@ Build
   it. Before, the service's `self` was dropped and a change was learnt at
   the next `mux permissions`.
 
+Build
+- curve25519-dalek 5.1 (x25519-dalek 3) in tacky-crypto, tacky-omemo
+  and tacky-olm, for RUSTSEC-2026-0620: the AVX-512 backend could
+  multiply an attacker-chosen point wrongly. Only nightly or AVX-512
+  target builds chose that backend; `make audit` passes again.
+
 Tests
 - `tests/integration/test_mux_voice.tcl`: MUX voice channels in this
   tree's own rigs, against the MUX service's real livekit-server
@@ -106,7 +115,6 @@ Tests
   `with_mux.sh` for a server; `with_prosody.sh` takes a peer rig
   (`XMPP_S2S_PEERS`, `XMPP_S2S_PEER_PORT`) as `with_ejabberd.sh` does.
 
-Tests
 - Rig suite test_groupcall_omemo: Muji legs sealed with OMEMO between three
   accounts of ours (in a room's call and a hosted three-way call, every leg
   `omemo` both ways with one SAS per pair) and XEP-0482 invites and answers

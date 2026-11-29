@@ -232,6 +232,7 @@ namespace eval ::test::muxvoice_int {
         variable Listen
         if {$Up} return
         set Up 1
+        if {[info exists ::env(MUX_VOICE_DEBUG)]} { jlog configure -defaultlevel debug }
         server_tacky
         tacky setting set -key matrix_rtc_private_focus -value 1
         foreach a [list $A $B $C] {
@@ -410,6 +411,7 @@ namespace eval ::test::muxvoice_int {
             set seen [lmap a [list $A $B $C] { expr {[callIds [waitGet $a $VC [nIn 3]]] eq $all} }]
             if {0 in $seen} {
                 foreach a [list $A $B $C] {
+                    puts "    $a warnings: [lmap e $::test::muxvoice_int::Events($a) { expr {[lindex $e 0] in {<Warning> <StartFailed>} ? $e : [continue]} }]"
                     puts "    $a occupancy read: [lmap e [occupancy $a $VC] { lrange $e 0 1 }]"
                     puts "    $a members: [dict keys [dict getdef [set [lindex [[c $a] muxvoice info vars Members] 0]] $VC {}]]"
                 }

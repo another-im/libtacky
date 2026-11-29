@@ -121,7 +121,9 @@ if 0 {
 
     Internal (groupcall.tcl, client.tcl, message.tcl, mux.tcl):
         Handles JID       1 when groupcall's verbs on JID are ours: a channel
-                          known as voice (mux ChannelOf, or its disco#info)
+                          known as voice (mux ChannelOf, or its disco#info),
+                          or one of a room just joined whose channels are
+                          not read yet (mux Unlisted)
         Start JoinVerb LeaveVerb SetVideo SetMute SetScreenShare WatchStream
         Status Participants List InCall Get Liveness Invite LeaveAll
                           groupcall's verbs on a voice channel (JoinVerb's -allow_downgrade 1
@@ -1144,7 +1146,13 @@ tacky::type tacky_muxvoice {
     method Handles {jid} {
         if {$jid eq "" || [catch {Bare $jid} b] || ![jid valid $b]} { return 0 }
         if {[dict exists $Info $b] || [dict exists $Calls $b] || [dict exists $Sess $b]} { return 1 }
-        if {[catch {$client mux ChannelOf $b} c] || $c eq ""} { return 0 }
+        if {[catch {$client mux ChannelOf $b} c] || $c eq ""} {
+            # A channel of a room we joined a moment ago, its room's list
+            # not read yet: ours until its disco#info says what it is (a
+            # join of it asks that first, Joinable: "this is no voice
+            # channel" for any other), not a Muji call's by default.
+            return [expr {![catch {$client mux Unlisted $b} u] && $u}]
+        }
         expr {[dict get $c kind] eq "voice"}
     }
 

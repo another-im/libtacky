@@ -148,6 +148,9 @@ if 0 {
         $client mux IsOmemoChannel $jid     -> 1 for a known channel that is
             not the lobby and has no requirements: an OMEMO channel (omemo
             keeps it encrypted, no switch; since the OM round, 2026-11-28)
+        $client mux Unlisted $jid           -> 1 for a channel JID not known
+            yet of a room whose channels, asked at our native join, are
+            still to be answered (muxvoice Handles)
         $client mux KeepChannel $jid $ch    -> a channel's {room R kind K}
             kept (muxvoice, from a voice channel's disco#info)
         $client mux JoinByLink ROOM TOKEN NICK COMMAND ONERROR
@@ -499,6 +502,9 @@ tacky::type tacky_mux {
     variable Seq 0
     # Rooms joined natively this session: room -> {nick N occupant_id ID}.
     variable Joined {}
+    # Rooms whose channel list, asked at our native join (ListJoined), is
+    # not answered yet: room -> the join's number.
+    variable Listing {}
     # An anonymous account's native joins this process (since
     # 1.3.0-rc1): room -> the token it joined with ("" for none), kept in
     # memory only, so that a guest the server gave a new JID after a lost
@@ -1270,6 +1276,7 @@ tacky::type tacky_mux {
     method Forget {room} {
         catch {$client pubsub ForgetKind $room $NS_SPACES mux}
         dict unset Joined $room
+        dict unset Listing $room
         dict unset GuestJoins $room
         dict unset RoomForms $room
     }
@@ -1368,9 +1375,52 @@ tacky::type tacky_mux {
         # member is subscribed to the space node implicitly (§7).
         catch {$client pubsub Remember $room $NS_SPACES mux}
         $client emit mux <Joined> -acc [$client bare] -room $room -nick $nick -occupant_id $oid
+        $self ListJoined $room
         $self TellPermissions $room $room $perms 1
         $self Reply $command [dict create room $room nick $nick occupant_id $oid \
             permissions $perms subscriptions $subs archives $archives]
+    }
+
+    # The room's channels read at our native join, whoever asks for them
+    # later: a member's client knows every channel of its room from the
+    # join on (ChannelOf) -- a voice channel as one, so groupcall's verbs
+    # on it go to muxvoice and not to a Muji call the channel refuses
+    # (a voice channel is joined by no MUC join, and no disco#info of it
+    # is read before its first call), and a text channel as an OMEMO
+    # channel before its first join (IsOmemoChannel). Until 1.3.0-rc7 the
+    # Megolm channels' listing did this at every join; 1.3.0-rc8 dropped
+    # it with them, and a member who had not listed the room's channels
+    # could not join its voice channels.
+    method ListJoined {room} {
+        set n [incr Seq]
+        dict set Listing $room $n
+        if {[catch {
+            $client iq request -type get -to $room -payload [j pubsub -ns $NS_PUBSUB { j items -node $NS_SPACES }] \
+                -command [mymethod OnJoinListed $room $n]
+        } err]} {
+            dict unset Listing $room
+            jlog inform "mux: $room: its channels were not asked at the join: $err"
+        }
+    }
+
+    method OnJoinListed {room n stanza} {
+        if {[dict getdef $Listing $room ""] eq $n} { dict unset Listing $room }
+        if {![dict exists $Joined $room]} return
+        if {[xsearch $stanza -get @type] ne "result"} {
+            jlog inform "mux: $room: its channels were not read at the join: [stanza_error_text $stanza]"
+            return
+        }
+        foreach c [::tacky::mux::channel_items $stanza $room] { $self LearnItem $room $c }
+    }
+
+    # 1 when JID is a channel's (room.channel@service, mux-0 §2) we do not
+    # know yet, of a room joined natively whose channels (ListJoined) are
+    # still to be answered: what it is, only its own disco#info says now.
+    method Unlisted {jid} {
+        if {![dict size $Listing] || [catch {jid norm $jid} jid]} { return 0 }
+        if {![regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $jid -> rlocal domain]} { return 0 }
+        if {![dict exists $Listing $rlocal@$domain]} { return 0 }
+        expr {[$self ChannelOf $jid] eq ""}
     }
 
     method leave {args} {

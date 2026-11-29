@@ -562,6 +562,56 @@ test mux-join-sends-nick-token-and-subscriptions-and-reads-the-answer \
             [c pubsub subscribed $ROOM urn:xmpp:spaces:0]
     } -result {Juliet Zk3v {proj.dev@mux.test.example.com mentions} dd72603dXh3o {version p-4 allow {read-history send view} until 0 affiliation member hats {{uri https://ns.another.im/mux/hat/ab title Helpers}}} {{channel proj@mux.test.example.com level all origin {} hat {}} {channel proj.dev@mux.test.example.com level mentions origin {} hat {}}} a9 1 dd72603dXh3o {read-history send view} mux}
 
+test mux-join-reads-the-room's-channels-for-the-voice-route \
+    {a native join asks the room's space node itself (1.3.0-rc8 did not, and a member who had not listed the channels had groupcall join of a voice channel made a Muji call the channel refuses): while that answer is out, an unknown channel JID of the room is muxvoice's to ask (mux Unlisted, muxvoice Handles), another room's is not; answered, the voice channel is known as one and routed to muxvoice, a text channel and a channel never listed are not; leaving forgets the wait} \
+    {*}$m2_env -body {
+        joined_answer
+        on pubsub {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id proj.voice@mux.test.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -name Voice {
+                            j extensions { j channel -ns $::NS -kind voice -position 30 }
+                        }
+                    }
+                    j item -id $::DEV {
+                        j conference -ns urn:xmpp:bookmarks:1 -name dev {
+                            j extensions { j channel -ns $::NS -kind text -position 20 }
+                        }
+                    }
+                }
+            }]
+        }}}
+        set V proj.voice@mux.test.example.com
+        set route {{jid} { list [c mux Unlisted $jid] [c muxvoice Handles $jid] [c groupcall Route $jid] }}
+        set r {}
+        lappend r [apply $route $V]
+        # The join answered alone: the list is still out.
+        c mux join -room $ROOM {*}[capture]
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] ne "iq" || [TagOf $st] ne "join"} continue
+            lappend ::answered [xsearch $st -get @id]
+            Reply $st [{*}[dict get $::handlers join] $st [Payload $st]]
+        }
+        lappend r [dict get $::got nick] [apply $route $V] [apply $route other.voice@mux.test.example.com] \
+            [apply $route $ROOM]
+        fake_run
+        lappend r [xsearch [asked pubsub] -get @to] [dict get [c mux ChannelOf $V] kind] \
+            [apply $route $V] [apply $route $DEV] [apply $route proj.never@mux.test.example.com]
+        # A second join whose list is never answered, then a leave.
+        on pubsub {apply {{iq p} { list error item-not-found }}}
+        on leave {apply {{iq p} { ok }}}
+        c mux join -room $ROOM {*}[capture]
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] ne "iq" || [TagOf $st] ne "join" || [xsearch $st -get @id] in $::answered} continue
+            lappend ::answered [xsearch $st -get @id]
+            Reply $st [{*}[dict get $::handlers join] $st [Payload $st]]
+        }
+        lappend r [c mux Unlisted proj.never@mux.test.example.com]
+        call leave -room $ROOM
+        lappend r [c mux Unlisted proj.never@mux.test.example.com]
+    } -result {{0 0 {}} Juliet {1 1 muxvoice} {0 0 {}} {0 0 {}} proj@mux.test.example.com voice {0 1 muxvoice} {0 0 {}} {0 0 {}} 1 0}
+
 test mux-join-refusals-in-words \
     {a knock's registration-required says the request waits for approval; an expired token says the link expired; a link to another room is refused before anything goes out} \
     {*}$m2_env -body {
