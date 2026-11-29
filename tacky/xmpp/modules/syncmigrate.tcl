@@ -230,12 +230,26 @@ tacky::type tacky_syncmigrate {
         set out {}
         dict for {chat d} $best {
             lassign $d ts text
-            if {$text eq "" || ![::tacky_chatsync::IsChatJid $chat]} continue
+            if {$text eq "" || ![$self Movable $chat]} continue
             set cleared [$client setting get -key draft_cleared:$chat]
             if {[string is entier -strict $cleared] && $cleared >= $ts} continue
             dict set out draft/$chat [list [Json obj text [Json str $text]] $ts]
         }
         return $out
+    }
+
+    # A chat whose draft, pins and style may go to the store: a chat JID
+    # that is no secret chat. A secret chat's (OTR's full JID, an MTProto
+    # secret chat's) were this device's alone and stay in its settings:
+    # privateChat names the chats a module claims, and the shapes of an
+    # MTProto secret chat's JID are refused whether claimed or not (version
+    # 0's <peer>@D/e2e-<n> and .../mtproto-<n> a settings key may still
+    # carry, version 1's <peer>+e2e-<id>@D).
+    method Movable {chat} {
+        if {![::tacky_chatsync::IsChatJid $chat]} { return 0 }
+        if {![catch {$client privateChat $chat} p] && $p ne ""} { return 0 }
+        expr {![string match */e2e-* $chat] && ![string match */mtproto-* $chat]
+              && ![string match *+e2e-*@* $chat]}
     }
 
     proc Better {varName key ts value} {
@@ -263,7 +277,7 @@ tacky::type tacky_syncmigrate {
         if {$ts <= 0} { set ts 1 }
         set out {}
         dict for {chat list} $pins {
-            if {![::tacky_chatsync::IsChatJid $chat] || ![llength $list]} continue
+            if {![$self Movable $chat] || ![llength $list]} continue
             set items [lmap p $list {
                 Json obj id [Json str [dict get $p id]] at [dict getdef $p at 0] \
                     also [Json arr [lmap a [dict getdef $p also {}] {Json str $a}]]
@@ -311,7 +325,7 @@ tacky::type tacky_syncmigrate {
         if {$ts > 0} {
             dict for {chat style} $styles {
                 set key [expr {$chat eq "" ? "chatstyle" : "chatstyle/$chat"}]
-                if {$chat ne "" && ![::tacky_chatsync::IsChatJid $chat]} continue
+                if {$chat ne "" && ![$self Movable $chat]} continue
                 dict set out $key [list [StyleJson $style] $ts]
             }
         }

@@ -206,4 +206,29 @@ test syncmigrate-two-devices-write-the-same-entries {the move made twice from th
         list $first $again [dict get [sm_entry draft/x@example.net] value]
     } -result {1 0 {{"text":"a"}}}
 
+# This device's legacy copies, as an rc7 kept them in its settings.
+proc sm_legacy {args} {
+    foreach {k v} $args { $::_client setting set -key $k -value $v }
+}
+
+test syncmigrate-secret-chats-stay-on-the-device {this device's drafts, pins and chat styles of an MTProto secret chat (version 0's and version 1's JID shapes) are not moved into the store, which every own device reads: they stay in its settings; an ordinary chat's are moved} \
+    {*}$sm_env -body {
+        sm_up
+        set ts [expr {[clock microseconds] - 1000000}]
+        set v0 bob@tg.example.net/e2e-7
+        set v1 bob+e2e-7@tg.example.net
+        sm_legacy draft:$v0 [list $ts "secret zero"] draft:$v1 [list $ts "secret one"] \
+            draft:romeo@example.net [list $ts "plain"] \
+            chatsync_pins [dict create $v1 [list [dict create id p1 at 1 also {}]] \
+                romeo@example.net [list [dict create id p2 at 2 also {}]]] chatsync_pins_ts $ts \
+            chatsync_styles [dict create $v0 [dict create accent #111111] romeo@example.net [dict create accent #222222]] \
+            chatsync_styles_ts $ts
+        sm_reconnect
+        list [dict get [sm_entry draft/$v0] exists] [dict get [sm_entry draft/$v1] exists] \
+            [dict get [sm_entry pins/$v1] exists] [dict get [sm_entry chatstyle/$v0] exists] \
+            [dict get [sm_entry draft/romeo@example.net] value] [dict get [sm_entry pins/romeo@example.net] exists] \
+            [dict get [sm_entry chatstyle/romeo@example.net] value] \
+            [lindex [$::_client setting get -key draft:$v1] 1]
+    } -result {0 0 0 0 {{"text":"plain"}} 1 {{"accent":"#222222"}} {secret one}}
+
 cleanupTests
