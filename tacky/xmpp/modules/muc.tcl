@@ -741,13 +741,20 @@ tacky::type tacky_muc {
                     }
                 }
                 join {
+                    # A join the library makes for the old session's, not
+                    # one the user asks now: it waits for the room's
+                    # disco#info and is not made when the room is gone
+                    # (JoinIfExists). The old session's join can outlive the
+                    # room -- it was still unacked when that session ended,
+                    # after a destroy of ours -- and a plain join would make
+                    # the destroyed room again on the server.
                     lassign $action - room nick password
                     if {[info exists Rooms($room)]} continue
                     jlog inform "$room: joined again for the old session's join"
                     if {$password ne ""} {
-                        $self join -jid $room -nick $nick -password $password
+                        $self JoinIfExists -jid $room -nick $nick -password $password
                     } else {
-                        $self join -jid $room -nick $nick
+                        $self JoinIfExists -jid $room -nick $nick
                     }
                 }
             }
