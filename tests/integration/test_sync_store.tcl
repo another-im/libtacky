@@ -111,7 +111,7 @@ namespace eval ::test::sync_store_int {
 namespace eval ::test::sync_store_int {
 
 test sync-int-entry-reaches-the-other-device {an entry written on A reaches B live, told as a remote change, and its value is B's} \
-    -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
+    -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         set key int/[clock microseconds]
         [A] sync set -ns shared -key $key -value {{"text":"live"}}
         waitUntil {[bValue $key] eq {{"text":"live"}}}
@@ -119,7 +119,7 @@ test sync-int-entry-reaches-the-other-device {an entry written on A reaches B li
     } -result {{{"text":"live"}} 1}
 
 test sync-int-device-away-reads-it-at-connect {an entry written while B was away is B's once it connects again, read from the head and the changed bucket} \
-    -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
+    -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         variable B
         $B destroy
         set B ""
@@ -132,7 +132,7 @@ test sync-int-device-away-reads-it-at-connect {an entry written while B was away
     } -result later
 
 test sync-int-delete-reaches-the-other-device {a key deleted on A is deleted on B} \
-    -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
+    -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         variable B
         set key del/[clock microseconds]
         [A] sync set -ns org.example.test -key $key -value x
@@ -143,7 +143,7 @@ test sync-int-delete-reaches-the-other-device {a key deleted on A is deleted on 
     } -result 0
 
 test shared-int-contact-reads-item-and-bytes {an item A shares with its contacts (presence) and the bytes it names reach the contact: refresh, then the bytes while shown} \
-    -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
+    -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         variable ME
         variable PEER
         set bytes [string repeat \x89PNG 200]
@@ -166,7 +166,7 @@ test shared-int-contact-reads-item-and-bytes {an item A shares with its contacts
     } -result [list "{\"image\":\"[binary encode hex [::tacky::crypto::digest sha-256 [string repeat \x89PNG 200]]]\"}" presence 1]
 
 test shared-int-whitelist-names-the-reader {an item A shares with a whitelist naming its contact is the contact's to read} \
-    -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
+    -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         variable ME
         variable PEER
         set ::ssi_item ""
@@ -188,7 +188,7 @@ test shared-int-whitelist-names-the-reader {an item A shares with a whitelist na
     } -result {{{"accent":"#123456"}} whitelist}
 
 test sync-int-the-move-takes-old-nodes-and-deletes-them {a sealed draft on the 1.3 drafts node and one on the 1.2 name are moved into the store, read back, and both nodes deleted} \
-    -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
+    -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         set a [A]
         set ts [expr {[clock microseconds] - 1000000}]
         set h [$a omemo handle]
