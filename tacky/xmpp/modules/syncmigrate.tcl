@@ -2,9 +2,17 @@
 # nodes into the sync store and shared items (docs/protocol/sync-0.md
 # section 7), and their deletion once the new data is on the server.
 #
-# Per account, once a session's store read settled (sync whenReady), unless
-# the store holds `tacky`/`migrated`:
+# Per device, once: its own copies (step 0). Per account, once a session's
+# store read settled (`ready`, sync onSettle), unless the store holds
+# `tacky`/`migrated`, the whole move (which takes this device's copies too):
 #
+#   0. This device's copies (the settings of the older modules: drafts,
+#      pins, chat styles, the publish flag, the installation's tags list)
+#      into the store under their own stamps by step 2's rules, at once,
+#      in any settled state (`local` too: no OMEMO identity, no private
+#      PEP); once per device (module state syncmigrate/local), whether or
+#      not another device did the account's move. Nothing is read from or
+#      deleted on the server.
 #   1. Read each old node, under its 1.3 name and its 1.2 urn:tacky: name
 #      (a 1.2 item opens under urn:tacky:sealed:1, pte_seal openLegacy), and
 #      take this device's own copies the older modules kept in its settings
@@ -86,7 +94,7 @@ tacky::type tacky_syncmigrate {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client bus subscribe $self sync:<Synced> [mymethod OnSynced]
+        $client sync onSettle [mymethod OnSettled]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
         $client bus subscribe $self <Interrupted> [mymethod OnDown]
@@ -126,21 +134,64 @@ tacky::type tacky_syncmigrate {
 
     method OnReady {args} { set Retried 0 }
 
-    method OnSynced {args} {
+    # This device's own copies moved (module state syncmigrate/local): the
+    # part of the move each device does once, whatever the account's.
+    method localDone {} {
+        expr {[[$client store] module_get_text [$client account_id] syncmigrate local] eq "1"}
+    }
+
+    method SetLocalDone {} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] syncmigrate local 1]]}
+    }
+
+    # At every settle of the store (sync onSettle), `ready` or `local`.
+    method OnSettled {args} {
         if {!$::tacky_syncmigrate::ENABLED} return
         if {$Run ne ""} return
         if {![catch {$client anonymous} anon] && $anon} return
-        if {[$client sync status] eq "" || [dict get [$client sync status] state] ne "ready"} return
+        set state [dict get [$client sync status] state]
+        # A store that does not reach the server (no OMEMO identity, no
+        # private PEP): this device's copies go into it all the same.
+        if {$state eq "local"} {
+            if {![$self localDone]} { $self LocalPart }
+            return
+        }
+        if {$state ne "ready"} return
+        # The account's move, this device's copies with it.
         if {![$self Done]} {
             $self start
             return
         }
+        # Another device did the account's: this device's copies.
+        if {![$self localDone]} { $self LocalPart }
         # The account's move is done: what it left is tried again once a
         # session, nothing else.
         set left [$self LeftNodes]
         if {[llength $left] && !$Retried} {
             set Retried 1
             $self start retry $left
+        }
+    }
+
+    # -- 0. this device's own copies -------------------------------------------
+
+    # This device's drafts, pins, chat styles, publish flag and tags list
+    # into the store under their own stamps (step 2's rules: a whole list
+    # only when newer than the one a move took), at once and once; the
+    # settings stay as they are. No server: the store publishes them when
+    # it can. <Migrated> once this device's move is complete.
+    method LocalPart {} {
+        set Run [dict create serial [incr Serial] mode local local 1 nodes {} moved 0 deleted {} \
+            left {} retry {} unmoved {} lists {}]
+        $self Write
+        set r $Run
+        set Run ""
+        $self SetLocalDone
+        jlog inform "sync migrate: [dict get $r moved] of this device's own entries moved"
+        if {[dict get [$client sync status] migrated]} {
+            set unmoved [lsort -unique [dict get $r unmoved]]
+            $client emit sync <Migrated> -moved [dict get $r moved] -deleted {} -left {} -unmoved $unmoved
         }
     }
 
@@ -919,8 +970,9 @@ tacky::type tacky_syncmigrate {
         set Run ""
         set now [tacky::clock microseconds]
         set dev [$client sync Dev]
-        if {![$self Done]} {
-            catch {$client sync put tacky migrated {{"v":1}} $now $dev}
+        if {[dict get $r mode] eq "all"} {
+            if {![$self Done]} { catch {$client sync put tacky migrated {{"v":1}} $now $dev} }
+            $self SetLocalDone
         }
         set retry [lsort -unique [dict get $r retry]]
         if {$retry ne [lsort -unique [$self LeftNodes]]} {

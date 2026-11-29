@@ -433,4 +433,30 @@ test syncmigrate-an-older-whole-list-does-not-bring-chats-back {a pins list open
             [expr {[dict get [sm_entry pins/romeo@example.net] ts] == $t3}] [sm_has urn:tacky:pins:0]
     } -result {{1 1} {0 0} 1 1 1 0}
 
+test syncmigrate-a-second-device-moves-its-own-copies {with the account's move done by another device (the marker in the store), this device still moves its own drafts, once: `sync status` says migrated only then, and <Migrated> tells it} \
+    {*}$sm_env -body {
+        sm_up
+        set ts [expr {[clock microseconds] - 1000000}]
+        $::_client sync put tacky migrated {{"v":1}} [tacky::clock microseconds] 777
+        set before [dict get [$::_client sync status] migrated]
+        sm_legacy draft:romeo@example.net [list $ts "offline here"]
+        sm_reconnect
+        list $before [dict get [sm_entry draft/romeo@example.net] value] \
+            [dict get [$::_client sync status] migrated] [llength $::sm_migrated]
+    } -result {0 {{"text":"offline here"}} 1 1}
+
+test syncmigrate-a-store-that-never-reaches-the-server-takes-this-devices-copies {a server without private PEP leaves the store local: this device's drafts and pins go into it all the same, and `sync status` says migrated; offline before, it does not} \
+    {*}$sm_env -body {
+        sm_up
+        $::_client bus publish <Disconnect>
+        set offline [list [dict get [$::_client sync status] state] [dict get [$::_client sync status] migrated]]
+        set ts [expr {[clock microseconds] - 1000000}]
+        sm_legacy draft:romeo@example.net [list $ts "kept"] \
+            chatsync_pins [dict create romeo@example.net [list [dict create id p1 at 1 also {}]]] chatsync_pins_ts $ts
+        ::drafts_srv refuse_read $NS_SYNC feature-not-implemented
+        sm_reconnect
+        list $offline [dict get [$::_client sync status] state] [dict get [sm_entry draft/romeo@example.net] value] \
+            [dict get [sm_entry pins/romeo@example.net] exists] [dict get [$::_client sync status] migrated]
+    } -result {{offline 0} local {{"text":"kept"}} 1 1}
+
 cleanupTests

@@ -50,6 +50,7 @@
 #   $client sync verify ENTRIES CMD   read the node back and call
 #       {*}CMD 1|0: whether every {ns key ts} is there at ts or newer
 #   $client sync whenReady CMD    CMD once this session's read settled
+#   $client sync onSettle CMD     CMD at every settle, ready or local
 
 tacky::type tacky_sync {
     option -client -readonly yes
@@ -108,6 +109,8 @@ tacky::type tacky_sync {
     variable ReadSerial 0
     # Commands waiting for this session's read to settle.
     variable Waiting {}
+    # Commands called at every settle, ready or local (onSettle).
+    variable SettleHooks {}
     # 1 once a publish was refused for want of PEP this connection.
     variable NoPepTold 0
     # Buckets published and not yet answered: bid -> {ts sha size}
@@ -444,8 +447,13 @@ tacky::type tacky_sync {
         lappend Waiting $cmd
     }
 
+    # {*}CMD at every settle of a session's store, `ready` or `local`
+    # (syncmigrate.tcl), before <Synced>.
+    method onSettle {cmd} { lappend SettleHooks $cmd }
+
     method Settle {} {
         if {![$self ready]} return
+        foreach cmd $SettleHooks { catch {{*}$cmd} }
         if {$State eq "ready"} {
             $client emit sync <Synced>
             $self Flush
@@ -812,9 +820,22 @@ tacky::type tacky_sync {
 
     tackymethod status {args} {
         lassign [$self Totals] n bytes
-        set migrated [expr {[$self raw tacky migrated] ne "" && ![dict get [$self raw tacky migrated] del]}]
         dict create state $State entries $n bytes $bytes max_entries $MAX_ENTRIES \
-            max_bytes $MAX_BYTES pending [dict size $Dirty] migrated $migrated
+            max_bytes $MAX_BYTES pending [dict size $Dirty] migrated [$self Migrated]
+    }
+
+    # This device's move is complete (syncmigrate.tcl): its own copies
+    # moved, and the account's old nodes moved (`tacky`/`migrated`, nodes
+    # still to delete or not) or this store never reaching the server
+    # (`local`: no OMEMO identity, no private PEP). An anonymous session
+    # has nothing to move.
+    method Migrated {} {
+        if {![catch {$client anonymous} anon] && $anon} { return 1 }
+        set dev 1
+        catch {set dev [$client syncmigrate localDone]}
+        set m [$self raw tacky migrated]
+        set account [expr {$m ne "" && ![dict get $m del]}]
+        expr {$dev && ($account || $State eq "local")}
     }
 
     # -- internal ------------------------------------------------------------
