@@ -5351,10 +5351,11 @@ tacky::type tacky_calls {
     # -- Renegotiation: content-add, content-accept, content-reject and
     #    content-remove (XEP-0166 7.2.1-7.2.6; since 1.2.0) ----------
     #
-    # A running 1:1 call gains or loses a video content (a camera, or a
-    # shared screen) the way a browser's peer connection does it: the host
-    # renegotiates. Its new local offer, reported as the first one was
-    # (local_description -type offer), is compared with the session: an
+    # A running call (one-to-one, or a group call's leg) gains or loses a
+    # video content (a camera, or a shared screen) the way a browser's
+    # peer connection does it: the host renegotiates. Its new local offer,
+    # reported as the first one was (local_description -type offer), is
+    # compared with the session: an
     # m-section whose name the session lacks goes out in a content-add,
     # one it had that the offer rejects (port zero) or leaves out in a
     # content-remove. The peer's content-accept becomes the answer the host
@@ -5375,12 +5376,15 @@ tacky::type tacky_calls {
     # ours the offer and its timer, for the peer's the description with the
     # new contents): a content-add crossing ours is rejected, and our offer
     # crossing the peer's is left unanswered, since the host applying the
-    # peer's offer rolls its own back. Only a 1:1 call on a backend that
+    # peer's offer rolls its own back. Only a call on a backend that
     # renegotiates (`renegotiate`) does any of this, once its session
-    # stands (the accept sent or taken); a group call's leg, a Matrix call
-    # or a session not yet accepted rejects a content-add. The
-    # new contents ride the session's DTLS association (BUNDLE, and one
-    # certificate per pc): their fingerprint is the session's, verified --
+    # stands (the accept sent or taken); a Matrix call or a session not
+    # yet accepted rejects a content-add. Since 1.3.0-rc9 a group call's
+    # leg renegotiates as a 1:1 call does: a participant turning their
+    # camera on in an audio Muji call (Dino's way, a content-add on each
+    # leg, as Conversations does in a one-to-one call) is seen, and
+    # groupcall set_video adds ours to every leg. The new contents ride
+    # the session's DTLS association (BUNDLE, and one certificate per pc): their fingerprint is the session's, verified --
     # and OMEMO-opened where it came sealed -- when the session was set up,
     # whatever the stanza carried; ours are sealed as the descriptions were
     # (ShipDescription). Camera off is no renegotiation: set_mute -media
@@ -5400,7 +5404,6 @@ tacky::type tacky_calls {
     # Why the call cannot renegotiate now, "" when it can.
     method RenegBlocked {sid} {
         set call [dict get $Calls $sid]
-        if {[dict get $call group] ne ""} { return "a group call's leg does not renegotiate" }
         if {[dict get $call matrix]} { return "a Matrix call does not renegotiate" }
         if {[dict getdef $call gateway ""] ne ""} { return "a call through a gateway keeps the contents it started with" }
         if {![::tacky::media capability renegotiate]} { return "the media backend does not renegotiate" }

@@ -38,7 +38,7 @@
 # tacky groupcall leave        -acc A -jid $room
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
 # tacky groupcall set_mute     -acc A -jid $room -enabled 0|1   ;# since 1.3.0
-# tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1 ?-audio 0|1?   ;# since 1.3.0, MatrixRTC; -audio since 1.3.0-rc1
+# tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1 ?-audio 0|1?   ;# since 1.3.0, MatrixRTC; -audio since 1.3.0-rc1; Muji since 1.3.0-rc9
 # tacky groupcall watch_stream -acc A -jid $channel (-occupant_id ID | -nick N) -enabled 0|1   ;# since 1.3.0-beta6, MUX voice
 # tacky groupcall invite       -acc A -jid $room -to $bareJid
 # tacky groupcall status       -acc A -jid $room   ;# GroupcallStatus
@@ -130,9 +130,13 @@
 # (calls.tcl, "OMEMO-verified DTLS"); a leg has no JMI, the room presence
 # being its ring, so the device rides there: a <device xmlns=NS_OMEMO_DTLS
 # id=.../> child of our <muji/>, as it is a child of <propose/>, in the
-# <preparing/> presence and the announcing one alike. This is our own
-# extension of the draft: Dino and Movim announce nothing there and keep
-# getting plaintext fingerprints. Ours is decided once per join (OwnDevice:
+# <preparing/> presence and the announcing one alike. This is an
+# extension of the draft that Dino 0.5 shares: it announces its device
+# there too and seals its legs' fingerprints with OMEMO 0.3 -- but sends
+# them in the clear when it has no session with the device we announced
+# (tests/interop/dino, 2026-11-29), which fails that leg closed here as
+# any unsealed answer to an announcement does. Movim announces nothing
+# and keeps getting plaintext fingerprints. Ours is decided once per join (OwnDevice:
 # an OMEMO identity on our published list, as calls OwnOmemoDevice asks),
 # so every presence of the call says the same. A participant's device is
 # taken only from the room's presence of them with their real full JID in
@@ -253,6 +257,17 @@ tacky::type tacky_groupcall {
     # level asked this often while we are in a call, said only when it
     # changed (at two decimals).
     typevariable LEVEL_MS 250
+    # The mesh's size (Size, since 1.3.0-rc9): everyone sends to everyone,
+    # so each of us uploads one stream per other participant. From
+    # LARGE_AUDIO people (LARGE_VIDEO in a call we joined with video, us
+    # counted) a <Warning> code call-large says so once per join; at
+    # MAX_PARTICIPANTS the call is full: a join that would make one more
+    # gives up (<Left> "the call is full"), and a newcomer's leg beyond
+    # it is refused. A call that size belongs in a MUX voice channel or a
+    # MatrixRTC call, on an SFU.
+    typevariable LARGE_AUDIO 6
+    typevariable LARGE_VIDEO 4
+    typevariable MAX_PARTICIPANTS 8
 
     typevariable ROOM_CONFIG {
         muc#roomconfig_membersonly    1
@@ -278,6 +293,8 @@ tacky::type tacky_groupcall {
     # (OnSettled).
     variable HeldAsk -array {}
     variable NoVideoWarned -array {}
+    # room -> 1: the call-large <Warning> said for this join (Size).
+    variable LargeWarned -array {}
     # <State> (see there): what the snapshot needs beyond the call's own
     # state, the flush due per room and the last state sent.
     variable StateX -array {}
@@ -289,6 +306,11 @@ tacky::type tacky_groupcall {
     # sid -> 1: a leg muted (or unmuted) before its session was on the
     # wire, its participant to be told at <Active> (MuteLeg).
     variable Untold -array {}
+    # sid -> 1: a leg our screen share could not be said on yet (no video
+    # until its renegotiation, ShareLeg); room -> 1 while OnLegScreen
+    # ends a share the portal ended.
+    variable ShareDue -array {}
+    variable ShareStopping -array {}
     variable Dirty -array {}
     variable Sent -array {}
     # <AudioLevels>: room -> the poll's after id, and the last levels said.
@@ -301,6 +323,8 @@ tacky::type tacky_groupcall {
         $client bus subscribe $self calls:<Ended>  [mymethod OnLegEnded ended]
         $client bus subscribe $self calls:<Failed> [mymethod OnLegEnded failed]
         $client bus subscribe $self calls:<Active> [mymethod OnLegActive]
+        $client bus subscribe $self calls:<Renegotiated> [mymethod OnLegRenegotiated]
+        $client bus subscribe $self calls:<ScreenShare> [mymethod OnLegScreen]
         foreach bus {muc mucHidden} {
             $client bus subscribe $self $bus:<Unavailable> [mymethod OnOccupantGone]
             $client bus subscribe $self $bus:<Left>        [mymethod OnRoomLeft]
@@ -540,9 +564,19 @@ tacky::type tacky_groupcall {
         }
         set room [jid norm [jid bare $opts(-jid)]]
         if {![info exists Rooms($room)]} return
+        # A camera turned on in a call joined without one (since
+        # 1.3.0-rc9): each leg gets a video content (calls set_video on an
+        # audio leg renegotiates where the backend can), our <muji/> names
+        # video from now on and later legs carry it.
+        if {$opts(-on) && ![dict get $Rooms($room) video]} {
+            dict set Rooms($room) video 1
+            if {[dict get $Rooms($room) state] eq "announced"} { $self ReannounceIfChanged $room }
+        }
         dict for {nick peer} [dict get $Rooms($room) peers] {
             if {[dict get $peer sid] eq ""} continue
-            $client calls set_video -sid [dict get $peer sid] -on $opts(-on)
+            if {[catch {$client calls set_video -sid [dict get $peer sid] -on $opts(-on)} err]} {
+                jlog debug "groupcall: camera of leg [dict get $peer sid] in $room not set: $err"
+            }
         }
         dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
         $self Touch $room
@@ -589,7 +623,19 @@ tacky::type tacky_groupcall {
 
     # Share our screen in the call, or stop (since 1.3.0): a MatrixRTC
     # call's (matrixrtc.tcl SetScreenShare). A Muji call's legs share it
-    # one by one (calls set_screen_share on each leg's sid).
+    # one by one, as set_video turns the camera (since 1.3.0-rc9, ShareLeg):
+    # on a backend in this process that captures the screen (webrtc's one
+    # shared portal screen feeds every leg) each leg's video sends the
+    # screen (calls set_video -source screen, a video content added to an
+    # audio leg), and on every backend each leg's video is marked a screen
+    # (calls set_screen_share, XEP-0507), the host switching the pixels
+    # where it owns them; a leg that comes up later, or whose video comes
+    # only with its renegotiation, is shared then (OnLegActive,
+    # OnLegRenegotiated). Stopping gives each leg back the camera as
+    # set_video left it. The share is <State>'s `screen` and a
+    # <ScreenShare> with -self 1; a participant's shared screen is a
+    # <ScreenShare> with their nick and leg (OnLegScreen). A screen that
+    # ends by itself (the portal's share stopped) ends the call's share.
     # -audio 1 (since 1.3.0-rc1): the screen's sound too, where the page
     # captures the screen (the remote backend) and the picked capture has
     # one; a native backend shares the picture only.
@@ -603,7 +649,96 @@ tacky::type tacky_groupcall {
             return [$client [$self Route $opts(-jid)] SetScreenShare -jid $opts(-jid) -enabled $opts(-enabled) \
                 -parent_window $opts(-parent_window) -audio [expr {$opts(-audio) ? 1 : 0}]]
         }
-        error "set_screen_share: a Muji call shares the screen on each leg (calls set_screen_share)"
+        set room [jid norm [jid bare $opts(-jid)]]
+        if {![info exists Rooms($room)]} { error "set_screen_share: not in a call in $room" }
+        set on [expr {[string is true -strict $opts(-enabled)] ? 1 : 0}]
+        if {![info exists StateX($room)]} { set StateX($room) {} }
+        if {$on == [dict getdef $StateX($room) screen 0]} return
+        dict set StateX($room) screen $on
+        dict set StateX($room) screen_parent $opts(-parent_window)
+        dict for {nick peer} [dict get $Rooms($room) peers] {
+            $self ShareLeg $room [dict get $peer sid]
+        }
+        $self EmitOwnScreen $room $on
+        $self Touch $room
+        return
+    }
+
+    # Our own share's <ScreenShare>, as MatrixRTC says ours.
+    method EmitOwnScreen {room on} {
+        set me ""
+        catch {set me [$client muc my_nick -jid $room]}
+        $client emit groupcall <ScreenShare> -jid $room -enabled $on -self 1 \
+            -nick $me -peer [jid bare [$client cget -jid]] -sid ""
+    }
+
+    # A leg's video as the call's share has it (set_screen_share). The
+    # category is said only on a leg with video (calls set_screen_share
+    # refuses one without): a leg whose video is still being added, or
+    # whose session is not up, is marked ShareDue and shared once it is
+    # (OnLegActive, OnLegRenegotiated).
+    method ShareLeg {room sid} {
+        if {$sid eq "" || ![info exists StateX($room)]} return
+        set on [dict getdef $StateX($room) screen 0]
+        set native [expr {![catch {$client calls NativeBackend} n] && $n
+            && ![catch {::tacky::media capability screenCapture} cap] && $cap}]
+        if {$native} {
+            if {$on} {
+                set err ""
+                catch {$client calls set_video -sid $sid -on 1 -source screen \
+                    -parent_window [dict getdef $StateX($room) screen_parent ""]} err
+            } else {
+                set cam [dict getdef $StateX($room) camera \
+                    [expr {[info exists Rooms($room)] ? [dict get $Rooms($room) video] : 0}]]
+                catch {$client calls set_video -sid $sid -on $cam -source camera}
+            }
+        }
+        if {[catch {$client calls set_screen_share -sid $sid -enabled $on} err]} {
+            jlog debug "groupcall: share of leg $sid in $room not said yet: $err"
+            if {$on} { set ShareDue($sid) 1 } else { unset -nocomplain ShareDue($sid) }
+            return
+        }
+        unset -nocomplain ShareDue($sid)
+    }
+
+    # A leg's renegotiation over: a share waiting on its video said now.
+    method OnLegRenegotiated {args} {
+        set sid [dict getdef $args -sid ""]
+        if {![info exists ShareDue($sid)] || ![info exists SidRoom($sid)]} return
+        if {![dict getdef $args -video_local 0]} return
+        $self ShareLeg $SidRoom($sid) $sid
+    }
+
+    # A leg's <ScreenShare>: a participant's shared screen said for the
+    # call, with their nick; our own screen gone by itself (the portal's
+    # share stopped, calls OnScreenEnded) ends the call's share, every
+    # other leg back to the camera.
+    method OnLegScreen {args} {
+        set sid [dict getdef $args -sid ""]
+        if {![info exists SidRoom($sid)]} return
+        set room $SidRoom($sid)
+        if {![info exists Rooms($room)]} return
+        set self [expr {[jid norm [dict get $args -jid]] eq [jid norm [jid bare [$client cget -jid]]]}]
+        if {!$self} {
+            set nick ""
+            dict for {n peer} [dict get $Rooms($room) peers] {
+                if {[dict get $peer sid] eq $sid} { set nick $n; break }
+            }
+            $client emit groupcall <ScreenShare> -jid $room -enabled [dict get $args -enabled] \
+                -self 0 -nick $nick -peer [jid bare [dict get $args -jid]] -sid $sid
+            return
+        }
+        if {[dict get $args -enabled] || ![dict getdef $StateX($room) screen 0]} return
+        # Our set_screen_share turning legs off says it itself.
+        if {[info exists ShareStopping($room)]} return
+        set ShareStopping($room) 1
+        dict set StateX($room) screen 0
+        dict for {nick peer} [dict get $Rooms($room) peers] {
+            if {[dict get $peer sid] ne $sid} { $self ShareLeg $room [dict get $peer sid] }
+        }
+        unset ShareStopping($room)
+        $self EmitOwnScreen $room 0
+        $self Touch $room
     }
 
     # Watch a member's shared screen, or stop (since 1.3.0-beta6): a MUX
@@ -831,6 +966,11 @@ tacky::type tacky_groupcall {
         if {[dict exists $Rooms($room) peers $nick]} {
             set old [dict get $Rooms($room) peers $nick sid]
             if {$old ne "" && ![$self Supersede $room $nick $old]} { return "" }
+        }
+        # One leg too many: the call is full (Size).
+        if {[$self LegCount $room $nick] >= $MAX_PARTICIPANTS - 1} {
+            jlog inform "groupcall: $room: the call is full, $nick's leg refused"
+            return ""
         }
         $self CancelExpect $room $nick
         set tries [expr {[dict exists $Rooms($room) peers $nick]
@@ -1114,6 +1254,11 @@ tacky::type tacky_groupcall {
             $self GiveUp $room "media backend failed: $payloads"
             return
         }
+        # Everyone already in, us the one too many: the call is full.
+        if {[$self CallSize $room] >= $MAX_PARTICIPANTS} {
+            $self GiveUp $room "the call is full"
+            return
+        }
         dict set Rooms($room) payloads $payloads
         dict set Rooms($room) state announced
         $client muc SetPresenceExtension $room $NS \
@@ -1142,6 +1287,10 @@ tacky::type tacky_groupcall {
 
     # A leg from us to $nick, at $real.
     method Dial {room nick real} {
+        if {[$self LegCount $room $nick] >= $MAX_PARTICIPANTS - 1} {
+            jlog inform "groupcall: $room: the call is full, no leg to $nick"
+            return
+        }
         set info [dict get $Muji($room) $nick]
         set tries [expr {[dict exists $Rooms($room) peers $nick]
             ? [dict getdef [dict get $Rooms($room) peers $nick] tries 0] : 0}]
@@ -1411,6 +1560,11 @@ tacky::type tacky_groupcall {
                         unset Untold($sid)
                         catch {$client calls TellMute $sid audio}
                     }
+                    # Our screen shared before this leg came up.
+                    if {[info exists ShareDue($sid)]
+                            || ([info exists StateX($room)] && [dict getdef $StateX($room) screen 0])} {
+                        $self ShareLeg $room $sid
+                    }
                     return
                 }
             }
@@ -1543,7 +1697,7 @@ tacky::type tacky_groupcall {
                 }
                 dict set LegX($sid) security $sec
             }
-            <Ended> - <Failed> { unset -nocomplain LegX($sid) SidRoom($sid) Untold($sid) }
+            <Ended> - <Failed> { unset -nocomplain LegX($sid) SidRoom($sid) Untold($sid) ShareDue($sid) }
         }
         $self Touch $room
     }
@@ -1706,6 +1860,7 @@ tacky::type tacky_groupcall {
         dict set st video $video
         dict set st camera [dict getdef $x camera $video]
         dict set st muted [dict getdef $x muted 0]
+        if {$inCall} { dict set st screen [dict getdef $x screen 0] }
         return $st
     }
 
@@ -1780,6 +1935,7 @@ tacky::type tacky_groupcall {
         tacky::clock after cancel [dict get $state timer]
         dict for {n t} [dict get $state expect] { tacky::clock after cancel $t }
         unset Rooms($room)
+        unset -nocomplain LargeWarned($room)
         $self DropHeld $room
         if {[dict get $state preview] ne ""} {
             catch {::tacky::media closePreview [dict get $state preview]}
@@ -1806,6 +1962,7 @@ tacky::type tacky_groupcall {
     }
 
     method EmitChanged {room} {
+        $self Size $room
         set st [$self status -jid $room]
         $client emit groupcall <Changed> -jid $room \
             -active [dict get $st active] -count [dict get $st count] \
@@ -1829,6 +1986,30 @@ tacky::type tacky_groupcall {
     }
 
     # Occupants announcing contents (not merely preparing), us included.
+    # Our legs in $room's call with anyone but $nick (who would be one
+    # more), for the cap (MAX_PARTICIPANTS).
+    method LegCount {room {nick ""}} {
+        if {![info exists Rooms($room)]} { return 0 }
+        set n 0
+        dict for {other peer} [dict get $Rooms($room) peers] {
+            if {$other ne $nick && [dict get $peer sid] ne ""} { incr n }
+        }
+        return $n
+    }
+
+    # The call-large <Warning>, once per join, when the call we are in
+    # has grown to LARGE_AUDIO people (LARGE_VIDEO with our video).
+    method Size {room} {
+        if {![info exists Rooms($room)] || [info exists LargeWarned($room)]} return
+        if {[dict get $Rooms($room) state] ne "announced"} return
+        set n [$self CallSize $room]
+        set large [expr {[dict get $Rooms($room) video] ? $LARGE_VIDEO : $LARGE_AUDIO}]
+        if {$n < $large} return
+        set LargeWarned($room) 1
+        $client emit groupcall <Warning> -jid $room -code call-large \
+            -reason "$n people in a call where everyone sends to everyone: sound and video may suffer (at most $MAX_PARTICIPANTS)"
+    }
+
     method CallSize {room} {
         if {![info exists Muji($room)]} { return 0 }
         set n 0
