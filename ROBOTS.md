@@ -181,10 +181,7 @@ is unset or "1"; at "0" the row fails with `<Status>` `-direct` 1/0 and
 DirectOffer); a file over the known limit is not tried. And since 1.2.9
 `file_never_plain` (unset = on) encrypts every upload (XEP-0454) in chats
 without OMEMO too, the aesgcm:// url in the clear with no thumbnail, hash
-or source beside it (BuildMessageStanza; UploadEncrypt). A room or MUX
-channel MLS seals uploads encrypted whatever it says (MlsFiles, since
-1.3.0), the share built as for an OMEMO 2 envelope (`sealed_share`:
-XEP-0447 with its XEP-0448 key, the thumbnail) and sealed whole. A direct file (jinglefile.tcl) tries the data channel, then
+or source beside it (BuildMessageStanza; UploadEncrypt). A direct file (jinglefile.tcl) tries the data channel, then
 SOCKS5 (XEP-0260 over XEP-0065, s5b.tcl: plain Tcl sockets, a listener only
 on the address of the route to the server and only while a session wants
 it, none with `file_transfer_p2p` "0"), then IBB, each failure a
@@ -1235,8 +1232,8 @@ session. Still `:0`: none of the PR's wire ever shipped.
 Lane TR closed the review's L1: the read mark after a transfer moves up to
 the newest kept row but never past a message this device received itself
 and has not read (`messagestore markTransferredRead`, not `markOwnRead`).
-The allow-list names `mls` beside `omemo` (design 1.3 §2.4), a value that
-occurs only in a build with MLS for rooms.
+The allow-list names `mls` beside `omemo` (design 1.3 §2.4), a value only
+rows a 1.3 beta stored carry (MLS is not in 1.3.0).
 
 **Messages asked of a verified own device (2026-11-17, since 1.3.0, round
 r13 lane RL).** Contributed by asxpi (feat/history-relay 3002b52:
@@ -1794,63 +1791,20 @@ whose gateway answers `<backup/>` feature-not-implemented unless a suite
 turns `::mxg::BackupOn` on; `tests/integration/test_matrix_key_backup.tcl`
 on the rigs.
 
-**MLS for rooms (2026-11-17, since 1.3.0, experimental, WIP).** asxpi's
-`feat/mls` (tacky-mls over OpenMLS, ext/mls, mls.tcl; PR #43) rebased onto
-integ/1.3 and brought to /data/another-im/mls-relay-transfer-design-1.3.md
-§4 (lane ML of r13). Decided: **`WITH_MLS` off by default**, the one
-protocol knob that is, native and Android builds only (wasm, iOS and
-Windows have no rules yet; a build without it answers `available` 0 and
-`enable` not_available, and leaves `<mls/>` stanzas as they came, the
-fallback line marked unreadable). **Trust-bound adds**: a device is in a
-room's group exactly when OMEMO would encrypt to it (`omemo Usable`), its
-credential checking under the pinned OMEMO identity; MLS asks the user
-nothing new and has no fingerprints of its own. **Whoever speaks next**
-reconciles the group before sealing (members x key packages x trust x
-markers), so removal needs no admin and no timer; **markers, not external
-commits**: `hello`, `rejoin` and `leave` are bodyless groupchat messages
-the next speaker acts on, because an external commit needs a GroupInfo
-published in the room, which shows the ratchet tree to everyone there.
-**No split rooms**: `enable` is refused while a member has no device that
-could be added, and no OMEMO copy is made beside MLS. **Caps**: 32 adds a
-commit, 128 devices a group (`full`), a daily empty commit per device
-(weekly over 50). One commit removes and adds (OpenMLS 0.9's commit
-builder; 0.6, the fork's, had no mixed inline commit and an hpke-rs the
-audit refuses). The envelope is XEP-0420's, through tacky::xmpp::sce,
-and a reader checks its `<from/>`, the credential's JID and the room's
-real JID for the occupant (omemo RoomSender) agree. Rows: `encryption`
-`mls` (message.tcl's OpenedBy), `sender_fp` the OMEMO fingerprint,
-`untrusted_sender` by messagestore's rule for omemo and matrix. Our own
-sent rows in an MLS room carry no `mls` (encryption ""): a room MLS is on
-for is never OMEMO-sealed too, so message.tcl's OutgoingEncMode answers ""
-and builds it in the clear for mls.tcl to seal at the write; marking own
-rows needs an encMode `mls` through the send paths (ML-4, still Missing).
-The replay list keys a message by (group, epoch, SHA-256 of the MLS
-ciphertext), not by its generation, which OpenMLS does not expose for a
-processed application message; a server cannot make a second ciphertext
-of one message, so the hash is the stricter key (ML-2, mls-0.md). Tests:
-`tests/client/test_mls_rooms.tcl` (constraint `mls`, the peers raw
-`tacky::mls::call` devices bound to drafts_harness identities; Roster,
-Packages and Private are the seams), `ext/mls/tests/test_mls.tcl`,
-`tacky-mls/tests/group.rs`; the rig suite `tests/integration/test_mls.tcl`.
-**Who may send a welcome (r13 review H1)**: a welcome is taken only for a
-room the client is in, for that room's group (tacky-mls `join` refuses
-another before anything changes; `welcome_sender` looks without using up a
-key package, by putting the store back), from the account whose device
-signed its GroupInfo, a member of the room, and only when asked: no group
-yet, our own first commit unapplied, or a `rejoin` we said within 2 min,
-the welcome for a later epoch from a leaf of our group, or one whose group
-(tacky-mls `welcome_members`) holds a leaf of ours besides our own at the
-same leaf index (a fresh group of another device's puts its maker at 0). A
-welcome whose signer's OMEMO key is not here waits for the fetch
-(SignerWait, LeafPinned) and holds Unawaited/Uncontested meanwhile.
-Hellos and rejoins are cleared by any applied commit and by a welcome
-taken (interop mls-5..8 stale hellos, lane M0). A device off its JID's
-OMEMO device list as held here (`Gone`) is judged on that list read again
-(`mls Reread`, once in LIST_REREAD_MS a device; PinThen for rooms, Verdict
-`unpinned` meanwhile for channels): a non-contact's list gets no +notify
-and may predate a device another member added (lane MH). A `rejoin` follows
-only a message that does not open from an occupant the room names whose
-JID is one of the group's leaves (a stated epoch alone is unauthenticated).
+**MLS (removed in 1.3.0, parked for 1.4).** MLS for rooms (mls/0) and MUX
+channels (mls/1), tacky-mls over OpenMLS, came with 1.3.0-beta and was
+removed before the final by the owner's ruling of 2026-11-29: the tag
+`park/mls-1.4` (develop 09a7f683) holds it whole, and the removal is one
+commit (code, build, tests) plus one for the docs, so 1.4 brings it back
+with `git revert`. `TACKY_PROTOCOL_MLS` (0x40) stays reserved and is never
+reused. `WITH_MLS=0` is still accepted, `WITH_MLS=1` stops the build. What
+a 1.3 beta stored is mapped: `encryption` `mls` rows stay readable (the
+transfer and relay allow-lists keep the value); an `mls` row still pending
+fails `encrypt` rather than going in the clear; the module's module_state
+rows are dropped at the store's open; a voice channel's `mls` pin reads as
+pairwise; the account's key-package node (https://ns.another.im/mls/0) is
+deleted once (pubsub DropMlsNode). A MUX channel whose `requires` names
+mls/1 has no XEP-0045 face and is refused feature-not-implemented.
 
 **MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
 `matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a

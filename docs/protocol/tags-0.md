@@ -422,7 +422,7 @@ empty workspaces in general is a good idea".
   asks (`workspaces sweep`, once at its start after the first chat list).
 - A chat of the list (`chatlist.tcl:Live`): any row not closed; a room's
   row only while we are in it or on our way in, set to join, invited, a
-  member (MIX, an MLS channel) or subscribed (MUC/Sub). A room left whose
+  member (MIX) or subscribed (MUC/Sub). A room left whose
   bookmark or history stays is not one.
 - Removed: every workspace showing no such chat (`tags.tcl:Matches`),
   except:

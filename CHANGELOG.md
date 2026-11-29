@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+Removed (breaking)
+- MLS (https://ns.another.im/mls/0 for rooms, mls/1 for MUX channels) is
+  out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the crate
+  tacky-mls, its binding, the `mls` module and its 15 methods and two
+  events, the types MlsChannelDevice, MlsChannelStatus, MlsMember,
+  MlsStatus and MlsVoiceKeys, ChatEntry `mux_mls`, MuxChannel and
+  MuxChannelInfo `mls`, `mux update_channel -history_from_members`,
+  ScheduleSupport reason `mls` and `{SCHEDULE MLS}`, groupcall's
+  `e2ee-refused` warning, and the members' history relay of an MLS
+  channel. `WITH_MLS=0` is still accepted, `WITH_MLS=1` is an error;
+  `TACKY_PROTOCOL_MLS` stays reserved, never set. What a 1.3 beta stored:
+  `encryption` `mls` rows stay readable, one still pending fails `encrypt`
+  instead of going in the clear, the module's stored state is dropped at
+  the store's open, a voice channel's `mls` pin reads as `pairwise`, and
+  the account's key-package node is deleted once. A MUX channel requiring
+  mls/1 is refused feature-not-implemented; a voice channel whose
+  voice#e2ee is `mls`, no-e2ee.
+
 Host-visible
 - A one-to-one call's media goes the instant the call ends, whatever the
   outcome: `calls.tcl` Finish closes the call's pc itself, before `<Ended>`

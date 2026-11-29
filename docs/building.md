@@ -36,7 +36,7 @@ The media backend is chosen with `MEDIA_BACKEND`:
 | `none` | no media |
 
 Each end-to-end encryption protocol can be left out (since 1.3.0); all
-are on by default but MLS, which is asked for:
+are on by default:
 
 | variable | protocol |
 |---|---|
@@ -47,7 +47,10 @@ are on by default but MLS, which is asked for:
 | `WITH_LIVEKIT=0` | the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUX voice channels); takes MatrixRTC with it |
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm and LiveKit); voice channels stay |
 | `WITH_OPENPGP=0` | OpenPGP (Delta Chat, XEP-0373) |
-| `WITH_MLS=0` | MLS (RFC 9420) for MUX channels and rooms; on by default since 1.3.0-rc1, in every build (native, Android, iOS, Windows, the browser) |
+
+MLS (RFC 9420) is not in 1.3.0; it is parked for 1.4 (the tag
+`park/mls-1.4`). `WITH_MLS=0` is still accepted; `WITH_MLS=1` is an
+error.
 
 A protocol left out is not in the library at all: its methods answer an
 error, nothing of it goes on the wire, and what arrives of it reads as it

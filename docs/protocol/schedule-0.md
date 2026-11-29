@@ -34,9 +34,7 @@ Requirements:
   given and never decrypts or re-encrypts.
 - So nothing is scheduled where the encryption is made at the send, by
   the device, for who is there then: an OTR or MTProto secret chat, an
-  encrypted Matrix chat, and since 1.3.0 a room or MUX channel MLS seals
-  (mls-0.md §3.3: what waits there when MLS comes on is cancelled, the
-  chat told).
+  encrypted Matrix chat.
 
 ## 2. Version history
 

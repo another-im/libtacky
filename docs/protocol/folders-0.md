@@ -22,9 +22,9 @@ So:
 
 - a room's groups are kept in its bookmark (§2), every device of the
   account reading them, as a contact's are kept in its roster item;
-- a room the account has no bookmark for (an MLS channel of a MUX room,
-  which is joined by its group and never bookmarked) keeps them in a
-  private list of the account's (§3);
+- a room the account has no bookmark for (a room read by MUC/Sub alone,
+  a MUX channel listed with no bookmark) keeps them in a private list of
+  the account's (§3);
 - a gateway that carries its network's folders writes them as the
   contacts' roster groups and the rooms' bookmark groups, and takes the
   user's change of either by an iq (§4).
@@ -58,9 +58,8 @@ Inside the room's bookmark's `<extensions/>`:
 
 ## 3. A room with no bookmark: the account's private list
 
-A room listed in the chat list with no bookmark -- an MLS channel
-(mux-mls-1), which no XEP-0045 join reaches and which is never
-bookmarked, or a room read by MUC/Sub alone -- has nowhere to put §2's
+A room listed in the chat list with no bookmark -- a room read by
+MUC/Sub alone, or a MUX channel with no XEP-0045 face -- has nowhere to put §2's
 extension. Its groups go to one list of the account's instead, on its
 own PEP node `https://ns.another.im/folders/0`:
 

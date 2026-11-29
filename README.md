@@ -17,7 +17,7 @@ Version 1.3.0-rc7. Licence GPL-3.0-or-later.
 - `dist/tackyd`: runs a Tcl program with no Tcl installed.
 - Native crates with C ABIs: tacky-core, tacky-crypto, tacky-keyring,
   tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit,
-  tacky-mls, tacky-media.
+  tacky-media.
 
 The API is described once, in `schema/tacky.schema.json`: 78 modules, 699
 methods, 238 events, 220 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
@@ -268,9 +268,9 @@ Build options: each end-to-end protocol is a switch. `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT` (the LiveKit client
 for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
 `WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) and
-`WITH_OPENPGP` and `WITH_MLS` (MLS for MUX channels and rooms, since
-1.3.0-rc1 in every build) default to 1. `make config`
-prints what a build carries.
+`WITH_OPENPGP` default to 1. `make config` prints what a build carries.
+MLS (mls/0, mls/1) is not in 1.3.0: it is parked for 1.4 (the tag
+`park/mls-1.4`).
 
 | target | what it does |
 |---|---|
