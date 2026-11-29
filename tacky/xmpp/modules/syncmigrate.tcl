@@ -38,12 +38,11 @@ tacky::type tacky_syncmigrate {
         chatstyle   {https://ns.another.im/chatstyle/0 urn:tacky:chatstyle:0}
         publish     {https://ns.another.im/style-publish/0 {}}
     }
-    # The public nodes of our own profile that move to shared items.
+    # The public nodes of our own profile that move to shared items, by the
+    # shared item's key.
     typevariable PROFILE_NODES {
-        https://ns.another.im/profile-style/0
-        https://ns.another.im/profile-style/0#wallpaper
-        https://ns.another.im/cover/0#metadata
-        https://ns.another.im/cover/0#data
+        profile-style {https://ns.another.im/profile-style/0 https://ns.another.im/profile-style/0#wallpaper}
+        cover         {https://ns.another.im/cover/0#metadata https://ns.another.im/cover/0#data}
     }
     # urn node -> its 1.3 node: the lists libtacky keeps, whose 1.2 copy
     # goes once the 1.3 node holds an item.
@@ -115,7 +114,7 @@ tacky::type tacky_syncmigrate {
                 if {$node ne ""} { $self Fetch $serial $node }
             }
         }
-        foreach node $PROFILE_NODES { $self Fetch $serial $node }
+        dict for {key pair} $PROFILE_NODES { foreach node $pair { $self Fetch $serial $node } }
         # A kept list's 1.3 node is read only when its 1.2 node is there
         # (OnFetched): an account that never had one asks nothing of it.
         dict for {old new} $KEPT { $self Fetch $serial $old }
@@ -423,8 +422,10 @@ tacky::type tacky_syncmigrate {
 
     # -- 2b. the profile's shared items ------------------------------------------
 
-    # {key value audience bytes type} for our profile style and cover: what
-    # this device keeps of them, else what our public nodes hold.
+    # {key meta audience bytes type hash} for our profile style and cover:
+    # what this device keeps of them, else what our public nodes hold; the
+    # image's bytes as kept here, else as its old data node holds them
+    # (hash: the SHA-1 the old item names, "" for no image).
     method ProfileItems {} {
         set out {}
         set own [$client bare]
@@ -439,20 +440,25 @@ tacky::type tacky_syncmigrate {
             set w [dict getdef $ps wallpaper ""]
             set bytes ""
             set type ""
-            if {$w ne "" && ![catch {dict get $w hash} h]} {
+            set h ""
+            if {$w ne "" && [catch {dict get $w hash} h]} { set h "" }
+            if {$h ne ""} {
                 set bytes [$st module_get $acc profilestyle_data $h]
                 if {$bytes eq ""} { set bytes [dict getdef $ps bytes_remote ""] }
+                if {$bytes eq ""} { set bytes [$self RemoteBytes https://ns.another.im/profile-style/0#wallpaper $h] }
                 set type [dict getdef $w type image/jpeg]
             }
-            lappend out [list profile-style $ps $aud $bytes $type]
+            lappend out [list profile-style $ps $aud $bytes $type $h]
         }
         set cv [$st module_get_text $acc cover_meta $own]
         if {[catch {dict size $cv}]} { set cv {} }
         if {![dict size $cv]} { set cv [$self RemoteCover] }
         if {[dict size $cv] && [dict getdef $cv hash ""] ne ""} {
-            set bytes [$st module_get $acc cover_data [dict get $cv hash]]
+            set h [dict get $cv hash]
+            set bytes [$st module_get $acc cover_data $h]
             if {$bytes eq ""} { set bytes [dict getdef $cv bytes_remote ""] }
-            lappend out [list cover $cv [$self CoverAudience] $bytes [dict getdef $cv type image/jpeg]]
+            if {$bytes eq ""} { set bytes [$self RemoteBytes https://ns.another.im/cover/0#data $h] }
+            lappend out [list cover $cv [$self CoverAudience] $bytes [dict getdef $cv type image/jpeg] $h]
         }
         return $out
     }
@@ -515,9 +521,18 @@ tacky::type tacky_syncmigrate {
             return
         }
         dict set Run profile [lrange $queue 1 end]
-        lassign [lindex $queue 0] key meta aud bytes type
+        lassign [lindex $queue 0] key meta aud bytes type named
         if {$type ni {image/png image/jpeg image/webp image/gif}} { set type application/octet-stream }
-        if {$bytes ne "" && [string length $bytes] <= 73728} {
+        # An image named whose bytes are not here, or are more than a shared
+        # item's may be: the item is not published without its image, and
+        # its old nodes stay (the host publishes one that fits).
+        if {$named ne "" && ($bytes eq "" || [string length $bytes] > $::tacky_shared::PUBLISH_MAX)} {
+            jlog inform "sync migrate: the $key's image is [expr {$bytes eq "" ? "not here" : "[string length $bytes] bytes"}]; not shared, its old nodes kept"
+            $self NotShared $key
+            $self NextShared $serial
+            return
+        }
+        if {$bytes ne ""} {
             $client shared put_blob -data $bytes -type $type -audience $aud \
                 -command [mymethod OnBlobUp $serial $key $meta $aud] \
                 -onerror [mymethod OnSharedFailed $serial $key]
@@ -560,8 +575,14 @@ tacky::type tacky_syncmigrate {
     method OnSharedFailed {serial key msg} {
         if {![$self Live $serial]} return
         jlog inform "sync migrate: the $key could not be shared: $msg"
-        dict set Run profile_failed 1
+        $self NotShared $key
         $self NextShared $serial
+    }
+
+    # A shared item not published: its old nodes stay, its key is told.
+    method NotShared {key} {
+        dict lappend Run profile_failed $key
+        dict lappend Run unmoved $key
     }
 
     # -- 3. reading back -----------------------------------------------------
@@ -595,16 +616,17 @@ tacky::type tacky_syncmigrate {
     method OnSharedRead {serial items} {
         if {![$self Live $serial]} return
         set have [lmap i $items {dict get $i key}]
-        set profileOk [expr {![dict getdef $Run profile_failed 0]}]
+        set notOk [dict getdef $Run profile_failed {}]
         foreach key [dict getdef $Run shared {}] {
-            if {$key ni $have} { set profileOk 0 }
+            if {$key ni $have} { lappend notOk $key }
         }
-        $self Delete $serial $profileOk
+        $self Delete $serial $notOk
     }
 
     # -- 4. deleting ---------------------------------------------------------
 
-    method Delete {serial profileOk} {
+    # $notOk: the shared items' keys whose old nodes stay.
+    method Delete {serial notOk} {
         set nodes [dict get $Run nodes]
         set del {}
         set left {}
@@ -619,9 +641,11 @@ tacky::type tacky_syncmigrate {
                 if {[dict getdef $rec failed 0] > 0} { lappend left $node } else { lappend del $node }
             }
         }
-        foreach node $PROFILE_NODES {
-            if {[dict getdef [dict getdef $nodes $node {}] status absent] ne "present"} continue
-            if {$profileOk} { lappend del $node } else { lappend left $node }
+        dict for {key pair} $PROFILE_NODES {
+            foreach node $pair {
+                if {[dict getdef [dict getdef $nodes $node {}] status absent] ne "present"} continue
+                if {$key ni $notOk} { lappend del $node } else { lappend left $node }
+            }
         }
         dict for {old new} $KEPT {
             if {[dict getdef [dict getdef $nodes $old {}] status absent] ne "present"} continue

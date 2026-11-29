@@ -252,4 +252,42 @@ test syncmigrate-a-public-profiles-cover-is-open {the cover of a profile whose v
         list [expr {[::drafts_srv item $acc $BASE/open cover] ne ""}] [expr {[::drafts_srv item $acc $BASE/presence cover] ne ""}]
     } -result {1 0}
 
+set NS_COVER_META https://ns.another.im/cover/0#metadata
+set NS_COVER_DATA https://ns.another.im/cover/0#data
+
+# Our old cover nodes on the server: its metadata naming $sha1, its bytes.
+proc sm_cover_nodes {bytes} {
+    set sha1 [::sha1::sha1 -hex $bytes]
+    ::drafts_srv put $::acc $::NS_COVER_META $sha1 [j metadata -ns $::NS_COVER_META {
+        j info -id $sha1 -bytes [string length $bytes] -type image/jpeg -width 30 -height 10
+    }]
+    ::drafts_srv put $::acc $::NS_COVER_DATA $sha1 [j data -ns $::NS_COVER_DATA -body [binary encode base64 $bytes]]
+    return $sha1
+}
+
+test syncmigrate-an-image-not-kept-here-is-read-from-its-old-node {a cover this device kept the meta of but not the bytes is shared with the bytes its old data node holds, and only then are its old nodes deleted} \
+    {*}$sm_env -body {
+        sm_up
+        set bytes [string repeat D 400]
+        sm_cover "" [dict create hash [sm_cover_nodes $bytes]]
+        sm_reconnect
+        set item [::drafts_srv item $acc $BASE/presence cover]
+        list [xsearch $item blob -get @hash] [sm_has $NS_COVER_META] [sm_has $NS_COVER_DATA]
+    } -result [list [binary encode hex [::tacky::crypto::digest sha-256 [string repeat D 400]]] 0 0]
+
+test syncmigrate-an-image-over-the-cap-keeps-its-old-nodes {a cover whose bytes are more than a shared item's may be (72 KiB, where the old nodes took 128) is not shared without its image: no item, its old nodes kept, the rest of the move done} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        set bytes [string repeat E 100000]
+        sm_cover_nodes $bytes
+        sm_cover $bytes
+        set ts [expr {[clock microseconds] - 1000000}]
+        ::drafts_srv put $acc $NS_DRAFT romeo@example.net \
+            [::drafts_h::draftFromOther $::_client $o romeo@example.net $ts "moved"]
+        sm_reconnect
+        list [::drafts_srv item $acc $BASE/presence cover] [sm_has $NS_COVER_META] [sm_has $NS_COVER_DATA] \
+            [sm_has $NS_DRAFT] [dict get [sm_entry draft/romeo@example.net] exists]
+    } -result {{} 1 1 0 1}
+
 cleanupTests
