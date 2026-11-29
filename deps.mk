@@ -1406,14 +1406,36 @@ webrtc-lib:
 	$(TACKY_MEDIA_MAKE) webrtc
 	mkdir -p $(dir $(WEBRTC_SO))
 	cp -f $(TACKY_MEDIA_BUILD)/webrtc/libtackymedia_webrtc.so $(WEBRTC_SO).new && mv -f $(WEBRTC_SO).new $(WEBRTC_SO)
-	$(TACKY_MEDIA_MAKE) webrtc-verify
+	$(TACKY_MEDIA_MAKE) webrtc-verify $(if $(WEBRTC_GLIBC_MAX),WEBRTC_GLIBC_MAX=$(WEBRTC_GLIBC_MAX))
 
+# A machine with no Tcl 9 headers (an EL9 image, say) gets the library and a
+# note instead of a compile error halfway.
+ifeq ($(wildcard $(TCL9_INCLUDE)/tcl.h),)
+webrtc: webrtc-lib
+	@echo "webrtc: no $(TCL9_INCLUDE)/tcl.h, so no binding tacky::media::rtc; $(WEBRTC_SO) is built"
+else
 webrtc: webrtc-lib
 	rm -rf $(TACKYMEDIA_DIR) && mkdir -p $(TACKYMEDIA_DIR)
 	$(CC) $(TCLEXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -shared -I$(TACKY_MEDIA_DIR)/include \
 	    -o $(TACKYMEDIA_DIR)/tackymedia.so $(TACKYMEDIA_SRC)/media.c -ldl $(TCL9_STUB)
 	$(call tackymedia_pkgindex,$(TACKYMEDIA_DIR))
 endif
+endif
+
+## webrtc-el9: the library for the EL9 desktop lane (the AppImage), run in a
+##   Rocky Linux 9 image: webrtc-lib from a build tree of its own
+##   (_build/el9/tacky-media) into dist/el9/libtackymedia_webrtc.so, so the
+##   Debian build's dist/libtackymedia_webrtc.so and its objects are never
+##   touched, and no Tcl binding (the AppImage's host takes it from
+##   libtacky.a). Refused when the library needs a glibc symbol newer than
+##   WEBRTC_EL9_GLIBC_MAX, EL9's 2.34.
+WEBRTC_EL9_SO        := $(TACKY_DIR)/dist/el9/libtackymedia_webrtc.so
+WEBRTC_EL9_GLIBC_MAX := 2.34
+.PHONY: webrtc-el9
+webrtc-el9:
+	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) webrtc-lib MEDIA_BACKEND=webrtc \
+	    TACKY_MEDIA_BUILD=$(TACKY_DIR)/_build/el9/tacky-media WEBRTC_SO=$(WEBRTC_EL9_SO) \
+	    WEBRTC_GLIBC_MAX=$(WEBRTC_EL9_GLIBC_MAX)
 
 ## libressl: the tree's crypto library, static, into _build/libressl/prefix
 ##   A prerequisite of everything that links crypto, so it is rarely asked for
@@ -1513,8 +1535,15 @@ test-media: tacky-media tacky-media-testnull
 ##   also builds webrtc (make all test, make media test), the suite waits
 ##   for it: tacky-media's test-webrtc configures and builds the same CMake
 ##   tree, and two of those at once in one directory lose the library
-##   between them (seen twice on 2026-10-07 and 10-08 under -j).
+##   between them (seen twice on 2026-10-07 and 10-08 under -j). First, when
+##   dist/el9/libtackymedia_webrtc.so is there (webrtc-el9), fails if it
+##   needs a glibc symbol newer than 2.34.
 test-media-webrtc: | $(if $(filter all dist media webrtc,$(MAKECMDGOALS)),webrtc)
+	@if [ -f $(WEBRTC_EL9_SO) ]; then \
+	   floor=$$(objdump -T $(WEBRTC_EL9_SO) | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -Vu | tail -1); \
+	   [ "$$(printf '%s\n' "$$floor" $(WEBRTC_EL9_GLIBC_MAX) | sort -V | tail -1)" = $(WEBRTC_EL9_GLIBC_MAX) ] \
+	     || { echo "test-media-webrtc: $(WEBRTC_EL9_SO) needs GLIBC_$$floor, above the EL9 lane's $(WEBRTC_EL9_GLIBC_MAX)"; exit 1; }; \
+	 fi
 	@test -f $(WEBRTC_SO) || $(call skip,$(WEBRTC_SO) is not built (make webrtc)); \
 	 set -e; \
 	 $(MAKE) -f $(firstword $(MAKEFILE_LIST)) tacky-media-checkout libressl; \

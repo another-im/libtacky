@@ -386,7 +386,13 @@ when made in the container, and followed there. `webrtc` configures
 `webrtc/` with CMake and Ninja into `BUILD_DIR/webrtc` and builds it; the
 library has no soname (a host loads it by path). The image needs nothing
 more: the clang package
-brings its own `ld.lld`, and the static unwinder is gcc's `libgcc_eh.a`.
+brings its own `ld.lld`, and the unwinder is the system's shared
+`libgcc_s.so.1`, not the static `libgcc_eh.a`: EL9 carries `_dl_find_object`
+in its glibc 2.34 under the 2.35 version name and its `libgcc_eh.a` calls it,
+so a library built on Rocky 9 asked for GLIBC_2.35 and did not load on an
+older Rocky 9. `webrtc-verify` refuses a floor above `WEBRTC_GLIBC_MAX`, by
+default the building machine's glibc; the `unwind` ctest throws through a
+probe linked as the library is.
 
 The other platforms carry over as lanes of their own, each with a fetch, a
 stage and a build goal: **Android** arm64-v8a (`webrtc-android`, in the linux
@@ -431,7 +437,7 @@ CRT 14.44.17.14 and SDK 10.0.26100 are pinned) and **macOS** arm64
 | `webrtc-stage` | link them into `WEBRTC_SRC/third_party/{webrtc,clang,libcxx,libcxxabi,buildtools-libcxx}` |
 | `webrtc` | `libtackymedia_webrtc.so` into `BUILD_DIR/webrtc` (after `webrtc-stage`) |
 | `test-webrtc` | that tree's ctest suite, the library on the tests' library path |
-| `webrtc-verify` | the library's exports (`tacky_media_*` alone), its `NEEDED` (no C++ runtime) and its glibc floor |
+| `webrtc-verify` | the library's exports (`tacky_media_*` alone), its `NEEDED` (no C++ runtime) and its glibc floor, refused above `WEBRTC_GLIBC_MAX` (default: the building machine's glibc) |
 | `webrtc-clean` | drop the webrtc build trees (not `WEBRTC_PREBUILT`) |
 | `webrtc-android-fetch`, `webrtc-android-stage`, `webrtc-android` | the same for Android arm64-v8a into `BUILD_DIR/webrtc-android` (`ANDROID_NDK=`) |
 | `win-webrtc-fetch`, `win-webrtc-stage`, `win-webrtc` | the same for Windows x64, with xwin's CRT and SDK, `libtackymedia_webrtc.dll` into `WIN_BUILD_DIR/webrtc` (windows image) |
