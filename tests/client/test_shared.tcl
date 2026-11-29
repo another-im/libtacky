@@ -1,0 +1,219 @@
+# Tests for items shared with contacts (shared.tcl, docs/protocol/sync-0.md
+# section 5): our item published in its audience's node with the access
+# model in publish-options, bytes first in the data node under their
+# SHA-256; a key moved to another audience retracted from the old one; a
+# contact's item taken from an event (a stranger's not), its bytes fetched
+# only while shown and kept only when their hash holds; a retraction and a
+# purge taking items away; the arguments refused before anything is sent.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::draftsharness
+
+set acc user@example.com
+set BASE https://ns.another.im/shared/0
+
+set shared_env [tacky_env -mock conn -account $acc -extra-setup {
+    set ::shared_events {}
+    tacky listen shared <Update> {apply {{ev} {
+        lappend ::shared_events [list [dict get $ev -jid] [dict get $ev -key] [dict get $ev -deleted]]
+    }}}
+    tacky listen shared <Blob> {apply {{ev} {
+        lappend ::shared_events [list blob [dict get $ev -jid] [dict get $ev -hash]]
+    }}}
+} -extra-cleanup {
+    ::drafts_h::cleanup
+    unset -nocomplain ::shared_events ::shared_r
+}]
+
+proc shared_up {} {
+    ::drafts_h::up $::_client $::acc laptop
+    $::_client roster StoreItem [j item -jid juliet@example.net -name Juliet -subscription both]
+}
+proc shared_settle {} { for {set i 0} {$i < 4} {incr i} { update; ::drafts_h::settle $::acc } }
+proc shared_hex {bytes} { binary encode hex [::tacky::crypto::digest sha-256 $bytes] }
+
+# The publish-options' access model of the last publish to $node.
+proc shared_access {node} {
+    set out ""
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub publish -get @node] ne $node} continue
+        foreach f [xsearch $st pubsub publish-options x field] {
+            if {[xsearch $f -get @var] eq "pubsub#access_model"} { set out [xsearch $f value -get body] }
+        }
+    }
+    return $out
+}
+
+proc shared_event {from node items {retracts {}}} {
+    $::_client conn feed [j message -from $from -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node $node {
+                foreach {id payload} $items { j item -id $id { j #as-is $payload } }
+                foreach id $retracts { j retract -id $id }
+            }
+        }
+    }]
+    update idletasks
+}
+
+proc shared_payload {value {blobs {}} {ts 5}} {
+    j shared -ns $::BASE -ts $ts -type application/json {
+        j value -body $value
+        foreach {h n} $blobs { j blob -hash $h -bytes $n -type image/png }
+    }
+}
+
+test shared-publish-goes-to-its-audience {publish sends the item to the audience node with its access model, keeps it, tells it, and answers the item} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client shared publish -key profile-style -value {{"accent":"#c9a0dc"}} -audience open \
+            -command {apply {{r} { set ::shared_r $r }}}
+        shared_settle
+        set stored [::drafts_srv item $acc $BASE/open profile-style]
+        list [shared_access $BASE/open] [xsearch $stored value -get body] \
+            [dict get $::shared_r exists] [dict get $::shared_r audience] \
+            [dict get [$::_client shared get -jid $acc -key profile-style] value] $::shared_events
+    } -result [list open {{"accent":"#c9a0dc"}} 1 open {{"accent":"#c9a0dc"}} [list [list $acc profile-style 0]]]
+
+test shared-default-audience-is-presence {without -audience the item goes to contacts subscribed to our presence} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client shared publish -key cover -value {{}}
+        shared_settle
+        shared_access $BASE/presence
+    } -result presence
+
+test shared-blob-then-item {put_blob publishes the bytes under their SHA-256 in the audience's data node; an item naming them carries their size and type} \
+    {*}$shared_env -body {
+        shared_up
+        set bytes [string repeat \x89PNG 100]
+        $::_client shared put_blob -data $bytes -type image/png -audience presence \
+            -command {apply {{r} { set ::shared_r $r }}}
+        shared_settle
+        set h [dict get $::shared_r hash]
+        $::_client shared publish -key cover -value "{\"image\":\"$h\"}" -blobs [list $h]
+        shared_settle
+        set data [::drafts_srv item $acc "$BASE/presence#data" $h]
+        set item [::drafts_srv item $acc $BASE/presence cover]
+        list [expr {$h eq [shared_hex $bytes]}] \
+            [expr {[binary decode base64 [xsearch $data -get body]] eq $bytes}] \
+            [xsearch $item blob -get @bytes] [xsearch $item blob -get @type] \
+            [expr {[$::_client shared blob -hash $h] eq $bytes}]
+    } -result {1 1 400 image/png 1}
+
+test shared-publish-refuses-unknown-blob {an item naming bytes not put here is refused before anything is sent} \
+    {*}$shared_env -body {
+        shared_up
+        catch {$::_client shared publish -key cover -value x -blobs [list [string repeat a 64]]} m o
+        lindex [dict get $o -errorcode] 2
+    } -result NO_BLOB
+
+test shared-refuses-bad-arguments {a bad key, audience, value, a blob too large or of a type not taken are refused} \
+    {*}$shared_env -body {
+        shared_up
+        set out {}
+        foreach call [list {-key Bad -value x} {-key ok -value x -audience friends} \
+                [list -key ok -value [string repeat x 16385]]] {
+            catch {$::_client shared publish {*}$call} m o
+            lappend out [lindex [dict get $o -errorcode] 2]
+        }
+        catch {$::_client shared put_blob -data [string repeat x 73729]} m o
+        lappend out [lindex [dict get $o -errorcode] 2]
+        catch {$::_client shared put_blob -data x -type image/svg+xml} m o
+        lappend out [lindex [dict get $o -errorcode] 2]
+    } -result {BAD_KEY BAD_AUDIENCE BAD_VALUE TOO_LARGE TYPE}
+
+test shared-moving-audience-retracts-old {a key published to another audience is retracted from the old one} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client shared publish -key profile-style -value a -audience open
+        shared_settle
+        $::_client shared publish -key profile-style -value b -audience presence
+        shared_settle
+        list [::drafts_srv item $acc $BASE/open profile-style] \
+            [xsearch [::drafts_srv item $acc $BASE/presence profile-style] value -get body] \
+            [dict get [$::_client shared get -jid $acc -key profile-style] audience]
+    } -result {{} b presence}
+
+test shared-retract {retract takes our item away and tells it} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client shared publish -key cover -value a
+        shared_settle
+        set ::shared_events {}
+        $::_client shared retract -key cover
+        shared_settle
+        list [::drafts_srv item $acc $BASE/presence cover] [dict get [$::_client shared get -jid $acc -key cover] exists] \
+            $::shared_events
+    } -result [list {} 0 [list [list $acc cover 1]]]
+
+test shared-contact-event-is-taken {a roster contact's item is kept and told; a stranger's is not} \
+    {*}$shared_env -body {
+        shared_up
+        shared_event juliet@example.net $BASE/presence [list profile-style [shared_payload {{"accent":"#fff"}}]]
+        shared_event mallory@example.org $BASE/presence [list profile-style [shared_payload evil]]
+        update
+        list [dict get [$::_client shared get -jid juliet@example.net -key profile-style] value] \
+            [dict get [$::_client shared get -jid mallory@example.org -key profile-style] exists] \
+            [lsearch -all -inline $::shared_events {juliet@example.net profile-style 0}]
+    } -result {{{"accent":"#fff"}} 0 {{juliet@example.net profile-style 0}}}
+
+test shared-contact-node-read-whole-once {the first event of a contact's node has it read whole, once a session} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client conn clear
+        shared_event juliet@example.net $BASE/presence [list a [shared_payload 1]]
+        shared_event juliet@example.net $BASE/presence [list b [shared_payload 2]]
+        set n 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq "$BASE/presence" && [xsearch $st -get @to] eq "juliet@example.net"} { incr n }
+        }
+        set n
+    } -result 1
+
+test shared-bytes-fetched-while-visible {a contact's bytes are fetched only once the host shows the contact, kept when their hash holds} \
+    {*}$shared_env -body {
+        shared_up
+        set bytes [string repeat Q 300]
+        set h [shared_hex $bytes]
+        ::drafts_srv put juliet@example.net "$BASE/presence#data" $h \
+            [j data -ns "$BASE#data" -body [binary encode base64 $bytes]]
+        ::drafts_srv put juliet@example.net $BASE/presence cover [shared_payload x [list $h 300]]
+        $::_client conn clear
+        shared_event juliet@example.net $BASE/presence [list cover [shared_payload x [list $h 300]]]
+        shared_settle
+        set before [$::_client shared blob -hash $h]
+        $::_client shared visible -jid juliet@example.net
+        shared_settle
+        list [string length $before] [expr {[$::_client shared blob -hash $h] eq $bytes}] \
+            [lsearch -all -inline $::shared_events {blob *}]
+    } -result [list 0 1 [list [list blob juliet@example.net [shared_hex [string repeat Q 300]]]]]
+
+test shared-bytes-with-wrong-hash-dropped {bytes whose SHA-256 is not the one named are not kept} \
+    {*}$shared_env -body {
+        shared_up
+        set h [string repeat b 64]
+        ::drafts_srv put juliet@example.net "$BASE/presence#data" $h \
+            [j data -ns "$BASE#data" -body [binary encode base64 forged]]
+        ::drafts_srv put juliet@example.net $BASE/presence cover [shared_payload x [list $h 6]]
+        $::_client shared visible -jid juliet@example.net
+        shared_event juliet@example.net $BASE/presence [list cover [shared_payload x [list $h 6]]]
+        shared_settle
+        $::_client shared blob -hash $h
+    } -result {}
+
+test shared-retract-and-purge-events {a retraction takes the item away; a purge every item of that audience} \
+    {*}$shared_env -body {
+        shared_up
+        shared_event juliet@example.net $BASE/open [list a [shared_payload 1] b [shared_payload 2]]
+        shared_event juliet@example.net $BASE/open {} {a}
+        set afterRetract [lmap i [$::_client shared list -jid juliet@example.net] {dict get $i key}]
+        $::_client conn feed [j message -from juliet@example.net -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event { j purge -node "$::BASE/open" }
+        }]
+        update
+        list $afterRetract [llength [$::_client shared list -jid juliet@example.net]]
+    } -result {b 0}
+
+cleanupTests

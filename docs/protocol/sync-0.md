@@ -228,14 +228,24 @@ The move writes these values; afterwards they are the hosts' to keep.
   JID, `room@service?join`, `room@service/nick`).
 - `pins/<chat>`: `[{"id": "…", "at": 1764417787, "also": ["…"]}, …]` in
   pin order (`at` in seconds).
-- `workspaces`: `{"enabled": true, "workspaces": [TagFilter…],
-  "removed": [{"id": "…", "ts": N}], "gone": [{"key": "…", "ts": N}]}`,
-  TagFilter as `workspaces list` answered it in 1.3.0-rc7.
+- `workspaces`: `{"enabled": bool, "enabled_ts": µs, "workspaces": [{"id": "…",
+  "name": "…", "filter": TagFilter, "ts": µs}, …], "removed": [{"id": "…",
+  "ts": µs}], "gone": [{"key": "…", "ts": µs}]}`, in the workspaces' order,
+  TagFilter as `workspaces list` answered it in 1.3.0-rc7, each `ts` the
+  workspace's own stamp so a host merges per workspace; the same value in
+  every account's store (the active workspace stays on the device).
 - `chatstyle/<chat>` and `chatstyle` (the account's default): ChatStyle as
-  `chats style` answered it in 1.3.0-rc7.
-- `style-publish`: `{"on": true}`.
-- Shared `profile-style`: `{"accent", "background", "wallpaper": hash}`;
-  shared `cover`: `{"image": hash, "width", "height"}`.
+  `chats style` answered it in 1.3.0-rc7 without what is the device's own
+  (no `jid`, the image without `path` or `encrypted`): `{"wallpaper",
+  "accent", "dim", "blur", "look", "color", "label", "image": {"url":
+  "aesgcm://…", "type", "size", "width", "height", "hash": "sha-256:…"}}`,
+  each only when set.
+- `style-publish`: `{"on": bool}`.
+- Shared `profile-style`: `{"accent", "background", "wallpaper": hash}` with
+  its blob; audience `open` for an old public style, `whitelist` (the
+  account alone) for an old private one. Shared `cover`: `{"image": hash,
+  "width", "height"}` with its blob; audience `open` or `presence` as the
+  old cover's node had it. Hashes are SHA-256 (hex).
 
 Each entry is stamped with the old item's own stamp, so two devices
 moving the same data write the same entries, and a newer edit already in
