@@ -535,7 +535,9 @@ test perf-w-the-streamed-export-writes-the-document-it-wrote-whole \
         file delete -force $pw_root
     } -body {
         pw_fixed_export $pw_root
-    } -result {874192 71b0e7f0fa7e4e1a1fd3a85cf3ea271d8fa7904512a190f7daaa26eb056c3bbe}
+        # Since 1.3.0-rc8 the installation's app_state carries the store's
+        # storage/parked_state_dropped mark too (one more row).
+    } -result {874304 4ab1bff21cfda6c2063ebf95f42ac676da35389fd96b29a7b89bf10b738ab772}
 
 # The sealed document of the same installation, opened again: its 1,500
 # rows are handed to the sealing writer 500 at a time (WriteUser's emit),
