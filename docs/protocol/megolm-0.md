@@ -95,8 +95,9 @@ RFC 4648 base32 upper case, the first sixteen characters: 80 bits.)
 ## 2. Public keys in PEP
 
 Node `https://ns.another.im/megolm/0` on the account, `pubsub#access_model`
-`open`, `pubsub#persist_items` true, `pubsub#max_items` `max` (a server
-that refuses `max` gets 64). A device advertises
+`open`, `pubsub#persist_items` true, `pubsub#max_items` `max`,
+`pubsub#notify_retract` true (a device gone is told at once; a server
+that will not have the options gets the item without them). A device advertises
 `https://ns.another.im/megolm/0+notify` and so learns of every change of
 its contacts' and its own items.
 
@@ -199,7 +200,8 @@ user, naming the device inside:
   and nothing in XMPP queues per resource. The cost is that each device
   sees the envelopes of its siblings (ciphertext for another device id),
   which it drops unread.
-- A device takes a `<device/>` child whose id is its own (or `*`), once:
+- A device takes a `<device/>` child whose id is its own, or one it had
+  before with the same keys (§1.2), or `*`, once:
   a (sender, type, `txn`, device, content) seen before is dropped (the
   last 4096 are kept), so the archive's copy of one taken live changes
   nothing. It never takes a `<to-device/>` out of a groupchat stanza, from

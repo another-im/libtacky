@@ -650,3 +650,22 @@ test megolm-the-old-namespace-is-never-written-nor-taken-from-an-account \
         list [d matrix Sealed $old] \
             [llength [lmap w $::mgx::Wire { lassign $w who s; if {[xsearch $s event -ns https://ns.another.im/matrix-e2e/0 -get node] eq ""} continue; set s }]]
     } -result {0 0}
+
+test megolm-a-to-device-for-an-id-the-device-had-before-is-taken \
+    {romeo's device was away and came back under another resource, so under another device id with the same keys (megolm-0 §1.2): the room key sent to the id it had is still its own, taken from the archive, and the message reads} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        ::mgx::down d
+        c message send -chat $::mgx::ROMEO -body "to the id you had"
+        ::mgx::pump
+        # The device's id as it was when the key was sent is now a retired
+        # one: what the archive holds names it.
+        set was [::mgx::dev d]
+        d matrix Put account [dict merge [d matrix Get account] [dict create device_id NEWIDNEWIDNEWIDX \
+            retired [list $was]]]
+        lappend ::mgx::Up d
+        foreach s [dict get $::mgx::Archive $::mgx::ROMEO] { d conn feed $s }
+        ::mgx::pump
+        list [expr {[d matrix OwnDevice] ne $was}] [::mgx::bodies d $::mgx::JULIET]
+    } -result {1 {{to the id you had}}}

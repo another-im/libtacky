@@ -13996,6 +13996,12 @@ tacky::type tacky_message {
                 -stanza $resultNode
             return [dict create verdict drop timestamp $ts]
         }
+        # megolm/0's to-device message in the account's archive (matrix.tcl
+        # TakesArchived, as the catch-up's page loop has it): taken, no row.
+        if {!$roomCopy && !$gateway && ![IsRoomChatJid $chatJid] && [$client has matrix]
+                && ![catch {$client matrix TakesArchived $msgNode} took] && $took} {
+            return [dict create verdict drop timestamp $ts]
+        }
         # A MIX channel's archive (XEP-0369 §6.2): its messages in the room
         # shape (mix.tcl Normalize), the channel's own checked below.
         if {!$roomCopy && [IsRoomChatJid $chatJid]
