@@ -3,6 +3,32 @@
 ## Unreleased
 
 Host-visible
+- Megolm between XMPP accounts, no gateway needed
+  (`https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md; it replaces
+  matrix-e2e/0, which is read in stored stanzas and never written). For a
+  host no method is renamed: the module stays `matrix`, a Megolm row's
+  `Message.encryption` stays `matrix`. What a host meets that is new:
+  `matrix set_encrypted`, `state` and `members` take any chat (a contact's
+  bare JID, a members-only non-anonymous room); `set_encrypted` answers at
+  once and the chat turns Megolm (`<State>` encrypted 1) once the members'
+  nodes are read, so a host shows the switch from `<State>`, not from the
+  answer; `matrix state` says `can_encrypt` and a `reason` (`no_devices`,
+  `anonymous_room`, `open_room`); a chat turned Megolm has its OMEMO switch
+  off for good; `MatrixDevice` has `omemo_device`, `bound` and `gone`,
+  `MatrixMember` `jid`, `OmemoTrust` `megolm_device`, and a bound pair has
+  one trust word on both views (`matrix <DeviceTrust>`); a Megolm file's row
+  url is `megolm+https://…#<iv, key, hash>`. Device ids are sixteen base32
+  letters computed from the account, the resource and the Ed25519 key.
+- Migration (megolm-0 §11): a store a matrix-e2e/0 device wrote keeps its
+  Olm account and sessions, its cross-signing seeds, its trust decisions
+  and its rows; its device id becomes the computed one, and at the first
+  connect it publishes its keys in the account's PEP node and registers
+  with no gateway. For operators: nothing is needed on the server for
+  Megolm between XMPP accounts (PEP with open nodes, XEP-0280, XEP-0313);
+  a server with anotherim-server's claim service (`megolm/0#claim`) lets a
+  device keep a one-time-key pool there; a Matrix gateway of the old
+  protocol does not speak to devices of this one, so the gateway module
+  and the clients are upgraded together.
 - A MUX voice channel of a Megolm channel (voice#e2ee `megolm`, the
   service's mux-voice-0 §9.2; docs/protocol/megolm-0.md §9) is a MatrixRTC
   session: `groupcall join` runs the frame cryptor under the key policy
