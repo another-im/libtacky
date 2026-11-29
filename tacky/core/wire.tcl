@@ -262,7 +262,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         bookmark    {autojoin bool pinned bool listed list groups list}
         sticker_pack {restricted bool held bool stickers {list sticker}}
         sticker     {size int width int height int suggest list}
-        story       {published int expires int viewed bool}
         pinned_message {at int timestamp int}
         chat_style  {dim double blur double publish bool image chat_style_image}
         chat_style_image {size int width int height int encrypted bool}
@@ -414,7 +413,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         stickers/send           int
         schedule/list           {list message}
         schedule/supported      {dict {supported bool max_at int}}
-        stories/list            {list story}
         calls/conference_info   conference_info
         meetings/services       {list string}
         meetings/create         meeting
@@ -814,7 +812,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         microblog/<Post>        {dict {post microblog_post}}
         microblog/<Comment>     {dict {comment microblog_post}}
         microblog/<Attachments> {dict {attachment microblog_attachment}}
-        stories/<Published>     {dict {story story}}
         chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
         chats/<ChatStyles>      {dict {styles {list chat_style}}}
         chats/<SharedPins>      {dict {pins {list shared_pin}}}

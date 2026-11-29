@@ -2870,21 +2870,6 @@
       "open": true,
       "values": ["locked", "plaintext", "call", "unlocked", "pending-encrypt", "pending-decrypt"]
     },
-    "Story": {
-      "doc": "A XEP-0501 story: an Atom entry (XEP-0472) on a stories PEP node, with one media enclosure. Returned by stories list and carried by <Published> since 1.2.0.",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "caption": {"type": "string", "doc": "The caption, empty when none."},
-        "expires": {"type": "timestamp_s", "required": true, "doc": "When it expires: for the account's own, when publish's -expires said; else its publication plus the publisher's node's pubsub#item_expire as the node's disco#info meta-data says (since 1.3.0, asked once a session per person, at most a week), a day when it says none."},
-        "id": {"type": "string", "required": true, "doc": "The pubsub item id, what delete and mark_viewed take."},
-        "jid": {"type": "jid", "required": true, "doc": "Whose story it is (the bare JID of the node's owner)."},
-        "mime": {"type": "string", "required": true, "doc": "The media's type."},
-        "published": {"type": "timestamp_s", "required": true, "doc": "When it was published."},
-        "url": {"type": "string", "required": true, "doc": "The media's URL (the enclosure's href)."},
-        "viewed": {"type": "bool", "required": true, "doc": "Whether it was marked viewed (mark_viewed): since 1.3.0 on any device of the account whose viewed list reached this one (no event tells that; list answers it), before on this device."}
-      }
-    },
     "StyledBlock": {
       "doc": "A block of styled text (XEP-0393).",
       "kind": "object",
@@ -13918,76 +13903,6 @@
             "done": {"type": "int", "required": true, "doc": "Pieces done so far."},
             "step": {"type": "string", "required": true, "doc": "`columns` (adding the columns a release added to the history, one full read of it each, since 1.3.0-rc2), then `indexes`."},
             "total": {"type": "int", "required": true, "doc": "Pieces in all."}
-          }
-        }
-      }
-    },
-    "stories": {
-      "doc": "XEP-0501 Pubsub Stories (0.2.0) over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP node urn:xmpp:pubsub-social-feed:stories:0, each an Atom entry with one enclosure uploaded with XEP-0363, received from contacts through the node's +notify (advertised) and kept until they expire. Reserved at 0.9.9-alpha6; implemented since 1.2.0. The account's own stories are retracted by libtacky when they expire (their expiry kept, so a restart retracts what expired meanwhile); viewed state is the account's since 1.3.0 (this device's before): a sealed list of ours, https://ns.another.im/stories-viewed/0 (docs/protocol/stories-viewed-0.md), kept in step with its other devices.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/stories.tcl"],
-      "methods": {
-        "delete": {
-          "kind": "request",
-          "doc": "Retract one of the account's own stories before it expires (notify, so contacts drop it).",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The story's id (Story.id)."}
-          },
-          "reply": "string"
-        },
-        "list": {
-          "kind": "request",
-          "doc": "The stories not yet expired, newest first: one person's, read from their node, or, when -jid is left out, every contact's kept here (from notifications and earlier reads) and the account's own, read from its node.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": false, "doc": "Whose stories; everyone's when left out."}
-          },
-          "reply": "list<Story>"
-        },
-        "mark_viewed": {
-          "kind": "request",
-          "doc": "Mark a story viewed (Story.viewed). Since 1.3.0 for the account: the view is kept until the story expires and published, sealed, to the account's other devices (https://ns.another.im/stories-viewed/0, joined by union there; a device without an OMEMO identity keeps it to itself); before, this device's only.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The story's id."},
-            "jid": {"type": "jid", "required": true, "doc": "Whose story it is."}
-          },
-          "reply": "string"
-        },
-        "publish": {
-          "kind": "request",
-          "doc": "Upload a file (XEP-0363) and publish it as a story on the account's stories node (publish-options: access model presence, persist_items, max_items max, and since 1.3.0 XEP-0501 §4.1.1's pubsub#type urn:xmpp:pubsub-social-feed:stories:0 and pubsub#item_expire from expires; a service refusing those two is asked again without them). It is retracted when it expires. The node's item_expire is the latest publish's. Answers the story's id.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "caption": {"type": "string", "required": false, "doc": "A caption."},
-            "expires": {"type": "int", "required": false, "doc": "Seconds until it is retracted, 60 to 604800; 86400 (a day) when left out."},
-            "path": {"type": "string", "required": true, "doc": "The local file to upload."}
-          },
-          "reply": "string"
-        }
-      },
-      "events": {
-        "Published": {
-          "doc": "A story was published, by a contact (through +notify) or a person followed, or by the account on another device; kept until it expires. Since 1.3.0 one of the account's own from another device is kept as this device's own are: retracted when it expires (its published time and the node's item_expire) by whichever device is online then.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid", "required": true, "doc": "Whose story it is."},
-            "story": {"type": "Story", "required": true, "doc": "The story."}
-          }
-        },
-        "Retracted": {
-          "doc": "A story was retracted by its publisher, or (since 1.3.0) one kept here expired: at its Story.expires, or at the first <Ready> after it when the account was away (before 1.3.0 an expiry went untold). A host drops it. The account's own expire by their retraction, told by its notification.",
-          "since": "1.1.6",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "id": {"type": "string", "required": true, "doc": "The story's id (Story.id)."},
-            "jid": {"type": "jid", "required": true, "doc": "Whose story it was."}
           }
         }
       }

@@ -46,7 +46,7 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 - Replies, reactions, corrections, retractions, mentions
 - Polls (Fluux's `urn:fluux:poll:0`), stickers, silent and scheduled
   messages
-- Publish-subscribe on any service, microblogging, stories
+- Publish-subscribe on any service, microblogging
 - WebXDC apps, online meetings
 - HTTP upload and Jingle file transfer, encrypted
 - Audio and video calls, group calls (Muji)

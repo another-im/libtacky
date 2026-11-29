@@ -112,7 +112,7 @@ MODULES_URL="https://hg.prosody.im/prosody-modules/archive/tip.tar.gz"
 # upload.${DOMAIN}, loopback): XMPP_UPLOAD_PORT, else the HTTP port plus 163,
 # as the ejabberd rig takes it; RFC 7395 (mod_websocket, wss://.../ws) is
 # served on it too. The suites that upload (test_album.tcl, test_stickers.tcl,
-# test_stories.tcl, test_mtproto_direct.tcl) run when it is set.
+# test_mtproto_direct.tcl) run when it is set.
 UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 # The XEP-0065 streamhost of mod_proxy65 (proxy.${DOMAIN}, loopback):

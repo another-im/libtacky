@@ -866,7 +866,7 @@ tacky::type tacky_pubsub {
     # -- the generic client (XEP-0060 §6-§8, since 1.2.0) --------------------
     #
     # The host's verbs (the schema's pubsub module) and the same requests for
-    # the modules (microblog, stories), on any service: -jid names it, our
+    # the modules (microblog), on any service: -jid names it, our
     # own bare JID (our PEP service) when left out. Each answers -command
     # with its reply or -onerror with the service's refusal in words.
     #

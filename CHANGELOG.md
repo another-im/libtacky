@@ -43,6 +43,14 @@ Removed (breaking)
   payment refusal. A row a 1.3 beta failed `payment-required` keeps that
   reason (none is set now: a refusal fails by its condition); the held
   invoices are dropped at the store's open.
+- XEP-0501 Pubsub Stories is out of 1.3.0, parked for 1.4 (tag
+  `park/mls-1.4`): the `stories` module with `delete`, `list`,
+  `mark_viewed`, `publish` and the events `<Published>` and `<Retracted>`,
+  the type Story, the sealed viewed list
+  `https://ns.another.im/stories-viewed/0` (and its +notify feature) and
+  stories-viewed-0.md. The kept stories and views a 1.3 beta stored are
+  dropped at the store's open. `microblog feeds` still lists a stories
+  node among a service's social feeds.
 
 Host-visible
 - A one-to-one call's media goes the instant the call ends, whatever the

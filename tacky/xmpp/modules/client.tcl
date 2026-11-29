@@ -10,7 +10,7 @@ tacky::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail microblog schedule
+        stickers spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail microblog schedule
         linkmeta meetings
     }
     variable _modules $mods

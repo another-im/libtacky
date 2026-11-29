@@ -325,10 +325,6 @@ proc isArgs {module method} {
         storage/split               { return {} }
         storage/status              { return {} }
         storage/unlock              { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
-        stories/delete              { return [list acc $A id s1] }
-        stories/list                { return [list acc $A jid $P] }
-        stories/mark_viewed         { return [list acc $A jid $P id s1] }
-        stories/publish             { return [list acc $A path $::isDir/story.jpg caption hi expires 60] }
         vcard/clear_name            { return [list acc $A] }
         vcard/fetch                 { return [list acc $A jid $P] }
         vcard/get                   { return [list acc $A] }
@@ -509,7 +505,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 630 answered}
+    } -result {all 626 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

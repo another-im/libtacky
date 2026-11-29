@@ -1200,12 +1200,12 @@ is told once per post and version. `posts` keeps its list reply and takes
 `-after`; the RSM `<set/>` echo is `posts_page`'s (MicroblogPage), so no
 host breaks. A post's xhtml is sanitised to XEP-0071's recommended profile
 both ways, never rendered. deliver_payloads false goes on the community
-feeds `create_feed` makes, not on our PEP microblog. Stories' viewed state
-is a sealed list of ours, https://ns.another.im/stories-viewed/0, merged by union
-(`-merge 1`, the stamp moved past the other's when ours has more) rather
-than last-writer-wins, since a view is never taken back; a reader's story
-lifetime is the publisher node's pubsub#item_expire from its disco#info
-meta-data (the configuration is the owner's to read), a day without it.
+feeds `create_feed` makes, not on our PEP microblog. XEP-0501 stories
+(stories.tcl, with its sealed viewed list https://ns.another.im/stories-viewed/0)
+are out of 1.3.0 and parked for 1.4 (tag park/mls-1.4, one revertible
+commit); microblog's SOCIAL_TYPES keep the stories node type, since
+`feeds` lists a service's social feeds whatever reads them, and the store
+drops module stories' module_state rows at its open.
 
 **History handed to another own device (2026-11-17, since 1.3.0, round
 r13 lane HT13).** Contributed as PR #40 (https://ns.another.im/history-transfer/0,

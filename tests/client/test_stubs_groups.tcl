@@ -4,7 +4,7 @@
 # management, all live since 1.2.0 (XEP-0012 last activity, once here, is
 # asked since 1.1.5: test_content.tcl; XEP-0488: test_muc_token.tcl;
 # XEP-0401: test_register_invite.tcl; XEP-0450: test_omemo_atm.tcl;
-# XEP-0501 stories: test_stories.tcl; XEP-0503 spaces: test_spaces.tcl;
+# XEP-0503 spaces: test_spaces.tcl;
 # XEP-0507 screen sharing: test_calls_category.tcl). Each
 # method is on the wire and answers one error through the ordinary error
 # path; none sends a stanza or advertises a disco feature.
@@ -48,12 +48,12 @@ test stubs-no-reserved-feature-is-advertised \
     } -result {1 {}}
 
 test stubs-the-reserved-modules-are-installed-on-every-account \
-    {stickers, stories and spaces are modules of the account's client, as the schema's modules are} \
+    {stickers and spaces are modules of the account's client, as the schema's modules are; stories (parked for 1.4) is not} \
     {*}$stubs_env -body {
-        lmap mod {stickers stories spaces} {
+        lmap mod {stickers spaces stories} {
             expr {[info commands $::_client.$mod] ne ""}
         }
-    } -result {1 1 1}
+    } -result {1 1 0}
 
 test stubs-a-contacts-last-seen-is-left-unset \
     {a stored contact's roster row carries no last_seen: the field is reserved, not filled} \

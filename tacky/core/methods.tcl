@@ -275,9 +275,6 @@ namespace eval ::tacky::core::wire {
             request_decrypt request_encrypt set_autolock set_device_key
             set_passphrase set_pin split status unlock
         }
-        stories {
-            delete list mark_viewed publish
-        }
         tags {
             active list match order remove select set
         }
@@ -903,10 +900,6 @@ namespace eval ::tacky::core::wire {
         storage/set_device_key {key}
         storage/set_passphrase {passphrase}
         storage/set_pin {pin}
-        stories/delete {acc id}
-        stories/list {acc}
-        stories/mark_viewed {acc id jid}
-        stories/publish {acc path}
         tags/match {id}
         tags/order {ids}
         tags/remove {id}
@@ -1112,7 +1105,6 @@ namespace eval ::tacky::core::wire {
         storage/close_main {cancel bool}
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
-        stories/publish {expires int}
         tags/order {ids list}
         tags/remove {gone bool}
         tags/set {filter dict}
@@ -1706,10 +1698,6 @@ namespace eval ::tacky::core::wire {
         stickers/remove {acc jid}
         stickers/remove_pack {acc jid}
         stickers/send {acc jid jid jid}
-        stories/delete {acc jid}
-        stories/list {acc jid jid jid}
-        stories/mark_viewed {acc jid jid jid}
-        stories/publish {acc jid}
         tags/match {acc jid}
         tune/clear {acc jid}
         tune/get {acc jid jid jid}
