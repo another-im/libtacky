@@ -254,6 +254,8 @@ tacky::type tacky_matrix {
     variable ClaimWait {}
     variable NoClaim {}
     variable ClaimsBy {}
+    # 1 once GatewayKnown ran this session.
+    variable GwSettled 0
     variable PoolLeft 0
     variable PoolOk 1
     # 1 once this session's <resume/> answered; 1 while a <device/> or a
@@ -690,6 +692,7 @@ tacky::type tacky_matrix {
         set PinWarned 0
         set Publishing 0
         set PublishAgain 0
+        set GwSettled 0
         set NodeDue [dict create]
         set ClaimWait [dict create]
         set NoClaim [dict create]
@@ -999,7 +1002,32 @@ tacky::type tacky_matrix {
         }
         # A gateway speaks Matrix: the account's lists are read (InUse).
         $self WantLists
+        $self GatewayKnown
         dict for {chat q} $SendQ { $self Pump $chat }
+    }
+
+    # The account's gateway is known this session (once a session): what
+    # was taken before it was -- a chat at its domain read as one between
+    # XMPP accounts, from our own copies in the archive at a fresh start,
+    # which name no id and no room -- is put right, and the key backup,
+    # which waited for a gateway, starts.
+    method GatewayKnown {} {
+        if {$GwSettled} return
+        set GwSettled 1
+        set ops {}
+        foreach k [$self Keys room/*] {
+            set r [$self Get $k]
+            set jid [dict getdef $r jid ""]
+            if {![dict getdef $r native 0] || $jid eq "" || ![$self IsMatrix $jid]} continue
+            # megolm-0 §5's id for a chat that is the gateway's: no room of
+            # ours. Its row goes (the gateway's <room-info/> names the real
+            # one); sessions and placeholders filed under it stay.
+            lappend ops [$self DelOp $k]
+            if {[dict getdef $JidRoom $jid ""] eq [string range $k 5 end]} { dict unset JidRoom $jid }
+            jlog inform "matrix: $jid is a chat at the account's gateway; the room made for it before the gateway was known is dropped"
+        }
+        if {[llength $ops]} { $store commit $ops }
+        if {[$self Get xsign] ne ""} { catch {$Backup OnOwnKeysReady} }
     }
 
     method ScheduleTick {} {
@@ -3957,7 +3985,10 @@ tacky::type tacky_matrix {
             # none: by its XMPP id).
             set pid [if {$evid ne ""} {string cat $evid} else {string cat [xsearch $stanza -get @id]}]
             if {$pid ne ""} { $self AddPending $room $sid $chat $pid [dict get $b sender_key] }
-            if {$ctx eq "live" || $ctx eq "room"} {
+            # (Not said while a to-device message waits in the inbox for
+            # its sender's keys: the room key is most likely that one, a
+            # moment behind its event, and the row opens in place.)
+            if {($ctx eq "live" || $ctx eq "room") && ![$self KeyCount inbox]} {
                 $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason no_key \
                     -text "The key to this message has not arrived yet."
             }

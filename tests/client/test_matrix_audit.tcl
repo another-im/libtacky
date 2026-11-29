@@ -806,3 +806,19 @@ test matrix-audit2-l4-a-reaction-is-taken-back-only-by-its-sender-or-the-level \
     } -result {👍 👍 {}}
 
 cleanupTests
+
+test matrix-megolm-a-gateway-chat-read-before-the-gateway-was-known-is-put-right \
+    {a room row megolm-0 §5 made for a chat at the gateway's domain before the gateway was known (our own copies in the archive at a fresh start name no id and no room) goes when the gateway is known: the chat is the gateway's again, and a send to it is the gateway's Megolm, never plain (the rig's finding B1)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix Put room/!made-before:mx.example [dict create jid $::mxg::BOBJID native 1 direct 1 \
+            encrypted 0 algorithm "" members {}]
+        c conn fire_disconnect gone
+        c conn fire_ready 0
+        ::mxg::pump
+        set gone [expr {![c matrix Has room/!made-before:mx.example]}]
+        c message send -chat $::mxg::BOBJID -body "to the gateway"
+        ::mxg::pump
+        list $gone [dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] encryption] \
+            [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }]
+    } -result {1 matrix {{to the gateway}}}

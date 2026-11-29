@@ -1177,7 +1177,7 @@ tacky::type tacky_muxvoice {
         lassign $own mymx mydev
         set room [dict get $Calls $jid room_id]
         set c [CallKeyContent $room $mydev [$self SelfKey $jid] A $index $key \
-            [tacky::clock milliseconds] $mymx url]
+            [tacky::clock milliseconds] $mymx std]
         if {[catch {$client matrix SendCallKey [list [list $mxid $dev]] $room $c \
                 [mymethod KeyUnreached $jid $k $index]} err]} {
             jlog warn "muxvoice: $jid: our frame key $index to $k not sent: $err"

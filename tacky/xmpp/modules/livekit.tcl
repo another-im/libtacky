@@ -232,7 +232,7 @@ tacky::type::macro livekit_engine {ns} {
     # legacy media_key beside keys[], member.claimed_device_id), with
     # member.user_id when USER is given (megolm-0 §9), member_id for
     # generation B. B64 the key's encoding: std (unpadded standard base64,
-    # what Element Call writes) or url (megolm-0 §9's b64u).
+    # what Element Call writes and megolm-0 §9 has) or url; both are read.
     proc CallKeyContent {room dev memberId gen index key now {user ""} {b64 std}} {
         set enc [J b64 $key]
         if {$b64 eq "url"} { set enc [string map {+ - / _} [string trimright $enc =]] }

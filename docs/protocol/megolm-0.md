@@ -9,10 +9,10 @@ bytes), `tacky/xmpp/matrix.tcl` (the Matrix JSON, no XMPP), `tacky::olm`
 (Olm, Megolm, SAS and Ed25519 over vodozemac, `ext/olm`). Suites:
 `tests/client/test_megolm_rules.tcl`, `test_megolm.tcl` (two accounts,
 three devices, no gateway), `test_matrix*.tcl` (a gateway that only
-translates). Not yet: the strong rule of §2.1 on a live claim's answer;
-retracting a used one-time key's pool item (§4.1: the pool is counted and
-topped up at each connect); a bound on live keys handed out and never used
-(§4.2: the per-minute rate is kept).
+translates). The device is told of a used pool key only by counting its
+pool at each connect (§4.1: the server retracts what it hands out); live
+keys handed out and never used are bounded by the Olm account, which
+keeps the newest fifty one-time keys.
 
 One protocol for every Megolm chat of an account: a 1:1 chat, a XEP-0045
 room, a MUX channel, a MUX voice call's frame keys, and — when the server
@@ -257,7 +257,8 @@ and the claimer goes on.
 
 The same `<claim/>` as an iq to the device's **full JID**, when the
 claimer knows one: a resource of the account whose device id by §1.2 is
-`DEV` (from presence). The device answers with a
+`DEV` (from presence; by §1.2 only that device's resource has that id, so
+the claim cannot be sent to another device of the account). The device answers with a
 fresh one-time key it makes for that answer and never publishes (at most
 ten a minute per asking bare JID; over that, and while keys of its own
 wait to be published, its fallback key, `fallback='1'`). It answers a claim for
