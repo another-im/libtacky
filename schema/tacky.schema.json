@@ -2690,38 +2690,6 @@
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp on this device, 0 while the message is not stored here."}
       }
     },
-    "SignalDevice": {
-      "doc": "One Signal device of a peer (signal devices). Reserved at 1.2.0; nothing returns it yet.",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "device_id": {"type": "int", "required": true, "doc": "Its Signal device id (1 the primary)."},
-        "registration_id": {"type": "int", "doc": "Its registration id, 0 while unknown."},
-        "session": {"type": "bool", "required": true, "doc": "True when this device has a session with it."}
-      }
-    },
-    "SignalSafetyNumber": {
-      "doc": "A peer's safety number (signal fingerprint). Reserved at 1.2.0; nothing returns it yet.",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "identity": {"type": "string", "required": true, "doc": "The peer's identity key, 33 bytes in hex (05 first)."},
-        "safety_number": {"type": "string", "required": true, "doc": "60 digits, shown as twelve groups of five; the same on both ends."},
-        "verified": {"type": "bool", "required": true, "doc": "The user compared it (signal verify)."}
-      }
-    },
-    "SignalStatus": {
-      "doc": "A Signal link's state (signal status). Reserved at 1.2.0; nothing returns it yet.",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "aci": {"type": "string", "doc": "The account's Signal service id (ACI, a UUID), '' when not linked."},
-        "device_id": {"type": "int", "doc": "This device's Signal device id (2 and up for a linked device), 0 when not linked."},
-        "gateway": {"type": "jid", "doc": "The gateway's JID, '' when none."},
-        "linked": {"type": "bool", "required": true, "doc": "True once the phone provisioned this device and the gateway registered it."},
-        "state": {"type": "string", "required": true, "doc": "`unlinked`, `linking`, `linked` or `lost`, as signal <State> says."}
-      }
-    },
     "Socks5Proxy": {
       "doc": "A XEP-0065 SOCKS5 bytestream proxy (streamhost) on the account's server (jinglefile proxies). Reserved at 0.9.9-alpha6; returned since 1.1.0.",
       "kind": "object",
@@ -13181,100 +13149,6 @@
             "key": {"type": "string"},
             "value": {"type": "string"}
           }
-        }
-      }
-    },
-    "signal": {
-      "doc": "Signal chats through a gateway, end to end on the device (https://ns.another.im/signal-e2e/0, docs/protocol/signal-e2e-0.md): the gateway is a key-less courier that holds a linked device's Signal service credentials and relays envelopes; the device holds the account's identity keys, its pre-keys and every session and will run the Signal Protocol itself (X3DH and the Double Ratchet). WIP since 1.2.0: the design and these API stubs exist, the session layer is to come; every method is not implemented and every method answers \"not implemented: signal <method> (https://ns.another.im/signal-e2e/0; reserved in the API at 1.2.0)\", nothing is sent and https://ns.another.im/signal-e2e/0 is not advertised.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/signal.tcl"],
-      "methods": {
-        "devices": {
-          "kind": "request",
-          "doc": "The Signal devices of a peer this device knows, each with whether a session exists.",
-          "since": "1.2.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The Signal user's JID at the gateway, <service id>@G."}
-          },
-          "reply": "list<SignalDevice>",
-          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal devices (https://ns.another.im/signal-e2e/0; reserved in the API at 1.2.0)\" and sends nothing."
-        },
-        "fingerprint": {
-          "kind": "request",
-          "doc": "The safety number of a peer: the 60 digits both sides compare (libsignal's displayable fingerprint over both identity keys and service ids), and the peer's identity key.",
-          "since": "1.2.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The Signal user's JID at the gateway, <service id>@G."}
-          },
-          "reply": "SignalSafetyNumber",
-          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal fingerprint (https://ns.another.im/signal-e2e/0; reserved in the API at 1.2.0)\" and sends nothing."
-        },
-        "link": {
-          "kind": "request",
-          "doc": "Link this device to the user's Signal account as a new linked device through the gateway G: answers the sgnl://linkdevice URI (the provisioning address and our ephemeral key) for the user's phone to scan as a QR code; signal <State> follows as the phone provisions us.",
-          "since": "1.2.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "gateway": {"type": "jid", "required": true, "doc": "The Signal gateway's JID (disco#info identity gateway/signal with https://ns.another.im/signal-e2e/0)."}
-          },
-          "reply": "string",
-          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal link (https://ns.another.im/signal-e2e/0; reserved in the API at 1.2.0)\" and sends nothing."
-        },
-        "status": {
-          "kind": "request",
-          "doc": "Where the account's Signal link stands: linked or not, through which gateway, as which Signal account and device.",
-          "since": "1.2.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "SignalStatus",
-          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal status (https://ns.another.im/signal-e2e/0; reserved in the API at 1.2.0)\" and sends nothing."
-        },
-        "unlink": {
-          "kind": "request",
-          "doc": "Unlink this device: the gateway removes the linked device from the Signal account; the keys and sessions here are wiped, the rows kept.",
-          "since": "1.2.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "string",
-          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal unlink (https://ns.another.im/signal-e2e/0; reserved in the API at 1.2.0)\" and sends nothing."
-        },
-        "verify": {
-          "kind": "request",
-          "doc": "Record the user's comparison of a peer's safety number (verified, or not any more).",
-          "since": "1.2.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The Signal user's JID at the gateway, <service id>@G."},
-            "verified": {"type": "bool", "required": true, "doc": "1 when the numbers matched, 0 to clear it."}
-          },
-          "reply": "string",
-          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal verify (https://ns.another.im/signal-e2e/0; reserved in the API at 1.2.0)\" and sends nothing."
-        }
-      },
-      "events": {
-        "IdentityChanged": {
-          "doc": "A peer's identity key changed (a reinstall, or someone else): sends to them wait until the user has seen the new safety number (signal verify).",
-          "since": "1.2.0",
-          "dead": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer, <service id>@G."}
-          },
-          "notes": "Reserved in the API at 1.2.0 and not implemented: nothing emits it yet; a host may subscribe to it now."
-        },
-        "State": {
-          "doc": "The account's Signal link changed: `unlinked`, `linking` (the URI shown, the phone not yet answered), `linked`, or `lost` (the gateway or Signal's service removed the device).",
-          "since": "1.2.0",
-          "dead": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "state": {"type": "string", "required": true, "doc": "`unlinked`, `linking`, `linked` or `lost`."}
-          },
-          "notes": "Reserved in the API at 1.2.0 and not implemented: nothing emits it yet; a host may subscribe to it now."
         }
       }
     },

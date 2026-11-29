@@ -76,8 +76,8 @@ test build-matrixrtc-only-over-livekit \
 test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
-        list [catch {::tacky::core::build::has signal} m] $m
-    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, livekit, matrixrtc, openpgp)}}
+        list [catch {::tacky::core::build::has nosuch} m] $m
+    } -result {1 {tacky::core::build: no protocol "nosuch" (one of omemo, olm, otr, mtproto, livekit, matrixrtc, openpgp)}}
 
 # ---- a method of a protocol not built ---------------------------------------
 

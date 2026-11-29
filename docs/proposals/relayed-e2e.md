@@ -4,8 +4,7 @@ Status: **assessment, not started** (2026-11-02, for 1.2.0-beta1). The
 roadmap asks to take the Telegram-specific pieces out of libtacky's secret
 chats into a generic layer that any gateway's end-to-end protocol can use:
 Telegram's secret chats today (`https://ns.another.im/mtproto-e2e/0`, and
-`https://ns.another.im/mtproto-direct/0` between two XMPP devices), Signal next
-(`https://ns.another.im/signal-e2e/0`, design and API stubs in 1.2.0), Matrix
+`https://ns.another.im/mtproto-direct/0` between two XMPP devices), Matrix
 beside them (`https://ns.another.im/matrix-e2e/0`, its own module). This file says
 what is Telegram-specific today, what the generic layer would be, and what
 it costs.
@@ -66,17 +65,16 @@ XMPP. The coupling is everywhere else:
 
 ## What a generic layer would be
 
-Not a wire protocol. The three networks' courier protocols differ in kind
+Not a wire protocol. The networks' courier protocols differ in kind
 -- Telegram's secret chats have one owning device and a DH through the
-gateway; Signal fans out to every device of the peer with pre-key bundles
-and a service queue; Matrix carries room events in `<message>`s for every
+gateway; Matrix carries room events in `<message>`s for every
 device holding the room key -- and each is best specified against its
-network (mtproto-e2e-0, signal-e2e-0, matrix-e2e-0). What is common is on
+network (mtproto-e2e-0, matrix-e2e-0). What is common is on
 the device, and that is the layer:
 
 - `tacky_relayed` (a client module, or a snit type each network's module
   delegates to), owning: the secret chat rows and their kind (one kind,
-  `relayed`, with `network` `mtproto|signal|…`, or keep the per-network
+  `relayed`, with `network` `mtproto|matrix|…`, or keep the per-network
   kinds behind one predicate `client privateChat` already is); the
   per-chat outbound queue with one in flight, a held head and the retry
   triggers (presence, sign-in, the minute's tick); the inbound rule (the
@@ -98,8 +96,8 @@ the device, and that is the layer:
   reference a network-defined blob beside the key, iv and source url; a
   migration that copies `mtproto_chat`/`mtproto_file` across.
 - The wire: keep `mtproto *` and its ChatEntry fields as they are (a host
-  may speak them), and give new networks their own module over the layer
-  (`signal *` is reserved that way already). A generic `relayed *` module
+  may speak them), and give new networks their own module over the layer.
+  A generic `relayed *` module
   and `relayed_*` fields could come later, with the old names as
   aliases for one release.
 
@@ -118,8 +116,6 @@ the device, and that is the layer:
 
 About four to five days, more than the one day the brief allows, and it
 moves code every 1.2 lane's merge touches (message.tcl, chatlist.tcl,
-file.tcl), so it is **not started**. The right time is when the Signal
-module gets its implementation: that is the second user of the layer and
-shows which seams are real. Until then the Signal design keeps to the same
-rules (iq only, result after commit, rows of its own, the exclusions), so
-the layer can take both.
+file.tcl), so it is **not started**. The right time is when another
+gateway's end-to-end module is written: that is the next user of the layer
+and shows which seams are real.

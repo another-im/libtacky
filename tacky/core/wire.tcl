@@ -271,9 +271,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         tag_match   {}
         space       {rooms list subnodes list}
         socks5_proxy {port int}
-        signal_status {linked bool device_id int}
-        signal_device {device_id int registration_id int session bool}
-        signal_safety_number {verified bool}
         receipt     {settled int}
         mam_prefs   {always list never list}
         microblog_post {published int updated int links list categories list enclosures list verified bool lat double lon double}
@@ -491,9 +488,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux/<SubscriptionsChanged> {dict {subscriptions {list mux_subscription}}}
         jinglefile/proxies      {list socks5_proxy}
         jinglefile/transports   list
-        signal/status           signal_status
-        signal/devices          {list signal_device}
-        signal/fingerprint      signal_safety_number
         pubsub/subscribe        {dict {}}
         pubsub/subscriptions    {list {dict {}}}
         pubsub/items            {dict {items {list {dict {}}}}}

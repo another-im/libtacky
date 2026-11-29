@@ -59,6 +59,12 @@ Removed (breaking)
   stories-viewed-0.md. The kept stories and views a 1.3 beta stored are
   dropped at the store's open. `microblog feeds` still lists a stories
   node among a service's social feeds.
+- The `signal` module, a stub since 1.2.0 whose six methods (`devices`,
+  `fingerprint`, `link`, `status`, `unlink`, `verify`) only answered "not
+  implemented", is gone with its events `<IdentityChanged>` and `<State>`,
+  the types SignalDevice, SignalSafetyNumber and SignalStatus, and its
+  design document (`https://ns.another.im/signal-e2e/0`, never
+  advertised). It is not parked.
 
 Host-visible
 - A one-to-one call's media goes the instant the call ends, whatever the

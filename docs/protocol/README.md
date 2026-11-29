@@ -84,7 +84,6 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/matrix-e2e/0` | Matrix end-to-end encryption through a gateway: device registration and keys by iq, the gateway's per-device queue (to-device, device-list changes, key counts), Megolm room events on messages, redactions, 1:1 calls as the Matrix VoIP events (the gateway advertising `https://ns.another.im/matrix-e2e/0#calls`); the account's cross-signing seeds (and, since 1.3.0, the key backup's key) sealed on `https://ns.another.im/matrix-secrets/0`, verified users on `https://ns.another.im/matrix-verified/0`; since 1.3.0 the account's Megolm sessions in the homeserver's key backup through `<backup/>` iqs | Implemented (the device side; key backup WIP) | v1.2.0 | [matrix-e2e-0.md](matrix-e2e-0.md) |
 | `https://ns.another.im/mux-megolm/0` | A MUX channel that was a Matrix room on the account's own gateway (1.3 betas) | Removed in 1.3.0 (megolm/0 replaces it) | v1.3.0-rc7 | - |
 | `https://ns.another.im/matrix-rtc/0` | MatrixRTC calls through a Matrix gateway (MSC4143, generations A and B): membership, slot and ring events of a room sent by iq (state keys checked, sticky and delayed events, the delayed leave as a dead man's switch) and forwarded on messages, the room's call state read by iq, the gateway's foci, OpenID tokens for lk-jwt-service and MSC4195 tokens; media keys ride matrix-e2e:0's Olm to-device | Implemented (the device side, WIP) | v1.3.0 | [matrix-rtc-0.md](matrix-rtc-0.md) |
-| `https://ns.another.im/signal-e2e/0` | Signal chats relayed by a gateway, the Signal Protocol on the device: linking as a Signal linked device, pre-key bundles, envelopes and sends iq by iq, the gateway a key-less courier | Reserved (design + API stubs; the session layer to come; WIP) | v1.2.0 | [signal-e2e-0.md](signal-e2e-0.md) |
 
 ## Presence, services and files
 
@@ -182,7 +181,6 @@ workspace; libtacky's names:
 | `urn:tacky:schedule:0` | `https://ns.another.im/schedule/0` |
 | `urn:tacky:sealed:1` | `https://ns.another.im/sealed/1` |
 | `urn:tacky:service:0` | `https://ns.another.im/service/0` |
-| `urn:tacky:signal-e2e:0` | `https://ns.another.im/signal-e2e/0` |
 | `urn:tacky:silent:0` | `https://ns.another.im/silent/0` |
 | `urn:tacky:spans:0` | `https://ns.another.im/spans/0` |
 | `urn:tacky:storage:0` | `https://ns.another.im/storage/0` |
