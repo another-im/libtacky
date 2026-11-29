@@ -73,6 +73,9 @@ namespace eval ::test::sync_store_int {
         variable PEER
         variable TIMEOUT
         server_tacky
+        # A bucket sealed by a device of an earlier case (gone, never to seal
+        # it again for A) holds A's changes back this long only.
+        set ::tacky_sync::UNREAD_GRACE_MS 3000
         tacky account add -acc $ME -password pinsyncpass -domain $HOST -username pinsync
         tacky account add -acc $PEER -password pinpeerpass -domain $HOST -username pinpeer
         tacky account enable -acc $ME
@@ -94,6 +97,7 @@ namespace eval ::test::sync_store_int {
         if {$B ne ""} { catch {$B destroy} }
         set B ""
         server_tacky_destroy
+        set ::tacky_sync::UNREAD_GRACE_MS 120000
     }
 
     proc A {} { tacky client $::test::sync_store_int::ME }
@@ -215,6 +219,10 @@ test sync-int-the-move-takes-old-nodes-and-deletes-them {a sealed draft on the 1
         jlog configure -logproc $savedLog
         if {$code} {
             return [list timeout [$a sync status] [$a sync quiet] \
+                [set [$a sync info vars UnreadBids]] [set [$a sync info vars Dirty]] \
+                [set [$a sync info vars InFlight]] [set [$a sync info vars HeadUnread]] \
+                A=[$a omemo device_id] B=[$::test::sync_store_int::B omemo device_id] \
+                Brec=[$::test::sync_store_int::B pte_seal RecipientIds] Arec=[$a pte_seal RecipientIds] \
                 [lsearch -all -inline -regexp $::ssi_log {sync|pte_seal}]]
         }
         set ::ssi_left {}

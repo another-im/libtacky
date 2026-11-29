@@ -93,6 +93,13 @@ tacky::type tacky_sync {
     # head not at all until they open (a re-read when our devices change).
     variable UnreadBids {}
     variable HeadUnread 0
+    # When each was found unreadable (ms; "head" for the head). Past
+    # UNREAD_GRACE_MS it holds nothing back any more: the device that sealed
+    # it had that long to seal it again for us, and every device keeps its
+    # own entries, so a bucket gone up over one lacking them is put right
+    # by that device's merge when it is back (section 4 of the spec).
+    variable UnreadSince {}
+    variable GraceToken ""
     variable RereadWanted 0
     variable PublishToken ""
     variable MergeToken ""
@@ -121,7 +128,7 @@ tacky::type tacky_sync {
     }
 
     destructor {
-        foreach t [list $PublishToken $MergeToken $HeadToken] { tacky::clock after cancel $t }
+        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken] { tacky::clock after cancel $t }
         catch {$client pubsub unhandler $NODE}
         catch {$client bus unsubscribe $self}
     }
@@ -368,6 +375,9 @@ tacky::type tacky_sync {
         set Fetching {}
         set UnreadBids {}
         set HeadUnread 0
+        set UnreadSince {}
+        tacky::clock after cancel $GraceToken
+        set GraceToken ""
         set RereadWanted 0
         set InFlight {}
         if {![catch {$client anonymous} anon] && $anon} { set State local; return }
@@ -401,6 +411,8 @@ tacky::type tacky_sync {
         set PublishToken ""
         set MergeToken ""
         set HeadToken ""
+        tacky::clock after cancel $GraceToken
+        set GraceToken ""
     }
 
     # An identity made after the read: the store can be sealed now.
@@ -467,15 +479,20 @@ tacky::type tacky_sync {
                 }
             }
         } else {
+            set sawHead 0
             xsearch $stanza pubsub items item -script itemNode {
                 if {[xsearch $itemNode -get @id] ne "head"} continue
+                set sawHead 1
                 if {[catch {ParseHead [$self Open $itemNode]} remote opts]} {
                     $self Unopened $opts $remote "the store's head"
                     set remote {}
                 }
             }
         }
-        if {$HeadUnread} {
+        # A node there with no head (its writer stopped between a bucket and
+        # the head): no head to go by either.
+        set headless [expr {[xsearch $stanza -get @type] ne "error" && !$sawHead}]
+        if {$HeadUnread || $headless} {
             # No head to go by: every bucket of the node, at once.
             set Fetching [list *]
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
@@ -505,6 +522,7 @@ tacky::type tacky_sync {
     method Unopened {opts why what {bid head}} {
         if {[lindex [dict getdef $opts -errorcode {}] 1] in {UNREADABLE UNVERIFIED}} {
             if {$bid eq "head"} { set HeadUnread 1 } else { dict set UnreadBids $bid 1 }
+            if {![dict exists $UnreadSince $bid]} { dict set UnreadSince $bid [tacky::clock milliseconds] }
             jlog debug "sync: $what is not readable here yet: $why"
         } else {
             jlog inform "sync: $what was refused: $why"
@@ -543,9 +561,18 @@ tacky::type tacky_sync {
         if {![IsBid $bid]} return
         if {[catch {$self Open $itemNode} xml opts]} {
             $self Unopened $opts $xml "bucket $bid" $bid
+            if {[dict exists $UnreadBids $bid]} {
+                set signer ""
+                catch {
+                    set enc [::xmpp::client::pte::find $itemNode]
+                    set signer [xsearch [dict get [::xmpp::client::pte::unwrap $enc] inner] sig -get @by]
+                }
+                dict set UnreadBids $bid $signer
+            }
             return
         }
         dict unset UnreadBids $bid
+        dict unset UnreadSince $bid
         if {[catch {ParseBucket $xml $bid} remote]} {
             jlog inform "sync: bucket $bid was not read: $remote"
             return
@@ -637,6 +664,7 @@ tacky::type tacky_sync {
                 }
                 set headSeen 1
                 set HeadUnread 0
+                dict unset UnreadSince head
                 if {[$self MergeHead $remote]} { $self ScheduleHead }
                 # A bucket the head names that no event brought.
                 set want {}
@@ -837,12 +865,47 @@ tacky::type tacky_sync {
         set MergeToken ""
         if {$State ne "ready"} return
         set any 0
+        $self ForgetGoneSigners
         foreach bid [lsort [dict keys $Dirty]] {
             if {[dict exists $InFlight $bid] || [dict exists $UnreadBids $bid]} continue
             $self PublishBucket $bid
             set any 1
         }
         if {!$any && $HeadDirty && ![dict size $InFlight]} { $self PublishHead }
+    }
+
+    # A bucket not readable here whose signer is no device of ours any more
+    # (gone from our device list: nobody is left to seal it again for us)
+    # no longer holds our changes back: they go up over it, and what only
+    # that device knew is lost, as the mute list's rule has it.
+    method ForgetGoneSigners {} {
+        # Past the grace, nothing unreadable holds this device back.
+        set now [tacky::clock milliseconds]
+        set next ""
+        dict for {bid since} $UnreadSince {
+            set left [expr {$since + $::tacky_sync::UNREAD_GRACE_MS - $now}]
+            if {$left <= 0} {
+                if {$bid eq "head"} { set HeadUnread 0 } else { dict unset UnreadBids $bid }
+                dict unset UnreadSince $bid
+                jlog inform "sync: $bid is still not readable here; this device's entries go up over it"
+            } elseif {$next eq "" || $left < $next} {
+                set next $left
+            }
+        }
+        if {$next ne "" && $GraceToken eq "" && [dict size $Dirty]} {
+            set GraceToken [tacky::clock after $next [mymethod OnGrace]]
+        }
+        if {![dict size $UnreadBids] || [catch {$client omemo handle} h] || $h eq ""} return
+        dict for {bid signer} $UnreadBids {
+            if {$signer eq "" || ![string is entier -strict $signer] || [$h mayBeOwn $signer]} continue
+            jlog inform "sync: bucket $bid was sealed by a device of ours no longer listed ($signer) and is not readable here; this device's entries go up over it"
+            dict unset UnreadBids $bid
+        }
+    }
+
+    method OnGrace {} {
+        set GraceToken ""
+        $self Flush
     }
 
     method PublishBucket {bid} {
@@ -980,5 +1043,8 @@ namespace eval ::tacky_sync {
     # random wait {least most} before a merged bucket or head goes up. A
     # test sets them short.
     variable PUBLISH_MS 500
+    # How long an item of the node this device cannot open holds its
+    # changes back (ForgetGoneSigners).
+    variable UNREAD_GRACE_MS 120000
     variable MERGE_JITTER_MS {200 2000}
 }

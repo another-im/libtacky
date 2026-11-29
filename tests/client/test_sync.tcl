@@ -352,6 +352,29 @@ test sync-misfiled-entry-is-ignored {an entry inside a bucket its hash does not 
         dict get [$::_client sync get -ns shared -key x] exists
     } -result 0
 
+test sync-unreadable-bucket-holds-back-for-the-grace-only {a bucket on the node sealed to another device alone is not published over at once; past the grace this device's entries go up over it} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared held]
+        set to777 [list [list 777 [dict get $o pub]]]
+        set xml [sync_bucket_xml $bid [list [list shared other x 5 777 0]]]
+        ::drafts_srv put $acc $NS_SYNC $bid [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
+            [::xmpp::client::pte_seal::seal [list $NS_SYNC $bid] 6 $xml $to777 [dict get $o h] https://ns.another.im/sealed/1]]
+        set saved $::tacky_sync::UNREAD_GRACE_MS
+        set ::tacky_sync::UNREAD_GRACE_MS 500
+        $::_client conn fire_ready 0
+        sync_settle
+        $::_client sync set -ns shared -key held -value mine
+        sync_settle
+        set before [expr {"held" in [lmap e [sync_entries [sync_open $bid $o]] {lindex $e 1}]}]
+        after 700
+        sync_settle
+        set ::tacky_sync::UNREAD_GRACE_MS $saved
+        set after [lmap e [sync_entries [sync_open $bid $o]] {lindex $e 1}]
+        list $before $after
+    } -result {0 held}
+
 test sync-no-identity-stays-local {without an OMEMO identity the store keeps its entries and publishes nothing} \
     {*}$sync_env -body {
         $::_client sync set -ns shared -key k -value v

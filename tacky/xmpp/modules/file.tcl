@@ -2877,7 +2877,7 @@ tacky::type tacky_file {
             return
         }
         if {$serviceJid eq ""} {
-            $self Terminal $id failed [expr {$ProbeError ne """"
+            $self Terminal $id failed [expr {$ProbeError ne ""
                 ? "upload service discovery failed: $ProbeError"
                 : "no upload service advertised by server"}]
             return
