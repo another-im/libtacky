@@ -1,7 +1,6 @@
 # The social, media and call protocols skeletoned in 1.1.6 (area E): XEP-0277
 # Microblogging's Atom procs (its protocol implemented since 1.2.0, in
-# test_microblog), XEP-0501 Pubsub Stories (over XEP-0472),
-# XEP-0491 WebXDC, XEP-0507 Jingle Content Category, XEP-0298 Coin and
+# test_microblog), XEP-0491 WebXDC, XEP-0507 Jingle Content Category, XEP-0298 Coin and
 # XEP-0483 HTTP Online Meetings (WebXDC, content category, Coin and meetings
 # are live since 1.2.0: test_webxdc.tcl, test_calls_category.tcl,
 # test_calls_coin.tcl, test_meetings.tcl; their wire forms still read here). Their wire methods answer the reserved
@@ -78,7 +77,7 @@ test stubs-social-replies-and-events-are-typed-on-the-wire \
     } -result {1 1 1 1 1 1}
 
 test stubs-social-nothing-of-the-area-is-advertised \
-    {our caps name none of WebXDC, content category or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 and XEP-0298's urn:xmpp:coin:1 are advertised since 1.2.0, and microblog, the social feed and stories are implemented since 1.2.0, test_microblog's and test_stories'): a peer is told nothing we do not do} \
+    {our caps name none of WebXDC, content category or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 and XEP-0298's urn:xmpp:coin:1 are advertised since 1.2.0, and microblog and the social feed are implemented since 1.2.0, test_microblog's; XEP-0501 stories, live in 1.2, are parked for 1.4 since 1.3.0): a peer is told nothing we do not do} \
     {*}$ssEnv -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
@@ -395,36 +394,6 @@ test microblog-a-comments-nodes-feed-names-its-post \
         set f2 [microblog::parse_feed [ss_wire [microblog::feed_node $f1]]]
         list [expr {$f1 eq $f2}] [dict get $f1 title] [dict get [microblog::parse_item_uri [dict get $f1 start href]] item]
     } -result {1 {Comments to a post} 1cb57d9c-1c46-11dd-838c-001143d5d5db}
-
-# ---------------------------------------------------------------------------
-# XEP-0501 Pubsub Stories (0.2.0) over XEP-0472 (0.2.1)
-# ---------------------------------------------------------------------------
-
-test stories-a-story-is-an-entry-with-one-enclosure \
-    {XEP-0501's attached picture as a story's entry: url, type and caption read, written and read again; an entry without exactly one enclosure is no story} \
-    -body {
-        set link [ss_xml {<link xmlns='http://www.w3.org/2005/Atom' rel='enclosure' href='https://capulet.lit/upload/romeo-story.jpg' type='image/jpeg' title='Stories 03-02-1597'/>}]
-        set entry [j entry -ns http://www.w3.org/2005/Atom {
-            j title -body {Stories 03-02-1597}
-            j #as-is $link
-            j published -body 2025-02-03T10:00:00Z
-        }]
-        set s1 [stories::parse_entry [ss_wire $entry]]
-        set s2 [stories::parse_entry [ss_wire [stories::entry_node $s1]]]
-        set none [stories::parse_entry [mb_entry $::mbRich]]
-        set two [stories::parse_entry [ss_wire [j entry -ns http://www.w3.org/2005/Atom {
-            j #as-is $link
-            j #as-is $link
-        }]]]
-        list [dict get $s1 url] [dict get $s1 mime] [dict get $s1 caption] \
-            [expr {$s1 eq $s2}] $none $two
-    } -result {https://capulet.lit/upload/romeo-story.jpg image/jpeg {Stories 03-02-1597} 1 {} {}}
-
-test stories-the-node-is-configured-as-the-xep-says \
-    {pubsub#type the stories namespace, access model presence, a day's item_expire unless told otherwise} \
-    -body {
-        list [stories::node_config] [dict get [stories::node_config 3600] pubsub#item_expire]
-    } -result {{pubsub#type urn:xmpp:pubsub-social-feed:stories:0 pubsub#access_model presence pubsub#item_expire 86400} 3600}
 
 # ---------------------------------------------------------------------------
 # XEP-0491 WebXDC (0.1.4)

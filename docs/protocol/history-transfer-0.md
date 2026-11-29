@@ -128,9 +128,8 @@ chat on the sender (OTR, MTProto), that are not a run or a placeholder of
 unreadable messages, a notice, a call, or a send still waiting or failed.
 A retracted or moderated row goes as its tombstone, and an ephemeral row
 whose end has not come goes with its end (`eph_expires`), as the backup
-has them; one whose end has passed is left out. `mls` rows are written by a
-build that carries MLS for rooms (mls-0.md); a receiver keeps them
-whatever it carries (§3.5).
+has them; one whose end has passed is left out. `mls` rows are those a
+1.3 beta stored (MLS is not in 1.3.0); a receiver keeps them (§3.5).
 
 A part's plaintext is a sequence of records, each the decimal byte length,
 a line feed, and that many bytes of UTF-8: the XEP-0227 archive element the
@@ -211,8 +210,8 @@ ends the transfer (`bad_part`).
 
 Each record becomes a row (`backup.tcl:RowFromResult`) and is kept by
 `messagestore adoptTransferred` unless: its `encryption` is not `omemo`
-or `mls` (the same allow-list; an `mls` row is kept in any build, MLS
-or not: it is plaintext another device of ours read, mls-0.md); its chat is a secret chat here; the user deleted it here; or
+or `mls` (the same allow-list; an `mls` row is plaintext another device
+of ours read under a 1.3 beta); its chat is a secret chat here; the user deleted it here; or
 it is here already (`IsDuplicate`). A kept row is the other device's
 word, not this device's own reading: its `sender_fp` is cleared (no trust
 is read from it) and it is marked with the sending device's id

@@ -102,7 +102,7 @@ tests/client and tests/http; `run.tcl http` runs that directory, `run.tcl
 http/test_x.tcl` one suite, and the suites never call `cleanupTests`,
 which would zero the counts the runner reads.
 Tacky's own transfers
-(file.tcl, the directory) use it through the
+(file.tcl) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
 `http` module: `http upload` (a file or bytes, PUT or POST), `http
 download` (to a file or into the answer, with a size cap), `http request`
@@ -181,10 +181,7 @@ is unset or "1"; at "0" the row fails with `<Status>` `-direct` 1/0 and
 DirectOffer); a file over the known limit is not tried. And since 1.2.9
 `file_never_plain` (unset = on) encrypts every upload (XEP-0454) in chats
 without OMEMO too, the aesgcm:// url in the clear with no thumbnail, hash
-or source beside it (BuildMessageStanza; UploadEncrypt). A room or MUX
-channel MLS seals uploads encrypted whatever it says (MlsFiles, since
-1.3.0), the share built as for an OMEMO 2 envelope (`sealed_share`:
-XEP-0447 with its XEP-0448 key, the thumbnail) and sealed whole. A direct file (jinglefile.tcl) tries the data channel, then
+or source beside it (BuildMessageStanza; UploadEncrypt). A direct file (jinglefile.tcl) tries the data channel, then
 SOCKS5 (XEP-0260 over XEP-0065, s5b.tcl: plain Tcl sockets, a listener only
 on the address of the route to the server and only while a session wants
 it, none with `file_transfer_p2p` "0"), then IBB, each failure a
@@ -222,13 +219,6 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   needs `tacky::core`'s XML and `tacky::crypto`'s randomness): XEP-0420's
   envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
   vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
-  `tacky/xmpp/chatmail/` is likewise free of any session or store:
-  `tacky::xmpp::chatmail` (Delta Chat's MIME, Autocrypt peer state as a
-  dict, SecureJoin codes and steps, groups, `decrypt` with the signer
-  rules) and `tacky::xmpp::chatmail::ox` (XEP-0374 and XEP-0027 on keys and
-  bytes); the ox and chatmail modules hold them to the account's key, a
-  gateway's companion uses them with its own (tests/tcl/test_chatmail_package.tcl
-  loads them in a bare tackyd).
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
@@ -483,14 +473,7 @@ notice), the mtproto and matrixrtc modules are not installed (as mtproto in
 the browser worker: no `https://ns.another.im/matrix-rtc/0` in caps, and groupcall's
 `start` and `join` on a Matrix chat answer `{TACKY NOT_BUILT matrixrtc}`,
 groupcall.tcl `RtcNotBuilt`, instead of making a Muji call there;
-`test_matrixrtc_off.tcl`). OpenPGP (`WITH_OPENPGP=0`, since 1.3.0) is a
-feature of tacky-crypto, not a binding, so its ensemble is there in every
-build and `openpgp available` says 0: the ox and chatmail modules stay,
-advertise neither `https://ns.another.im/mail/0` nor the key list's `+notify`, keep a
-mail as the `unreadable:urn:xmpp:openpgp:0` notice, and answer `{TACKY
-NOT_BUILT openpgp}` to each verb that needs a key (ox `ensure`, `backup`,
-`restore`; chatmail `invite`, `join` and the group verbs), while `status`
-and the other reads answer with `built` 0. The rig's `device-nortc` profile
+`test_matrixrtc_off.tcl`). The rig's `device-nortc` profile
 (design §7) is the server lane's.
 The schema is the same in every build. Soft dependency: the sealed PEP
 lists (pte_seal: the chat list, tags, drafts, Matrix's secrets) are signed
@@ -832,9 +815,8 @@ ones (messagestore inboundServerIds), once per message and never behind
 the last (RoomMarked, memory only), and only while `send_chat_markers` is
 not "0". It goes at once like a 1:1 marker (f5154e17: a host's read is
 never held for a sync). Gateways' rooms get it too, as their contacts get
-1:1 markers: a Telegram gateway (Telegram's read history), a Matrix
-gateway (m.read) and the domain's mail gateway (an MDN where the sender
-asked) each take a room's `displayed` as the user's read on their network
+1:1 markers: a Telegram gateway (Telegram's read history) and a Matrix
+gateway (m.read) each take a room's `displayed` as the user's read on their network
 and mark their rooms' messages markable, so it is no junk there.
 A room's private chat is a 1:1 chat (its marker type chat, to the
 occupant); our own marker reflected by the room makes no reader
@@ -1203,12 +1185,12 @@ is told once per post and version. `posts` keeps its list reply and takes
 `-after`; the RSM `<set/>` echo is `posts_page`'s (MicroblogPage), so no
 host breaks. A post's xhtml is sanitised to XEP-0071's recommended profile
 both ways, never rendered. deliver_payloads false goes on the community
-feeds `create_feed` makes, not on our PEP microblog. Stories' viewed state
-is a sealed list of ours, https://ns.another.im/stories-viewed/0, merged by union
-(`-merge 1`, the stamp moved past the other's when ours has more) rather
-than last-writer-wins, since a view is never taken back; a reader's story
-lifetime is the publisher node's pubsub#item_expire from its disco#info
-meta-data (the configuration is the owner's to read), a day without it.
+feeds `create_feed` makes, not on our PEP microblog. XEP-0501 stories
+(stories.tcl, with its sealed viewed list https://ns.another.im/stories-viewed/0)
+are out of 1.3.0 and parked for 1.4 (tag park/mls-1.4, one revertible
+commit); microblog's SOCIAL_TYPES keep the stories node type, since
+`feeds` lists a service's social feeds whatever reads them, and the store
+drops module stories' module_state rows at its open.
 
 **History handed to another own device (2026-11-17, since 1.3.0, round
 r13 lane HT13).** Contributed as PR #40 (https://ns.another.im/history-transfer/0,
@@ -1235,8 +1217,8 @@ session. Still `:0`: none of the PR's wire ever shipped.
 Lane TR closed the review's L1: the read mark after a transfer moves up to
 the newest kept row but never past a message this device received itself
 and has not read (`messagestore markTransferredRead`, not `markOwnRead`).
-The allow-list names `mls` beside `omemo` (design 1.3 §2.4), a value that
-occurs only in a build with MLS for rooms.
+The allow-list names `mls` beside `omemo` (design 1.3 §2.4), a value only
+rows a 1.3 beta stored carry (MLS is not in 1.3.0).
 
 **Messages asked of a verified own device (2026-11-17, since 1.3.0, round
 r13 lane RL).** Contributed by asxpi (feat/history-relay 3002b52:
@@ -1545,13 +1527,17 @@ file fingerprint), `tacky/xmpp/mtproto.tcl` (`tacky::xmpp::mtproto`: TL
 layer 144, peers from 73, sequence numbers with Resend, re-keying, TTL;
 no XMPP, its state a dict the caller stores; the emojiSecret table is
 there) and `tacky/xmpp/modules/mtproto.tcl`, the chat: the wire is
-`https://ns.another.im/mtproto-e2e/0` (docs/protocol/mtproto-e2e-0.md), iqs between
+`https://ns.another.im/mtproto/1` (docs/protocol/mtproto-1.md over
+-0.md's iqs), iqs between
 the owning device's full JID and the gateway, so nothing reaches an archive,
-a carbon or an offline store; a chat's JID is `<peer>@D/e2e-<id>`, its row
+a carbon or an offline store; a chat's JID is a bare JID of its own at the
+gateway, `<peer>+e2e-<id>@D` (version 0's `<peer>@D/e2e-<id>` renamed once
+at the store's open, storage.tcl MigrateMtprotoJids), so a push, a
+notification, a read state and a block are the chat's by bare JID; its row
 `kind mtproto`. `client privateChat JID` names the module that keeps a
 private chat (`otr`, `mtproto` or ""): message.tcl, chatlist, author,
 chatsync, notify and backup ask it instead of `otr isSecretChat`, and
-mtproto answers for every `e2e-` JID of a transport's user (`Claims`), a
+mtproto answers for every `+e2e-` JID of a transport's user (`Claims`), a
 chat another device owns too, so nothing is ever sent to one in clear. The
 engine's state, the module's bookkeeping (gateway seq, pending sends, each
 message's date and TTL) are one blob in `mtproto_chat`, file keys in
@@ -1565,6 +1551,10 @@ Browser build: no module (its store is lost on a reload, and with it a
 chat's key and counters). `tests/client/test_mtproto.tcl` runs two real
 engines through a fake gateway; `tests/integration/test_mtproto_gateway.tcl`
 runs one on the rig against a component whose Telegram user is the engine.
+The direct mode (secret chats between two XMPP devices, mtproto-direct/0,
+1.2.0 to 1.3.0-rc7) is parked to 1.4 (tag park/mls-1.4; the user,
+2026-11-29): no handler, no caps feature; a stored chat of it loads ended,
+reason `parked` (LoadChats).
 
 **Silent and scheduled messages (2026-10-26, for 1.1.4).** The user: "tell
 my friend at night ... so I'll send silently" and "set to send after 8
@@ -1804,63 +1794,46 @@ whose gateway answers `<backup/>` feature-not-implemented unless a suite
 turns `::mxg::BackupOn` on; `tests/integration/test_matrix_key_backup.tcl`
 on the rigs.
 
-**MLS for rooms (2026-11-17, since 1.3.0, experimental, WIP).** asxpi's
-`feat/mls` (tacky-mls over OpenMLS, ext/mls, mls.tcl; PR #43) rebased onto
-integ/1.3 and brought to /data/another-im/mls-relay-transfer-design-1.3.md
-§4 (lane ML of r13). Decided: **`WITH_MLS` off by default**, the one
-protocol knob that is, native and Android builds only (wasm, iOS and
-Windows have no rules yet; a build without it answers `available` 0 and
-`enable` not_available, and leaves `<mls/>` stanzas as they came, the
-fallback line marked unreadable). **Trust-bound adds**: a device is in a
-room's group exactly when OMEMO would encrypt to it (`omemo Usable`), its
-credential checking under the pinned OMEMO identity; MLS asks the user
-nothing new and has no fingerprints of its own. **Whoever speaks next**
-reconciles the group before sealing (members x key packages x trust x
-markers), so removal needs no admin and no timer; **markers, not external
-commits**: `hello`, `rejoin` and `leave` are bodyless groupchat messages
-the next speaker acts on, because an external commit needs a GroupInfo
-published in the room, which shows the ratchet tree to everyone there.
-**No split rooms**: `enable` is refused while a member has no device that
-could be added, and no OMEMO copy is made beside MLS. **Caps**: 32 adds a
-commit, 128 devices a group (`full`), a daily empty commit per device
-(weekly over 50). One commit removes and adds (OpenMLS 0.9's commit
-builder; 0.6, the fork's, had no mixed inline commit and an hpke-rs the
-audit refuses). The envelope is XEP-0420's, through tacky::xmpp::sce,
-and a reader checks its `<from/>`, the credential's JID and the room's
-real JID for the occupant (omemo RoomSender) agree. Rows: `encryption`
-`mls` (message.tcl's OpenedBy), `sender_fp` the OMEMO fingerprint,
-`untrusted_sender` by messagestore's rule for omemo and matrix. Our own
-sent rows in an MLS room carry no `mls` (encryption ""): a room MLS is on
-for is never OMEMO-sealed too, so message.tcl's OutgoingEncMode answers ""
-and builds it in the clear for mls.tcl to seal at the write; marking own
-rows needs an encMode `mls` through the send paths (ML-4, still Missing).
-The replay list keys a message by (group, epoch, SHA-256 of the MLS
-ciphertext), not by its generation, which OpenMLS does not expose for a
-processed application message; a server cannot make a second ciphertext
-of one message, so the hash is the stricter key (ML-2, mls-0.md). Tests:
-`tests/client/test_mls_rooms.tcl` (constraint `mls`, the peers raw
-`tacky::mls::call` devices bound to drafts_harness identities; Roster,
-Packages and Private are the seams), `ext/mls/tests/test_mls.tcl`,
-`tacky-mls/tests/group.rs`; the rig suite `tests/integration/test_mls.tcl`.
-**Who may send a welcome (r13 review H1)**: a welcome is taken only for a
-room the client is in, for that room's group (tacky-mls `join` refuses
-another before anything changes; `welcome_sender` looks without using up a
-key package, by putting the store back), from the account whose device
-signed its GroupInfo, a member of the room, and only when asked: no group
-yet, our own first commit unapplied, or a `rejoin` we said within 2 min,
-the welcome for a later epoch from a leaf of our group, or one whose group
-(tacky-mls `welcome_members`) holds a leaf of ours besides our own at the
-same leaf index (a fresh group of another device's puts its maker at 0). A
-welcome whose signer's OMEMO key is not here waits for the fetch
-(SignerWait, LeafPinned) and holds Unawaited/Uncontested meanwhile.
-Hellos and rejoins are cleared by any applied commit and by a welcome
-taken (interop mls-5..8 stale hellos, lane M0). A device off its JID's
-OMEMO device list as held here (`Gone`) is judged on that list read again
-(`mls Reread`, once in LIST_REREAD_MS a device; PinThen for rooms, Verdict
-`unpinned` meanwhile for channels): a non-contact's list gets no +notify
-and may predate a device another member added (lane MH). A `rejoin` follows
-only a message that does not open from an occupant the room names whose
-JID is one of the group's leaves (a stated epoch alone is unauthenticated).
+**MLS (removed in 1.3.0, parked for 1.4).** MLS for rooms (mls/0) and MUX
+channels (mls/1), tacky-mls over OpenMLS, came with 1.3.0-beta and was
+removed before the final by the owner's ruling of 2026-11-29: the tag
+`park/mls-1.4` (develop 09a7f683) holds it whole, and the removal is one
+commit (code, build, tests) plus one for the docs, so 1.4 brings it back
+with `git revert`. `TACKY_PROTOCOL_MLS` (0x40) stays reserved and is never
+reused. `WITH_MLS=0` is still accepted, `WITH_MLS=1` stops the build. What
+a 1.3 beta stored is mapped: `encryption` `mls` rows stay readable (the
+transfer and relay allow-lists keep the value); an `mls` row still pending
+fails `encrypt` rather than going in the clear; the module's module_state
+rows are dropped at the store's open; a voice channel's `mls` pin reads as
+pairwise; the account's key-package node (https://ns.another.im/mls/0) is
+deleted once (pubsub DropMlsNode). A MUX channel whose `requires` names
+mls/1 has no XEP-0045 face and is refused feature-not-implemented.
+
+**Delta Chat (removed in 1.3.0, parked for 1.4).** The device side of
+Delta Chat through the domain's mail gateway (https://ns.another.im/mail/0:
+the module `chatmail`, the package `tacky::xmpp::chatmail` with its MIME,
+Autocrypt, SecureJoin and groups, mail-0.md, the setting `mail_enabled`)
+came with 1.3.0-beta and was removed by the owner's ruling of 2026-11-29;
+the tag `park/mls-1.4` holds it whole and the removal is one commit. The
+feature is no longer advertised; a gateway's cleartext rendering is an
+ordinary message. What a 1.3 beta stored: `encryption` `openpgp` rows stay
+readable (untrusted), a pending `openpgp` send fails `encrypt` rather than
+going in the clear, and the module's module_state rows are left unread.
+
+**OpenPGP (removed in 1.3.0, parked for 1.4).** XEP-0373's account key and
+XEP-0374 messages (the module `ox`, the package `tacky::xmpp::chatmail::ox`
+with XEP-0027's forms, the ensemble `tacky::crypto::openpgp`, tacky-crypto's
+feature `openpgp` over rPGP) came with 1.3.0-beta and went with Delta Chat
+by the same ruling; the tag `park/mls-1.4` holds them and the removal is
+one commit. `TACKY_PROTOCOL_OPENPGP` (0x20) and tacky-crypto's error codes
+-7 to -11 stay reserved and are never reused. `WITH_OPENPGP=0` is still
+accepted, `WITH_OPENPGP=1` stops the build. An OX message is the
+foreign-encryption notice `unreadable:urn:xmpp:openpgp:0` again, as in
+1.2. What a 1.3 beta stored: `encryption` `openpgp` rows stay readable,
+always untrusted_sender, corrected and retracted by nothing; the `ox`
+module_state row (the account's OpenPGP secret key) and the account's
+XEP-0373 PEP nodes and its openpgp-secret/0 synced list are left as they
+are, read by nothing.
 
 **MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
 `matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a
@@ -2184,27 +2157,15 @@ any JID they chose our full JID and each time we come online (no
 phone-home). A claim of another service's space is decided from a kept
 space alone, else stays `space_verified` false with nothing sent. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
 (the specification's name).
-**XEP-0518 payments kept, IQ callers held (2026-11-17, since 1.3.0, lane
-OTH of r13).** Held invoices are module_state rows (module payment, key
-inv/<session>, the refused stanza and the <payment/> as XML), at most 64,
-read at <Ready> (payment.tcl Load); a refused message's goes once its row
-is no longer failed payment-required, and a CAPTCHA's is never written. A
-refused IQ's handler is held in iq.tcl (`iq hold`, the same answer keys
-as feed) for the paid retry: the caller hears the retry's answer, or the
-refusal on dismiss, lapse or the bound. Held only for a request the host
-asked for (FABLE-REVIEW M7, overturning OTH-1): iq.tcl marks a request
-made while a host's call runs (tacky_call counts ::tacky_host_calls) or
-with -payable 1, and disco's shared ask passes -payable 0; any other (a
-MAM page, a disco#info waiter) hears the refusal at once as in 1.2, the
-invoice held beside it, its paid retry's result a <Receipt>. A held
-request keeps its clock: its own timeout answers it with the refusal it
-was held on, and so do `iq failAll` and the iq module's destructor; `pay`
-takes the handler back (`iq unhold`) and the retry's request and clock
-take over, a retry refused again holding it on the retry's (`iq hold
-STANZA HANDLER`). A host call that issues its IQ only from a later
-answer (after a disco) is not marked: its caller hears the refusal at once. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
-`pay` with the session in it and the <payment/> inside <captcha/>
-(captcha.tcl AnswerPaid); the challenge's other fields stay the host's.
+**XEP-0518 parked (2026-11-29, 1.3.0).** Payment Required (payment.tcl,
+the payer's side since 1.2.0) is out of 1.3.0 and parked for 1.4 (tag
+park/mls-1.4; the removal is one commit, revertible). Its couplings went
+with it rather than staying dead: client.tcl's Outgoing/Observe hooks,
+captcha.tcl's payment field (OfferPayment, AnswerPaid), message.tcl's
+payment-required condition, and iq.tcl's hold/unhold/answerHeld/take/peek
+machinery with the -payable option and tacky_call's ::tacky_host_calls
+counter, which nothing else used. The store drops module payment's
+module_state rows at its open.
 
 **WebXDC under OMEMO 2 (2026-11-17, since 1.3.0, lane OTH of r13).** An
 app's updates and realtime data in a chat or room whose OMEMO is on go in
@@ -2215,25 +2176,21 @@ An update waits for keys being fetched as a call message does, realtime
 data is dropped. The bodiless OMEMO 2 message may still wake a push
 service that counts every OMEMO payload as a message (see "Bodyless
 signals under OMEMO 2"); an app's updates are rare enough to accept it.
-**MIX channels (2026-11-17, 1.3.0).** XEP-0369 is in 1.3 (the user's
-ruling of 2026-11-11), joined only through the account's server
-(XEP-0405 PAM). A channel's chat is `channel?join`, the room shape, so
-message.tcl's room paths serve it: mix.tcl's `Normalize` rewrites each
-channel message before it is filed (`from` channel/nick, the participant
-id as a XEP-0421 occupant-id, the channel's message id as a stanza-id by
-the channel; any the sender put in dropped), and message.tcl asks mix
-where it asked muc (`MixChannel`: MyNickFor, MyOccupantIdFor,
-OccupantIdOf, KnownRoom, the archive's ParseResultNode, RetryPending).
-The muc module is untouched. Ours is a copy with our `<submission-id/>`
-or our participant id. Chat-list kind and source `mix`; `roster get`
-leaves channels out. A XEP-0407 retraction is applied as XEP-0424's,
-the author's alone, the row kept (never delete). OMEMO is refused there.
-ejabberd 26.09's mod_mix is the only server here: messages and
-participants nodes alone (no information, presence, config,
-allowed/banned or XEP-0407), `<mix/>` in urn:xmpp:mix:core:0 on relayed
-messages, the `<client-join/>` answer named core:1, a crash on every
-`<create/>` (the rig compiles a fixed mod_mix.erl), no answer to a join
-of a destroyed channel. Prosody 13 has no MIX.
+**MIX channels (removed in 1.3.0, parked for 1.4).** XEP-0369 with
+XEP-0403..0408 (module `mix`, joined through the account's server by
+XEP-0405 PAM) came with 1.3.0-beta and was removed before the final by
+the owner's ruling of 2026-11-29: the tag `park/mls-1.4` (develop
+09a7f683) holds it whole, and the removal is one commit (code, schema,
+tests, the rig's mod_mix and its fixed mod_mix.erl, docs) so 1.4 brings
+it back with `git revert`. message.tcl's `MixChannel` paths, chatlist's
+kind and source `mix`, roster's `<annotate/>` and channel filtering,
+omemo's `mix` reason and the client's presence and message hooks went
+with it. What a 1.3 beta stored: a channel's `channel?join` rows stay
+readable as a room's history (a `free` row); the module's module_state
+rows are left alone (no key material; 1.4 reads them again); a channel
+the server keeps in the roster is an ordinary item. `roster identify`
+still says protocol `mix` for a MIX service or channel, so a host does
+not try a MUC join there.
 
 **XEP-0463 for followed rooms has no iq (2026-11-17, 1.3.0, lane RMT of
 r13).** XEP-0463 0.2.0's only request is the `<mav/>` of a join presence
@@ -2301,7 +2258,9 @@ for the method's body and the handlers it hands on to (otr, mtproto,
 matrix), so module code below the public methods still works on stamps.
 Internal callers of a public method pass the row's id (`messagestore
 idAt`). Kept on purpose: the events' `-timestamp` (beside `-id`), a
-reply's `-reply_to_ts` (deprecated, not part of this removal), the
+reply's stamp, which since 1.3.0 is only the internal `-reply_ts` (the
+host's `-reply_to_ts` is refused by RowArgs; ReplyTsOut hands the stamp to
+otr, mtproto and matrix as their `-reply_to_ts`), the
 scheduled-message key of `schedule edit|cancel|send_now` and `geoloc
 publish`'s stamp. Tests name rows with `row_id ACC CHAT TS` /
 `row_id_of CLIENT CHAT TS` (tests/*/helpers.tcl).

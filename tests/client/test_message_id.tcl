@@ -300,7 +300,7 @@ foreach {mod meth extra} {
             list [catch {tacky $mod $meth -acc $::acc -chat alice@example.com -id nope {*}$extra} err] $err
         }} $mod $meth $extra] -result {1 {no message nope in alice@example.com}}
 }
-foreach {mod meth} {chats pin_message chats unpin_message chats view chatsync PinMessage chatsync UnpinMessage} {
+foreach {mod meth} {chats view} {
     test message-id-refused-by-$mod-$meth "$mod $meth names its message by -id" \
         {*}$mx_common -body [list apply {{mod meth} {
             list [catch {tacky $mod $meth -acc $::acc -jid alice@example.com -id nope} err] $err
@@ -445,15 +445,6 @@ test message-id-reply-thread-caption-pointers {a reply names its target's id, a 
             [expr {[dict get $reply thread_root_id] eq [dict get $root id]}] \
             [expr {[dict get $media caption_id] eq [dict get $cap id]}]
     } -result {1 1 1}
-
-test message-id-on-pinned-messages {a pinned message names its row by id as well} \
-    {*}$mx_common -body {
-        $::_client message messagestore store [list [dict create timestamp 2000000 \
-            chat_jid alice@example.com from_jid alice@example.com/phone body a server_id s1 own_id "" raw_xml ""]]
-        set row [lindex [mx_latest] end]
-        set pins [tacky chats pin_message -acc $acc -jid alice@example.com -id [dict get $row id]]
-        expr {[dict get [lindex $pins 0] message_id] eq [dict get $row id]}
-    } -result 1
 
 # Until the fix of RV26 L22 a build without the native CSPRNG made its
 # stanza ids from rand() and said nothing of it.

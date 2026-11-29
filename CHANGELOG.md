@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-Host-visible
 - Megolm between XMPP accounts, no gateway needed
   (`https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md; it replaces
   matrix-e2e/0, which is read in stored stanzas and never written). For a
@@ -40,8 +39,8 @@ Host-visible
   blocked or on a new device starts a new key. <State>'s `e2ee` and
   `keys.mode` say `megolm`, `keys.megolm` lists each other participant's
   device and trust (GroupcallKeyDevice), `keys.authenticated` is every one
-  verified (no code in this mode). The channel's pin ranks `megolm` with
-  `mls`. A device without Olm is refused (`<Warning>` no-e2ee).
+  verified (no code in this mode). The channel's pin ranks `megolm` over
+  `pairwise`. A device without Olm is refused (`<Warning>` no-e2ee).
 - A MUX channel in Megolm mode (its requirements name
   `https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md §5.2) keeps
   its XEP-0045 face (muc joins it; NoMucFace is 0), is no OMEMO channel,
@@ -52,6 +51,214 @@ Host-visible
   the encryption_keys content and its reading) is livekit.tcl's, shared by
   matrixrtc.tcl and muxvoice.tcl; a call key's `key` is read in standard or
   URL-safe base64.
+
+## 1.3.0-rc8 — 2026-11-29
+
+The 1.3 line's eighth release candidate, the 1.3 clean-up: MLS, MIX,
+payment (XEP-0518), stories (XEP-0501), Delta Chat through the mail
+gateway and OpenPGP (XEP-0373/0374) are parked for 1.4 (the tag
+`park/mls-1.4`), the Signal stub and the MUX Megolm channels are gone,
+the directory component moved to the server repository, and
+`reply_to_ts` left the API. One sealed sync store and shared items
+replace the per-feature nodes (drafts, pins, chat styles, tags,
+workspaces, the profile style and cover move into it once, per device;
+secret chats stay on the device). Telegram secret chats speak
+https://ns.another.im/mtproto/1 and are bare JIDs of their own; a store's
+version 0 chats are renamed when it opens, and an address of version 0
+gets nothing in the clear. Also: a webrtc call comes back after a
+network outage (ICE restart), room invitations from strangers follow
+"Messages from strangers", a held rejoin no longer re-creates a
+destroyed room, a contact offline at sign-in gets its picture, a stanza
+the XML console cannot render no longer ends the stream, the EL9 webrtc
+library loads on Rocky 9.3 again, and `CARGO_PROFILE` is `release` by
+default.
+
+Removed (breaking)
+- The 1.3-only MUX Megolm channels (https://ns.another.im/mux-megolm/0)
+  are gone, megolm/0 replacing them: `mux megolm_invite`, `megolm_remove`
+  and `megolm_members`, the type MuxMegolmMember, ChatEntry `mux_megolm` and
+  `mux_channel`, MuxChannel and MuxChannelInfo `megolm`, `matrix_jid`,
+  `matrix_room` and `matrix_alias`; the device no longer advertises the
+  feature, a channel requiring it is listed and refused
+  feature-not-implemented, and the stored Matrix rooms of such channels
+  are dropped at the store's open.
+- `reply_to_ts` is gone from `message send`, `send_file`, `send_album` and
+  `stickers send` (deprecated since 1.2.0): a call that gives it is refused,
+  naming `reply_to_id`, which is the only way to name the message answered.
+  The Message row keeps its `reply_to_ts` field.
+- MLS (https://ns.another.im/mls/0 for rooms, mls/1 for MUX channels) is
+  out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the crate
+  tacky-mls, its binding, the `mls` module and its 15 methods and two
+  events, the types MlsChannelDevice, MlsChannelStatus, MlsMember,
+  MlsStatus and MlsVoiceKeys, ChatEntry `mux_mls`, MuxChannel and
+  MuxChannelInfo `mls`, `mux update_channel -history_from_members`,
+  ScheduleSupport reason `mls` and `{SCHEDULE MLS}`, groupcall's
+  `e2ee-refused` warning, and the members' history relay of an MLS
+  channel. `WITH_MLS=0` is still accepted, `WITH_MLS=1` is an error;
+  `TACKY_PROTOCOL_MLS` stays reserved, never set. What a 1.3 beta stored:
+  `encryption` `mls` rows stay readable, one still pending fails `encrypt`
+  instead of going in the clear, the module's stored state is dropped at
+  the store's open, a voice channel's `mls` pin reads as `pairwise`, and
+  the account's key-package node is deleted once. A MUX channel requiring
+  mls/1 is refused feature-not-implemented; a voice channel whose
+  voice#e2ee is `mls`, no-e2ee.
+- MIX (XEP-0369 MIX-CORE with XEP-0403, 0404, 0405, 0406, 0407 and 0408)
+  is out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the `mix`
+  module and its 16 methods and four events (`<Changed>`, `<Invited>`,
+  `<ParticipantsChanged>`, `<PresenceChanged>`), the types MixChannel and
+  MixParticipant, ChatEntry kind and source `mix`, OmemoRoomStatus reason
+  `mix`, the XEP-0405 `<annotate/>` on the roster get, and the advertised
+  urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2. What a 1.3 beta stored: a
+  channel's `channel?join` rows stay readable (a `free` row of the chat
+  list), a channel the server keeps in the roster is an ordinary roster
+  item, and `roster get` lists it again. `roster identify` still answers
+  protocol `mix` for a MIX service or channel.
+- XEP-0518 Payment Required is out of 1.3.0, parked for 1.4 (tag
+  `park/mls-1.4`): the `payment` module with `dismiss`, `get_invoice`,
+  `invoices`, `pay` and the events `<InvoiceRequired>`, `<PaymentPending>`
+  and `<Receipt>`, the types Invoice, PaymentOption and Receipt, a CAPTCHA
+  form's payment field (no more `<InvoiceRequired>` kind `captcha`), and
+  the `urn:xmpp:payment:0` feature. A host's IQ is no longer held over a
+  payment refusal. A row a 1.3 beta failed `payment-required` keeps that
+  reason (none is set now: a refusal fails by its condition); the held
+  invoices are dropped at the store's open.
+- XEP-0501 Pubsub Stories is out of 1.3.0, parked for 1.4 (tag
+  `park/mls-1.4`): the `stories` module with `delete`, `list`,
+  `mark_viewed`, `publish` and the events `<Published>` and `<Retracted>`,
+  the type Story, the sealed viewed list
+  `https://ns.another.im/stories-viewed/0` (and its +notify feature) and
+  stories-viewed-0.md. The kept stories and views a 1.3 beta stored are
+  dropped at the store's open. `microblog feeds` still lists a stories
+  node among a service's social feeds.
+- The `signal` module, a stub since 1.2.0 whose six methods (`devices`,
+  `fingerprint`, `link`, `status`, `unlink`, `verify`) only answered "not
+  implemented", is gone with its events `<IdentityChanged>` and `<State>`,
+  the types SignalDevice, SignalSafetyNumber and SignalStatus, and its
+  design document (`https://ns.another.im/signal-e2e/0`, never
+  advertised). It is not parked.
+- The directory component and the `-directory` backend role left libtacky
+  for the server repository (anotherim-server's `directory/`, a component
+  over `tacky::xmpp::component`, which stays): the people directory
+  (`tacky::xmpp::directory`, `tackyd directory run|import`) and the
+  personal-code lookup through a broker (`tacky_directory`, the backend's
+  `-directory` option and `backend directory`), with
+  `tacky::core::wire::fill_secrets` and tackyd-json's
+  `-directory-secret-file`, `-directory-token-file`,
+  `TACKYD_DIRECTORY_SECRET` and `TACKYD_DIRECTORY_TOKEN`. The client side
+  stays: `search fields`, `search search`, `search listing` and `search
+  unlist`; docs/protocol/directory-0.md keeps only the client's two iqs
+  and discovery, the server repository holds the full protocol.
+- Delta Chat through the domain's mail gateway (https://ns.another.im/mail/0)
+  is out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the `chatmail`
+  module and its 10 methods and three events (`<SecureJoin>`,
+  `<Verified>`, `<NoKey>`), the types ChatmailContact, ChatmailInvite,
+  ChatmailPrefs and ChatmailStatus, the installation setting
+  `mail_enabled`, the package `tacky::xmpp::chatmail` (MIME, Autocrypt,
+  SecureJoin, groups) and mail-0.md. The feature is no longer advertised;
+  a gateway's cleartext rendering of a mail is an ordinary message. What a
+  1.3 beta stored: `encryption` `openpgp` rows stay readable (a signed one
+  untrusted), one still pending fails `encrypt` instead of going in the
+  clear.
+- OpenPGP (XEP-0373 and XEP-0374) is out of 1.3.0, parked for 1.4 (the
+  tag `park/mls-1.4`): the `ox` module and its 4 methods and `<State>`,
+  the types OxBackup, OxKeyState and OxStatus, the package
+  `tacky::xmpp::chatmail::ox` (with XEP-0027's forms), the ensemble
+  `tacky::crypto::openpgp`, tacky-crypto's feature `openpgp` with rPGP
+  and its C ABI (`tacky_crypto_openpgp_*`; error codes -7 to -11 stay
+  reserved), and the protocol `openpgp` in `library version` and
+  `tacky::core::build::known`. `WITH_OPENPGP=0` is still accepted,
+  `WITH_OPENPGP=1` is an error; `TACKY_PROTOCOL_OPENPGP` stays reserved,
+  never set. A received `<openpgp/>` is the foreign-encryption notice
+  `unreadable:urn:xmpp:openpgp:0` again, as in 1.2. What a 1.3 beta
+  stored: `encryption` `openpgp` rows stay readable, always
+  `untrusted_sender`, corrected and retracted by nothing; the account's
+  key in the store and on PEP is left as it is, read by nothing.
+- Telegram secret chats speak `https://ns.another.im/mtproto/1` (the
+  name has no Telegram layer: the layer is agreed end to end in the chat
+  by NotifyLayer, 144 announced, 46 the floor); version 0's
+  `https://ns.another.im/mtproto-e2e/0` is no longer advertised or
+  spoken, a gateway of it offers no secret chat (see below).
+- The direct mode, Telegram-style secret chats between two XMPP devices
+  (`https://ns.another.im/mtproto-direct/0`, experimental since 1.2.0),
+  is parked to 1.4 (its code kept by the tag park/mls-1.4): the device
+  neither advertises the namespace nor answers its iqs; `mtproto start`
+  on a contact who is no gateway's user is {MTPROTO REFUSED
+  unsupported}; gone from the API are `mtproto devices` and the type
+  MtprotoDevice, ChatEntry `mtproto_direct`, `mtproto_direct_capable`
+  and `mtproto_device`, MtprotoState `direct` and `device`,
+  MtprotoChatInfo `direct`, mtproto <State> `-direct` and <Request>
+  `-direct`/`-device`. A chat of it in a store loads `ended`, reason
+  `parked` (in place of `lost`), its history kept and nothing sent.
+  docs/protocol/mtproto-direct-0.md is a short note; the engine
+  (tacky/xmpp/mtproto.tcl, tacky-mtproto) is unchanged and tested
+  through the gateway mode (test_mtproto_protocol, test_mtproto,
+  test_mtproto_gateway, the last with the direct suite's archive case).
+
+Host-visible
+- A Telegram secret chat relayed by a gateway is a bare JID of its own,
+  `<peer>+e2e-<C>@<gateway>`, no longer a resource of the contact
+  (`<peer>@<gateway>/e2e-<C>`): https://ns.another.im/mtproto/1,
+  docs/protocol/mtproto-1.md. ChatEntry `jid`, every `mtproto` verb's
+  `-chat` and the events name it; the gateway's nudge comes from it, so a
+  push, a notification, an unread count, a block and the archive are the
+  secret chat's by its JID alone. The store renames the chats of version
+  0 whenever it opens with one (rows, files, messages, settings, the
+  chat's marked-unread, quiet mode and style included; no
+  mark, so a failed rename, or a chat an older build made since, is
+  renamed at the next open); one still under its old key is not loaded,
+  the gateway's iqs answered service-unavailable (retried), never
+  `<not-owner/>`, which would end the chat on Telegram. An old address
+  `<peer>@<gateway>/e2e-<C>` is still a secret chat's: nothing goes to it
+  in clear (a message with content refused, a marker dropped). An old
+  nudge in the archive is still no row. A gateway speaking only version 0
+  offers no secret chat.
+- **Breaking: one sync store and shared items replace the feature nodes.**
+  Module `sync` (docs/protocol/sync-0.md): a host's key/value entries for
+  the account's own devices (`set`, `get`, `delete`, `list` by pages,
+  `status`; `<Changed>`, `<Synced>`, `<Failed>`, `<Migrated>`), sealed to
+  them in one private node `https://ns.another.im/sync/0` of 64 buckets
+  and a head, merged per key by a hybrid clock, tombstones kept 90 days,
+  1 MiB and 4096 entries an account. Module `shared`: values shown to
+  others (`put_blob`, `publish`, `retract`, `get`, `list`, `blob`,
+  `visible`, `invisible`, `refresh`, `audience`, `set_audience`;
+  `<Update>`, `<Blob>`, `<Failed>`), one PEP node per audience (open,
+  presence, roster groups, whitelist) under `https://ns.another.im/shared/0`.
+  Removed for them: `chats draft`, `drafts`, `pin_message`,
+  `unpin_message`, `pinned_messages`, `set_style`, `clear_style`, `style`,
+  `styles`, the events `chats <Draft>`, `<PinnedMessages>`,
+  `<ChatStyles>`, ChatEntry's `draft`, `draft_ts` and `style`, and the
+  modules `tags`, `workspaces`, `profilestyle` and `cover`. Drafts, the
+  account's pinned messages, chat styles, workspaces, the profile style
+  and the cover are the hosts' now; `message send` no longer clears a
+  draft, a workspace's notify setting no longer reaches the push lists
+  (a host mutes the chats with `chats mute`). Kept as they were: the
+  mute list, the pinned chats, the chats marked unread, the OMEMO lists,
+  `pin_shared`. Once per account the old nodes (drafts, pins, tags,
+  chat style, publish flag, profile style, cover; under their 1.3 names
+  and the 1.2 `urn:tacky:` ones, whose items open under
+  `urn:tacky:sealed:1`) are read, written into the store and shared items
+  under their old stamps (the well-known keys of sync-0.md section 7.2),
+  read back, and only then deleted, with the 1.2 copies of the lists
+  libtacky keeps (`urn:tacky:mute:0`, ...) once their 1.3 node holds an
+  item. The move ends once, whatever it left: a node with an item another
+  device may open, or that failed, is tried again alone in later
+  sessions; one nobody can open is kept, never deleted. Every device moves
+  its own copies (drafts, pins, chat styles, the tags list) once, in any
+  state of the store, `local` too; a secret chat's (OTR, MTProto) never
+  move. A shared item is published only when the account has none under
+  its key, and never without its image (one over 72 KiB or not found
+  keeps its old nodes; `<Migrated>` names it in `unmoved`). `sync status`
+  `migrated` is the device's: true once its move is complete, for a host
+  to hold its writes to the moved keys until then. The readers of a
+  `roster` or `whitelist` audience are set by `set_audience` and on a node
+  a publish makes, never by a later publish.
+- `message fetch -acc -jid -id`: a message looked up in a chat's archive
+  by its id and stored, what a host resolving a pinned message asks.
+- `file upload` and `file slot` with `-personal 1` are refused when the
+  server has no personal storage service (errorcode
+  `{TACKY FILE NO_PERSONAL_STORAGE}`, or a failure whose message starts
+  `NO_PERSONAL_STORAGE`) instead of going to the transient upload
+  service, whose files expire.
 - A one-to-one call's media goes the instant the call ends, whatever the
   outcome: `calls.tcl` Finish closes the call's pc itself, before `<Ended>`
   or `<Failed>`, and a session still open on the wire then (a path that
@@ -83,6 +290,24 @@ Host-visible
   `jitter_ms`, `rtt_ms` and the received video's frames, size and rate
   (libtackymedia keeps none: -1); the binding asks a 1.6 library for the
   1.6 struct, and `tacky::media stats` answers the binding's dict.
+- A one-to-one call on the webrtc backend comes back after a network
+  outage, or fails cleanly. The caller restarts ICE when the media path
+  has been interrupted: libtackymedia_webrtc now has the optional
+  `tacky_media_restart_ice` (no ABI minor: resolved by name like
+  `tacky_media_set_screen_parent`; the binding's `restart-ice` and
+  capability `restartIce`), so `restartIce` holds on webrtc and the
+  transport-info restart (XEP-0176 §5.9: new ufrag and pwd, candidates of
+  the next generation) goes out, which the callee follows. After an
+  interruption `<Active>` comes again only once the peer's RTP arrives
+  (`tacky::media rtpReceived`); a pc that says connected with nothing
+  arriving for 3 s makes the caller restart again, and a call with no
+  media 30 s after the break fails (session-terminate
+  connectivity-error, media torn down, `<Failed>` "media did not come
+  back after the path broke"). Before, webrtc declared no restartIce: no
+  Jingle went out, ICE reconnected on its own and `<Active>` was said
+  again with or without media (the G06 calls gate: connected and silent
+  after a 10 s outage). Datachannel and backends counting no RTP are as
+  before.
 - A contact's first OMEMO message is no longer lost when the device list
   we hold for them is older than their device. A live one-to-one key
   exchange from a device the sender's list does not name waits for the
@@ -105,6 +330,77 @@ Host-visible
   one), then asks the archive once more after the newest id its pages
   brought; the answer is filed inside the same run and counted in its
   `<CatchupDone>`. A resumed stream and a room ask nothing more.
+- libtackymedia_webrtc.so built on Rocky Linux 9 loads on every EL9
+  again: it links the system's shared unwinder, libgcc_s.so.1, instead of
+  the static libgcc_eh.a, whose EL9 build calls `_dl_find_object` (EL9
+  backports it into glibc 2.34 under the GLIBC_2.35 name), so the library
+  asked for GLIBC_2.35 and failed to load on Rocky 9.3's glibc. Its floor
+  is GLIBC_2.34. `make webrtc-el9` builds the EL9 lane's copy into
+  dist/el9/ from a build tree of its own, so the Debian
+  dist/libtackymedia_webrtc.so is left alone, with no Tcl binding, and
+  `webrtc` on a machine with no tcl.h builds the library and skips the
+  binding with a note. `webrtc-verify` refuses a floor above the building
+  machine's glibc (2.34 for webrtc-el9), test-media-webrtc refuses a
+  dist/el9 library above 2.34, and a new ctest throws a C++ exception
+  through a probe linked as the library is.
+- A contact offline at sign-in gets its picture. A server pushes a
+  contact's last avatar metadata only with its presence (ejabberd 26.09
+  pushes nothing for an offline one), and `avatar visible` only primed
+  from the cache, so a contact with nothing cached showed initials for
+  the whole session. Now a shown contact (a bare JID in the roster, or our
+  own) with no avatar row is asked once per session: its
+  `urn:xmpp:avatar:metadata` node, the image then fetched (data node or
+  https url) and kept only when its SHA-1 is the announced id, and when
+  the node has no avatar its vCard PHOTO. At most three asks are out at
+  once, the JIDs marked last first; an answer of none is kept for the
+  session, so scrolling and reconnects ask nothing again. Rooms and room
+  occupants are not asked.
+- A stanza the XML console could not render no longer ends the stream.
+  With the console open or its backlog kept (`conn console 1`,
+  `conn console_backlog N`), the session recorded a written stanza
+  before counting it for XEP-0198. A stanza the console's redaction
+  walk could not read (a child without all of its keys, beside a word
+  the redaction looks for) made the record fail after the core had
+  written it. So it was on the wire but not counted, the sender got an
+  error (a queued one was dropped as `refused`), and the server's next
+  `<a/>` was one above the client's count: the stream ended with
+  `<handled-count-too-high/>` and the next one bound afresh. That fits
+  a call's stream that ended so, mid-call, when its peer kept a backlog
+  and answered `calls stats` over chat. Now a written stanza is counted
+  first, and the
+  console never fails: such an element shows as
+  `<!-- an element not shown: a <tag/> the console could not render -->`,
+  its text never.
+- Room invitations from strangers are documented as they work: they follow
+  the "Messages from strangers" setting (`messages_from_strangers`), the
+  same one a stranger's 1:1 message does. With it on, a mediated
+  invitation from a room we do not know and a XEP-0249 one from someone
+  who is no contact come as `muc <Invite>` and are stored as the invite
+  row. With it off or unset they are dropped unstored and told as
+  `message <Blocked>` -reason stranger. The `<Invite>` doc used to say a
+  direct invitation comes only from a contact. Six unit cases in
+  test_muc_strangers.tcl cover both settings, mediated and direct. The
+  server applies no strangers filter: anotherim-server has none, and
+  libtacky asks the server for nothing for this setting.
+- A fresh stream's rejoin of a room the old session still had a join
+  presence unacked for (muc Rejoin, sm FreshReplay) goes through
+  JoinIfExists: it waits for the room's disco#info and is not made when
+  the room answers item-not-found or gone, so a room the old session
+  destroyed is no longer made again on the server.
+
+Build
+- `CARGO_PROFILE` defaults to `release` (it was `debug`): a plain `make`
+  builds the Rust crates with `--release` into `target/release`, and
+  `_build/ext/` and `dist/libtacky.a` link that tacky-core. Hosts that
+  built libtacky without naming the profile shipped a debug tacky-core,
+  and sync and the UI were slow for it twice (2026-10-30, and the Slint
+  port's Android builds). `CARGO_PROFILE=debug` still gives the debug
+  build (with the keyring's cheap test KDF); `make rust` now honours the
+  profile too, `coverage-all` builds its instrumented tree in debug, a
+  change of profile relinks `_build/ext/core` and the archive (a stamp
+  under the target tree), and the dist line names the profile it merged,
+  with a warning for debug. The unit suites over the default tree derive
+  keys at the full Argon2 cost.
 
 ## 1.3.0-rc7 — 2026-11-28
 

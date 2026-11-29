@@ -63,24 +63,9 @@
 # its bound for BOUND_MS. With something to ask
 # for and nobody to ask it looks again every RETRY_MS, RETRY_MAX times.
 #
-# Members of an MLS channel (since 1.3.0-rc1, the MUX MLS addendum's A4,
-# mls-1 §10). A MUX channel with MLS whose `history-from-members` is on
-# lets its members' devices fill each other's history in, not only the
-# account's own: the asker asks a device of another account that is a
-# vouched member of the channel's group (mlschannel.tcl) and that the user
-# verified (OMEMO's verification of that contact's device), for that
-# channel's messages alone. The holder answers only a device it verified
-# in turn, that is a vouched member of the same channel now, for that
-# channel's chat alone. The request carries the channel:
-#   asker -> holder   <info xmlns=NS channel='C'/>                  (iq get)
-#   holder -> asker   <info xmlns=NS device='D' key='B64'/>
-# `key` a one-time X25519 key the holder drew for this asker (the asker's
-# account has no seal key of the holder's to seal to), which the request
-# is sealed to and which the holder forgets once it is used or FRESH_MS
-# old; then <request id='R' channel='C'/> and <relay/> as above, signed
-# by each side's OMEMO identity under the key pinned for it. Candidates:
-# the channel's other members' vouched devices online (their presence
-# shows them, their caps name NS), after our own devices.
+# A request naming a channel (<info channel='C'/>, <request channel='C'/>:
+# the members' relay of an MLS channel, 1.3 betas only; MLS is not in 1.3)
+# is refused forbidden.
 #
 # Tacky API (historyrelay):
 #   ask                        ask now; -> how many messages are asked for
@@ -152,10 +137,6 @@ tacky::type tacky_historyrelay {
     variable Telling 0
     # How many times in a row Pump found nobody to ask.
     variable Idle 0
-    # The holder, for a channel's member (since 1.3.0-rc1): asker full
-    # JID -> {channel C secret S until MS}, the one-time key its <info/>
-    # answer handed out.
-    variable MemberKeys {}
 
     constructor args {
         $self configurelist $args
@@ -220,8 +201,8 @@ tacky::type tacky_historyrelay {
     # when it is not signed by a device of ours under its pinned key or not
     # sealed to this one: to its seal key, or to the one-time key whose
     # secret is $priv when given (an answer).
-    method Unseal {h rid sealed {priv ""} {acc ""}} {
-        if {$acc eq ""} { set acc [$h account_jid] }
+    method Unseal {h rid sealed {priv ""}} {
+        set acc [$h account_jid]
         set context [list $NS $rid]
         set ts [::xmpp::client::pte_seal::stampOf $sealed]
         lassign [::xmpp::client::pte_seal::signature $acc $context $ts $sealed] dev msg sig
@@ -232,21 +213,6 @@ tacky::type tacky_historyrelay {
     }
 
     proc Key {chat id origin} { list $chat $id $origin }
-
-    # 1 when $row's sender is the one a message was asked by ($sender:
-    # {from_jid from_resource occupant_id} as it came here): the same JID
-    # and, in a room, the same occupant id when both have one, else the
-    # same nick. A room message whose occupant was not kept here matches
-    # nothing.
-    proc SameSender {sender row} {
-        lassign $sender from resource occupant
-        if {[catch {expr {[jid norm [jid bare $from]] eq [jid norm [jid bare [dict get $row from_jid]]]}} same]
-                || !$same} { return 0 }
-        set theirs [dict getdef $row occupant_id ""]
-        if {$occupant ne "" && $theirs ne ""} { return [expr {$occupant eq $theirs}] }
-        if {$resource eq ""} { return 0 }
-        expr {$resource eq [dict getdef $row from_resource ""]}
-    }
 
     # 1 for the answer the iq module gives a request nobody answered in
     # time (remote-server-timeout), as a server also says of a resource
@@ -272,11 +238,7 @@ tacky::type tacky_historyrelay {
     # -- the holder ------------------------------------------------------------
 
     method OnInfo {stanza} {
-        set channel [xsearch $stanza info -ns $NS -get @channel]
-        if {$channel ne ""} {
-            $self OnMemberInfo $stanza $channel
-            return
-        }
+        if {[xsearch $stanza info -ns $NS -get @channel] ne ""} { ::tacky::xmpp::fail forbidden }
         if {![$self IsOwnDevice [xsearch $stanza -get @from]]} { ::tacky::xmpp::fail forbidden }
         set h [$self Handle]
         if {$h eq "" || ![$self On]} { ::tacky::xmpp::fail service-unavailable }
@@ -305,10 +267,7 @@ tacky::type tacky_historyrelay {
     method OnRequest {stanza} {
         set from [xsearch $stanza -get @from]
         set node [lindex [xsearch $stanza request -ns $NS] 0]
-        if {$node ne "" && [xsearch $node -get @channel] ne ""} {
-            $self OnMemberRequest $stanza $node
-            return
-        }
+        if {$node ne "" && [xsearch $node -get @channel] ne ""} { ::tacky::xmpp::fail forbidden }
         if {![$self IsOwnDevice $from]} { ::tacky::xmpp::fail forbidden }
         if {$node eq ""} { ::tacky::xmpp::fail bad-request }
         set rid [xsearch $node -get @id]
@@ -394,78 +353,6 @@ tacky::type tacky_historyrelay {
         $client iq respond -for $stanza -payload [j relay -ns $NS -id $rid { j #as-is $envelope }]
     }
 
-    # -- the holder, for a channel's member (since 1.3.0-rc1) ---------------
-
-    # Whether a channel's member may be answered at all: history from
-    # members on for that channel here, the relay on.
-    method MemberChannel {channel} {
-        if {[catch {jid norm $channel} c]} { return "" }
-        if {[catch {$client mls RelayChannels} cs] || $c ni $cs} { return "" }
-        return $c
-    }
-
-    method OnMemberInfo {stanza channel} {
-        set from [xsearch $stanza -get @from]
-        set h [$self Handle]
-        if {$h eq "" || ![$self On] || [catch {jid norm $from} full] || [string first / $full] < 0} {
-            ::tacky::xmpp::fail forbidden
-        }
-        set c [$self MemberChannel $channel]
-        set jid [jid bare $full]
-        # A member of the channel now: one of its vouched devices is this JID's.
-        set member 0
-        if {$c ne "" && ![catch {$client mls ChannelOtherMembers $c} others]} {
-            foreach {j d} $others { if {$j eq $jid} { set member 1; break } }
-        }
-        if {!$member} { ::tacky::xmpp::fail forbidden }
-        lassign [tacky::crypto::generate_keypair] secret pub
-        dict set MemberKeys $full [dict create channel $c secret $secret until [expr {[tacky::clock milliseconds] + $FRESH_MS}]]
-        if {[dict size $MemberKeys] > 64} { set MemberKeys [dict remove $MemberKeys [lindex [dict keys $MemberKeys] 0]] }
-        $client iq respond -for $stanza -payload [j info -ns $NS -device [$h device_id] -key [binary encode base64 $pub]]
-    }
-
-    method OnMemberRequest {stanza node} {
-        set from [xsearch $stanza -get @from]
-        set rid [xsearch $node -get @id]
-        set sealed [lindex [xsearch $node sealed -ns $NS_SEALED1] 0]
-        if {![regexp {^[0-9a-f]{32}$} $rid] || $sealed eq "" || [catch {jid norm $from} full]} {
-            ::tacky::xmpp::fail bad-request
-        }
-        set h [$self Handle]
-        set c [$self MemberChannel [xsearch $node -get @channel]]
-        set k [dict getdef $MemberKeys $full ""]
-        dict unset MemberKeys $full
-        set jid [jid bare $full]
-        # One answer for whatever is wrong, as for our own devices.
-        if {$h eq "" || ![$self On] || $c eq "" || $k eq "" || [dict get $k channel] ne $c
-                || [dict get $k until] < [tacky::clock milliseconds] || [dict exists $Seen $rid]
-                || [catch {$self Unseal $h $rid $sealed [dict get $k secret] $jid} opened]} {
-            ::tacky::xmpp::fail forbidden
-        }
-        lassign $opened dev text ts
-        if {![::tacky_pte_seal::OwnDeviceVerified $h $jid $dev]
-                || ![$client mls ChannelHasMember $c $jid $dev]
-                || abs([tacky::clock microseconds] - $ts) > $FRESH_MS * 1000
-                || [catch {::tacky::core::xml::parse $text} doc]
-                || [dict get $doc tag] ne "ask" || [dict get $doc ns] ne $NS
-                || [xsearch $doc -get @id] ne $rid
-                || [catch {binary decode base64 -strict [xsearch $doc -get @key]} answerKey]
-                || [string length $answerKey] != 32} { ::tacky::xmpp::fail forbidden }
-        set asks {}
-        xsearch $doc msg -script m {
-            lassign [xsearch $m -get {@chat @id @origin @from}] chat id origin sender
-            if {$chat eq "" || ($id eq "" && $origin eq "")} continue
-            lappend asks [list $chat $id $origin $sender]
-        }
-        if {![llength $asks] || [llength $asks] > $ASK_MAX} { ::tacky::xmpp::fail forbidden }
-        if {![$self Allow $jid/$dev [llength $asks]]} {
-            ::tacky::xmpp::fail resource-constraint -text "asked too often"
-        }
-        dict set Seen $rid 1
-        if {[dict size $Seen] > 512} { set Seen [dict remove $Seen [lindex [dict keys $Seen] 0]] }
-        $self Answer $stanza $h $dev $rid $asks $answerKey ${c}?join
-    }
-
     # -- the asker -------------------------------------------------------------
 
     # Now, in ms, on the process's clock (tacky::clock, which a suite
@@ -541,13 +428,12 @@ tacky::type tacky_historyrelay {
 
     # Up to $limit messages this device cannot read and has not asked $jid
     # for ("" for any device): {chat id origin from} each, newest first.
-    method Wanted {jid limit {chatOnly ""}} {
+    method Wanted {jid limit} {
         set asked [dict getdef $Asked $jid {}]
         set out {}
-        set wide [expr {$chatOnly eq "" ? $limit + [dict size $asked] : 2000}]
+        set wide [expr {$limit + [dict size $asked]}]
         foreach m [$client message messagestore unreadableList $wide] {
             lassign $m chat id origin sender
-            if {$chatOnly ne "" && $chat ne $chatOnly} continue
             if {[dict exists $asked [Key $chat $id $origin]]} continue
             lappend out $m
             if {[llength $out] >= $limit} break
@@ -615,48 +501,6 @@ tacky::type tacky_historyrelay {
         lmap o [lsort -integer -index 1 [lsort -integer -decreasing -index 2 $out]] { lindex $o 0 }
     }
 
-    # Members' devices to ask (since 1.3.0-rc1): for each MLS channel
-    # whose members may fill each other's history, the other accounts'
-    # vouched devices the user verified, online here (presence) and
-    # speaking this: {full-JID channel device} each, not deaf.
-    method MemberCandidates {} {
-        set h [$self Handle]
-        if {$h eq "" || [catch {$client mls RelayChannels} channels]} { return {} }
-        set now [$self Now]
-        set out {}
-        foreach c $channels {
-            if {[catch {$client mls ChannelOtherMembers $c} others]} continue
-            set devs {}
-            foreach {jid dev} $others {
-                if {[::tacky_pte_seal::OwnDeviceVerified $h $jid $dev]} { dict lappend devs $jid $dev }
-            }
-            dict for {jid ds} $devs {
-                foreach full [$self MemberResources $jid] {
-                    if {[dict getdef $Deaf $full 0] > $now} continue
-                    # Which of its devices it is, <info/> says; one known
-                    # already must be one of the verified ones.
-                    set known [dict getdef $Devs $full ""]
-                    if {$known ne "" && $known ni $ds} continue
-                    lappend out [list $full $c $known]
-                }
-            }
-        }
-        return $out
-    }
-
-    # $jid's full JIDs online that speak this (their presence, their caps).
-    method MemberResources {jid} {
-        if {[catch {$client presence resources -jid $jid} resources]} { return {} }
-        set out {}
-        dict for {res entry} $resources {
-            if {$res eq ""} continue
-            set info [dict getdef $entry client {}]
-            if {$info eq "" || $NS ni [dict getdef $info features {}]} continue
-            lappend out $jid/$res
-        }
-        return $out
-    }
-
     # One step: the next device that may have something, asked which device
     # it is; nothing while a request is out or a history transfer runs.
     method Pump {} {
@@ -668,17 +512,6 @@ tacky::type tacky_historyrelay {
             set Idle 0
             $client iq request -type get -to $jid -timeout $INFO_TIMEOUT_MS \
                 -payload [j info -ns $NS] -command [mymethod OnInfoAnswer $jid]
-            return
-        }
-        # Members of an MLS channel whose history they may fill in for each
-        # other (since 1.3.0-rc1): that channel's messages alone.
-        foreach m [$self MemberCandidates] {
-            lassign $m jid c dev
-            if {![llength [$self Wanted $jid 1 ${c}?join]]} continue
-            set Out [dict create rid "" jid $jid device "" asked {} channel $c member $dev]
-            set Idle 0
-            $client iq request -type get -to $jid -timeout $INFO_TIMEOUT_MS \
-                -payload [j info -ns $NS -channel $c] -command [mymethod OnInfoAnswer $jid]
             return
         }
         # Nobody to ask now. While there is something to ask for, look
@@ -707,26 +540,12 @@ tacky::type tacky_historyrelay {
         if {[xsearch $stanza -get @type] eq "result" && [::xmpp::client::omemo::isDeviceId $dev]} {
             dict set Devs $jid $dev
         }
-        set channel [dict getdef $Out channel ""]
-        set holderKey ""
-        if {$channel ne ""} {
-            # A member's device: verified by the user, a vouched member of
-            # the channel, and the one-time key its answer drew to seal to.
-            set bare [jid bare $jid]
-            set ok [expr {$h ne "" && [xsearch $stanza -get @type] eq "result"
-                && [::xmpp::client::omemo::isDeviceId $dev]
-                && [::tacky_pte_seal::OwnDeviceVerified $h $bare $dev]
-                && ![catch {$client mls ChannelHasMember $channel $bare $dev} m] && $m
-                && ![catch {binary decode base64 -strict [xsearch $stanza info -ns $NS -get @key]} holderKey]
-                && [string length $holderKey] == 32}]
-        } else {
-            set ok [expr {$h ne "" && [xsearch $stanza -get @type] eq "result" && [$self Verified $h $dev]}]
-        }
+        set ok [expr {$h ne "" && [xsearch $stanza -get @type] eq "result" && [$self Verified $h $dev]}]
         if {!$ok} {
             $self Drop $jid [expr {[TimedOut $stanza] ? $LATE_MS : $DEAF_MS}]
             return
         }
-        set wanted [$self Wanted $jid $ASK_MAX [expr {$channel eq "" ? "" : "${channel}?join"}]]
+        set wanted [$self Wanted $jid $ASK_MAX]
         set rid [binary encode hex [tacky::crypto::random 16]]
         # The answer is sealed to this one-time key; its secret lives in
         # Out until the request ends.
@@ -740,7 +559,7 @@ tacky::type tacky_historyrelay {
                 j rpad -ns $nsSce -body $fill
             }]
         }} $NS $NS_SCE $rid [binary encode base64 $pub] $wanted]]
-        set envelope [$self Seal $h $dev $rid $text $holderKey]
+        set envelope [$self Seal $h $dev $rid $text]
         if {![llength $wanted] || $envelope eq ""} {
             $self Drop $jid
             return
@@ -752,14 +571,12 @@ tacky::type tacky_historyrelay {
             lassign $m chat id origin
             dict set asked [Key $chat $id $origin] [lrange $m 3 5]
         }
-        set Out [dict create rid $rid jid $jid device $dev asked $asked secret $secret channel $channel]
+        set Out [dict create rid $rid jid $jid device $dev asked $asked secret $secret]
         # Asked now, whatever comes of it: the same question is not put to
         # this device twice in a session.
         dict set Asked $jid [dict merge [dict getdef $Asked $jid {}] $asked]
-        set attrs [list -id $rid]
-        if {$channel ne ""} { lappend attrs -channel $channel }
         $client iq request -type set -to $jid -timeout $ANSWER_TIMEOUT_MS \
-            -payload [j request -ns $NS {*}$attrs { j #as-is $envelope }] \
+            -payload [j request -ns $NS -id $rid { j #as-is $envelope }] \
             -command [mymethod OnRelay $rid]
     }
 
@@ -769,18 +586,14 @@ tacky::type tacky_historyrelay {
         set dev [dict get $Out device]
         set h [$self Handle]
         set secret [dict get $Out secret]
-        set channel [dict getdef $Out channel ""]
-        set acc [expr {$channel eq "" ? "" : [jid bare $jid]}]
         set node [lindex [xsearch $stanza relay -ns $NS] 0]
         set sealed [expr {$node eq "" ? "" : [lindex [xsearch $node sealed -ns $NS_SEALED1] 0]}]
         if {$h eq "" || [xsearch $stanza -get @type] ne "result" || $sealed eq ""
                 || [catch {jid norm [xsearch $stanza -get @from]} from] || $from ne $jid
                 || [xsearch $node -get @id] ne $rid
-                || [catch {$self Unseal $h $rid $sealed $secret $acc} opened]
+                || [catch {$self Unseal $h $rid $sealed $secret} opened]
                 || [lindex $opened 0] != $dev
-                || ($channel eq "" && ![$self Verified $h $dev])
-                || ($channel ne "" && (![::tacky_pte_seal::OwnDeviceVerified $h $acc $dev]
-                    || [catch {$client mls ChannelHasMember $channel $acc $dev} m] || !$m))
+                || ![$self Verified $h $dev]
                 || [catch {::tacky::core::xml::parse [lindex $opened 1]} doc]
                 || [dict get $doc tag] ne "told" || [dict get $doc ns] ne $NS
                 || [xsearch $doc -get @id] ne $rid} {
@@ -834,12 +647,6 @@ tacky::type tacky_historyrelay {
             }
             if {$hit eq ""} continue
             dict set answered $hit 1
-            # Another account's device fills a message only under the
-            # sender it came from here: one naming another is dropped.
-            if {$channel ne "" && ![SameSender [dict get $asked $hit] $row]} {
-                jlog warn "historyrelay: $jid answered $chat [dict get $row server_id] under another sender; not kept"
-                continue
-            }
             lappend rows $row
         }
         xsearch $doc missing -script m {

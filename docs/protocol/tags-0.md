@@ -1,5 +1,11 @@
 # Chat list tags (`https://ns.another.im/tags/0`)
 
+> **Removed in 1.3.0.** This node is no longer written or read by libtacky:
+> its data is the hosts', kept in the sync store or shared items
+> ([sync-0.md](sync-0.md)). The one-time move (sync-0.md section 7) reads
+> the node once, under this name and its 1.2 `urn:tacky:` name, and
+> deletes it. The rest of this file describes the format the move reads.
+
 > **Deprecated since 1.3.0-rc1: use workspaces.** The tags are drawn by
 > hosts as workspaces (§3a) and the API is module `workspaces` (the same
 > verbs and the same list); module `tags` keeps working for older hosts.
@@ -246,7 +252,7 @@ and its rules:
 - `skip_accounts`, `types`, `skip_types`, `domains`, `skip_domains`:
   one element each, the values between spaces. Kinds (`tags.tcl:ChatType`):
   `secret` (row kind `secret` or `mtproto`), `rooms` (a row with
-  `mux_room`), `channels` / `groups` (kind `muc` or `mix`, by
+  `mux_room`), `channels` / `groups` (kind `muc`, by
   `channel`), `bots` / `people` (anyone else, by `bot`). A domain is the
   chat JID's after `@`; `*.example.org` takes example.org and its
   subdomains.
@@ -421,8 +427,8 @@ empty workspaces in general is a good idea".
   every channel at once) or an account is removed here; and when a host
   asks (`workspaces sweep`, once at its start after the first chat list).
 - A chat of the list (`chatlist.tcl:Live`): any row not closed; a room's
-  row only while we are in it or on our way in, set to join, invited, a
-  member (MIX, an MLS channel) or subscribed (MUC/Sub). A room left whose
+  row only while we are in it or on our way in, set to join, invited or
+  subscribed (MUC/Sub). A room left whose
   bookmark or history stays is not one.
 - Removed: every workspace showing no such chat (`tags.tcl:Matches`),
   except:

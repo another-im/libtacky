@@ -418,7 +418,7 @@ test history-transfer-sender-hands-over-omemo-rows-alone {the rows handed over a
         set rows [list [ht_msg 1000000 bob@example.com "omemo"] \
             [ht_msg 1500000 bob@example.com "mls" encryption mls]]
         set ts 2000000
-        foreach kind {"" otr mtproto matrix signal unreadable:urn:xmpp:openpgp:0} {
+        foreach kind {"" otr mtproto matrix custom unreadable:urn:xmpp:openpgp:0} {
             lappend rows [ht_msg [incr ts 1000000] bob@example.com "kind $kind" encryption $kind]
         }
         $::_client message messagestore store $rows
@@ -892,7 +892,7 @@ test history-transfer-receiver-keeps-omemo-rows-alone {a ticket's row of any kin
         set rows [list [ht_msg 1000000 bob@example.com "omemo"] \
             [ht_msg 1500000 bob@example.com "mls" encryption mls]]
         set ts 2000000
-        foreach kind {"" otr mtproto matrix signal unreadable:urn:xmpp:openpgp:0} {
+        foreach kind {"" otr mtproto matrix custom unreadable:urn:xmpp:openpgp:0} {
             lappend rows [ht_msg [incr ts 1000000] bob@example.com "kind $kind" encryption $kind]
         }
         lappend rows [ht_msg [incr ts 1000000] tg-secret@example.com "in an MTProto secret chat"]

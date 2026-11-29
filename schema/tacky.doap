@@ -31,7 +31,7 @@
     </repository>
     <release>
       <Version>
-        <revision>1.3.0-rc7</revision>
+        <revision>1.3.0-rc8</revision>
       </Version>
     </release>
     <implements>
@@ -732,32 +732,10 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0369.html"/>
-        <xmpp:status>partial</xmpp:status>
-        <xmpp:version>0.14.6</xmpp:version>
-        <xmpp:note>MIX-CORE</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0372.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.5.0</xmpp:version>
         <xmpp:note>References</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0373.html"/>
-        <xmpp:status>complete</xmpp:status>
-        <xmpp:note>OpenPGP for XMPP (the key only)</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0374.html"/>
-        <xmpp:status>complete</xmpp:status>
-        <xmpp:note>OpenPGP for XMPP Instant Messaging</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
@@ -886,54 +864,6 @@
         <xmpp:status>complete</xmpp:status>
         <xmpp:version>1.2.0</xmpp:version>
         <xmpp:note>PEP Native Bookmarks</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0403.html"/>
-        <xmpp:status>partial</xmpp:status>
-        <xmpp:version>0.3.2</xmpp:version>
-        <xmpp:note>MIX-PRESENCE</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0404.html"/>
-        <xmpp:status>planned</xmpp:status>
-        <xmpp:version>0.3.1</xmpp:version>
-        <xmpp:note>MIX-ANON</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0405.html"/>
-        <xmpp:status>complete</xmpp:status>
-        <xmpp:version>0.5.3</xmpp:version>
-        <xmpp:note>MIX-PAM</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0406.html"/>
-        <xmpp:status>partial</xmpp:status>
-        <xmpp:version>0.3.1</xmpp:version>
-        <xmpp:note>MIX-ADMIN</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0407.html"/>
-        <xmpp:status>partial</xmpp:status>
-        <xmpp:version>0.1.2</xmpp:version>
-        <xmpp:note>MIX-MISC</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0408.html"/>
-        <xmpp:status>planned</xmpp:status>
-        <xmpp:version>0.2.0</xmpp:version>
-        <xmpp:note>MIX-MUC Interoperation</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
@@ -1290,14 +1220,6 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0501.html"/>
-        <xmpp:status>complete</xmpp:status>
-        <xmpp:version>0.2.0</xmpp:version>
-        <xmpp:note>Pubsub Stories</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0503.html"/>
         <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.3.0</xmpp:version>
@@ -1350,14 +1272,6 @@
         <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.1.1</xmpp:version>
         <xmpp:note>TLS Channel-Binding Downgrade Protection</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0518.html"/>
-        <xmpp:status>complete</xmpp:status>
-        <xmpp:version>0.1.0</xmpp:version>
-        <xmpp:note>Payment Required</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
   </Project>

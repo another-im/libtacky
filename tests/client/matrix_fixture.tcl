@@ -198,7 +198,7 @@ proc ::mxg::pump {{rounds 80}} {
 }
 
 # Our presences: nobody's business here; a suite that plays a room at the
-# gateway (test_mux_megolm.tcl) answers them.
+# gateway answers them.
 proc ::mxg::presence {cl s} {}
 
 # The host's transfers (the clients' owner is the driver, -transfer host):

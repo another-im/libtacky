@@ -145,7 +145,6 @@ proc ::tacky::media::native::EnumerateCameras {args} {
 foreach {verb command} {
     ClosePeer             close-peer
     AddTrack              add-track
-    SetLocalDescription   set-local-description
     SetRemoteDescription  set-remote-description
     AddRemoteCandidate    add-remote-candidate
     OpenDataChannel       open-data-channel
@@ -167,6 +166,18 @@ foreach {verb command} {
     } $command]
 }
 unset verb command
+
+# -ice-restart 1 (restartIce: the library's optional tacky_media_restart_ice)
+# puts the offer under new ICE credentials; the binding takes the rest.
+proc ::tacky::media::native::SetLocalDescription {pc args} {
+    variable B
+    if {[dict exists $args -ice-restart]} {
+        if {[dict get $args -ice-restart]} { ::tacky::media::rtc::restart-ice $B $pc }
+        set args [dict remove $args -ice-restart]
+    }
+    ::tacky::media::rtc::set-local-description $B $pc {*}$args
+    return
+}
 
 # ABI 1.6: the pair is another native library's (a frame cipher's binding
 # hands it to Tcl as two integers); the binding passes it on.
@@ -200,6 +211,13 @@ proc ::tacky::media::native::AudioLevel {pc} {
     variable B
     set st [::tacky::media::rtc::stats $B $pc]
     dict create local [dict getdef $st audioLevelSent -1] remote [dict getdef $st audioLevelReceived -1]
+}
+
+# tacky::media rtpReceived: the binding's count, -1 where the library keeps
+# none (libtackymedia).
+proc ::tacky::media::native::RtpReceived {pc} {
+    variable B
+    return [dict get [::tacky::media::rtc::stats $B $pc] rtpPacketsReceived]
 }
 
 # tacky::media stats: the binding's dict of tacky_media_stats as it is.

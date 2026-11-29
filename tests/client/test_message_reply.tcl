@@ -155,7 +155,7 @@ test reply-fallback-flags-the-row-whose-marked-quote-went \
         $::_client conn feed [j message -type chat -id r4 -from alice@example.com/phone { j body -body "plain" }]
         $::_client omemo set_enabled -jid alice@example.com -value 0
         set ts [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end] timestamp]
-        tacky message send -acc $acc -chat alice@example.com -body "> mine too" -reply_to_ts $ts
+        tacky message send -acc $acc -chat alice@example.com -body "> mine too" -reply_ts $ts
         lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
             list [dict get $m content body] [dict getdef $m reply_fallback 0]
         }
@@ -213,7 +213,7 @@ test reply-fallback-our-correction-keeps-a-quote-put-first \
         rf_reply r1 "> asked\nmine" {0 8}
         $::_client omemo set_enabled -jid alice@example.com -value 0
         set ts [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end] timestamp]
-        tacky message send -acc $acc -chat alice@example.com -body "my answer" -reply_to_ts $ts
+        tacky message send -acc $acc -chat alice@example.com -body "my answer" -reply_ts $ts
         set ownRow [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end]
         set own [dict get $ownRow timestamp]
         [[$::_client message messagestore cget -store] db] eval {
@@ -295,7 +295,7 @@ proc reply_under_omemo {p} {
             chat_jid alice@example.com from_jid alice@example.com body "hi there" \
             origin_id q1 server_id "" own_id ""]]
         $::_client conn clear
-        tacky message send -acc $::acc -chat alice@example.com -body "hello" -reply_to_ts 1000000
+        tacky message send -acc $::acc -chat alice@example.com -body "hello" -reply_ts 1000000
         return [list {*}$::_enc_seen [lindex [$::_client conn get_written] end]]
     } finally {
         mock_rename ::tacky_omemo encrypt_message {}
@@ -325,7 +325,29 @@ test reply-under-legacy-omemo-quotes-with-the-fallback-beside \
             [llength [xsearch $stanza reply -ns urn:xmpp:reply:0]]
     } -result {1 urn:xmpp:reply:0 11 1}
 
-# message send in the clear with -reply_to_ts at a stored row (`row`, a
+test reply-by-stamp-is-refused \
+    {-reply_to_ts was removed in 1.3.0: message send, send_file and send_album refuse it, naming -reply_to_id, and nothing is stored or sent} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client message messagestore store [list [dict create timestamp 1000000 \
+            chat_jid alice@example.com from_jid alice@example.com body "hi there" \
+            origin_id q1 server_id "" own_id ""]]
+        $::_client conn clear
+        set r {}
+        foreach call {
+            {message send -body hello}
+            {message send_file -url https://up.example/a.jpg -name a.jpg -mime image/jpeg}
+            {message send_album -files {{url https://up.example/b.jpg name b.jpg mime image/jpeg}}}
+        } {
+            lassign $call m v
+            lappend r [catch {tacky $m $v -acc $::acc -chat alice@example.com {*}[lrange $call 2 end] \
+                -reply_to_ts 1000000} err] [string match *-reply_to_id* $err]
+        }
+        lappend r [llength [$::_client conn get_written]] \
+            [llength [$::_client message messagestore rows alice@example.com]]
+    } -result {1 1 1 1 1 1 0 1}
+
+# message send in the clear as a reply to a stored row (`row`, a
 # dict over the row's defaults): the <body/>, the fallback's end and the
 # <reply/>'s id of the stanza written.
 proc reply_in_the_clear {row} {
@@ -334,7 +356,7 @@ proc reply_in_the_clear {row} {
         timestamp 1000000 chat_jid alice@example.com from_jid alice@example.com \
         origin_id q1 server_id "" own_id ""] $row]]
     $::_client conn clear
-    tacky message send -acc $::acc -chat alice@example.com -body "hello" -reply_to_ts 1000000
+    tacky message send -acc $::acc -chat alice@example.com -body "hello" -reply_ts 1000000
     set st [lindex [$::_client conn get_written] end]
     list [xsearch $st body -get body] \
         [xsearch $st fallback -ns urn:xmpp:fallback:0 body -get @end] \

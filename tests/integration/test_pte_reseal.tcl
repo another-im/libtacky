@@ -1,11 +1,12 @@
 # A device of the account that joins later gets the account's synced state
 # (pte_seal.tcl, sealing again for a new recipient) against a real server.
 # Device A (a store on disk, so it outlives its process as a phone does)
-# pins a chat, writes a draft and pins a message; device B, a fresh store of
+# pins a chat and writes two entries of the sync store (a draft and a
+# message pin, as a host keeps them); device B, a fresh store of
 # the same account, comes up and can read none of them, since they were
 # sealed before its key was published; A, back up, finds B's key and seals
-# every item again to it with the stamp it had; B, back up, reads the draft
-# and the message pin (signer rule `usable`) but not the pinned chats list,
+# every item again to it with the stamp it had; B, back up, reads the two
+# entries (signer rule `usable`) but not the pinned chats list,
 # read only when signed by a device of ours the user verified (chatpins-0);
 # once the user verifies A on B, B reads that too. The second case has a
 # device of ours verified on A, so blind trust no longer covers B there:
@@ -23,7 +24,7 @@ namespace eval ::test::pte_reseal_int {
 
     variable HOST "example.local"
     variable TIMEOUT 30000
-    variable NS_DRAFT https://ns.another.im/drafts/0
+    variable NS_SYNC https://ns.another.im/sync/0
     variable NS_PUBSUB http://jabber.org/protocol/pubsub
 
     proc device {dir} {
@@ -70,14 +71,16 @@ namespace eval ::test::pte_reseal_int {
         return $dev
     }
 
-    # The device ids the draft for $chat on the server is sealed to.
+    # The device ids the store's bucket holding $chat's draft entry is
+    # sealed to on the server.
     proc draftRids {acc chat} {
-        variable NS_DRAFT
+        variable NS_SYNC
         variable NS_PUBSUB
         set var [namespace current]::answer
         set $var ""
+        set bid [::tacky_sync::BidOf shared draft/$chat]
         [tacky client $acc] iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-            j items -node $NS_DRAFT { j item -id $chat }
+            j items -node $NS_SYNC { j item -id $bid }
         }] -command [list set $var]
         wait_var $var 10000
         set out {}
@@ -95,21 +98,23 @@ namespace eval ::test::pte_reseal_int {
         return 0
     }
 
-    # What this device holds of the three: {chat pinned, draft, message pins}.
+    # What this device holds of the three: {chat pinned, the draft entry,
+    # whether the pins entry is there}.
     proc state {acc chat} {
-        set drafts [wait_call tacky chats drafts -acc $acc]
+        set d [wait_call tacky sync get -acc $acc -ns shared -key draft/$chat]
+        set p [wait_call tacky sync get -acc $acc -ns shared -key pins/$chat]
         list [expr {$chat in [[tacky client $acc] chatlist Pins]}] \
-            [expr {[dict exists $drafts $chat] ? [dict get $drafts $chat text] : ""}] \
-            [llength [wait_call tacky chats pinned_messages -acc $acc -jid $chat]]
+            [dict get $d value] [dict get $p exists]
     }
 
     # A's three changes, in the chat with $chat.
     proc changes {acc chat} {
-        set ts [wait_call tacky message send -acc $acc -chat $chat -body "pin me"]
+        # A row for the chat, which pinning it needs.
+        wait_call tacky message send -acc $acc -chat $chat -body "pin me"
         pause 1000
-        wait_call tacky chats pin_message -acc $acc -jid $chat -id [row_id $acc $chat $ts]
+        wait_call tacky sync set -acc $acc -ns shared -key pins/$chat -value {[{"id":"m1","at":1}]}
         wait_call tacky chatlist pin -acc $acc -jid $chat
-        wait_call tacky chats draft -acc $acc -jid $chat -text "draft from A"
+        wait_call tacky sync set -acc $acc -ns shared -key draft/$chat -value "draft from A"
         pause 2000
     }
 
@@ -133,7 +138,7 @@ namespace eval ::test::pte_reseal_int {
     }
 
     test pte-reseal-int-new-device-gets-pins-and-drafts \
-        {a chat pinned, a draft and a message pinned on device A before device B existed reach B once A has been online after B: A seals them again to B; the pinned chat only once the user verifies A on B} \
+        {a chat pinned and two store entries written on device A before device B existed reach B once A has been online after B: A seals them again to B; the pinned chat only once the user verifies A on B} \
         -constraints withServer \
         -setup {
             set ::test::pte_reseal_int::A [file tempdir tacky-reseal-a]

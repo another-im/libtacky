@@ -89,7 +89,7 @@
 #     an empty list removes it. `get` answers it as each row's `groups`
 #     (the chat list's room row carries them). A gateway's room is told
 #     to its gateway when it announces the namespace (roster TellFolders).
-#     A room listed with no bookmark (an MLS channel) keeps
+#     A room listed with no bookmark keeps
 #     them in the account's private list instead (chatlist
 #     setLooseGroups, folders-0 section 3); a room not listed at all is
 #     refused; groups already as asked send nothing.
@@ -976,7 +976,7 @@ tacky::type tacky_bookmarks {
         set RejoinLater {}
     }
 
-    # A MUX MLS channel (muc join hands it to mls channel_join): no
+    # A MUX channel with no XEP-0045 face (muc refuses its join): no
     # XEP-0045 state of its own, an earlier refusal's error and its retry
     # dropped, so the row's state is its membership's again.
     method ForgetRoomState {jid} {
@@ -1989,7 +1989,7 @@ tacky::type tacky_bookmarks {
         set groups [lsort $groups]
         set row [$self Row $jid]
         if {$row eq ""} {
-            # A room listed with no bookmark (an MLS channel): the groups go
+            # A room listed with no bookmark: the groups go
             # to the account's private list instead (chatlist
             # setLooseGroups, folders-0 section 3). Nothing at all: refused.
             if {[$client has chatlist]

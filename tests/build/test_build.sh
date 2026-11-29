@@ -28,10 +28,7 @@ unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT W
 SQLCIPHER_VER=$(sed -n 's/^SQLCIPHER_VER *:= *//p' deps.mk)
 
 # make's database, for a rule's prerequisites, without building anything.
-# WITH_MLS=0 unless a case names it (MLS is on by default since
-# 1.3.0-rc1): the cases' archive lists were written without it, and a
-# make environment may carry either value.
-database() { $MAKE -f Makefile -pq __no_such_goal__ WITH_MLS=0 "$@" 2>/dev/null; }
+database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
 
 test_a_tcl_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/tcl-deps; mkdir -p "$d"
@@ -227,6 +224,38 @@ test_a_skipped_suite_passes_and_fails_under_require() {
         echo "REQUIRE=1 let the skip pass"; return 1; fi
 }
 
+# A library calling _dl_find_object asks for GLIBC_2.35, as the webrtc
+# library did when it carried EL9's static libgcc_eh.a; one calling puts asks
+# for nothing above 2.2.5.
+glibc_probe_libs() {
+    mkdir -p "$tmp/new/webrtc" "$tmp/old/webrtc"
+    printf '#define _GNU_SOURCE\n#include <dlfcn.h>\nint tacky_media_probe(void *pc) { struct dl_find_object o; return _dl_find_object(pc, &o); }\n' \
+        > "$tmp/new.c"
+    printf '#include <stdio.h>\nint tacky_media_probe(void) { return puts("x"); }\n' > "$tmp/old.c"
+    cc -shared -fPIC -o "$tmp/new/webrtc/libtackymedia_webrtc.so" "$tmp/new.c" &&
+        cc -shared -fPIC -o "$tmp/old/webrtc/libtackymedia_webrtc.so" "$tmp/old.c"
+}
+
+test_an_el9_webrtc_library_needing_glibc_2_35_fails_the_media_suite() {
+    glibc_probe_libs || { echo "the probe libraries did not build"; return 1; }
+    if out=$($MAKE -s test-media-webrtc WEBRTC_EL9_SO="$tmp/new/webrtc/libtackymedia_webrtc.so" \
+            WEBRTC_SO=/nonexistent/libtackymedia_webrtc.so 2>&1); then
+        echo "a GLIBC_2.35 library passed: $out"; return 1; fi
+    case $out in *GLIBC_2.35*) ;; *) echo "the refusal does not name GLIBC_2.35: $out"; return 1 ;; esac
+    $MAKE -s test-media-webrtc WEBRTC_EL9_SO="$tmp/old/webrtc/libtackymedia_webrtc.so" \
+        WEBRTC_SO=/nonexistent/libtackymedia_webrtc.so >/dev/null 2>&1 || {
+        echo "a GLIBC_2.2.5 library was refused"; return 1; }
+}
+
+test_webrtc_verify_refuses_a_glibc_floor_above_its_maximum() {
+    glibc_probe_libs || { echo "the probe libraries did not build"; return 1; }
+    if out=$($MAKE -s -C tacky-media webrtc-verify BUILD_DIR="$tmp/new" WEBRTC_GLIBC_MAX=2.34 2>&1); then
+        echo "a GLIBC_2.35 library passed: $out"; return 1; fi
+    case $out in *"_dl_find_object (GLIBC_2.35)"*) ;; *) echo "the refusal does not name the symbol: $out"; return 1 ;; esac
+    $MAKE -s -C tacky-media webrtc-verify BUILD_DIR="$tmp/old" WEBRTC_GLIBC_MAX=2.34 >/dev/null 2>&1 || {
+        echo "a GLIBC_2.2.5 library was refused"; return 1; }
+}
+
 test_the_header_check_refuses_a_cbindgen_of_another_version() {
     printf '#!/bin/sh\necho "cbindgen 0.26.0"\n' > "$tmp/cbindgen"; chmod +x "$tmp/cbindgen"
     if $MAKE -s check-cbindgen CBINDGEN="$tmp/cbindgen" >/dev/null 2>&1; then
@@ -286,6 +315,24 @@ test_the_wasm_backend_builds_the_release_rust_core_by_default() {
     out=$($MAKE -n -B -f platforms/wasm.mk WASM_PROFILE=debug "$(pwd)/_build/wasm/target/wasm32-unknown-emscripten/debug/libtacky_core.a" 2>&1)
     printf '%s\n' "$out" | grep -q -e '--release' && { echo "WASM_PROFILE=debug still built release"; return 1; }
     return 0
+}
+
+# The native Rust is release unless CARGO_PROFILE=debug is asked for (debug
+# was the default until 1.3.0, and hosts shipped a debug tacky-core): the
+# crates build with --release into target/release, the archive merges that
+# tacky-core, and the dist line names the profile.
+test_the_native_rust_core_is_release_by_default() {
+    out=$($MAKE -n -B rust 2>&1)
+    printf '%s\n' "$out" | grep 'cargo' | grep -q -e '--release' || { echo "rust: no --release: $out"; return 1; }
+    printf '%s\n' "$out" | grep -q 'test-kdf' && { echo "a release core with test-kdf: $out"; return 1; }
+    out=$($MAKE -n -B CARGO_PROFILE=debug rust 2>&1)
+    printf '%s\n' "$out" | grep 'cargo' | grep -q -e '--release' && { echo "CARGO_PROFILE=debug still built release: $out"; return 1; }
+    out=$($MAKE -n -B dist/libtacky.a 2>&1)
+    printf '%s\n' "$out" | grep -q 'ready: tacky-core release (.*/release/libtacky_core.a)' \
+        || { echo "dist names no release tacky-core: $(printf '%s\n' "$out" | grep ready)"; return 1; }
+    out=$($MAKE -n -B CARGO_PROFILE=debug dist/libtacky.a 2>&1)
+    printf '%s\n' "$out" | grep -q 'a debug tacky-core, not for shipping' \
+        || { echo "a debug dist says nothing: $(printf '%s\n' "$out" | grep ready)"; return 1; }
 }
 
 # tacky-keyring's fast-kdf (8 MiB, one pass) and test-kdf (the parameters
@@ -386,42 +433,33 @@ test_livekit_is_on_with_its_crate_and_matrixrtc_off_on_its_own() {
     return 0
 }
 
-test_mls_is_off_by_default_and_on_when_asked() {
-    out=$(env -u MAKEFLAGS -u WITH_MLS $MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
-    case $out in *'mls             off'*) ;; *) echo "mls is not off by default: $out"; return 1 ;; esac
-    out=$($MAKE -s -f deps.mk WITH_MLS=1 config 2>&1) || { echo "config failed: $out"; return 1; }
-    case $out in *'mls             on '*) ;; *) echo "WITH_MLS=1: $out"; return 1 ;; esac
-    db=$(env -u MAKEFLAGS -u WITH_MLS $MAKE -f Makefile -pq __no_such_goal__ 2>/dev/null)
-    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
-    case $libs in *mls*) echo "MLS is merged by default: $libs"; return 1 ;; esac
-    db=$(env -u MAKEFLAGS $MAKE -f Makefile -pq __no_such_goal__ WITH_MLS=1 2>/dev/null)
-    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
-    case $libs in *libtackymls.a*libtacky_mls.a*) ;; *) echo "WITH_MLS=1 does not merge MLS: $libs"; return 1 ;; esac
-    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
-    case " $flags " in *' -DTACKY_WITH_MLS '*) ;; *) echo "the shim's flags with MLS: $flags"; return 1 ;; esac
-    floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
-    case "$floor " in *' mls '*) ;; *) echo "floor does not build MLS's binding with WITH_MLS=1: $floor"; return 1 ;; esac
+# MLS is not in 1.3 (parked for 1.4, tag park/mls-1.4): WITH_MLS=0 is still
+# accepted, WITH_MLS=1 stops the build, and no build file names the crate.
+test_mls_is_parked() {
+    out=$($MAKE -s -f deps.mk WITH_MLS=0 config 2>&1) || { echo "WITH_MLS=0 refused: $out"; return 1; }
+    case $out in *mls*) echo "config still lists mls: $out"; return 1 ;; esac
+    if out=$($MAKE -s -f deps.mk WITH_MLS=1 config 2>&1); then echo "WITH_MLS=1 accepted: $out"; return 1; fi
+    case $out in *park/mls-1.4*) ;; *) echo "WITH_MLS=1 fails without saying why: $out"; return 1 ;; esac
+    for f in Makefile deps.mk protocols.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
+        ! grep -q 'tacky-mls\|libtackymls' "$f" || { echo "$f still names MLS's crate or binding"; return 1; }
+    done
     return 0
 }
 
-# iOS, Windows and the browser carry MLS too (since 1.3.0-rc1): each
-# platform file has the crate's cargo rule and hands its archive on, and
-# the Makefile has the binding's cross rules.
-test_mls_builds_on_every_platform() {
-    for f in platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
-        grep -q 'tacky-mls' "$f" || { echo "$f has no tacky-mls rule"; return 1; }
+# OpenPGP is not in 1.3 either (parked for 1.4, tag park/mls-1.4):
+# WITH_OPENPGP=0 is still accepted, WITH_OPENPGP=1 stops the build, and no
+# build file passes tacky-crypto a feature or the shim an OpenPGP flag.
+test_openpgp_is_parked() {
+    out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 refused: $out"; return 1; }
+    case $out in *openpgp*) echo "config still lists openpgp: $out"; return 1 ;; esac
+    if out=$($MAKE -s -f deps.mk WITH_OPENPGP=1 config 2>&1); then echo "WITH_OPENPGP=1 accepted: $out"; return 1; fi
+    case $out in *park/mls-1.4*) ;; *) echo "WITH_OPENPGP=1 fails without saying why: $out"; return 1 ;; esac
+    for f in Makefile deps.mk protocols.mk release.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
+        ! grep -q 'TACKY_CRYPTO_FEATURES\|TACKY_WITHOUT_OPENPGP\|PROTOCOLS_REPORTED' "$f" || {
+            echo "$f still builds OpenPGP's switch"; return 1; }
     done
-    grep -q 'IOS_MLS_A=' platforms/ios.mk || { echo "ios.mk does not hand on IOS_MLS_A"; return 1; }
-    grep -q 'WIN_MLS_A=' platforms/windows.mk || { echo "windows.mk does not hand on WIN_MLS_A"; return 1; }
-    db=$(database WITH_MLS=1)
-    for v in 'IOS_MLS_A' 'WIN_MLS_A' 'ANDROID_MLS_A'; do
-        printf '%s\n' "$db" | grep -q "^$v " || { echo "the Makefile has no $v"; return 1; }
-    done
-    # The binding's rules: native static, Android, iOS and Windows.
-    n=$(printf '%s\n' "$db" | grep -c '/libtackymls\.a:')
-    [ "$n" -ge 4 ] || { echo "the binding has $n archive rules, not native, Android, iOS and Windows"; return 1; }
-    grep -q "WASM_PROTOCOLS := .*mls" platforms/wasm.mk || { echo "wasm.mk leaves mls out"; return 1; }
-    grep -q "features = \[\"js\"\]" tacky-mls/Cargo.toml || { echo "tacky-mls takes no js feature on wasm32"; return 1; }
+    ! grep -q '^pgp\|"openpgp"\|^name = "pgp"' tacky-crypto/Cargo.toml tacky-crypto/Cargo.lock || {
+        echo "tacky-crypto still carries rPGP"; return 1; }
     return 0
 }
 

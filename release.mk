@@ -78,8 +78,8 @@ RELEASE_LIBS_PRIVATE_android := -ldl -lz -lm -llog
 RELEASE_RUSTC := $(shell rustc --version 2>/dev/null)
 # The build switches the manifest records.
 RELEASE_SWITCHES = --build MEDIA_BACKEND=$(MEDIA_BACKEND) --build CARGO_PROFILE=release \
-    $(foreach w,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC OPENPGP MLS,--build WITH_$(w)=$(WITH_$(w))) \
-    --build 'PROTOCOLS=$(PROTOCOLS_REPORTED)' --build 'RUSTC=$(RELEASE_RUSTC)'
+    $(foreach w,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC,--build WITH_$(w)=$(WITH_$(w))) \
+    --build 'PROTOCOLS=$(PROTOCOLS)' --build 'RUSTC=$(RELEASE_RUSTC)'
 RELEASE_STAGE_ARGS = --version '$(RELEASE_VERSION)' --commit '$(RELEASE_COMMIT)' \
     --describe '$(RELEASE_DESCRIBE)' --abi '$(RELEASE_ABI)' --wire '$(RELEASE_WIRE)'
 STAGE_PY = $(PYTHON3) $(TACKY_DIR)/tools/release/stage.py

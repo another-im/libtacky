@@ -699,6 +699,17 @@ TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const ch
  * not, so a caller resolves it by name (dlsym) and goes on without. */
 TACKY_MEDIA_API int tacky_media_set_screen_parent(tacky_media_pc *pc, const char *parent_window);
 
+/* Restart ICE on a pc that is up (libtacky 1.3.0): the next offer the pc
+ * makes (tacky_media_set_local_description, type offer) is under new ICE
+ * credentials, gathers again, and connects anew once the peer's answer
+ * with its own new ones is set (RFC 8445 §9, JSEP's restartIce). For a
+ * caller whose media path broke: the peer follows a restart only with the
+ * ICE_RESTART capability. An optional symbol outside the ABI's table, as
+ * tacky_media_set_screen_parent: libtackymedia_webrtc has it, libtackymedia
+ * (libjuice has no ICE restart) does not, so a caller resolves it by name
+ * and goes on without. TACKY_MEDIA_E_CLOSED for a closed pc. */
+TACKY_MEDIA_API int tacky_media_restart_ice(tacky_media_pc *pc);
+
 /* RTP -> VP8 -> I420 into a frame stream (attachVideoReceiver):
  * videoChannel direction incoming, with the line's mid. One per pc; with
  * TACKY_MEDIA_CAP_MULTI_RECEIVE (ABI 1.6) one per remote video track, each

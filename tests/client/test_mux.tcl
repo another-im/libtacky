@@ -342,11 +342,11 @@ test mux-create-channel-sends-its-fields \
             [dict get [lindex $::ev(ChannelsChanged) 0] -changed]
     } -result {{slug dev name Dev privacy hats hats {h:a h:b}} proj.dev@mux.test.example.com proj.dev@mux.test.example.com}
 
-test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-rc1 (mux-0 7.1): a channel item's <requires/> is its rows' requires (mls when it names https://ns.another.im/mls/1); create_channel and update_channel send `requires` as a multi-valued field (an empty list clears it; MLS itself is refused since 1.3.0, the next case); such a channel has no XEP-0045 face: muc join refuses it before anything goes out, naming what this client lacks} \
+test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-rc1 (mux-0 7.1): a channel item's <requires/> is its rows' requires; create_channel and update_channel send `requires` as a multi-valued field (an empty list clears it; MLS itself is refused since 1.3.0, the next case); such a channel has no XEP-0045 face: muc join refuses it before anything goes out, naming what this client lacks} \
     {*}$m2_env -body {
         set MLS https://ns.another.im/mls/1
-        # A build without MLS (WITH_MLS=0) lacks it too.
-        set lack [expr {[catch {package require tacky::mls}] ? [list $MLS urn:x:feeds] : {urn:x:feeds}}]
+        # MLS is not in 1.3: lacked as any other.
+        set lack [list $MLS urn:x:feeds]
         on pubsub {apply {{iq p} {
             ok [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:spaces:0 {
@@ -379,12 +379,12 @@ test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-rc1 (m
         c muc join -jid $DEV -nick me -onerror [list apply {{e} { set ::joinErr $e }}]
         update
         set presences [llength [lmap w [c.conn get_written] { if {[dict get $w tag] ne "presence"} continue; set w }]]
-        list [lmap c $out { list [dict get $c jid] [dict get $c requires] [dict get $c mls] }] \
+        list [lmap c $out { list [dict get $c jid] [dict get $c requires] [dict exists $c mls] }] \
             $created $cleared [lindex [split $::joinErr \n] 0] [expr {[lrange [split $::joinErr \n] 1 end] eq $lack}] $presences \
             [c mux NoMucFace $ROOM] [c mux NoMucFace $DEV]
-    } -result {{{proj@mux.test.example.com {} 0} {proj.dev@mux.test.example.com {https://ns.another.im/mls/1 urn:x:feeds} 1}} {slug dev requires urn:x:feeds} {requires {{}}} no_muc_face 1 0 0 1}
+    } -result {{{proj@mux.test.example.com {} 0} {proj.dev@mux.test.example.com {https://ns.another.im/mls/1 urn:x:feeds} 0}} {slug dev requires urn:x:feeds} {requires {{}}} no_muc_face 1 0 0 1}
 
-test mux-mls-and-megolm-channels-are-off {since 1.3.0 (the OM round): create_channel or update_channel naming MLS or Megolm is refused before anything is sent; a channel whose item drops its requirements (the service migrated it) is an OMEMO channel again, its kept requirements and MLS mark gone; the lobby is no OMEMO channel} \
+test mux-mls-and-megolm-channels-are-off {since 1.3.0 (the OM round): create_channel or update_channel naming MLS or Megolm is refused before anything is sent; a channel whose item drops its requirements (the service migrated it) is an OMEMO channel again, its kept requirements gone; the lobby is no OMEMO channel} \
     {*}$m2_env -body {
         set MLS https://ns.another.im/mls/1
         set MM https://ns.another.im/mux-megolm/0
@@ -421,12 +421,12 @@ test mux-mls-and-megolm-channels-are-off {since 1.3.0 (the OM round): create_cha
             }]
         }}}
         call channels -room $ROOM
-        lappend r [c mux IsOmemoChannel $DEV] [dict getdef [c mux ChannelOf $DEV] mls 0]
+        lappend r [c mux IsOmemoChannel $DEV] [dict exists [c mux ChannelOf $DEV] mls]
         set ::items [list {}]
         call channels -room $ROOM
         lappend r [c mux IsOmemoChannel $DEV] [dict exists [c mux ChannelOf $DEV] requires] \
             [dict exists [c mux ChannelOf $DEV] mls] [c mux IsOmemoChannel $ROOM]
-    } -result {1 ENCRYPTION_OFF 1 1 ENCRYPTION_OFF 1 0 0 0 1 1 0 0 0}
+    } -result {1 ENCRYPTION_OFF 1 1 ENCRYPTION_OFF 1 0 0 0 0 1 0 0 0}
 
 test mux-a-megolm-channel-is-a-muc-room-in-megolm-mode \
     {since 1.3.0-rc8 (megolm-0 5.2): create_channel with -requires megolm/0 is sent; an item requiring megolm/0 with <megolm rotation_period_ms rotation_period_msgs/> lists its periods (the defaults when it names none), is a Megolm channel (IsMegolmChannel, MegolmRotation) with its XEP-0045 face (NoMucFace 0), no OMEMO channel; an MLS one keeps no face; the lobby is no Megolm channel} \

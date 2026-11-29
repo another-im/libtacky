@@ -2017,3 +2017,36 @@ test storage-device-key-must-accompany-a-pin \
                    -deviceKey [string repeat \x07 32]} err
         set err
     } -result {-deviceKey goes with -pin, not with -passphrase}
+
+test storage-parked-module-state-dropped-once {a 1.3 beta's state of the parked modules (mls, mux_megolm, payment, stories) is dropped at the first open, and the open marks it done: a later open does not scan module_state for them again} \
+    -setup {
+        package require sqlite3
+        set dir [file tempdir tacky-parked]
+        set path [file join $dir s.aps]
+    } -cleanup {
+        catch {::pk_s destroy}
+        catch {pk_db close}
+        file delete -force $dir
+    } -body {
+        tacky_store create ::pk_s -path $path
+        ::pk_s destroy
+        sqlite3 pk_db $path
+        pk_db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'parked_state_dropped'}
+        pk_db eval {INSERT INTO accounts (id, bare_jid, created_at) VALUES (1, 'a@example.com', 1)}
+        foreach m {mls mux_megolm payment stories} {
+            pk_db eval {INSERT INTO module_state (account_id, module, key, value) VALUES (1, $m, 'k', CAST('v' AS BLOB))}
+        }
+        pk_db close
+        tacky_store create ::pk_s -path $path
+        ::pk_s destroy
+        sqlite3 pk_db $path
+        set first [pk_db eval {SELECT count(*) FROM module_state WHERE module IN ('mls', 'mux_megolm', 'payment', 'stories')}]
+        set marked [pk_db exists {SELECT 1 FROM app_state WHERE module = 'storage' AND key = 'parked_state_dropped'}]
+        # A row written after the mark is not looked for again.
+        pk_db eval {INSERT INTO module_state (account_id, module, key, value) VALUES (1, 'mls', 'k', CAST('v' AS BLOB))}
+        pk_db close
+        tacky_store create ::pk_s -path $path
+        ::pk_s destroy
+        sqlite3 pk_db $path
+        list $first $marked [pk_db eval {SELECT count(*) FROM module_state WHERE module = 'mls'}]
+    } -result {0 1 1}

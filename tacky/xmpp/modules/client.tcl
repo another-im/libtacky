@@ -6,11 +6,11 @@ tacky::type tacky_client {
     # modules that sync a list (chatlist, omemo, file) declare it there, and
     # its <Ready> read of the seal keys goes out before their lists' reads.
     set mods {
-        pubsub caps pte_seal bob message mam roster bookmarks presence avatar cover profilestyle muc vcard
-        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay mls blocking clients push
+        pubsub caps pte_seal bob message mam roster bookmarks presence avatar muc vcard
+        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync sync shared syncmigrate omemolink historytransfer historyrelay blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail payment microblog schedule mix
+        stickers spaces otr mtproto matrix matrixrtc muxvoice microblog schedule
         linkmeta meetings
     }
     variable _modules $mods
@@ -79,10 +79,8 @@ tacky::type tacky_client {
     # instance, so the module's method is describe, as tacky/xmpp/client/client.tcl does for
     # `storage info`.
     delegate method {disco info} to disco as Describe
-    # The same for `mix info` and `mix destroy` (snit's `destroy` too).
-    delegate method {mix info} to mix as Describe
-    delegate method {mix destroy} to mix as DestroyChannel
-    # And `mux destroy` (mux.tcl's DestroyRoom).
+    # The same for `mux destroy` (snit's `destroy` too; mux.tcl's
+    # DestroyRoom).
     delegate method {mux destroy} to mux as DestroyRoom
     # `gateway resolve` is the search module's: it knows the gateways the
     # domain's disco walk found (search.tcl). `gateway` is no module of the
@@ -930,7 +928,7 @@ tacky::type tacky_client {
 
     # Which module keeps the chat JID as a private chat of its own -- `otr`
     # (an OTR v3 secret chat, keyed by the peer's full JID) or `mtproto` (an
-    # MTProto secret chat, <peer>@D/e2e-<id>) -- or "" for an ordinary
+    # MTProto secret chat, <peer>+e2e-<id>@D) -- or "" for an ordinary
     # chat. Every place that would read a JID with a resource as a room's
     # PM, or would sync, back up, index or preview a chat, asks this.
     method privateChat {jid} {
@@ -1069,16 +1067,6 @@ tacky::type tacky_client {
             jlog debug "write: a <message> to an MTProto secret chat dropped"
             return
         }
-        # A room MLS is on for (mls.tcl): a groupchat message with content
-        # goes out sealed to the group, or waits for the group and is
-        # written by the module once it is there.
-        if {[dict get $stanza tag] eq "message" && [$self has mls]} {
-            set stanza [$self mls outgoing $stanza]
-            if {$stanza eq ""} return
-        }
-        # XEP-0518 (payment.tcl): what a refusal will name is kept, and a
-        # payment the user made rides on the stanza it is for.
-        if {$payment ne ""} { set stanza [$payment Outgoing $stanza] }
         # Our available broadcast presence: one the stream carries already
         # (the server keeps it and its contacts have it) is not said again
         # -- a client that adopted its stream learning our vCard photo's
@@ -1111,7 +1099,9 @@ tacky::type tacky_client {
     method ToMtprotoChat {stanza} {
         if {$mtproto eq ""} { return 0 }
         set to [dict getdef [dict get $stanza attrs] to ""]
-        if {![string match */e2e-* $to] && ![string match */mtproto-* $to]} { return 0 }
+        # Version 0's <peer>@D/e2e-<n> too (mtproto.tcl Claims).
+        if {![string match *+e2e-*@* $to] && ![string match */e2e-* $to]
+                && ![string match */mtproto-* $to]} { return 0 }
         expr {[$self privateChat $to] eq "mtproto"}
     }
 
@@ -1216,7 +1206,7 @@ tacky::type tacky_client {
         }
         $bus publish ${module}:${event} {*}$args
         # The account's key is every event's -acc, a module's own -acc (its
-        # bare JID, mux's and mix's) set aside: for an anonymous account
+        # bare JID, mux's) set aside: for an anonymous account
         # the two differ, and the host knows it by its key alone.
         if {![catch {dict exists $args -acc} has] && $has} { set args [dict remove $args -acc] }
         tacky emit $module $event -acc [$self AccountKey] {*}$args
@@ -1902,14 +1892,6 @@ tacky::type tacky_client {
                 return
             }
             set stanza $addressed
-            # XEP-0518 (payment.tcl): a refusal asking a payment, or a
-            # message's receipt for one, is seen before the stanza's own
-            # handling, which goes on as ever.
-            if {$payment ne ""} {
-                if {[catch {$payment Observe $stanza} err]} {
-                    jlog warn "payment: $err"
-                }
-            }
         }
         switch -- $tag {
             iq       { $iq feed $stanza }
@@ -1949,8 +1931,6 @@ tacky::type tacky_client {
                 if {$type_ in {subscribe subscribed unsubscribe unsubscribed}} {
                     $roster OnSubscription $stanza
                 } else {
-                    # A MIX channel's relayed presence (XEP-0403, mix.tcl).
-                    if {$mix ne "" && [$mix OnPresence $stanza]} return
                     $muc OnPresence $stanza
                     $presence OnPresence $stanza
                 }
@@ -1978,11 +1958,8 @@ tacky::type tacky_client {
         #   matrixrtc: a Matrix gateway's call <state/> (matrixrtc.tcl),
         #            before muc
         #   muxvoice: a MUX voice channel's <moved/> (muxvoice.tcl)
-        #   mls:     a MUX MLS channel's <mls/> (mlschannel.tcl), before muc
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
-        #   chatmail: a Delta Chat gateway's <mail/> (chatmail.tcl)
-        #   ox:      XEP-0374 <openpgp> → opened and handed to message
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -2032,14 +2009,6 @@ tacky::type tacky_client {
         # A MUX voice channel's <moved/> (muxvoice.tcl), a headline from
         # the channel of our call.
         if {$muxvoice ne "" && [$muxvoice OnMessage $stanza]} return
-        # A MIX channel's message (mix.tcl), a groupchat muc would take as
-        # a room's, and a <mix/> from no channel of ours, dropped.
-        if {$mix ne "" && [$mix OnMessage $stanza]} return
-        # A MUX channel's MLS message (https://ns.another.im/mls/1,
-        # mlschannel.tcl): bodyless groupchat from the channel's bare JID,
-        # which has no XEP-0045 face for muc to know it by, and its
-        # Welcomes; a send of ours such a channel refused.
-        if {[$self has mls] && [$mls OnChannelMessage $stanza]} return
         if {[$muc OnMessage $stanza]} return
         # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
         # handler for (mucsub.tcl).
@@ -2053,12 +2022,6 @@ tacky::type tacky_client {
         # matrix module opens and hands to the call module itself
         # (matrixcall.tcl), never JMI on the stream.
         if {$matrix ne "" && [$matrix OnMessage $stanza]} return
-        # A Delta Chat gateway's mail (chatmail.tcl): an encrypted one opened
-        # and handed to message, a cleartext SecureJoin step taken; before
-        # OMEMO, whose EME notice the encrypted one would be.
-        if {$chatmail ne "" && [$chatmail OnMessage $stanza]} return
-        # A XEP-0374 message (ox.tcl) of anyone else, opened likewise.
-        if {$ox ne "" && [$ox OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).

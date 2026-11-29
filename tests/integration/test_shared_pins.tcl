@@ -306,9 +306,7 @@ namespace eval ::test::sharedpins_int {
             }}}]
             try {
                 tacky chats pin_shared -acc $A -jid $B -id $s1
-                tacky chats pin_message -acc $A -jid $B -id $o2
                 tacky chats pin_shared -acc $A -jid $B -id $s3
-                tacky chats pin_message -acc $A -jid $B -id $o4
                 waitUntil {[llength $::test::sharedpins_int::out] >= 2}
                 settle 500
             } finally {
@@ -319,15 +317,13 @@ namespace eval ::test::sharedpins_int {
                 list [regexp {<body[ />]} $x] [string match *urn:xmpp:fallback:0* $x] \
                     [string match *urn:xmpp:hints* $x]
             }]
-            set atA [list [llength [tacky chats shared_pins -acc $A -jid $B]] \
-                [llength [tacky chats pinned_messages -acc $A -jid $B]]]
+            set atA [llength [tacky chats shared_pins -acc $A -jid $B]]
             tacky account enable -acc $B
             wait_events [list [list message <CatchupDone> -acc $B -jid ""]] [expr {3 * $TIMEOUT}]
             waitUntil {[llength [pins $B $A]] == 2} [expr {2 * $TIMEOUT}]
             settle 1500
-            list $shape $atA [pins $B $A] [llength [tacky chats pinned_messages -acc $B -jid $A]] \
-                [expr {[rows $B $A] == $n}]
-        } -result {{{0 0 1} {0 0 1}} {2 2} {{spina@example.local 0} {spina@example.local 0}} 0 1}
+            list $shape $atA [pins $B $A] [expr {[rows $B $A] == $n}]
+        } -result {{{0 0 1} {0 0 1}} 2 {{spina@example.local 0} {spina@example.local 0}} 1}
 }
 
 cleanupTests

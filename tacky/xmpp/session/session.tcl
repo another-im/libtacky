@@ -846,20 +846,25 @@ proc ::tacky::xmpp::session::session::Queue {S node {op ""}} {
 
 # One stanza onto the stream and into stream management's books. A stream
 # that has just died under it still counts it sent: the end that follows
-# keeps it for the replay.
+# keeps it for the replay. Counted before the console sees it: once the
+# core has taken the stanza the server counts it, so nothing after the
+# send may keep it out of the count (a console line that could not be
+# rendered did: the stanza was on the wire, uncounted, and the server's
+# next <a/> was one above ours, <handled-count-too-high/>).
 proc ::tacky::xmpp::session::session::Write {S node op} {
     set h [Get $S stream]
     set bytes 0
+    set written 1
     if {[catch {tacky::core::stream send $h $node} bytes opts]} {
         set code [lindex [dict get $opts -errorcode] end]
         if {$code eq "ARG"} {
             return -options $opts $bytes
         }
         set bytes 0
-    } else {
-        console::Record $S out $node $bytes
+        set written 0
     }
     sm::Sent $S $node $op $bytes
+    if {$written} { console::Record $S out $node $bytes }
 }
 
 # The request $id to $to (withdraw), off the pending queue and off stream

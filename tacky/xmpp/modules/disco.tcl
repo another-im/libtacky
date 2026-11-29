@@ -142,7 +142,7 @@ if {[info commands ::tacky::rsm::parse] eq ""} {
 namespace eval ::tacky::disco {}
 
 # The release this tree is (SoftwareVersion).
-namespace eval ::tacky { variable LibraryVersion 1.3.0-rc7 }
+namespace eval ::tacky { variable LibraryVersion 1.3.0-rc8 }
 proc ::tacky::disco::ask {client jid cmd args} {
     if {![catch {$client has disco} has] && $has} {
         $client disco ask $jid -command $cmd {*}$args
@@ -293,9 +293,7 @@ tacky::type tacky_disco {
         dict set Answers $key [dict create state asking waiters [list $opts(-command)]]
         set nodeAttr {}
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
-        # -payable 0: its answer is shared by every module that asked, never
-        # held for a payment (iq.tcl hold).
-        $client iq request -type get -to $jid -payable 0 \
+        $client iq request -type get -to $jid \
             -payload [j query -ns $NS_INFO {*}$nodeAttr] \
             -command [mymethod OnAsked $key]
     }

@@ -75,7 +75,15 @@ if [ -t 0 ] && [ -t 1 ]; then tty_flags=(-t -i); fi
 user_args=(--user "$(id -u):$(id -g)")
 if [ "$engine_kind" = podman ]; then
     if [ "$("$engine" info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = true ]; then
-        user_args=(--userns=keep-id "${user_args[@]}")
+        # A container joining a rig's pod (tests/servers/with_pod.sh,
+        # RIG_POD) takes the pod's user namespace, where no keep-id is to
+        # be had: it runs as the namespace's root, which is the invoking
+        # user on the host, so what it writes is still theirs.
+        if [ -n "${RIG_POD-}" ]; then
+            user_args=(--user 0:0)
+        else
+            user_args=(--userns=keep-id "${user_args[@]}")
+        fi
     fi
 elif "$engine" info --format '{{println .SecurityOptions}}' 2>/dev/null | grep -q rootless; then
     user_args=()

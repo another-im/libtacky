@@ -335,8 +335,29 @@ elseif(WEBRTC_MACOS)
         "-framework Security" "-framework SystemConfiguration")
 else()
     target_link_options(tacky_media_webrtc PRIVATE -Wl,--exclude-libs,ALL)
-    # Static unwinder.
-    target_link_libraries(tacky_media_webrtc PRIVATE
-        ${WEBRTC_LIB}
-        -l:libgcc_eh.a -lgcc -lpthread -ldl -lm -lc)
+    # The system's shared unwinder, libgcc_s.so.1, never the static
+    # libgcc_eh.a: EL9 backports _dl_find_object into its glibc 2.34 under
+    # the 2.35 version name and rebuilt its GCC against it, so libgcc_eh's
+    # FDE lookup calls it unconditionally and the library would not load on
+    # an EL9 whose glibc predates the backport (Rocky 9.3's 2.34-83). Every
+    # glibc system has libgcc_s.so.1, built against its own libc, and asks
+    # nothing above GCC_4.2.0 of it.
+    set(WEBRTC_LINUX_LIBS ${WEBRTC_LIB} -lgcc_s -lgcc -lpthread -ldl -lm -lc)
+    target_link_libraries(tacky_media_webrtc PRIVATE ${WEBRTC_LINUX_LIBS})
+
+    # That unwinder, exercised (tests/unwind_probe.cc, tests/unwind_test.c):
+    # a probe linked as the library is, the archive's libc++abi throwing
+    # within itself and through a frame of the test executable, beside the
+    # library itself loaded first. A ctest, so test-webrtc runs it.
+    add_library(unwind_probe SHARED ${CMAKE_CURRENT_LIST_DIR}/tests/unwind_probe.cc)
+    set_target_properties(unwind_probe PROPERTIES NO_SONAME TRUE)
+    target_compile_options(unwind_probe PRIVATE -O2 -fvisibility=hidden -fexceptions -frtti -nostdinc++)
+    target_link_options(unwind_probe PRIVATE
+        -nostdlib++ -fuse-ld=lld -Wl,--version-script=${CMAKE_CURRENT_LIST_DIR}/tests/unwind_probe.map
+        -Wl,--gc-sections -Wl,-z,defs -Wl,--exclude-libs,ALL)
+    target_link_libraries(unwind_probe PRIVATE ${WEBRTC_LINUX_LIBS})
+    add_executable(unwind_test ${CMAKE_CURRENT_LIST_DIR}/tests/unwind_test.c)
+    target_compile_options(unwind_test PRIVATE -O2 -fexceptions)
+    target_link_libraries(unwind_test PRIVATE -ldl -lpthread)
+    add_test(NAME unwind COMMAND unwind_test $<TARGET_FILE:tacky_media_webrtc> $<TARGET_FILE:unwind_probe>)
 endif()

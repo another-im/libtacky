@@ -577,10 +577,6 @@ tacky::type tacky_matrix {
     # Advertise).
     method Advertised {} { expr {[$self Enabled] && [$self HasGateway]} }
 
-    # With it, a MUX Megolm channel's feature (since 1.3.0-rc7,
-    # https://ns.another.im/mux-megolm/0: the MUX component's
-    # mux-megolm-0.md): its channels are Matrix rooms on this gateway, which
-    # this device joins (mux.tcl's Megolm channels).
     method Advertise {} {
         # megolm/0 needs no gateway: in our caps, with its node's +notify,
         # while the module is on.
@@ -593,12 +589,10 @@ tacky::type tacky_matrix {
             $client caps removeFeature ${nsm}+notify
         }
         catch {$client matrixrtc Advertise}
-        catch {$client mux MegolmGatewayKnown}
     }
 
     # The account's own gateway: the one registered with, else the one
-    # ChooseGateway would take; "" for none yet (mux.tcl: a Megolm
-    # channel's room must be there).
+    # ChooseGateway would take; "" for none yet.
     method OwnGateway {} {
         if {[$self A gw] ne ""} {
             if {[catch {jid norm [$self A gw]} g]} { return "" }

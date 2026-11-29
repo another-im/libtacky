@@ -468,7 +468,7 @@ test stickers-send-puts-the-sticker-on-the-wire-and-the-row {send writes the sti
             "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:stickers:0'><body/></fallback>"] \
         0 😘]
 
-test stickers-send-as-a-reply {a sticker sent with -reply_to_id (or the stamp's -reply_to_ts) answers that message: a XEP-0461 <reply/> naming its id and author, the body the picture's url with no quote and no reply fallback over it (the user, 2026-11-18: "replies with stickers do not work"), and the row a sticker that is a reply to it} \
+test stickers-send-as-a-reply {a sticker sent with -reply_to_id answers that message (-reply_to_ts, removed in 1.3.0, is refused): a XEP-0461 <reply/> naming its id and author, the body the picture's url with no quote and no reply fallback over it (the user, 2026-11-18: "replies with stickers do not work"), and the row a sticker that is a reply to it} \
     {*}$common -body {
         $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
         $::_client conn feed [j message -type chat -from alice@example.com/phone -id said-1 {
@@ -477,9 +477,11 @@ test stickers-send-as-a-reply {a sticker sent with -reply_to_id (or the stamp's 
         }]
         set target [lindex [st_latest alice@example.com] end]
         set out {}
-        foreach how {id ts} {
-            set ref [expr {$how eq "id" ? [list -reply_to_id [dict get $target id]]
-                                        : [list -reply_to_ts [dict get $target timestamp]]}]
+        set refused [catch {tacky stickers send -acc $acc -jid alice@example.com -pack_id $XEP_ID \
+            -sticker_id gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY= -reply_to_ts [dict get $target timestamp]}]
+        lappend out $refused
+        foreach how {id} {
+            set ref [list -reply_to_id [dict get $target id]]
             set ts [tacky stickers send -acc $acc -jid alice@example.com -pack_id $XEP_ID \
                 -sticker_id gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY= {*}$ref]
             set st [lindex [$::_client conn get_written] end]
@@ -494,14 +496,14 @@ test stickers-send-as-a-reply {a sticker sent with -reply_to_id (or the stamp's 
                 [expr {[dict get $row reply_to_ts] == [dict get $target timestamp]}]]
         }
         set out
-    } -match glob -result [lrepeat 2 [list said-1 alice@example.com 1 {urn:xmpp:sfs:0 urn:xmpp:stickers:0} 1 1 * {send me a kiss} 1]]
+    } -match glob -result [list 1 [list said-1 alice@example.com 1 {urn:xmpp:sfs:0 urn:xmpp:stickers:0} 1 1 * {send me a kiss} 1]]
 
 test stickers-reply-to-a-sticker-quotes-it-as-one {a reply to a sticker row is a reply of kind sticker, its quote the sticker's name, never its url} \
     {*}$common -body {
         $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
         set sts [tacky stickers send -acc $acc -jid alice@example.com -pack_id $XEP_ID \
             -sticker_id gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY=]
-        set ts [tacky message send -acc $acc -chat alice@example.com -body "nice one" -reply_to_ts $sts]
+        set ts [tacky message send -acc $acc -chat alice@example.com -body "nice one" -reply_ts $sts]
         set st [lindex [$::_client conn get_written] end]
         set row [lindex [lmap r [st_latest alice@example.com] {
             if {[dict get $r timestamp] == $ts} { set r } else continue }] 0]

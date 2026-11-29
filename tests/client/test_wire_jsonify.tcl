@@ -123,24 +123,23 @@ test jsonify-message-new-every-kind-of-field {a message <New> with every kind of
     ::tacky::core::wire::jsonify convert message/<New> [dict create jid romeo@example.local message $msg]
 } -result {{"jid":"romeo@example.local","message":{"timestamp":1793595380794550,"chat_jid":"romeo@example.local","from_jid":"romeo@example.local","body":"he \"quoted\"\n:)","raw_xml":"<message id='x'><body>h</body></message>","is_outgoing":false,"edited":true,"edited_ts":1793595380800000,"retracted":false,"reactions":{"+1":{"reactors":["a@b","c@d"],"mine":true}},"styled":[{"runs":[{"styles":["bold"],"marker":false}],"blocks":[],"depth":1,"fence":false}],"content":{"type":"text","body":"hi","duration_ms":null,"video":true,"matches":[{"offset":3,"length":4},{"offset":9,"length":2}],"lat":1.5,"lon":null,"attachments":[{"url":"https://x/y","name":"f","size":12,"downloaded":true,"extra":"z"}],"poll":{"options":[{"count":2,"voters":["a","b"]}],"votes":{"a":[0,1]},"closed":false}},"mentions":[{"begin":0,"end":2,"noping":false}],"unknown_field":"x y"}}}
 
-test jsonify-tag-filter-pick-accounts {a tag filter's chat_accounts and exclude_accounts cross as objects of chat to a list of accounts (since 1.3.0)} \
+test jsonify-tag-filter-pick-accounts {a tag filter's chat_accounts and exclude_accounts cross as objects of chat to a list of accounts, as the move into the sync store writes a workspace (since 1.3.0)} \
     -body {
-        ::tacky::core::wire::jsonify convert tags/set {id t00000001 name W builtin 0 filter {chat_accounts {a@x.example {me@x.example you@y.example}} chats {a@x.example b@x.example} exclude b@x.example exclude_accounts {b@x.example me@x.example}}} string
-    } -result {{"id":"t00000001","name":"W","builtin":false,"filter":{"chat_accounts":{"a@x.example":["me@x.example","you@y.example"]},"chats":["a@x.example","b@x.example"],"exclude":["b@x.example"],"exclude_accounts":{"b@x.example":["me@x.example"]}}}}
+        ::tacky::core::wire::jsonify to_json {chat_accounts {a@x.example {me@x.example you@y.example}} chats {a@x.example b@x.example} exclude b@x.example exclude_accounts {b@x.example me@x.example}} tag_filter
+    } -result {{"chat_accounts":{"a@x.example":["me@x.example","you@y.example"]},"chats":["a@x.example","b@x.example"],"exclude":["b@x.example"],"exclude_accounts":{"b@x.example":["me@x.example"]}}}
 
 test jsonify-tag-filter-workspace-lists {a workspace's lists cross as arrays, one word too; its symbol, colour and notify as strings (since 1.3.0-rc1)} \
     -body {
-        ::tacky::core::wire::jsonify convert tags/set {id t00000001 name W builtin 0 filter {auto {account me@x.example} color teal domains corp.example notify mentions skip_accounts {a@x.example b@x.example} skip_domains {gw.example *.spam.example} skip_types bots symbol ♥ types {people groups}}} string
-    } -result {{"id":"t00000001","name":"W","builtin":false,"filter":{"auto":"account me@x.example","color":"teal","domains":["corp.example"],"notify":"mentions","skip_accounts":["a@x.example","b@x.example"],"skip_domains":["gw.example","*.spam.example"],"skip_types":["bots"],"symbol":"♥","types":["people","groups"]}}}
+        ::tacky::core::wire::jsonify to_json {auto {account me@x.example} color teal domains corp.example notify mentions skip_accounts {a@x.example b@x.example} skip_domains {gw.example *.spam.example} skip_types bots symbol ♥ types {people groups}} tag_filter
+    } -result {{"auto":"account me@x.example","color":"teal","domains":["corp.example"],"notify":"mentions","skip_accounts":["a@x.example","b@x.example"],"skip_domains":["gw.example","*.spam.example"],"skip_types":["bots"],"symbol":"♥","types":["people","groups"]}}
 
 test jsonify-tag-filter-room-categories {a workspace's category rules cross as an array of {acc, room, categories} objects, a single heading as a one-element array (since 1.3.0-rc4)} \
     -body {
-        ::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t1 name D builtin 0 filter {room_categories {{acc me@x.example room desk@m.example categories New} {acc me@x.example room b@m.example categories {New {In progress}}}}}]] string
-    } -result {[{"id":"t1","name":"D","builtin":false,"filter":{"room_categories":[{"acc":"me@x.example","room":"desk@m.example","categories":["New"]},{"acc":"me@x.example","room":"b@m.example","categories":["New","In progress"]}]}}]}
+        ::tacky::core::wire::jsonify to_json {room_categories {{acc me@x.example room desk@m.example categories New} {acc me@x.example room b@m.example categories {New {In progress}}}}} tag_filter
+    } -result {{"room_categories":[{"acc":"me@x.example","room":"desk@m.example","categories":["New"]},{"acc":"me@x.example","room":"b@m.example","categories":["New","In progress"]}]}}
 
-test jsonify-tag-filter-workspace-pins {a workspace's pins cross as an array of {acc, jid} objects, and an emptied list as [] (an absent key is no list of its own; since 1.3.0-rc1)} \
+test jsonify-tag-filter-workspace-pins {a workspace's pins cross as an array of {acc, jid} objects, and an emptied list as [] (since 1.3.0-rc1)} \
     -body {
-        list [::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t1 name W builtin 0 filter {pins {{acc me@x.example jid {r@m.example/Big Nick}} {acc me@x.example jid a@y.example}}}]] string] \
-            [::tacky::core::wire::jsonify convert workspaces/list [list [dict create id t2 name E builtin 0 filter {pins {}}]] string] \
-            [::tacky::core::wire::jsonify convert workspaces/pin {{acc me@x.example jid a@y.example}} string]
-    } -result {{[{"id":"t1","name":"W","builtin":false,"filter":{"pins":[{"acc":"me@x.example","jid":"r@m.example/Big Nick"},{"acc":"me@x.example","jid":"a@y.example"}]}}]} {[{"id":"t2","name":"E","builtin":false,"filter":{"pins":[]}}]} {[{"acc":"me@x.example","jid":"a@y.example"}]}}
+        list [::tacky::core::wire::jsonify to_json {pins {{acc me@x.example jid {r@m.example/Big Nick}} {acc me@x.example jid a@y.example}}} tag_filter] \
+            [::tacky::core::wire::jsonify to_json {pins {}} tag_filter]
+    } -result {{{"pins":[{"acc":"me@x.example","jid":"r@m.example/Big Nick"},{"acc":"me@x.example","jid":"a@y.example"}]}} {{"pins":[]}}}

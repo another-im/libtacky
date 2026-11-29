@@ -692,7 +692,7 @@ test file-slot-personal-limit-is-the-storage-one {a personal slot is checked aga
     list [llength $::_why] [file_slot_targets]
 } -result {1 storage.test.example.com}
 
-test file-slot-personal-falls-back-without-storage {against a server with no storage service, -personal 1 still uploads, to the upload service} {*}$file_env -body {
+test file-personal-refused-without-storage {against a server with no storage service, -personal 1 is refused, never put on the transient service: a slot fails NO_PERSONAL_STORAGE, an upload is refused with errorcode {TACKY FILE NO_PERSONAL_STORAGE}, and nothing is asked of the upload service} {*}$file_env -body {
     $::_client conn clear
     $::_client file DiscoverService [list apply {{s} {}}]
     $::_client file OnDiscoItems [j iq -type result {
@@ -706,9 +706,16 @@ test file-slot-personal-falls-back-without-storage {against a server with no sto
         }
     }]
     $::_client conn clear
-    $::_client file slot -name a.png -size 10 -personal 1 -command [list apply {{s} {}}]
-    list [file_slot_targets] [dict get [$::_client file services] storage]
-} -result {upload.test.example.com {}}
+    set ::fp_err ""
+    $::_client file slot -name a.png -size 10 -personal 1 -command [list apply {{s} {}}] \
+        -onerror [list apply {{m} { set ::fp_err $m }}]
+    update
+    set path [file join [tcltest::temporaryDirectory] fp-[pid].png]
+    set f [open $path wb]; puts -nonewline $f x; close $f
+    set code [catch {$::_client file upload -id fp1 -path $path -personal 1} m o]
+    file delete -- $path
+    list [file_slot_targets] [string match NO_PERSONAL_STORAGE* $::fp_err] $code [dict get $o -errorcode]
+} -result {{} 1 1 {TACKY FILE NO_PERSONAL_STORAGE}}
 
 test file-keep-runs-the-command {keep sends the storage service's `keep` command with the https form of the URL and hands back the new URL with the aesgcm fragment restored} {*}$file_env -body {
     file_seed_two_services

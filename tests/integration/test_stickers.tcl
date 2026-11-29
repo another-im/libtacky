@@ -197,7 +197,7 @@ namespace eval ::test::stickers_int {
     # sticker that answers them: her row's reply names her copy of his
     # message and quotes it, and his body is the picture's url whole (no
     # quote span over it).
-    test stickers-int-sticker-as-a-reply {a sticker sent with -reply_to_ts answers the message it names on the other side too: a sticker row whose reply_to_ts is that message's and whose reply_body its words} \
+    test stickers-int-sticker-as-a-reply {a sticker sent with -reply_to_id answers the message it names on the other side too: a sticker row whose reply_to_ts is that message's and whose reply_body its words} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -226,7 +226,7 @@ namespace eval ::test::stickers_int {
                 if {[dict get $r body] ne "a flower for you"} continue; set r }] 0]
             tacky stickers send -acc $ROMEO -jid $JULIET -pack_id $id \
                 -sticker_id [dict get [lindex [dict get $p stickers] 0] id] \
-                -reply_to_ts [dict get $mine timestamp]
+                -reply_to_id [dict get $mine id]
             set s [apply $landed $ROMEO {expr {[dict getdef $r sticker 0] && [dict get $r body] eq "lily"}}]
             # The row as the host reads it, its reply resolved.
             set m [lindex [lmap q [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages] {
@@ -390,7 +390,7 @@ namespace eval ::test::stickers_int {
     }
 
     # Juliet says $words in $chat; romeo answers with the sticker, naming
-    # her message by $how (-reply_to_ts or -reply_to_id, the app's). Answers
+    # her message by $how (-reply_to_id, the app's). Answers
     # {juliet's row of the sticker, romeo's own row of it once reflected,
     # juliet's row of her words, romeo's row of her words}; sticker rows
     # whose ids are in $skip are earlier answers.
@@ -403,7 +403,7 @@ namespace eval ::test::stickers_int {
         until {[roomRow $ROMEO $chat $q] ne "" && [roomRow $JULIET $chat $q] ne ""}
         set hers [roomRow $JULIET $chat $q]
         set his [roomRow $ROMEO $chat $q]
-        set target [expr {$how eq "-reply_to_ts" ? [dict get $his timestamp] : [dict get $his id]}]
+        set target [dict get $his id]
         # What the host is told (<New>) of the sticker on each side, as
         # well as what the store holds.
         variable told {}
@@ -434,7 +434,7 @@ namespace eval ::test::stickers_int {
             [dict getdef $m reply_body ""] [dict getdef $m content caption ""]
     }
 
-    test stickers-int-room-sticker-as-a-reply {in an open room a sticker romeo sends with -reply_to_ts, then with -reply_to_id, answers juliet's message at her side and at his after the room's reflection: the <reply/> names her nick and the room's stanza-id, with no reply fallback} \
+    test stickers-int-room-sticker-as-a-reply {in an open room a sticker romeo sends with -reply_to_id answers juliet's message at her side and at his after the room's reflection: the <reply/> names her nick and the room's stanza-id, with no reply fallback} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -443,7 +443,7 @@ namespace eval ::test::stickers_int {
             set room [lindex [split $chat ?] 0]
             set out {}
             set skip {}
-            foreach how {-reply_to_ts -reply_to_id} {
+            foreach how {-reply_to_id} {
                 lassign [stickerAnswer $chat $pack $sticker "words for $how" $how $skip] theirs mine hers his toldHer toldHim
                 lappend skip [dict get $theirs id] [dict get $mine id]
                 set raw [dict get $theirs raw_xml]
@@ -456,7 +456,7 @@ namespace eval ::test::stickers_int {
                     [regexp {for=['"]urn:xmpp:reply:0['"]} $raw] [dict get $theirs encryption]]
             }
             set out
-        } -result {{-reply_to_ts {1 1 {words for -reply_to_ts} lily} {1 1 {words for -reply_to_ts} lily} {1 1 {words for -reply_to_ts} lily} {1 1 {words for -reply_to_ts} lily} 1 1 0 {}} {-reply_to_id {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} 1 1 0 {}}}
+        } -result {{-reply_to_id {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} {1 1 {words for -reply_to_id} lily} 1 1 0 {}}}
 
     # The same under OMEMO, in a private room (members-only, non-anonymous):
     # the sticker waits for its encrypted fallback's upload and goes by the
@@ -502,7 +502,7 @@ namespace eval ::test::stickers_int {
             set his [unstampedRow $ROMEO $chat $q]
             # A text answer by stamp, a sticker answer by row id.
             tacky message send -acc $ROMEO -chat $chat -body "text answer" \
-                -reply_to_ts [dict get $his timestamp]
+                -reply_ts [dict get $his timestamp]
             tacky stickers send -acc $ROMEO -jid $chat -pack_id $pack -sticker_id $sticker \
                 -reply_to_id [dict get $his id]
             set qt {[::test::helpers::msgText $r] eq "text answer" && ![dict get $r is_outgoing]}

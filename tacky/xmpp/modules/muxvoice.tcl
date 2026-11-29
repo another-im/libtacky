@@ -38,17 +38,11 @@ if 0 {
       invite   XEP-0482 <invite/> with a <voice channel/> child (message.tcl
                ParseCallInvite makes it a call row naming the channel)
 
-    Frame E2EE: a channel whose voice#e2ee is `mls` (since 1.3.0-rc1,
-    mls-1 §12) runs LiveKit's frame cryptor (tacky::livekit's, as
-    MatrixRTC's calls) with keys sent as application messages of the voice
-    channel's own MLS group (mlschannel.tcl): the group joined first, our
-    key 0 out before we publish, our key again when a leaf is added, a new
-    one when a leaf is removed and every ROTATE_MS, a SelfRemove last on
-    leaving (NewKey, SendKey, OnFrameKey, OnGroupChange, VoiceKeys).
-
-    A channel whose voice#e2ee is `pairwise` (since 1.3.0-rc7, mux-voice-0
-    §9.1: a room without MLS) runs the same cryptor and key policy, its
-    keys sent to each participant alone: an X25519 key pair of ours per
+    Frame E2EE: a channel whose voice#e2ee is `pairwise` (since 1.3.0-rc7,
+    mux-voice-0 §9.1) runs LiveKit's frame cryptor (tacky::livekit's, as
+    MatrixRTC's calls), our key 0 out before we publish, a new one every
+    ROTATE_MS (NewKey, SendKey, OnFrameKey, VoiceKeys), its keys sent to
+    each participant alone: an X25519 key pair of ours per
     call, its public half in our <join/> (<key pub/>) and so in our
     occupancy item, where we read everyone else's; each frame key of ours
     sealed per participant (AES-256-GCM under HKDF-SHA256 of the X25519
@@ -82,15 +76,15 @@ if 0 {
     participant's device and its trust (`megolm`), and `authenticated` when
     every one is verified: Olm authenticates each key, there is no code.
 
-    Any other mode, or a device without MLS (an mls channel), Olm (a
-    megolm channel) or a frame
-    hook, is refused with a <Warning> (code no-e2ee), as an encrypted
+    Any other mode (`mls`, a 1.3 beta's: MLS is not in 1.3), or a device
+    without Olm (a megolm channel) or a frame hook, is refused with a
+    <Warning> (code no-e2ee), as an encrypted
     MatrixRTC call is on a backend without the frame hook: never joined in
     the clear; a <join/> answer naming another mode than the one we asked
     for (none for pairwise: a downgrade) is refused the same way.
 
     The mode is pinned (since 1.3.0-rc7, mux-voice-0 §9): the strongest
-    voice#e2ee each channel was seen with (mls and megolm > pairwise > none, from the
+    voice#e2ee each channel was seen with (megolm > pairwise > none, from the
     disco#info a join reads) is kept in the account's store (module_state
     muxvoice/pin:<channel>), so a service that later says a weaker mode
     for it (none above all) cannot take the call into the clear: the join
@@ -217,9 +211,8 @@ namespace eval ::tacky::xmpp::client::muxvoice {
     # A participant's shared screen is watched by choice (livekit.tcl
     # WatchStream): yes, as Discord's "Watch" (since 1.3.0-beta6)
     variable SCREEN_OPT_IN 1
-    # MLS frame keys (mls-1 §12): a new key after this long of publishing,
-    # and the delay before our encryptor takes a new key (the others get it
-    # first: an MLS application message through the service).
+    # Frame keys: a new key after this long of publishing, and the delay
+    # before our encryptor takes a new key (the others get it first).
     variable ROTATE_MS 3600000
     variable USE_DELAY_MS 1000
     # Pairwise frame keys (§9.1): <key/>s per <keys/> IQ; keys whose
@@ -448,7 +441,7 @@ tacky::type tacky_muxvoice {
     typevariable MAX_ITEMS 500
 
     # The frame encryption modes by strength (the pin, mux-voice-0 §9).
-    typevariable RANK {none 0 pairwise 1 mls 2 megolm 2}
+    typevariable RANK {none 0 pairwise 1 megolm 2}
 
     # Words for a <join/> refused, per condition (and app condition).
     typevariable JoinWords {
@@ -507,8 +500,8 @@ tacky::type tacky_muxvoice {
     # (not our leave), for a <moved/> arriving after it (MOVED_GRACE_MS).
     variable Ended {}
     # channel JID -> {mode M room R}: the strongest frame encryption the
-    # channel was seen with (mls or pairwise; none is no pin), and its room,
-    # kept in the account's store (module_state muxvoice/pin:<channel>).
+    # channel was seen with (pairwise; none is no pin), and its room, kept
+    # in the account's store (module_state muxvoice/pin:<channel>).
     variable Pins {}
     variable store ""
     variable accountId ""
@@ -519,11 +512,24 @@ tacky::type tacky_muxvoice {
         if {![catch {list [$client store] [$client account_id]} sa]} {
             lassign $sa store accountId
             catch {
+                set mapped {}
                 foreach {key value} [$store module_prefix $accountId muxvoice pin:] {
                     set v [encoding convertfrom utf-8 $value]
-                    if {[catch {dict get $v mode} m] || ![dict exists $RANK $m] || $m eq "none"} continue
+                    if {[catch {dict get $v mode} m]} continue
+                    # A 1.3 beta's `mls` pin (MLS is not in 1.3): the
+                    # channel's strongest mode now is pairwise, which a
+                    # service that drops MLS offers; kept as that, so a
+                    # channel in the clear is still a downgrade, and
+                    # written back once.
+                    if {$m eq "mls"} {
+                        set m pairwise
+                        dict set v mode pairwise
+                        lappend mapped [::tacky::core::storage::op_module_put_text $accountId muxvoice $key $v]
+                    }
+                    if {![dict exists $RANK $m] || $m eq "none"} continue
                     dict set Pins [string range $key 4 end] [dict create mode $m room [dict getdef $v room ""]]
                 }
+                if {[llength $mapped]} { $store commit $mapped }
             }
         }
         set Sess [dict create]
@@ -620,10 +626,9 @@ tacky::type tacky_muxvoice {
         return $j
     }
 
-    # The frame E2EE at the JoinResponse: none for a plain channel; for an
-    # MLS one (mls-1 §12) our cryptor opened, our first key (index 0) set
-    # and sent in the voice channel's group before anything is published,
-    # the keys that came before set.
+    # The frame E2EE at the JoinResponse: none for a plain channel; for a
+    # pairwise one our cryptor opened, our first key (index 0) set and sent
+    # before anything is published, the keys that came before set.
     method JoinE2ee {jid e me} {
         if {[$self ModeOf $jid] eq "none"} {
             dict set Sess $jid e2ee none
@@ -663,7 +668,7 @@ tacky::type tacky_muxvoice {
         return 1
     }
 
-    # A new frame key of ours at INDEX: set, sent in the group, and taken
+    # A new frame key of ours at INDEX: set, sent, and taken
     # by our encryptor at once (NOW 1: before we publish) or after
     # USE_DELAY_MS (a rotation: the others get it first).
     method NewKey {jid index {now 0}} {
@@ -691,49 +696,21 @@ tacky::type tacky_muxvoice {
         $self E2ee use_key $jid [$self SelfId $jid] $index
     }
 
-    # Our key INDEX in the voice channel's group, under our occupant id; in
-    # a pairwise channel sealed to every participant whose key we know.
+    # Our key INDEX, sealed to every participant whose key we know (a
+    # pairwise channel's).
     method SendKey {jid index} {
         set key [dict getdef [dict get $Sess $jid keys] $index ""]
         if {$key eq ""} return
         if {[$self ModeOf $jid] eq "pairwise"} {
             dict set Sess $jid sent_to {}
             $self SendPairwise $jid $index ""
-            return
-        }
-        if {[catch {$client mls SendFrameKey $jid [$self SelfId $jid] $index $key} err]} {
-            # The group not ready (rejoining after a reconnect): sent once
-            # it is, while it is still our newest key.
-            jlog warn "muxvoice: $jid: our frame key $index was not sent: $err; again once the group is ready"
-            catch {$client mls VoiceGroup $jid [mymethod ResendKey $jid $index $key]}
         }
     }
 
-    method ResendKey {jid index key ok} {
-        if {!$ok || ![dict exists $Sess $jid] || [dict getdef [dict get $Sess $jid] key_last -1] != $index
-                || [dict getdef [dict get $Sess $jid keys] $index ""] ne $key} return
-        if {[catch {$client mls SendFrameKey $jid [$self SelfId $jid] $index $key} err]} {
-            jlog warn "muxvoice: $jid: our frame key $index was not sent again: $err"
-        }
-    }
-
-    # A member's frame key, from mlschannel.tcl (its sender's credential
-    # the JID the participant list gives that occupant id): set, or kept
-    # until our cryptor is open.
+    # A participant's frame key (OnKeys, opened under its public key): set,
+    # or kept until our cryptor is open.
     method OnFrameKey {jid identity index key} {
         if {![dict exists $Sess $jid]} {
-            # Our device is in the voice channel's group before our <join/>
-            # is answered (VoiceGroupReady, then JoinNow): a member's key
-            # sent on our leaf's add can come in between, and nobody sends
-            # it again. Kept for the call (HELD_KEYS at most) and set at
-            # the JoinResponse (OnJoinAnswer).
-            if {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]} {
-                set early [dict getdef [dict get $Calls $jid] early_keys {}]
-                if {[llength $early] < 3 * [V HELD_KEYS]} {
-                    dict set Calls $jid early_keys [list {*}$early $identity $index $key]
-                }
-                return
-            }
             jlog inform "muxvoice: a frame key for $jid, a call we are not in: dropped"
             return
         }
@@ -747,22 +724,7 @@ tacky::type tacky_muxvoice {
         $self Touch $jid
     }
 
-    # The voice channel's group changed (mls-1 §12.2): someone added, our
-    # newest key again (a rotation's, while it waits to be taken: the one
-    # we encrypt under a moment later); someone removed, a new key at
-    # index + 1.
-    method OnGroupChange {jid added removed} {
-        if {![dict exists $Sess $jid] || [dict get $Sess $jid e2ee] in {"" none}} return
-        set index [dict get $Sess $jid key_index]
-        if {$index < 0} return
-        if {$removed > 0} {
-            $self NewKey $jid [expr {$index + 1}]
-        } elseif {$added > 0} {
-            $self SendKey $jid [dict getdef [dict get $Sess $jid] key_last $index]
-        }
-    }
-
-    # MlsVoiceKeys: whether our key is out and whose we hold (mls voice_keys).
+    # Whether our key is out and whose we hold (GroupcallKeys).
     method VoiceKeys {jid} {
         set jid [jid norm $jid]
         if {![dict exists $Sess $jid]} {
@@ -784,12 +746,11 @@ tacky::type tacky_muxvoice {
         dict create jid $jid state $state index [dict get $s key_index] missing $missing error ""
     }
 
-    # The frame encryption our call in JID runs: mls, megolm, pairwise (as
+    # The frame encryption our call in JID runs: megolm, pairwise (as
     # the channel's disco#info said at the join) or none.
     method ModeOf {jid} {
         if {![dict exists $Calls $jid]} { return none }
         set c [dict get $Calls $jid]
-        if {[dict getdef $c mls 0]} { return mls }
         if {[dict getdef $c megolm 0]} { return megolm }
         if {[dict getdef $c pairwise 0]} { return pairwise }
         return none
@@ -1256,7 +1217,7 @@ tacky::type tacky_muxvoice {
     # In the call: our state said at once.
     method SessPeers {jid} { $self SendVoiceState $jid }
 
-    # An MLS call's hourly key (mls-1 §12.2).
+    # An encrypted call's hourly key.
     method TickHook {jid now} {
         if {[$self ModeOf $jid] eq "megolm"} {
             $self PolicyTick $jid $now
@@ -1277,7 +1238,6 @@ tacky::type tacky_muxvoice {
     }
 
     method LeaveDone {jid s reason} {
-        set mls [expr {[dict exists $Calls $jid] && [dict getdef [dict get $Calls $jid] mls 0]}]
         if {$reason ne "left" && [dict exists $Calls $jid]} {
             dict set Ended $jid [dict create at [tacky::clock milliseconds] \
                 video [dict getdef [dict get $Calls $jid] video 0]]
@@ -1287,9 +1247,6 @@ tacky::type tacky_muxvoice {
         dict unset Calls $jid
         dict unset Seen $jid
         dict unset Devs $jid
-        # An MLS call: out of the voice channel's group last (mls-1 §12.4,
-        # a SelfRemove; the others rotate on it).
-        if {$mls && [$client has mls]} { catch {$client mls channel_leave -jid $jid} }
     }
 
     # Still asking for the token: no further.
@@ -1704,7 +1661,7 @@ tacky::type tacky_muxvoice {
             return
         }
         set e2ee [dict get $info e2ee]
-        if {$e2ee ni {none mls pairwise megolm}} {
+        if {$e2ee ni {none pairwise megolm}} {
             $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ($e2ee)"
             return
         }
@@ -1723,18 +1680,6 @@ tacky::type tacky_muxvoice {
             jlog inform "muxvoice: $jid: joined at $e2ee below its pinned $pinned, as the user chose"
         }
         if {$e2ee ne $pinned} { $self Pin $jid $e2ee [dict get $Calls $jid allow] }
-        if {$e2ee eq "mls"} {
-            # Frame keys over the voice channel's own MLS group (mls-1 §12.4):
-            # the group joined by our external commit first, then <join/>.
-            # A device that cannot encrypt frames never joins in clear.
-            if {![$client has mls] || [catch {$client mls Usable} u] || !$u || ![$self FrameCapable]} {
-                $self Failed $jid no-e2ee "this device cannot encrypt this voice channel's media"
-                return
-            }
-            dict set Calls $jid mls 1
-            $client mls VoiceGroup $jid [mymethod VoiceGroupReady $jid $n]
-            return
-        }
         if {$e2ee eq "megolm"} {
             # A MatrixRTC session (§9.2, megolm-0 §9): our frame keys over
             # Olm to each participant's device, the channel's Megolm room
@@ -1757,23 +1702,6 @@ tacky::type tacky_muxvoice {
             }
             dict set Calls $jid pairwise 1
             dict set Calls $jid kp [::tacky::crypto::generate_keypair]
-        }
-        $self JoinNow $jid $n
-    }
-
-    method VoiceGroupReady {jid n ok} {
-        if {![$self Asking $jid $n]} return
-        if {!$ok} {
-            # The service refused our join of the group (a rate, a ban):
-            # its own words, not an encryption failure (since 1.3.0-rc7).
-            set why ""
-            catch {set why [$client mls VoiceRefusal $jid]}
-            if {$why ne ""} {
-                $self Failed $jid e2ee-refused $why
-                return
-            }
-            $self Failed $jid no-e2ee "the voice channel's encryption could not be set up"
-            return
         }
         $self JoinNow $jid $n
     }
@@ -1822,8 +1750,6 @@ tacky::type tacky_muxvoice {
             speakers {} mutes {} level_timer "" level_sent "" \
             screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} listen_off {} \
             watch {} watch_told {} screen_sids {} gated {} screen_last {}]
-        foreach {identity index key} [dict getdef $c early_keys {}] { $self OnFrameKey $jid $identity $index $key }
-        dict unset Calls $jid early_keys
         $self Touch $jid
         if {[dict get $c ours]} {
             $client emit groupcall <Started> -jid $jid -chat $jid -kind $KIND -focus [$self FocusView $jid]
@@ -1831,7 +1757,7 @@ tacky::type tacky_muxvoice {
         $self Connect $jid $url $token
     }
 
-    # The channel's pinned frame encryption: mls, pairwise, none (no pin).
+    # The channel's pinned frame encryption: pairwise, none (no pin).
     method PinOf {jid} {
         dict getdef [dict getdef $Pins $jid {}] mode none
     }
@@ -1890,7 +1816,7 @@ tacky::type tacky_muxvoice {
             return [list error "the voice channel gave no token" ""]
         }
         # The mode we joined for, and no other: an answer saying none to a
-        # pairwise or mls join is a downgrade, one saying more than we
+        # pairwise join is a downgrade, one saying more than we
         # asked for a call we have no keys for.
         set want [$self ModeOf $jid]
         if {[dict get $a e2ee] ne $want} {
@@ -2207,7 +2133,7 @@ proc ::tacky::muxvoice::Rand {} {
     binary encode hex [::tacky::crypto::random 16]
 }
 
-# The frame cryptor handed to tacky::media::e2ee for an MLS voice call:
+# The frame cryptor handed to tacky::media::e2ee for an encrypted voice call:
 # tacky::livekit's (the same LiveKit cryptor MatrixRTC's calls use).
 proc ::tacky::xmpp::client::muxvoice::Cryptor {c self verb args} {
     variable Ctx

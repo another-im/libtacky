@@ -401,6 +401,26 @@ tacky::type tacky_pubsub {
                 && !([catch {$client readyAdopted} adopted] == 0 && $adopted)} {
             set RecheckTimer [tacky::clock after $RecheckDelayMs [mymethod Recheck]]
         }
+        if {[$client kind] eq "client"} { $self DropMlsNode }
+    }
+
+    # The MLS key packages a 1.3 beta published (its PEP node
+    # https://ns.another.im/mls/0; MLS is not in 1.3.0, parked for 1.4):
+    # the node deleted once per account, so no peer keeps adding this
+    # account to a group it can never read. Done once it is answered at
+    # all (deleted, or never there), the mark in the store.
+    method DropMlsNode {} {
+        set acc [$client account_id]
+        if {[catch {[$client store] module_get_text $acc pubsub mls_node_dropped} done] || $done ne ""} return
+        $client iq request -type set -to [jid bare [$client cget -jid]] \
+            -payload [j pubsub -ns $NS_OWNER { j delete -node https://ns.another.im/mls/0 }] \
+            -command [mymethod MlsNodeDropped $acc]
+    }
+
+    method MlsNodeDropped {acc stanza} {
+        if {[xsearch $stanza -get @type] ne "result"
+                && [dict get [stanza_error $stanza] condition] ni {item-not-found feature-not-implemented forbidden}} return
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text $acc pubsub mls_node_dropped 1]]}
     }
 
     method StopRecheck {} {
@@ -846,7 +866,7 @@ tacky::type tacky_pubsub {
     # -- the generic client (XEP-0060 §6-§8, since 1.2.0) --------------------
     #
     # The host's verbs (the schema's pubsub module) and the same requests for
-    # the modules (microblog, stories), on any service: -jid names it, our
+    # the modules (microblog), on any service: -jid names it, our
     # own bare JID (our PEP service) when left out. Each answers -command
     # with its reply or -onerror with the service's refusal in words.
     #

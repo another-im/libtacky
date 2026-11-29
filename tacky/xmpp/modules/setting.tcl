@@ -12,9 +12,8 @@
 #
 # The installation's instance also holds the certificates the user accepted
 # although they do not verify for the process-wide requests (CERTPIN,
-# certtrust.tcl): `http request` (the SSO broker) and the directory lookup,
-# which belong to no account and go through the transfer object without an
-# -acc. They live in the same store as tls_ca_file, app state
+# certtrust.tcl): `http request` (the SSO broker), which belongs to no
+# account and goes through the transfer object without an -acc. They live in the same store as tls_ca_file, app state
 # `certificate`, one key per host, and are not settings (`setting list`
 # does not show them):
 #

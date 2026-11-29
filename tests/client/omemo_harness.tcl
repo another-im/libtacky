@@ -223,7 +223,11 @@ tacky::type omemo_fake_server {
     # order: {jid delete node} or {jid retract node itemId}.
     method refuse {node condition} { dict set Refused $node $condition }
     # `refuse` undone: sets on $node are answered again.
-    method accept {node} { dict unset Refused $node }
+    method accept {node} { dict unset Refused $node; dict unset RefusedRead $node }
+    # A read of $node's items answered with error $condition (a server
+    # without PEP: feature-not-implemented).
+    method refuse_read {node condition} { dict set RefusedRead $node $condition }
+    variable RefusedRead {}
     method removals {} { return $Removals }
     variable Refused {}
     # ejabberd 1: a node it does not have is answered as ejabberd 26.09
@@ -304,6 +308,12 @@ tacky::type omemo_fake_server {
         set configure [lindex [xsearch $s pubsub configure] 0]
         if {$type_ eq "get" && $items ne ""} {
             set node [xsearch $items -get @node]
+            if {[dict exists $RefusedRead $node]} {
+                set cond [dict get $RefusedRead $node]
+                return [j iq {*}$from -type error -id $id {
+                    j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
             if {![dict exists $Nodes [list $jid $node]]} {
                 set ej $Ejabberd
                 return [j iq {*}$from -type error -id $id {
@@ -315,10 +325,10 @@ tacky::type omemo_fake_server {
                     }
                 }]
             }
-            set want [xsearch $items item -get @id]
+            set want [xsearch $items item -gather @id]
             set out {}
             foreach it [dict get $Nodes [list $jid $node]] {
-                if {$want eq "" || [xsearch $it -get @id] eq $want} { lappend out $it }
+                if {$want eq "" || [xsearch $it -get @id] in $want} { lappend out $it }
             }
             return [j iq {*}$from -type result -id $id {
                 j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -363,6 +373,17 @@ tacky::type omemo_fake_server {
             dict unset Nodes [list $jid $node]
             lappend Removals [list $jid delete $node]
             return [j iq {*}$from -type result -id $id]
+        }
+        # disco#info on a node of an account: there or item-not-found.
+        set info [lindex [xsearch $s query -ns http://jabber.org/protocol/disco#info] 0]
+        if {$type_ eq "get" && $info ne "" && [xsearch $info -get @node] ne ""} {
+            set node [xsearch $info -get @node]
+            if {![dict exists $Nodes [list $jid $node]]} { return $notFound }
+            return [j iq {*}$from -type result -id $id {
+                j query -ns http://jabber.org/protocol/disco#info -node $node {
+                    j identity -category pubsub -type leaf
+                }
+            }]
         }
         # disco#items on an account: its nodes.
         if {$type_ eq "get" && [llength [xsearch $s query -ns http://jabber.org/protocol/disco#items]]} {

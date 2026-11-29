@@ -105,12 +105,12 @@ test dispatch-an-argument-of-the-wrong-type-is-refused \
         lmap frame {
             {["message","upload_slot",{"acc":"a@b","chat":"c@d","name":"x","size":"big"}]}
             {["blocking","block",{"acc":"a@b","jid":"\"oops"}]}
-            {["tags","set",{"name":"Work","filter":"x"}]}
+            {["captcha","answer",{"acc":"a@b","id":"c1","values":"x"}]}
         } {
             catch {::tacky::core::wire::dispatch $frame} err
             set err
         }
-    } -result {{message upload_slot: argument "size" is not a valid int} {blocking block: argument "jid" is not a valid list} {tags set: argument "filter" is not a valid dict}}
+    } -result {{message upload_slot: argument "size" is not a valid int} {blocking block: argument "jid" is not a valid list} {captcha answer: argument "values" is not a valid dict}}
 
 test dispatch-a-required-typed-argument-sent-empty-is-missing \
     {a required int sent as "" or null is missing, not an optional argument left out} \
@@ -173,27 +173,27 @@ test dispatch-an-optional-null-is-left-out \
 test dispatch-a-null-inside-a-value-stays-the-word \
     {a null nested in an argument's value is read as before, the word null} \
     {*}$dw -body {
-        ::tacky::core::wire::dispatch {["tags","set",{"name":"W","filter":{"muted":null,"accounts":[null]}}]}
-        dict get [lrange [lindex $::dwCalls 0] 2 end] -filter
+        ::tacky::core::wire::dispatch {["captcha","answer",{"acc":"a@b","id":"c1","values":{"muted":null,"accounts":[null]}}]}
+        dict get [lrange [lindex $::dwCalls 0] 2 end] -values
     } -result {muted null accounts null}
 
 test dispatch-an-empty-string-is-a-value \
-    {"" is never taken for null: a draft's empty text retracts it, a setting's clears it, a room's subject is cleared, and an optional "" reaches the method as given} \
+    {"" is never taken for null: a sync entry's empty value is one, a setting's clears it, a room's subject is cleared, and an optional "" reaches the method as given} \
     {*}$dw -body {
-        ::tacky::core::wire::dispatch {["chats","draft",{"acc":"a@b","jid":"c@d","text":""}]}
+        ::tacky::core::wire::dispatch {["sync","set",{"acc":"a@b","ns":"shared","key":"k","value":""}]}
         ::tacky::core::wire::dispatch {["setting","set",{"key":"k","value":""}]}
         ::tacky::core::wire::dispatch {["muc","subject",{"acc":"a@b","jid":"r@m","body":""}]}
         ::tacky::core::wire::dispatch {["roster","item",{"acc":"a@b","jid":"c@d","name":""}]}
         lmap c $::dwCalls { lrange $c 0 [expr {[lindex $c 0] eq "roster" ? 7 : 1}] }
-    } -result {{chats draft} {setting set} {muc subject} {roster item -acc a@b -jid c@d -name {}}}
+    } -result {{sync set} {setting set} {muc subject} {roster item -acc a@b -jid c@d -name {}}}
 
 test dispatch-a-required-empty-list-or-object-is-a-value \
-    {polls vote with "choices":[] (a vote withdrawn) and tags set with "filter":{} reach the method: the empty list and object are values of their type, not missing} \
+    {polls vote with "choices":[] (a vote withdrawn) and captcha answer with "values":{} reach the method: the empty list and object are values of their type, not missing} \
     {*}$dw -body {
         ::tacky::core::wire::dispatch {["polls","vote",{"acc":"a@b","jid":"c@d","id":"p1","choices":[]},1]}
-        ::tacky::core::wire::dispatch {["tags","set",{"name":"W","filter":{}}]}
+        ::tacky::core::wire::dispatch {["captcha","answer",{"acc":"a@b","id":"c1","values":{}}]}
         list [lmap c $::dwCalls { lrange $c 0 1 }] {*}$::dwFrames
-    } -result {{{polls vote} {tags set}} {["result",1,"ok"]}}
+    } -result {{{polls vote} {captcha answer}} {["result",1,"ok"]}}
 
 test dispatch-a-schema-method-reaches-backend-with-dashed-args-and-the-token-wired \
     {a listed method goes on to tacky_call with its keys as options and the token's -command answering} \

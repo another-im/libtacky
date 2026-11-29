@@ -3146,7 +3146,7 @@ tacky::type tacky_messagestore {
     # cursor C more 0|1}: R row dicts (::tacky_backup::RowColumns), C the
     # cursor of the last row read, more whether a page was full (the rows
     # of a secret chat are read and left out, so R may be shorter). Only
-    # OMEMO and MLS rows (an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
+    # OMEMO and MLS rows (MLS: a 1.3 beta's; an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
     # method and any kind added later stay out, and so does every row of a
     # secret chat), not a run or a placeholder (this device could not read
     # those either), a notice, a call, a send still on its way or failed,
@@ -5582,17 +5582,14 @@ tacky::type tacky_messagestore {
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
         }
-        # A Delta Chat row (chatmail.tcl): trusted only when signed by the
-        # sender's SecureJoin-verified key (sender_fp pgp:<fpr>); an unsigned
-        # one, or one whose signer is not the verified key, is untrusted.
-        if {[dict get $d encryption] eq "openpgp"
-                && ([dict get $d sender_fp] eq "" || $options(-sendertrustcmd) eq ""
-                    || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
+        # A 1.3 beta's OpenPGP row (XEP-0374 or Delta Chat, both removed in
+        # 1.3.0): readable as it was, its signer vouched for by nothing now.
+        if {[dict get $d encryption] eq "openpgp"} {
             dict set d untrusted_sender 1
         }
         set reactions [$self reactionsForMessage \
@@ -5680,8 +5677,8 @@ proc NoticeBody {n} {
             return "$who set disappearing messages to [EphemeralSpan $s]"
         }
         schedule_cancelled {
-            # schedule.tcl SealedSweep: MLS came on in a room
-            # or channel, and what waited for its scheduler was cancelled.
+            # A 1.3 beta's (MLS came on in a room or channel, and what
+            # waited for its scheduler was cancelled); nothing writes it now.
             set k [dict getdef $n count 1]
             if {$k == 1} { return "A scheduled message was cancelled: it would have been sent unencrypted" }
             return "$k scheduled messages were cancelled: they would have been sent unencrypted"

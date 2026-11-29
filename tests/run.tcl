@@ -316,8 +316,9 @@ set env(TACKY_SKIPS) $skips
 set env(TACKY_SERVER) $server
 set env(TACKY_TEST_TIMES) [expr {$slowest > 0}]
 # The keyring's Argon2id at the least argon2 derives with (8 KiB, one pass)
-# for every new slot: the debug build the suites load has tacky-keyring's
-# `test-kdf` (deps.mk TACKY_CORE_FEATURES), which reads this. At the full
+# for every new slot: a debug build (CARGO_PROFILE=debug) has tacky-keyring's
+# `test-kdf` (deps.mk TACKY_CORE_FEATURES), which reads this; the default
+# release build ignores it and derives at the full cost. At the full
 # 64 MiB and three passes a derivation is 134 ms there, and the storage and
 # backup suites derive some 680 times: 201 s for the five at the full cost,
 # 105 s at this (2026-11-03, -j 4). The runner's own value wins: TACKY_TEST_ARGON2= (empty) runs at the full cost.
@@ -370,23 +371,10 @@ set env(TACKY_AUTOPATH) [join [list [file join $root tacky] \
 # whose protocol has no binding among the extensions above (a build
 # without it removes its _build/ext/ directory) is not run, and is reported
 # by name as not built, neither passed nor failed.
-set builtProtocols [lmap p {omemo olm otr mtproto livekit matrixrtc mls} {
+set builtProtocols [lmap p {omemo olm otr mtproto livekit matrixrtc} {
     if {$p ni [lmap d $extDirs {file tail $d}]} continue
     set p
 }]
-# OpenPGP (WITH_OPENPGP) has no extension directory of its own: it is
-# tacky-crypto's feature, and the crypto binding says whether it was built.
-# Asked of a child tclsh so the driver loads no extension itself.
-set cryptoDir [lsearch -inline [lmap d $extDirs {expr {[file tail $d] eq "crypto" ? $d : ""}}] ?*]
-if {$cryptoDir ne "" && ![catch {
-    exec [info nameofexecutable] << [list apply {{dir} {
-        set ::auto_path [linsert $::auto_path 0 $dir]
-        package require tacky::crypto
-        puts [tacky::crypto::openpgp available]
-    }} $cryptoDir] 2>@1
-} openpgpProbe] && [string trim $openpgpProbe] eq "1"} {
-    lappend builtProtocols openpgp
-}
 proc suiteProtocols {suite} {
     set f [open $suite]
     set head [read $f 16384]

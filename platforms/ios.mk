@@ -48,7 +48,6 @@
 #   Olm and Megolm    libtacky_olm.a          cargo, its own workspace (vodozemac)
 #   OTR               libtacky_otr.a          cargo, its own workspace (with tacky-crypto)
 #   MTProto           libtacky_mtproto.a      cargo, its own workspace (with tacky-crypto)
-#   MLS               libtacky_mls.a          cargo, its own workspace (OpenMLS), WITH_MLS=1
 #
 # The store is none of these: it is the sqlite3 Tcl package (deps.mk's
 # sqlite3), SQLCipher over tacky-crypto, which the Makefile's ios-lib
@@ -100,7 +99,6 @@ TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
-TACKY_MLS_DIR      := $(TACKY_DIR)/tacky-mls
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -147,7 +145,6 @@ olm_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_olm.a
 otr_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_otr.a
 mtproto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_mtproto.a
 livekit_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_livekit.a
-mls_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_mls.a
 # MatrixRTC has no crate of its own (tacky-livekit's binding carries it).
 matrixrtc_of =
 # The protocol crates a slice links: those the build carries (protocols.mk).
@@ -257,7 +254,7 @@ $(call rust_ffi_of,$(1)): $(RUST_SRCS)
 $(call tacky_crypto_of,$(1)): $(CRYPTO_SRCS)
 	env CARGO_TARGET_DIR=$(I_OUT)/target \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
-	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_DIR)/tacky-crypto/Cargo.toml $(TACKY_CRYPTO_FEATURES) \
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_DIR)/tacky-crypto/Cargo.toml \
 	    --release --lib --target $(call rust_triple,$(1))
 
 # The OMEMO ratchet for the slice: pure Rust, nothing to point at the SDK
@@ -290,14 +287,6 @@ $(call livekit_of,$(1)): $(TACKY_LIVEKIT_SRCS)
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
 	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_LIVEKIT_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
 
-# MLS for the slice (tacky-mls over OpenMLS and RustCrypto): pure Rust, its
-# randomness getrandom's as tacky-crypto's, so SecRandomCopyBytes, whose
-# framework is linked already. Only with WITH_MLS=1 (protocols_of).
-$(call mls_of,$(1)): $(TACKY_MLS_SRCS)
-	env CARGO_TARGET_DIR=$(I_OUT)/target \
-	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
-	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_MLS_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
-
 # libtacky's archive for the slice. FORCE: this file cannot see the Tcl
 # scripts, the shim or the interpreter that go into it, so it always asks ios-lib, whose
 # own passes are incremental (android.mk's libtacky-android does the same).
@@ -313,10 +302,8 @@ $(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_
 	    IOS_OTR_A=$(call otr_of,$(1)) \
 	    IOS_MTPROTO_A=$(call mtproto_of,$(1)) \
 	    IOS_LIVEKIT_A=$(call livekit_of,$(1)) \
-	    IOS_MLS_A=$(call mls_of,$(1)) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
 	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
-	    WITH_MLS=$(WITH_MLS) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH)
 endef
@@ -333,7 +320,6 @@ TACKY_OTR_SRCS := $(wildcard $(TACKY_OTR_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto
                 $(TACKY_OTR_DIR)/Cargo.toml $(TACKY_OTR_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 TACKY_MTPROTO_SRCS := $(wildcard $(TACKY_MTPROTO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                 $(TACKY_MTPROTO_DIR)/Cargo.toml $(TACKY_MTPROTO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
-TACKY_MLS_SRCS := $(wildcard $(TACKY_MLS_DIR)/src/*.rs) $(TACKY_MLS_DIR)/Cargo.toml $(TACKY_MLS_DIR)/Cargo.lock
 TACKY_LIVEKIT_SRCS := $(wildcard $(TACKY_LIVEKIT_DIR)/src/*.rs $(TACKY_LIVEKIT_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_LIVEKIT_DIR)/Cargo.toml $(TACKY_LIVEKIT_DIR)/Cargo.lock
 
 $(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))

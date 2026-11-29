@@ -1,8 +1,8 @@
 # Sealing again for a device of ours that joins later (pte_seal.tcl, "sealing
 # again for a new recipient"): when an own device's seal key arrives (or a
 # trust decision makes it a recipient), every synced item this device can
-# open that lacks a key for it -- the synced lists, chatsync.tcl's mute list
-# and pins, the drafts -- goes up again with the same text and the same
+# open that lacks a key for it -- the synced lists, chatsync.tcl's mute list,
+# the sync store's buckets and head (sync.tcl) -- goes up again with the same text and the same
 # stamp, sealed to it too; an item another device already sealed to it stays;
 # a device blind trust no longer covers (a device of ours verified) is sealed
 # to only once it is trusted. A device that cannot read the account's mute
@@ -16,8 +16,14 @@ package require tacky::draftsharness
 
 set acc user@example.com
 set NS_MUTE https://ns.another.im/mute/0
-set NS_PINS https://ns.another.im/pins/0
-set NS_DRAFT https://ns.another.im/drafts/0
+# The sync store stands where the message pins and the drafts were: two of
+# its buckets (sync.tcl), named by the old names' ids in the helpers below.
+set NS_SYNC https://ns.another.im/sync/0
+set NS_PINS $NS_SYNC
+set NS_DRAFT $NS_SYNC
+set RS_BID1 [::tacky_sync::BidOf shared pins/alice@example.com]
+set RS_BID2 [::tacky_sync::BidOf shared draft/bob@example.com]
+if {$RS_BID1 eq $RS_BID2} { error "the two keys share a bucket" }
 set NS_CHATPINS https://ns.another.im/chatpins/0
 set NS_CHATS https://ns.another.im/omemo-chats/0
 set NS_KEYS https://ns.another.im/drafts-keys/0
@@ -54,10 +60,23 @@ proc rs_mutes {jids} {
     }]
 }
 
+# A bucket holding one entry of the store: the old pins list's stand-in.
 proc rs_pins {jid ids} {
-    ::tacky::core::xml::write [j pins -ns $::NS_PINS {
-        j chat -jid $jid { foreach id $ids { j message -id $id -at 2026-10-05T12:00:00Z } }
+    ::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $::RS_BID1 {
+        j e -space shared -k pins/$jid -ts 1000 -dev 777 -body $ids
     }]
+}
+
+proc rs_draft {text} {
+    ::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $::RS_BID2 {
+        j e -space shared -k draft/bob@example.com -ts 1000 -dev 777 -body $text
+    }]
+}
+
+# The item id an old name's id stands for.
+proc rs_id {node id} {
+    if {$node ne $::NS_SYNC} { return $id }
+    expr {$id eq "current" ? $::RS_BID1 : $::RS_BID2}
 }
 
 # The account's synced state on the server as device 777 left it, sealed to
@@ -65,16 +84,16 @@ proc rs_pins {jid ids} {
 # draft for bob, all stamped $ts.
 proc rs_seed {o os ts} {
     ::drafts_srv put $::acc $::NS_MUTE current [rs_sealed $o $os $::NS_MUTE current $ts [rs_mutes bob@example.com]]
-    ::drafts_srv put $::acc $::NS_PINS current [rs_sealed $o $os $::NS_PINS current $ts [rs_pins alice@example.com sid-1]]
+    ::drafts_srv put $::acc $::NS_SYNC $::RS_BID1 [rs_sealed $o $os $::NS_SYNC $::RS_BID1 $ts [rs_pins alice@example.com sid-1]]
     ::drafts_srv put $::acc $::NS_CHATPINS current [rs_sealed $o $os $::NS_CHATPINS current $ts \
         "<chats xmlns='https://ns.another.im/chatpins/0'><chat jid='carol@example.com'/></chats>"]
-    ::drafts_srv put $::acc $::NS_DRAFT bob@example.com [rs_sealed $o $os $::NS_DRAFT bob@example.com $ts \
-        [::drafts_h::draftXml $ts "from the phone"]]
+    ::drafts_srv put $::acc $::NS_SYNC $::RS_BID2 [rs_sealed $o $os $::NS_SYNC $::RS_BID2 $ts \
+        [rs_draft "from the phone"]]
 }
 
 # The seeded items as the server holds them: {node rids stamp} each.
 proc rs_items {} {
-    lmap {node id} [list $::NS_MUTE current $::NS_PINS current $::NS_CHATPINS current $::NS_DRAFT bob@example.com] {
+    lmap {node id} [list $::NS_MUTE current $::NS_SYNC $::RS_BID1 $::NS_CHATPINS current $::NS_SYNC $::RS_BID2] {
         set item [::drafts_srv item $::acc $node $id]
         list $node [::drafts_h::rids $item] [::drafts_h::stamp $item]
     }
@@ -93,6 +112,7 @@ proc rs_published {} {
 }
 
 proc rs_open {node id o} {
+    set id [rs_id $node $id]
     set item [::drafts_srv item $::acc $node $id]
     ::xmpp::client::pte_seal::open [list $node $id] [::drafts_h::stamp $item] \
         [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]
@@ -320,31 +340,6 @@ test pte-reseal-fresh-device-holds-its-mute-list {a device the account's mute li
             [lsort [xsearch $list chat -gather @jid]]
     } -result {{{} 777} 1 {bob@example.com carol@example.com}}
 
-test pte-reseal-fresh-device-holds-its-pins {as the mute list, the message pins: a pin made while the account's list is not readable here waits, and goes up over that list once it is, the other chats' pins kept} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $phone
-        set ts [expr {[clock microseconds] - 60000000}]
-        ::drafts_srv put $acc $NS_PINS current [rs_sealed $phone [list $phone] $NS_PINS current $ts [rs_pins alice@example.com sid-1]]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_srv clear_publishes
-        $::_client conn feed [j message -from dave@example.com/phone -to $acc -type chat -id o-1 {
-            j body -body hi
-            j stanza-id -ns urn:xmpp:sid:0 -id sid-9 -by $acc
-        }]
-        tacky chats pin_message -acc $acc -jid dave@example.com \
-            -id [row_id $acc dave@example.com [$::_client message max_timestamp -chat dave@example.com]]
-        ::drafts_h::settle $acc
-        set held [rs_published]
-        set me [::drafts_h::self $::_client]
-        ::drafts_h::event $::_client $acc $NS_PINS current \
-            [rs_sealed $phone [list $me $phone] $NS_PINS current $ts [rs_pins alice@example.com sid-1]]
-        ::drafts_h::settle $acc
-        set list [::tacky::core::xml::parse [rs_open $NS_PINS current $phone]]
-        list $held [lsort [xsearch $list chat -gather @jid]] \
-            [lmap p [tacky chats pinned_messages -acc $acc -jid alice@example.com] { dict get $p id }]
-    } -result {{} {alice@example.com dave@example.com} sid-1}
-
 test pte-reseal-fresh-device-publishes-no-list {a fresh device whose synced lists on the server are not sealed to it publishes none of its own empty ones over them at <Ready>} \
     {*}$rs_env -body {
         set phone [::drafts_h::other $acc 777]
@@ -374,236 +369,3 @@ test pte-reseal-ignored-list-read-again-once-verified {an OMEMO chat list ignore
         list $before [$::_client omemo mode -jid bob@example.com]
     } -result {auto legacy}
 
-test pte-reseal-signer-key-not-in-yet-is-read-later {a draft signed by a device on our list whose key has not come yet is not read (not refused), and is read once that key comes in} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set bundles [::xmpp::client::omemo::bundlesNode legacy 777]
-        set bundle [::drafts_srv item $acc $bundles current]
-        ::drafts_srv drop $acc $bundles
-        ::drafts_h::up $::_client $acc laptop
-        set me [::drafts_h::self $::_client]
-        set ts [clock microseconds]
-        ::drafts_srv put $acc $NS_DRAFT bob@example.com [rs_sealed $phone [list $me $phone] $NS_DRAFT bob@example.com $ts \
-            [::drafts_h::draftXml $ts "from the phone"]]
-        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com [::drafts_srv item $acc $NS_DRAFT bob@example.com]
-        ::drafts_h::settle $acc
-        set before [tacky chats drafts -acc $acc]
-        ::drafts_srv put $acc $bundles current $bundle
-        $::_client omemo FetchBundle $acc 777 legacy [list apply {args {}}]
-        ::drafts_h::settle $acc
-        list $before [dict get [tacky chats drafts -acc $acc] bob@example.com text]
-    } -result {{} {from the phone}}
-
-# The drafts sealed again for a new own device (chatsync.tcl ResealDraft):
-# only the chat's current draft here goes up, under its own stamp; one
-# cleared here is not brought back, a newer one here goes up in its place,
-# and a change that crossed the copy on the server is put right after it.
-
-# A draft for bob from the phone, at $ts, sealed to this device and the
-# phone, on the node and told as its event.
-proc rs_phone_draft {phone ts text} {
-    set me [::drafts_h::self $::_client]
-    ::drafts_srv put $::acc $::NS_DRAFT bob@example.com [rs_sealed $phone [list $me $phone] \
-        $::NS_DRAFT bob@example.com $ts [::drafts_h::draftXml $ts $text]]
-    ::drafts_h::event $::_client $::acc $::NS_DRAFT bob@example.com \
-        [::drafts_srv item $::acc $::NS_DRAFT bob@example.com]
-    ::drafts_h::settle $::acc
-}
-
-# The publishes to the drafts node since they were cleared.
-proc rs_draft_publishes {} {
-    lmap p [::drafts_srv publishes] {
-        if {[lindex $p 1] ne $::NS_DRAFT} continue
-        set p
-    }
-}
-
-# Bob's draft here, "" for none.
-proc rs_local_draft {} {
-    dict getdef [tacky chats drafts -acc $::acc] bob@example.com text ""
-}
-
-# Bob's draft as the device $o reads it from the node: its stamp and body.
-proc rs_node_draft {o} {
-    set item [::drafts_h::stored $::acc bob@example.com]
-    if {$item eq ""} { return {} }
-    set inner [::tacky::core::xml::parse [rs_open $::NS_DRAFT bob@example.com $o]]
-    list [::drafts_h::stamp $item] [xsearch $inner body -get body]
-}
-
-proc rs_retract_event {chat} {
-    $::_client conn feed [j message -from $::acc -type headline {
-        j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node $::NS_DRAFT { j retract -id $chat }
-        }
-    }]
-    update idletasks
-}
-
-test pte-reseal-draft-for-a-device-blind-trust-takes {with no own device verified, a new own device blind trust takes gets the chat's current draft sealed again to it: one publish, the stamp it had, and it reads the text} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set tablet [::drafts_h::other $acc 888]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        set ts [expr {[clock microseconds] - 60000000}]
-        rs_phone_draft $phone $ts "from the phone"
-        ::drafts_srv clear_publishes
-        rs_key_arrives $tablet
-        list [llength [rs_draft_publishes]] [expr {[rs_node_draft $tablet] eq [list $ts "from the phone"]}] \
-            [rs_local_draft]
-    } -result {1 1 {from the phone}}
-
-test pte-reseal-draft-not-for-a-refused-device {once a device of ours is verified, a new own device the user has not trusted, or refused, gets no draft sealed again} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set tablet [::drafts_h::other $acc 888]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        $::_client omemo trust -jid $acc -device 777 -state trusted
-        ::drafts_h::settle $acc
-        rs_phone_draft $phone [expr {[clock microseconds] - 60000000}] "from the phone"
-        ::drafts_srv clear_publishes
-        rs_key_arrives $tablet
-        set undecided [llength [rs_draft_publishes]]
-        $::_client omemo trust -jid $acc -device 888 -state untrusted
-        ::drafts_h::settle $acc
-        list $undecided [llength [rs_draft_publishes]] \
-            [expr {888 in [::drafts_h::rids [::drafts_h::stored $acc bob@example.com]]}]
-    } -result {0 0 0}
-
-test pte-reseal-draft-cleared-here-is-not-brought-back {a draft cleared here whose retraction never reached the server is not sealed again for a new own device} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set tablet [::drafts_h::other $acc 888]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        rs_phone_draft $phone [expr {[clock microseconds] - 60000000}] "from the phone"
-        ::drafts_srv refuse $NS_DRAFT internal-server-error
-        tacky chats draft -acc $acc -jid bob@example.com -text ""
-        ::drafts_h::settle $acc
-        ::drafts_srv accept $NS_DRAFT
-        ::drafts_srv clear_publishes
-        rs_key_arrives $tablet
-        list [rs_draft_publishes] \
-            [expr {888 in [::drafts_h::rids [::drafts_h::stored $acc bob@example.com]]}] \
-            [rs_local_draft]
-    } -result {{} 0 {}}
-
-test pte-reseal-draft-newer-here-goes-up-instead {a draft newer here than the node's (its publish was refused) goes up in the node's item's place, under its own stamp, sealed to the new own device too} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set tablet [::drafts_h::other $acc 888]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        set ts [expr {[clock microseconds] - 60000000}]
-        rs_phone_draft $phone $ts "from the phone"
-        ::drafts_srv refuse $NS_DRAFT internal-server-error
-        tacky chats draft -acc $acc -jid bob@example.com -text "typed here"
-        ::drafts_h::settle $acc
-        ::drafts_srv accept $NS_DRAFT
-        set mine [dict get [tacky chats drafts -acc $acc] bob@example.com ts]
-        ::drafts_srv clear_publishes
-        rs_key_arrives $tablet
-        list [llength [rs_draft_publishes]] [expr {[rs_node_draft $tablet] eq [list $mine "typed here"]}] \
-            [expr {$mine > $ts}] [string match "*typed here*" [rs_open $NS_DRAFT bob@example.com $phone]]
-    } -result {1 1 1 1}
-
-test pte-reseal-draft-newer-edit-crossing-the-copy-wins {a newer draft another device of ours put up while this one sealed the older again is put back over the copy, under its own stamp, readable by the new device} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set tablet [::drafts_h::other $acc 888]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        set ts1 [expr {[clock microseconds] - 60000000}]
-        rs_phone_draft $phone $ts1 "old"
-        ::drafts_srv hold $NS_DRAFT
-        rs_key_arrives $tablet
-        set held [::drafts_h::stamp [::drafts_h::stored $acc bob@example.com]]
-        set ts2 [expr {$ts1 + 1000000}]
-        rs_phone_draft $phone $ts2 "new"
-        ::drafts_srv unhold $NS_DRAFT
-        ::drafts_h::settle $acc
-        list [expr {$held == $ts1}] [rs_local_draft] [expr {[rs_node_draft $tablet] eq [list $ts2 new]}]
-    } -result {1 new 1}
-
-test pte-reseal-draft-cleared-here-while-sealed-again-stays-cleared {a draft cleared here while the copy sealed again for a new own device was on its way is retracted again once the copy is up} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set tablet [::drafts_h::other $acc 888]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        rs_phone_draft $phone [expr {[clock microseconds] - 60000000}] "from the phone"
-        ::drafts_srv hold $NS_DRAFT
-        rs_key_arrives $tablet
-        tacky chats draft -acc $acc -jid bob@example.com -text ""
-        ::drafts_h::settle $acc
-        set gone [expr {[::drafts_h::stored $acc bob@example.com] eq ""}]
-        ::drafts_srv unhold $NS_DRAFT
-        ::drafts_h::settle $acc
-        list $gone [::drafts_h::stored $acc bob@example.com] [rs_local_draft]
-    } -result {1 {} {}}
-
-test pte-reseal-draft-cleared-elsewhere-while-sealed-again-stays-cleared {a draft another device of ours cleared while the copy sealed again was on its way is retracted again once the copy is up, and stays cleared here} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set tablet [::drafts_h::other $acc 888]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        rs_phone_draft $phone [expr {[clock microseconds] - 60000000}] "from the phone"
-        ::drafts_srv hold $NS_DRAFT
-        rs_key_arrives $tablet
-        ::drafts_srv drop $acc $NS_DRAFT
-        rs_retract_event bob@example.com
-        ::drafts_h::settle $acc
-        ::drafts_srv unhold $NS_DRAFT
-        ::drafts_h::settle $acc
-        list [::drafts_h::stored $acc bob@example.com] [rs_local_draft]
-    } -result {{} {}}
-
-test pte-reseal-draft-once-per-device {a draft is sealed again once for a new own device: a reconnect and the same key told again publish nothing, and a further device gets it once} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        set tablet [::drafts_h::other $acc 888]
-        set watch [::drafts_h::other $acc 999]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        rs_phone_draft $phone [expr {[clock microseconds] - 60000000}] "from the phone"
-        ::drafts_srv clear_publishes
-        rs_key_arrives $tablet
-        set first [llength [rs_draft_publishes]]
-        ::drafts_srv clear_publishes
-        ::drafts_h::up $::_client $acc laptop
-        rs_key_arrives $tablet
-        set again [llength [rs_draft_publishes]]
-        rs_key_arrives $watch
-        list $first $again [llength [rs_draft_publishes]] \
-            [string match "*from the phone*" [rs_open $NS_DRAFT bob@example.com $watch]]
-    } -result {1 0 1 1}
-
-test pte-reseal-fresh-device-fetches-the-drafts-again {a fresh device whose drafts, mute list and pins on the server are sealed to other devices only reads those nodes again REFETCH_MS later, so the copies sealed again for it meanwhile, with no event, apply then; once read, nothing more is asked} \
-    {*}$rs_env -body {
-        tacky::clock freeze [tacky::clock microseconds]
-        set phone [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $phone
-        ::drafts_h::up $::_client $acc laptop
-        set me [::drafts_h::self $::_client]
-        set ts [expr {[tacky::clock microseconds] - 60000000}]
-        rs_seed $phone [list $phone] $ts
-        $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        set before [list [rs_local_draft] [$::_client chatsync hasPolicy bob@example.com]]
-        # The phone seals them again for us; no event comes.
-        rs_seed $phone [list $me $phone] $ts
-        tacky::clock advance [lindex $::xmpp::client::pte_seal::REFETCH_MS 0]
-        ::drafts_h::settle $acc
-        set after [list [rs_local_draft] [$::_client chatsync hasPolicy bob@example.com]]
-        $::_client conn clear
-        tacky::clock advance [expr {[lindex $::xmpp::client::pte_seal::REFETCH_MS end] * 2}]
-        ::drafts_h::settle $acc
-        set fetches [llength [lmap st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] ni [list $NS_DRAFT $NS_MUTE $NS_PINS]} continue
-            set st
-        }]]
-        list $before $after $fetches
-    } -result {{{} 0} {{from the phone} 1} 0}

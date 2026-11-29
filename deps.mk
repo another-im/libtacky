@@ -105,8 +105,7 @@ MEDIA_DATACHANNEL := $(filter datachannel,$(MEDIA_BACKEND))
 MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 
 # The end-to-end encryption protocols this build carries (WITH_OMEMO,
-# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, on by default, and
-# WITH_MLS, off):
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, on by default):
 # protocols.mk, which platforms/*.mk include too.
 # Beside this file, wherever TACKY_DIR points (a scratch tree of test-build's).
 include $(dir $(lastword $(MAKEFILE_LIST)))protocols.mk
@@ -186,7 +185,6 @@ $(info libtacky build configuration (deps.mk; make config))
 $(call config-line,media backend,$(MEDIA_BACKEND)$(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC), (tacky-media $(media-version))))
 $(foreach p,$(PROTOCOLS_KNOWN),$(call config-line,$(p),$(call proto-state,$(p))))
 $(call config-line,core crates,$(foreach c,tacky-core tacky-keyring tacky-crypto,$(c) $(call crate-version,$(c))))
-$(call config-line,openpgp,$(if $(filter 1,$(WITH_OPENPGP)),on   tacky-crypto feature openpgp (rPGP),off  (WITH_OPENPGP=0)))
 $(call config-line,protocols,$(or $(PROTOCOLS),none))
 endef
 config:
@@ -303,13 +301,31 @@ TACKY_CRYPTO_DIR  := $(TACKY_DIR)/tacky-crypto
 TACKY_CRYPTO_CARGO   := $(call cargo-in,$(TACKY_CRYPTO_DIR))
 
 # CARGO_PROFILE picks the Rust build the extensions and the archive link:
-# debug for iteration, release for a shippable _build/ext/ and libtacky.a.
-CARGO_PROFILE ?= debug
+# release by default, so a plain `make` gives a shippable _build/ext/ and
+# libtacky.a; debug (CARGO_PROFILE=debug) for stepping through tacky-core.
+# The default was debug until 1.3.0: hosts that built libtacky without
+# naming the profile shipped a debug tacky-core, and sync and the UI were
+# slow for it twice (2026-10-30, and the Slint port's Android builds).
+# Each profile builds into its own RUST_TARGET; CARGO_PROFILE_STAMP below
+# relinks what merges or copies tacky-core when the profile changes.
+CARGO_PROFILE ?= release
 CARGO_TARGET_DIR ?= $(TACKY_DIR)/_build/target
 override CARGO_TARGET_DIR := $(abspath $(CARGO_TARGET_DIR))
 export CARGO_TARGET_DIR
 RUST_TARGET   := $(CARGO_TARGET_DIR)/$(CARGO_PROFILE)
 CARGO_FLAGS   := $(if $(filter release,$(CARGO_PROFILE)),--release,)
+# The profile what links tacky-core (_build/ext/core's copy of the library,
+# libtacky.a) was last made with: the stamp changes only when CARGO_PROFILE
+# does, so switching profiles relinks them instead of keeping the other
+# profile's copy, whose time may well be newer than this profile's library.
+CARGO_PROFILE_STAMP := $(CARGO_TARGET_DIR)/cargo-profile
+$(CARGO_PROFILE_STAMP): FORCE
+	@mkdir -p $(@D)
+	@echo '$(CARGO_PROFILE)' | cmp -s - $@ || echo '$(CARGO_PROFILE)' > $@
+# FORCE is the Makefile's too; deps.mk is also run alone (coverage.mk's
+# `make -f deps.mk`), so it names its own.
+.PHONY: FORCE
+FORCE:
 # A debug tacky-core takes the keyring's `test-kdf`: new slots derive with the
 # Argon2id parameters TACKY_TEST_ARGON2 names when it is set (tests/run.tcl
 # sets 8,1,1 for every suite), and with the full ones when it is not. The
@@ -317,7 +333,9 @@ CARGO_FLAGS   := $(if $(filter release,$(CARGO_PROFILE)),--release,)
 # cost (134 ms a derivation in this build) they took 201 s, at 8,1,1 105 s
 # (2026-11-03, -j 4). Every debug build of the crate gets the same features, so the
 # library, the archive and the examples never stand at two feature sets in
-# one target tree; a release build never gets it (tacky-keyring refuses).
+# one target tree; a release build never gets it (tacky-keyring refuses), so
+# the suites over the default release tree derive at the full cost;
+# CARGO_PROFILE=debug buys the cheap one back.
 TACKY_CORE_FEATURES := $(if $(filter release,$(CARGO_PROFILE)),,--features tacky-keyring/test-kdf)
 
 # tacky-crypto's static library and what a link of it needs beside libc (its
@@ -406,8 +424,8 @@ $(TACKY_LIVEKIT_A): $(TACKY_LIVEKIT_SRCS)
 ##   storage crate went (2026-09-29). Each by its own manifest: neither is a
 ##   Cargo workspace member.
 rust:
-	$(CARGO) build $(TACKY_KEYRING_CARGO)
-	$(CARGO) build $(TACKY_CORE_CARGO) $(TACKY_CORE_FEATURES)
+	$(CARGO) build $(TACKY_KEYRING_CARGO) $(CARGO_FLAGS)
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) $(TACKY_CORE_FEATURES)
 
 ## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
 ##   What the tacky::crypto package and SQLCipher's provider link. The OMEMO
@@ -415,22 +433,10 @@ rust:
 ##   (TACKY_OMEMO_A below), so it does not depend on this one.
 tacky-crypto: $(TACKY_CRYPTO_A)
 
-# WITH_OPENPGP (protocols.mk) as the archive was last built with: the stamp
-# changes only when the knob does, so switching it rebuilds the archive
-# rather than linking one with or without rPGP against the other setting.
-TACKY_CRYPTO_FEATURES_STAMP := $(CARGO_TARGET_DIR)/tacky-crypto-openpgp
-$(TACKY_CRYPTO_FEATURES_STAMP): FORCE
-	@mkdir -p $(@D)
-	@echo '$(WITH_OPENPGP)' | cmp -s - $@ || echo '$(WITH_OPENPGP)' > $@
-.PHONY: FORCE
-FORCE:
-
-$(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock \
-                  $(TACKY_CRYPTO_FEATURES_STAMP)
-	$(CARGO) build $(TACKY_CRYPTO_CARGO) $(TACKY_CRYPTO_FEATURES) --release --lib
-	@# cargo hands back an archive it built earlier for the same features
-	@# with that build's time: newer than the stamp, so the extensions
-	@# relink and the next make leaves it be.
+$(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
+	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
+	@# cargo hands back an archive it built earlier with that build's
+	@# time: touched, so the extensions relink and the next make leaves it be.
 	@touch $@
 
 
@@ -476,7 +482,7 @@ ws-test-server:
 test-rust:
 	$(CARGO) test $(TACKY_KEYRING_CARGO) --features fast-kdf
 	$(CARGO) test $(TACKY_CORE_CARGO) --features tacky-keyring/fast-kdf
-	$(CARGO) test $(TACKY_CRYPTO_CARGO) $(TACKY_CRYPTO_FEATURES)
+	$(CARGO) test $(TACKY_CRYPTO_CARGO)
 	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
@@ -486,7 +492,7 @@ test-rust:
 test-rust-full:
 	$(CARGO) test $(TACKY_KEYRING_CARGO)
 	$(CARGO) test $(TACKY_CORE_CARGO)
-	$(CARGO) test $(TACKY_CRYPTO_CARGO) $(TACKY_CRYPTO_FEATURES)
+	$(CARGO) test $(TACKY_CRYPTO_CARGO)
 	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
@@ -787,7 +793,7 @@ TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c keyring.c net
 TACKYCORE_HDRS := $(addprefix $(EXT_SRC)/core/,core.h view.h keyring.h)
 core: $(EXT_DIR)/core/tackycore.so
 
-$(EXT_DIR)/core/libtacky_core.so: $(RUST_FFI_SO)
+$(EXT_DIR)/core/libtacky_core.so: $(RUST_FFI_SO) $(CARGO_PROFILE_STAMP)
 	mkdir -p $(EXT_DIR)/core
 	cp -f $< $@.new && mv -f $@.new $@
 
@@ -866,38 +872,6 @@ $(EXT_DIR)/olm/tackyolm.so: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/tacky_
 	    -Wl,-soname,tackyolm.so -Wl,--version-script,$(EXT_DIR)/olm/exports.map && mv -f $@.new $@
 	printf 'package ifneeded tacky::olm 0.1 [list load [file join $$dir tackyolm[info sharedlibextension]] Tackyolm]\n' \
 	    > $(EXT_DIR)/olm/pkgIndex.tcl
-
-## mls: the `tackymls` Tcl 9 extension over tacky-mls -> _build/ext/mls/
-##   Messaging Layer Security (RFC 9420) over OpenMLS (ext/mls/mls.c), one
-##   device's state behind a handle; the group chat protocol above it is
-##   tacky/xmpp/modules/mls.tcl's. One of protocols.mk's, off unless
-##   WITH_MLS=1; native (shared and static) only for now.
-TACKY_MLS_DIR  := $(TACKY_DIR)/tacky-mls
-TACKY_MLS_A    := $(CARGO_TARGET_DIR)/release/libtacky_mls.a
-TACKY_MLS_SRCS := $(wildcard $(TACKY_MLS_DIR)/src/*.rs) $(TACKY_MLS_DIR)/Cargo.toml $(TACKY_MLS_DIR)/Cargo.lock
-
-$(TACKY_MLS_A): $(TACKY_MLS_SRCS)
-	$(CARGO) build --manifest-path $(TACKY_MLS_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
-
-.PHONY: mls test-mls
-mls: $(EXT_DIR)/mls/tackymls.so
-
-$(EXT_DIR)/mls/tackymls.so: $(EXT_SRC)/mls/mls.c $(TACKY_MLS_DIR)/include/tacky_mls.h $(EXT_COMMON_H) $(TACKY_MLS_A)
-	mkdir -p $(EXT_DIR)/mls
-	printf '{ global: Tackymls_Init; tacky_mls_*; local: *; };\n' > $(EXT_DIR)/mls/exports.map
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_MLS_DIR)/include -o $@.new $(EXT_SRC)/mls/mls.c \
-	    $(TACKY_MLS_A) $(TCL9_STUB) -lpthread -ldl -lm \
-	    -Wl,-soname,tackymls.so -Wl,--version-script,$(EXT_DIR)/mls/exports.map && mv -f $@.new $@
-	printf 'package ifneeded tacky::mls 0.1 [list load [file join $$dir tackymls[info sharedlibextension]] Tackymls]\n' \
-	    > $(EXT_DIR)/mls/pkgIndex.tcl
-
-## test-mls: the crate's own tests (a group of three, a restart, two commits
-##   for one epoch, a removed device), then the extension's through Tcl.
-test-mls: mls
-	$(CARGO) test --manifest-path $(TACKY_MLS_DIR)/Cargo.toml $(CARGO_LOCKED)
-	$(TCLSH9) $(EXT_SRC)/mls/tests/test_mls.tcl $(abspath $(EXT_DIR)/mls)
-	$(TCLSH9) $(EXT_SRC)/mls/tests/test_mls_ds.tcl $(abspath $(EXT_DIR)/mls)
-	$(TCLSH9) $(EXT_SRC)/mls/tests/test_mls_service.tcl $(abspath $(EXT_DIR)/mls)
 
 ## otr: the `tackyotr` Tcl 9 extension over tacky-otr -> _build/ext/otr/
 ##   OTR version 3's cryptography (ext/otr/README.md), the commands
@@ -1173,7 +1147,6 @@ TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/crypto
 TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open aes_encrypt aes_decrypt digest digest_new digest_copy digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
 test-crypto: crypto
 	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_crypto.tcl $(abspath $(EXT_DIR)/crypto)
-	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_openpgp.tcl $(abspath $(EXT_DIR)/crypto)
 	mkdir -p $(TACKYCRYPTO_FAULTS)
 	$(call tackycrypto-link,$(TACKYCRYPTO_FAULTS)/tackycrypto.so,-I$(TACKY_CRYPTO_DIR)/include \
 	    $(EXT_SRC)/crypto/tests/crypto_faults.c $(TACKYCRYPTO_FAULT_WRAP))
@@ -1406,14 +1379,36 @@ webrtc-lib:
 	$(TACKY_MEDIA_MAKE) webrtc
 	mkdir -p $(dir $(WEBRTC_SO))
 	cp -f $(TACKY_MEDIA_BUILD)/webrtc/libtackymedia_webrtc.so $(WEBRTC_SO).new && mv -f $(WEBRTC_SO).new $(WEBRTC_SO)
-	$(TACKY_MEDIA_MAKE) webrtc-verify
+	$(TACKY_MEDIA_MAKE) webrtc-verify $(if $(WEBRTC_GLIBC_MAX),WEBRTC_GLIBC_MAX=$(WEBRTC_GLIBC_MAX))
 
+# A machine with no Tcl 9 headers (an EL9 image, say) gets the library and a
+# note instead of a compile error halfway.
+ifeq ($(wildcard $(TCL9_INCLUDE)/tcl.h),)
+webrtc: webrtc-lib
+	@echo "webrtc: no $(TCL9_INCLUDE)/tcl.h, so no binding tacky::media::rtc; $(WEBRTC_SO) is built"
+else
 webrtc: webrtc-lib
 	rm -rf $(TACKYMEDIA_DIR) && mkdir -p $(TACKYMEDIA_DIR)
 	$(CC) $(TCLEXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -shared -I$(TACKY_MEDIA_DIR)/include \
 	    -o $(TACKYMEDIA_DIR)/tackymedia.so $(TACKYMEDIA_SRC)/media.c -ldl $(TCL9_STUB)
 	$(call tackymedia_pkgindex,$(TACKYMEDIA_DIR))
 endif
+endif
+
+## webrtc-el9: the library for the EL9 desktop lane (the AppImage), run in a
+##   Rocky Linux 9 image: webrtc-lib from a build tree of its own
+##   (_build/el9/tacky-media) into dist/el9/libtackymedia_webrtc.so, so the
+##   Debian build's dist/libtackymedia_webrtc.so and its objects are never
+##   touched, and no Tcl binding (the AppImage's host takes it from
+##   libtacky.a). Refused when the library needs a glibc symbol newer than
+##   WEBRTC_EL9_GLIBC_MAX, EL9's 2.34.
+WEBRTC_EL9_SO        := $(TACKY_DIR)/dist/el9/libtackymedia_webrtc.so
+WEBRTC_EL9_GLIBC_MAX := 2.34
+.PHONY: webrtc-el9
+webrtc-el9:
+	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) webrtc-lib MEDIA_BACKEND=webrtc \
+	    TACKY_MEDIA_BUILD=$(TACKY_DIR)/_build/el9/tacky-media WEBRTC_SO=$(WEBRTC_EL9_SO) \
+	    WEBRTC_GLIBC_MAX=$(WEBRTC_EL9_GLIBC_MAX)
 
 ## libressl: the tree's crypto library, static, into _build/libressl/prefix
 ##   A prerequisite of everything that links crypto, so it is rarely asked for
@@ -1513,8 +1508,15 @@ test-media: tacky-media tacky-media-testnull
 ##   also builds webrtc (make all test, make media test), the suite waits
 ##   for it: tacky-media's test-webrtc configures and builds the same CMake
 ##   tree, and two of those at once in one directory lose the library
-##   between them (seen twice on 2026-10-07 and 10-08 under -j).
+##   between them (seen twice on 2026-10-07 and 10-08 under -j). First, when
+##   dist/el9/libtackymedia_webrtc.so is there (webrtc-el9), fails if it
+##   needs a glibc symbol newer than 2.34.
 test-media-webrtc: | $(if $(filter all dist media webrtc,$(MAKECMDGOALS)),webrtc)
+	@if [ -f $(WEBRTC_EL9_SO) ]; then \
+	   floor=$$(objdump -T $(WEBRTC_EL9_SO) | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -Vu | tail -1); \
+	   [ "$$(printf '%s\n' "$$floor" $(WEBRTC_EL9_GLIBC_MAX) | sort -V | tail -1)" = $(WEBRTC_EL9_GLIBC_MAX) ] \
+	     || { echo "test-media-webrtc: $(WEBRTC_EL9_SO) needs GLIBC_$$floor, above the EL9 lane's $(WEBRTC_EL9_GLIBC_MAX)"; exit 1; }; \
+	 fi
 	@test -f $(WEBRTC_SO) || $(call skip,$(WEBRTC_SO) is not built (make webrtc)); \
 	 set -e; \
 	 $(MAKE) -f $(firstword $(MAKEFILE_LIST)) tacky-media-checkout libressl; \
@@ -1586,7 +1588,7 @@ test-wasm-random:
 	    $(call skip,test-wasm-random needs a Rust with the wasm32-unknown-emscripten std); fi; \
 	 CARGO_TARGET_DIR=$(or $(WASM_TARGET_DIR),$(TACKY_DIR)/_build/wasm/target) RUSTC="$(WASM_TEST_RUSTC)" \
 	    CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUNNER=node \
-	    $(WASM_TEST_CARGO) test $(TACKY_CRYPTO_CARGO) $(TACKY_CRYPTO_FEATURES) --lib \
+	    $(WASM_TEST_CARGO) test $(TACKY_CRYPTO_CARGO) --lib \
 	    --target wasm32-unknown-emscripten -- random
 
 ## test-tclemnotify-native: the same notifier compiled natively against the
@@ -1614,7 +1616,7 @@ TACKY_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO))
 # with REQUIRE=1 a suite that cannot find it fails rather than skipping them.
 test-tacky: another-tacky stream-relay
 	cd $(TACKY_DIR) && $(TACKY_MEDIA_ENV) STREAM_RELAY=$(abspath $(STREAM_RELAY)) REQUIRE=$(REQUIRE) \
-		TACKY_EXPECT_PROTOCOLS='$(PROTOCOLS_REPORTED)' $(TCLSH9) tests/run.tcl -j $(JOBS)
+		TACKY_EXPECT_PROTOCOLS='$(PROTOCOLS)' $(TCLSH9) tests/run.tcl -j $(JOBS)
 	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS) -integration -load-only
 
 # Coverage. One target per

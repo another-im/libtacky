@@ -193,9 +193,6 @@ USERS=(
   # test_history_transfer.tcl: an account whose two devices hand its
   # history from one to the other.
   "htdev:htdevpass"
-  # test_mls.tcl: the member of htdev's MLS room (htdev owns it; a third
-  # device of htdev joins late).
-  "mlsb:mlsbpass"
   # test_pins_sync.tcl: an account pinning messages on two devices, its contact.
   "pinsync:pinsyncpass"
   "pinpeer:pinpeerpass"
@@ -246,7 +243,8 @@ USERS=(
   # the whole tree (a dropped link's session kept for resumption, an OMEMO
   # device left in a list), each on a pair of its own (2026-11-07):
   # test_caps2.tcl, test_jinglefile_{s5b,p2p,jet2}.tcl and
-  # test_mtproto_direct.tcl (await_sole_device: one live session each).
+  # test_mtproto_direct.tcl (await_sole_device: one live session each;
+  # parked to 1.4 with the direct mode, its pair kept).
   "capsa:capsapass"
   "capsb:capsbpass"
   "sfivea:sfiveapass"
@@ -447,7 +445,22 @@ lib_wait_for_ready() {
 # 0 when something accepts a TCP connection on 127.0.0.1:$1 (the readiness
 # checks: the client port, and the component port beside it).
 lib_port_open() {
+  if [ -n "${RIG_PROBE-}" ]; then
+    "$CTR" exec "$RIG_PROBE" bash -c "(exec 3<>/dev/tcp/127.0.0.1/$1)" 2>/dev/null
+    return
+  fi
   (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
+# The network a rig's container joins: the host's, or with RIG_POD
+# (tests/servers/with_pod.sh) that pod's, a network namespace of the rig's
+# own where a suite may cut the calls' UDP.
+lib_net_args() {
+  if [ -n "${RIG_POD-}" ]; then
+    printf '%s\n' --pod "$RIG_POD"
+  else
+    printf '%s\n' --network host
+  fi
 }
 
 # Create test user accounts.

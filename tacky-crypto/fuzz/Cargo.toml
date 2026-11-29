@@ -20,8 +20,7 @@ path = "src/lib.rs"
 crate-type = ["staticlib"]
 
 [dependencies]
-# The C ABI's primitives only: OpenPGP (the feature `openpgp`) is not this
-# target's, and leaving it out keeps rPGP out of the fuzz build and lock.
+# The C ABI's primitives only.
 tacky-crypto = { path = "..", default-features = false, features = ["capi"] }
 
 # Optimised, with every check a debug build makes: an overflow is a

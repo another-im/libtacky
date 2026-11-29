@@ -203,7 +203,7 @@ test anonymous-joins-carry-guest {an anonymous account's MUX join, voice join an
         set out
     } -result {{iq:1 presence:1} voice:1 {iq:0 presence:0} {}}
 
-test anonymous-host-writes-are-refused {what a host may call that would publish or register a guest at the server is refused with errorcode {TACKY ANONYMOUS} and writes nothing: push set_target and set_public_target, vcard set_nick, avatar publish, nick publish; chat pins and mutes stay on the device, and any PEP publish is refused not-allowed; a stored account's push set_target goes out} \
+test anonymous-host-writes-are-refused {what a host may call that would publish or register a guest at the server is refused with errorcode {TACKY ANONYMOUS} and writes nothing: push set_target and set_public_target, vcard set_nick, avatar publish, nick publish; chat mutes stay on the device, and any PEP publish is refused not-allowed; a stored account's push set_target goes out} \
     {*}$guest_env -body {
         set c [guest_up]
         update
@@ -219,7 +219,6 @@ test anonymous-host-writes-are-refused {what a host may call that would publish 
             catch {$c {*}$call} msg opts
             lappend out [dict getdef $opts -errorcode ""]
         }
-        $c chatsync PublishPins
         $c chatsync PublishMutes
         set ::anon_pub ""
         $c pubsub publishItem urn:example:node [j item] {} {apply {{st} { set ::anon_pub [xsearch $st -get @type] }}}

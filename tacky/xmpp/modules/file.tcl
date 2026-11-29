@@ -2598,6 +2598,9 @@ tacky::type tacky_file {
         set id $opts(-id)
         set path $opts(-path)
         set cmd $opts(-command)
+        if {[string is true -strict $opts(-personal)] && $Discovered && $StorageJid eq ""} {
+            return -code error -errorcode {TACKY FILE NO_PERSONAL_STORAGE} "file upload: $NoPersonal"
+        }
 
         set id [$self NewTransfer upload "" $id]
         # -onerror hears why a failed upload failed (Terminal's words);
@@ -2871,6 +2874,10 @@ tacky::type tacky_file {
     method OnServiceForUpload {id serial path size name mime personal serviceJid} {
         if {![$self Current $id $serial]} return
         lassign [$self PickService $personal $serviceJid] serviceJid max
+        if {$serviceJid eq "" && $personal && $ProbeError eq ""} {
+            $self Terminal $id failed $NoPersonal
+            return
+        }
         if {$serviceJid eq ""} {
             $self Terminal $id failed [expr {$ProbeError ne ""
                 ? "upload service discovery failed: $ProbeError"
@@ -2911,17 +2918,20 @@ tacky::type tacky_file {
     }
 
     # {jid maxsize} of the service a transfer goes to: the personal storage
-    # for -personal 1 when the server has one, else the transient service --
-    # a personal upload against an older server is still an upload.
+    # for -personal 1, the transient service otherwise. Since 1.3.0 a
+    # personal upload with no storage service is refused (NoPersonal), never
+    # put on the transient service, whose files expire: {"" 0} then.
     method PickService {personal fallback} {
-        if {$personal && $StorageJid ne ""} {
-            return [list $StorageJid $StorageMaxFileSize]
-        }
-        if {$personal && $fallback ne ""} {
-            jlog inform "no personal storage service advertised; using $fallback"
+        if {$personal} {
+            if {$StorageJid ne ""} { return [list $StorageJid $StorageMaxFileSize] }
+            return [list "" 0]
         }
         return [list $fallback $MaxFileSize]
     }
+
+    # The words a personal upload with no storage service fails with; the
+    # errorcode {TACKY FILE NO_PERSONAL_STORAGE} when refused at once.
+    typevariable NoPersonal "NO_PERSONAL_STORAGE: the server offers no personal storage service"
 
     # The slot services as discovered this session, for a front end that
     # shows the limits: {upload J upload_max N storage J storage_max N
@@ -3095,6 +3105,10 @@ tacky::type tacky_file {
 
     method OnServiceForSlot {name size mime cmd ecb personal serviceJid} {
         lassign [$self PickService $personal $serviceJid] serviceJid max
+        if {$serviceJid eq "" && $personal} {
+            $self SlotFailed $ecb $NoPersonal
+            return
+        }
         if {$serviceJid eq ""} {
             $self SlotFailed $ecb "no upload service advertised by server"
             return
@@ -3837,7 +3851,7 @@ proc thumb_png_parts {uri} {
 }
 
 # The host's PNG (`thumb-png`) as the tiny thumbnail an encrypted share in
-# a chat without OMEMO or MLS carries (file_never_plain; since 1.3.0), as
+# a chat without OMEMO carries (file_never_plain; since 1.3.0), as
 # thumb_png_parts gives it, or {}: a PNG thumb_png_parts takes, of at most
 # 32 pixels a side and 2048 decoded bytes. Such a message carries the
 # file's aesgcm:// key in the clear anyway, so a ~1 KB 32 px picture,
@@ -4267,8 +4281,8 @@ proc attachment_kind {nameOrUrl} {
 
 # The {name type} an encrypted file's upload slot asks for (XEP-0363
 # filename and content-type). $how 1: 16 random hex digits with no
-# extension, and application/octet-stream -- for a message OMEMO 2 alone or
-# MLS seals, whose envelope carries the real name, type and size (XEP-0446).
+# extension, and application/octet-stream -- for a message of OMEMO 2
+# alone, whose envelope carries the real name, type and size (XEP-0446).
 # $how `name`: the random digits with the extension of $name (lowercased,
 # 1 to 10 letters or digits; none otherwise) and the type $mime (the name's
 # when empty) -- for a message a device reads under OMEMO 0.3, which seals

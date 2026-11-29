@@ -1,5 +1,5 @@
 # The end-to-end encryption protocols as build options (protocols.mk's WITH_OMEMO,
-# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, WITH_OPENPGP; tacky/core/build.tcl,
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC; tacky/core/build.tcl,
 # since 1.3.0). Runs in every build: what the library reports is the set
 # make built (TACKY_EXPECT_PROTOCOLS, which deps.mk's test-tacky passes),
 # and every test of a protocol's absence holds where it is left out, its
@@ -41,7 +41,7 @@ test build-the-reported-set-is-what-make-built \
     -constraints expectGiven {*}$::bp::plain -body {
         set v [tacky library version]
         list [dict get $v protocols] [dict get $v known]
-    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto livekit matrixrtc mls openpgp}]
+    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto livekit matrixrtc}]
 
 test build-library-version-names-the-release \
     {library version answers the release XEP-0092 answers, and the protocols tacky::core::build has} \
@@ -76,8 +76,8 @@ test build-matrixrtc-only-over-livekit \
 test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
-        list [catch {::tacky::core::build::has signal} m] $m
-    } -result {1 {tacky::core::build: no protocol "signal" (one of omemo, olm, otr, mtproto, livekit, matrixrtc, mls, openpgp)}}
+        list [catch {::tacky::core::build::has nosuch} m] $m
+    } -result {1 {tacky::core::build: no protocol "nosuch" (one of omemo, olm, otr, mtproto, livekit, matrixrtc)}}
 
 # ---- a method of a protocol not built ---------------------------------------
 
@@ -102,10 +102,7 @@ test build-a-notify-to-a-protocol-not-built-is-dropped \
         set out {}
         try {
             foreach p [::tacky::core::build::known] {
-                # MLS's module answers for itself where its binding is left
-                # out (available 0, enable not_available), as a client
-                # without it would: there is no method of it to refuse.
-                if {[::bp::built $p] || $p in {livekit matrixrtc mls openpgp}} continue
+                if {[::bp::built $p] || $p in {livekit matrixrtc}} continue
                 set call [dict get $::bp::METHOD $p]
                 set members [list acc [::tacky::core::json::string nobody@example.org]]
                 foreach {k v} [lrange $call 2 end] {
@@ -144,36 +141,10 @@ test build-advertised-features-follow-the-build \
         list [expr {"eu.siacs.conversations.axolotl.devicelist+notify" in $f}] \
              [expr {"urn:xmpp:omemo:2:devices+notify" in $f}] \
              [expr {"https://ns.another.im/otr/0" in $f}] \
-             [expr {"https://ns.another.im/mtproto-e2e/0" in $f}] \
+             [expr {"https://ns.another.im/mtproto/1" in $f}] \
              [c has mtproto] [c has matrixrtc]
     } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto] \
                    [::bp::built matrixrtc]]
-
-test build-openpgp-advertised-and-refused-by-the-build \
-    {https://ns.another.im/mail/0 and the XEP-0373 key list's +notify are advertised only where OpenPGP is built; without it ox's and chatmail's verbs that need it answer {TACKY NOT_BUILT openpgp}, and their status says built 0 (review13 INTEROP-7)} \
-    {*}$::bp::client -body {
-        set f [::bp::features c]
-        set out [list [expr {"https://ns.another.im/mail/0" in $f}] \
-            [expr {"urn:xmpp:openpgp:0:public-keys+notify" in $f}] \
-            [dict get [c ox status] built] [dict get [c chatmail status] built]]
-        foreach call {
-            {ox ensure -command {apply {{f} {}}}}
-            {ox backup -command {apply {{b} {}}}}
-            {ox restore -code AAAA-AAAA-AAAA-AAAA-AAAA-AAAA}
-            {chatmail invite}
-            {chatmail join -code OPENPGP4FPR:AB#a=x%40example.org&i=i&s=s}
-            {chatmail create_group -name Team}
-            {chatmail add_member -room g@delta.capulet.lit -jid x@capulet.lit}
-            {chatmail remove_member -room g@delta.capulet.lit -jid x@capulet.lit}
-            {chatmail rename_group -room g@delta.capulet.lit -name T}
-            {chatmail set_group_avatar -room g@delta.capulet.lit}
-        } {
-            catch {c {*}$call} msg opts
-            lappend out [expr {[lrange [dict getdef $opts -errorcode {}] 0 2] eq {TACKY NOT_BUILT openpgp}}]
-        }
-        set out
-    } -result [expr {[::bp::built openpgp] ? {1 1 1 1 0 0 0 0 0 0 0 0 0 0}
-                                           : {0 0 0 0 1 1 1 1 1 1 1 1 1 1}}]
 
 test build-a-setting-does-not-turn-on-a-protocol-not-built \
     {otr_enabled, mtproto_enabled and matrix_e2e_enabled at 1 advertise nothing of a protocol left out} \
@@ -183,7 +154,7 @@ test build-a-setting-does-not-turn-on-a-protocol-not-built \
         }
         set f [::bp::features c]
         list [expr {[::bp::built otr] || "https://ns.another.im/otr/0" ni $f}] \
-             [expr {[::bp::built mtproto] || "https://ns.another.im/mtproto-e2e/0" ni $f}] \
+             [expr {[::bp::built mtproto] || "https://ns.another.im/mtproto/1" ni $f}] \
              [expr {[::bp::built olm] || ![c matrix Enabled]}]
     } -result {1 1 1}
 
@@ -237,27 +208,37 @@ test build-an-otr-message-without-otr-is-the-notice \
             [lsort [lmap r $rows { dict get $r encryption }]]
     } -result {0 0 {{} unreadable:urn:xmpp:otr:0}}
 
-test build-an-mtproto-direct-iq-without-mtproto-is-not-understood \
-    {where MTProto is not built a direct secret chat's iq is answered as by a client that never heard of it} \
+test build-an-mtproto-iq-without-mtproto-is-not-understood \
+    {where MTProto is not built a secret chat's iq from its gateway is answered as by a client that never heard of it} \
     -constraints mtprotoOff {*}$::bp::client -body {
         c conn fire_ready 0
         c conn clear
-        c conn feed [j iq -from $::bp::RFULL -to $::bp::JFULL -type set -id mt1 {
-            j e2e -ns https://ns.another.im/mtproto-direct/0 -chat 7 { j request }
+        c conn feed [j iq -from romeo+e2e-7@tg.example -to $::bp::JFULL -type set -id mt1 {
+            j typing -ns https://ns.another.im/mtproto/1 -on true
         }]
         update
         set iq [lindex [c conn get_written] end]
         list [xsearch $iq -get @type] [xsearch $iq -get @id] [c has mtproto]
     } -result {error mt1 0}
 
-test build-mls-without-mls-answers-as-a-client-without-it {where MLS is not built (WITH_MLS=0, the default) its module says unavailable, refuses enable not_available, advertises nothing, and a room's sealed message keeps its sender's line marked unreadable} \
-    -constraints mlsOff {*}$::bp::client -body {
+test build-mls-is-gone {MLS is not in 1.3 (parked for 1.4): no protocol, no module, nothing advertised} \
+    {*}$::bp::client -body {
         c conn fire_ready 0
-        set refused [list [catch {c mls enable -jid den@conference.capulet.lit} err] $err]
-        set node [c mls decryptForwarded [j message -from den@conference.capulet.lit/romeo -type groupchat -id ml1 {
-            j mls -ns https://ns.another.im/mls/0 -type application -body [binary encode base64 sealed]
-            j body -body "This message is encrypted with MLS, which this app cannot read."
-        }]]
-        list [c mls available] $refused [expr {"https://ns.another.im/mls/0" in [::bp::features c]}] \
-            [dict get $node unreadable] [xsearch $node body -get body] [llength [xsearch $node mls -ns https://ns.another.im/mls/0]]
-    } -result {0 {1 not_available} 0 unreadable:https://ns.another.im/mls/0 {This message is encrypted with MLS, which this app cannot read.} 0}
+        list [expr {"mls" in [::tacky::core::build::known]}] [c has mls] \
+            [expr {"https://ns.another.im/mls/0" in [::bp::features c]}]
+    } -result {0 0 0}
+
+test build-openpgp-and-mail-are-gone {OpenPGP (XEP-0373/0374) and Delta Chat are not in 1.3 (parked for 1.4): no protocol, no ox or chatmail module, nothing advertised, an OX message the foreign-encryption notice} \
+    {*}$::bp::client -body {
+        c conn fire_ready 0
+        set f [::bp::features c]
+        c conn feed [j message -type chat -from romeo@montague.lit/garden -to juliet@capulet.lit/balcony -id ox1 {
+            j openpgp -ns urn:xmpp:openpgp:0 -body aGVsbG8=
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
+            j body -body "Encrypted message (OpenPGP)"
+        }]
+        set r [lindex [c message messagestore rows romeo@montague.lit] end]
+        list [expr {"openpgp" in [::tacky::core::build::known]}] [c has ox] [c has chatmail] \
+            [expr {"urn:xmpp:openpgp:0" in $f}] [expr {"urn:xmpp:openpgp:0:public-keys+notify" in $f}] \
+            [expr {"https://ns.another.im/mail/0" in $f}] [dict get $r encryption]
+    } -result {0 0 0 0 0 0 unreadable:urn:xmpp:openpgp:0}

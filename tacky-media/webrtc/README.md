@@ -33,6 +33,10 @@ Both keep the header; where the header leaves room, this one does:
   `tacky_media_set_local_description` for its answer) and no `sdpSanitize`
   (`TACKY_MEDIA_FLAG_SANITIZE_SDP` is accepted and changes nothing), and no
   `dataBackpressure` (below). `tacky_media_status.name` is `webrtc`.
+- `tacky_media_restart_ice` (an optional symbol, as
+  `tacky_media_set_screen_parent`): the pc's next offer is under new ICE
+  credentials (`PeerConnection::RestartIce`), for a caller whose media
+  path broke.
 - ABI 1.7: `tacky_media_pc_stats` also fills the loss (inbound
   packetsLost summed, and remote-inbound's for ours), the inbound audio's
   jitter, the round trip (the selected pair's currentRoundTripTime, else
