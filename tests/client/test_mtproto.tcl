@@ -1486,7 +1486,9 @@ proc ::mtg::toV0 {cl rjid} {
         set ::tacky::core::storage::JidRename ""
     }
     set acc [$cl account_id]
-    foreach {k v} [list chatlist_pinned [list $v0] draft:$v0 {1 hi}] {
+    foreach {k v} [list chatlist_unread [dict create $v0 1700000000000000] notify_quiet [dict create $v0 1] \
+            chatsync_styles [dict create "" {bg dark} $v0 {bg rose}] chatlist_pinned [list $v0] \
+            draft:$v0 {1 hi}] {
         set b [encoding convertto utf-8 $v]
         $db eval {INSERT OR REPLACE INTO module_state (account_id, module, key, value)
                   VALUES ($acc, 'setting', $k, @b)}
@@ -1528,7 +1530,7 @@ test mtproto-an-rc7-store-is-renamed-and-its-chat-answers-the-gateway \
         lappend out [xsearch $::mtg::Answers($id) -get @type] [d mtproto isChat $rjid] [::mtg::bodies d $rjid]
         set acc [d account_id]
         set settings {}
-        foreach k {chatlist_pinned} {
+        foreach k {chatlist_unread notify_quiet chatsync_styles chatlist_pinned} {
             lappend settings [encoding convertfrom utf-8 [$db onecolumn {SELECT value FROM module_state
                 WHERE account_id = $acc AND module = 'setting' AND key = $k}]]
         }
@@ -1541,7 +1543,7 @@ test mtproto-an-rc7-store-is-renamed-and-its-chat-answers-the-gateway \
             [::mtg::code {d write [j message -type chat -to $v0 { j body -body "in clear" }]}] \
             [lmap w [d conn get_written] { if {[dict get $w tag] ne "message"} continue; xsearch $w -get @to }]
         string map [list [::mtg::idOf $cjid] C] $out
-    } -result {0 0 error service-unavailable 0 result 1 {before {after the upgrade}} juliet+e2e-C@tg.example draft:juliet+e2e-C@tg.example 0 0 0 {MTPROTO NO_CHAT} {MTPROTO REFUSED clear} {}}
+    } -result {0 0 error service-unavailable 0 result 1 {before {after the upgrade}} {{juliet+e2e-C@tg.example 1700000000000000} {juliet+e2e-C@tg.example 1} {{} {bg dark} juliet+e2e-C@tg.example {bg rose}} juliet+e2e-C@tg.example} draft:juliet+e2e-C@tg.example 0 0 0 {MTPROTO NO_CHAT} {MTPROTO REFUSED clear} {}}
 
 test mtproto-the-bookkeeping-cap-keeps-unstarted-timers \
     {AUDIT 2026-10-25 #19: past the bookkeeping cap the oldest entries without a timer go; a self-destructing message whose timer has not started yet stays, so its read still starts it} \

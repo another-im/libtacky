@@ -1581,7 +1581,10 @@ namespace eval ::tacky::core::storage {
     variable JID_VALUES {
         setting chatsync_mutes  dict
         setting chatsync_pins   dict
+        setting chatsync_styles dict
         setting chatlist_pinned list
+        setting chatlist_unread dict
+        setting notify_quiet    dict
         setting chatlist_closed list
         setting notify_until    dict
         setting notify_back     dict

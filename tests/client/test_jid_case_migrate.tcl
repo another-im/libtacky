@@ -503,6 +503,22 @@ test jidcase-migrate-by-account-and-twice-in-one-spelling {rows move per account
         }
     } -result {1 bob@example.com 10 first {} 1 bob@example.com 30 other bob@example.com 2 bob@example.com 10 zed bob@example.com}
 
+test jidcase-migrate-marked-unread-quiet-and-styles {R8 B-L1: the settings chatlist_unread, notify_quiet and chatsync_styles (dicts keyed by chat JID) are prepared too, an entry under the prepared JID winning; the default style's "" key stays} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            jm_setting chatlist_unread {Bob@Example.com 5 Room@MUC.Example.com?join 6}
+            jm_setting notify_quiet {Bob@Example.com 1 bob@example.com 2}
+            jm_setting chatsync_styles {{} {bg dark} Carol@Example.com {bg rose}}
+        }
+        jm_open_and_read $path {
+            list [jm_get_setting chatlist_unread] [jm_get_setting notify_quiet] [jm_get_setting chatsync_styles]
+        }
+    } -result {{bob@example.com 5 room@muc.example.com?join 6} {bob@example.com 2} {{} {bg dark} carol@example.com {bg rose}}}
+
 test jidcase-migrate-revisions-follow-their-message {a message's earlier forms go with it when its stamp moves, and to the copy kept when it is merged; the other message at the old stamp keeps only its own} \
     -setup {
         set path [file join [file tempdir jidcase] s.aps]
@@ -593,14 +609,21 @@ proc jm_v0_chat {chat id} {
 
 proc jm_v0_settings {chats} {
     set dict {}
+    set unread {}
+    set styles [dict create "" {bg dark}]
     set pins {}
     foreach c $chats {
         dict set dict $c 1
+        dict set unread $c 1700000000000000
+        dict set styles $c {bg rose}
         dict set pins $c {{id p1 at 1}}
     }
     jm_setting chatlist_pinned [linsert $chats end romeo@tg.example]
     jm_setting chatlist_closed $chats
+    jm_setting chatlist_unread $unread
+    jm_setting notify_quiet $dict
     jm_setting notify_until $dict
+    jm_setting chatsync_styles $styles
     jm_setting chatsync_pins $pins
     jm_setting chatsync_mutes $dict
     foreach c $chats { jm_setting draft:$c {1 hi} }
@@ -612,14 +635,15 @@ proc jm_v0_read {} {
     lappend out chats [db eval {SELECT chat_jid FROM mtproto_chat ORDER BY chat_id}]
     lappend out files [db eval {SELECT chat_jid, url FROM mtproto_file ORDER BY tg_id}]
     lappend out messages [db eval {SELECT chat_jid, body, encryption FROM chat_message ORDER BY timestamp}]
-    foreach k {chatlist_pinned chatlist_closed notify_until chatsync_pins chatsync_mutes} {
+    foreach k {chatlist_pinned chatlist_closed chatlist_unread notify_quiet notify_until chatsync_styles
+               chatsync_pins chatsync_mutes} {
         lappend out $k [jm_get_setting $k]
     }
     lappend out drafts [db eval {SELECT key FROM module_state WHERE key LIKE 'draft:%' ORDER BY key}]
     return $out
 }
 
-test jidcase-migrate-mtproto-v0-renamed-at-every-open {R8 B-M2/B-L1: an rc7-shaped store's version 0 secret chat (its row, file, messages, draft and the settings naming it: pinned, closed, muted until, pinned messages, mutes) is renamed at an open after one whose rename failed (tried again: no mark gates it), and a v0 chat an older build made in the file since is renamed at the next open; nothing lost, nothing named by its old key} \
+test jidcase-migrate-mtproto-v0-renamed-at-every-open {R8 B-M2/B-L1: an rc7-shaped store's version 0 secret chat (its row, file, messages, draft and the settings naming it: pinned, closed, marked unread, quiet, muted until, style, pinned messages, mutes) is renamed at an open after one whose rename failed (tried again: no mark gates it), and a v0 chat an older build made in the file since is renamed at the next open; nothing lost, nothing named by its old key} \
     -setup {
         set path [file join [file tempdir jidcase] s.aps]
     } -cleanup {
@@ -643,11 +667,11 @@ test jidcase-migrate-mtproto-v0-renamed-at-every-open {R8 B-M2/B-L1: an rc7-shap
         sqlite3 db $path
         jm_v0_chat $b 7002
         jm_setting chatlist_pinned [list $b romeo+e2e-7001@tg.example romeo@tg.example]
-        jm_setting notify_until [list $b 1 romeo+e2e-7001@tg.example 1]
+        jm_setting notify_quiet [list $b 1 romeo+e2e-7001@tg.example 1]
         jm_setting draft:$b {2 hey}
         db close
         set third [jm_open_and_read $path { jm_v0_read }]
         list $first $second [dict get $third chats] [dict get $third files] [dict get $third messages] \
-            [dict get $third chatlist_pinned] [dict get $third notify_until] [dict get $third drafts] \
+            [dict get $third chatlist_pinned] [dict get $third notify_quiet] [dict get $third drafts] \
             [expr {[string first /e2e- $second] < 0 && [string first /e2e- $third] < 0}]
-    } -result {romeo@tg.example/e2e-7001 {chats romeo+e2e-7001@tg.example files {romeo+e2e-7001@tg.example mtproto:7001/abc/f.bin} messages {romeo+e2e-7001@tg.example secret-7001-a mtproto romeo+e2e-7001@tg.example secret-7001-b mtproto} chatlist_pinned {romeo+e2e-7001@tg.example romeo@tg.example} chatlist_closed romeo+e2e-7001@tg.example notify_until {romeo+e2e-7001@tg.example 1} chatsync_pins {romeo+e2e-7001@tg.example {{id p1 at 1}}} chatsync_mutes {romeo+e2e-7001@tg.example 1} drafts draft:romeo+e2e-7001@tg.example} {romeo+e2e-7001@tg.example romeo+e2e-7002@tg.example} {romeo+e2e-7001@tg.example mtproto:7001/abc/f.bin romeo+e2e-7002@tg.example mtproto:7002/abc/f.bin} {romeo+e2e-7001@tg.example secret-7001-a mtproto romeo+e2e-7001@tg.example secret-7001-b mtproto romeo+e2e-7002@tg.example secret-7002-a mtproto romeo+e2e-7002@tg.example secret-7002-b mtproto} {romeo+e2e-7002@tg.example romeo+e2e-7001@tg.example romeo@tg.example} {romeo+e2e-7002@tg.example 1 romeo+e2e-7001@tg.example 1} {draft:romeo+e2e-7001@tg.example draft:romeo+e2e-7002@tg.example} 1}
+    } -result {romeo@tg.example/e2e-7001 {chats romeo+e2e-7001@tg.example files {romeo+e2e-7001@tg.example mtproto:7001/abc/f.bin} messages {romeo+e2e-7001@tg.example secret-7001-a mtproto romeo+e2e-7001@tg.example secret-7001-b mtproto} chatlist_pinned {romeo+e2e-7001@tg.example romeo@tg.example} chatlist_closed romeo+e2e-7001@tg.example chatlist_unread {romeo+e2e-7001@tg.example 1700000000000000} notify_quiet {romeo+e2e-7001@tg.example 1} notify_until {romeo+e2e-7001@tg.example 1} chatsync_styles {{} {bg dark} romeo+e2e-7001@tg.example {bg rose}} chatsync_pins {romeo+e2e-7001@tg.example {{id p1 at 1}}} chatsync_mutes {romeo+e2e-7001@tg.example 1} drafts draft:romeo+e2e-7001@tg.example} {romeo+e2e-7001@tg.example romeo+e2e-7002@tg.example} {romeo+e2e-7001@tg.example mtproto:7001/abc/f.bin romeo+e2e-7002@tg.example mtproto:7002/abc/f.bin} {romeo+e2e-7001@tg.example secret-7001-a mtproto romeo+e2e-7001@tg.example secret-7001-b mtproto romeo+e2e-7002@tg.example secret-7002-a mtproto romeo+e2e-7002@tg.example secret-7002-b mtproto} {romeo+e2e-7002@tg.example romeo+e2e-7001@tg.example romeo@tg.example} {romeo+e2e-7002@tg.example 1 romeo+e2e-7001@tg.example 1} {draft:romeo+e2e-7001@tg.example draft:romeo+e2e-7002@tg.example} 1}
