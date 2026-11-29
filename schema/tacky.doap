@@ -748,20 +748,6 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0373.html"/>
-        <xmpp:status>complete</xmpp:status>
-        <xmpp:note>OpenPGP for XMPP (the key only)</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
-        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0374.html"/>
-        <xmpp:status>complete</xmpp:status>
-        <xmpp:note>OpenPGP for XMPP Instant Messaging</xmpp:note>
-      </xmpp:SupportedXep>
-    </implements>
-    <implements>
-      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0377.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.4.1</xmpp:version>

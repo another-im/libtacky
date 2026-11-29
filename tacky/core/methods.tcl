@@ -212,9 +212,6 @@ namespace eval ::tacky::core::wire {
             accept decline end fingerprint forget pull resources smp_abort
             smp_respond smp_start start state verify
         }
-        ox {
-            backup ensure restore status
-        }
         polls {
             close results send vote
         }
@@ -763,10 +760,6 @@ namespace eval ::tacky::core::wire {
         otr/start {acc jid}
         otr/state {acc jid}
         otr/verify {acc fingerprint jid value}
-        ox/backup {acc}
-        ox/ensure {acc}
-        ox/restore {acc code}
-        ox/status {acc}
         polls/close {acc id jid}
         polls/results {acc id jid}
         polls/send {acc jid options question}
@@ -1553,10 +1546,6 @@ namespace eval ::tacky::core::wire {
         otr/start {acc jid jid jid}
         otr/state {acc jid jid jid}
         otr/verify {acc jid jid jid}
-        ox/backup {acc jid}
-        ox/ensure {acc jid}
-        ox/restore {acc jid}
-        ox/status {acc jid}
         polls/close {acc jid jid jid}
         polls/results {acc jid jid jid}
         polls/send {acc jid jid jid}

@@ -396,6 +396,23 @@ test_mls_is_parked() {
     return 0
 }
 
+# OpenPGP is not in 1.3 either (parked for 1.4, tag park/mls-1.4):
+# WITH_OPENPGP=0 is still accepted, WITH_OPENPGP=1 stops the build, and no
+# build file passes tacky-crypto a feature or the shim an OpenPGP flag.
+test_openpgp_is_parked() {
+    out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 refused: $out"; return 1; }
+    case $out in *openpgp*) echo "config still lists openpgp: $out"; return 1 ;; esac
+    if out=$($MAKE -s -f deps.mk WITH_OPENPGP=1 config 2>&1); then echo "WITH_OPENPGP=1 accepted: $out"; return 1; fi
+    case $out in *park/mls-1.4*) ;; *) echo "WITH_OPENPGP=1 fails without saying why: $out"; return 1 ;; esac
+    for f in Makefile deps.mk protocols.mk release.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
+        ! grep -q 'TACKY_CRYPTO_FEATURES\|TACKY_WITHOUT_OPENPGP\|PROTOCOLS_REPORTED' "$f" || {
+            echo "$f still builds OpenPGP's switch"; return 1; }
+    done
+    ! grep -q '^pgp\|"openpgp"\|^name = "pgp"' tacky-crypto/Cargo.toml tacky-crypto/Cargo.lock || {
+        echo "tacky-crypto still carries rPGP"; return 1; }
+    return 0
+}
+
 # The cases are read from this file by its absolute path: the cd above
 # made a relative $0 point nowhere (the gate's first run found none).
 cases=${*:-$(sed -n 's/^\(test_[a-z0-9_]*\)() {$/\1/p' "$self")}

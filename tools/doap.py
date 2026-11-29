@@ -16,7 +16,8 @@ The project block is the XSF template's (xmpp.org's data/doap_template.xml):
 name, descriptions, homepage, bug database, licence, languages, systems and
 the repository. One xmpp:SupportedXep per XEP row of the table, its status
 mapped (DONE and MOSTLY: complete, WIP: partial, TODO: planned, NOT
-SUPPORTED: wontfix), the version
+SUPPORTED: wontfix; a NONE row, a XEP removed and parked for a later
+release, is left out), the version
 the row names (its own number followed by one, as in "XEP-0384 0.9.1",
 then "version 1.2", "v1.2", or the title followed by a number, as in
 "**Hats.** Hats 0.3.1"), else the one tools/xep-versions.tsv pins (the
@@ -56,6 +57,8 @@ STATUS = {
     'WIP': 'partial',
     'TODO': 'planned',
     'NOT SUPPORTED': 'wontfix',
+    # Removed (parked for a later release): no SupportedXep at all.
+    'NONE': None,
 }
 
 _XEP = re.compile(r'^XEP-(\d{4})$')
@@ -145,7 +148,10 @@ def xep_rows(features):
             raise ValueError('%s: no bold title' % cells[0])
         title = t.group(1)
         note = plain(title).rstrip('.')
-        rows.append((m.group(1), row_status(cells[-1]),
+        status = row_status(cells[-1])
+        if status is None:
+            continue
+        rows.append((m.group(1), status,
                      row_version(desc, title, m.group(1)), note))
     if not rows:
         raise ValueError('no XEP rows in the feature table')

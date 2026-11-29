@@ -440,7 +440,6 @@ static int protocols(void) {
         {TACKY_PROTOCOL_OMEMO, "omemo"}, {TACKY_PROTOCOL_OLM, "olm"}, {TACKY_PROTOCOL_OTR, "otr"},
         {TACKY_PROTOCOL_MTPROTO, "mtproto"}, {TACKY_PROTOCOL_LIVEKIT, "livekit"},
         {TACKY_PROTOCOL_MATRIXRTC, "matrixrtc"},
-        {TACKY_PROTOCOL_OPENPGP, "openpgp"},
     };
     char want[128] = "", wire[160];
     unsigned int bits = tacky_protocols();

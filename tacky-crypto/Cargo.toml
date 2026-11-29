@@ -39,17 +39,11 @@ crate-type = ["rlib", "staticlib"]
 # binding pulled both copies in (2026-10-21, the 0.7.0-beta1 Android build,
 # when OTR was still this crate's module).
 #
-# `openpgp`: OpenPGP (src/openpgp.rs, since 1.3.0) over rPGP, the library
-# Delta Chat itself uses, for the Delta Chat gateway's devices (XEP-0373
-# keys, chatmail messages). On by default, as `capi`; protocols.mk's
-# WITH_OPENPGP=0 builds the archive without it, and the crates of ours that
-# take this one by path leave it off with `capi` (default-features = false),
-# so none of them carries rPGP. Without it the C ABI's tacky_crypto_openpgp_*
-# answer TACKY_CRYPTO_E_NOT_BUILT and the module is absent.
+# `openpgp` (OpenPGP over rPGP, src/openpgp.rs, since 1.3.0-beta) was removed
+# in 1.3.0 and is parked for 1.4 (the tag park/mls-1.4 holds it).
 [features]
-default = ["capi", "openpgp"]
+default = ["capi"]
 capi = []
-openpgp = ["dep:pgp", "dep:rand_core_06"]
 
 [dependencies]
 # `zeroize` on the cipher crates: a key schedule, a CBC or CTR state and a
@@ -87,14 +81,6 @@ blake2 = "0.10.6"
 subtle = "2"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"
-# rPGP, chatmail core's pin (Delta Chat 2.x: pgp 0.21.1, default features
-# off): pure Rust, no file access on the paths src/openpgp.rs takes. Default
-# features off drops what this module never calls (bzip2 compression; the
-# post-quantum algorithms, `pqc`, chatmail core turns on to read them, which
-# it does not send yet).
-pgp = { version = "=0.21.1", default-features = false, optional = true }
-# The random source rPGP's calls take: rand_core 0.6's OsRng (getrandom).
-rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"], optional = true }
 
 [dev-dependencies]
 # tests/wipe.rs computes the inner HMAC state of a known key with SHA-256's

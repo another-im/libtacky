@@ -36,10 +36,6 @@ package ifneeded tacky::xmpp::mtproto 0.1 [list source [file join $dir mtproto.t
 # JSON and signing, device and cross-signing keys, the Olm and Megolm payload
 # checks and the SAS verification, over tacky::olm; no XMPP in it.
 package ifneeded tacky::xmpp::matrix 0.1 [list source [file join $dir matrix.tcl]]
-# XEP-0374 and XEP-0027, the OpenPGP forms of XMPP clients (chatmail/ox.tcl):
-# keys and bytes in, nodes out; no session, no client, no store. The ox
-# module uses it with the account's key, a gateway with its own.
-package ifneeded tacky::xmpp::chatmail::ox 0.1 [list source [file join $dir chatmail ox.tcl]]
 # The MUC service layer (mucservice/README.md): a component's XEP-0045 rooms
 # over a backend, and the in-memory backend for tests and small hosts.
 package ifneeded tacky::xmpp::mucservice 0.1 \

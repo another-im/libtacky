@@ -122,11 +122,6 @@ check "and a -dir that is not there (exit 1, before any sign-in)" \
 file mkdir $dir/noimages
 lassign [run $bin stickers publish -acc a@example.test -password p -dir $dir/noimages -name N] status out
 check "and a -dir with no images (exit 1)" {$status == 1 && [string match "*no images*" $out]}
-puts "-- the no-XMPP OpenPGP package in a bare tackyd"
-lassign [run $bin [file join [file dirname [file normalize [info script]]] tcl test_ox_package.tcl]] status out
-check "tacky::xmpp::chatmail::ox with tacky::crypto only: round trips (tests/tcl/test_ox_package.tcl)" \
-    {$status == 0 && [string match "*, 0 failed" $out]}
-if {$status != 0} { puts $out }
 lassign [run $bin directory] status out
 check "directory is no program of the image" \
     {$status != 0 && [string match "*directory*" $out] && ![string match "usage:*" $out]}

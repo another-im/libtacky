@@ -48,20 +48,13 @@ WITH_OTR       ?= 1
 WITH_MTPROTO   ?= 1
 WITH_LIVEKIT   ?= 1
 WITH_MATRIXRTC ?= $(if $(filter 11,$(WITH_OLM)$(WITH_LIVEKIT)),1,0)
-# WITH_OPENPGP: OpenPGP (XEP-0373 and XEP-0374,
-# since 1.3.0), on by default. Not one of PROTOCOLS_KNOWN: it has no crate
-# or binding of its own but is tacky-crypto's feature `openpgp` and the
-# tacky::crypto::openpgp ensemble in ext/crypto; the library reports it as
-# the protocol `openpgp` all the same (PROTOCOLS_REPORTED below). At 0, tacky-crypto is
-# built without the feature (TACKY_CRYPTO_FEATURES, which deps.mk and the
-# cross builds pass to its cargo), so no rPGP is compiled or linked, and
-# every subcommand of the ensemble answers {TACKY OPENPGP NOT_BUILT}
-# (`tacky::crypto::openpgp available` says 0).
-WITH_OPENPGP   ?= 1
-ifneq ($(filter-out 0 1,$(WITH_OPENPGP)),)
-$(error WITH_OPENPGP=$(WITH_OPENPGP): 1 builds OpenPGP, 0 leaves it out)
+# OpenPGP (XEP-0373 and XEP-0374 over tacky-crypto's feature `openpgp`,
+# rPGP) was removed in 1.3.0 and is parked for 1.4 (the tag park/mls-1.4).
+# WITH_OPENPGP=0 is still accepted, so a build script that names it keeps
+# working; WITH_OPENPGP=1 is an error.
+ifeq ($(WITH_OPENPGP),1)
+$(error WITH_OPENPGP=1: OpenPGP is not in libtacky 1.3 (parked for 1.4, tag park/mls-1.4) -- drop WITH_OPENPGP)
 endif
-TACKY_CRYPTO_FEATURES := $(if $(filter 1,$(WITH_OPENPGP)),,--no-default-features --features capi)
 # MLS (RFC 9420, mls/0 and mls/1) was removed in 1.3.0 and is parked for
 # 1.4 (the tag park/mls-1.4). WITH_MLS=0 is still accepted, so a build
 # script that names it keeps working; WITH_MLS=1 is an error.
@@ -104,9 +97,4 @@ PROTO_EXTS_OFF := $(strip $(filter-out livekit,$(PROTOCOLS_OFF)) $(if $(LIVEKIT_
 # answers the set (embed/tacky.c).
 PROTO_EMBED_CFLAGS := $(strip $(foreach p,omemo olm otr mtproto,$(if $(filter $(p),$(PROTOCOLS)),,-DTACKY_WITHOUT_$(call proto-upper,$(p)))) \
                       $(if $(PROTO_LIVEKIT),-DTACKY_WITH_LIVEKIT) \
-                      $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC) \
-                      $(if $(filter 1,$(WITH_OPENPGP)),,-DTACKY_WITHOUT_OPENPGP))
-# What the library reports as built (`library version`, tacky_protocols()):
-# PROTOCOLS and OpenPGP, which is tacky-crypto's feature rather than a crate
-# and binding of its own, last (tacky/core/build.tcl's known order).
-PROTOCOLS_REPORTED := $(strip $(PROTOCOLS) $(if $(filter 1,$(WITH_OPENPGP)),openpgp))
+                      $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC))

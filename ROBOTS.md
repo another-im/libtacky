@@ -219,10 +219,6 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   needs `tacky::core`'s XML and `tacky::crypto`'s randomness): XEP-0420's
   envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
   vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
-  `tacky/xmpp/chatmail/` is likewise free of any session or store:
-  `tacky::xmpp::chatmail::ox` (XEP-0374 and XEP-0027 on keys and bytes);
-  the ox module holds it to the account's key, a gateway uses it with its
-  own (tests/tcl/test_ox_package.tcl loads it in a bare tackyd).
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
@@ -477,13 +473,7 @@ notice), the mtproto and matrixrtc modules are not installed (as mtproto in
 the browser worker: no `https://ns.another.im/matrix-rtc/0` in caps, and groupcall's
 `start` and `join` on a Matrix chat answer `{TACKY NOT_BUILT matrixrtc}`,
 groupcall.tcl `RtcNotBuilt`, instead of making a Muji call there;
-`test_matrixrtc_off.tcl`). OpenPGP (`WITH_OPENPGP=0`, since 1.3.0) is a
-feature of tacky-crypto, not a binding, so its ensemble is there in every
-build and `openpgp available` says 0: the ox module stays, does not
-advertise the key list's `+notify`, keeps an OX message as the
-`unreadable:urn:xmpp:openpgp:0` notice, and answers `{TACKY NOT_BUILT
-openpgp}` to each verb that needs a key (`ensure`, `backup`, `restore`),
-while `status` answers with `built` 0. The rig's `device-nortc` profile
+`test_matrixrtc_off.tcl`). The rig's `device-nortc` profile
 (design §7) is the server lane's.
 The schema is the same in every build. Soft dependency: the sealed PEP
 lists (pte_seal: the chat list, tags, drafts, Matrix's secrets) are signed
@@ -1809,9 +1799,23 @@ came with 1.3.0-beta and was removed by the owner's ruling of 2026-11-29;
 the tag `park/mls-1.4` holds it whole and the removal is one commit. The
 feature is no longer advertised; a gateway's cleartext rendering is an
 ordinary message. What a 1.3 beta stored: `encryption` `openpgp` rows stay
-readable (a signed one is untrusted, as an OX row whose signer is no key
-of ours), a pending `openpgp` send fails `encrypt` rather than going in
-the clear, and the module's module_state rows are left unread.
+readable (untrusted), a pending `openpgp` send fails `encrypt` rather than
+going in the clear, and the module's module_state rows are left unread.
+
+**OpenPGP (removed in 1.3.0, parked for 1.4).** XEP-0373's account key and
+XEP-0374 messages (the module `ox`, the package `tacky::xmpp::chatmail::ox`
+with XEP-0027's forms, the ensemble `tacky::crypto::openpgp`, tacky-crypto's
+feature `openpgp` over rPGP) came with 1.3.0-beta and went with Delta Chat
+by the same ruling; the tag `park/mls-1.4` holds them and the removal is
+one commit. `TACKY_PROTOCOL_OPENPGP` (0x20) and tacky-crypto's error codes
+-7 to -11 stay reserved and are never reused. `WITH_OPENPGP=0` is still
+accepted, `WITH_OPENPGP=1` stops the build. An OX message is the
+foreign-encryption notice `unreadable:urn:xmpp:openpgp:0` again, as in
+1.2. What a 1.3 beta stored: `encryption` `openpgp` rows stay readable,
+always untrusted_sender, corrected and retracted by nothing; the `ox`
+module_state row (the account's OpenPGP secret key) and the account's
+XEP-0373 PEP nodes and its openpgp-secret/0 synced list are left as they
+are, read by nothing.
 
 **MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
 `matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a

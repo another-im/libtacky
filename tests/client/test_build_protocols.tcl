@@ -1,5 +1,5 @@
 # The end-to-end encryption protocols as build options (protocols.mk's WITH_OMEMO,
-# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, WITH_OPENPGP; tacky/core/build.tcl,
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC; tacky/core/build.tcl,
 # since 1.3.0). Runs in every build: what the library reports is the set
 # make built (TACKY_EXPECT_PROTOCOLS, which deps.mk's test-tacky passes),
 # and every test of a protocol's absence holds where it is left out, its
@@ -41,7 +41,7 @@ test build-the-reported-set-is-what-make-built \
     -constraints expectGiven {*}$::bp::plain -body {
         set v [tacky library version]
         list [dict get $v protocols] [dict get $v known]
-    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto livekit matrixrtc openpgp}]
+    } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto livekit matrixrtc}]
 
 test build-library-version-names-the-release \
     {library version answers the release XEP-0092 answers, and the protocols tacky::core::build has} \
@@ -77,7 +77,7 @@ test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
         list [catch {::tacky::core::build::has nosuch} m] $m
-    } -result {1 {tacky::core::build: no protocol "nosuch" (one of omemo, olm, otr, mtproto, livekit, matrixrtc, openpgp)}}
+    } -result {1 {tacky::core::build: no protocol "nosuch" (one of omemo, olm, otr, mtproto, livekit, matrixrtc)}}
 
 # ---- a method of a protocol not built ---------------------------------------
 
@@ -102,7 +102,7 @@ test build-a-notify-to-a-protocol-not-built-is-dropped \
         set out {}
         try {
             foreach p [::tacky::core::build::known] {
-                if {[::bp::built $p] || $p in {livekit matrixrtc openpgp}} continue
+                if {[::bp::built $p] || $p in {livekit matrixrtc}} continue
                 set call [dict get $::bp::METHOD $p]
                 set members [list acc [::tacky::core::json::string nobody@example.org]]
                 foreach {k v} [lrange $call 2 end] {
@@ -145,25 +145,6 @@ test build-advertised-features-follow-the-build \
              [c has mtproto] [c has matrixrtc]
     } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto] \
                    [::bp::built matrixrtc]]
-
-test build-openpgp-advertised-and-refused-by-the-build \
-    {the XEP-0373 key list's +notify is advertised only where OpenPGP is built; without it ox's verbs that need it answer {TACKY NOT_BUILT openpgp}, and its status says built 0 (review13 INTEROP-7); Delta Chat's https://ns.another.im/mail/0 is never advertised (parked for 1.4)} \
-    {*}$::bp::client -body {
-        set f [::bp::features c]
-        set out [list [expr {"https://ns.another.im/mail/0" in $f}] \
-            [expr {"urn:xmpp:openpgp:0:public-keys+notify" in $f}] \
-            [dict get [c ox status] built] [c has chatmail]]
-        foreach call {
-            {ox ensure -command {apply {{f} {}}}}
-            {ox backup -command {apply {{b} {}}}}
-            {ox restore -code AAAA-AAAA-AAAA-AAAA-AAAA-AAAA}
-        } {
-            catch {c {*}$call} msg opts
-            lappend out [expr {[lrange [dict getdef $opts -errorcode {}] 0 2] eq {TACKY NOT_BUILT openpgp}}]
-        }
-        set out
-    } -result [expr {[::bp::built openpgp] ? {0 1 1 0 0 0 0}
-                                           : {0 0 0 0 1 1 1}}]
 
 test build-a-setting-does-not-turn-on-a-protocol-not-built \
     {otr_enabled, mtproto_enabled and matrix_e2e_enabled at 1 advertise nothing of a protocol left out} \
@@ -246,3 +227,18 @@ test build-mls-is-gone {MLS is not in 1.3 (parked for 1.4): no protocol, no modu
         list [expr {"mls" in [::tacky::core::build::known]}] [c has mls] \
             [expr {"https://ns.another.im/mls/0" in [::bp::features c]}]
     } -result {0 0 0}
+
+test build-openpgp-and-mail-are-gone {OpenPGP (XEP-0373/0374) and Delta Chat are not in 1.3 (parked for 1.4): no protocol, no ox or chatmail module, nothing advertised, an OX message the foreign-encryption notice} \
+    {*}$::bp::client -body {
+        c conn fire_ready 0
+        set f [::bp::features c]
+        c conn feed [j message -type chat -from romeo@montague.lit/garden -to juliet@capulet.lit/balcony -id ox1 {
+            j openpgp -ns urn:xmpp:openpgp:0 -body aGVsbG8=
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
+            j body -body "Encrypted message (OpenPGP)"
+        }]
+        set r [lindex [c message messagestore rows romeo@montague.lit] end]
+        list [expr {"openpgp" in [::tacky::core::build::known]}] [c has ox] [c has chatmail] \
+            [expr {"urn:xmpp:openpgp:0" in $f}] [expr {"urn:xmpp:openpgp:0:public-keys+notify" in $f}] \
+            [expr {"https://ns.another.im/mail/0" in $f}] [dict get $r encryption]
+    } -result {0 0 0 0 0 0 unreadable:urn:xmpp:openpgp:0}

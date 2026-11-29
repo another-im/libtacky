@@ -253,7 +253,7 @@ $(A_RUST_FFI): $(A_RUST_SRCS)
 # its manifest is named; pure Rust, so nothing but the linker is needed.
 A_TACKY_CRYPTO_DIR := $(TACKY_DIR)/tacky-crypto
 $(A_TACKY_CRYPTO): $(wildcard $(A_TACKY_CRYPTO_DIR)/src/*.rs) $(A_TACKY_CRYPTO_DIR)/Cargo.toml $(A_TACKY_CRYPTO_DIR)/Cargo.lock
-	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(A_TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_FEATURES) \
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(A_TACKY_CRYPTO_DIR)/Cargo.toml \
 	    --release --lib --target $(ANDROID_TRIPLE)
 
 $(A_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \

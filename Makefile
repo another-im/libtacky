@@ -380,7 +380,7 @@ EMBED_HOST_OBJ        := $(BUILDDIR)/embed_host.o
 EMBED_HOST_HOOKS_OBJ  := $(BUILDDIR)/embed_host_hooks.o
 EMBED_HOST_HOOKS_SHIM := $(BUILDDIR)/embed_host_hooks_shim.o
 EMBED_HOST_CFLAGS      = $(TCL_CFLAGS) -pthread -O0 -g -Wall -Wextra -Iembed \
-                         -DTACKY_EXPECT_PROTOCOLS='"$(PROTOCOLS_REPORTED)"'
+                         -DTACKY_EXPECT_PROTOCOLS='"$(PROTOCOLS)"'
 EMBED_HOST_LDFLAGS     = -pthread -Wl,--wrap=Tcl_CreateThread $(TCL_SYSLIBS) -lrt
 
 $(EMBED_HOST_OBJ): tests/embed_host.c embed/tacky.h $(TCLSH) $(EMBED_FLAGS_STAMP)

@@ -10,7 +10,7 @@ tacky::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc
-        stickers spaces otr mtproto matrix matrixrtc muxvoice ox microblog schedule
+        stickers spaces otr mtproto matrix matrixrtc muxvoice microblog schedule
         linkmeta meetings
     }
     variable _modules $mods
@@ -1958,7 +1958,6 @@ tacky::type tacky_client {
         #   muxvoice: a MUX voice channel's <moved/> (muxvoice.tcl)
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
-        #   ox:      XEP-0374 <openpgp> → opened and handed to message
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -2021,9 +2020,6 @@ tacky::type tacky_client {
         # matrix module opens and hands to the call module itself
         # (matrixcall.tcl), never JMI on the stream.
         if {$matrix ne "" && [$matrix OnMessage $stanza]} return
-        # A XEP-0374 message (ox.tcl), opened likewise and before OMEMO,
-        # whose EME notice it would be.
-        if {$ox ne "" && [$ox OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).

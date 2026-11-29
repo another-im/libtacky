@@ -419,8 +419,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mtproto/set_ttl         int
         mtproto/devices         {list {dict {}}}
         mtproto/verify          bool
-        ox/status               {dict {backup bool built bool}}
-        ox/backup               {dict {}}
         matrix/state            {dict {encrypted bool direct bool own_verified bool attention int members {list matrix_member}}}
         matrix/members          {list matrix_member}
         matrix/devices          {list matrix_device}

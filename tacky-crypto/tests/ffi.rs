@@ -392,13 +392,12 @@ fn gcm_stream_is_the_one_call_cipher_in_pieces() {
 #[test]
 fn header_and_source_name_the_same_functions() {
     let ident = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
-    // OpenPGP's half of the ABI is src/openpgp_ffi.rs (since 1.3.0).
-    let source = [include_str!("../src/ffi.rs"), include_str!("../src/openpgp_ffi.rs")].concat();
+    let source = include_str!("../src/ffi.rs");
     let defined: BTreeSet<&str> = source.split("#[unsafe(no_mangle)]").skip(1).filter_map(|s| s.split_once(" fn ")?.1.split('(').next()).collect();
     let header = include_str!("../include/tacky_crypto.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_crypto_")).collect();
-    assert_eq!(defined.len(), 29 + 25);
+    assert_eq!(defined.len(), 29);
     assert_eq!(defined, declared);
 }
 
@@ -417,7 +416,7 @@ fn header_and_source_define_the_same_constants() {
             Some((name, value.trim().trim_start_matches('(').trim_end_matches(')').parse().ok()?))
         })
         .collect();
-    let source = [include_str!("../src/ffi.rs"), include_str!("../src/openpgp_ffi.rs")].concat();
+    let source = include_str!("../src/ffi.rs");
     let consts: BTreeMap<&str, i64> = source
         .lines()
         .filter_map(|l| l.strip_prefix("pub const TACKY_CRYPTO_"))
@@ -426,7 +425,7 @@ fn header_and_source_define_the_same_constants() {
             Some((name, value.trim_end_matches(';').parse().ok()?))
         })
         .collect();
-    assert_eq!(consts.len(), 16 + 5 + 4, "{consts:?}");
+    assert_eq!(consts.len(), 16, "{consts:?}");
     assert_eq!(defined, consts);
     // And the values the tests see are those the parse read.
     assert_eq!((consts["E_INTERNAL"], consts["AES_CTR"]), (TACKY_CRYPTO_E_INTERNAL as i64, TACKY_CRYPTO_AES_CTR as i64));

@@ -88,6 +88,20 @@ Removed (breaking)
   1.3 beta stored: `encryption` `openpgp` rows stay readable (a signed one
   untrusted), one still pending fails `encrypt` instead of going in the
   clear.
+- OpenPGP (XEP-0373 and XEP-0374) is out of 1.3.0, parked for 1.4 (the
+  tag `park/mls-1.4`): the `ox` module and its 4 methods and `<State>`,
+  the types OxBackup, OxKeyState and OxStatus, the package
+  `tacky::xmpp::chatmail::ox` (with XEP-0027's forms), the ensemble
+  `tacky::crypto::openpgp`, tacky-crypto's feature `openpgp` with rPGP
+  and its C ABI (`tacky_crypto_openpgp_*`; error codes -7 to -11 stay
+  reserved), and the protocol `openpgp` in `library version` and
+  `tacky::core::build::known`. `WITH_OPENPGP=0` is still accepted,
+  `WITH_OPENPGP=1` is an error; `TACKY_PROTOCOL_OPENPGP` stays reserved,
+  never set. A received `<openpgp/>` is the foreign-encryption notice
+  `unreadable:urn:xmpp:openpgp:0` again, as in 1.2. What a 1.3 beta
+  stored: `encryption` `openpgp` rows stay readable, always
+  `untrusted_sender`, corrected and retracted by nothing; the account's
+  key in the store and on PEP is left as it is, read by nothing.
 
 Host-visible
 - A one-to-one call's media goes the instant the call ends, whatever the

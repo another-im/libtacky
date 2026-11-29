@@ -5141,14 +5141,10 @@ tacky::type tacky_message {
         # (matrix.tcl FpOf): its sender is vouched for by
         # nothing.
         if {$fp eq "backup"} { return 1 }
-        # An OpenPGP row's signer (ox.tcl, or a 1.3 beta's Delta Chat row):
-        # pgp:<OpenPGP fingerprint>, vouched for only when it is our own
-        # row signed by the account's key; no peer's key is verified.
-        if {[string match pgp:* $fp]} {
-            if {[catch {expr {[jid norm [jid bare $fromJid]] ne [$client bare]
-                    || [string range $fp 4 end] ne [$client ox fingerprint]}} r]} { return 1 }
-            return $r
-        }
+        # A 1.3 beta's OpenPGP row's signer (XEP-0374 or Delta Chat, both
+        # removed in 1.3.0): pgp:<OpenPGP fingerprint>, which nothing here
+        # vouches for now.
+        if {[string match pgp:* $fp]} { return 1 }
         # A Matrix device's key is 43 characters of base64 (matrix.tcl),
         # an OMEMO fingerprint hex.
         if {[string length $fp] == 43 && ![string is xdigit $fp]} {
@@ -14474,10 +14470,6 @@ tacky::type tacky_message {
         set wireNode $msgNode
         # A Matrix event (matrix.tcl) opened first: a plaintext node, a
         # placeholder waiting for its key, or "" for what is no row.
-        # A XEP-0374 message (ox.tcl): opened, or its notice.
-        if {[$client has ox]} {
-            set msgNode [$client ox decryptForwarded $msgNode $ts]
-        }
         if {[$client has matrix]} {
             set msgNode [$client matrix decryptForwarded $msgNode $ts]
             if {$msgNode eq ""} {
@@ -15037,7 +15029,7 @@ tacky::type tacky_message {
         set r [dict create target_id $targetId from $rawFrom \
             sender [$self resolveSender $chatJid $msgNode] \
             moderated_by $by reason $reason \
-            encryption [expr {[dict exists $msgNode openpgp_decrypted] ? "openpgp" : ""}] \
+            encryption "" \
             sender_fp [dict getdef $msgNode sender_fp ""]]
         lassign [$self PatchTarget $chatJid retract $r] found row
         if {!$found} {
@@ -15065,16 +15057,12 @@ tacky::type tacky_message {
     # equal to that id is an occupant's choice and names nothing of the
     # room's.
     method RetractionAllowed {chatJid r row} {
-        # An OpenPGP row (ox.tcl, or a 1.3 beta's Delta Chat row; encryption
-        # openpgp) is retracted only by a retraction that came encrypted
-        # itself and, when the row was signed, signed by the same key: a
-        # cleartext <retract/> or one from another key does not hide it. Our own
-        # retraction is applied locally, never through here.
-        if {[dict get $row encryption] eq "openpgp"} {
-            if {[dict getdef $r encryption ""] ne "openpgp"} { return 0 }
-            set fp [dict get $row sender_fp]
-            if {$fp ne "" && [dict getdef $r sender_fp ""] ne $fp} { return 0 }
-        }
+        # A 1.3 beta's OpenPGP row (XEP-0374 or Delta Chat, both removed in
+        # 1.3.0; encryption openpgp) was retracted only by a retraction that
+        # came OpenPGP-encrypted itself, which nothing opens now: a cleartext
+        # <retract/> does not hide it. Our own retraction is applied
+        # locally, never through here.
+        if {[dict get $row encryption] eq "openpgp"} { return 0 }
         set rawFrom [dict get $r from]
         set targetFrom [dict get $row from_jid]
         set targetOwn [expr {[dict get $row own_id] ne ""}]
@@ -15597,12 +15585,11 @@ tacky::type tacky_message {
     # (-server_id/-own_id/-origin_id) from ExtractEnvelopeIds. Returns ""
     # for a displayless stanza (control type or bodyless payload).
     # What opened a node, as its row's `encryption`: `matrix` (matrix.tcl),
-    # `openpgp` (ox.tcl), `omemo`, or "" for one that came in the
+    # `omemo`, or "" for one that came in the
     # clear. Flags on the node dict alone, never serialised, so no peer can
     # set them.
     proc OpenedBy {node} {
         expr {[dict exists $node matrix_decrypted] ? "matrix"
-            : [dict exists $node openpgp_decrypted] ? "openpgp"
             : [dict exists $node decrypted] ? "omemo" : ""}
     }
 
@@ -16003,7 +15990,7 @@ tacky::type tacky_message {
         set out {}
         set rawFrom [xsearch $msgNode -get @from]
         set inside 0
-        foreach key {decrypted matrix_decrypted openpgp_decrypted omemo_sealed omemo_unreadable unreadable} {
+        foreach key {decrypted matrix_decrypted omemo_sealed omemo_unreadable unreadable} {
             if {[dict exists $msgNode $key]} { set inside 1 }
         }
         set idx 0
