@@ -63,14 +63,34 @@ if 0 {
     included: the same for everyone in the call unless someone's key was
     swapped on the way.
 
-    Any other mode, or a device without MLS (an mls channel) or a frame
+    A channel whose voice#e2ee is `megolm` (since 1.3.0-rc8, a Megolm
+    channel's call, mux-voice-0 §9.2 and libtacky's
+    docs/protocol/megolm-0.md §9) is a MatrixRTC session: the same cryptor,
+    driven by the key policy MatrixRTC's calls run (livekit.tcl
+    PolicyOpen, PolicyMembers, RunKeyActions over tacky-livekit's keys.rs),
+    each frame key of ours sent as io.element.call.encryption_keys inside
+    Olm to every other participant's device (matrix SendCallKey: a
+    <to-device/> between the accounts, nothing through the channel). Who
+    those devices are is the occupancy's: each item names the full JID in
+    the call (<participant jid/>), which `matrix ResolveDevice` maps to its
+    user's published device; a full JID that is no device of its user, or a
+    blocked device, gets no key and none is taken from it. A participant's
+    device known or gone, a new device for one, a block: the policy is told
+    (a new key after its grace for one gone). A key of theirs comes from the
+    matrix module as OnCallKey, taken only from the device the occupancy
+    names for its sender. The state's keys say mode megolm, each other
+    participant's device and its trust (`megolm`), and `authenticated` when
+    every one is verified: Olm authenticates each key, there is no code.
+
+    Any other mode, or a device without MLS (an mls channel), Olm (a
+    megolm channel) or a frame
     hook, is refused with a <Warning> (code no-e2ee), as an encrypted
     MatrixRTC call is on a backend without the frame hook: never joined in
     the clear; a <join/> answer naming another mode than the one we asked
     for (none for pairwise: a downgrade) is refused the same way.
 
     The mode is pinned (since 1.3.0-rc7, mux-voice-0 §9): the strongest
-    voice#e2ee each channel was seen with (mls > pairwise > none, from the
+    voice#e2ee each channel was seen with (mls and megolm > pairwise > none, from the
     disco#info a join reads) is kept in the account's store (module_state
     muxvoice/pin:<channel>), so a service that later says a weaker mode
     for it (none above all) cannot take the call into the clear: the join
@@ -134,6 +154,14 @@ if 0 {
         livekit.tcl's hooks (Live, SelfKey, PeerJid, JoinE2ee, LeaveSignal,
         StateExtra, ...)
         OnMessage STANZA  1 for a channel's <moved/>, taken
+        OnCallKey ROOMID MXID DEVICE CONTENT  an Olm call key (matrix.tcl)
+                          for the Megolm room of one of our calls: 1 taken
+                          (or dropped as a forgery), 0 none of ours
+    What a megolm call asks of the matrix module (megolm-0's device):
+        matrix ResolveDevice FULLJID CMD   CMD {mxid M device D trust T} or {}
+        matrix RoomIdOf CHATJID            the channel's Megolm room id
+        matrix SendCallKey DEVS ROOMID CONTENT CMD   CMD the devices unreached
+        matrix OwnMxid, matrix OwnDevice   ours
         OutOfRoom ROOM WHY ?CHANNELS?   our calls there left at once: on mux
                           <Left> (our leave, a destroy answered), <RoomChanged>
                           -gone, <ChannelsChanged> -removed (that channel),
@@ -146,7 +174,8 @@ if 0 {
     module to the channel asked, notifications come only from a node we
     hold on the channel's bare JID, a <moved/> only from the channel of our
     call (bare), and an item whose occupant-id names another than its item
-    id is dropped. No real JID is read from an item; the rows' `jid` is "".
+    id is dropped. No real JID is read from an item but a megolm channel's
+    <participant jid/> (the device the keys go to); the rows' `jid` is "".
 
     The parsers, pure procs over node dicts:
     ::tacky::muxvoice::info QUERY       -> the #info form's dict, "" for none
@@ -157,6 +186,8 @@ if 0 {
                                             "" for none
     ::tacky::muxvoice::answer IQ        -> {url U token T identity I expires US
                                             e2ee E} of a <join/> result
+    ::tacky::muxvoice::fulljid ITEM     -> the full JID a megolm channel's item
+                                            names, "" for none
     ::tacky::muxvoice::pubkey ITEM      -> the participant's X25519 public key
                                             (32 bytes) from its <key pub/>, ""
     ::tacky::muxvoice::wrap PRIV OURS THEIRS CHANNEL FROM TO INDEX KEY
@@ -289,6 +320,18 @@ proc ::tacky::muxvoice::answer {iq} {
         e2ee [dict getdef $a e2ee none]
 }
 
+# A Megolm channel's participant item (mux-voice-0 §9.2): the full JID of
+# the device in the call (<participant jid/>), "" for none or one that is
+# no full JID.
+proc ::tacky::muxvoice::fulljid {item} {
+    variable NS
+    set p [lindex [xsearch $item participant -ns $NS] 0]
+    if {$p eq ""} { return "" }
+    set f [xsearch $p -get @jid]
+    if {$f eq "" || [string length $f] > 3071 || [catch {jid norm $f} f] || [jid resource $f] eq ""} { return "" }
+    return $f
+}
+
 # -- pairwise frame keys (mux-voice-0 §9.1, since 1.3.0-rc7) -------------------
 
 # A participant item's X25519 public key: <key pub='BASE64'/> in its
@@ -405,7 +448,7 @@ tacky::type tacky_muxvoice {
     typevariable MAX_ITEMS 500
 
     # The frame encryption modes by strength (the pin, mux-voice-0 §9).
-    typevariable RANK {none 0 pairwise 1 mls 2}
+    typevariable RANK {none 0 pairwise 1 mls 2 megolm 2}
 
     # Words for a <join/> refused, per condition (and app condition).
     typevariable JoinWords {
@@ -444,6 +487,16 @@ tacky::type tacky_muxvoice {
     # channel JID -> occupant id -> its X25519 public key (its item's
     # <key pub/>, a pairwise channel's), for those whose item has one.
     variable Pubs {}
+    # channel JID -> occupant id -> the full JID its item names (a Megolm
+    # channel's, mux-voice-0 §9.2).
+    variable Jids {}
+    # channel JID -> occupant id -> {full F state asking|ok|none dev D}:
+    # the device a Megolm call's participant is (matrix ResolveDevice: D
+    # {mxid M device D trust T}, none for a full JID that is no published
+    # device of its user's: given no key, and none taken from it).
+    variable Devs {}
+    # channel JID -> 1 while MegolmSync runs (2: asked again meanwhile).
+    variable Syncing {}
     # channel JID -> occupant id -> nick, every participant seen there
     # while in its call (a member who left is named on <PeerLeft>).
     variable Seen {}
@@ -487,6 +540,10 @@ tacky::type tacky_muxvoice {
         $client bus subscribe $self mux:<ChannelsChanged> [mymethod OnChannelsChanged]
         $client bus subscribe $self muc:<Left> [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Destroyed> [mymethod OnMucDestroyed]
+        # A Megolm call's devices read again when a user's change.
+        $client bus subscribe $self matrix:<KeyChanged> [mymethod OnDevicesChanged]
+        $client bus subscribe $self matrix:<NewDevice> [mymethod OnDevicesChanged]
+        $client bus subscribe $self matrix:<DeviceTrust> [mymethod OnDevicesChanged]
     }
 
     destructor {
@@ -595,6 +652,13 @@ tacky::type tacky_muxvoice {
             $self E2ee set_key $jid $identity $index $key
         }
         dict set Sess $jid pending_keys {}
+        if {[$self ModeOf $jid] eq "megolm"} {
+            # A MatrixRTC session (§9.2): the key policy makes, sends and
+            # takes our keys as the devices of the call are known.
+            $self PolicyOpen $jid
+            $self MegolmSync $jid
+            return 1
+        }
         $self NewKey $jid 0 1
         return 1
     }
@@ -720,12 +784,13 @@ tacky::type tacky_muxvoice {
         dict create jid $jid state $state index [dict get $s key_index] missing $missing error ""
     }
 
-    # The frame encryption our call in JID runs: mls, pairwise (as the
-    # channel's disco#info said at the join) or none.
+    # The frame encryption our call in JID runs: mls, megolm, pairwise (as
+    # the channel's disco#info said at the join) or none.
     method ModeOf {jid} {
         if {![dict exists $Calls $jid]} { return none }
         set c [dict get $Calls $jid]
         if {[dict getdef $c mls 0]} { return mls }
+        if {[dict getdef $c megolm 0]} { return megolm }
         if {[dict getdef $c pairwise 0]} { return pairwise }
         return none
     }
@@ -736,6 +801,17 @@ tacky::type tacky_muxvoice {
     method KeysView {jid} {
         set v [dict remove [$self VoiceKeys $jid] jid error]
         dict set v mode [$self ModeOf $jid]
+        if {[dict get $v mode] eq "megolm"} {
+            # Olm authenticates each key to its device (megolm-0 §9): the
+            # call is authenticated when every other participant's device
+            # is verified; no code.
+            set rows [$self MegolmRows $jid]
+            set all [expr {[llength $rows] > 0}]
+            foreach r $rows { if {[dict get $r trust] ne "verified"} { set all 0 } }
+            dict set v megolm $rows
+            dict set v authenticated $all
+            return $v
+        }
         if {[dict get $v mode] eq "pairwise" && [dict exists $Calls $jid kp]} {
             set me [$self SelfKey $jid]
             set pubs [list [lindex [dict get $Calls $jid kp] 1]]
@@ -1002,6 +1078,179 @@ tacky::type tacky_muxvoice {
         if {[dict exists $Sess $jid]} { dict set Sess $jid held_keys $keep }
     }
 
+    # -- a Megolm channel's call: a MatrixRTC session (mux-voice-0 §9.2) ----------
+    #
+    # Each participant's item names its full JID; the matrix module maps it
+    # to the user's published device (megolm-0 §1.2's strong rule: a full
+    # JID whose device id is not that device's gets no key), and the key
+    # policy (livekit.tcl PolicyMembers) is told the participants whose
+    # device is known and not blocked, as "occupant|mxid|device", so a
+    # participant's new device is a leave and a join to it (a new key).
+    # Its sends go through `matrix SendCallKey` (Olm, to-device), the keys
+    # of the others come from `matrix` as OnCallKey, taken only from the
+    # device the occupancy names for their sender.
+
+    method MegolmSync {jid} {
+        if {![dict exists $Sess $jid] || [$self ModeOf $jid] ne "megolm"} return
+        if {[dict exists $Syncing $jid]} { dict set Syncing $jid 2; return }
+        dict set Syncing $jid 1
+        set me [$self SelfKey $jid]
+        set jids [dict getdef $Jids $jid {}]
+        set gen [dict get $Sess $jid gen_n]
+        set live {}
+        foreach {k m} [$self Live $jid] {
+            if {$k eq $me} continue
+            lappend live $k
+            set full [dict getdef $jids $k ""]
+            set d [dict getdef [dict getdef $Devs $jid {}] $k {}]
+            if {$full eq ""} {
+                if {$d ne ""} { dict unset Devs $jid $k }
+                continue
+            }
+            if {$d ne "" && [dict get $d full] eq $full} continue
+            dict set Devs $jid $k [dict create full $full state asking dev {}]
+            if {[catch {$client matrix ResolveDevice $full [mymethod Resolved $jid $gen $k $full]} err]} {
+                jlog warn "muxvoice: $jid: the device of $full not asked: $err"
+                dict set Devs $jid $k state none
+            }
+        }
+        if {[dict exists $Devs $jid]} {
+            dict for {k d} [dict get $Devs $jid] { if {$k ni $live} { dict unset Devs $jid $k } }
+        }
+        dict unset Syncing $jid
+        set who {}
+        dict for {k d} [dict getdef $Devs $jid {}] {
+            if {[dict get $d state] ne "ok" || [dict get $d dev trust] eq "blocked"} continue
+            lappend who "$k|[dict get $d dev mxid]|[dict get $d dev device]"
+        }
+        $self PolicyMembers $jid $who
+        $self Touch $jid
+    }
+
+    # matrix ResolveDevice's answer for occupant K's full JID FULL: D
+    # {mxid device trust}, or {} for no published device of that user.
+    method Resolved {jid gen k full d} {
+        if {![dict exists $Sess $jid] || [dict get $Sess $jid gen_n] != $gen} return
+        set cur [dict getdef [dict getdef $Devs $jid {}] $k {}]
+        if {$cur eq "" || [dict get $cur full] ne $full} return
+        if {$d eq "" || ![dict exists $d mxid] || ![dict exists $d device]} {
+            jlog warn "muxvoice: $jid: $full is no published device of its user: no call key to or from it"
+            dict set Devs $jid $k [dict create full $full state none dev {}]
+        } else {
+            dict set Devs $jid $k [dict create full $full state ok \
+                dev [dict create mxid [dict get $d mxid] device [dict get $d device] trust [dict getdef $d trust unverified]]]
+        }
+        if {[dict exists $Syncing $jid]} return
+        $self MegolmSync $jid
+    }
+
+    # A user's devices changed (matrix <KeyChanged>, <NewDevice>, <DeviceTrust>):
+    # the participants that are theirs asked again.
+    method OnDevicesChanged {args} {
+        set mxid [dict getdef $args -mxid ""]
+        foreach jid [dict keys $Devs] {
+            set again 0
+            dict for {k d} [dict get $Devs $jid] {
+                if {[dict get $d state] eq "asking"} continue
+                if {$mxid eq "" || ([dict get $d state] eq "ok" && [dict get $d dev mxid] eq $mxid)
+                        || [dict get $d state] eq "none"} {
+                    dict unset Devs $jid $k
+                    set again 1
+                }
+            }
+            if {$again} { $self MegolmSync $jid }
+        }
+    }
+
+    # The key policy's send: our key INDEX to the participant TO
+    # (occupant|mxid|device) over Olm, io.element.call.encryption_keys
+    # naming the channel's Megolm room and us (megolm-0 §9).
+    method PolicySend {jid to index} {
+        if {![dict exists $Sess $jid] || ![dict exists $Calls $jid]} return
+        lassign [split $to |] k mxid dev
+        set key [dict getdef [dict get $Sess $jid keys] $index ""]
+        if {$key eq ""} return
+        if {[catch {list [$client matrix OwnMxid] [$client matrix OwnDevice]} own]} {
+            jlog warn "muxvoice: $jid: no Matrix device of ours: our frame key $index not sent: $own"
+            return
+        }
+        lassign $own mymx mydev
+        set room [dict get $Calls $jid room_id]
+        set c [CallKeyContent $room $mydev [$self SelfKey $jid] A $index $key \
+            [tacky::clock milliseconds] $mymx url]
+        if {[catch {$client matrix SendCallKey [list [list $mxid $dev]] $room $c \
+                [mymethod KeyUnreached $jid $k $index]} err]} {
+            jlog warn "muxvoice: $jid: our frame key $index to $k not sent: $err"
+            return
+        }
+        dict set Sess $jid sent_to $k [list $dev $index]
+    }
+
+    method PolicyUsed {jid} { $self Touch $jid }
+
+    method KeyUnreached {jid k index unreached} {
+        if {[llength $unreached]} {
+            jlog inform "muxvoice: $jid: our frame key $index did not reach $k ($unreached)"
+            if {[dict exists $Sess $jid sent_to $k]} { dict unset Sess $jid sent_to $k }
+        }
+    }
+
+    # An Olm-sealed call key from MXID's device DEVICE (the device the Olm
+    # session authenticated) for the Megolm room ROOM: 1 when it is a key
+    # of one of our MUX calls, taken; 0 when it is none of ours.
+    method OnCallKey {room mxid device content} {
+        set jid ""
+        dict for {j c} $Calls {
+            if {[dict getdef $c megolm 0] && $room ne "" && [dict getdef $c room_id ""] eq $room} { set jid $j }
+        }
+        if {$jid eq "" || ![dict exists $Sess $jid] || [dict get $Sess $jid state] ni {connecting joined resuming}} {
+            jlog inform "muxvoice: a call key for $room, no call of ours: dropped"
+            return 0
+        }
+        set claimed [CallKeyDevice $content]
+        if {$claimed ne "" && $claimed ne $device} {
+            jlog inform "muxvoice: $jid: a call key from $mxid claiming $claimed over $device's session: dropped"
+            return 1
+        }
+        set live [dict keys [dict create {*}[$self Live $jid]]]
+        set oid ""
+        dict for {k d} [dict getdef $Devs $jid {}] {
+            if {[dict get $d state] ne "ok" || $k ni $live} continue
+            if {[dict get $d dev mxid] eq $mxid && [dict get $d dev device] eq $device
+                    && [dict get $d dev trust] ne "blocked"} { set oid $k }
+        }
+        if {$oid eq ""} {
+            jlog inform "muxvoice: $jid: a call key from $mxid $device, which the call names for nobody: dropped"
+            return 1
+        }
+        set ik [CallKeyOf $content]
+        if {$ik eq ""} {
+            jlog inform "muxvoice: $jid: a malformed call key from $mxid $device: dropped"
+            return 1
+        }
+        lassign $ik index key
+        $self OnFrameKey $jid $oid $index $key
+        return 1
+    }
+
+    # Each other participant's device as <State>'s keys.megolm rows
+    # (GroupcallKeyDevice).
+    method MegolmRows {jid} {
+        set me [$self SelfKey $jid]
+        set jids [dict getdef $Jids $jid {}]
+        set rows {}
+        foreach {k m} [$self Live $jid] {
+            if {$k eq $me} continue
+            set d [dict getdef [dict getdef $Devs $jid {}] $k {}]
+            set state [expr {$d eq "" ? ([dict exists $jids $k] ? "asking" : "none") : [dict get $d state]}]
+            set dev [expr {$state eq "ok" ? [dict get $d dev] : {}}]
+            lappend rows [dict create occupant_id $k jid [dict getdef $jids $k ""] \
+                user_id [dict getdef $dev mxid ""] device_id [dict getdef $dev device ""] \
+                trust [dict getdef $dev trust ""] state $state]
+        }
+        return $rows
+    }
+
     method SessJoined {jid} {}
 
     # In the call: our state said at once.
@@ -1009,6 +1258,10 @@ tacky::type tacky_muxvoice {
 
     # An MLS call's hourly key (mls-1 §12.2).
     method TickHook {jid now} {
+        if {[$self ModeOf $jid] eq "megolm"} {
+            $self PolicyTick $jid $now
+            return
+        }
         set s [dict get $Sess $jid]
         if {[dict get $s e2ee] in {"" none} || [dict get $s key_index] < 0} return
         if {$now - [dict getdef $s key_made $now] >= [V ROTATE_MS]} {
@@ -1033,6 +1286,7 @@ tacky::type tacky_muxvoice {
         }
         dict unset Calls $jid
         dict unset Seen $jid
+        dict unset Devs $jid
         # An MLS call: out of the voice channel's group last (mls-1 §12.4,
         # a SelfRemove; the others rotate on it).
         if {$mls && [$client has mls]} { catch {$client mls channel_leave -jid $jid} }
@@ -1258,15 +1512,19 @@ tacky::type tacky_muxvoice {
         set before [$self Keys $jid]
         set m {}
         set pubs {}
+        set jids {}
         foreach i [lrange [xsearch $stanza pubsub items item] 0 [expr {$MAX_ITEMS - 1}]] {
             set p [::tacky::muxvoice::participant $i]
             if {$p eq ""} continue
             dict set m [dict get $p occupant_id] $p
             set pub [::tacky::muxvoice::pubkey $i]
             if {$pub ne ""} { dict set pubs [dict get $p occupant_id] $pub }
+            set f [::tacky::muxvoice::fulljid $i]
+            if {$f ne ""} { dict set jids [dict get $p occupant_id] $f }
         }
         dict set Members $jid $m
         dict set Pubs $jid $pubs
+        dict set Jids $jid $jids
         $self Moved $jid $before
         if {$cmd ne ""} { {*}$cmd [$self Rows $jid] }
     }
@@ -1278,11 +1536,12 @@ tacky::type tacky_muxvoice {
         set before [$self Keys $jid]
         set m [dict getdef $Members $jid {}]
         set pubs [dict getdef $Pubs $jid {}]
+        set jids [dict getdef $Jids $jid {}]
         foreach ev [xsearch $stanza event -ns ${NS_PUBSUB}#event] {
             foreach sub [dict get $ev children] {
                 if {[xsearch $sub -get @node] ne $NODE} continue
                 switch -- [dict get $sub tag] {
-                    purge - delete { set m {}; set pubs {} }
+                    purge - delete { set m {}; set pubs {}; set jids {} }
                     items {
                         foreach i [dict get $sub children] {
                             switch -- [dict get $i tag] {
@@ -1298,10 +1557,17 @@ tacky::type tacky_muxvoice {
                                     } else {
                                         dict unset pubs [dict get $p occupant_id]
                                     }
+                                    set f [::tacky::muxvoice::fulljid $i]
+                                    if {$f ne ""} {
+                                        dict set jids [dict get $p occupant_id] $f
+                                    } else {
+                                        dict unset jids [dict get $p occupant_id]
+                                    }
                                 }
                                 retract {
                                     dict unset m [xsearch $i -get @id]
                                     dict unset pubs [xsearch $i -get @id]
+                                    dict unset jids [xsearch $i -get @id]
                                 }
                             }
                         }
@@ -1311,6 +1577,7 @@ tacky::type tacky_muxvoice {
         }
         dict set Members $jid $m
         dict set Pubs $jid $pubs
+        dict set Jids $jid $jids
         $self Moved $jid $before
     }
 
@@ -1335,6 +1602,7 @@ tacky::type tacky_muxvoice {
             }
             $self Resubscribe $jid
             $self PairwiseSync $jid
+            $self MegolmSync $jid
             if {[$self ServerMuted $jid] && ![dict get $Sess $jid muted]} {
                 catch {$self SetMute -jid $jid -enabled 1}
             }
@@ -1436,7 +1704,7 @@ tacky::type tacky_muxvoice {
             return
         }
         set e2ee [dict get $info e2ee]
-        if {$e2ee ni {none mls pairwise}} {
+        if {$e2ee ni {none mls pairwise megolm}} {
             $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ($e2ee)"
             return
         }
@@ -1466,6 +1734,19 @@ tacky::type tacky_muxvoice {
             dict set Calls $jid mls 1
             $client mls VoiceGroup $jid [mymethod VoiceGroupReady $jid $n]
             return
+        }
+        if {$e2ee eq "megolm"} {
+            # A MatrixRTC session (§9.2, megolm-0 §9): our frame keys over
+            # Olm to each participant's device, the channel's Megolm room
+            # id named in them. No Olm (the matrix module), no frame hook,
+            # no join.
+            if {![$client has matrix] || ![$self FrameCapable]
+                    || [catch {$client matrix RoomIdOf $jid} room] || $room eq ""} {
+                $self Failed $jid no-e2ee "this device cannot encrypt this voice channel's media"
+                return
+            }
+            dict set Calls $jid megolm 1
+            dict set Calls $jid room_id $room
         }
         if {$e2ee eq "pairwise"} {
             # Keys sealed to each participant (§9.1): our key pair for this
