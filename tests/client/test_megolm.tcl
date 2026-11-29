@@ -606,3 +606,47 @@ test megolm-a-file-is-an-encrypted-file-on-our-own-upload-service \
         set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
         lappend out [string match "failed: *" [::mgx::fetchBytes e [dict get [lindex [dict get $erow attachments] 0] url]]]
     } -result {1 1 1 1 matrix letter.txt 1 matrix 0 1 1}
+
+# ---- migration from matrix-e2e/0 (megolm-0 §11) -------------------------------------------
+
+test megolm-a-store-of-the-protocol-before-keeps-its-keys-and-sessions \
+    {an account row as matrix-e2e/0 left it (a drawn ten-letter device id, registered with a gateway): at the next connect the device id is the computed one, the Olm account, its Olm sessions and the Megolm sessions are the same, the item is published under the new id and the chat goes on} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body "before"
+        ::mgx::pump
+        set ed [dict get [c matrix own_keys] ed25519]
+        set olm [c matrix Keys olm/*]
+        set megolm [c matrix Keys megolm_in/*]
+        set new [::mgx::dev c]
+        # The row as the old code kept it.
+        set a [c matrix Get account]
+        c matrix Put account [dict merge $a [dict create device_id OLDDEVICEX registered 1 gw mx.example pep_hash ""]]
+        set ::mgx::Up [lsearch -all -inline -not -exact $::mgx::Up c]
+        c conn fire_disconnect gone
+        ::mgx::up c
+        d message send -chat $::mgx::JULIET -body "after"
+        ::mgx::pump
+        list [expr {[::mgx::dev c] eq $new}] [expr {[dict get [c matrix own_keys] ed25519] eq $ed}] \
+            [expr {[c matrix Keys olm/*] eq $olm}] [expr {[lmap k $megolm { if {$k in [c matrix Keys megolm_in/*]} continue; set k }] eq {}}] \
+            [expr {"OLDDEVICEX" in [c matrix A retired]}] [::mgx::bodies c $::mgx::ROMEO] \
+            [llength [::mgx::wrote c device https://ns.another.im/matrix-e2e/0]]
+    } -result {1 1 1 1 1 {before after} 0}
+
+test megolm-the-old-namespace-is-never-written-nor-taken-from-an-account \
+    {nothing goes out under matrix-e2e/0, and an <event/> of that namespace from an XMPP account is no Megolm event (it was a gateway's protocol: only stored stanzas of a gateway chat are read under it)} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body "kept"
+        ::mgx::pump
+        set ev [lindex [::mgx::wrote c event $::mgx::NS] 0]
+        set old [dict replace $ev attrs [dict merge [dict get $ev attrs] [dict create from [::mgx::full c]]] \
+            children [lmap k [dict get $ev children] {
+                if {[dict get $k tag] eq "event"} { dict set k ns https://ns.another.im/matrix-e2e/0 }
+                set k
+            }]]
+        list [d matrix Sealed $old] \
+            [llength [lmap w $::mgx::Wire { lassign $w who s; if {[xsearch $s event -ns https://ns.another.im/matrix-e2e/0 -get node] eq ""} continue; set s }]]
+    } -result {0 0}
