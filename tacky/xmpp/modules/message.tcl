@@ -14748,6 +14748,17 @@ tacky::type tacky_message {
             if {$msgNode eq ""} {
                 return [dict create verdict drop timestamp $ts]
             }
+            # A Megolm event's row is known by its event id, which the
+            # opened node carries as its origin-id: between XMPP accounts
+            # that is "$" and the stanza's own origin-id (megolm-0 §6), not
+            # the wire's, and the live path files it so. The archive's copy
+            # must be the same row under the same id, or a key that comes
+            # after its event (always so at a catch-up, where the sender's
+            # keys are read first) finds no row to open.
+            if {[dict exists $msgNode matrix_decrypted]} {
+                set evid [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]
+                if {$evid ne ""} { set originId $evid }
+            }
             if {[dict getdef $msgNode matrix_unreadable ""] ne ""} {
                 set msg [$self ParseMessage $msgNode \
                     -chat_jid $chatJid -timestamp $ts \
