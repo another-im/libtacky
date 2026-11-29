@@ -122,9 +122,25 @@ proc ::tacky::xmpp::session::console::Line {S dir xml bytes} {
     }
 }
 
-# An element written (`bytes` the stream core's count) or read.
+# An element written (`bytes` the stream core's count) or read. Never an
+# error: the element is on the wire or in the host's hands already, and the
+# caller's books (stream management's count, the delivery) come first. One
+# that cannot be rendered (a node the writer takes but the redaction walk
+# does not, a child without all of its keys) is shown as a comment naming
+# its tag, its text never, since nothing could say whether it held a secret.
 proc ::tacky::xmpp::session::console::Record {S dir node {bytes ""}} {
     if {![Tapping $S]} return
+    if {[catch {Render $dir $node $bytes} line]} {
+        # The error's text may quote the element: not shown either.
+        set tag [expr {[catch {dict get $node tag} t] ? "?" : $t}]
+        set line [list "<!-- an element not shown: a <$tag/> the console could not render -->" \
+            [expr {$bytes eq "" ? 0 : $bytes}]]
+    }
+    Line $S $dir {*}$line
+}
+
+# Record's line for an element: {xml bytes}, redacted and cut.
+proc ::tacky::xmpp::session::console::Render {dir node bytes} {
     set whole [Write $node]
     set raw ""
     if {$dir eq "in" || $bytes eq ""} {
@@ -136,7 +152,7 @@ proc ::tacky::xmpp::session::console::Record {S dir node {bytes ""}} {
         set xml [Write [Redact $node]]
         set raw ""
     }
-    Line $S $dir [Truncated $xml $bytes $raw] $bytes
+    return [list [Truncated $xml $bytes $raw] $bytes]
 }
 
 # A stream header, ours (ATTRS, as tacky::core::stream open took them) or the

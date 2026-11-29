@@ -1125,6 +1125,56 @@ test sm-r14-resumed-for-another-session {a <resumed/> naming another session is 
     list [dict get $e reason] [rig::st resumable]
 } -result {{negotiation failed: the server resumed a session other than the one asked for} 0}
 
+# A stanza the console cannot render (a child without all of its keys,
+# which the core's writer fills in and the redaction walk does not) beside
+# a word the redaction looks for: with the console ring on (a host's
+# backlog, the cross-version peer's cx:dump), Record failed after the core
+# had written it, so it was on the wire but never counted, the caller got
+# the error, and the server's next <a/> was one above ours: the stream
+# ended on <handled-count-too-high/>, as a call peer's did on 2026-11-29
+# ("the server reports 281 handled, 280 were sent", one stanza on the wire
+# with neither a console line nor a count).
+proc unrenderable {id} {
+    return [dict create tag message ns jabber:client attrs [dict create to you@example.test id $id] \
+        body {} tail {} children [list [dict create tag body ns jabber:client attrs {} \
+            body "join xmpp:room@example.test?join;password=sesame" children {}]]]
+}
+
+test sm-a-stanza-the-console-cannot-render-is-still-counted \
+    {with the console ring on, a stanza the console cannot render goes out, counts toward h and waits for its ack, the caller gets no error, the server's <a/> covering it is taken, and the ring shows it as not shown, its text left out} -body {
+    set S [ready]
+    tacky::xmpp::session::console_ring $S 100
+    tacky::xmpp::session::send $S [rig::msg one]
+    set r [catch {tacky::xmpp::session::send $S [unrenderable two]} err]
+    tacky::xmpp::session::send $S [rig::msg three]
+    set w [rig::wire]
+    set unacked [rig::st unacked]
+    rig::events
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='3'/>"
+    set kept [lmap k [tacky::xmpp::session::console_backlog $S] {
+        if {[dict get $k dir] ne "out"} continue
+        dict get $k xml
+    }]
+    set shown [lsearch -inline -glob $kept "*not shown*"]
+    list $r [rig::count $w {id='two'}] $unacked [rig::st unacked] [rig::types] \
+        [string match {*<message/>*} $shown] [string match *sesame* $kept] \
+        [llength [lsearch -all -glob $kept "*id='one'*"]] [llength [lsearch -all -glob $kept "*id='three'*"]]
+} -result {0 1 3 0 acked 1 0 1 1}
+
+test sm-a-stanza-the-console-cannot-render-is-counted-with-the-console-open \
+    {the same with the console open (its lines emitted): the stanza is counted, an <a h='1'/> is no count error, and the line emitted for it names only its tag} -body {
+    set S [ready]
+    tacky::xmpp::session::console $S 1
+    set r [catch {tacky::xmpp::session::send $S [unrenderable two]} err]
+    set lines [lmap e [rig::events] {
+        if {[dict get $e type] ne "console" || [dict get $e dir] ne "out"} continue
+        dict get $e xml
+    }]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    list $r [rig::st unacked] [rig::types] [llength [lsearch -all -glob $lines "*not shown*"]] \
+        [string match *sesame* $lines]
+} -result {0 0 acked 1 0}
+
 # -- R15: h sanity ---------------------------------------------------------------------
 
 test sm-r15-an-ack-above-the-send-count {an <a/> claiming more than was sent is the handled-count-too-high stream error, confirms nothing, and the retry resumes and replays} -body {

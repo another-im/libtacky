@@ -81,6 +81,22 @@ Host-visible
   once, the JIDs marked last first; an answer of none is kept for the
   session, so scrolling and reconnects ask nothing again. Rooms and room
   occupants are not asked.
+- A stanza the XML console could not render no longer ends the stream.
+  With the console open or its backlog kept (`conn console 1`,
+  `conn console_backlog N`), the session recorded a written stanza
+  before counting it for XEP-0198. A stanza the console's redaction
+  walk could not read (a child without all of its keys, beside a word
+  the redaction looks for) made the record fail after the core had
+  written it. So it was on the wire but not counted, the sender got an
+  error (a queued one was dropped as `refused`), and the server's next
+  `<a/>` was one above the client's count: the stream ended with
+  `<handled-count-too-high/>` and the next one bound afresh. That fits
+  a call's stream that ended so, mid-call, when its peer kept a backlog
+  and answered `calls stats` over chat. Now a written stanza is counted
+  first, and the
+  console never fails: such an element shows as
+  `<!-- an element not shown: a <tag/> the console could not render -->`,
+  its text never.
 
 ## 1.3.0-rc7 — 2026-11-28
 
