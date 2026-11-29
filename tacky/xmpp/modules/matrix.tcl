@@ -5176,8 +5176,11 @@ tacky::type tacky_matrix {
             [encoding convertto utf-8 [::tacky::core::xml::write $payload]]]]
         if {!$force && [$self A pep_hash] eq $hash} return
         set Publishing 1
+        # notify_retract: a device gone is told to who follows the node,
+        # so their sessions rotate at once and not at the next hourly read.
         $client pubsub publishItem $ns [j item -id $dev { j #as-is $payload }] \
-            {pubsub#access_model open pubsub#persist_items true pubsub#max_items max} \
+            {pubsub#access_model open pubsub#persist_items true pubsub#max_items max
+             pubsub#notify_retract true} \
             [mymethod OnDevicePublished $dev $hash]
     }
 
@@ -5226,7 +5229,8 @@ tacky::type tacky_matrix {
         if {[$self A pep_xsign] eq $hash} return
         $client pubsub publishItem $ns \
             [j item -id $::tacky::xmpp::megolm::ITEM_XSIGN { j #as-is $payload }] \
-            {pubsub#access_model open pubsub#persist_items true pubsub#max_items max} \
+            {pubsub#access_model open pubsub#persist_items true pubsub#max_items max
+             pubsub#notify_retract true} \
             [mymethod OnSigningPublished $hash]
     }
 

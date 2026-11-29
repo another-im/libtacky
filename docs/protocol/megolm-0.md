@@ -95,8 +95,9 @@ RFC 4648 base32 upper case, the first sixteen characters: 80 bits.)
 ## 2. Public keys in PEP
 
 Node `https://ns.another.im/megolm/0` on the account, `pubsub#access_model`
-`open`, `pubsub#persist_items` true, `pubsub#max_items` `max` (a server
-that refuses `max` gets 64). A device advertises
+`open`, `pubsub#persist_items` true, `pubsub#max_items` `max`,
+`pubsub#notify_retract` true (a device gone is told at once; a server
+that will not have the options gets the item without them). A device advertises
 `https://ns.another.im/megolm/0+notify` and so learns of every change of
 its contacts' and its own items.
 
