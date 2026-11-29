@@ -3972,7 +3972,7 @@ Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0
 - `put_blob`: Publish bytes for a shared item to name, in an audience's data node under their SHA-256. At most 73728 bytes ({TACKY SHARED TOO_LARGE}). Answers once the server has them; publish the item naming the hash with `-blobs` afterwards (bytes no item names are retracted after its next publish).
 - `refresh`: Read a JID's shared nodes again (the ones the server lets us read); \<Update\> for what changed. Answers once read.
 - `retract`: Take a shared item of ours away, with the bytes only it named. Answers once the server did.
-- `set_audience`: Choose who reads the `roster` or `whitelist` audience: the node's roster groups (pubsub#roster_groups_allowed) or its member affiliations (XEP-0060 section 8.9). Answers once the server took it; {TACKY SHARED UNSUPPORTED} where its PEP lacks it.
+- `set_audience`: Choose who reads the `roster` or `whitelist` audience: the node's roster groups (pubsub#roster_groups_allowed) or its member affiliations (XEP-0060 section 8.9). Answers once the server took it; {TACKY SHARED UNSUPPORTED} where its PEP lacks it. The choice is this device's: besides this call, it is set only on a node a `publish` or `put_blob` makes, never by a later publish, so another device's newer choice stands.
 - `visible`: The host shows this JID's shared items (a profile page): bytes its items name are fetched and \<Blob\> told. Our own are always fetched.
 
 `SharedAudience`: Since 1.3.0. Who reads an audience's shared items (`shared audience`). `audience`: `open`, `presence`, `roster` or `whitelist`. `groups`: For `roster`: the roster groups allowed. `members`: For `whitelist`: the JIDs allowed.
@@ -4126,19 +4126,19 @@ The account's sync store (https://ns.another.im/sync/0, docs/protocol/sync-0.md)
 
 `SyncPage`: Since 1.3.0. A page of `sync list`, in key order. `entries`: The page's entries. `last`: The last key of this page, for the next `-after`; empty for an empty page. `more`: More entries follow: ask again with `-after` the last key.
 
-`SyncStatus`: Since 1.3.0. The state of an account's sync store (`sync status`). `bytes`: Bytes of keys and values held. `entries`: Entries held, tombstones included. `max_bytes`: The account's limit of bytes (1 MiB). `max_entries`: The account's limit of entries (4096). `migrated`: The one-time move of the older feature nodes is done for this account (docs/protocol/sync-0.md section 7). `pending`: Buckets changed here and not yet on the server. `state`: `local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server.
+`SyncStatus`: Since 1.3.0. The state of an account's sync store (`sync status`). `bytes`: Bytes of keys and values held. `entries`: Entries held, tombstones included. `max_bytes`: The account's limit of bytes (1 MiB). `max_entries`: The account's limit of entries (4096). `migrated`: This device's one-time move of the older data is complete (docs/protocol/sync-0.md section 7): its own copies (drafts, pins, chat styles, the tags list) are in the store, and the account's old nodes were moved (by any device; nodes still left to delete do not count) or the store never reaches the server (`state` `local`: no OMEMO identity, no private PEP). False while offline before the account's move or during it: a host holds its writes to the moved keys until it is true (`<Migrated>` tells when). Always true for an anonymous session. Since 1.3.0. `pending`: Buckets changed here and not yet on the server. `state`: `local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server.
 
 Events:
 
     sync <Changed> {acc: jid, key: string, ns: string, deleted?: bool, remote?: bool,
                     ts?: timestamp_us, value?: string}
     sync <Failed> {acc: jid, reason: string}
-    sync <Migrated> {acc: jid, deleted?: [string], left?: [string], moved?: int}
+    sync <Migrated> {acc: jid, deleted?: [string], left?: [string], moved?: int, unmoved?: [string]}
     sync <Synced> {acc: jid}
 
 - `<Changed>`: A key changed: written or deleted here (remote false), or by another device of the account (remote true). Not told for a write that changes nothing.
 - `<Failed>`: The store could not be published: `reason` is `no_pep` (the server keeps nothing private), `full` (a merge from another device would pass a limit: the newest entries kept) or the error condition of a refused publish. The entries stay here and go up again at the next change or connect.
-- `<Migrated>`: The one-time move of the older feature nodes into the store and shared items is done (docs/protocol/sync-0.md section 7): the entries are written and read back, and the old nodes deleted. Told once per account on the device that did it.
+- `<Migrated>`: The one-time move of the older data into the store and shared items is done (docs/protocol/sync-0.md section 7): on the device that moved the account's old nodes (the entries written and read back, the old nodes deleted but those `left`), and on every other device once it moved its own copies (`sync status` `migrated` true from then on). Told again only when a later session's retry of the left nodes moved or deleted something.
 - `<Synced>`: This session's first read of the store is done (or the stream resumed): what `get` and `list` answer is in step with the server.
 
 ## tune

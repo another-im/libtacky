@@ -162,8 +162,18 @@ Host-visible
   under their old stamps (the well-known keys of sync-0.md section 7.2),
   read back, and only then deleted, with the 1.2 copies of the lists
   libtacky keeps (`urn:tacky:mute:0`, ...) once their 1.3 node holds an
-  item. A node holding an item this device cannot open is left for one
-  that can.
+  item. The move ends once, whatever it left: a node with an item another
+  device may open, or that failed, is tried again alone in later
+  sessions; one nobody can open is kept, never deleted. Every device moves
+  its own copies (drafts, pins, chat styles, the tags list) once, in any
+  state of the store, `local` too; a secret chat's (OTR, MTProto) never
+  move. A shared item is published only when the account has none under
+  its key, and never without its image (one over 72 KiB or not found
+  keeps its old nodes; `<Migrated>` names it in `unmoved`). `sync status`
+  `migrated` is the device's: true once its move is complete, for a host
+  to hold its writes to the moved keys until then. The readers of a
+  `roster` or `whitelist` audience are set by `set_audience` and on a node
+  a publish makes, never by a later publish.
 - `message fetch -acc -jid -id`: a message looked up in a chat's archive
   by its id and stored, what a host resolving a pinned message asks.
 - `file upload` and `file slot` with `-personal 1` are refused when the
