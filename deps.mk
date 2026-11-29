@@ -322,6 +322,10 @@ CARGO_PROFILE_STAMP := $(CARGO_TARGET_DIR)/cargo-profile
 $(CARGO_PROFILE_STAMP): FORCE
 	@mkdir -p $(@D)
 	@echo '$(CARGO_PROFILE)' | cmp -s - $@ || echo '$(CARGO_PROFILE)' > $@
+# FORCE is the Makefile's too; deps.mk is also run alone (coverage.mk's
+# `make -f deps.mk`), so it names its own.
+.PHONY: FORCE
+FORCE:
 # A debug tacky-core takes the keyring's `test-kdf`: new slots derive with the
 # Argon2id parameters TACKY_TEST_ARGON2 names when it is set (tests/run.tcl
 # sets 8,1,1 for every suite), and with the full ones when it is not. The
