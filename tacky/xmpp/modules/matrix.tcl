@@ -5480,6 +5480,14 @@ tacky::type tacky_matrix {
         return 1
     }
 
+    # The account archive's copy of a stanza (message.tcl's catch-up): 1
+    # when it is a to-device message, which is taken here and is no row.
+    method TakesArchived {node} {
+        if {[ToDeviceNode $node] eq ""} { return 0 }
+        $self OnNativeToDevice $node
+        return 1
+    }
+
     # Our <to-device/> came back as an error (the peer's server or the
     # gateway could not deliver it): the devices it named, or every device
     # of that account when it names none, did not get what it carried, so

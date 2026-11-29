@@ -3082,6 +3082,23 @@ tacky::type tacky_message {
                             }
                             continue
                         }
+                        # megolm/0's to-device message (matrix.tcl, megolm-0 §3) is no
+                        # message of a chat: the archive's copy is how a device that
+                        # was away gets a room key, from a contact or from a member of
+                        # a room alike. Taken there (once: a copy seen live changes
+                        # nothing) and never a row, ahead of the stranger rule, which
+                        # is about what is stored and shown, as the live chain has it.
+                        if {$fixedChatJid eq "" && !$roomCopy && [$client has matrix]
+                                && ![catch {$client matrix TakesArchived $msgNode} took] && $took} {
+                            set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                            continue
+                        }
                         # The stranger rule (OnMessage) holds for what the archive kept
                         # while we were away as much as for what arrives live: a
                         # stranger's message is not stored, not alerted on and, sealed,
