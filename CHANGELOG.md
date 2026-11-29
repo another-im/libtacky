@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 1.3.0-rc8 — 2026-11-29
+
+The 1.3 line's eighth release candidate, the 1.3 clean-up: MLS, MIX,
+payment (XEP-0518), stories (XEP-0501), Delta Chat through the mail
+gateway and OpenPGP (XEP-0373/0374) are parked for 1.4 (the tag
+`park/mls-1.4`), the Signal stub and the MUX Megolm channels are gone,
+the directory component moved to the server repository, and
+`reply_to_ts` left the API. One sealed sync store and shared items
+replace the per-feature nodes (drafts, pins, chat styles, tags,
+workspaces, the profile style and cover move into it once, per device;
+secret chats stay on the device). Telegram secret chats speak
+https://ns.another.im/mtproto/1 and are bare JIDs of their own; a store's
+version 0 chats are renamed when it opens, and an address of version 0
+gets nothing in the clear. Also: a webrtc call comes back after a
+network outage (ICE restart), room invitations from strangers follow
+"Messages from strangers", a held rejoin no longer re-creates a
+destroyed room, a contact offline at sign-in gets its picture, a stanza
+the XML console cannot render no longer ends the stream, the EL9 webrtc
+library loads on Rocky 9.3 again, and `CARGO_PROFILE` is `release` by
+default.
+
 Removed (breaking)
 - The 1.3-only MUX Megolm channels (https://ns.another.im/mux-megolm/0)
   are gone, megolm/0 replacing them: `mux megolm_invite`, `megolm_remove`
@@ -311,6 +332,11 @@ Host-visible
   test_muc_strangers.tcl cover both settings, mediated and direct. The
   server applies no strangers filter: anotherim-server has none, and
   libtacky asks the server for nothing for this setting.
+- A fresh stream's rejoin of a room the old session still had a join
+  presence unacked for (muc Rejoin, sm FreshReplay) goes through
+  JoinIfExists: it waits for the room's disco#info and is not made when
+  the room answers item-not-found or gone, so a room the old session
+  destroyed is no longer made again on the server.
 
 Build
 - `CARGO_PROFILE` defaults to `release` (it was `debug`): a plain `make`

@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.3.0-rc7. Licence GPL-3.0-or-later.
+Version 1.3.0-rc8. Licence GPL-3.0-or-later.
 
 ## What you get
 
@@ -100,17 +100,17 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,046 | 1,900 | 99.0 % procs |
-|  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,778 | 4,123 | 97.5 % lines |
+| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,010 | 1,831 | 99.0 % procs |
+|  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,707 | 3,898 | 97.5 % lines |
 |  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,603 | 8,869 | 98.1 % lines |
-| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,298 | 775 | 94.6 % lines |
-|  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 1,779 | 2,312 | 98.0 % lines |
+| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 739 | 593 | 97.5 % lines |
+|  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 886 | 1,638 | 99.8 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,094 | 2,321 | 100.0 % procs |
 | **livekit** | C | `ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and `tacky::matrixrtc` over it) | 1,170 | 269 | 95.5 % lines |
 |  | Rust | `tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the outbound key policy, without I/O, with a C ABI | 3,005 | 1,452 | 99.1 % lines |
-| **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,630 | 2,378 | 96.9 % procs |
-|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,109 | 11,274 | -- |
-|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 5,339 | 342 | -- |
+| **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,663 | 2,392 | 97.0 % procs |
+|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,156 | 11,318 | -- |
+|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 5,384 | 429 | -- |
 | **mtproto** | C | `ext/mtproto`: the `tacky::mtproto` binding; the secret chats' protocol is tacky/xmpp's | 346 | 192 | 97.6 % lines |
 |  | Rust | `tacky-mtproto`: MTProto 2.0's end-to-end encryption (Telegram's secret chats), with a C ABI | 538 | 669 | 99.9 % lines |
 | **olm** | C | `ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's | 1,155 | 403 | 99.8 % lines |
@@ -119,11 +119,11 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,249 | 4,359 | 99.7 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,530 | 1,073 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 128,518 | 222,392 | 96.6 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,861 | 7,809 | -- |
-| **total** (without *everything else*) | Tcl 135,288 · C/C++ 25,860 · Rust 26,685 | | **187,833** | **266,833** | Tcl 96.7 % procs · Rust 98.6 % lines · C 97.3 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 116,456 | 206,549 | 97.7 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 13,062 | 6,917 | -- |
+| **total** (without *everything else*) | Tcl 123,223 · C/C++ 25,322 · Rust 25,792 | | **174,337** | **249,985** | Tcl 97.7 % procs · Rust 98.7 % lines · C 97.6 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-28 at commit `a5c12d68`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-29 at commit `ada0bca97`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -161,6 +161,19 @@ above is still the 1.3.0-rc1 runs.
 On 1.3.0-rc3 (2026-11-24) the new suite test_tags (the workspaces list
 between two devices of one account, 3 cases) and test_chat_unread ran
 on one rig each: Prosody 4 passed, 0 failed; ejabberd 4, 0.
+
+On 1.3.0-rc8 (2026-11-29) every integration suite ran on three rigs per
+server at 59a54ed3 (the 1.3 clean-up, the sync store, mtproto/1 and their
+review fixes; develop's later ICE restart, strangers' invites and build
+changes were checked with test_calls, test_calls_elsewhere,
+test_muc_invite and test_strangers on one rig each: Prosody 40 passed,
+0 failed; ejabberd 43, 0): Prosody 588 passed, 2 failed, 87 skipped;
+ejabberd 623 passed, 4 failed, 50 skipped. The failures: stickers'
+encrypted fallback (both servers) and ejabberd's stream-error replay
+loop, known before; test_otr's case beside OMEMO history, which fails
+after some other suites on one rig on develop too; and test_groupcall's
+three-way mesh (ejabberd) and test_muc_server_joins' second device
+(Prosody), which passed when run alone.
 
 On 1.3.0-rc7 (2026-11-28, the re-cut with OMEMO MUX channels, built
 WITH_MLS=0) test_mls, test_muc_rejoin, test_mucsub, test_file,
@@ -224,26 +237,26 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-187,833 lines of code, 266,833 lines of tests (33,203 of them integration suites), 14,359 test cases. Coverage: Tcl 96.7 % procs · Rust 98.6 % lines · C 97.3 % lines (`make coverage-all` on 2026-11-28 at commit `a5c12d68`).
+174,337 lines of code, 249,985 lines of tests (30,991 of them integration suites), 13,402 test cases. Coverage: Tcl 97.7 % procs · Rust 98.7 % lines · C 97.6 % lines (`make coverage-all` on 2026-11-29 at commit `ada0bca97`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 323 | 10828 |
-| Tacky integration suites (tests/integration, need a server) | 120 | 699 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 304 | 10103 |
+| Tacky integration suites (tests/integration, need a server) | 110 | 657 |
 | Rust: tacky-core | 67 | 517 |
 | Rust: tacky-keyring | 6 | 54 |
-| Rust: tacky-crypto | 15 | 102 |
+| Rust: tacky-crypto | 10 | 74 |
 | Rust: tacky-omemo | 16 | 188 |
 | Rust: tacky-olm | 5 | 28 |
 | Rust: tacky-otr | 11 | 44 |
 | Rust: tacky-mtproto | 5 | 34 |
 | Rust: tacky-livekit | 16 | 52 |
-| Tcl extensions (ext/*) | 32 | 1767 |
+| Tcl extensions (ext/*) | 28 | 1604 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
-| C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
-| **total** | **662** | **14359** |
+| C++: tacky-media: webrtc (ctest programs) | 6 | 5 |
+| **total** | **626** | **13402** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
