@@ -429,3 +429,120 @@ test megolm-a-newcomer-reads-nothing-from-before \
         list [lmap r $rows { if {[dict get $r unreadable] ne ""} continue; dict get $r body }] \
             [llength [lmap r $rows { if {[dict get $r unreadable] eq ""} continue; set r }]]
     } -result {welcome 2}
+
+# ---- trust (megolm-0 §8) -------------------------------------------------------------------
+
+proc ::mgx::sasOf {cl} {
+    set out ""
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "matrix" || [lindex $e 1] ne "<Sas>"} continue
+        set d [lrange $e 2 end]
+        if {[dict getdef $d -acc ""] eq [::mgx::bare $cl]} { set out $d }
+    }
+    return $out
+}
+proc ::mgx::trustOf {cl mxid dev} {
+    foreach d [$cl matrix devices -mxid $mxid] {
+        if {[dict get $d device_id] eq $dev} { return [dict get $d trust] }
+    }
+    return ""
+}
+
+test megolm-sas-between-two-accounts \
+    {verify_user to romeo's device over to-device messages: he accepts, the same seven emoji on both sides, both match: each device verified on the other, <DeviceTrust> told} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        c matrix state -jid $::mgx::ROMEO
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set s [c matrix verify_user -mxid [::mgx::mxid d] -device [::mgx::dev d]]
+        ::mgx::pump
+        set theirs [::mgx::sasOf d]
+        d matrix sas_accept -txn [dict get $theirs -txn]
+        ::mgx::pump
+        set a [::mgx::sasOf c]
+        set b [::mgx::sasOf d]
+        set out [list [dict get $a -stage] [dict get $b -stage] \
+            [expr {[llength [dict get $a -emoji]] == 7 && [dict get $a -emoji] eq [dict get $b -emoji]}]]
+        c matrix sas_match -txn [dict get $a -txn]
+        d matrix sas_match -txn [dict get $b -txn]
+        ::mgx::pump
+        lappend out [dict get [::mgx::sasOf c] -stage] [dict get [::mgx::sasOf d] -stage] \
+            [::mgx::trustOf c [::mgx::mxid d] [::mgx::dev d]] [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]] \
+            [expr {[llength [::mgx::events matrix <DeviceTrust>]] >= 2}] \
+            [llength [::mgx::wrote c to-device https://ns.another.im/matrix-e2e/0]]
+    } -result {keys keys 1 done done verified verified 1 0}
+
+test megolm-verify-user-without-a-device-picks-the-one-here \
+    {from a 1:1 chat that is not Megolm, verify_user -mxid alone goes to the peer's device that is online} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set s [c matrix verify_user -mxid [::mgx::mxid d]]
+        ::mgx::pump
+        list [dict get $s device] [expr {[dict get $s device] eq [::mgx::dev d]}] [dict get [::mgx::sasOf d] -stage]
+    } -match glob -result {* 1 requested}
+
+test megolm-the-device-item-carries-the-omemo-binding \
+    {the item names our OMEMO device with both signatures; romeo, holding our OMEMO key, reports the device bound} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        set item ""
+        foreach i [::mgx::items $::mgx::JULIET $::mgx::NS] { if {[xsearch $i -get @id] eq [::mgx::dev c]} { set item $i } }
+        set o [xsearch $item device omemo -get node]
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set view [lindex [lmap x [d matrix devices -mxid [::mgx::mxid c]] { if {[dict get $x device_id] ne [::mgx::dev c]} continue; set x }] 0]
+        list [expr {[xsearch $o -get @device] eq [c omemo VoiceDevice]}] [expr {[xsearch $o -get @sig] ne ""}] \
+            [expr {[xsearch $o -get @ed-sig] ne ""}] [expr {[dict get $view omemo_device] == [c omemo VoiceDevice]}] \
+            [dict get $view bound] [dict get $view trust]
+    } -result {1 1 1 1 1 unverified}
+
+test megolm-one-trust-decision-both-ways \
+    {romeo verifies juliet's OMEMO device: her Megolm device is verified with it; juliet verifies romeo's Megolm device by hand: his OMEMO device is trusted; a blocked OMEMO device blocks the Megolm one} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        d matrix state -jid $::mgx::JULIET
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set jdev [c omemo VoiceDevice]
+        set rdev [d omemo VoiceDevice]
+        d omemo trust -jid $::mgx::JULIET -device $jdev -state trusted
+        ::mgx::pump
+        set out [list [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]]
+        c matrix trust -mxid [::mgx::mxid d] -device [::mgx::dev d] -trust verified
+        ::mgx::pump
+        lappend out [dict get [c omemo Row $::mgx::ROMEO $rdev] trust]
+        d omemo trust -jid $::mgx::JULIET -device $jdev -state untrusted
+        ::mgx::pump
+        lappend out [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]
+    } -result {verified trusted blocked}
+
+test megolm-a-forged-binding-binds-nothing \
+    {an item whose <omemo/> names juliet's OMEMO device under signatures that are not hers is no binding: verifying that OMEMO device verifies nothing of the forged Megolm device} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set jdev [c omemo VoiceDevice]
+        # A second "device" of juliet's, made here, claiming her OMEMO device.
+        set acc [::tacky::olm account new]
+        set ed [dict get [::tacky::olm account identity $acc] ed25519]
+        set id [::mgx::G device_id $::mgx::JULIET evil $ed]
+        set keys [::mgx::M jtext [::mgx::M device_keys $acc [::mgx::mxid c] $id]]
+        set real ""
+        foreach i [::mgx::items $::mgx::JULIET $::mgx::NS] { if {[xsearch $i -get @id] eq [::mgx::dev c]} { set real [xsearch $i device omemo -get node] } }
+        dict set ::mgx::Pep $::mgx::JULIET $::mgx::NS $id [j item -id $id {
+            j device -ns $::mgx::NS -id $id {
+                j keys -body $keys
+                j omemo -device $jdev -sig [xsearch $real -get @sig] -ed-sig [xsearch $real -get @ed-sig]
+            }
+        }]
+        ::mgx::notify $::mgx::JULIET $::mgx::NS {}
+        ::mgx::pump
+        d omemo trust -jid $::mgx::JULIET -device $jdev -state trusted
+        ::mgx::pump
+        set view [lindex [lmap x [d matrix devices -mxid [::mgx::mxid c]] { if {[dict get $x device_id] ne $id} continue; set x }] 0]
+        list [dict get $view bound] [dict get $view trust] [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]
+    } -result {0 unverified verified}

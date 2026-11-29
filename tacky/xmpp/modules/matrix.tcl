@@ -1429,6 +1429,7 @@ tacky::type tacky_matrix {
         dict set user fresh $fresh
         lappend ops [$self PutOp user/$mxid $user]
         set seen {}
+        set trustTold {}
         foreach dev [::tacky::xmpp::matrix::jkeys $dks] {
             set dk [::tacky::xmpp::matrix::jget $dks $dev]
             if {[catch {::tacky::xmpp::matrix::check_device_keys $dk $mxid $dev} keys]} {
@@ -1465,6 +1466,9 @@ tacky::type tacky_matrix {
                 dict set d verified_by ""
             }
             lappend ops [$self PutOp device/$mxid/$dev $d]
+            if {$old ne "" && [dict get $old trust] ne [dict get $d trust]} {
+                lappend trustTold $dev [dict get $d trust]
+            }
         }
         # Devices the gateway no longer lists are gone (their rows go), but
         # their key and trust are kept (devgone/): a device that comes back
@@ -1483,6 +1487,7 @@ tacky::type tacky_matrix {
             }
         }
         $store commit $ops
+        foreach {dev t} $trustTold { $client emit matrix <DeviceTrust> -mxid $mxid -device $dev -trust $t }
         foreach room [$self RoomsOf $mxid] {
             set jid [dict getdef [$self Get room/$room] jid ""]
             if {$jid ne ""} { $client emit matrix <Members> -jid $jid }
@@ -4992,6 +4997,9 @@ tacky::type tacky_matrix {
         foreach it $items {
             set j [dict getdef $it jid ""]
             if {$j ne "" && [$self IsMatrix $j] && [$self PeerMxid $j] eq $mxid} { return 1 }
+            # A contact between XMPP accounts, by the user id of its JID.
+            if {$j ne "" && ![catch {jid norm [jid bare $j]} b] && ![$self IsMatrix $b]
+                    && [$self MxidOfJid $b] eq $mxid} { return 1 }
         }
         return 0
     }
@@ -5049,6 +5057,7 @@ tacky::type tacky_matrix {
         set user [$self Get user/$mxid]
         set masterOk 0
         set macd [dict getdef $s their_keys {}]
+        set told {}
         foreach kid [dict get $s verified] {
             set id [string range $kid 8 end]
             if {$id eq $dev} {
@@ -5061,6 +5070,7 @@ tacky::type tacky_matrix {
                     set d ""
                 }
                 if {$d ne ""} {
+                    if {[dict get $d trust] ne "verified"} { lappend told $dev }
                     dict set d trust verified
                     dict set d verified_by sas
                     dict set d attention 0
@@ -5075,6 +5085,7 @@ tacky::type tacky_matrix {
             lappend ops [$self PutOp user/$mxid $user]
             foreach {d rec} [$self DevicesOf $mxid] {
                 if {[dict get $rec signed_by_ssk] && [dict get $rec trust] ne "blocked"} {
+                    if {[dict get $rec trust] ne "verified" && $d ni $told} { lappend told $d }
                     dict set rec trust verified
                     dict set rec verified_by master
                     lappend ops [$self PutOp device/$mxid/$d $rec]
@@ -5092,6 +5103,9 @@ tacky::type tacky_matrix {
         }
         $store commit $ops
         if {$masterOk} { catch {$client pte_seal publish matrix-verified} }
+        foreach d $told { $client emit matrix <DeviceTrust> -mxid $mxid -device $d -trust verified }
+        # A bound OMEMO device is verified with it (megolm-0 §8.3).
+        $self BindingsOf $mxid
         foreach room [$self RoomsOf $mxid] {
             set jid [dict getdef [$self Get room/$room] jid ""]
             if {$jid eq ""} continue
@@ -6170,7 +6184,12 @@ tacky::type tacky_matrix {
         set unbound [dict create omemo_device $od bound 0]
         set idkey ""
         catch {set idkey [$client omemo MegolmIdentityOf $jid $od]}
-        if {$idkey eq ""} { return $unbound }
+        if {$idkey eq ""} {
+            # Its OMEMO key is not here: asked (at most once a minute), and
+            # the binding judged again when it came.
+            catch {$client omemo VoiceVouch $jid $od "" "" [mymethod BindingsOf $mxid]}
+            return $unbound
+        }
         if {[catch {
             ::tacky::olm verify [dict get $d ed25519] \
                 [::tacky::xmpp::megolm::binding_ed_bytes $jid $od $idkey] [dict get $bind ed_sig]
@@ -6421,10 +6440,26 @@ tacky::type tacky_matrix {
         set chat ""
         foreach k [$self Keys room/*] {
             set r [$self Get $k]
-            if {[dict getdef $r direct 0] && [dict exists [dict getdef $r members {}] $mxid]} {
+            if {[dict getdef $r direct 0] && [dict getdef $r encrypted 0]
+                    && [dict exists [dict getdef $r members {}] $mxid]} {
                 set chat [dict get $r jid]
                 break
             }
+        }
+        if {$chat eq "" && [$self IsNativeUser $mxid]} {
+            # An XMPP account with no Megolm chat between us: to its device
+            # that is here now, else the one last heard of (megolm-0 §8.1).
+            set pick ""
+            set best -1
+            foreach {dv d} [$self DevicesOf $mxid] {
+                if {[dict get $d trust] eq "blocked"} continue
+                set score [expr {[dict getdef $d last_used 0] / 1000 + ([$self FullJidOf $mxid $dv] ne "" ? 4000000000000 : 0)}]
+                if {$score > $best} { set best $score; set pick $dv }
+            }
+            if {$pick eq ""} {
+                return -code error -errorcode {MATRIX NO_DEVICE} "$mxid has no device to verify"
+            }
+            return [$self verify_user -mxid $mxid -device $pick]
         }
         if {$chat eq ""} {
             return -code error -errorcode {MATRIX NO_CHAT} "no direct chat with $mxid"
